@@ -3776,6 +3776,7 @@ fn map_text_variant(v: TextVariant) -> ThemeTextVariant {
 mod tests {
     use super::*;
     use crate::bridge::WgpuRendererRegistry;
+    use crate::components::DISABLED_CSS_ALPHA_FACTOR;
     use crate::pointer;
     use crate::types::Insets;
     use crate::types::{NodeTransform, Primitive, Size, Text as PrimitiveText};
@@ -11007,6 +11008,80 @@ mod tests {
             "fill {painted_fill:?} must NOT match the `tokens.surface` fallback target \
              ({fallback_target:?}) — `root_backdrop: Some(_)` must actually be used, not \
              silently ignored"
+        );
+    }
+
+    /// #558 vibrancy review round 6 regression: a vibrancy window's real
+    /// `root_backdrop` is genuinely transparent (`a: 0.0`, the reviewer's
+    /// own reproduction — `Renderer::clear_color_for_theme`'s result when
+    /// vibrancy is armed), not the always-opaque literal every other test
+    /// in this file (including the one directly above) exercises. Before
+    /// this fix, `composite_over`'s forced `a: 1.0` output meant a
+    /// disabled Outline button's fill alpha jumped from near-zero
+    /// (enabled — the fill is nearly invisible by design) to fully
+    /// opaque, painting a solid patch over the live blur. The CSS
+    /// `disabled:opacity-50` group-opacity semantic, composited against a
+    /// backdrop that is genuinely not there, must leave the result at
+    /// (at most) that `0.5` factor, not `1.0`.
+    #[test]
+    fn disabled_dim_preserves_group_opacity_alpha_over_a_transparent_root_backdrop() {
+        let theme = WgpuTheme::dark();
+        let style = theme.button_style(ThemeButtonVariant::Outline, ButtonSize::Default);
+        assert!(
+            style.idle_fill.a < 0.1,
+            "sanity: Outline's idle fill must be near-transparent enabled, so this test \
+             actually exercises the near-zero-to-dimmed jump the reviewer reported, got {}",
+            style.idle_fill.a
+        );
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: Some(Color::rgba(0.0, 0.0, 0.0, 0.0)),
+            blend_space: BlendSpace::Linear,
+        };
+        let core = CoreMikui::new().child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Outline)
+                .disabled(true),
+        );
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        let painted_fill = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("disabled button must still paint a quad");
+
+        // Exact, not approximate: `backdrop.a == 0.0` cancels the
+        // backdrop's own contribution to the final Porter-Duff "over"
+        // entirely (`out_a = k + 0.0 * (1.0 - k) == k`), so the result is
+        // precisely the CSS group-opacity factor itself, not an
+        // approximation of it.
+        let tolerance = 1.0 / 255.0;
+        assert!(
+            (painted_fill.a - DISABLED_CSS_ALPHA_FACTOR).abs() < tolerance,
+            "a disabled Outline button's fill, composited against a genuinely transparent \
+             window backdrop, must land on the CSS `opacity: 0.5` group-opacity factor \
+             ({DISABLED_CSS_ALPHA_FACTOR}) — got alpha {} (the pre-fix bug forced this to \
+             1.0, fully covering the live blur)",
+            painted_fill.a
         );
     }
 

@@ -148,21 +148,31 @@ pub struct WgpuRenderCtx<'a> {
     /// gets for free from the browser (issue #205). `render_text` uses
     /// this when the text node itself sets no foreground role.
     pub current_foreground: Color,
-    /// The real, fully-opaque ambient background color this node is
-    /// painted on top of (#506 review round 5): the nearest ancestor
-    /// `Card`'s own fill, or the nearest ancestor `View`'s `bg-*` class
-    /// fill, or — with no such ancestor — the theme's own page
-    /// background. Mirrors `current_foreground`'s own cascade, but for
-    /// what a disabled node's own group-opacity dimming blends toward,
-    /// instead of what an unstyled `Text` node paints with: a disabled
-    /// `Button` directly under the page and one inside a `Card` dim
-    /// toward two different real backdrops, and a theme-level constant
-    /// (this field's own pre-round-5 stand-in) gets either one wrong
-    /// whenever the button isn't where that constant assumed. Always
-    /// fully opaque (alpha `1.0`) — every ancestor transition composites
-    /// its own (possibly translucent) fill over the *inherited* value
-    /// before storing it here, so a later reader never has to resolve a
-    /// chain of translucent layers itself.
+    /// The real ambient background color this node is painted on top of
+    /// (#506 review round 5): the nearest ancestor `Card`'s own fill, or
+    /// the nearest ancestor `View`'s `bg-*` class fill, or — with no such
+    /// ancestor — the theme's own page background (the window's real
+    /// root backdrop, #558). Mirrors `current_foreground`'s own cascade,
+    /// but for what a disabled node's own group-opacity dimming blends
+    /// toward, instead of what an unstyled `Text` node paints with: a
+    /// disabled `Button` directly under the page and one inside a `Card`
+    /// dim toward two different real backdrops, and a theme-level
+    /// constant (this field's own pre-round-5 stand-in) gets either one
+    /// wrong whenever the button isn't where that constant assumed.
+    /// Every ancestor transition composites its own (possibly
+    /// translucent) fill over the *inherited* value before storing it
+    /// here, so a later reader never has to resolve a chain of
+    /// translucent layers itself.
+    ///
+    /// **Not always fully opaque** (#558 vibrancy review round 6 —
+    /// correcting this doc's own prior claim): the root of that cascade
+    /// is `WalkOptions::root_backdrop`, which carries the real window
+    /// clear color's own alpha, including the fully transparent (`0.0`)
+    /// one a vibrancy window clears to. `composite_over`'s own
+    /// Porter-Duff "over" math — not a hardcoded `a: 1.0` — is what
+    /// keeps every stage of this cascade honest about that; see its own
+    /// doc for why that's bit-identical to the old always-opaque
+    /// behavior whenever the real backdrop genuinely is opaque.
     pub current_background: Color,
     /// Mirrors [`crate::walker::WalkOptions::blend_space`] (#506 review
     /// round 8) — which space a disabled node's dimming, and the

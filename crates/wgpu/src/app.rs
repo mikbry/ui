@@ -719,7 +719,7 @@ fn next_caret_blink_deadline(
 /// `has_window` is `self.state.is_some()` — the winit-owned path, the
 /// only `WgpuApp` mode structurally guaranteed to render through this
 /// app's own `Renderer` (`state.renderer.render`, which really does
-/// clear to `surface` every frame as of #549 — see `Renderer::
+/// clear to `clear_color` every frame as of #549 — see `Renderer::
 /// clear_color`'s own doc comment). With no window, this method has no
 /// way to know what — if anything — will actually clear the frame: a
 /// host driving `WgpuApp` through `update_frame`/`set_surface_size`
@@ -730,12 +730,33 @@ fn next_caret_blink_deadline(
 /// review round 6 identified for the embedded/web path, just on the
 /// native side too. Extracted to a free function so this decision has
 /// a regression test with no real window required.
+///
+/// `clear_color` must be the *real* clear color —
+/// `WgpuApp::clear_color_for_theme`'s result, alpha included — not
+/// `self.theme.tokens.surface` forced opaque (#558 vibrancy review
+/// round 6). This
+/// function used to force `a: 1.0` itself, which was correct *before*
+/// #558: every `WgpuApp` window really did clear to a fully opaque
+/// `surface` back then, so "the real clear color" and "surface, forced
+/// opaque" were the same value. #558 made that false whenever vibrancy
+/// is armed (`clear_color_for_theme` clears to alpha `0.0` instead),
+/// but this function's own force was never updated to match — leaving
+/// `WalkOptions::root_backdrop` (and so every `disabled_dim`/
+/// `composite_over` call downstream, transitively, via the ambient
+/// `bg-*`/`Card` cascade) believing the real window backdrop was still
+/// fully opaque when it genuinely was not, flattening disabled controls
+/// — and anything else dimming toward the ambient backdrop — fully
+/// opaque over a window that was really showing the live blur through.
+/// Trusting the caller's already-correct `clear_color` instead makes
+/// this a pass-through again: bit-identical whenever vibrancy is off
+/// (`clear_color_for_theme` still returns the theme's own opaque
+/// `surface` then), and correctly transparent when it's on.
 #[cfg(not(target_arch = "wasm32"))]
 fn root_backdrop_for_window_state(
     has_window: bool,
-    surface: crate::types::Color,
+    clear_color: crate::types::Color,
 ) -> Option<crate::types::Color> {
-    has_window.then_some(crate::types::Color { a: 1.0, ..surface })
+    has_window.then_some(clear_color)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1594,7 +1615,7 @@ impl WgpuApp {
                 #[cfg(not(target_arch = "wasm32"))]
                 root_backdrop: root_backdrop_for_window_state(
                     self.state.is_some(),
-                    self.theme.tokens.surface,
+                    self.clear_color_for_theme(),
                 ),
                 #[cfg(target_arch = "wasm32")]
                 root_backdrop: None,
@@ -5125,23 +5146,45 @@ mod tests {
     /// catch someone flipping this condition (there's no way to exercise
     /// the real winit-owned branch in a headless CI test, since that
     /// needs a live window). #549 review: the claimed color is now the
-    /// theme's own `surface` (forced opaque), not the fixed
-    /// `native_clear_color` — `WgpuApp`'s real `Renderer` clears to
-    /// `surface` too as of this PR (`Renderer::clear_color`'s own doc).
+    /// real clear color, not the fixed `native_clear_color` — `WgpuApp`'s
+    /// real `Renderer` clears to it too as of this PR (`Renderer::
+    /// clear_color`'s own doc).
     #[test]
     fn root_backdrop_for_window_state_only_claims_the_real_clear_color_with_a_window() {
-        let surface = crate::types::Color::rgba(0.2, 0.3, 0.4, 0.9);
+        let clear_color = crate::types::Color::rgba(0.2, 0.3, 0.4, 0.9);
         assert_eq!(
-            root_backdrop_for_window_state(true, surface),
-            Some(crate::types::Color::rgba(0.2, 0.3, 0.4, 1.0)),
+            root_backdrop_for_window_state(true, clear_color),
+            Some(clear_color),
             "the winit-owned path always renders through this app's own Renderer, which \
-             really does clear to the theme's own (forced-opaque) surface every frame"
+             really does clear to this exact color every frame"
         );
         assert_eq!(
-            root_backdrop_for_window_state(false, surface),
+            root_backdrop_for_window_state(false, clear_color),
             None,
             "with no window, this app can't know what (if anything) actually clears the \
              frame a host-embedding caller or the headless smoke walk ends up with"
+        );
+    }
+
+    /// #558 vibrancy review round 6 regression: the pre-fix
+    /// `root_backdrop_for_window_state` forced its result's alpha to
+    /// `1.0` unconditionally, which was correct only because every caller
+    /// used to pass an always-opaque `theme.tokens.surface` directly. The
+    /// real call site (`rebuild_scene_from_tree`) now passes
+    /// `self.clear_color_for_theme()`'s result, which carries alpha `0.0`
+    /// whenever vibrancy is armed — this must reach `WalkOptions::
+    /// root_backdrop` untouched, not re-forced opaque, or every
+    /// `disabled_dim`/`composite_over` call downstream flattens a
+    /// disabled control fully opaque over a window that's really showing
+    /// the live blur through.
+    #[test]
+    fn root_backdrop_for_window_state_preserves_a_genuinely_transparent_clear_color() {
+        let transparent_clear = crate::types::Color::rgba(0.2, 0.3, 0.4, 0.0);
+        assert_eq!(
+            root_backdrop_for_window_state(true, transparent_clear),
+            Some(transparent_clear),
+            "a vibrancy window's real (fully transparent) clear color must reach \
+             `WalkOptions::root_backdrop` with its own alpha intact, not re-forced opaque"
         );
     }
 

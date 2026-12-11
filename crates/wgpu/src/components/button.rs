@@ -132,32 +132,49 @@ pub enum BlendSpace {
     SrgbDirect,
 }
 
-/// One channel of `fg` (alpha `fg_a`) blended over one channel of `bg`, in
-/// `space`. The single primitive every blend in this module routes
-/// through — the ambient-backdrop cascade, fill-over-backdrop,
-/// stroke-over-fill, and label-over-fill all pass whichever `space` the
-/// render pipeline painting this frame actually uses; the final
-/// group-opacity lerp (#506 review round 10) always passes
-/// [`BlendSpace::SrgbDirect`] instead, since that step models a
-/// document-level CSS semantic, not a pipeline-specific rendering detail —
-/// see [`disabled_dim`]'s own doc. Routing both through this one primitive
-/// still means no call site re-derives its own blend-space math by hand.
-fn blend_channel(fg_c: f32, fg_a: f32, bg_c: f32, space: BlendSpace) -> f32 {
+/// One channel of `fg` (alpha `fg_a`) blended over one channel of `bg`
+/// (alpha `bg_a`), in `space`, given the pair's already-computed Porter-Duff
+/// "over" result alpha `out_a` (shared by every channel of one
+/// [`composite_over`] call, so it's computed once there, not three times
+/// here). The single primitive every blend in this module routes through —
+/// the ambient-backdrop cascade, fill-over-backdrop, stroke-over-fill, and
+/// label-over-fill all pass whichever `space` the render pipeline painting
+/// this frame actually uses; the final group-opacity lerp (#506 review
+/// round 10) always passes [`BlendSpace::SrgbDirect`] instead, since that
+/// step models a document-level CSS semantic, not a pipeline-specific
+/// rendering detail — see [`disabled_dim`]'s own doc. Routing both through
+/// this one primitive still means no call site re-derives its own
+/// blend-space math by hand.
+///
+/// #558 vibrancy review round 6: generalized from a `bg_a == 1` special
+/// case (`fg_c * fg_a + bg_c * (1.0 - fg_a)`, no `bg_a` term at all) to the
+/// real straight-alpha "over" formula, `(fg_c * fg_a + bg_c * bg_a * (1.0 -
+/// fg_a)) / out_a`, divided out of its own premultiplied form. Substituting
+/// `bg_a = 1.0` (every pre-#558 caller, and every caller today whenever the
+/// window isn't actually transparent) makes `out_a` exactly `1.0` too, and
+/// the formula above reduces algebraically to the old one term-for-term —
+/// this is a strict generalization, not a new conditional branch, so the
+/// opaque path is bit-identical.
+fn blend_channel(fg_c: f32, fg_a: f32, bg_c: f32, bg_a: f32, out_a: f32, space: BlendSpace) -> f32 {
+    if out_a <= 0.0 {
+        return 0.0;
+    }
     match space {
-        BlendSpace::SrgbDirect => fg_c * fg_a + bg_c * (1.0 - fg_a),
+        BlendSpace::SrgbDirect => (fg_c * fg_a + bg_c * bg_a * (1.0 - fg_a)) / out_a,
         BlendSpace::Linear => {
             let fg_linear = srgb_to_linear(fg_c);
             let bg_linear = srgb_to_linear(bg_c);
-            linear_to_srgb(fg_linear * fg_a + bg_linear * (1.0 - fg_a))
+            linear_to_srgb((fg_linear * fg_a + bg_linear * bg_a * (1.0 - fg_a)) / out_a)
         }
     }
 }
 
-/// The real, fully-opaque appearance `fg` (with its own alpha, however
-/// small) takes once painted on top of `bg`, in `space` — the same space
-/// (and the same raw alpha) the render pipeline that will actually paint
-/// `fg` there uses when it paints `fg` enabled (#506 review round 8; see
-/// [`BlendSpace`]'s own doc for why this isn't one fixed space).
+/// The real appearance `fg` (with its own alpha, however small) takes once
+/// painted on top of `bg` (with *its* own alpha, however small), in
+/// `space` — the same space (and the same raw alpha) the render pipeline
+/// that will actually paint `fg` there uses when it paints `fg` enabled
+/// (#506 review round 8; see [`BlendSpace`]'s own doc for why this isn't
+/// one fixed space).
 ///
 /// Needed wherever a caller must know what's really visible at a point in
 /// the paint order, not just the raw color a later primitive happens to
@@ -165,12 +182,25 @@ fn blend_channel(fg_c: f32, fg_a: f32, bg_c: f32, space: BlendSpace) -> f32 {
 /// directly on the page/card behind the button, so dimming them correctly
 /// requires knowing the fill's real rendered look first — using the fill's
 /// raw `(r, g, b)` instead (ignoring its own alpha) was round 3's bug.
+///
+/// Returns the real Porter-Duff "over" result, alpha included — **not**
+/// forced opaque (#558 vibrancy review round 6). Every caller in this
+/// codebase passed `bg.a == 1.0` until #558's vibrancy window mode made a
+/// genuinely transparent `bg` (the real window backdrop, or nothing at
+/// all) reachable; forcing `a: 1.0` here silently flattened every disabled
+/// control — and the ambient `bg-*`/`Card` backdrop cascade feeding
+/// it — fully opaque the instant a vibrant window's real backdrop (alpha
+/// `0.0`, `WgpuApp::clear_color_for_theme`'s own vibrancy case) reached
+/// this function, painting a solid patch over the live blur. Whenever
+/// `bg.a == 1.0`, [`blend_channel`]'s own doc shows this reduces exactly
+/// to the old hardcoded-opaque formula, so the opaque path is unaffected.
 pub(crate) fn composite_over(fg: Color, bg: Color, space: BlendSpace) -> Color {
+    let out_a = fg.a + bg.a * (1.0 - fg.a);
     Color {
-        r: blend_channel(fg.r, fg.a, bg.r, space),
-        g: blend_channel(fg.g, fg.a, bg.g, space),
-        b: blend_channel(fg.b, fg.a, bg.b, space),
-        a: 1.0,
+        r: blend_channel(fg.r, fg.a, bg.r, bg.a, out_a, space),
+        g: blend_channel(fg.g, fg.a, bg.g, bg.a, out_a, space),
+        b: blend_channel(fg.b, fg.a, bg.b, bg.a, out_a, space),
+        a: out_a,
     }
 }
 
@@ -219,9 +249,16 @@ pub(crate) fn composite_over(fg: Color, bg: Color, space: BlendSpace) -> Color {
 /// SAME `backdrop`, which is what makes this group opacity rather than N
 /// independent per-layer corrections.
 ///
-/// Returns a fully opaque color — no further per-element alpha multiply;
-/// the dimming is already baked in. A `color` that's fully transparent by
-/// design (`Link`'s borderless fill, a variant with no stroke) stays fully
+/// Returns the real, [`composite_over`]-computed appearance — no further
+/// per-element alpha multiply; the dimming is already baked in. Opaque
+/// whenever `backdrop.a == 1.0`, same as every pre-#558 caller (#558
+/// vibrancy review round 6: `composite_over` no longer forces `a: 1.0`
+/// unconditionally, so a genuinely transparent `backdrop` — a vibrant
+/// window's real one, alpha `0.0` — now correctly leaves this result
+/// translucent too, e.g. the CSS `0.5` group-opacity factor alone, rather
+/// than flattening a disabled control fully opaque over a backdrop that
+/// is not actually there). A `color` that's fully transparent by design
+/// (`Link`'s borderless fill, a variant with no stroke) stays fully
 /// transparent: an invisible layer is still invisible at any group
 /// opacity, so painting it as an opaque `backdrop`-colored rect here would
 /// be a visible regression, not a fix.
@@ -1006,24 +1043,78 @@ mod tests {
         let k = 0.5_f32;
         let space = BlendSpace::Linear;
 
+        // #558 vibrancy review round 6: `style.disabled_backdrop` is
+        // `tokens.card_fill`, which `WgpuTheme::dark()` deliberately
+        // authors at 92%-opacity (see `card_fill`'s own doc, theme.rs) —
+        // not the `1.0` this test's ground truth used to hardcode. This
+        // test's own hand-rolled math must use `backdrop.a` for real, the
+        // same way `composite_over` now does, or it would assert the old,
+        // alpha-discarding behavior instead of verifying the fix.
+        let over_alpha = |fg_a: f32, bg_a: f32| fg_a + bg_a * (1.0 - fg_a);
+
         // Independently-derived ground truth (not via `disabled_dim`/
-        // `composite_over`): resolve `color`'s real, fully-opaque
-        // rendered appearance over `painted_over`, then lerp that
-        // appearance toward `backdrop` by `k`, both in `space`.
+        // `composite_over`): resolve `color`'s real rendered appearance
+        // over `painted_over`, then lerp that appearance toward
+        // `backdrop` by `k`, both in `space`.
         let group_target = |color: Color, painted_over: Color| -> Color {
+            let visible_a = over_alpha(color.a, painted_over.a);
             let visible = Color::from_srgb(
-                blend_channel(color.r, color.a, painted_over.r, space),
-                blend_channel(color.g, color.a, painted_over.g, space),
-                blend_channel(color.b, color.a, painted_over.b, space),
+                blend_channel(
+                    color.r,
+                    color.a,
+                    painted_over.r,
+                    painted_over.a,
+                    visible_a,
+                    space,
+                ),
+                blend_channel(
+                    color.g,
+                    color.a,
+                    painted_over.g,
+                    painted_over.a,
+                    visible_a,
+                    space,
+                ),
+                blend_channel(
+                    color.b,
+                    color.a,
+                    painted_over.b,
+                    painted_over.a,
+                    visible_a,
+                    space,
+                ),
             );
             // Final group-opacity lerp: always direct sRGB (#506 review
             // round 10), regardless of `space` — a document-level CSS
             // semantic, not this pipeline's own internal blend.
+            let out_a = over_alpha(k, backdrop.a);
             Color::from_srgb(
-                blend_channel(visible.r, k, backdrop.r, BlendSpace::SrgbDirect),
-                blend_channel(visible.g, k, backdrop.g, BlendSpace::SrgbDirect),
-                blend_channel(visible.b, k, backdrop.b, BlendSpace::SrgbDirect),
+                blend_channel(
+                    visible.r,
+                    k,
+                    backdrop.r,
+                    backdrop.a,
+                    out_a,
+                    BlendSpace::SrgbDirect,
+                ),
+                blend_channel(
+                    visible.g,
+                    k,
+                    backdrop.g,
+                    backdrop.a,
+                    out_a,
+                    BlendSpace::SrgbDirect,
+                ),
+                blend_channel(
+                    visible.b,
+                    k,
+                    backdrop.b,
+                    backdrop.a,
+                    out_a,
+                    BlendSpace::SrgbDirect,
+                ),
             )
+            .with_alpha(out_a)
         };
 
         // Sanity: `Outline`'s idle fill must actually be translucent
@@ -1036,16 +1127,37 @@ mod tests {
             style.idle_fill.a
         );
 
-        // The fill paints directly on `backdrop`; the visible, fully-
-        // opaque appearance that composite takes is what the border and
-        // label actually paint on top of, independently of `group_target`.
-        let visible_fill = {
-            Color::from_srgb(
-                blend_channel(style.idle_fill.r, style.idle_fill.a, backdrop.r, space),
-                blend_channel(style.idle_fill.g, style.idle_fill.a, backdrop.g, space),
-                blend_channel(style.idle_fill.b, style.idle_fill.a, backdrop.b, space),
-            )
-        };
+        // The fill paints directly on `backdrop`; the visible appearance
+        // that composite takes is what the border and label actually
+        // paint on top of, independently of `group_target`.
+        let visible_fill_a = over_alpha(style.idle_fill.a, backdrop.a);
+        let visible_fill = Color::from_srgb(
+            blend_channel(
+                style.idle_fill.r,
+                style.idle_fill.a,
+                backdrop.r,
+                backdrop.a,
+                visible_fill_a,
+                space,
+            ),
+            blend_channel(
+                style.idle_fill.g,
+                style.idle_fill.a,
+                backdrop.g,
+                backdrop.a,
+                visible_fill_a,
+                space,
+            ),
+            blend_channel(
+                style.idle_fill.b,
+                style.idle_fill.a,
+                backdrop.b,
+                backdrop.a,
+                visible_fill_a,
+                space,
+            ),
+        )
+        .with_alpha(visible_fill_a);
 
         let fill_target = group_target(style.idle_fill, backdrop);
         let stroke_target = group_target(style.idle_stroke, visible_fill);
@@ -1075,22 +1187,34 @@ mod tests {
 
         assert!(
             (painted_fill.r - fill_target.r).abs() < 0.02
-                && (painted_fill.a - 1.0).abs() < f32::EPSILON,
+                && (painted_fill.a - fill_target.a).abs() < f32::EPSILON,
             "the painted disabled fill ({painted_fill:?}) must match the \
              independently-derived group-opacity target ({fill_target:?})"
         );
         assert!(
             (painted_stroke.r - stroke_target.r).abs() < 0.02
-                && (painted_stroke.a - 1.0).abs() < f32::EPSILON,
+                && (painted_stroke.a - stroke_target.a).abs() < f32::EPSILON,
             "the painted disabled border ({painted_stroke:?}) must match the \
              independently-derived group-opacity target ({stroke_target:?}), resolved \
              against the fill it actually paints over, not the backdrop directly"
         );
         assert!(
             (painted_label_color.r - label_target.r).abs() < 0.02
-                && (painted_label_color.a - 1.0).abs() < f32::EPSILON,
+                && (painted_label_color.a - label_target.a).abs() < f32::EPSILON,
             "the painted disabled label ({painted_label_color:?}) must match the \
              independently-derived group-opacity target ({label_target:?})"
+        );
+        // #558 vibrancy review round 6 sanity: this is the same
+        // `card_fill.a == 0.92` detail that made the hand-rolled ground
+        // truth above need real `backdrop.a`, not `1.0` — confirms this
+        // test genuinely exercises the generalized (non-1.0-bg) formula,
+        // not a degenerate case where `out_a` just happens to be `1.0`
+        // anyway.
+        assert!(
+            fill_target.a < 0.999,
+            "sanity: disabled_backdrop's own 92%-opacity must be visible in the result, or this \
+             test can't distinguish the fix from the old alpha-discarding bug — got {}",
+            fill_target.a
         );
     }
 

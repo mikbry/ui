@@ -86,6 +86,13 @@ pub use button::{button, button_with, ButtonRegions, MIN_TOUCH_TARGET_PX};
 // by this same nominal factor (#245/#270) — unaffected by #506's
 // sRGB-correct `disabled_dim` fix below, which only `Button` uses.
 pub(crate) use button::DISABLED_ALPHA_FACTOR;
+// Crate-private, test-only: #558 vibrancy review round 6's `walker.rs`
+// regression test references the real constant rather than re-deriving
+// `0.5` by hand, so a future change to the CSS group-opacity factor
+// can't silently desync the test from what `disabled_dim` actually
+// applies.
+#[cfg(test)]
+pub(crate) use button::DISABLED_CSS_ALPHA_FACTOR;
 // Crate-private: `walker::render_button` reuses the exact same disabled-dim
 // helper `components::button::button_with` applies (#506), instead of a
 // second, independently-drifting copy of the correction.
