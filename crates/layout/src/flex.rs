@@ -555,11 +555,15 @@ fn natural_width(
         return 0.0;
     };
     match &node.kind {
+        // #274 review round 4 (P1): a `Table`'s own intrinsic width must
+        // come from the same per-column negotiation `layout_table` uses,
+        // not the generic "widest single row" formula the arm below
+        // would otherwise give it — see `TableColumnPlan`'s own doc.
+        NodeKind::Table(_) => table_natural_width(tree, measure, viewport_width, node),
         NodeKind::Root
         | NodeKind::View(_)
         | NodeKind::Card(_)
         | NodeKind::ScrollArea(_)
-        | NodeKind::Table(_)
         | NodeKind::TableSection(_)
         | NodeKind::TableRow(_)
         | NodeKind::TableCell(_) => {
@@ -749,11 +753,13 @@ fn min_content_width(
         return 0.0;
     };
     match &node.kind {
+        // #274 review round 4 (P1): same reasoning as `natural_width`'s
+        // matching split arm.
+        NodeKind::Table(_) => table_min_content_width(tree, measure, viewport_width, node),
         NodeKind::Root
         | NodeKind::View(_)
         | NodeKind::Card(_)
         | NodeKind::ScrollArea(_)
-        | NodeKind::Table(_)
         | NodeKind::TableSection(_)
         | NodeKind::TableRow(_)
         | NodeKind::TableCell(_) => {
@@ -1271,47 +1277,53 @@ fn layout_container(
 /// adds. A `TableCell`'s own interior content still lays out through the
 /// ordinary generic path once its column width is decided — only the
 /// width each cell is forced to is table-specific.
-#[allow(clippy::too_many_arguments)] // same shape, and same reason, as `layout_container`'s matching allow right above.
-fn layout_table(
+struct TableRowInfo {
+    id: NodeId,
+    cells: Vec<NodeId>,
+}
+
+/// Every row's cells, plus each column's negotiated *inputs* — basis
+/// (natural width), grow flag, and max-width ceiling — aggregated once
+/// across every row. Shared by [`layout_table`] (which also runs
+/// [`distribute_main_axis`] against this to get final widths) and
+/// [`table_natural_width`]/[`table_min_content_width`] (which only need
+/// the *unconstrained* total, no `distribute_main_axis` call at all) —
+/// #274 review round 4's P1: those two intrinsic-size queries used to run
+/// through the generic container formula (widest single *row*, since a
+/// `TableRow`'s own natural width is a plain sum of its own cells) while
+/// final layout summed the widest *column* across every row — two
+/// different numbers whenever a row's wide cell and another row's wide
+/// cell don't share a column index, so an ancestor could hand this table
+/// less room than its own columns actually need and the rendered columns
+/// would overlap whatever sits next to it. Building both queries from
+/// this same per-column aggregation is what keeps them equal by
+/// construction instead of by two formulas happening to agree.
+///
+/// `sec_pad_x`/`row_pad_x` are also aggregated as a *max* across every
+/// section/row (#274 review round 4's P2): column widths are negotiated
+/// once, against one shared budget, so that budget must already have
+/// enough padding subtracted out for the most-padded row/section, the
+/// same reasoning `col_gap` (below) already uses for its own max-across-
+/// rows aggregation — a less-padded row just ends up with a little
+/// unused space on its own side rather than any row's columns
+/// overflowing the table's own box.
+struct TableColumnPlan {
+    section_rows: Vec<(NodeId, Vec<TableRowInfo>)>,
+    max_cols: usize,
+    col_gap: f32,
+    sec_pad_x: f32,
+    row_pad_x: f32,
+    basis: Vec<f32>,
+    grow: Vec<bool>,
+    ceiling: Vec<f32>,
+}
+
+fn table_column_plan(
     tree: &AppTree,
     measure: &dyn LeafMeasure,
     viewport_width: f32,
     node: &Node,
-    avail_width: f32,
-    avail_height: Option<f32>,
-    force_width: bool,
-    force_height: bool,
-) -> ComputedNode {
-    let style = &node.resolved;
-    let pad_x = padding_x_px(style);
-    let pad_y = padding_y_px(style);
-
-    let mut box_width = if force_width {
-        avail_width.max(0.0)
-    } else {
-        explicit_width_px(style).unwrap_or_else(|| avail_width.max(0.0))
-    };
-    if let Some(max) = max_width_px(style) {
-        box_width = box_width.min(max);
-    }
-    let inner_width = (box_width - pad_x * 2.0).max(0.0);
-
-    let explicit = explicit_height_px(style);
-    let definite_target = if force_height {
-        avail_height
-    } else {
-        explicit.or(if style.height_auto {
-            None
-        } else {
-            avail_height
-        })
-    };
-
-    struct TableRowInfo {
-        id: NodeId,
-        cells: Vec<NodeId>,
-    }
-
+) -> TableColumnPlan {
     let sections = visible_children(tree, measure, viewport_width, node);
     let section_rows: Vec<(NodeId, Vec<TableRowInfo>)> = sections
         .iter()
@@ -1349,75 +1361,240 @@ fn layout_table(
         })
         .fold(0.0_f32, f32::max);
 
-    let col_widths: Vec<f32> = if max_cols == 0 {
-        Vec::new()
-    } else {
-        let mut basis = vec![0.0_f32; max_cols];
-        let mut grow = vec![false; max_cols];
-        let mut ceiling = vec![f32::INFINITY; max_cols];
-        for row in &all_rows {
-            for (j, &cell_id) in row.cells.iter().enumerate() {
-                let w = natural_width(tree, measure, viewport_width, cell_id);
-                basis[j] = basis[j].max(w);
-                let cell_style = &tree.get(cell_id).expect("cell must exist").resolved;
-                grow[j] |= cell_style.flex_grow;
-                if let Some(m) = max_width_px(cell_style) {
-                    ceiling[j] = ceiling[j].min(m);
-                }
+    let sec_pad_x = sections
+        .iter()
+        .map(|&sec_id| padding_x_px(&tree.get(sec_id).expect("section must exist").resolved))
+        .fold(0.0_f32, f32::max);
+    let row_pad_x = all_rows
+        .iter()
+        .map(|r| padding_x_px(&tree.get(r.id).expect("row must exist").resolved))
+        .fold(0.0_f32, f32::max);
+
+    let mut basis = vec![0.0_f32; max_cols];
+    let mut grow = vec![false; max_cols];
+    let mut ceiling = vec![f32::INFINITY; max_cols];
+    for row in &all_rows {
+        for (j, &cell_id) in row.cells.iter().enumerate() {
+            let w = natural_width(tree, measure, viewport_width, cell_id);
+            basis[j] = basis[j].max(w);
+            let cell_style = &tree.get(cell_id).expect("cell must exist").resolved;
+            grow[j] |= cell_style.flex_grow;
+            if let Some(m) = max_width_px(cell_style) {
+                ceiling[j] = ceiling[j].min(m);
             }
         }
+    }
 
-        let gaps_total = col_gap * max_cols.saturating_sub(1) as f32;
-        let free = inner_width - basis.iter().sum::<f32>() - gaps_total;
+    TableColumnPlan {
+        section_rows,
+        max_cols,
+        col_gap,
+        sec_pad_x,
+        row_pad_x,
+        basis,
+        grow,
+        ceiling,
+    }
+}
 
-        // `min_content_width` is a full recursive subtree walk — same
-        // `layout_row_children` discipline of only paying for it once
-        // shrinking is actually happening.
-        let floor: Vec<f32> = if free < 0.0 {
-            let mut floor = vec![0.0_f32; max_cols];
-            for row in &all_rows {
-                for (j, &cell_id) in row.cells.iter().enumerate() {
-                    let m = min_content_width(tree, measure, viewport_width, cell_id);
-                    floor[j] = floor[j].max(m);
-                }
+/// Each column's shrink floor (#274 review round 4's P2): a cell's own
+/// `min_content_width`, *unless* it's `shrink-0` (#374), in which case it
+/// must never shrink below its own basis at all — the same distinction
+/// `layout_row_children`'s `line_min` computation already draws for an
+/// ordinary row's children, just aggregated as a column's own max across
+/// every row the cell could appear in, same as `basis`/`ceiling` above.
+/// Only called once a table is actually shrinking (`layout_row_children`'s
+/// own discipline: `min_content_width` is a full recursive subtree walk,
+/// not worth paying for otherwise).
+fn table_column_floor(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    plan: &TableColumnPlan,
+) -> Vec<f32> {
+    let mut floor = vec![0.0_f32; plan.max_cols];
+    for (_, rows) in &plan.section_rows {
+        for row in rows {
+            for (j, &cell_id) in row.cells.iter().enumerate() {
+                let cell_style = &tree.get(cell_id).expect("cell must exist").resolved;
+                let m = if cell_style.shrink_0 {
+                    natural_width(tree, measure, viewport_width, cell_id)
+                } else {
+                    min_content_width(tree, measure, viewport_width, cell_id)
+                };
+                floor[j] = floor[j].max(m);
             }
-            floor
-        } else {
-            vec![0.0_f32; max_cols]
-        };
+        }
+    }
+    floor
+}
 
-        // One synthetic `ChildPlan` per column: `id` is never read by
-        // `distribute_main_axis` itself, so any real cell id in that
-        // column is a safe placeholder. Every column is `is_view` (a
-        // `TableCell` is always a container, see `is_container`), so every
-        // column is eligible to shrink, matching a real row's own cells.
-        let col_plans: Vec<ChildPlan> = (0..max_cols)
-            .map(|j| {
-                let placeholder = all_rows
-                    .iter()
-                    .find_map(|r| r.cells.get(j).copied())
-                    .expect("every column index below max_cols has at least one cell");
-                ChildPlan {
-                    id: placeholder,
-                    is_view: true,
-                    shrink_to_zero: false,
-                    shrink_0: false,
-                    flex_grow: grow[j],
-                    mt_auto: false,
-                    mx_auto: false,
-                }
-            })
-            .collect();
+/// The column widths [`layout_table`] would settle on, given `budget`
+/// pixels to distribute (already the table's own content width *minus*
+/// `plan`'s aggregated section/row padding — the caller's job, since
+/// [`table_natural_width`] and [`layout_table`] derive `budget`
+/// differently: the former has no `avail_width` to shrink against at
+/// all, so it always resolves at `free == 0`, every column exactly at
+/// its own basis).
+fn resolve_table_column_widths(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    plan: &TableColumnPlan,
+    budget: f32,
+) -> Vec<f32> {
+    if plan.max_cols == 0 {
+        return Vec::new();
+    }
 
-        let mut widths = basis;
-        distribute_main_axis(&col_plans, &mut widths, &floor, &ceiling, free);
-        widths
+    let gaps_total = plan.col_gap * plan.max_cols.saturating_sub(1) as f32;
+    let free = budget - plan.basis.iter().sum::<f32>() - gaps_total;
+
+    let floor = if free < 0.0 {
+        table_column_floor(tree, measure, viewport_width, plan)
+    } else {
+        vec![0.0_f32; plan.max_cols]
     };
 
-    let mut children: Vec<(NodeId, Point, ComputedNode)> = Vec::with_capacity(sections.len());
+    let all_rows: Vec<&TableRowInfo> = plan
+        .section_rows
+        .iter()
+        .flat_map(|(_, rows)| rows.iter())
+        .collect();
+
+    // One synthetic `ChildPlan` per column: `id` is never read by
+    // `distribute_main_axis` itself, so any real cell id in that column
+    // is a safe placeholder. Every column is `is_view` (a `TableCell` is
+    // always a container, see `is_container`), so every column is
+    // eligible to shrink, matching a real row's own cells — the actual
+    // shrink *floor* each column gets is `floor` above, not this flag.
+    let col_plans: Vec<ChildPlan> = (0..plan.max_cols)
+        .map(|j| {
+            let placeholder = all_rows
+                .iter()
+                .find_map(|r| r.cells.get(j).copied())
+                .expect("every column index below max_cols has at least one cell");
+            ChildPlan {
+                id: placeholder,
+                is_view: true,
+                shrink_to_zero: false,
+                shrink_0: false,
+                flex_grow: plan.grow[j],
+                mt_auto: false,
+                mx_auto: false,
+            }
+        })
+        .collect();
+
+    let mut widths = plan.basis.clone();
+    distribute_main_axis(&col_plans, &mut widths, &floor, &plan.ceiling, free);
+    widths
+}
+
+/// A `Table`'s intrinsic (shrink-to-fit) width — see [`TableColumnPlan`]'s
+/// own doc for why this must stay derived from the exact same per-column
+/// aggregation [`layout_table`] negotiates from, not the generic
+/// container formula every other container arm uses.
+fn table_natural_width(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    node: &Node,
+) -> f32 {
+    let style = &node.resolved;
+    if let Some(w) = explicit_width_px(style) {
+        return match max_width_px(style) {
+            Some(max) => w.min(max),
+            None => w,
+        };
+    }
+    let pad_x = padding_x_px(style);
+    let plan = table_column_plan(tree, measure, viewport_width, node);
+    let gaps_total = plan.col_gap * plan.max_cols.saturating_sub(1) as f32;
+    let mut width = pad_x * 2.0
+        + plan.sec_pad_x * 2.0
+        + plan.row_pad_x * 2.0
+        + plan.basis.iter().sum::<f32>()
+        + gaps_total;
+    if let Some(max) = max_width_px(style) {
+        width = width.min(max);
+    }
+    width
+}
+
+/// A `Table`'s min-content (narrowest-without-dropping-below-any-column's-
+/// own-floor) width — the shrink-floor analogue of [`table_natural_width`],
+/// same reason.
+fn table_min_content_width(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    node: &Node,
+) -> f32 {
+    let style = &node.resolved;
+    let pad_x = padding_x_px(style);
+    let plan = table_column_plan(tree, measure, viewport_width, node);
+    let floor = table_column_floor(tree, measure, viewport_width, &plan);
+    let gaps_total = plan.col_gap * plan.max_cols.saturating_sub(1) as f32;
+    pad_x * 2.0
+        + plan.sec_pad_x * 2.0
+        + plan.row_pad_x * 2.0
+        + floor.iter().sum::<f32>()
+        + gaps_total
+}
+
+#[allow(clippy::too_many_arguments)] // same shape, and same reason, as `layout_container`'s matching allow right above.
+fn layout_table(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    node: &Node,
+    avail_width: f32,
+    avail_height: Option<f32>,
+    force_width: bool,
+    force_height: bool,
+) -> ComputedNode {
+    let style = &node.resolved;
+    let pad_x = padding_x_px(style);
+    let pad_y = padding_y_px(style);
+
+    let mut box_width = if force_width {
+        avail_width.max(0.0)
+    } else {
+        explicit_width_px(style).unwrap_or_else(|| avail_width.max(0.0))
+    };
+    if let Some(max) = max_width_px(style) {
+        box_width = box_width.min(max);
+    }
+    let inner_width = (box_width - pad_x * 2.0).max(0.0);
+
+    let explicit = explicit_height_px(style);
+    let definite_target = if force_height {
+        avail_height
+    } else {
+        explicit.or(if style.height_auto {
+            None
+        } else {
+            avail_height
+        })
+    };
+
+    let plan = table_column_plan(tree, measure, viewport_width, node);
+    // #274 review round 4's P2: the budget columns are negotiated against
+    // must already have room for the most-padded section/row carved out
+    // of it — `plan.sec_pad_x`/`plan.row_pad_x` are a max across every
+    // section/row, same conservative aggregation `plan.col_gap` already
+    // uses, so no row's own padding is ever double-counted (once here,
+    // implicitly again were a per-row budget used instead).
+    let budget = (inner_width - plan.sec_pad_x * 2.0 - plan.row_pad_x * 2.0).max(0.0);
+    let col_widths = resolve_table_column_widths(tree, measure, viewport_width, &plan, budget);
+    let col_gap = plan.col_gap;
+
+    let mut children: Vec<(NodeId, Point, ComputedNode)> =
+        Vec::with_capacity(plan.section_rows.len());
     let mut cursor_y = pad_y;
     let section_gap = gap_px(style, Direction::Column);
-    for (idx, (sec_id, rows)) in section_rows.into_iter().enumerate() {
+    for (idx, (sec_id, rows)) in plan.section_rows.into_iter().enumerate() {
         if idx > 0 && section_gap > 0.0 {
             cursor_y += section_gap;
         }
@@ -1435,15 +1612,20 @@ fn layout_table(
             let row_style = &tree.get(row.id).expect("row must exist").resolved;
             let row_pad_x = padding_x_px(row_style);
             let row_pad_y = padding_y_px(row_style);
-            let row_gap = gap_px(row_style, Direction::Row);
 
             let mut cell_children: Vec<(NodeId, Point, ComputedNode)> =
                 Vec::with_capacity(row.cells.len());
             let mut cursor_x = row_pad_x;
             let mut row_content_height = 0.0_f32;
             for (j, &cell_id) in row.cells.iter().enumerate() {
-                if j > 0 && row_gap > 0.0 {
-                    cursor_x += row_gap;
+                // #274 review round 4's P2: the gap used *here* must be
+                // the same shared `col_gap` the budget above negotiated
+                // columns against — a row with its own, different `gap-*`
+                // class must not quietly shift its own cells relative to
+                // every other row's, the same reason each row no longer
+                // reads its own padding for the column *budget* either.
+                if j > 0 && col_gap > 0.0 {
+                    cursor_x += col_gap;
                 }
                 let w = col_widths.get(j).copied().unwrap_or(0.0);
                 let computed =
