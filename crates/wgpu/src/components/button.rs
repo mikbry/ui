@@ -1015,6 +1015,90 @@ mod tests {
         );
     }
 
+    /// #558 vibrancy review round 12, Finding 2: the structural half of
+    /// the fix — `disabled && supports_disabled_layers` must defer to a
+    /// `Scene::push_layer` span painted at undimmed *enabled* colors,
+    /// never fall through to the CPU-baked `disabled_dim` path above.
+    /// Runs under both `slug` on and off (`first_fill` already branches on
+    /// `Primitive::Quad`/`Primitive::VectorPath`) — the GPU pixel test in
+    /// `render::disabled_layer`'s `mod gpu` only compile-checks under one
+    /// feature combination per CI job, so this is the one test that would
+    /// have caught a slug-only or quad-only regression on every CI leg,
+    /// not only on the GPU-offscreen runner.
+    #[test]
+    fn disabled_button_with_layer_support_brackets_undimmed_chrome_in_a_push_pop_layer_pair() {
+        let theme = WgpuTheme::default();
+        let style = theme.button_style(ButtonVariant::Default, ButtonSize::Default);
+        let rect = small_rect();
+
+        let mut enabled_scene = Scene::new(Size::new(200.0, 80.0));
+        button_with(
+            &mut enabled_scene,
+            rect,
+            "Go",
+            ButtonState::Idle,
+            false,
+            false,
+            &style,
+            false,
+        );
+        let enabled_fill = first_fill(&enabled_scene).expect("an enabled button must paint a fill");
+
+        let mut scene = Scene::new(Size::new(200.0, 80.0));
+        let regions = button_with(
+            &mut scene,
+            rect,
+            "Go",
+            ButtonState::Idle,
+            true,
+            false,
+            &style,
+            true,
+        );
+
+        let push_index = scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushLayer(_)))
+            .expect(
+                "disabled + supports_disabled_layers: true must push a layer, not fall \
+                 through to the CPU-baked disabled_dim path",
+            );
+        let pop_index = scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopLayer))
+            .expect("a pushed layer must be popped");
+        assert!(
+            push_index < pop_index,
+            "PushLayer must precede its matching PopLayer"
+        );
+
+        #[cfg(not(feature = "slug"))]
+        let fill_of = |p: &Primitive| match p {
+            Primitive::Quad(q) => Some(q.fill),
+            _ => None,
+        };
+        #[cfg(feature = "slug")]
+        let fill_of = |p: &Primitive| match p {
+            Primitive::VectorPath(v) => v.fill_color,
+            _ => None,
+        };
+        let bracketed_fill = scene.primitives[push_index..pop_index]
+            .iter()
+            .find_map(fill_of)
+            .expect("the layer must bracket a fill-bearing chrome primitive");
+        assert_eq!(
+            bracketed_fill, enabled_fill,
+            "chrome inside the layer must paint at the real, undimmed enabled color — \
+             dimming is deferred to the GPU compositor at render time, not baked here"
+        );
+        assert!(
+            regions.hit_rect.is_none(),
+            "a disabled button must still expose no hit rect, layer or not"
+        );
+    }
+
     #[test]
     fn disabled_button_dims_fill_and_label_and_returns_no_hit_rect() {
         let theme = WgpuTheme::default();

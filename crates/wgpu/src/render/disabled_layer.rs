@@ -747,13 +747,29 @@ mod tests {
                     "disabled + supports_disabled_layers: true must push a layer, not \
                      CPU-bake disabled_dim against the opaque disabled_backdrop guess",
                 );
-            let painted_fill = scene.primitives[push_index..]
+            let pop_index = scene
+                .primitives
                 .iter()
-                .find_map(|p| match p {
-                    Primitive::Quad(q) => Some(q.fill),
-                    _ => None,
-                })
-                .expect("the layer must bracket a Quad with the button's real fill");
+                .position(|p| matches!(p, Primitive::PopLayer))
+                .expect("a pushed layer must be popped");
+            // `slug` on paints chrome as a `VectorPath` (`fill_color`), `slug`
+            // off as a triangulated `Quad` (`fill`) — this job runs both
+            // (`gpu-tests` and `gpu-tests,slug`), so the extraction must
+            // handle either, scoped to strictly inside the layer span.
+            #[cfg(not(feature = "slug"))]
+            let bracketed_fill = |p: &Primitive| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            };
+            #[cfg(feature = "slug")]
+            let bracketed_fill = |p: &Primitive| match p {
+                Primitive::VectorPath(v) => v.fill_color,
+                _ => None,
+            };
+            let painted_fill = scene.primitives[push_index..pop_index]
+                .iter()
+                .find_map(bracketed_fill)
+                .expect("the layer must bracket a fill-bearing chrome primitive");
             assert_eq!(
                 painted_fill, style.idle_fill,
                 "inside the layer, the painted fill must be the real, undimmed enabled \

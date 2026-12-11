@@ -188,6 +188,7 @@ fn button_vector_vs_triangulated() {
         false,
         false,
         &style,
+        false,
     );
     let vec_pixels = render_vector(&renderer, &adapter, &vec_scene);
 
