@@ -2610,11 +2610,18 @@ impl WgpuTheme {
         }
     }
 
-    /// Resolve `(variant, size)` to a concrete [`BadgeStyle`]. Mirrors the
-    /// cva-style shape of [`Self::button_style`]: variant picks colour
-    /// tokens, size picks corner radius / padding / label text style.
-    pub fn badge_style(&self, variant: BadgeVariant, size: BadgeSize) -> BadgeStyle {
-        let (corner_radius, padding, label_text) = match size {
+    /// The `size`-only slice of [`Self::badge_style`]'s own resolution
+    /// (#654 review follow-up) — corner radius, padding, and label text
+    /// style all come from `size` alone there; `variant` only ever picks
+    /// colors (fill/stroke/label color), never any of these three. Split
+    /// out so a caller that needs a badge's real content box — `padding`
+    /// plus a real-glyph-measured label width/height, same shape as
+    /// [`Self::toggle`]'s own label sizing — doesn't have to resolve or
+    /// thread a [`BadgeVariant`] through just to get there (`measure_custom`'s
+    /// `"badge"` arm and `BadgeRenderer::render`, neither of which paints
+    /// anything colour-dependent at this step).
+    pub(crate) fn badge_label_metrics(&self, size: BadgeSize) -> (f32, Insets, TextStyle) {
+        match size {
             BadgeSize::Default => (
                 self.tokens.spacing.radius_compact,
                 Insets::symmetric(8.0, 2.0),
@@ -2633,7 +2640,14 @@ impl WgpuTheme {
                     ..self.body_style()
                 },
             ),
-        };
+        }
+    }
+
+    /// Resolve `(variant, size)` to a concrete [`BadgeStyle`]. Mirrors the
+    /// cva-style shape of [`Self::button_style`]: variant picks colour
+    /// tokens, size picks corner radius / padding / label text style.
+    pub fn badge_style(&self, variant: BadgeVariant, size: BadgeSize) -> BadgeStyle {
+        let (corner_radius, padding, label_text) = self.badge_label_metrics(size);
 
         match variant {
             BadgeVariant::Default => BadgeStyle {
