@@ -908,6 +908,103 @@ mod tests {
     }
 
     #[test]
+    fn a_shrink_0_cells_floor_overrides_another_rows_tighter_max_w_ceiling() {
+        // #274 review round 6: round 5's basis-to-ceiling clamp (see the
+        // test just above) went too far once a `shrink-0` cell is
+        // involved — a `max-w-10` cell's 40px ceiling in one row must
+        // not drag a *different* row's `w-20 shrink-0` cell in the same
+        // column down below its own required 80px, overlapping the next
+        // column (which the review reproduced starting at x=40 while the
+        // shrink-0 cell's own content still rendered out to x=80).
+        // `shrink-0`'s own "never shrinks" contract has to outrank
+        // another cell's independent `max-w-*` preference.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let w20 = || mikui_runtime::StyleClass::from_str("w-20".to_string());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row_a = tree.push_table_row_unchecked(body, empty_class());
+        let a0 = tree.push_table_cell_unchecked(
+            row_a,
+            mikui_runtime::TableCellKind::Data,
+            mikui_runtime::StyleClass::from_str("max-w-10".to_string()),
+        );
+        let a1 = tree.push_table_cell_unchecked(row_a, mikui_runtime::TableCellKind::Data, w20());
+
+        let row_b = tree.push_table_row_unchecked(body, empty_class());
+        let b0 = tree.push_table_cell_unchecked(
+            row_b,
+            mikui_runtime::TableCellKind::Data,
+            mikui_runtime::StyleClass::from_str("w-20 shrink-0".to_string()),
+        );
+        let b1 = tree.push_table_cell_unchecked(row_b, mikui_runtime::TableCellKind::Data, w20());
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+        let b0_width = result.get(b0).unwrap().size.width;
+        assert!(
+            (b0_width - 80.0).abs() < 0.01,
+            "the w-20 shrink-0 cell must keep its full 80px basis even \
+             though another row's max-w-10 cell shares its column, got {b0_width}"
+        );
+        let a1_x = result.get(a1).unwrap().origin.x;
+        let b1_x = result.get(b1).unwrap().origin.x;
+        assert!(
+            (a1_x - 80.0).abs() < 0.01 && (b1_x - 80.0).abs() < 0.01,
+            "the second column must start at x=80 in both rows (the \
+             shrink-0 cell's own required width), not x=40, got \
+             a1_x={a1_x} b1_x={b1_x}"
+        );
+        let a0_width = result.get(a0).unwrap().size.width;
+        assert!(
+            (a0_width - 40.0).abs() < 0.01,
+            "the max-w-10 cell must still render narrower than its own \
+             column, at its own 40px ceiling, got {a0_width}"
+        );
+    }
+
+    #[test]
+    fn a_table_rows_own_explicit_height_is_not_overridden_by_its_content() {
+        // #274 review round 6: `layout_table`'s hand-rolled row/section
+        // stacking never consulted `explicit_height_px` at all — only
+        // the row's own *content* height fed `row_height`, unlike every
+        // other container (`layout_container`'s `own_height`), which
+        // resolves `explicit_height_px(style).unwrap_or(content)`. An
+        // `h-16` (64px) row with short content rendered at its content's
+        // own much smaller height instead.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row = tree.push_table_row_unchecked(
+            body,
+            mikui_runtime::StyleClass::from_str("h-16".to_string()),
+        );
+        let cell =
+            tree.push_table_cell_unchecked(row, mikui_runtime::TableCellKind::Data, empty_class());
+        tree.push_text(cell, "", TextVariant::Body, "").unwrap();
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+        let row_height = result.get(row).unwrap().size.height;
+        assert!(
+            (row_height - 64.0).abs() < 0.01,
+            "an h-16 row must render at its own explicit 64px, not its \
+             content's much smaller height, got {row_height}"
+        );
+    }
+
+    #[test]
     fn max_w_4xl_container_goes_full_width_on_a_narrow_viewport() {
         let showcase = build_showcase_tree();
         let measure = FakeMeasure::new();

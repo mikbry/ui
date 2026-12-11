@@ -31,6 +31,7 @@ use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, NodeId, NodeKind, ResolvedStyle, TableSectionKind,
     TextVariant,
 };
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
 
 /// Console-side projection of a runtime `Button` node.
@@ -1294,15 +1295,15 @@ fn push_table_lines(
 
 /// Replace every control character (`\n`, `\t`, a bare `\r`, …) in a
 /// flattened cell string with a plain space (#274 review round 3).
-/// `push_table_lines`'s own width accounting (`UnicodeWidthStr::width`,
+/// `push_table_lines`'s own width accounting (`display_width`,
 /// `fit_to_width`'s column-counting truncation) only holds if every cell
 /// is genuinely one printable line — a `"first\nsecond"` cell's embedded
 /// newline reached the terminal as a literal cursor move when printed,
-/// so the row's own accounted width (`natural = UnicodeWidthStr::width`,
-/// which still only sees "first" up to the control byte visually) no
-/// longer matched what the terminal actually did with it, corrupting
-/// every row printed after it. A space, not an empty string, keeps the
-/// two halves from fusing into one unreadable word.
+/// so the row's own accounted width (`natural = display_width`, which
+/// still only sees "first" up to the control byte visually) no longer
+/// matched what the terminal actually did with it, corrupting every row
+/// printed after it. A space, not an empty string, keeps the two halves
+/// from fusing into one unreadable word.
 fn sanitize_cell_text(s: String) -> String {
     if s.chars().any(|c| c.is_control()) {
         s.chars()
@@ -1329,28 +1330,54 @@ fn clamp_line_width(s: String, max_width: usize) -> String {
 /// own fits-already check must all agree on exactly how wide a string
 /// is, the same "one shared measurement, not several that can drift"
 /// discipline `TableColumnPlan` already enforces for the px-based
-/// backends (#274 review round 4's P1). Plain [`UnicodeWidthStr::width`]
-/// measures a base glyph and a trailing emoji variation selector
-/// (`U+FE0F`) as two separate codepoints (1 + 0 = 1 column), but every
-/// terminal this project targets paints that *pair* as one double-width
-/// emoji glyph once the selector forces emoji presentation — undercounting
-/// it let a cell like `"♥️abc"` truncate to `"♥️…"`, which measured as 2
-/// columns by the old per-codepoint sum while actually painting 3.
+/// backends (#274 review round 4's P1).
+///
+/// Review round 6: measuring by raw `char` at all — even with round 5's
+/// ad hoc variation-selector peeking — still measures one *codepoint* at
+/// a time, not the one *grapheme cluster* (UAX #29) a terminal actually
+/// paints as a single glyph. A ZWJ-joined sequence (`👩‍💻`, three
+/// codepoints) or a skin-tone-modified emoji (`👍🏽`, two codepoints)
+/// both undercounted (and could get split mid-cluster by truncation) the
+/// same way a bare variation-selector pair did before round 5. Summing
+/// [`unicode_segmentation`]'s own extended grapheme clusters, each
+/// scored by [`grapheme_width`], covers every one of these at once.
 fn display_width(s: &str) -> usize {
-    let mut total = 0usize;
-    let mut chars = s.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if matches!(chars.peek(), Some('\u{FE0F}')) {
-            chars.next();
-            total += 2;
-        } else if matches!(chars.peek(), Some('\u{FE0E}')) {
-            chars.next();
-            total += UnicodeWidthChar::width(ch).unwrap_or(0).min(1);
-        } else {
-            total += UnicodeWidthChar::width(ch).unwrap_or(0);
-        }
+    s.graphemes(true).map(grapheme_width).sum()
+}
+
+/// One extended grapheme cluster's terminal display width (#274 review
+/// round 6). A cluster of exactly one codepoint is just that codepoint's
+/// own [`UnicodeWidthChar::width`]. A multi-codepoint cluster is either:
+/// an explicit text-presentation selector (`U+FE0E`) forcing narrow (1);
+/// an ordinary base glyph plus a zero-width *combining* mark, which
+/// keeps the base's own width; or an emoji-forming join (a trailing
+/// variation selector `U+FE0F`, a `U+200D` ZWJ joining two emoji, a
+/// skin-tone modifier, or a flag's regional-indicator pair) — every
+/// terminal this project targets paints any of those as one
+/// double-width glyph, regardless of what its individual codepoints
+/// would sum to on their own.
+fn grapheme_width(g: &str) -> usize {
+    let mut chars = g.chars();
+    let Some(first) = chars.next() else {
+        return 0;
+    };
+    if chars.clone().next().is_none() {
+        return UnicodeWidthChar::width(first).unwrap_or(0);
     }
-    total
+    if g.contains('\u{FE0E}') {
+        return 1;
+    }
+    let is_emoji_join = |c: char| {
+        c == '\u{200D}'
+            || c == '\u{FE0F}'
+            || ('\u{1F3FB}'..='\u{1F3FF}').contains(&c)
+            || ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
+    };
+    if chars.any(is_emoji_join) {
+        2
+    } else {
+        UnicodeWidthChar::width(first).unwrap_or(0)
+    }
 }
 
 /// Render one row's cells, each padded/truncated to its negotiated column
@@ -1379,26 +1406,17 @@ fn fit_to_width(s: &str, width: usize) -> String {
     let keep = width - 1;
     let mut truncated = String::new();
     let mut used = 0usize;
-    let mut chars = s.chars().peekable();
-    while let Some(ch) = chars.next() {
-        // #274 review round 5: a base glyph plus its trailing emoji
-        // variation selector is one unbreakable, double-width cluster for
-        // truncation purposes too — see `display_width`'s own doc.
-        let (cluster_len, cw) = if matches!(chars.peek(), Some('\u{FE0F}')) {
-            (2, 2)
-        } else if matches!(chars.peek(), Some('\u{FE0E}')) {
-            (2, UnicodeWidthChar::width(ch).unwrap_or(0).min(1))
-        } else {
-            (1, UnicodeWidthChar::width(ch).unwrap_or(0))
-        };
-        if used + cw > keep {
+    // #274 review round 6: truncate whole grapheme clusters, never a
+    // cluster's own codepoints individually — splitting a ZWJ sequence
+    // or a skin-tone pair mid-cluster would leave a dangling joiner or
+    // modifier with no base to attach to. See `display_width`'s own doc.
+    for g in s.graphemes(true) {
+        let gw = grapheme_width(g);
+        if used + gw > keep {
             break;
         }
-        truncated.push(ch);
-        if cluster_len == 2 {
-            truncated.push(chars.next().expect("peeked Some above"));
-        }
-        used += cw;
+        truncated.push_str(g);
+        used += gw;
     }
     format!("{truncated}{}…", " ".repeat(keep - used))
 }
@@ -2730,6 +2748,83 @@ mod tests {
 
         let build = || {
             Mikui::new().child(Table::new().row(CoreTableRow::new().cell(TableCell::text("♥️abc"))))
+        };
+
+        for term_width in 1..=10usize {
+            let app = build();
+            let mut layout = Vec::new();
+            let mut selectables = Vec::new();
+            walk_tree(
+                app.tree(),
+                &mut layout,
+                &mut selectables,
+                ScrollWindow::default(),
+                term_width,
+            );
+
+            for line in &layout {
+                if let Line::TableRow(text) = line {
+                    let width = display_width(text.as_str());
+                    assert!(
+                        width <= term_width,
+                        "term_width={term_width} produced a {width}-column-wide \
+                         line: {text:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn display_width_treats_a_zwj_sequence_and_a_skin_tone_emoji_as_one_double_width_glyph() {
+        // #274 review round 6: round 5's variation-selector-only peek
+        // still measured "👩‍💻" (WOMAN, ZWJ, PERSONAL COMPUTER) and
+        // "👍🏽" (THUMBS UP, skin-tone modifier) one *codepoint* at a
+        // time -- 3 and 2 columns respectively under plain per-codepoint
+        // summing -- rather than as the one double-width glyph each
+        // sequence actually paints as in every terminal this project
+        // targets.
+        assert_eq!(display_width("👩‍💻"), 2);
+        assert_eq!(display_width("👍🏽"), 2);
+        assert_eq!(display_width("👩‍💻👍🏽"), 4);
+    }
+
+    #[test]
+    fn fit_to_width_never_splits_a_zwj_sequence_mid_cluster() {
+        // #274 review round 6: truncating by raw `char` could cut a ZWJ
+        // sequence in half, leaving a dangling joiner or base codepoint
+        // with no join partner -- the review's own "truncation can also
+        // split a sequence" finding.
+        let truncated = fit_to_width("👩‍💻abc", 3);
+        assert_eq!(
+            display_width(&truncated),
+            3,
+            "truncated={truncated:?} must measure exactly 3 columns"
+        );
+        assert!(
+            truncated.starts_with("👩‍💻") || !truncated.contains('\u{200D}'),
+            "must never contain a dangling ZWJ with no join partner: {truncated:?}"
+        );
+
+        // When the budget can't even fit the cluster once ellipsis is
+        // reserved, the whole cluster must be dropped, not split.
+        let too_narrow = fit_to_width("👩‍💻abc", 1);
+        assert!(
+            !too_narrow.contains('\u{200D}'),
+            "a 1-column budget can't fit any part of the cluster: {too_narrow:?}"
+        );
+    }
+
+    #[test]
+    fn table_cells_with_zwj_and_skin_tone_emoji_never_exceed_the_terminal_width() {
+        // #274 review round 6: the same end-to-end property the variation-
+        // selector regression above checks, for the two other emoji-
+        // forming join mechanisms the review flagged.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let build = || {
+            Mikui::new()
+                .child(Table::new().row(CoreTableRow::new().cell(TableCell::text("👩‍💻👍🏽xy"))))
         };
 
         for term_width in 1..=10usize {

@@ -1373,6 +1373,7 @@ fn table_column_plan(
     let mut basis = vec![0.0_f32; max_cols];
     let mut grow = vec![false; max_cols];
     let mut ceiling = vec![f32::INFINITY; max_cols];
+    let mut shrink_0_floor = vec![0.0_f32; max_cols];
     for row in &all_rows {
         for (j, &cell_id) in row.cells.iter().enumerate() {
             let w = natural_width(tree, measure, viewport_width, cell_id);
@@ -1381,6 +1382,11 @@ fn table_column_plan(
             grow[j] |= cell_style.flex_grow;
             if let Some(m) = max_width_px(cell_style) {
                 ceiling[j] = ceiling[j].min(m);
+            }
+            // #274 review round 6: a `shrink-0` cell's own basis is a
+            // hard *floor* on its column — see the clamp below.
+            if cell_style.shrink_0 {
+                shrink_0_floor[j] = shrink_0_floor[j].max(w);
             }
         }
     }
@@ -1399,8 +1405,20 @@ fn table_column_plan(
     // here — once, for every consumer (`layout_table`, `table_natural_width`,
     // `table_min_content_width` alike) — means the column's resolved width
     // can never conflict with a narrower `max-w-*` cell to begin with.
+    //
+    // #274 review round 6: that clamp alone went too far — a `w-20
+    // shrink-0` cell in one row must never shrink below its own 80px
+    // basis at all, not even because a *different* row's `max-w-10` cell
+    // in the same column asks for a 40px ceiling. `shrink-0`'s own
+    // "never shrinks" contract is a stronger, independent constraint
+    // than any other cell's `max-w-*` preference, so it must win: widen
+    // the effective ceiling up to the column's own `shrink_0_floor`
+    // before clamping `basis` against it. The `max-w-10` cell still ends
+    // up narrower than its own column (expected — see `ceiling`'s own
+    // doc above), it just no longer drags the whole column, and the
+    // shrink-0 cell with it, down below what the shrink-0 cell requires.
     for j in 0..max_cols {
-        basis[j] = basis[j].min(ceiling[j]);
+        basis[j] = basis[j].min(ceiling[j].max(shrink_0_floor[j]));
     }
 
     TableColumnPlan {
@@ -1667,7 +1685,15 @@ fn layout_table(
             let row_width = col_widths.iter().sum::<f32>()
                 + col_gap * col_widths.len().saturating_sub(1) as f32
                 + plan.row_pad_x * 2.0;
-            let row_height = row_content_height + row_pad_y * 2.0;
+            // #274 review round 6: a `TableRow`'s own explicit `h-*` was
+            // never consulted at all here — only its *content*'s height
+            // fed `row_height`, the same "own size" field every other
+            // container (`layout_container`'s `own_height`) already
+            // resolves as `explicit_height_px(style).unwrap_or(content)`.
+            // An `h-16` row rendered at its content's own (much smaller)
+            // height instead of the full 64px the class asked for.
+            let row_height =
+                explicit_height_px(row_style).unwrap_or(row_content_height + row_pad_y * 2.0);
             row_children.push((
                 row.id,
                 Point::new(0.0, row_cursor_y),
@@ -1686,7 +1712,10 @@ fn layout_table(
         // their columns exactly the way a padded row did against an
         // unpadded one.
         let section_width = (inner_width - plan.sec_pad_x * 2.0).max(0.0);
-        let section_height = row_cursor_y + sec_pad_y;
+        // #274 review round 6: the same explicit-height gap fixed on
+        // `TableRow` above applies to `TableSection` one level up too —
+        // not separately reported, but the identical defect.
+        let section_height = explicit_height_px(sec_style).unwrap_or(row_cursor_y + sec_pad_y);
         children.push((
             sec_id,
             Point::new(plan.sec_pad_x, cursor_y),
