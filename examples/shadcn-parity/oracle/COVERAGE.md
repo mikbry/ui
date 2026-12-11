@@ -10,22 +10,22 @@ classes; see mikui-wgpu's own conformance_known_gaps.rs for those).
 
 | component / state | web | wgpu-light | wgpu-dark | console |
 |---|---|---|---|---|
-| card | GAP | GAP | GAP | N/A |
-| card-header | GAP | UNSUPPORTED | UNSUPPORTED | N/A |
+| card | PASS | GAP | GAP | N/A |
+| card-header | PASS | UNSUPPORTED | UNSUPPORTED | N/A |
 | card-title | PASS | PASS | PASS | N/A |
-| card-description | GAP | PASS | PASS | N/A |
+| card-description | PASS | PASS | PASS | N/A |
 | card-content | PASS | PASS | PASS | N/A |
 | card-footer | PASS | UNSUPPORTED | UNSUPPORTED | N/A |
-| card-footer-cancel (button, outline) | GAP | GAP | GAP | N/A |
-| card-footer-invite (button, default) | GAP | PASS | PASS | N/A |
-| button-default | GAP | PASS | PASS | N/A |
-| button-outline | GAP | GAP | GAP | N/A |
-| button-disabled | GAP | PARTIAL | PARTIAL | N/A |
-| button-focus-target | GAP | PARTIAL | PARTIAL | N/A |
-| input-default | GAP | PARTIAL | GAP | N/A |
-| input-disabled | GAP | PARTIAL | PARTIAL | N/A |
-| input-invalid | GAP | PARTIAL | GAP | N/A |
-| input-focus-target | GAP | PARTIAL | GAP | N/A |
+| card-footer-cancel (button, outline) | PASS | GAP | GAP | N/A |
+| card-footer-invite (button, default) | PASS | PASS | PASS | N/A |
+| button-default | PASS | PASS | PASS | N/A |
+| button-outline | PASS | GAP | GAP | N/A |
+| button-disabled | PASS | PARTIAL | PARTIAL | N/A |
+| button-focus-target | PASS | PARTIAL | PARTIAL | N/A |
+| input-default | PASS | PARTIAL | GAP | N/A |
+| input-disabled | PASS | PARTIAL | PARTIAL | N/A |
+| input-invalid | PASS | PARTIAL | GAP | N/A |
+| input-focus-target | PASS | PARTIAL | GAP | N/A |
 | scroll-area | PASS | UNSUPPORTED | UNSUPPORTED | N/A |
 | scroll-item (representative) | PASS | UNSUPPORTED | UNSUPPORTED | N/A |
 
@@ -41,11 +41,11 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card/paddingRight
   PASS  card/paddingBottom
   PASS  card/paddingLeft
-  FAIL  card/borderTopLeftRadius — @ light-desktop-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderTopRightRadius — @ light-desktop-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomRightRadius — @ light-desktop-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomLeftRadius — @ light-desktop-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/height — @ light-desktop-button: mikui "198px" vs shadcn "197px"
+  PASS  card/borderTopLeftRadius
+  PASS  card/borderTopRightRadius
+  PASS  card/borderBottomRightRadius
+  PASS  card/borderBottomLeftRadius
+  PASS  card/height
   PASS  card/borderTopWidth
   PASS  card/borderRightWidth
   PASS  card/borderBottomWidth
@@ -67,7 +67,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-header/borderTopRightRadius
   PASS  card-header/borderBottomRightRadius
   PASS  card-header/borderBottomLeftRadius
-  FAIL  card-header/height — @ light-desktop-button: mikui "43px" vs shadcn "42px"
+  PASS  card-header/height
   PASS  card-header/borderTopWidth
   PASS  card-header/borderRightWidth
   PASS  card-header/borderBottomWidth
@@ -94,7 +94,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-title/backgroundColor
   PASS  card-title/color
   PASS  card-description/fontSize
-  FAIL  card-description/lineHeight — @ light-desktop-button: mikui "21px" vs shadcn "20px"
+  PASS  card-description/lineHeight
   PASS  card-description/paddingTop
   PASS  card-description/paddingRight
   PASS  card-description/paddingBottom
@@ -103,7 +103,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-description/borderTopRightRadius
   PASS  card-description/borderBottomRightRadius
   PASS  card-description/borderBottomLeftRadius
-  FAIL  card-description/height — @ light-desktop-button: mikui "21px" vs shadcn "20px"
+  PASS  card-description/height
   PASS  card-description/borderTopWidth
   PASS  card-description/borderRightWidth
   PASS  card-description/borderBottomWidth
@@ -148,10 +148,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer/backgroundColor
   PASS  card-footer/color
   PASS  card-footer-cancel (button, outline)/fontSize
-  FAIL  card-footer-cancel (button, outline)/lineHeight — @ light-desktop-button: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-cancel (button, outline)/paddingTop — @ light-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/lineHeight
+  PASS  card-footer-cancel (button, outline)/paddingTop
   PASS  card-footer-cancel (button, outline)/paddingRight
-  FAIL  card-footer-cancel (button, outline)/paddingBottom — @ light-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/paddingBottom
   PASS  card-footer-cancel (button, outline)/paddingLeft
   PASS  card-footer-cancel (button, outline)/borderTopLeftRadius
   PASS  card-footer-cancel (button, outline)/borderTopRightRadius
@@ -170,10 +170,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-cancel (button, outline)/backgroundColor
   PASS  card-footer-cancel (button, outline)/color
   PASS  card-footer-invite (button, default)/fontSize
-  FAIL  card-footer-invite (button, default)/lineHeight — @ light-desktop-button: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-invite (button, default)/paddingTop — @ light-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/lineHeight
+  PASS  card-footer-invite (button, default)/paddingTop
   PASS  card-footer-invite (button, default)/paddingRight
-  FAIL  card-footer-invite (button, default)/paddingBottom — @ light-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/paddingBottom
   PASS  card-footer-invite (button, default)/paddingLeft
   PASS  card-footer-invite (button, default)/borderTopLeftRadius
   PASS  card-footer-invite (button, default)/borderTopRightRadius
@@ -188,10 +188,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-invite (button, default)/backgroundColor
   PASS  card-footer-invite (button, default)/color
   PASS  button-default/fontSize
-  FAIL  button-default/lineHeight — @ light-desktop-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-default/paddingTop — @ light-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-default/lineHeight
+  PASS  button-default/paddingTop
   PASS  button-default/paddingRight
-  FAIL  button-default/paddingBottom — @ light-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-default/paddingBottom
   PASS  button-default/paddingLeft
   PASS  button-default/borderTopLeftRadius
   PASS  button-default/borderTopRightRadius
@@ -206,10 +206,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-default/backgroundColor
   PASS  button-default/color
   PASS  button-outline/fontSize
-  FAIL  button-outline/lineHeight — @ light-desktop-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-outline/paddingTop — @ light-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/lineHeight
+  PASS  button-outline/paddingTop
   PASS  button-outline/paddingRight
-  FAIL  button-outline/paddingBottom — @ light-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/paddingBottom
   PASS  button-outline/paddingLeft
   PASS  button-outline/borderTopLeftRadius
   PASS  button-outline/borderTopRightRadius
@@ -228,10 +228,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-outline/backgroundColor
   PASS  button-outline/color
   PASS  button-disabled/fontSize
-  FAIL  button-disabled/lineHeight — @ light-desktop-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-disabled/paddingTop — @ light-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/lineHeight
+  PASS  button-disabled/paddingTop
   PASS  button-disabled/paddingRight
-  FAIL  button-disabled/paddingBottom — @ light-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/paddingBottom
   PASS  button-disabled/paddingLeft
   PASS  button-disabled/borderTopLeftRadius
   PASS  button-disabled/borderTopRightRadius
@@ -246,10 +246,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-disabled/backgroundColor
   PASS  button-disabled/color
   PASS  button-focus-target/fontSize
-  FAIL  button-focus-target/lineHeight — @ light-desktop-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-focus-target/paddingTop — @ light-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/lineHeight
+  PASS  button-focus-target/paddingTop
   PASS  button-focus-target/paddingRight
-  FAIL  button-focus-target/paddingBottom — @ light-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/paddingBottom
   PASS  button-focus-target/paddingLeft
   PASS  button-focus-target/borderTopLeftRadius
   PASS  button-focus-target/borderTopRightRadius
@@ -282,8 +282,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-default/borderRightColor
   PASS  input-default/borderBottomColor
   PASS  input-default/borderLeftColor
-  FAIL  input-default/boxShadow — @ light-desktop-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-default/backgroundColor — @ light-desktop-button: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-default/boxShadow
+  PASS  input-default/backgroundColor
   PASS  input-default/color
   PASS  input-disabled/fontSize
   PASS  input-disabled/lineHeight
@@ -304,8 +304,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-disabled/borderRightColor
   PASS  input-disabled/borderBottomColor
   PASS  input-disabled/borderLeftColor
-  FAIL  input-disabled/boxShadow — @ light-desktop-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-disabled/backgroundColor — @ light-desktop-button: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-disabled/boxShadow
+  PASS  input-disabled/backgroundColor
   PASS  input-disabled/color
   PASS  input-invalid/fontSize
   PASS  input-invalid/lineHeight
@@ -326,8 +326,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-invalid/borderRightColor
   PASS  input-invalid/borderBottomColor
   PASS  input-invalid/borderLeftColor
-  FAIL  input-invalid/boxShadow — @ light-desktop-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-invalid/backgroundColor — @ light-desktop-button: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-invalid/boxShadow
+  PASS  input-invalid/backgroundColor
   PASS  input-invalid/color
   PASS  input-focus-target/fontSize
   PASS  input-focus-target/lineHeight
@@ -348,8 +348,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-focus-target/borderRightColor
   PASS  input-focus-target/borderBottomColor
   PASS  input-focus-target/borderLeftColor
-  FAIL  input-focus-target/boxShadow — @ light-desktop-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-focus-target/backgroundColor — @ light-desktop-button: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-focus-target/boxShadow
+  PASS  input-focus-target/backgroundColor
   PASS  input-focus-target/color
   PASS  scroll-area/fontSize
   PASS  scroll-area/lineHeight
@@ -602,11 +602,11 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card/paddingRight
   PASS  card/paddingBottom
   PASS  card/paddingLeft
-  FAIL  card/borderTopLeftRadius — @ light-desktop-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderTopRightRadius — @ light-desktop-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomRightRadius — @ light-desktop-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomLeftRadius — @ light-desktop-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/height — @ light-desktop-input: mikui "198px" vs shadcn "197px"
+  PASS  card/borderTopLeftRadius
+  PASS  card/borderTopRightRadius
+  PASS  card/borderBottomRightRadius
+  PASS  card/borderBottomLeftRadius
+  PASS  card/height
   PASS  card/borderTopWidth
   PASS  card/borderRightWidth
   PASS  card/borderBottomWidth
@@ -628,7 +628,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-header/borderTopRightRadius
   PASS  card-header/borderBottomRightRadius
   PASS  card-header/borderBottomLeftRadius
-  FAIL  card-header/height — @ light-desktop-input: mikui "43px" vs shadcn "42px"
+  PASS  card-header/height
   PASS  card-header/borderTopWidth
   PASS  card-header/borderRightWidth
   PASS  card-header/borderBottomWidth
@@ -655,7 +655,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-title/backgroundColor
   PASS  card-title/color
   PASS  card-description/fontSize
-  FAIL  card-description/lineHeight — @ light-desktop-input: mikui "21px" vs shadcn "20px"
+  PASS  card-description/lineHeight
   PASS  card-description/paddingTop
   PASS  card-description/paddingRight
   PASS  card-description/paddingBottom
@@ -664,7 +664,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-description/borderTopRightRadius
   PASS  card-description/borderBottomRightRadius
   PASS  card-description/borderBottomLeftRadius
-  FAIL  card-description/height — @ light-desktop-input: mikui "21px" vs shadcn "20px"
+  PASS  card-description/height
   PASS  card-description/borderTopWidth
   PASS  card-description/borderRightWidth
   PASS  card-description/borderBottomWidth
@@ -709,10 +709,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer/backgroundColor
   PASS  card-footer/color
   PASS  card-footer-cancel (button, outline)/fontSize
-  FAIL  card-footer-cancel (button, outline)/lineHeight — @ light-desktop-input: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-cancel (button, outline)/paddingTop — @ light-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/lineHeight
+  PASS  card-footer-cancel (button, outline)/paddingTop
   PASS  card-footer-cancel (button, outline)/paddingRight
-  FAIL  card-footer-cancel (button, outline)/paddingBottom — @ light-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/paddingBottom
   PASS  card-footer-cancel (button, outline)/paddingLeft
   PASS  card-footer-cancel (button, outline)/borderTopLeftRadius
   PASS  card-footer-cancel (button, outline)/borderTopRightRadius
@@ -731,10 +731,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-cancel (button, outline)/backgroundColor
   PASS  card-footer-cancel (button, outline)/color
   PASS  card-footer-invite (button, default)/fontSize
-  FAIL  card-footer-invite (button, default)/lineHeight — @ light-desktop-input: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-invite (button, default)/paddingTop — @ light-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/lineHeight
+  PASS  card-footer-invite (button, default)/paddingTop
   PASS  card-footer-invite (button, default)/paddingRight
-  FAIL  card-footer-invite (button, default)/paddingBottom — @ light-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/paddingBottom
   PASS  card-footer-invite (button, default)/paddingLeft
   PASS  card-footer-invite (button, default)/borderTopLeftRadius
   PASS  card-footer-invite (button, default)/borderTopRightRadius
@@ -749,10 +749,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-invite (button, default)/backgroundColor
   PASS  card-footer-invite (button, default)/color
   PASS  button-default/fontSize
-  FAIL  button-default/lineHeight — @ light-desktop-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-default/paddingTop — @ light-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-default/lineHeight
+  PASS  button-default/paddingTop
   PASS  button-default/paddingRight
-  FAIL  button-default/paddingBottom — @ light-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-default/paddingBottom
   PASS  button-default/paddingLeft
   PASS  button-default/borderTopLeftRadius
   PASS  button-default/borderTopRightRadius
@@ -767,10 +767,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-default/backgroundColor
   PASS  button-default/color
   PASS  button-outline/fontSize
-  FAIL  button-outline/lineHeight — @ light-desktop-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-outline/paddingTop — @ light-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/lineHeight
+  PASS  button-outline/paddingTop
   PASS  button-outline/paddingRight
-  FAIL  button-outline/paddingBottom — @ light-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/paddingBottom
   PASS  button-outline/paddingLeft
   PASS  button-outline/borderTopLeftRadius
   PASS  button-outline/borderTopRightRadius
@@ -789,10 +789,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-outline/backgroundColor
   PASS  button-outline/color
   PASS  button-disabled/fontSize
-  FAIL  button-disabled/lineHeight — @ light-desktop-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-disabled/paddingTop — @ light-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/lineHeight
+  PASS  button-disabled/paddingTop
   PASS  button-disabled/paddingRight
-  FAIL  button-disabled/paddingBottom — @ light-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/paddingBottom
   PASS  button-disabled/paddingLeft
   PASS  button-disabled/borderTopLeftRadius
   PASS  button-disabled/borderTopRightRadius
@@ -807,10 +807,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-disabled/backgroundColor
   PASS  button-disabled/color
   PASS  button-focus-target/fontSize
-  FAIL  button-focus-target/lineHeight — @ light-desktop-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-focus-target/paddingTop — @ light-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/lineHeight
+  PASS  button-focus-target/paddingTop
   PASS  button-focus-target/paddingRight
-  FAIL  button-focus-target/paddingBottom — @ light-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/paddingBottom
   PASS  button-focus-target/paddingLeft
   PASS  button-focus-target/borderTopLeftRadius
   PASS  button-focus-target/borderTopRightRadius
@@ -843,8 +843,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-default/borderRightColor
   PASS  input-default/borderBottomColor
   PASS  input-default/borderLeftColor
-  FAIL  input-default/boxShadow — @ light-desktop-input: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-default/backgroundColor — @ light-desktop-input: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-default/boxShadow
+  PASS  input-default/backgroundColor
   PASS  input-default/color
   PASS  input-disabled/fontSize
   PASS  input-disabled/lineHeight
@@ -865,8 +865,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-disabled/borderRightColor
   PASS  input-disabled/borderBottomColor
   PASS  input-disabled/borderLeftColor
-  FAIL  input-disabled/boxShadow — @ light-desktop-input: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-disabled/backgroundColor — @ light-desktop-input: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-disabled/boxShadow
+  PASS  input-disabled/backgroundColor
   PASS  input-disabled/color
   PASS  input-invalid/fontSize
   PASS  input-invalid/lineHeight
@@ -887,8 +887,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-invalid/borderRightColor
   PASS  input-invalid/borderBottomColor
   PASS  input-invalid/borderLeftColor
-  FAIL  input-invalid/boxShadow — @ light-desktop-input: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-invalid/backgroundColor — @ light-desktop-input: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-invalid/boxShadow
+  PASS  input-invalid/backgroundColor
   PASS  input-invalid/color
   PASS  input-focus-target/fontSize
   PASS  input-focus-target/lineHeight
@@ -909,8 +909,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-focus-target/borderRightColor
   PASS  input-focus-target/borderBottomColor
   PASS  input-focus-target/borderLeftColor
-  FAIL  input-focus-target/boxShadow — @ light-desktop-input: mikui "oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px" vs shadcn "oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-focus-target/backgroundColor — @ light-desktop-input: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-focus-target/boxShadow
+  PASS  input-focus-target/backgroundColor
   PASS  input-focus-target/color
   PASS  scroll-area/fontSize
   PASS  scroll-area/lineHeight
@@ -1163,11 +1163,11 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card/paddingRight
   PASS  card/paddingBottom
   PASS  card/paddingLeft
-  FAIL  card/borderTopLeftRadius — @ dark-desktop-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderTopRightRadius — @ dark-desktop-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomRightRadius — @ dark-desktop-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomLeftRadius — @ dark-desktop-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/height — @ dark-desktop-button: mikui "198px" vs shadcn "197px"
+  PASS  card/borderTopLeftRadius
+  PASS  card/borderTopRightRadius
+  PASS  card/borderBottomRightRadius
+  PASS  card/borderBottomLeftRadius
+  PASS  card/height
   PASS  card/borderTopWidth
   PASS  card/borderRightWidth
   PASS  card/borderBottomWidth
@@ -1189,7 +1189,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-header/borderTopRightRadius
   PASS  card-header/borderBottomRightRadius
   PASS  card-header/borderBottomLeftRadius
-  FAIL  card-header/height — @ dark-desktop-button: mikui "43px" vs shadcn "42px"
+  PASS  card-header/height
   PASS  card-header/borderTopWidth
   PASS  card-header/borderRightWidth
   PASS  card-header/borderBottomWidth
@@ -1216,7 +1216,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-title/backgroundColor
   PASS  card-title/color
   PASS  card-description/fontSize
-  FAIL  card-description/lineHeight — @ dark-desktop-button: mikui "21px" vs shadcn "20px"
+  PASS  card-description/lineHeight
   PASS  card-description/paddingTop
   PASS  card-description/paddingRight
   PASS  card-description/paddingBottom
@@ -1225,7 +1225,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-description/borderTopRightRadius
   PASS  card-description/borderBottomRightRadius
   PASS  card-description/borderBottomLeftRadius
-  FAIL  card-description/height — @ dark-desktop-button: mikui "21px" vs shadcn "20px"
+  PASS  card-description/height
   PASS  card-description/borderTopWidth
   PASS  card-description/borderRightWidth
   PASS  card-description/borderBottomWidth
@@ -1270,10 +1270,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer/backgroundColor
   PASS  card-footer/color
   PASS  card-footer-cancel (button, outline)/fontSize
-  FAIL  card-footer-cancel (button, outline)/lineHeight — @ dark-desktop-button: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-cancel (button, outline)/paddingTop — @ dark-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/lineHeight
+  PASS  card-footer-cancel (button, outline)/paddingTop
   PASS  card-footer-cancel (button, outline)/paddingRight
-  FAIL  card-footer-cancel (button, outline)/paddingBottom — @ dark-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/paddingBottom
   PASS  card-footer-cancel (button, outline)/paddingLeft
   PASS  card-footer-cancel (button, outline)/borderTopLeftRadius
   PASS  card-footer-cancel (button, outline)/borderTopRightRadius
@@ -1292,10 +1292,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-cancel (button, outline)/backgroundColor
   PASS  card-footer-cancel (button, outline)/color
   PASS  card-footer-invite (button, default)/fontSize
-  FAIL  card-footer-invite (button, default)/lineHeight — @ dark-desktop-button: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-invite (button, default)/paddingTop — @ dark-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/lineHeight
+  PASS  card-footer-invite (button, default)/paddingTop
   PASS  card-footer-invite (button, default)/paddingRight
-  FAIL  card-footer-invite (button, default)/paddingBottom — @ dark-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/paddingBottom
   PASS  card-footer-invite (button, default)/paddingLeft
   PASS  card-footer-invite (button, default)/borderTopLeftRadius
   PASS  card-footer-invite (button, default)/borderTopRightRadius
@@ -1310,10 +1310,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-invite (button, default)/backgroundColor
   PASS  card-footer-invite (button, default)/color
   PASS  button-default/fontSize
-  FAIL  button-default/lineHeight — @ dark-desktop-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-default/paddingTop — @ dark-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-default/lineHeight
+  PASS  button-default/paddingTop
   PASS  button-default/paddingRight
-  FAIL  button-default/paddingBottom — @ dark-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-default/paddingBottom
   PASS  button-default/paddingLeft
   PASS  button-default/borderTopLeftRadius
   PASS  button-default/borderTopRightRadius
@@ -1328,10 +1328,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-default/backgroundColor
   PASS  button-default/color
   PASS  button-outline/fontSize
-  FAIL  button-outline/lineHeight — @ dark-desktop-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-outline/paddingTop — @ dark-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/lineHeight
+  PASS  button-outline/paddingTop
   PASS  button-outline/paddingRight
-  FAIL  button-outline/paddingBottom — @ dark-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/paddingBottom
   PASS  button-outline/paddingLeft
   PASS  button-outline/borderTopLeftRadius
   PASS  button-outline/borderTopRightRadius
@@ -1350,10 +1350,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-outline/backgroundColor
   PASS  button-outline/color
   PASS  button-disabled/fontSize
-  FAIL  button-disabled/lineHeight — @ dark-desktop-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-disabled/paddingTop — @ dark-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/lineHeight
+  PASS  button-disabled/paddingTop
   PASS  button-disabled/paddingRight
-  FAIL  button-disabled/paddingBottom — @ dark-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/paddingBottom
   PASS  button-disabled/paddingLeft
   PASS  button-disabled/borderTopLeftRadius
   PASS  button-disabled/borderTopRightRadius
@@ -1368,10 +1368,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-disabled/backgroundColor
   PASS  button-disabled/color
   PASS  button-focus-target/fontSize
-  FAIL  button-focus-target/lineHeight — @ dark-desktop-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-focus-target/paddingTop — @ dark-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/lineHeight
+  PASS  button-focus-target/paddingTop
   PASS  button-focus-target/paddingRight
-  FAIL  button-focus-target/paddingBottom — @ dark-desktop-button: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/paddingBottom
   PASS  button-focus-target/paddingLeft
   PASS  button-focus-target/borderTopLeftRadius
   PASS  button-focus-target/borderTopRightRadius
@@ -1404,8 +1404,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-default/borderRightColor
   PASS  input-default/borderBottomColor
   PASS  input-default/borderLeftColor
-  FAIL  input-default/boxShadow — @ dark-desktop-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-default/backgroundColor — @ dark-desktop-button: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-default/boxShadow
+  PASS  input-default/backgroundColor
   PASS  input-default/color
   PASS  input-disabled/fontSize
   PASS  input-disabled/lineHeight
@@ -1426,8 +1426,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-disabled/borderRightColor
   PASS  input-disabled/borderBottomColor
   PASS  input-disabled/borderLeftColor
-  FAIL  input-disabled/boxShadow — @ dark-desktop-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-disabled/backgroundColor — @ dark-desktop-button: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-disabled/boxShadow
+  PASS  input-disabled/backgroundColor
   PASS  input-disabled/color
   PASS  input-invalid/fontSize
   PASS  input-invalid/lineHeight
@@ -1448,8 +1448,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-invalid/borderRightColor
   PASS  input-invalid/borderBottomColor
   PASS  input-invalid/borderLeftColor
-  FAIL  input-invalid/boxShadow — @ dark-desktop-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-invalid/backgroundColor — @ dark-desktop-button: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-invalid/boxShadow
+  PASS  input-invalid/backgroundColor
   PASS  input-invalid/color
   PASS  input-focus-target/fontSize
   PASS  input-focus-target/lineHeight
@@ -1470,8 +1470,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-focus-target/borderRightColor
   PASS  input-focus-target/borderBottomColor
   PASS  input-focus-target/borderLeftColor
-  FAIL  input-focus-target/boxShadow — @ dark-desktop-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-focus-target/backgroundColor — @ dark-desktop-button: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-focus-target/boxShadow
+  PASS  input-focus-target/backgroundColor
   PASS  input-focus-target/color
   PASS  scroll-area/fontSize
   PASS  scroll-area/lineHeight
@@ -1724,11 +1724,11 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card/paddingRight
   PASS  card/paddingBottom
   PASS  card/paddingLeft
-  FAIL  card/borderTopLeftRadius — @ dark-desktop-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderTopRightRadius — @ dark-desktop-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomRightRadius — @ dark-desktop-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomLeftRadius — @ dark-desktop-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/height — @ dark-desktop-input: mikui "198px" vs shadcn "197px"
+  PASS  card/borderTopLeftRadius
+  PASS  card/borderTopRightRadius
+  PASS  card/borderBottomRightRadius
+  PASS  card/borderBottomLeftRadius
+  PASS  card/height
   PASS  card/borderTopWidth
   PASS  card/borderRightWidth
   PASS  card/borderBottomWidth
@@ -1750,7 +1750,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-header/borderTopRightRadius
   PASS  card-header/borderBottomRightRadius
   PASS  card-header/borderBottomLeftRadius
-  FAIL  card-header/height — @ dark-desktop-input: mikui "43px" vs shadcn "42px"
+  PASS  card-header/height
   PASS  card-header/borderTopWidth
   PASS  card-header/borderRightWidth
   PASS  card-header/borderBottomWidth
@@ -1777,7 +1777,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-title/backgroundColor
   PASS  card-title/color
   PASS  card-description/fontSize
-  FAIL  card-description/lineHeight — @ dark-desktop-input: mikui "21px" vs shadcn "20px"
+  PASS  card-description/lineHeight
   PASS  card-description/paddingTop
   PASS  card-description/paddingRight
   PASS  card-description/paddingBottom
@@ -1786,7 +1786,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-description/borderTopRightRadius
   PASS  card-description/borderBottomRightRadius
   PASS  card-description/borderBottomLeftRadius
-  FAIL  card-description/height — @ dark-desktop-input: mikui "21px" vs shadcn "20px"
+  PASS  card-description/height
   PASS  card-description/borderTopWidth
   PASS  card-description/borderRightWidth
   PASS  card-description/borderBottomWidth
@@ -1831,10 +1831,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer/backgroundColor
   PASS  card-footer/color
   PASS  card-footer-cancel (button, outline)/fontSize
-  FAIL  card-footer-cancel (button, outline)/lineHeight — @ dark-desktop-input: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-cancel (button, outline)/paddingTop — @ dark-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/lineHeight
+  PASS  card-footer-cancel (button, outline)/paddingTop
   PASS  card-footer-cancel (button, outline)/paddingRight
-  FAIL  card-footer-cancel (button, outline)/paddingBottom — @ dark-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/paddingBottom
   PASS  card-footer-cancel (button, outline)/paddingLeft
   PASS  card-footer-cancel (button, outline)/borderTopLeftRadius
   PASS  card-footer-cancel (button, outline)/borderTopRightRadius
@@ -1853,10 +1853,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-cancel (button, outline)/backgroundColor
   PASS  card-footer-cancel (button, outline)/color
   PASS  card-footer-invite (button, default)/fontSize
-  FAIL  card-footer-invite (button, default)/lineHeight — @ dark-desktop-input: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-invite (button, default)/paddingTop — @ dark-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/lineHeight
+  PASS  card-footer-invite (button, default)/paddingTop
   PASS  card-footer-invite (button, default)/paddingRight
-  FAIL  card-footer-invite (button, default)/paddingBottom — @ dark-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/paddingBottom
   PASS  card-footer-invite (button, default)/paddingLeft
   PASS  card-footer-invite (button, default)/borderTopLeftRadius
   PASS  card-footer-invite (button, default)/borderTopRightRadius
@@ -1871,10 +1871,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-invite (button, default)/backgroundColor
   PASS  card-footer-invite (button, default)/color
   PASS  button-default/fontSize
-  FAIL  button-default/lineHeight — @ dark-desktop-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-default/paddingTop — @ dark-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-default/lineHeight
+  PASS  button-default/paddingTop
   PASS  button-default/paddingRight
-  FAIL  button-default/paddingBottom — @ dark-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-default/paddingBottom
   PASS  button-default/paddingLeft
   PASS  button-default/borderTopLeftRadius
   PASS  button-default/borderTopRightRadius
@@ -1889,10 +1889,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-default/backgroundColor
   PASS  button-default/color
   PASS  button-outline/fontSize
-  FAIL  button-outline/lineHeight — @ dark-desktop-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-outline/paddingTop — @ dark-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/lineHeight
+  PASS  button-outline/paddingTop
   PASS  button-outline/paddingRight
-  FAIL  button-outline/paddingBottom — @ dark-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/paddingBottom
   PASS  button-outline/paddingLeft
   PASS  button-outline/borderTopLeftRadius
   PASS  button-outline/borderTopRightRadius
@@ -1911,10 +1911,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-outline/backgroundColor
   PASS  button-outline/color
   PASS  button-disabled/fontSize
-  FAIL  button-disabled/lineHeight — @ dark-desktop-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-disabled/paddingTop — @ dark-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/lineHeight
+  PASS  button-disabled/paddingTop
   PASS  button-disabled/paddingRight
-  FAIL  button-disabled/paddingBottom — @ dark-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/paddingBottom
   PASS  button-disabled/paddingLeft
   PASS  button-disabled/borderTopLeftRadius
   PASS  button-disabled/borderTopRightRadius
@@ -1929,10 +1929,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-disabled/backgroundColor
   PASS  button-disabled/color
   PASS  button-focus-target/fontSize
-  FAIL  button-focus-target/lineHeight — @ dark-desktop-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-focus-target/paddingTop — @ dark-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/lineHeight
+  PASS  button-focus-target/paddingTop
   PASS  button-focus-target/paddingRight
-  FAIL  button-focus-target/paddingBottom — @ dark-desktop-input: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/paddingBottom
   PASS  button-focus-target/paddingLeft
   PASS  button-focus-target/borderTopLeftRadius
   PASS  button-focus-target/borderTopRightRadius
@@ -1965,8 +1965,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-default/borderRightColor
   PASS  input-default/borderBottomColor
   PASS  input-default/borderLeftColor
-  FAIL  input-default/boxShadow — @ dark-desktop-input: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-default/backgroundColor — @ dark-desktop-input: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-default/boxShadow
+  PASS  input-default/backgroundColor
   PASS  input-default/color
   PASS  input-disabled/fontSize
   PASS  input-disabled/lineHeight
@@ -1987,8 +1987,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-disabled/borderRightColor
   PASS  input-disabled/borderBottomColor
   PASS  input-disabled/borderLeftColor
-  FAIL  input-disabled/boxShadow — @ dark-desktop-input: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-disabled/backgroundColor — @ dark-desktop-input: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-disabled/boxShadow
+  PASS  input-disabled/backgroundColor
   PASS  input-disabled/color
   PASS  input-invalid/fontSize
   PASS  input-invalid/lineHeight
@@ -2009,8 +2009,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-invalid/borderRightColor
   PASS  input-invalid/borderBottomColor
   PASS  input-invalid/borderLeftColor
-  FAIL  input-invalid/boxShadow — @ dark-desktop-input: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-invalid/backgroundColor — @ dark-desktop-input: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-invalid/boxShadow
+  PASS  input-invalid/backgroundColor
   PASS  input-invalid/color
   PASS  input-focus-target/fontSize
   PASS  input-focus-target/lineHeight
@@ -2031,8 +2031,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-focus-target/borderRightColor
   PASS  input-focus-target/borderBottomColor
   PASS  input-focus-target/borderLeftColor
-  FAIL  input-focus-target/boxShadow — @ dark-desktop-input: mikui "oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px" vs shadcn "oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-focus-target/backgroundColor — @ dark-desktop-input: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-focus-target/boxShadow
+  PASS  input-focus-target/backgroundColor
   PASS  input-focus-target/color
   PASS  scroll-area/fontSize
   PASS  scroll-area/lineHeight
@@ -2285,11 +2285,11 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card/paddingRight
   PASS  card/paddingBottom
   PASS  card/paddingLeft
-  FAIL  card/borderTopLeftRadius — @ light-narrow-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderTopRightRadius — @ light-narrow-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomRightRadius — @ light-narrow-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomLeftRadius — @ light-narrow-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/height — @ light-narrow-button: mikui "198px" vs shadcn "197px"
+  PASS  card/borderTopLeftRadius
+  PASS  card/borderTopRightRadius
+  PASS  card/borderBottomRightRadius
+  PASS  card/borderBottomLeftRadius
+  PASS  card/height
   PASS  card/borderTopWidth
   PASS  card/borderRightWidth
   PASS  card/borderBottomWidth
@@ -2311,7 +2311,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-header/borderTopRightRadius
   PASS  card-header/borderBottomRightRadius
   PASS  card-header/borderBottomLeftRadius
-  FAIL  card-header/height — @ light-narrow-button: mikui "43px" vs shadcn "42px"
+  PASS  card-header/height
   PASS  card-header/borderTopWidth
   PASS  card-header/borderRightWidth
   PASS  card-header/borderBottomWidth
@@ -2338,7 +2338,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-title/backgroundColor
   PASS  card-title/color
   PASS  card-description/fontSize
-  FAIL  card-description/lineHeight — @ light-narrow-button: mikui "21px" vs shadcn "20px"
+  PASS  card-description/lineHeight
   PASS  card-description/paddingTop
   PASS  card-description/paddingRight
   PASS  card-description/paddingBottom
@@ -2347,7 +2347,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-description/borderTopRightRadius
   PASS  card-description/borderBottomRightRadius
   PASS  card-description/borderBottomLeftRadius
-  FAIL  card-description/height — @ light-narrow-button: mikui "21px" vs shadcn "20px"
+  PASS  card-description/height
   PASS  card-description/borderTopWidth
   PASS  card-description/borderRightWidth
   PASS  card-description/borderBottomWidth
@@ -2392,10 +2392,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer/backgroundColor
   PASS  card-footer/color
   PASS  card-footer-cancel (button, outline)/fontSize
-  FAIL  card-footer-cancel (button, outline)/lineHeight — @ light-narrow-button: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-cancel (button, outline)/paddingTop — @ light-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/lineHeight
+  PASS  card-footer-cancel (button, outline)/paddingTop
   PASS  card-footer-cancel (button, outline)/paddingRight
-  FAIL  card-footer-cancel (button, outline)/paddingBottom — @ light-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/paddingBottom
   PASS  card-footer-cancel (button, outline)/paddingLeft
   PASS  card-footer-cancel (button, outline)/borderTopLeftRadius
   PASS  card-footer-cancel (button, outline)/borderTopRightRadius
@@ -2414,10 +2414,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-cancel (button, outline)/backgroundColor
   PASS  card-footer-cancel (button, outline)/color
   PASS  card-footer-invite (button, default)/fontSize
-  FAIL  card-footer-invite (button, default)/lineHeight — @ light-narrow-button: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-invite (button, default)/paddingTop — @ light-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/lineHeight
+  PASS  card-footer-invite (button, default)/paddingTop
   PASS  card-footer-invite (button, default)/paddingRight
-  FAIL  card-footer-invite (button, default)/paddingBottom — @ light-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/paddingBottom
   PASS  card-footer-invite (button, default)/paddingLeft
   PASS  card-footer-invite (button, default)/borderTopLeftRadius
   PASS  card-footer-invite (button, default)/borderTopRightRadius
@@ -2432,10 +2432,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-invite (button, default)/backgroundColor
   PASS  card-footer-invite (button, default)/color
   PASS  button-default/fontSize
-  FAIL  button-default/lineHeight — @ light-narrow-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-default/paddingTop — @ light-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-default/lineHeight
+  PASS  button-default/paddingTop
   PASS  button-default/paddingRight
-  FAIL  button-default/paddingBottom — @ light-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-default/paddingBottom
   PASS  button-default/paddingLeft
   PASS  button-default/borderTopLeftRadius
   PASS  button-default/borderTopRightRadius
@@ -2450,10 +2450,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-default/backgroundColor
   PASS  button-default/color
   PASS  button-outline/fontSize
-  FAIL  button-outline/lineHeight — @ light-narrow-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-outline/paddingTop — @ light-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/lineHeight
+  PASS  button-outline/paddingTop
   PASS  button-outline/paddingRight
-  FAIL  button-outline/paddingBottom — @ light-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/paddingBottom
   PASS  button-outline/paddingLeft
   PASS  button-outline/borderTopLeftRadius
   PASS  button-outline/borderTopRightRadius
@@ -2472,10 +2472,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-outline/backgroundColor
   PASS  button-outline/color
   PASS  button-disabled/fontSize
-  FAIL  button-disabled/lineHeight — @ light-narrow-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-disabled/paddingTop — @ light-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/lineHeight
+  PASS  button-disabled/paddingTop
   PASS  button-disabled/paddingRight
-  FAIL  button-disabled/paddingBottom — @ light-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/paddingBottom
   PASS  button-disabled/paddingLeft
   PASS  button-disabled/borderTopLeftRadius
   PASS  button-disabled/borderTopRightRadius
@@ -2490,10 +2490,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-disabled/backgroundColor
   PASS  button-disabled/color
   PASS  button-focus-target/fontSize
-  FAIL  button-focus-target/lineHeight — @ light-narrow-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-focus-target/paddingTop — @ light-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/lineHeight
+  PASS  button-focus-target/paddingTop
   PASS  button-focus-target/paddingRight
-  FAIL  button-focus-target/paddingBottom — @ light-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/paddingBottom
   PASS  button-focus-target/paddingLeft
   PASS  button-focus-target/borderTopLeftRadius
   PASS  button-focus-target/borderTopRightRadius
@@ -2526,8 +2526,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-default/borderRightColor
   PASS  input-default/borderBottomColor
   PASS  input-default/borderLeftColor
-  FAIL  input-default/boxShadow — @ light-narrow-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-default/backgroundColor — @ light-narrow-button: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-default/boxShadow
+  PASS  input-default/backgroundColor
   PASS  input-default/color
   PASS  input-disabled/fontSize
   PASS  input-disabled/lineHeight
@@ -2548,8 +2548,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-disabled/borderRightColor
   PASS  input-disabled/borderBottomColor
   PASS  input-disabled/borderLeftColor
-  FAIL  input-disabled/boxShadow — @ light-narrow-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-disabled/backgroundColor — @ light-narrow-button: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-disabled/boxShadow
+  PASS  input-disabled/backgroundColor
   PASS  input-disabled/color
   PASS  input-invalid/fontSize
   PASS  input-invalid/lineHeight
@@ -2570,8 +2570,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-invalid/borderRightColor
   PASS  input-invalid/borderBottomColor
   PASS  input-invalid/borderLeftColor
-  FAIL  input-invalid/boxShadow — @ light-narrow-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-invalid/backgroundColor — @ light-narrow-button: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-invalid/boxShadow
+  PASS  input-invalid/backgroundColor
   PASS  input-invalid/color
   PASS  input-focus-target/fontSize
   PASS  input-focus-target/lineHeight
@@ -2592,8 +2592,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-focus-target/borderRightColor
   PASS  input-focus-target/borderBottomColor
   PASS  input-focus-target/borderLeftColor
-  FAIL  input-focus-target/boxShadow — @ light-narrow-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-focus-target/backgroundColor — @ light-narrow-button: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-focus-target/boxShadow
+  PASS  input-focus-target/backgroundColor
   PASS  input-focus-target/color
   PASS  scroll-area/fontSize
   PASS  scroll-area/lineHeight
@@ -2846,11 +2846,11 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card/paddingRight
   PASS  card/paddingBottom
   PASS  card/paddingLeft
-  FAIL  card/borderTopLeftRadius — @ light-narrow-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderTopRightRadius — @ light-narrow-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomRightRadius — @ light-narrow-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomLeftRadius — @ light-narrow-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/height — @ light-narrow-input: mikui "198px" vs shadcn "197px"
+  PASS  card/borderTopLeftRadius
+  PASS  card/borderTopRightRadius
+  PASS  card/borderBottomRightRadius
+  PASS  card/borderBottomLeftRadius
+  PASS  card/height
   PASS  card/borderTopWidth
   PASS  card/borderRightWidth
   PASS  card/borderBottomWidth
@@ -2872,7 +2872,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-header/borderTopRightRadius
   PASS  card-header/borderBottomRightRadius
   PASS  card-header/borderBottomLeftRadius
-  FAIL  card-header/height — @ light-narrow-input: mikui "43px" vs shadcn "42px"
+  PASS  card-header/height
   PASS  card-header/borderTopWidth
   PASS  card-header/borderRightWidth
   PASS  card-header/borderBottomWidth
@@ -2899,7 +2899,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-title/backgroundColor
   PASS  card-title/color
   PASS  card-description/fontSize
-  FAIL  card-description/lineHeight — @ light-narrow-input: mikui "21px" vs shadcn "20px"
+  PASS  card-description/lineHeight
   PASS  card-description/paddingTop
   PASS  card-description/paddingRight
   PASS  card-description/paddingBottom
@@ -2908,7 +2908,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-description/borderTopRightRadius
   PASS  card-description/borderBottomRightRadius
   PASS  card-description/borderBottomLeftRadius
-  FAIL  card-description/height — @ light-narrow-input: mikui "21px" vs shadcn "20px"
+  PASS  card-description/height
   PASS  card-description/borderTopWidth
   PASS  card-description/borderRightWidth
   PASS  card-description/borderBottomWidth
@@ -2953,10 +2953,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer/backgroundColor
   PASS  card-footer/color
   PASS  card-footer-cancel (button, outline)/fontSize
-  FAIL  card-footer-cancel (button, outline)/lineHeight — @ light-narrow-input: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-cancel (button, outline)/paddingTop — @ light-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/lineHeight
+  PASS  card-footer-cancel (button, outline)/paddingTop
   PASS  card-footer-cancel (button, outline)/paddingRight
-  FAIL  card-footer-cancel (button, outline)/paddingBottom — @ light-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/paddingBottom
   PASS  card-footer-cancel (button, outline)/paddingLeft
   PASS  card-footer-cancel (button, outline)/borderTopLeftRadius
   PASS  card-footer-cancel (button, outline)/borderTopRightRadius
@@ -2975,10 +2975,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-cancel (button, outline)/backgroundColor
   PASS  card-footer-cancel (button, outline)/color
   PASS  card-footer-invite (button, default)/fontSize
-  FAIL  card-footer-invite (button, default)/lineHeight — @ light-narrow-input: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-invite (button, default)/paddingTop — @ light-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/lineHeight
+  PASS  card-footer-invite (button, default)/paddingTop
   PASS  card-footer-invite (button, default)/paddingRight
-  FAIL  card-footer-invite (button, default)/paddingBottom — @ light-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/paddingBottom
   PASS  card-footer-invite (button, default)/paddingLeft
   PASS  card-footer-invite (button, default)/borderTopLeftRadius
   PASS  card-footer-invite (button, default)/borderTopRightRadius
@@ -2993,10 +2993,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-invite (button, default)/backgroundColor
   PASS  card-footer-invite (button, default)/color
   PASS  button-default/fontSize
-  FAIL  button-default/lineHeight — @ light-narrow-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-default/paddingTop — @ light-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-default/lineHeight
+  PASS  button-default/paddingTop
   PASS  button-default/paddingRight
-  FAIL  button-default/paddingBottom — @ light-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-default/paddingBottom
   PASS  button-default/paddingLeft
   PASS  button-default/borderTopLeftRadius
   PASS  button-default/borderTopRightRadius
@@ -3011,10 +3011,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-default/backgroundColor
   PASS  button-default/color
   PASS  button-outline/fontSize
-  FAIL  button-outline/lineHeight — @ light-narrow-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-outline/paddingTop — @ light-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/lineHeight
+  PASS  button-outline/paddingTop
   PASS  button-outline/paddingRight
-  FAIL  button-outline/paddingBottom — @ light-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/paddingBottom
   PASS  button-outline/paddingLeft
   PASS  button-outline/borderTopLeftRadius
   PASS  button-outline/borderTopRightRadius
@@ -3033,10 +3033,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-outline/backgroundColor
   PASS  button-outline/color
   PASS  button-disabled/fontSize
-  FAIL  button-disabled/lineHeight — @ light-narrow-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-disabled/paddingTop — @ light-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/lineHeight
+  PASS  button-disabled/paddingTop
   PASS  button-disabled/paddingRight
-  FAIL  button-disabled/paddingBottom — @ light-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/paddingBottom
   PASS  button-disabled/paddingLeft
   PASS  button-disabled/borderTopLeftRadius
   PASS  button-disabled/borderTopRightRadius
@@ -3051,10 +3051,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-disabled/backgroundColor
   PASS  button-disabled/color
   PASS  button-focus-target/fontSize
-  FAIL  button-focus-target/lineHeight — @ light-narrow-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-focus-target/paddingTop — @ light-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/lineHeight
+  PASS  button-focus-target/paddingTop
   PASS  button-focus-target/paddingRight
-  FAIL  button-focus-target/paddingBottom — @ light-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/paddingBottom
   PASS  button-focus-target/paddingLeft
   PASS  button-focus-target/borderTopLeftRadius
   PASS  button-focus-target/borderTopRightRadius
@@ -3087,8 +3087,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-default/borderRightColor
   PASS  input-default/borderBottomColor
   PASS  input-default/borderLeftColor
-  FAIL  input-default/boxShadow — @ light-narrow-input: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-default/backgroundColor — @ light-narrow-input: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-default/boxShadow
+  PASS  input-default/backgroundColor
   PASS  input-default/color
   PASS  input-disabled/fontSize
   PASS  input-disabled/lineHeight
@@ -3109,8 +3109,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-disabled/borderRightColor
   PASS  input-disabled/borderBottomColor
   PASS  input-disabled/borderLeftColor
-  FAIL  input-disabled/boxShadow — @ light-narrow-input: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-disabled/backgroundColor — @ light-narrow-input: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-disabled/boxShadow
+  PASS  input-disabled/backgroundColor
   PASS  input-disabled/color
   PASS  input-invalid/fontSize
   PASS  input-invalid/lineHeight
@@ -3131,8 +3131,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-invalid/borderRightColor
   PASS  input-invalid/borderBottomColor
   PASS  input-invalid/borderLeftColor
-  FAIL  input-invalid/boxShadow — @ light-narrow-input: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-invalid/backgroundColor — @ light-narrow-input: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-invalid/boxShadow
+  PASS  input-invalid/backgroundColor
   PASS  input-invalid/color
   PASS  input-focus-target/fontSize
   PASS  input-focus-target/lineHeight
@@ -3153,8 +3153,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-focus-target/borderRightColor
   PASS  input-focus-target/borderBottomColor
   PASS  input-focus-target/borderLeftColor
-  FAIL  input-focus-target/boxShadow — @ light-narrow-input: mikui "oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px" vs shadcn "oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-focus-target/backgroundColor — @ light-narrow-input: mikui "oklch(1 0 0)" vs shadcn "rgba(0, 0, 0, 0)"
+  PASS  input-focus-target/boxShadow
+  PASS  input-focus-target/backgroundColor
   PASS  input-focus-target/color
   PASS  scroll-area/fontSize
   PASS  scroll-area/lineHeight
@@ -3407,11 +3407,11 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card/paddingRight
   PASS  card/paddingBottom
   PASS  card/paddingLeft
-  FAIL  card/borderTopLeftRadius — @ dark-narrow-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderTopRightRadius — @ dark-narrow-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomRightRadius — @ dark-narrow-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomLeftRadius — @ dark-narrow-button: mikui "10px" vs shadcn "14px"
-  FAIL  card/height — @ dark-narrow-button: mikui "198px" vs shadcn "197px"
+  PASS  card/borderTopLeftRadius
+  PASS  card/borderTopRightRadius
+  PASS  card/borderBottomRightRadius
+  PASS  card/borderBottomLeftRadius
+  PASS  card/height
   PASS  card/borderTopWidth
   PASS  card/borderRightWidth
   PASS  card/borderBottomWidth
@@ -3433,7 +3433,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-header/borderTopRightRadius
   PASS  card-header/borderBottomRightRadius
   PASS  card-header/borderBottomLeftRadius
-  FAIL  card-header/height — @ dark-narrow-button: mikui "43px" vs shadcn "42px"
+  PASS  card-header/height
   PASS  card-header/borderTopWidth
   PASS  card-header/borderRightWidth
   PASS  card-header/borderBottomWidth
@@ -3460,7 +3460,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-title/backgroundColor
   PASS  card-title/color
   PASS  card-description/fontSize
-  FAIL  card-description/lineHeight — @ dark-narrow-button: mikui "21px" vs shadcn "20px"
+  PASS  card-description/lineHeight
   PASS  card-description/paddingTop
   PASS  card-description/paddingRight
   PASS  card-description/paddingBottom
@@ -3469,7 +3469,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-description/borderTopRightRadius
   PASS  card-description/borderBottomRightRadius
   PASS  card-description/borderBottomLeftRadius
-  FAIL  card-description/height — @ dark-narrow-button: mikui "21px" vs shadcn "20px"
+  PASS  card-description/height
   PASS  card-description/borderTopWidth
   PASS  card-description/borderRightWidth
   PASS  card-description/borderBottomWidth
@@ -3514,10 +3514,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer/backgroundColor
   PASS  card-footer/color
   PASS  card-footer-cancel (button, outline)/fontSize
-  FAIL  card-footer-cancel (button, outline)/lineHeight — @ dark-narrow-button: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-cancel (button, outline)/paddingTop — @ dark-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/lineHeight
+  PASS  card-footer-cancel (button, outline)/paddingTop
   PASS  card-footer-cancel (button, outline)/paddingRight
-  FAIL  card-footer-cancel (button, outline)/paddingBottom — @ dark-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/paddingBottom
   PASS  card-footer-cancel (button, outline)/paddingLeft
   PASS  card-footer-cancel (button, outline)/borderTopLeftRadius
   PASS  card-footer-cancel (button, outline)/borderTopRightRadius
@@ -3536,10 +3536,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-cancel (button, outline)/backgroundColor
   PASS  card-footer-cancel (button, outline)/color
   PASS  card-footer-invite (button, default)/fontSize
-  FAIL  card-footer-invite (button, default)/lineHeight — @ dark-narrow-button: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-invite (button, default)/paddingTop — @ dark-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/lineHeight
+  PASS  card-footer-invite (button, default)/paddingTop
   PASS  card-footer-invite (button, default)/paddingRight
-  FAIL  card-footer-invite (button, default)/paddingBottom — @ dark-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/paddingBottom
   PASS  card-footer-invite (button, default)/paddingLeft
   PASS  card-footer-invite (button, default)/borderTopLeftRadius
   PASS  card-footer-invite (button, default)/borderTopRightRadius
@@ -3554,10 +3554,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-invite (button, default)/backgroundColor
   PASS  card-footer-invite (button, default)/color
   PASS  button-default/fontSize
-  FAIL  button-default/lineHeight — @ dark-narrow-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-default/paddingTop — @ dark-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-default/lineHeight
+  PASS  button-default/paddingTop
   PASS  button-default/paddingRight
-  FAIL  button-default/paddingBottom — @ dark-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-default/paddingBottom
   PASS  button-default/paddingLeft
   PASS  button-default/borderTopLeftRadius
   PASS  button-default/borderTopRightRadius
@@ -3572,10 +3572,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-default/backgroundColor
   PASS  button-default/color
   PASS  button-outline/fontSize
-  FAIL  button-outline/lineHeight — @ dark-narrow-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-outline/paddingTop — @ dark-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/lineHeight
+  PASS  button-outline/paddingTop
   PASS  button-outline/paddingRight
-  FAIL  button-outline/paddingBottom — @ dark-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/paddingBottom
   PASS  button-outline/paddingLeft
   PASS  button-outline/borderTopLeftRadius
   PASS  button-outline/borderTopRightRadius
@@ -3594,10 +3594,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-outline/backgroundColor
   PASS  button-outline/color
   PASS  button-disabled/fontSize
-  FAIL  button-disabled/lineHeight — @ dark-narrow-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-disabled/paddingTop — @ dark-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/lineHeight
+  PASS  button-disabled/paddingTop
   PASS  button-disabled/paddingRight
-  FAIL  button-disabled/paddingBottom — @ dark-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/paddingBottom
   PASS  button-disabled/paddingLeft
   PASS  button-disabled/borderTopLeftRadius
   PASS  button-disabled/borderTopRightRadius
@@ -3612,10 +3612,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-disabled/backgroundColor
   PASS  button-disabled/color
   PASS  button-focus-target/fontSize
-  FAIL  button-focus-target/lineHeight — @ dark-narrow-button: mikui "normal" vs shadcn "20px"
-  FAIL  button-focus-target/paddingTop — @ dark-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/lineHeight
+  PASS  button-focus-target/paddingTop
   PASS  button-focus-target/paddingRight
-  FAIL  button-focus-target/paddingBottom — @ dark-narrow-button: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/paddingBottom
   PASS  button-focus-target/paddingLeft
   PASS  button-focus-target/borderTopLeftRadius
   PASS  button-focus-target/borderTopRightRadius
@@ -3648,8 +3648,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-default/borderRightColor
   PASS  input-default/borderBottomColor
   PASS  input-default/borderLeftColor
-  FAIL  input-default/boxShadow — @ dark-narrow-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-default/backgroundColor — @ dark-narrow-button: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-default/boxShadow
+  PASS  input-default/backgroundColor
   PASS  input-default/color
   PASS  input-disabled/fontSize
   PASS  input-disabled/lineHeight
@@ -3670,8 +3670,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-disabled/borderRightColor
   PASS  input-disabled/borderBottomColor
   PASS  input-disabled/borderLeftColor
-  FAIL  input-disabled/boxShadow — @ dark-narrow-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-disabled/backgroundColor — @ dark-narrow-button: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-disabled/boxShadow
+  PASS  input-disabled/backgroundColor
   PASS  input-disabled/color
   PASS  input-invalid/fontSize
   PASS  input-invalid/lineHeight
@@ -3692,8 +3692,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-invalid/borderRightColor
   PASS  input-invalid/borderBottomColor
   PASS  input-invalid/borderLeftColor
-  FAIL  input-invalid/boxShadow — @ dark-narrow-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-invalid/backgroundColor — @ dark-narrow-button: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-invalid/boxShadow
+  PASS  input-invalid/backgroundColor
   PASS  input-invalid/color
   PASS  input-focus-target/fontSize
   PASS  input-focus-target/lineHeight
@@ -3714,8 +3714,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-focus-target/borderRightColor
   PASS  input-focus-target/borderBottomColor
   PASS  input-focus-target/borderLeftColor
-  FAIL  input-focus-target/boxShadow — @ dark-narrow-button: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-focus-target/backgroundColor — @ dark-narrow-button: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-focus-target/boxShadow
+  PASS  input-focus-target/backgroundColor
   PASS  input-focus-target/color
   PASS  scroll-area/fontSize
   PASS  scroll-area/lineHeight
@@ -3968,11 +3968,11 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card/paddingRight
   PASS  card/paddingBottom
   PASS  card/paddingLeft
-  FAIL  card/borderTopLeftRadius — @ dark-narrow-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderTopRightRadius — @ dark-narrow-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomRightRadius — @ dark-narrow-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/borderBottomLeftRadius — @ dark-narrow-input: mikui "10px" vs shadcn "14px"
-  FAIL  card/height — @ dark-narrow-input: mikui "198px" vs shadcn "197px"
+  PASS  card/borderTopLeftRadius
+  PASS  card/borderTopRightRadius
+  PASS  card/borderBottomRightRadius
+  PASS  card/borderBottomLeftRadius
+  PASS  card/height
   PASS  card/borderTopWidth
   PASS  card/borderRightWidth
   PASS  card/borderBottomWidth
@@ -3994,7 +3994,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-header/borderTopRightRadius
   PASS  card-header/borderBottomRightRadius
   PASS  card-header/borderBottomLeftRadius
-  FAIL  card-header/height — @ dark-narrow-input: mikui "43px" vs shadcn "42px"
+  PASS  card-header/height
   PASS  card-header/borderTopWidth
   PASS  card-header/borderRightWidth
   PASS  card-header/borderBottomWidth
@@ -4021,7 +4021,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-title/backgroundColor
   PASS  card-title/color
   PASS  card-description/fontSize
-  FAIL  card-description/lineHeight — @ dark-narrow-input: mikui "21px" vs shadcn "20px"
+  PASS  card-description/lineHeight
   PASS  card-description/paddingTop
   PASS  card-description/paddingRight
   PASS  card-description/paddingBottom
@@ -4030,7 +4030,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-description/borderTopRightRadius
   PASS  card-description/borderBottomRightRadius
   PASS  card-description/borderBottomLeftRadius
-  FAIL  card-description/height — @ dark-narrow-input: mikui "21px" vs shadcn "20px"
+  PASS  card-description/height
   PASS  card-description/borderTopWidth
   PASS  card-description/borderRightWidth
   PASS  card-description/borderBottomWidth
@@ -4075,10 +4075,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer/backgroundColor
   PASS  card-footer/color
   PASS  card-footer-cancel (button, outline)/fontSize
-  FAIL  card-footer-cancel (button, outline)/lineHeight — @ dark-narrow-input: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-cancel (button, outline)/paddingTop — @ dark-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/lineHeight
+  PASS  card-footer-cancel (button, outline)/paddingTop
   PASS  card-footer-cancel (button, outline)/paddingRight
-  FAIL  card-footer-cancel (button, outline)/paddingBottom — @ dark-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-cancel (button, outline)/paddingBottom
   PASS  card-footer-cancel (button, outline)/paddingLeft
   PASS  card-footer-cancel (button, outline)/borderTopLeftRadius
   PASS  card-footer-cancel (button, outline)/borderTopRightRadius
@@ -4097,10 +4097,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-cancel (button, outline)/backgroundColor
   PASS  card-footer-cancel (button, outline)/color
   PASS  card-footer-invite (button, default)/fontSize
-  FAIL  card-footer-invite (button, default)/lineHeight — @ dark-narrow-input: mikui "normal" vs shadcn "20px"
-  FAIL  card-footer-invite (button, default)/paddingTop — @ dark-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/lineHeight
+  PASS  card-footer-invite (button, default)/paddingTop
   PASS  card-footer-invite (button, default)/paddingRight
-  FAIL  card-footer-invite (button, default)/paddingBottom — @ dark-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  card-footer-invite (button, default)/paddingBottom
   PASS  card-footer-invite (button, default)/paddingLeft
   PASS  card-footer-invite (button, default)/borderTopLeftRadius
   PASS  card-footer-invite (button, default)/borderTopRightRadius
@@ -4115,10 +4115,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  card-footer-invite (button, default)/backgroundColor
   PASS  card-footer-invite (button, default)/color
   PASS  button-default/fontSize
-  FAIL  button-default/lineHeight — @ dark-narrow-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-default/paddingTop — @ dark-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-default/lineHeight
+  PASS  button-default/paddingTop
   PASS  button-default/paddingRight
-  FAIL  button-default/paddingBottom — @ dark-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-default/paddingBottom
   PASS  button-default/paddingLeft
   PASS  button-default/borderTopLeftRadius
   PASS  button-default/borderTopRightRadius
@@ -4133,10 +4133,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-default/backgroundColor
   PASS  button-default/color
   PASS  button-outline/fontSize
-  FAIL  button-outline/lineHeight — @ dark-narrow-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-outline/paddingTop — @ dark-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/lineHeight
+  PASS  button-outline/paddingTop
   PASS  button-outline/paddingRight
-  FAIL  button-outline/paddingBottom — @ dark-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-outline/paddingBottom
   PASS  button-outline/paddingLeft
   PASS  button-outline/borderTopLeftRadius
   PASS  button-outline/borderTopRightRadius
@@ -4155,10 +4155,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-outline/backgroundColor
   PASS  button-outline/color
   PASS  button-disabled/fontSize
-  FAIL  button-disabled/lineHeight — @ dark-narrow-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-disabled/paddingTop — @ dark-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/lineHeight
+  PASS  button-disabled/paddingTop
   PASS  button-disabled/paddingRight
-  FAIL  button-disabled/paddingBottom — @ dark-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-disabled/paddingBottom
   PASS  button-disabled/paddingLeft
   PASS  button-disabled/borderTopLeftRadius
   PASS  button-disabled/borderTopRightRadius
@@ -4173,10 +4173,10 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  button-disabled/backgroundColor
   PASS  button-disabled/color
   PASS  button-focus-target/fontSize
-  FAIL  button-focus-target/lineHeight — @ dark-narrow-input: mikui "normal" vs shadcn "20px"
-  FAIL  button-focus-target/paddingTop — @ dark-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/lineHeight
+  PASS  button-focus-target/paddingTop
   PASS  button-focus-target/paddingRight
-  FAIL  button-focus-target/paddingBottom — @ dark-narrow-input: mikui "0px" vs shadcn "8px"
+  PASS  button-focus-target/paddingBottom
   PASS  button-focus-target/paddingLeft
   PASS  button-focus-target/borderTopLeftRadius
   PASS  button-focus-target/borderTopRightRadius
@@ -4209,8 +4209,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-default/borderRightColor
   PASS  input-default/borderBottomColor
   PASS  input-default/borderLeftColor
-  FAIL  input-default/boxShadow — @ dark-narrow-input: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-default/backgroundColor — @ dark-narrow-input: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-default/boxShadow
+  PASS  input-default/backgroundColor
   PASS  input-default/color
   PASS  input-disabled/fontSize
   PASS  input-disabled/lineHeight
@@ -4231,8 +4231,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-disabled/borderRightColor
   PASS  input-disabled/borderBottomColor
   PASS  input-disabled/borderLeftColor
-  FAIL  input-disabled/boxShadow — @ dark-narrow-input: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-disabled/backgroundColor — @ dark-narrow-input: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-disabled/boxShadow
+  PASS  input-disabled/backgroundColor
   PASS  input-disabled/color
   PASS  input-invalid/fontSize
   PASS  input-invalid/lineHeight
@@ -4253,8 +4253,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-invalid/borderRightColor
   PASS  input-invalid/borderBottomColor
   PASS  input-invalid/borderLeftColor
-  FAIL  input-invalid/boxShadow — @ dark-narrow-input: mikui "none" vs shadcn "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-invalid/backgroundColor — @ dark-narrow-input: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-invalid/boxShadow
+  PASS  input-invalid/backgroundColor
   PASS  input-invalid/color
   PASS  input-focus-target/fontSize
   PASS  input-focus-target/lineHeight
@@ -4275,8 +4275,8 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  input-focus-target/borderRightColor
   PASS  input-focus-target/borderBottomColor
   PASS  input-focus-target/borderLeftColor
-  FAIL  input-focus-target/boxShadow — @ dark-narrow-input: mikui "oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px" vs shadcn "oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"
-  FAIL  input-focus-target/backgroundColor — @ dark-narrow-input: mikui "oklch(0.145 0 0)" vs shadcn "oklab(1 0 0 / 0.045)"
+  PASS  input-focus-target/boxShadow
+  PASS  input-focus-target/backgroundColor
   PASS  input-focus-target/color
   PASS  scroll-area/fontSize
   PASS  scroll-area/lineHeight
