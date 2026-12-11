@@ -1161,17 +1161,20 @@ const TABLE_COLUMN_SEPARATOR: &str = " │ ";
 /// Flatten a `Table` node (#274) into width-fitted `Line::Table*Row`/
 /// `Line::TableRule` rows.
 ///
-/// This is the ONE deliberate exception to "no bespoke table-specific
-/// layout pass" (ADR 0015, issue #274's AC #2): `mikui-layout`'s px-based
-/// box budget never reaches the console backend at all (it has no
-/// nested-box model to lay out in the first place — see this module's own
-/// doc), so column widths here are computed from scratch, against the real
-/// terminal width, rather than reusing any `mikui-layout` result. Column
-/// *alignment* across header/body/footer rows comes from each row simply
-/// having the same number of cells in the same order — same discipline
-/// `mikui-core`'s `Table` doc comment documents for the other three
-/// backends, just resolved here against natural cell-content width instead
-/// of an author-applied `w-*`/`flex-1` class.
+/// `mikui-layout`'s px-based box budget never reaches the console backend
+/// at all (it has no nested-box model to lay out in the first place — see
+/// this module's own doc), so column widths here are computed entirely
+/// from scratch, against the real terminal character width, rather than
+/// reusing any `mikui-layout` result — unlike `mikui-wgpu`/`mikui-web`,
+/// which both read a `Table`'s already-negotiated column widths straight
+/// out of `mikui_layout::flex::layout_table` (#274 review round 3; see
+/// `mikui-core`'s `Table` doc comment). Column *alignment* across header/
+/// body/footer rows here comes from negotiating every row's widths
+/// together, once, before any row is formatted (the loop below) — the
+/// terminal-native analogue of what `layout_table` now also does for the
+/// px-based backends, not a discipline this module can delegate to an
+/// author-applied `w-*`/`flex-1` class the way the console has no
+/// equivalent token scale for in the first place.
 fn push_table_lines(
     tree: &AppTree,
     table_node: &mikui_runtime::Node,
@@ -1203,7 +1206,7 @@ fn push_table_lines(
             let cells: Vec<String> = row_node
                 .children
                 .iter()
-                .map(|&cell_id| cell_display_text(tree, cell_id))
+                .map(|&cell_id| sanitize_cell_text(cell_display_text(tree, cell_id)))
                 .collect();
             rows.push(cells);
         }
@@ -1289,6 +1292,27 @@ fn push_table_lines(
     layout.push(Line::Spacer);
 }
 
+/// Replace every control character (`\n`, `\t`, a bare `\r`, …) in a
+/// flattened cell string with a plain space (#274 review round 3).
+/// `push_table_lines`'s own width accounting (`UnicodeWidthStr::width`,
+/// `fit_to_width`'s column-counting truncation) only holds if every cell
+/// is genuinely one printable line — a `"first\nsecond"` cell's embedded
+/// newline reached the terminal as a literal cursor move when printed,
+/// so the row's own accounted width (`natural = UnicodeWidthStr::width`,
+/// which still only sees "first" up to the control byte visually) no
+/// longer matched what the terminal actually did with it, corrupting
+/// every row printed after it. A space, not an empty string, keeps the
+/// two halves from fusing into one unreadable word.
+fn sanitize_cell_text(s: String) -> String {
+    if s.chars().any(|c| c.is_control()) {
+        s.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect()
+    } else {
+        s
+    }
+}
+
 /// Truncate `s` to at most `max_width` display columns, leaving it
 /// untouched if it already fits — the final backstop `push_table_lines`
 /// applies to a fully-formatted row/rule string, see its own comment.
@@ -1355,12 +1379,21 @@ fn fit_to_width(s: &str, width: usize) -> String {
 /// silently rendered an empty cell before this. Reuses the same
 /// `props.get("label")` extraction `push_badge_line` already does, so a
 /// badge inside a table cell reads the same text it would as a bare
-/// sibling. Only `"badge"` is special-cased: `Toggle`/`Slider`/
-/// `SegmentedSelect` have no single string that represents their
-/// interactive state any better than the generic fallback already does,
-/// so they're left to it, consistent with `Button`/`TextField` above
-/// documenting this as a known, deliberate degradation rather than trying
-/// to special-case every `Custom` type.
+/// sibling.
+///
+/// Review round 3: the same gap existed for `Toggle`/`Slider`/
+/// `SegmentedSelect` (each stores its state in `props` too) and `Image`
+/// (not text-shaped at all) — a row with a checked toggle, a slider, and
+/// an image all rendered as blank cells. Each now reuses the exact plain-
+/// text representation its own standalone `Line` rendering already shows
+/// (`crate::high_level`'s `*_plain_text` helpers for the three `Custom`
+/// kinds; the same `[image WxH]` stub `simple_line_styled_content` uses
+/// for `Image`), so a cell's fallback can't drift from what that same
+/// component renders as a bare sibling. `Button`/`TextField` above are
+/// still the one deliberate exception: a cell-level `Button` can't become
+/// its own navigable row without breaking "one row per `Line`" (see this
+/// function's own opening paragraph), so those two keep their simpler
+/// bracketed/plain-value degradation instead.
 fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
     let Some(node) = tree.get(node_id) else {
         return String::new();
@@ -1380,6 +1413,47 @@ fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
             .and_then(|v| v.as_str())
             .unwrap_or("badge")
             .to_string(),
+        // #274 review round 3: a standalone `Toggle`/`Slider`/
+        // `SegmentedSelect` node stores its state in `props`, not a
+        // `Text` child — the generic fallback below only ever walks
+        // children, so a cell containing one of these rendered empty.
+        // Reuses the exact plain-text formatting their own standalone
+        // `Line` rendering already uses (`crate::high_level`'s
+        // `*_plain_text` helpers), so a cell's fallback and the
+        // interactive row it would otherwise render as can never drift
+        // apart.
+        NodeKind::Custom { type_name, props } if type_name == "toggle" => {
+            crate::high_level::toggle_plain_text(
+                props
+                    .get("checked")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                props
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default(),
+            )
+        }
+        NodeKind::Custom { type_name, props } if type_name == "slider" => {
+            crate::high_level::slider_plain_text(
+                props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+                props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+            )
+        }
+        NodeKind::Custom { type_name, props } if type_name == "segmented_select" => {
+            let options: Vec<String> = props
+                .get("options")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            crate::high_level::segmented_select_plain_text(&options, selected)
+        }
+        // Same gap, for the one non-`Custom` leaf with the same shape:
+        // an `Image`'s pixel data isn't text at all. Mirrors the exact
+        // `[image WxH]` stub its own standalone `Line::Image` rendering
+        // already uses (`high_level.rs`'s `simple_line_styled_content`).
+        NodeKind::Image(img) => format!("[image {}x{}]", img.width, img.height),
         _ => node
             .children
             .iter()
@@ -2705,13 +2779,13 @@ mod tests {
 
     #[test]
     fn cross_row_column_widths_are_negotiated_once_across_every_row_not_per_row() {
-        // The console's own "no mkui-layout to defer to" exception (#274's
-        // AC #2/#3): column *alignment* across header/body/footer rows
-        // comes from negotiating every row's widths together, before any
-        // row is formatted — not from each row sizing its own cells
-        // independently the way a bare `TableRow`'s cells do on
-        // wgpu/web/the layout crate (see `Table`'s own doc comment on that
-        // discipline). A short cell in one row and a long cell in the same
+        // The console's own column negotiation (#274's AC #2/#3, since
+        // `mikui-layout`'s px-based box budget never reaches here — see
+        // `push_table_lines`'s own doc comment): every row's widths get
+        // negotiated together, once, before any row is formatted — the
+        // terminal-native analogue of what `mikui_layout::flex::
+        // layout_table` (review round 3) now does for the px-based
+        // backends. A short cell in one row and a long cell in the same
         // column of another row must still both come back padded/
         // truncated to the exact same negotiated width.
         use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
@@ -2768,6 +2842,120 @@ mod tests {
         // — every row's separator must land there, including the header's
         // much shorter "Name".
         assert_eq!(first_column_width, 18);
+    }
+
+    #[test]
+    fn a_table_row_shows_toggle_slider_segmented_select_and_image_content_not_blank_cells() {
+        // Review round 3: `cell_display_text`'s fallback only ever walked
+        // children, so `Toggle`/`Slider`/`SegmentedSelect` (state lives in
+        // props) and `Image` (not text at all) all rendered as empty
+        // cells. Mirrors the review's own reproduction row: a checked
+        // toggle labelled "Enabled", a slider at 42, and an image.
+        use mikui_core::components::{
+            Image, SegmentedSelect, Slider, Table, TableCell, TableRow as CoreTableRow, Toggle,
+        };
+
+        let app = Mikui::new().child(
+            Table::new().row(
+                CoreTableRow::new()
+                    .cell(TableCell::new().child(Toggle::new().label("Enabled").checked(true)))
+                    .cell(TableCell::new().child(Slider::new().min(0.0).max(100.0).value(42.0)))
+                    .cell(
+                        TableCell::new()
+                            .child(SegmentedSelect::new().option("A").option("B").selected(1)),
+                    )
+                    .cell(TableCell::new().child(Image::from_texture(
+                        mikui_runtime::TextureHandle(1),
+                        16,
+                        8,
+                    ))),
+            ),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            120,
+        );
+
+        let row = layout
+            .iter()
+            .find_map(|line| match line {
+                Line::TableRow(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .expect("the table must emit exactly one body row");
+
+        assert!(
+            row.contains("[x] Enabled"),
+            "the toggle's checked state and label must appear, got {row:?}"
+        );
+        assert!(
+            row.contains("42"),
+            "the slider's value must appear, got {row:?}"
+        );
+        assert!(
+            row.contains("[B]"),
+            "the segmented select's selected option must appear, got {row:?}"
+        );
+        assert!(
+            row.contains("[image 16x8]"),
+            "the image's dimensions must appear, got {row:?}"
+        );
+    }
+
+    #[test]
+    fn a_multiline_cell_value_is_sanitized_to_one_printable_line() {
+        // Review round 3 (P2): a cell's flattened text can contain
+        // whatever control characters its source `Text` content does —
+        // `push_table_lines` printed a literal embedded newline/tab,
+        // moving the terminal cursor and corrupting every row's alignment
+        // after it, even though its *measured* width only ever accounted
+        // for the printable prefix.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let app = Mikui::new().child(
+            Table::new().row(
+                CoreTableRow::new()
+                    .cell(TableCell::text("first\nsecond"))
+                    .cell(TableCell::text("a\tb")),
+            ),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            120,
+        );
+
+        let row = layout
+            .iter()
+            .find_map(|line| match line {
+                Line::TableRow(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .expect("the table must emit exactly one body row");
+
+        assert!(
+            !row.chars().any(|c| c.is_control()),
+            "a table row must never contain a raw control character, got {row:?}"
+        );
+        assert!(
+            row.contains("first second"),
+            "the newline must become a space, not vanish or split the row, got {row:?}"
+        );
+        assert!(
+            row.contains("a b"),
+            "the tab must become a space too, got {row:?}"
+        );
     }
 
     /// Regression for a remap-safety concern the review's own "dim every

@@ -16,18 +16,24 @@ use super::{Component, LowerToTree, LoweringRegistry, Text};
 /// bottom, and each [`TableRow`]'s cells lay out side by side *intrinsically*
 /// (`flex.rs`'s `direction()` treats `TableRow` as row-direction by default,
 /// the same way a real `<tr>` gets `display: table-row` for free — no
-/// `flex` class needs seeding into the row). This promotion adds no
-/// bespoke table-specific layout pass: `mkui-layout` has no cross-row
-/// "synchronize these columns" primitive, and the issue's own acceptance
-/// criterion ("via F1's layout system, not a bespoke table-specific layout
-/// pass") reads as *forbidding* one, not asking for an automatic one. Two
-/// cells in different rows that should share a column width need the same
-/// width utility applied at construction — `w-32` (`mikui-layout`'s fixed
-/// spacing-scale tokens only; no arbitrary-bracket `w-[Npx]` syntax exists)
-/// on both the header cell and every body cell at that column index, or
-/// `flex-1` on every cell in a column meant to share the remaining space
-/// equally — the same discipline a hand-rolled flexbox-as-table layout
-/// always needed before a real `display: table` algorithm existed. See the
+/// `flex` class needs seeding into the row).
+///
+/// A `Table`'s columns *are* negotiated once across every row (#274 review
+/// round 3, `mikui-layout::flex::layout_table`) — reusing that crate's own
+/// basis/min/max/`distribute_main_axis` primitives, the same ones every
+/// other container's growth/shrink already goes through, just run once per
+/// column instead of once per row. This is not a second, bespoke
+/// table-layout algorithm competing with F1 (the issue's AC #2): resolving
+/// each row's cells independently turned out not to satisfy F1's own
+/// growth/shrink contract in the first place — two cells in different rows
+/// with the *exact* same `w-32`/`flex-1` class still landed at different
+/// widths once the table had to shrink or grow, because each row shrank/
+/// grew from its own content alone. Two cells sharing a column should still
+/// carry the same width utility (`w-32` — `mikui-layout`'s fixed
+/// spacing-scale tokens only, no arbitrary-bracket `w-[Npx]` syntax — or
+/// `flex-1` to share the remaining space) for the same reason a real
+/// `<table>`'s own column-sizing algorithm still reads every `<col>`'s own
+/// width hint: it is the per-column *input*, not a per-row one. See the
 /// representative table in `examples/shadcn-parity` for the pattern in
 /// practice.
 ///

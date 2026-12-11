@@ -13408,16 +13408,13 @@ mod tests {
 
     #[test]
     fn table_columns_stay_aligned_across_rows_when_cells_share_a_width_class() {
-        // #274 review round 2: unlike a real `<table>` on `mikui-web`,
-        // `mikui-wgpu` has no native column-layout algorithm — each
-        // `TableRow`'s cells size independently (`Table`'s own doc
-        // comment: "two cells in different rows that should share a
-        // column width need the same width utility applied at
-        // construction"). A fixture that skips this discipline gets
-        // misaligned columns (reproduced directly in `shadcn-parity`'s own
-        // `table()` fixture: "Status" landed at a different x in every
-        // row). This pins the *mechanism* that fixes it: the same width
-        // class on the matching cell in every row.
+        // #274 review round 2 (fixture discipline) / round 3
+        // (`mikui_layout::flex::layout_table` now negotiates every
+        // column's width once, across every row, before any row is laid
+        // out — see `Table`'s own doc comment). This pins both halves:
+        // the matching cell in every row still needs the same width
+        // class (`w-40`/`w-24` here), and once it has one, every row's
+        // matching column must land at the exact same x.
         use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
 
         let core = CoreMikui::new().child(
@@ -13467,5 +13464,59 @@ mod tests {
             status_col_x > name_col_x,
             "the Status column must sit to the right of the Name column"
         );
+    }
+
+    #[test]
+    fn table_columns_stay_aligned_across_rows_even_when_the_table_must_shrink() {
+        // #274 review round 3 (P1): the round-2 test above only exercised
+        // an *ample*-space viewport, where every row's `w-*` cells never
+        // have to shrink below their own basis — the review's own
+        // reproduction showed alignment breaking specifically once a
+        // narrow viewport forces a shrink (matching `w-24` cells landed
+        // at x=50 in one row and x=80 in another). Same fixture, narrow
+        // enough (120px) that `w-40`+`w-24` (224px of content) must
+        // shrink, with rows whose content width differs ("Ada" vs.
+        // "Alexandria Hopkins") so a per-row shrink floor would diverge.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let core = CoreMikui::new().child(
+            Table::new()
+                .header(
+                    CoreTableRow::new()
+                        .cell(TableCell::header_text("Name").class("w-40"))
+                        .cell(TableCell::header_text("Status").class("w-24")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Ada").class("w-40"))
+                        .cell(TableCell::text("Active").class("w-24")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Alexandria Hopkins").class("w-40"))
+                        .cell(TableCell::text("Invited").class("w-24")),
+                ),
+        );
+        let out = walk_with_viewport(&core, Size::new(120.0, 600.0));
+        let texts = text_primitives(&out.scene);
+
+        let x_of = |content: &str| -> f32 {
+            texts
+                .iter()
+                .find(|t| t.content == content)
+                .unwrap_or_else(|| panic!("no text primitive with content {content:?}"))
+                .rect
+                .origin
+                .x
+        };
+
+        let status_col_x = x_of("Status");
+        for status in ["Active", "Invited"] {
+            assert!(
+                (x_of(status) - status_col_x).abs() < 0.01,
+                "{status:?}'s column must stay aligned with the header's \"Status\" column even while the table shrinks, got {} vs {status_col_x}",
+                x_of(status)
+            );
+        }
     }
 }

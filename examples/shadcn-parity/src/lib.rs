@@ -520,15 +520,26 @@ pub fn toggle_groups(harness: bool) -> View {
 /// above uses).
 ///
 /// Review round 2: `mikui-wgpu`/`mikui-console` have no such native table
-/// layout — each `TableRow`'s cells size independently (`Table`'s own doc
-/// comment: "two cells in different rows that should share a column width
-/// need the same width utility applied at construction"). An earlier cut
-/// of this fixture skipped that discipline entirely, so every row's
-/// "Status"/"Role" columns landed at a different x position on those two
-/// backends (reproduced directly: "Status" at x=32 in one row, x=96 in the
-/// next). `NAME_COL`/`STATUS_COL`/`ROLE_COL` are applied to the matching
-/// cell in **every** row below — header, every body row, and the footer —
-/// so every backend's layout agrees column-for-column, not just `mikui-web`.
+/// layout, so the matching cell in every row still needs the same width
+/// class for its column to mean anything (`Table`'s own doc comment). An
+/// earlier cut of this fixture skipped that discipline entirely, so every
+/// row's "Status"/"Role" columns landed at a different x position on
+/// those two backends (reproduced directly: "Status" at x=32 in one row,
+/// x=96 in the next). `NAME_COL`/`STATUS_COL`/`ROLE_COL` are applied to
+/// the matching cell in **every** row below — header, every body row, and
+/// the footer — so every backend's layout agrees column-for-column, not
+/// just `mikui-web`.
+///
+/// Review round 3: this discipline alone turned out not to be enough —
+/// even with matching classes, `mikui-wgpu`/`mikui-console` still
+/// diverged across rows once a column had to grow or shrink, because each
+/// row resolved its own cells independently of every other row's. Fixed
+/// at the `mikui-layout` level (`flex::layout_table` now negotiates every
+/// column's width once, across every row, before any row is laid out),
+/// not by asking this fixture to work around it — this doc comment (and
+/// the author discipline it describes) still holds, since the shared
+/// width class is now the *input* to that negotiation rather than a
+/// workaround for its absence.
 const NAME_COL: &str = "w-40";
 const STATUS_COL: &str = "w-24";
 const ROLE_COL: &str = "flex-1";

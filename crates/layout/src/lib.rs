@@ -466,6 +466,122 @@ mod tests {
     }
 
     #[test]
+    fn table_columns_with_matching_flex_1_classes_stay_aligned_as_the_table_grows() {
+        // #274 review round 3 (P1): `flex-1` cells on every row used to be
+        // distributed per row, via `layout_row_children` — the same path
+        // any other Row-direction box goes through. Growth adds on top of
+        // each row's own content basis, and basis differs whenever rows'
+        // own content does, so two rows with the *identical* `flex-1`
+        // class diverged once the table had to grow to fill its 600px
+        // box: `Name`/`Status` landed the second column at x=292, while
+        // `Ada Lovelace`/`Active` landed it at x=324 — reproducing the
+        // review's own numbers exactly. `layout_table` negotiates every
+        // column's basis once across all rows before growing, so both
+        // rows must land on the exact same second-column x.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let flex1 = || mikui_runtime::StyleClass::from_str("flex-1".to_string());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let header = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Header,
+            empty_class(),
+        );
+        let header_row = tree.push_table_row_unchecked(header, empty_class());
+        let h1 = tree.push_table_cell_unchecked(
+            header_row,
+            mikui_runtime::TableCellKind::ColumnHeader,
+            flex1(),
+        );
+        let h2 = tree.push_table_cell_unchecked(
+            header_row,
+            mikui_runtime::TableCellKind::ColumnHeader,
+            flex1(),
+        );
+        tree.push_text(h1, "Name", TextVariant::Body, "").unwrap();
+        let h2_text = tree.push_text(h2, "Status", TextVariant::Body, "").unwrap();
+
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let body_row = tree.push_table_row_unchecked(body, empty_class());
+        let b1 =
+            tree.push_table_cell_unchecked(body_row, mikui_runtime::TableCellKind::Data, flex1());
+        let b2 =
+            tree.push_table_cell_unchecked(body_row, mikui_runtime::TableCellKind::Data, flex1());
+        tree.push_text(b1, "Ada Lovelace", TextVariant::Body, "")
+            .unwrap();
+        let b2_text = tree.push_text(b2, "Active", TextVariant::Body, "").unwrap();
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 900.0), &measure);
+        let header_x = result.get(h2_text).unwrap().origin.x;
+        let body_x = result.get(b2_text).unwrap().origin.x;
+        assert!(
+            (header_x - body_x).abs() < 0.01,
+            "flex-1 columns must land at the same x in every row, got header={header_x} body={body_x}"
+        );
+    }
+
+    #[test]
+    fn table_columns_with_matching_fixed_widths_stay_aligned_when_shrinking_below_content() {
+        // #274 review round 3 (P1): the same cross-row divergence also
+        // reproduced with a *fixed* `w-24` class on every cell once the
+        // table was constrained narrower than its content (100px, with
+        // content wide enough to force a shrink) — rows shrink toward
+        // their own min-content floor, and that floor differs whenever
+        // rows' content does. The review's own numbers: x=50 vs x=80.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let w24 = || mikui_runtime::StyleClass::from_str("w-24".to_string());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let header = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Header,
+            empty_class(),
+        );
+        let header_row = tree.push_table_row_unchecked(header, empty_class());
+        let h1 = tree.push_table_cell_unchecked(
+            header_row,
+            mikui_runtime::TableCellKind::ColumnHeader,
+            w24(),
+        );
+        let h2 = tree.push_table_cell_unchecked(
+            header_row,
+            mikui_runtime::TableCellKind::ColumnHeader,
+            w24(),
+        );
+        tree.push_text(h1, "AAAAAA", TextVariant::Body, "").unwrap();
+        let h2_text = tree.push_text(h2, "B", TextVariant::Body, "").unwrap();
+
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let body_row = tree.push_table_row_unchecked(body, empty_class());
+        let b1 =
+            tree.push_table_cell_unchecked(body_row, mikui_runtime::TableCellKind::Data, w24());
+        let b2 =
+            tree.push_table_cell_unchecked(body_row, mikui_runtime::TableCellKind::Data, w24());
+        tree.push_text(b1, "AAAAAA", TextVariant::Body, "").unwrap();
+        let b2_text = tree.push_text(b2, "B", TextVariant::Body, "").unwrap();
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(100.0, 900.0), &measure);
+        let header_x = result.get(h2_text).unwrap().origin.x;
+        let body_x = result.get(b2_text).unwrap().origin.x;
+        assert!(
+            (header_x - body_x).abs() < 0.01,
+            "w-24 columns must land at the same x in every row even when shrinking, got header={header_x} body={body_x}"
+        );
+    }
+
+    #[test]
     fn max_w_4xl_container_goes_full_width_on_a_narrow_viewport() {
         let showcase = build_showcase_tree();
         let measure = FakeMeasure::new();

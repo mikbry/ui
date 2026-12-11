@@ -967,11 +967,31 @@ fn layout_subtree_inner(
         return ComputedNode::leaf(Size::ZERO);
     };
     match &node.kind {
+        // #274 review round 3: a `Table`'s cells need their column widths
+        // negotiated *once*, across every row, not independently per row
+        // the way an ordinary Row-direction container's children are —
+        // see `layout_table`'s own doc comment for why `layout_container`
+        // alone (every other container's path, including this arm until
+        // now) can't give that guarantee. `TableSection`/`TableRow`/
+        // `TableCell` stay on the generic path below: `layout_table`
+        // walks and lays out a `Table`'s entire subtree itself, so those
+        // three kinds are only ever reached directly here if one is
+        // somehow laid out without a `Table` ancestor (not how
+        // `mikui-core`'s builder wires a tree, but still a safe fallback).
+        NodeKind::Table(_) => layout_table(
+            tree,
+            measure,
+            viewport_width,
+            node,
+            avail_width,
+            avail_height,
+            force_width,
+            force_height,
+        ),
         NodeKind::Root
         | NodeKind::View(_)
         | NodeKind::Card(_)
         | NodeKind::ScrollArea(_)
-        | NodeKind::Table(_)
         | NodeKind::TableSection(_)
         | NodeKind::TableRow(_)
         | NodeKind::TableCell(_) => layout_container(
@@ -1205,6 +1225,269 @@ fn layout_container(
         origin.y += pad_y;
     }
 
+    let own_height = definite_target.unwrap_or(content_height + pad_y * 2.0);
+
+    ComputedNode {
+        size: Size::new(box_width, own_height),
+        children,
+        text_content_width: None,
+    }
+}
+
+/// #274 review round 3: a `Table`'s own layout pass — the one node kind
+/// `layout_container` can no longer handle unmodified. Every other
+/// container lays each child out independently; a `Table`'s columns can't
+/// work that way, because `layout_row_children` (what every `TableRow`
+/// used to go through, same as any other Row-direction box) resolves each
+/// row's own children purely from that row's own content, with no
+/// knowledge of any sibling row. Two matching rows that use the *exact*
+/// same column classes (`flex-1`, or a shared `w-*`) still land on
+/// different column widths the moment the table has to grow or shrink,
+/// because growth/shrink is distributed from each row's own basis and
+/// min-content floor, and those differ whenever the rows' own cell content
+/// differs — reproduced directly against this crate's own `FakeMeasure`
+/// (`flex-1` cells on a 600px table: `Name`/`Status` header row left the
+/// second column at x=292; `Ada Lovelace`/`Active` body row left it at
+/// x=324) and confirmed as the review's own P1 finding.
+///
+/// This is not a per-backend concern to patch around (`mikui-wgpu`'s
+/// walker and `mikui-web`'s DOM renderer both just read whatever rect this
+/// crate hands back) and not a new bespoke table-layout algorithm either
+/// (issue #274's AC #2) — it reuses this module's own `natural_width`,
+/// `min_content_width`, and `distribute_main_axis`, exactly as
+/// `layout_row_children` does, just run *once per column, across every
+/// row* instead of once per row. Negotiating this centrally is the only
+/// way to satisfy both of F1's existing growth/shrink primitives *and*
+/// the cross-row consistency a real `<table>` element's own native
+/// column-sync layout algorithm gives for free (which is also why
+/// `mikui-web`'s real `<table>`/`<td>` DOM output never needed this fix —
+/// only the two backends without a native table layout algorithm did).
+///
+/// `TableSection`/`TableRow` stay laid out as plain vertical stacks here —
+/// neither carries flex/grow/shrink classes in any current fixture or
+/// test, so this intentionally doesn't replicate `layout_column_children`'s
+/// full generality (margin, `mt-auto`, `items-center`, …) for them; only
+/// each row's own *cells* need the column-width negotiation this function
+/// adds. A `TableCell`'s own interior content still lays out through the
+/// ordinary generic path once its column width is decided — only the
+/// width each cell is forced to is table-specific.
+#[allow(clippy::too_many_arguments)] // same shape, and same reason, as `layout_container`'s matching allow right above.
+fn layout_table(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    node: &Node,
+    avail_width: f32,
+    avail_height: Option<f32>,
+    force_width: bool,
+    force_height: bool,
+) -> ComputedNode {
+    let style = &node.resolved;
+    let pad_x = padding_x_px(style);
+    let pad_y = padding_y_px(style);
+
+    let mut box_width = if force_width {
+        avail_width.max(0.0)
+    } else {
+        explicit_width_px(style).unwrap_or_else(|| avail_width.max(0.0))
+    };
+    if let Some(max) = max_width_px(style) {
+        box_width = box_width.min(max);
+    }
+    let inner_width = (box_width - pad_x * 2.0).max(0.0);
+
+    let explicit = explicit_height_px(style);
+    let definite_target = if force_height {
+        avail_height
+    } else {
+        explicit.or(if style.height_auto {
+            None
+        } else {
+            avail_height
+        })
+    };
+
+    struct TableRowInfo {
+        id: NodeId,
+        cells: Vec<NodeId>,
+    }
+
+    let sections = visible_children(tree, measure, viewport_width, node);
+    let section_rows: Vec<(NodeId, Vec<TableRowInfo>)> = sections
+        .iter()
+        .map(|&sec_id| {
+            let sec_node = tree.get(sec_id).expect("visible section must exist");
+            let rows = visible_children(tree, measure, viewport_width, sec_node)
+                .into_iter()
+                .map(|row_id| {
+                    let row_node = tree.get(row_id).expect("visible row must exist");
+                    let cells = visible_children(tree, measure, viewport_width, row_node);
+                    TableRowInfo { id: row_id, cells }
+                })
+                .collect();
+            (sec_id, rows)
+        })
+        .collect();
+
+    let all_rows: Vec<&TableRowInfo> = section_rows
+        .iter()
+        .flat_map(|(_, rows)| rows.iter())
+        .collect();
+
+    let max_cols = all_rows.iter().map(|r| r.cells.len()).max().unwrap_or(0);
+
+    // Every row shares one column-width table, so it only makes sense to
+    // negotiate one shared gap too — the max across rows errs toward more
+    // breathing room rather than silently clipping a wider row's own gap.
+    let col_gap = all_rows
+        .iter()
+        .map(|r| {
+            gap_px(
+                &tree.get(r.id).expect("row must exist").resolved,
+                Direction::Row,
+            )
+        })
+        .fold(0.0_f32, f32::max);
+
+    let col_widths: Vec<f32> = if max_cols == 0 {
+        Vec::new()
+    } else {
+        let mut basis = vec![0.0_f32; max_cols];
+        let mut grow = vec![false; max_cols];
+        let mut ceiling = vec![f32::INFINITY; max_cols];
+        for row in &all_rows {
+            for (j, &cell_id) in row.cells.iter().enumerate() {
+                let w = natural_width(tree, measure, viewport_width, cell_id);
+                basis[j] = basis[j].max(w);
+                let cell_style = &tree.get(cell_id).expect("cell must exist").resolved;
+                grow[j] |= cell_style.flex_grow;
+                if let Some(m) = max_width_px(cell_style) {
+                    ceiling[j] = ceiling[j].min(m);
+                }
+            }
+        }
+
+        let gaps_total = col_gap * max_cols.saturating_sub(1) as f32;
+        let free = inner_width - basis.iter().sum::<f32>() - gaps_total;
+
+        // `min_content_width` is a full recursive subtree walk — same
+        // `layout_row_children` discipline of only paying for it once
+        // shrinking is actually happening.
+        let floor: Vec<f32> = if free < 0.0 {
+            let mut floor = vec![0.0_f32; max_cols];
+            for row in &all_rows {
+                for (j, &cell_id) in row.cells.iter().enumerate() {
+                    let m = min_content_width(tree, measure, viewport_width, cell_id);
+                    floor[j] = floor[j].max(m);
+                }
+            }
+            floor
+        } else {
+            vec![0.0_f32; max_cols]
+        };
+
+        // One synthetic `ChildPlan` per column: `id` is never read by
+        // `distribute_main_axis` itself, so any real cell id in that
+        // column is a safe placeholder. Every column is `is_view` (a
+        // `TableCell` is always a container, see `is_container`), so every
+        // column is eligible to shrink, matching a real row's own cells.
+        let col_plans: Vec<ChildPlan> = (0..max_cols)
+            .map(|j| {
+                let placeholder = all_rows
+                    .iter()
+                    .find_map(|r| r.cells.get(j).copied())
+                    .expect("every column index below max_cols has at least one cell");
+                ChildPlan {
+                    id: placeholder,
+                    is_view: true,
+                    shrink_to_zero: false,
+                    shrink_0: false,
+                    flex_grow: grow[j],
+                    mt_auto: false,
+                    mx_auto: false,
+                }
+            })
+            .collect();
+
+        let mut widths = basis;
+        distribute_main_axis(&col_plans, &mut widths, &floor, &ceiling, free);
+        widths
+    };
+
+    let mut children: Vec<(NodeId, Point, ComputedNode)> = Vec::with_capacity(sections.len());
+    let mut cursor_y = pad_y;
+    let section_gap = gap_px(style, Direction::Column);
+    for (idx, (sec_id, rows)) in section_rows.into_iter().enumerate() {
+        if idx > 0 && section_gap > 0.0 {
+            cursor_y += section_gap;
+        }
+        let sec_style = &tree.get(sec_id).expect("section must exist").resolved;
+        let sec_pad_x = padding_x_px(sec_style);
+        let sec_pad_y = padding_y_px(sec_style);
+        let row_gap_y = gap_px(sec_style, Direction::Column);
+
+        let mut row_children: Vec<(NodeId, Point, ComputedNode)> = Vec::with_capacity(rows.len());
+        let mut row_cursor_y = sec_pad_y;
+        for (row_idx, row) in rows.iter().enumerate() {
+            if row_idx > 0 && row_gap_y > 0.0 {
+                row_cursor_y += row_gap_y;
+            }
+            let row_style = &tree.get(row.id).expect("row must exist").resolved;
+            let row_pad_x = padding_x_px(row_style);
+            let row_pad_y = padding_y_px(row_style);
+            let row_gap = gap_px(row_style, Direction::Row);
+
+            let mut cell_children: Vec<(NodeId, Point, ComputedNode)> =
+                Vec::with_capacity(row.cells.len());
+            let mut cursor_x = row_pad_x;
+            let mut row_content_height = 0.0_f32;
+            for (j, &cell_id) in row.cells.iter().enumerate() {
+                if j > 0 && row_gap > 0.0 {
+                    cursor_x += row_gap;
+                }
+                let w = col_widths.get(j).copied().unwrap_or(0.0);
+                let computed =
+                    layout_subtree_forced_width(tree, measure, viewport_width, cell_id, w, None);
+                row_content_height = row_content_height.max(computed.size.height);
+                cell_children.push((cell_id, Point::new(cursor_x, row_pad_y), computed));
+                cursor_x += w;
+            }
+
+            let row_width = col_widths.iter().sum::<f32>()
+                + col_gap * col_widths.len().saturating_sub(1) as f32
+                + row_pad_x * 2.0;
+            let row_height = row_content_height + row_pad_y * 2.0;
+            row_children.push((
+                row.id,
+                Point::new(0.0, row_cursor_y),
+                ComputedNode {
+                    size: Size::new(row_width, row_height),
+                    children: cell_children,
+                    text_content_width: None,
+                },
+            ));
+            row_cursor_y += row_height;
+        }
+
+        let section_width = (inner_width - sec_pad_x * 2.0).max(0.0);
+        let section_height = row_cursor_y + sec_pad_y;
+        children.push((
+            sec_id,
+            Point::new(sec_pad_x, cursor_y),
+            ComputedNode {
+                size: Size::new(section_width, section_height),
+                children: row_children,
+                text_content_width: None,
+            },
+        ));
+        cursor_y += section_height;
+    }
+
+    for (_, origin, _) in children.iter_mut() {
+        origin.x += pad_x;
+    }
+
+    let content_height = cursor_y - pad_y;
     let own_height = definite_target.unwrap_or(content_height + pad_y * 2.0);
 
     ComputedNode {

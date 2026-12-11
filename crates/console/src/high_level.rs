@@ -1197,9 +1197,17 @@ fn badge_styled_content(label: &str, variant: ConsoleBadgeVariant) -> StyledCont
 /// underlined while selected, so the keyboard cursor stays visible on a
 /// disabled row); otherwise selected highlights, matching `Primary`'s own
 /// inverse-video look.
+/// The plain (unstyled) text a `Toggle` row renders — factored out of
+/// [`toggle_styled_content`] so `components.rs`'s `cell_display_text`
+/// (#274 review round 3) can show the same representation inside a static
+/// table cell without duplicating the bracket convention.
+pub(crate) fn toggle_plain_text(checked: bool, label: &str) -> String {
+    let mark = if checked { 'x' } else { ' ' };
+    format!("[{mark}] {label}")
+}
+
 fn toggle_styled_content(toggle: &ConsoleToggle, is_selected: bool) -> StyledContent<String> {
-    let mark = if toggle.checked { 'x' } else { ' ' };
-    let text = format!("[{mark}] {}", toggle.label);
+    let text = toggle_plain_text(toggle.checked, &toggle.label);
 
     if toggle.disabled {
         return if is_selected {
@@ -1220,17 +1228,25 @@ fn toggle_styled_content(toggle: &ConsoleToggle, is_selected: bool) -> StyledCon
 /// `#`-filled bar (fraction of `[min, max]` `value` falls at) followed by
 /// the raw value — a no-color terminal still sees the fill level, the
 /// same reasoning `toggle_styled_content`'s bracketed mark follows.
-fn slider_styled_content(slider: &ConsoleSlider, is_selected: bool) -> StyledContent<String> {
+/// The plain (unstyled) text a `Slider` row renders — factored out of
+/// [`slider_styled_content`] for the same reason [`toggle_plain_text`] was
+/// (#274 review round 3): `cell_display_text` needs the identical
+/// fill-bar-plus-value representation, not a second copy of it.
+pub(crate) fn slider_plain_text(min: f32, max: f32, value: f32) -> String {
     const BAR_WIDTH: usize = 10;
-    let range = slider.max - slider.min;
+    let range = max - min;
     let fraction = if range > 0.0 {
-        ((slider.value - slider.min) / range).clamp(0.0, 1.0)
+        ((value - min) / range).clamp(0.0, 1.0)
     } else {
         0.0
     };
     let filled = (fraction * BAR_WIDTH as f32).round() as usize;
     let bar = "#".repeat(filled) + &"-".repeat(BAR_WIDTH - filled);
-    let text = format!("[{bar}] {}", slider.value);
+    format!("[{bar}] {value}")
+}
+
+fn slider_styled_content(slider: &ConsoleSlider, is_selected: bool) -> StyledContent<String> {
+    let text = slider_plain_text(slider.min, slider.max, slider.value);
 
     if slider.disabled {
         return if is_selected {
@@ -1247,6 +1263,24 @@ fn slider_styled_content(slider: &ConsoleSlider, is_selected: bool) -> StyledCon
     }
 }
 
+/// The plain (unstyled) text a `SegmentedSelect` row renders — factored
+/// out of [`segmented_select_styled_content`] for the same reason
+/// [`toggle_plain_text`] was (#274 review round 3).
+pub(crate) fn segmented_select_plain_text(options: &[String], selected: usize) -> String {
+    options
+        .iter()
+        .enumerate()
+        .map(|(i, option)| {
+            if i == selected {
+                format!("[{option}]")
+            } else {
+                option.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Decide the styled text for one `SegmentedSelect` row (#580/#598):
 /// every option label, space-separated, with the selected one bracketed
 /// — the same "this is the active choice" convention `toggle_styled_
@@ -1255,19 +1289,7 @@ fn segmented_select_styled_content(
     select: &ConsoleSegmentedSelect,
     is_selected: bool,
 ) -> StyledContent<String> {
-    let text = select
-        .options
-        .iter()
-        .enumerate()
-        .map(|(i, option)| {
-            if i == select.selected {
-                format!("[{option}]")
-            } else {
-                option.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
+    let text = segmented_select_plain_text(&select.options, select.selected);
 
     if select.disabled {
         return if is_selected {
