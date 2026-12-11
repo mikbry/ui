@@ -39,6 +39,7 @@ use std::rc::Rc;
 
 use mikui_runtime::{
     AppTree, ButtonVariant, ImageFit, ImageFormat, ImageSource, NodeId, NodeKind, RuntimeSignal,
+    TextVariant,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -218,7 +219,21 @@ fn render_node(
             el
         }
         NodeKind::Text(t) => {
-            let el = document.create_element("p")?;
+            // `Label` (#581) is the one `TextVariant` that gets a
+            // different *tag*, not just different styling — every other
+            // variant renders a `<p>` regardless of its own value (a
+            // pre-existing gap this issue doesn't otherwise touch: no
+            // other variant maps to a distinct element or class here).
+            // `TextVariant::Label` maps to a real `<label>` so the
+            // element carries correct semantics on its own — see
+            // `mikui_core::components::Label`'s own doc for why there is
+            // no `for`/`id` association wired through yet.
+            let tag = if t.variant == TextVariant::Label {
+                "label"
+            } else {
+                "p"
+            };
+            let el = document.create_element(tag)?;
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
             }

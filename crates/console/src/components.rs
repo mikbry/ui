@@ -1549,6 +1549,29 @@ mod tests {
     }
 
     #[test]
+    fn label_renders_as_a_muted_line_through_the_existing_text_variant_path() {
+        // #581: `Label` is a thin `TextVariant::Label` wrapper (see that
+        // component's own doc) — console already maps this variant to
+        // `Line::Muted` via the plain `NodeKind::Text` arm above, so no
+        // new console code was needed. This proves the full
+        // `mikui_core::components::Label` → console path end-to-end,
+        // not just the internal variant match.
+        let app = Mikui::new().child(mikui_core::components::Label::new("Email"));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert!(selectables.is_empty());
+        assert_eq!(layout, vec![Line::Muted("Email".to_string()), Line::Spacer]);
+    }
+
+    #[test]
     fn walk_tree_produces_a_separator_line_with_no_selectable() {
         // #581: a separator is non-interactive, mirroring badge's own
         // "stub, no Selectable" shape above.
