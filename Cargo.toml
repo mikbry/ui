@@ -13,6 +13,7 @@ members = [
     "crates/wgpu",             # WGPU-facing scene primitives and declarative builders
     "crates/conformance",      # Shared pin-oracle/extract/gen-tests/track-gaps harness (#591)
     "crates/hud",              # Second-class, host-reusable HUD plumbing (ADR 0013, #290)
+    "crates/native",           # Native OS menu bar + tray icon, macOS first (#555)
     "crates/web",              # Web/WASM renderer
     "crates/console",          # Terminal/TUI renderer
     "crates/c",                # C/C++ bindings
@@ -25,6 +26,7 @@ members = [
     "examples/web-recipe-smoke", # Standalone public web recipe browser smoke
     "examples/shadcn-parity",  # mikui-web vs. pinned shadcn/ui side-by-side parity fixture (#278)
     "examples/native-window",  # Native winit + wgpu window
+    "examples/native-menu-tray", # mikui-native menu bar + tray icon demo (#555)
     "examples/atoms-on-wgpu",  # Wgpu badge + dot atoms via AppTree (Sprint 5)
     "examples/native-showcase", # Cross-binding showcase on the wgpu backend (Sprint 5)
     "examples/text",           # Minimal Slug + bitmap text smoke binary (Sprint 7 #67)
@@ -59,6 +61,7 @@ default-members = [
     "crates/wgpu",
     "crates/conformance",
     "crates/hud",
+    "crates/native",
     "crates/web",
     "crates/console",
     "crates/c",
@@ -67,6 +70,7 @@ default-members = [
     "examples/showcase-common",
     "examples/headless-showcase",
     "examples/native-window",
+    "examples/native-menu-tray",
     "examples/atoms-on-wgpu",
     "examples/host-embed-wgpu",
     "examples/wgpu-screenshot",

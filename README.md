@@ -191,6 +191,7 @@ imports, and `cargo -p mikui-…` commands keep their existing names.
 | `mikui-vector2d-wgpu` | WGPU adapter for `mikui-vector2d`'s Slug encoder — packs blobs into GPU buffers + single-horizontal-ray WGSL coverage pipeline. Behind `slug` feature (default off in `mikui-wgpu`). | Stable (Sprint 7) |
 | `mikui-vector2d-svg` | Sanitized-subset SVG parser + `mikui-vector2d` lowering, for host-supplied vector art (icons, portraits). `roxmltree` for XML; hand-written value parsers (numbers, path data, transforms, color) — no `svgtypes`/`usvg`. | Experimental (#201) |
 | `mikui-c`      | C/C++ FFI bindings — handle-based nested API over `mikui-runtime`'s `AppTree`. CI builds + clippy gates active.                  | Stable (Sprint 4)                                             |
+| `mikui-native` | Native OS menu bar + tray icon, macOS first: hand-written Objective-C FFI (`objc_msgSend`, manual class/selector lookup, manual retain/release) — zero external dependencies, not `muda`/`tray-icon`/`objc2`. Documented no-ops off macOS. | Experimental (#555) |
 | `mikui-py`     | Python bindings via PyO3 0.29.0. Handle-based nested API. Builds + tests on Python 3.9–3.14.                                    | Stable (Sprint 4)                                            |
 
 ### What lives in `mikui-core`
@@ -398,6 +399,20 @@ the HUD `Scene` API. Any visual regression in the HUD pipeline shows up here.
 
 ```bash
 cargo run -p native-window --release
+```
+
+### Native Menu & Tray Example
+
+**Native Menu & Tray** — `mikui-native` (#555) end to end: a real macOS
+menu bar (an app menu, a "View > Appearance" submenu, and a "Window" menu
+macOS auto-populates) plus a tray/status item, wired to a plain `winit`
+window. Built directly on `winit`, not `mikui-wgpu` — a menu bar and a
+tray icon are an `NSApplication`-level concern, not a rendering one.
+Off macOS, `mikui-native`'s menu/tray calls are documented no-ops, so this
+still opens a plain window there with nothing else to see.
+
+```bash
+cargo run -p native-menu-tray
 ```
 
 ### Python Example
