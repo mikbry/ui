@@ -38,8 +38,19 @@ use super::label;
 /// drawn into one fixed-size slot `render` itself also controls).
 pub const SEGMENT_WIDTH_PX: f32 = 60.0;
 
-/// Default track height, shared the same way as [`SEGMENT_WIDTH_PX`].
-pub const DEFAULT_HEIGHT_PX: f32 = 32.0;
+/// Default track height, shared the same way as [`SEGMENT_WIDTH_PX`]. #525:
+/// was `32.0`, an arbitrary pick with no CSS counterpart — `crates/web/
+/// styles.css`'s real `.segmented-select-option` recipe sets an explicit
+/// `height: 2.25rem` (36px, the same `h-9` shadcn's pinned `toggle-group.tsx`
+/// uses), confirmed against `mikui.html`'s own rendered
+/// `.parity-toggle-group`/`.parity-toggle-group-disabled` rows at a 900px
+/// viewport (36px there too, `getBoundingClientRect().height`) — the one
+/// real, CSS-governed divergence this issue's bisection found between the
+/// canvas walker's measurement and the DOM renderer's for this fixture (see
+/// `examples/shadcn-parity/src/lib.rs`'s
+/// `canvas_walker_row_heights_match_the_dom_panes_css_recipe_or_a_documented_native_widget_gap`
+/// test doc comment for the other rows it ruled out).
+pub const DEFAULT_HEIGHT_PX: f32 = 36.0;
 
 /// Draw a segmented select into `rect` and push one `HitRegion` per option
 /// into `layout`. Returns the emitted per-segment rects (index-aligned with
