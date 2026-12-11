@@ -59,12 +59,18 @@ use crate::slug::{SlugBlobCache, SlugEncodeError, SlugGlyph, SlugGlyphKey};
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TextExtractionError {
-    /// The glyph is a composite (component) glyph — the narrow SFNT decoder
-    /// declines it explicitly ([`SfntError::CompositeGlyph`]) rather than
-    /// decompose it. Component decomposition (e.g. an accented character
-    /// built from a base glyph + accent glyph) is out of scope for B.1; see
-    /// #169's "Not in scope".
-    #[error("composite glyphs are not supported by the SFNT-to-Slug extraction bridge")]
+    /// The glyph is a composite (component) glyph whose one or more
+    /// components are placed by point-matching rather than an explicit
+    /// `(dx, dy)` offset — the narrow SFNT decoder declines exactly that
+    /// shape ([`SfntError::CompositeGlyph`]), see
+    /// [`SfntFace::glyph_outline`]'s own doc. #660 added real composite
+    /// decomposition (an accented character built from a base glyph +
+    /// accent glyph, or `:`/`;`'s two `period` components) for the
+    /// explicit-offset shape every glyph this bridge has been asked to
+    /// extract so far actually uses; this variant now means "point-
+    /// matching specifically", not "any composite" (the #169 B.1 scope
+    /// note this doc used to cite no longer describes current behavior).
+    #[error("point-matching composite glyph components are not supported by the SFNT-to-Slug extraction bridge")]
     CompositeGlyph,
     /// A non-quadratic curve segment was encountered while building the
     /// glyph's [`VectorPath`], or the Slug encoder rejected one as such
