@@ -544,7 +544,14 @@ impl OverlayBinding {
         }
 
         let selected_before = menu.selected_index();
-        if let Some(key_str) = key.as_str() {
+        // `as_str_in`, not `as_str`: a typed non-ASCII character (`'é'`,
+        // say) must still reach the menu's own query — `as_str` can only
+        // represent printable ASCII as a `&'static str` and silently
+        // skips everything else, which would drop the character from the
+        // user's input even though this call still reports `consumed:
+        // true` below.
+        let mut key_buf = [0u8; 4];
+        if let Some(key_str) = key.as_str_in(&mut key_buf) {
             menu.handle_key_down(key_str);
         }
         if menu.is_open() {
@@ -872,6 +879,7 @@ mod tests {
         open: bool,
         selected: Option<usize>,
         confirms_on: &'static str,
+        last_key: Option<String>,
     }
 
     impl OverlayMenu for FakeMenu {
@@ -882,6 +890,7 @@ mod tests {
             self.selected
         }
         fn handle_key_down(&mut self, key: &str) {
+            self.last_key = Some(key.to_string());
             if key == self.confirms_on {
                 self.open = false;
             }
@@ -899,6 +908,7 @@ mod tests {
             open: false,
             selected: Some(0),
             confirms_on: "Enter",
+            last_key: None,
         }
     }
 
@@ -1000,6 +1010,28 @@ mod tests {
         assert_eq!(outcome.refocus, None);
         assert!(menu.is_open());
         assert_eq!(stack.len(), 1, "still open: nothing to pop");
+    }
+
+    #[test]
+    fn handle_key_forwards_a_non_ascii_character_instead_of_dropping_it() {
+        // Regression guard: `Key::as_str` can only represent printable
+        // ASCII as a `&'static str` and returns `None` for anything else
+        // — `confirm_key` used to skip `handle_key_down` entirely in that
+        // case, silently dropping a typed character like 'é' even though
+        // the key is still reported as consumed.
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Char('é'));
+        assert!(outcome.consumed);
+        assert_eq!(
+            menu.last_key.as_deref(),
+            Some("é"),
+            "the non-ASCII character must still reach the menu's own handler"
+        );
+        assert!(menu.is_open(), "'é' isn't this menu's confirm key");
     }
 
     #[test]

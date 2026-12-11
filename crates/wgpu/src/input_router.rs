@@ -911,14 +911,25 @@ impl InputRouter {
     /// Dialog/overlay precedence: the topmost open modal or overlay
     /// consumes Escape before anything else — including a simultaneously
     /// in-flight pointer drag or text focus — observes it
-    /// ([`mikui_core::overlay::OverlayStack::escape_target`], #271). With
-    /// nothing open, Escape still cancels mikui's own in-progress state (an
-    /// armed drag, a focused text field) so a stray release can't
-    /// resurrect it, but it falls through to the host once that's done —
-    /// e.g. the host's own pause menu.
+    /// ([`mikui_core::overlay::OverlayStack::escape_target`], #271). An
+    /// entry that opted out of Escape dismissal (`DismissOn::none()`)
+    /// still consumes the key without dismissing anything — same
+    /// "an open overlay claims every key" rule `decide_key_press` already
+    /// applies to nav keys with no dedicated branch of their own — so Escape
+    /// can never leak to the host behind a still-open overlay. Only with
+    /// the stack completely empty does Escape cancel mikui's own
+    /// in-progress state (an armed drag, a focused text field) so a stray
+    /// release can't resurrect it, then fall through to the host once
+    /// that's done — e.g. the host's own pause menu.
     fn decide_escape_press(&mut self) -> bool {
         if self.modal_stack.escape_target().is_some() {
             self.dismiss_top();
+            true
+        } else if self.modal_stack.top().is_some() {
+            // On top, but this entry didn't opt into Escape dismissal —
+            // consumed anyway, not ignored, matching `escape_target`'s
+            // `None` meaning either "opted out" or "nothing's open"; only
+            // the latter actually falls through below.
             true
         } else {
             let had_armed = self.pointer.armed().is_some();
@@ -1194,6 +1205,37 @@ mod tests {
             outcome.routed.is_ignored(),
             "with nothing open, the host's own Escape handling (e.g. a pause menu) must see it"
         );
+    }
+
+    #[test]
+    fn escape_does_not_leak_to_the_host_when_the_top_overlay_opted_out_of_it() {
+        // Regression guard: `escape_target()` returns `None` both when
+        // the stack is empty *and* when the topmost entry opted out of
+        // Escape dismissal (`DismissOn::none()`) — `decide_escape_press`
+        // used to treat both the same way, falling through to the host's
+        // own shortcuts behind a still-open overlay.
+        let mut router = InputRouter::new();
+        router.push_overlay(
+            NodeId::from_raw(1, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::none(),
+        );
+        let outcome = router.route_key(
+            PhysicalKey::Code(KeyCode::Escape),
+            ElementState::Pressed,
+            false,
+        );
+        assert!(
+            outcome.routed.is_consumed(),
+            "an overlay is open, even though it opted out of dismissing on Escape"
+        );
+        assert_eq!(
+            router.top_modal(),
+            Some(NodeId::from_raw(1, 0)),
+            "opted out of Escape dismissal: stays on the stack"
+        );
+        assert_eq!(router.take_dismissed(), None);
     }
 
     #[test]

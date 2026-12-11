@@ -122,7 +122,11 @@ impl OverlayBinding {
         if router.top_modal() != Some(self.node) {
             return None;
         }
-        if let Some(key_str) = key.as_str() {
+        // `as_str_in`, not `as_str` — see `mikui_core::overlay::
+        // OverlayBinding::confirm_key`'s own doc on why: `as_str` drops
+        // a typed non-ASCII character silently instead of forwarding it.
+        let mut key_buf = [0u8; 4];
+        if let Some(key_str) = key.as_str_in(&mut key_buf) {
             menu.handle_key_down(key_str);
         }
         if menu.is_open() {
@@ -294,6 +298,30 @@ mod tests {
         );
         assert!(dropdown.is_open());
         assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
+    }
+
+    #[test]
+    fn confirm_key_forwards_a_non_ascii_character_into_a_comboboxs_query() {
+        // Regression guard, same bug as `mikui_core::overlay::
+        // OverlayBinding::confirm_key`'s own test: `Key::as_str` can't
+        // represent 'é' as a `&'static str` and returns `None`, so
+        // `confirm_key` used to skip `handle_key_down` entirely and the
+        // typed character never reached the query.
+        let mut router = InputRouter::new();
+        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        let mut combobox = mikui_core::headless::Combobox::builder()
+            .item("Café")
+            .item("Bistro")
+            .build();
+        combobox.open();
+        binding.open(&mut router, rect(), vec![]);
+
+        assert_eq!(
+            binding.confirm_key(&mut router, &mut combobox, Key::Char('é')),
+            None,
+            "still open: nothing to sync"
+        );
+        assert_eq!(combobox.query(), "é");
     }
 
     #[test]

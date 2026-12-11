@@ -63,6 +63,22 @@ impl Key {
             Key::Other(s) => Some(s.as_str()),
         }
     }
+
+    /// Like [`Key::as_str`], but represents *every* `Char`, not just the
+    /// printable-ASCII/`\n`/`\t` subset — `as_str` returns `&'static str`,
+    /// which rules out encoding an arbitrary `char` without allocating;
+    /// this borrows from `buf` instead, which the caller owns, so no
+    /// allocation is needed here either. A caller forwarding a typed
+    /// character into a headless component's own `&str`-based
+    /// `handle_key_down` (where silently skipping a non-ASCII char would
+    /// drop it from the user's input entirely) should call this instead
+    /// of `as_str`.
+    pub fn as_str_in<'a>(&'a self, buf: &'a mut [u8; 4]) -> Option<&'a str> {
+        match self {
+            Key::Char(c) => Some(c.encode_utf8(buf)),
+            other => other.as_str(),
+        }
+    }
 }
 
 // Printable ASCII chars (0x20..=0x7e), one byte each. Indexing a `&'static

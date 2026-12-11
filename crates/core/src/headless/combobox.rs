@@ -38,10 +38,23 @@ impl Combobox {
     }
 
     /// Opens the combobox, re-highlighting the current value (if any) —
-    /// same reasoning as [`super::select::Select::open`].
+    /// same reasoning as [`super::select::Select::open`], but filter-aware
+    /// unlike it: the query isn't reset on close (so a reopen can see the
+    /// same filter still applied), and the committed value can be hidden
+    /// under it (filter to something else, dismiss, reopen) — selecting
+    /// it unconditionally would highlight an invisible row `confirm` then
+    /// refuses to act on, i.e. an open combobox with nothing visibly
+    /// highlighted at all. Falls back to the first still-
+    /// navigable item instead, same as [`Self::set_query`]'s own fallback
+    /// when the query itself changes; leaves the highlight wherever it
+    /// already was when nothing is navigable either way.
     pub fn open(&mut self) {
         if let Some(value) = self.value {
-            self.menu.select_index(value);
+            if self.is_item_visible(value) && !self.is_item_disabled(value) {
+                self.menu.select_index(value);
+            } else if let Some(index) = self.navigable_indices().into_iter().next() {
+                self.menu.select_index(index);
+            }
         }
         self.popover.open();
     }
@@ -347,6 +360,55 @@ mod tests {
         assert!(combobox.is_item_visible(0));
         assert!(combobox.is_item_visible(1));
         assert!(combobox.is_item_visible(2));
+    }
+
+    #[test]
+    fn reopening_after_a_commit_and_a_new_filter_does_not_highlight_a_hidden_row() {
+        // Regression guard: commit Apple, reopen (fine, still visible),
+        // filter to "an" (only Banana matches), dismiss, reopen again —
+        // `open()` used to unconditionally re-select the committed
+        // Apple's index regardless of the query, landing the highlight on
+        // a row the filter hides. No visible row ends up highlighted and
+        // `confirm` (which already refuses to act on a hidden selection)
+        // becomes a permanent no-op until the user navigates manually.
+        let mut combobox = fruit_combobox();
+        combobox.open();
+        combobox.confirm(); // commits Apple (index 0)
+        assert_eq!(combobox.selected_index(), Some(0));
+
+        combobox.open();
+        combobox.set_query("an"); // only Banana (index 2) matches "an"
+        combobox.close();
+
+        combobox.open();
+        assert_eq!(
+            combobox.selected_index(),
+            Some(2),
+            "must fall back to the only still-navigable row (Banana), \
+             not re-highlight the now-hidden committed Apple"
+        );
+        assert!(combobox.is_item_visible(combobox.selected_index().unwrap()));
+    }
+
+    #[test]
+    fn reopening_leaves_the_highlight_alone_when_nothing_is_navigable_under_the_filter() {
+        // Same setup, but the filter now matches nothing at all — same
+        // "leave it where it was" fallback `set_query` itself already
+        // documents for this case.
+        let mut combobox = fruit_combobox();
+        combobox.open();
+        combobox.confirm(); // commits Apple (index 0)
+
+        combobox.open();
+        combobox.set_query("zzz"); // matches nothing
+        combobox.close();
+
+        combobox.open();
+        assert_eq!(
+            combobox.selected_index(),
+            Some(0),
+            "nothing navigable under the filter — highlight stays put"
+        );
     }
 
     #[test]
