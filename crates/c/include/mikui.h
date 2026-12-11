@@ -143,6 +143,10 @@ extern const int MIKUI_TEXT_LABEL;
 
 extern const int MIKUI_TEXT_CODE;
 
+extern const int MIKUI_IMAGE_FIT_CONTAIN;
+
+extern const int MIKUI_IMAGE_FIT_COVER;
+
 /**
  * Create a new mikui application.
  */
@@ -228,6 +232,39 @@ struct MikuiNodeId mikui_app_text_field_child(struct MikuiApp *app,
                                               int disabled,
                                               int invalid,
                                               const char *id);
+
+/**
+ * Append an `Image` under `parent`, sourced from already-encoded PNG or
+ * WebP `bytes` (#320, mirroring `mikui_core::components::Image::
+ * from_encoded` at the FFI layer). Sniffs the format and decodes once to
+ * recover width/height, exactly like the Rust builder — `bytes` itself
+ * (not the decoded pixels) becomes the node's source, so a backend with
+ * its own decoder never pays for a redundant decode. Returns
+ * `invalid_node()` if `bytes` does not decode as a recognized format, or
+ * if `fit` is not one of the `MIKUI_IMAGE_FIT_*` constants.
+ */
+struct MikuiNodeId mikui_app_image_child_from_bytes(struct MikuiApp *app,
+                                                    struct MikuiNodeId parent,
+                                                    const uint8_t *bytes,
+                                                    uintptr_t bytes_len,
+                                                    int fit,
+                                                    const char *class_name);
+
+/**
+ * Append an `Image` under `parent`, sourced from a GPU texture the host
+ * already registered with its own renderer (#320, mirroring
+ * `mikui_core::components::Image::from_texture` at the FFI layer — this
+ * crate never touches a real GPU resource to ask a texture its size).
+ * `width`/`height` are the host's own. Returns `invalid_node()` if `fit`
+ * is not one of the `MIKUI_IMAGE_FIT_*` constants.
+ */
+struct MikuiNodeId mikui_app_image_child_from_texture(struct MikuiApp *app,
+                                                      struct MikuiNodeId parent,
+                                                      uint64_t texture_handle,
+                                                      uint32_t width,
+                                                      uint32_t height,
+                                                      int fit,
+                                                      const char *class_name);
 
 /**
  * Remove `node` and every descendant from the tree, unregistering any
