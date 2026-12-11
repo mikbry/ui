@@ -40,6 +40,7 @@ use mikui_runtime::{AppTree, ClassParseError, NodeId};
 
 pub mod accordion;
 pub mod alert;
+pub mod alert_dialog;
 pub mod avatar;
 pub mod badge;
 pub mod breadcrumb;
@@ -64,6 +65,14 @@ pub mod view;
 
 pub use accordion::*;
 pub use alert::*;
+// Not a glob re-export: same reason `hover_card`'s own comment below
+// gives — `alert_dialog::trigger_for`/`open_trigger_ids` share their
+// names with `context_menu`'s own bare re-exports just below, and
+// `open_alert_dialog`/`close_alert_dialog`/`is_alert_dialog_open` are
+// generic enough to risk a future collision too. Every backend calls
+// these through the fully-qualified `mikui_core::components::
+// alert_dialog::` path.
+pub use alert_dialog::AlertDialog;
 pub use avatar::*;
 pub use badge::*;
 pub use breadcrumb::*;
@@ -191,6 +200,7 @@ impl LoweringRegistry {
         reg.register::<Command>();
         reg.register::<ContextMenu>();
         reg.register::<HoverCard>();
+        reg.register::<AlertDialog>();
         reg
     }
 

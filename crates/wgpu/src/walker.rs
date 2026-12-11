@@ -1204,12 +1204,15 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 height,
             );
         }
-        if type_name == "context_menu_trigger" || type_name == "hover_card_trigger" {
-            // `ContextMenuTriggerRenderer`/`HoverCardTriggerRenderer`
-            // both paint this exactly like a `Ghost`-variant `Button`
-            // (see their own doc) — reuse `measure_button` itself rather
-            // than a second copy of its padding/min-width math that
-            // could drift from it.
+        if type_name == "context_menu_trigger"
+            || type_name == "hover_card_trigger"
+            || type_name == "alert_dialog_trigger"
+        {
+            // `ContextMenuTriggerRenderer`/`HoverCardTriggerRenderer`/
+            // `AlertDialogTriggerRenderer` all paint this exactly like a
+            // `Ghost`-variant `Button` (see their own doc) — reuse
+            // `measure_button` itself rather than a second copy of its
+            // padding/min-width math that could drift from it.
             let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
             return self.measure_button(label, ButtonVariant::Ghost, style, _max_width_px);
         }
@@ -1290,7 +1293,11 @@ fn custom_is_overlay(type_name: &str, props: &serde_json::Value) -> bool {
 fn custom_needs_node_layout(type_name: &str) -> bool {
     matches!(
         type_name,
-        "input_otp" | "command_query" | "context_menu_trigger" | "hover_card_trigger"
+        "input_otp"
+            | "command_query"
+            | "context_menu_trigger"
+            | "hover_card_trigger"
+            | "alert_dialog_trigger"
     )
 }
 

@@ -301,6 +301,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::CommandQueryRenderer);
         registry.register(builtins::ContextMenuTriggerRenderer);
         registry.register(builtins::HoverCardTriggerRenderer);
+        registry.register(builtins::AlertDialogTriggerRenderer);
         registry
     }
 
@@ -903,6 +904,111 @@ pub mod builtins {
     impl WgpuRenderable for HoverCardTriggerRenderer {
         fn type_name(&self) -> &str {
             "hover_card_trigger"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let width = ctx.resolved_size.map(|s| s.width).unwrap_or(64.0);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .unwrap_or(ctx.theme.tokens.spacing.button_height);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let (style, fill, stroke_color, label_color) = crate::walker::resolve_button_colors(
+                ctx.theme,
+                crate::walker::map_button_variant(ButtonVariant::Ghost),
+                ButtonSize::Default,
+                crate::walker::ButtonColorInput {
+                    resolved: &node.resolved,
+                    disabled,
+                    hovered: !disabled && ctx.hovered_node == Some(node.id),
+                    armed: !disabled && ctx.armed_node == Some(node.id),
+                    highlighted: false,
+                    backdrop: ctx.current_background,
+                    blend_space: ctx.blend_space,
+                },
+            );
+            let corner_radii = CornerRadii::all(style.corner_radius);
+            ctx.scene.quad(Quad {
+                rect,
+                fill,
+                corner_radii,
+                stroke: Some(Stroke {
+                    color: stroke_color,
+                    width: style.stroke_width.max(1.0),
+                }),
+            });
+            let label_style = crate::types::TextStyle {
+                color: label_color,
+                align: crate::types::TextAlign::Center,
+                ..style.label_style
+            };
+            let label_height = label_style.line_height_px;
+            crate::components::label(
+                ctx.scene,
+                Rect::new(
+                    Point::new(rect.origin.x, rect.origin.y + (height - label_height) * 0.5),
+                    Size::new(width, label_height),
+                ),
+                label,
+                label_style,
+            );
+
+            ctx.hits.push(HitTestEntry {
+                node: node.id,
+                rect,
+                action: None,
+                disabled,
+                corner_radii,
+                clip_rect: None,
+                value_rect: None,
+                rounded_clip: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `AlertDialog`'s trigger renderer (#672 round 2, `type_name
+    /// = "alert_dialog_trigger"`). Painted exactly like a `Ghost`-variant
+    /// `Button`, same reasoning (and the same pre-existing `ctx.
+    /// hovered_node == Some(node.id)` check) as [`ContextMenuTriggerRenderer`]/
+    /// [`HoverCardTriggerRenderer`] above — see either's own doc for why
+    /// a label-only `Custom` leaf, not arbitrary wrapped content.
+    /// `WgpuApp`'s own left-click/Enter handling (not this renderer) is
+    /// what actually opens the dialog, from this `HitTestEntry`'s `node.
+    /// id` — unlike a `ContextMenu`, a left click (not just Enter while
+    /// focused) opens it, matching `AlertDialogTrigger`'s own ordinary-
+    /// button activation in Radix. Props:
+    ///
+    /// - `label` (string)
+    /// - `open` (bool)
+    /// - `disabled` (bool, optional)
+    pub struct AlertDialogTriggerRenderer;
+
+    impl WgpuRenderable for AlertDialogTriggerRenderer {
+        fn type_name(&self) -> &str {
+            "alert_dialog_trigger"
         }
 
         fn render(
