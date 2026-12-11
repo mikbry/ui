@@ -200,6 +200,15 @@ impl SlugGlyphKey {
     /// scaled by DPR, not the logical size alone. Ignored when `hint` ends
     /// up `None` (the unhinted path), so an unhinted blob's identity still
     /// never varies with DPR, exactly as it never varied with size.
+    ///
+    /// A caller under an active scene-graph transform scale (#267 review
+    /// follow-up) is expected to fold that scale into this same parameter —
+    /// `device_pixel_ratio * node_scale` — rather than pass it separately:
+    /// from this function's point of view a composed ancestor scale and the
+    /// frame's own DPR are the same kind of thing, a multiplier on the
+    /// *physical* pixel grid this glyph is actually grid-fit against. See
+    /// `mikui_wgpu::slug_text::place_slug_run`'s own `node_scale` parameter
+    /// for why.
     pub fn from_run(
         run: &LayoutRun,
         glyph_id: u32,

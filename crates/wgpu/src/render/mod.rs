@@ -2034,8 +2034,14 @@ fn scene_slug_glyphs(
 /// `pack`/`vs_slug` can still overflow toward `inf`/`NaN` before the result
 /// ever reaches a meaningful coverage test, and visually a sub-this-scale
 /// shape is indistinguishable from invisible anyway.
+///
+/// `pub(crate)` so `slug_text::expand_slug_text` can reuse the exact same
+/// threshold when deciding whether an ancestor `PushTransform`'s own
+/// collapsed-toward-zero scale is even worth folding into a hint key — see
+/// that threading's own doc for why a *literal* zero would otherwise reach
+/// `hint_outline` as a `scale_px_per_unit` of `0.0`.
 #[cfg(feature = "slug")]
-const MIN_VISIBLE_SCALE_PX_PER_UNIT: f32 = 1e-4;
+pub(crate) const MIN_VISIBLE_SCALE_PX_PER_UNIT: f32 = 1e-4;
 
 /// Collect the [`crate::types::PlacedVectorPath`]s carried by a primitive
 /// slice, in order (#139). This is the scene-level seam between the renderer
