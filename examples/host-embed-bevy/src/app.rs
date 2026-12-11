@@ -19,7 +19,7 @@ use mikui_wgpu::{EmbeddedColorSpace, EmbeddedRenderer, Point, Size, WgpuTheme};
 use std::sync::{Arc, Mutex};
 
 use crate::hud::{build_scene, resolve_viewport, HudKey, HudState};
-use crate::smoke::{verify_artifact, CaptureOutcome, Smoke, SmokeAction};
+use crate::smoke::{scene_rendered, verify_artifact, CaptureOutcome, Frame, Smoke, SmokeAction};
 
 /// HUD state plus the logical viewport it is laid out for; extracted to the
 /// render world every frame.
@@ -312,6 +312,7 @@ fn screenshot_smoke(
         SmokeAction::Wait => {}
         SmokeAction::RequestCapture => {
             let slot = result.0.clone();
+            *slot.lock().expect("capture slot") = None;
             commands.spawn(Screenshot::image(target.0.clone())).observe(
                 move |captured: On<ScreenshotCaptured>| {
                     let outcome = captured
@@ -319,8 +320,16 @@ fn screenshot_smoke(
                         .clone()
                         .try_into_dynamic()
                         .map_err(|e| format!("convert screenshot: {e}"))
-                        .and_then(|img| img.save(&path).map_err(|e| format!("save {path}: {e}")))
-                        .and_then(|()| verify_artifact(std::path::Path::new(&path)));
+                        .and_then(|img| {
+                            let rgba = img.to_rgba8();
+                            if !scene_rendered(rgba.as_raw(), rgba.width(), rgba.height()) {
+                                return Ok(Frame::SceneMissing);
+                            }
+                            img.save(&path)
+                                .map_err(|e| format!("save {path}: {e}"))
+                                .and_then(|()| verify_artifact(std::path::Path::new(&path)))
+                                .map(|()| Frame::Ready)
+                        });
                     *slot.lock().expect("capture slot") = Some(outcome);
                 },
             );
