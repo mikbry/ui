@@ -26,9 +26,9 @@
 //! `render_text_field`'s real one (the "two copies that can drift" bug class
 //! #577 exists to catch): every color below is resolved by calling the exact
 //! same `pub(crate)` functions those `render_*` functions now call too
-//! (`crate::walker::resolve_button_colors`, `resolve_text_color`,
-//! `resolve_text_field_style`, `view_ambient_foreground`/`view_ambient_background`,
-//! `card_ambient_foreground`/`card_ambient_background`).
+//! (`crate::walker::resolve_button_colors`, `resolve_card_colors`,
+//! `resolve_text_color`, `resolve_text_field_style`,
+//! `view_ambient_foreground`/`view_ambient_background`).
 //!
 //! What this builder now attaches:
 //!
@@ -41,8 +41,13 @@
 //!   variant's built-in `active_*` fallback, whenever the caller opts into
 //!   [`ConformanceInteractionState::hovered_node`]/`armed_node` naming this
 //!   node — see "Interaction state" below.
-//! - **`Card`** — fill/border, unchanged from #577: `WgpuTheme::card_elevated`
-//!   takes no class/ancestor input at all.
+//! - **`Card`** — fill/border, resolved through `resolve_card_colors` (#382):
+//!   idle, unless the caller's [`ConformanceInteractionState::hovered_node`]
+//!   names this node *and* its class declared a `hover:` override, in which
+//!   case that override's background/foreground wins the same way a
+//!   `Button`'s does — a `Card` has no built-in `active_*` hover fallback of
+//!   its own, so an un-overridden hover is a no-op here, same as it is in
+//!   `render_card`.
 //! - **`Text`** — font size (unchanged from #577) *and* color: resolved
 //!   against the node's own `text-*` class if any, else the tracked ambient
 //!   foreground (the nearest ancestor `Card`'s or `bg-*`/`text-*` `View`'s
@@ -112,7 +117,7 @@ use crate::components::BlendSpace;
 use crate::theme::{ButtonSize, WgpuTheme};
 use crate::types::Color;
 use crate::walker::{
-    card_ambient_background, card_ambient_foreground, map_button_variant, resolve_button_colors,
+    card_ambient_background, map_button_variant, resolve_button_colors, resolve_card_colors,
     resolve_text_color, resolve_text_field_placeholder_color, resolve_text_field_style,
     seed_ambient_background, seed_ambient_foreground, text_font_size_px, view_ambient_background,
     view_ambient_foreground, ButtonColorInput, TextFieldStyleInput, WgpuLeafMeasure,
@@ -254,9 +259,14 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
             );
         }
         KindSnapshot::Card => {
-            ambient.foreground = card_ambient_foreground(&node.resolved, ctx.theme);
-            ambient.background =
-                card_ambient_background(ctx.theme, ambient.background, ctx.interaction.blend_space);
+            let hovered = ctx.interaction.hovered_node == Some(node.id);
+            let (style, foreground) = resolve_card_colors(ctx.theme, &node.resolved, hovered);
+            ambient.foreground = foreground;
+            ambient.background = card_ambient_background(
+                style.fill,
+                ambient.background,
+                ctx.interaction.blend_space,
+            );
         }
         _ => {}
     }
@@ -288,7 +298,8 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
             });
         }
         KindSnapshot::Card => {
-            let style = ctx.theme.card_elevated();
+            let hovered = ctx.interaction.hovered_node == Some(node.id);
+            let (style, _foreground) = resolve_card_colors(ctx.theme, &node.resolved, hovered);
             node.theme = Some(ResolvedTheme {
                 fill: Some(to_rgba(style.fill)),
                 border: Some(to_rgba(style.stroke)),
@@ -524,7 +535,8 @@ mod tests {
             ButtonSize::Default,
         );
         let page_backdrop = seed_ambient_background(&theme, None);
-        let card_backdrop = card_ambient_background(&theme, page_backdrop, BlendSpace::Linear);
+        let card_backdrop =
+            card_ambient_background(theme.tokens.card_fill, page_backdrop, BlendSpace::Linear);
         let expected_fill = crate::components::disabled_dim(
             style.idle_fill,
             card_backdrop,
@@ -590,7 +602,8 @@ mod tests {
             page_backdrop,
             BlendSpace::Linear,
         );
-        let card_backdrop = card_ambient_background(&theme, page_backdrop, BlendSpace::Linear);
+        let card_backdrop =
+            card_ambient_background(theme.tokens.card_fill, page_backdrop, BlendSpace::Linear);
         let wrong_fill_if_leaked = crate::components::disabled_dim(
             style.idle_fill,
             card_backdrop,

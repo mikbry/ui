@@ -2262,9 +2262,16 @@ impl WgpuApp {
     /// `render_button` now paints every enabled button's `active_*` tokens
     /// on hover by default, not only ones with a class-declared `hover:`
     /// override, so hover must be tracked for all of them to actually
-    /// change a pixel). A `NodeId` this narrow never changes except on a
-    /// genuine enter/leave of *some* `Button`, so an ordinary mouse move
-    /// over plain content costs nothing — no `mark_dirty` call, no
+    /// change a pixel), **or** (#382) any other hit-testable node — today,
+    /// only `Card` (see `crate::walker::render_card`) — whose own
+    /// `ResolvedStyle::hover` is `Some`. Unlike `Button`, a `Card` has no
+    /// built-in `active_*` hover fallback look of its own, so reporting one
+    /// as hovered with no class-declared `hover:` override would change the
+    /// walk's *input* without ever changing a painted pixel — exactly the
+    /// wasted-flush case this filter exists to avoid; restoring the pre-#366
+    /// `hover_colors().is_some()` requirement, but only for the
+    /// non-`Button` branch, keeps a plain mouse move over an un-styled
+    /// `Card`/`View`/`Text` costing nothing: no `mark_dirty` call, no
     /// rebuild, no [`crate::walker::WalkCache`] flush. A caller that
     /// skipped this filter and fed every raw hovered `NodeId` through would
     /// flush the whole walk cache on every pixel of cursor motion, since
@@ -2279,10 +2286,10 @@ impl WgpuApp {
                 return false;
             };
             let core_ref = core.borrow();
-            core_ref
-                .tree()
-                .get(id)
-                .is_some_and(|node| matches!(&node.kind, NodeKind::Button(b) if !b.disabled))
+            core_ref.tree().get(id).is_some_and(|node| {
+                matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
+                    || node.resolved.hover.is_some()
+            })
         });
         if filtered_hover == self.hovered_node {
             return false;
@@ -5586,6 +5593,88 @@ mod tests {
         assert!(
             app.update_hovered_node(),
             "leaving the window must report a change"
+        );
+        assert_eq!(app.hovered_node, None);
+    }
+
+    /// #382: `update_hovered_node`'s widened filter tracks pointer
+    /// enter/leave of a `hover:`-styled `Card`, the same way
+    /// `update_hovered_node_tracks_pointer_enter_and_leave` already proves
+    /// for `Button` — `mikui-wgpu`'s paint walker previously hit-tested
+    /// only `Button`/`TextField`, so a `Card` could never even be
+    /// `self.hit_tests`' topmost entry, let alone this method's result.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn update_hovered_node_tracks_a_hover_styled_card() {
+        use mikui_core::components::{Card, Mikui as CoreMikui, Text};
+
+        let core = CoreMikui::new().child(
+            Card::new()
+                .class("hover:bg-accent")
+                .child(Text::new("inside")),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let hit = app
+            .hit_tests
+            .first()
+            .expect("the card must produce a hit-test entry (#382)")
+            .clone();
+
+        assert_eq!(app.hovered_node, None);
+        assert!(!app.update_hovered_node());
+
+        let effective = app.cursor_scale_factor();
+        app.pointer.update_cursor_raw(
+            (hit.rect.origin.x + hit.rect.size.width / 2.0) as f64 * effective,
+            (hit.rect.origin.y + hit.rect.size.height / 2.0) as f64 * effective,
+        );
+        assert!(
+            app.update_hovered_node(),
+            "entering the hover-styled card must report a change"
+        );
+        assert_eq!(app.hovered_node, Some(hit.node));
+
+        app.pointer.on_cursor_left();
+        assert!(
+            app.update_hovered_node(),
+            "leaving the window must report a change"
+        );
+        assert_eq!(app.hovered_node, None);
+    }
+
+    /// #382: the other half of the widened filter — a `Card` with *no*
+    /// `hover:` class declared must never become [`WgpuApp::hovered_node`],
+    /// even while the cursor sits directly over its hit-test entry. A
+    /// `Card` has no built-in `active_*` hover fallback the way `Button`
+    /// does, so admitting one here would flip `hovered_node`'s *input* on
+    /// every plain mouse move over otherwise-unstyled content without ever
+    /// changing a painted pixel — exactly the wasted
+    /// `mark_dirty`/`WalkCache`-flush case the filter exists to avoid.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn update_hovered_node_ignores_a_card_with_no_hover_class() {
+        use mikui_core::components::{Card, Mikui as CoreMikui, Text};
+
+        let core = CoreMikui::new().child(Card::new().child(Text::new("inside")));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let hit = app
+            .hit_tests
+            .first()
+            .expect("the card must produce a hit-test entry (#382)")
+            .clone();
+
+        let effective = app.cursor_scale_factor();
+        app.pointer.update_cursor_raw(
+            (hit.rect.origin.x + hit.rect.size.width / 2.0) as f64 * effective,
+            (hit.rect.origin.y + hit.rect.size.height / 2.0) as f64 * effective,
+        );
+        assert!(
+            !app.update_hovered_node(),
+            "a Card with no hover: class must never report a hover change"
         );
         assert_eq!(app.hovered_node, None);
     }
