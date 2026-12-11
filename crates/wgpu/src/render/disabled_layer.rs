@@ -683,6 +683,149 @@ mod tests {
             );
         }
 
+        /// #558 vibrancy review round 12, Finding 2: a disabled button built
+        /// through the public, context-free `components::button_with` API
+        /// — `Mikui::with_scene(scene).with_vibrancy(true)`'s own escape
+        /// hatch, with no `WgpuRenderCtx` to read a real ambient backdrop
+        /// from — used to always bake its disabled dimming against
+        /// `ButtonStyle::disabled_backdrop`, an **opaque** best-guess
+        /// (`card_fill`). Compositing a group-opacity-scaled result back
+        /// over an opaque guess is itself opaque by definition (you cannot
+        /// composite "over" full opacity and get translucency out), so a
+        /// disabled button built this way painted a solid, opaque panel
+        /// over the live vibrancy blur instead of dimming through it —
+        /// exactly the reviewer-reported "an opaque button fill therefore
+        /// stays at alpha 1 even when disabled."
+        ///
+        /// `button_with`'s new `supports_disabled_layers: true` path
+        /// sidesteps the guess entirely: the real enabled fill color is
+        /// bracketed in a `Scene::push_layer` span instead of CPU-dimmed,
+        /// and the actual GPU compositor (exercised directly here, the same
+        /// way `composite_scales_layer_alpha_by_opacity_over_a_transparent_backdrop`
+        /// above does) samples the *real* backdrop at composite time — this
+        /// test proves that end to end: build a real `Scene` through the
+        /// public API with an ordinary, fully-opaque enabled fill color
+        /// (`idle_fill.a == 1.0`, the common case this bug actually hit,
+        /// not an already-translucent fixture color), pull the exact fill
+        /// `button_with` painted back out of the scene, composite it for
+        /// real over a genuinely transparent target, and confirm the
+        /// result's alpha lands on the group-opacity factor — translucent,
+        /// not the opaque `1.0` the old CPU-baked path produced.
+        #[test]
+        fn disabled_scene_built_button_composites_translucent_over_a_transparent_clear() {
+            use crate::components::{button_with, DISABLED_CSS_ALPHA_FACTOR};
+            use crate::theme::{ButtonSize, ButtonState, ButtonVariant, WgpuTheme};
+            use crate::types::{Primitive, Rect, Scene, Size};
+
+            let theme = WgpuTheme::default();
+            let style = theme.button_style(ButtonVariant::Default, ButtonSize::Default);
+            assert!(
+                (style.idle_fill.a - 1.0).abs() < f32::EPSILON,
+                "sanity: this test's whole point is the common case of an ordinarily \
+                 fully-opaque enabled fill — got idle_fill alpha {}",
+                style.idle_fill.a
+            );
+
+            let mut scene = Scene::new(Size::new(200.0, 80.0));
+            let rect = Rect::new(crate::types::Point::new(10.0, 10.0), Size::new(80.0, 32.0));
+            button_with(
+                &mut scene,
+                rect,
+                "Save",
+                ButtonState::Idle,
+                true,
+                false,
+                &style,
+                true,
+            );
+
+            let push_index = scene
+                .primitives
+                .iter()
+                .position(|p| matches!(p, Primitive::PushLayer(_)))
+                .expect(
+                    "disabled + supports_disabled_layers: true must push a layer, not \
+                     CPU-bake disabled_dim against the opaque disabled_backdrop guess",
+                );
+            let painted_fill = scene.primitives[push_index..]
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) => Some(q.fill),
+                    _ => None,
+                })
+                .expect("the layer must bracket a Quad with the button's real fill");
+            assert_eq!(
+                painted_fill, style.idle_fill,
+                "inside the layer, the painted fill must be the real, undimmed enabled \
+                 color — not a CPU-dimmed one, which is exactly what makes deferring to \
+                 the GPU compositor below meaningful"
+            );
+
+            let host = host(4, 4);
+            let mut compositor = DisabledLayerCompositor::new(
+                host.device(),
+                host.format(),
+                4,
+                4,
+                1,
+                &noop_clip_mask(host.device()).0,
+            );
+            let (layer_view, _) = compositor.layer_views(host.device());
+            // Premultiplied: straight alpha times each channel, matching
+            // how a real tessellated draw of this same Quad would leave
+            // the layer's own render target.
+            clear_view(
+                host.device(),
+                host.queue(),
+                layer_view,
+                wgpu::Color {
+                    r: (painted_fill.r * painted_fill.a) as f64,
+                    g: (painted_fill.g * painted_fill.a) as f64,
+                    b: (painted_fill.b * painted_fill.a) as f64,
+                    a: painted_fill.a as f64,
+                },
+            );
+            // The real window target starts genuinely transparent — the
+            // exact vibrancy scenario this finding is about.
+            clear_view(
+                host.device(),
+                host.queue(),
+                host.view(),
+                wgpu::Color::TRANSPARENT,
+            );
+
+            let mut encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("disabled scene-built button test composite encoder"),
+                    });
+            let (_layout, mask_bind_group) = noop_clip_mask(host.device());
+            compositor.composite(
+                host.device(),
+                &mut encoder,
+                host.texture(),
+                host.view(),
+                None,
+                DISABLED_CSS_ALPHA_FACTOR,
+                (0, 0, 4, 4),
+                &mask_bind_group,
+            );
+            host.queue().submit(Some(encoder.finish()));
+
+            let rgba = host.read_rgba().expect("readback must succeed");
+            let pixel = pixel_at(&rgba, 4, 2, 2);
+            let expected_alpha = (painted_fill.a * DISABLED_CSS_ALPHA_FACTOR * 255.0).round() as u8;
+            assert!(
+                (pixel[3] as i32 - expected_alpha as i32).abs() <= 1,
+                "a disabled scene-built button's fill, composited for real over a \
+                 genuinely transparent window, must land on ~{expected_alpha} (the \
+                 enabled fill's own full alpha scaled by the group-opacity factor) — \
+                 not 255 (fully opaque, the old CPU-baked-against-an-opaque-guess bug) \
+                 — got alpha {}",
+                pixel[3]
+            );
+        }
+
         /// #558 vibrancy review round 9, Finding 2: every native window
         /// used to allocate the three target-size-scaled scratch textures
         /// (the layer's own scratch target, its MSAA attachment, and the

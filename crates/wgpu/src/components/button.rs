@@ -358,6 +358,53 @@ pub struct ButtonRegions {
 /// `disabled` dims the chrome/label and suppresses `hit_rect`; `focused`
 /// draws the style's `focus_ring_color` outset from `rect`. Both are
 /// caller-supplied every frame — see the module doc.
+///
+/// `supports_disabled_layers` mirrors [`crate::walker::WalkOptions::
+/// supports_disabled_layers`] (#558 vibrancy review round 12) — `true`
+/// only when the caller knows, for a fact, which renderer will draw the
+/// resulting `Scene` and that it supports GPU offscreen-layer
+/// compositing (today, only the real native windowed `Renderer`; see
+/// `render::embedded::EmbeddedRenderer`'s own doc on why a `PushLayer`/
+/// `PopLayer` pair reaching it is a contract violation, not a graceful
+/// degradation). This low-level, context-free API has no renderer to
+/// ask the way `crate::walker::render_button` does, so it cannot derive
+/// this itself and relies on the caller stating it explicitly. See the
+/// "Disabled over a translucent backdrop" section below for why `false`
+/// (every existing call site before this parameter was added) is not
+/// just a conservative default but an outright *wrong* result whenever
+/// the real window is actually translucent (vibrancy) — there is no
+/// universally-safe default here, only an explicit, caller-known one.
+///
+/// ## Disabled over a translucent backdrop (#558 vibrancy review round 12)
+///
+/// Before this parameter existed, a disabled button always went through
+/// `disabled_dim` against [`ButtonStyle::disabled_backdrop`] — an
+/// **opaque** best guess (`card_fill`), since this function has no real
+/// ambient backdrop to ask for. Compositing the group-opacity-scaled
+/// result back over that *opaque* guess unavoidably produces an opaque
+/// final color (compositing anything "over" a fully opaque background
+/// is itself opaque, by definition) — so a disabled button built this
+/// way through `Mikui::with_scene(scene).with_vibrancy(true)` painted a
+/// solid, opaque panel over the live blur instead of dimming through it,
+/// even though `disabled_dim`'s own math is correct for a genuinely
+/// translucent backdrop (round 6/7) once given one. Passing
+/// `supports_disabled_layers: true` sidesteps the guess entirely: the
+/// chrome and label paint at their real, undimmed *enabled* colors into
+/// a [`Scene::push_layer`] span instead, and the real renderer's own GPU
+/// compositor samples the *actual* backdrop at render time — correct
+/// whether that backdrop turns out opaque or translucent, with no
+/// guessing on this function's part at all. This also sidesteps the
+/// separate overlap-compounding defect #506 review round 8 fixed for the
+/// walker's own path (the fill and label here are two independently
+/// alpha-blended primitives; baking each one's own alpha via
+/// `disabled_dim` lets them double-count coverage where the label
+/// overlaps the fill, whereas a `push_layer` span composites the whole
+/// bracketed subtree against the backdrop exactly once).
+// allow: `supports_disabled_layers` (#558 vibrancy review round 12) is the
+// same "bundling into a param-struct would diverge from every other themed
+// widget in this module" shape `button`'s own `too_many_arguments` allow
+// already documents.
+#[allow(clippy::too_many_arguments)]
 pub fn button_with(
     scene: &mut Scene,
     rect: Rect,
@@ -366,12 +413,16 @@ pub fn button_with(
     disabled: bool,
     focused: bool,
     style: &ButtonStyle,
+    supports_disabled_layers: bool,
 ) -> ButtonRegions {
     let (mut fill, mut stroke_color, mut label_color) = match state {
         ButtonState::Idle => (style.idle_fill, style.idle_stroke, style.idle_label),
         ButtonState::Active => (style.active_fill, style.active_stroke, style.active_label),
     };
-    if disabled {
+    let use_layer = disabled && supports_disabled_layers;
+    if use_layer {
+        scene.push_layer(rect, DISABLED_CSS_ALPHA_FACTOR);
+    } else if disabled {
         // #506 review round 5: `disabled_dim` now reproduces CSS group
         // opacity directly (see its own doc comment). The fill paints
         // directly on `disabled_backdrop`; the border and label paint on
@@ -382,6 +433,10 @@ pub fn button_with(
         // `style.disabled_backdrop` is this low-level, context-free API's
         // own best-guess fallback; `crate::walker::render_button` passes
         // the real ambient backdrop from the live render context instead.
+        // See `supports_disabled_layers`' own doc above for why this
+        // fallback path cannot get a disabled button right over a real
+        // translucent (vibrancy) backdrop — only the `use_layer` branch
+        // above can, which is why that caller-known flag exists at all.
         let backdrop = style.disabled_backdrop;
         // This low-level, context-free API has no renderer to ask which
         // space it's really painting in — `BlendSpace::Linear` matches
@@ -424,6 +479,9 @@ pub fn button_with(
         Size::new(rect.size.width, label_height),
     );
     label(scene, label_rect, label_text, text_style);
+    if use_layer {
+        scene.pop_layer();
+    }
 
     ButtonRegions {
         visual_rect: rect,
@@ -434,11 +492,13 @@ pub fn button_with(
 
 /// Two-state button with shadcn-style `variant` + `size`. Resolves through
 /// the provided [`WgpuTheme`] so a theme swap is a one-line change at every
-/// call site.
+/// call site. `supports_disabled_layers` passes straight through to
+/// [`button_with`] — see that function's own doc.
 // allow: `disabled` + `focused` (#186) added alongside the existing
 // variant/size/state/theme axes; bundling them into a param-struct would
 // diverge from every other themed widget in this module (`chip_group` makes
-// the same call for its two extra params).
+// the same call for its two extra params). `supports_disabled_layers` (#558
+// vibrancy review round 12) is the same shape again.
 #[allow(clippy::too_many_arguments)]
 pub fn button(
     scene: &mut Scene,
@@ -450,9 +510,19 @@ pub fn button(
     disabled: bool,
     focused: bool,
     theme: &WgpuTheme,
+    supports_disabled_layers: bool,
 ) -> ButtonRegions {
     let style = theme.button_style(variant, size);
-    button_with(scene, rect, label_text, state, disabled, focused, &style)
+    button_with(
+        scene,
+        rect,
+        label_text,
+        state,
+        disabled,
+        focused,
+        &style,
+        supports_disabled_layers,
+    )
 }
 
 /// Stroke-only ring drawn outside `rect`, flush against the button's own
@@ -711,6 +781,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
         button(
             &mut active_scene,
@@ -722,6 +793,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
         let idle_fill = first_fill(&idle_scene).expect("idle chrome");
         let active_fill = first_fill(&active_scene).expect("active chrome");
@@ -743,6 +815,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
         let quad = scene
             .primitives
@@ -770,6 +843,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
         let vector_paths: Vec<_> = scene
             .primitives
@@ -814,6 +888,7 @@ mod tests {
             false,
             false,
             &style,
+            false,
         );
 
         let border = scene
@@ -931,6 +1006,7 @@ mod tests {
                 false,
                 false,
                 &theme,
+                false,
             );
         }
         assert!(
@@ -956,6 +1032,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
         let disabled = button(
             &mut disabled_scene,
@@ -967,6 +1044,7 @@ mod tests {
             true,
             false,
             &theme,
+            false,
         );
 
         assert_ne!(
@@ -1206,6 +1284,7 @@ mod tests {
             true,
             false,
             &style,
+            false,
         );
         let painted_fill = first_fill(&scene).expect("a disabled button must still paint a fill");
         let painted_stroke =
@@ -1284,6 +1363,7 @@ mod tests {
                 disabled,
                 false,
                 &style,
+                false,
             );
             let painted_stroke =
                 first_stroke_color(&scene).expect("Default must still paint a stroke primitive");
@@ -1474,6 +1554,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
 
         let hit_rect = regions.hit_rect.expect("enabled button has a hit rect");
@@ -1501,6 +1582,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
         assert_eq!(regions.hit_rect, Some(rect));
     }
@@ -1524,6 +1606,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
         let mut focused_scene = Scene::new(Size::new(200.0, 80.0));
         button(
@@ -1536,6 +1619,7 @@ mod tests {
             false,
             true,
             &theme,
+            false,
         );
 
         fn quad_count(scene: &Scene) -> usize {
