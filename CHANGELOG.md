@@ -20,7 +20,30 @@ breaking changes can land on minor bumps).
 - **`mikui-c`/`mikui-py` FFI constructors for `Image` nodes (#320, follow-up of #196 deferred per ADR 0015 step 8).** #196 shipped `NodeKind::Image`/`mikui_core::components::Image` Rust-only — a C or Python host could not construct an `Image` node directly. Adds `mikui_app_image_child_from_bytes`/`_from_texture` to `mikui-c` (mirroring `Image::from_encoded`/`from_texture`'s own split: the bytes variant sniffs the format and decodes once to recover width/height, the texture variant takes the host's own `width`/`height` for a GPU texture already in VRAM) and `App.image_child_from_bytes`/`image_child_from_texture` to `mikui-py`, plus matching `bindings/cpp/mikui.hpp` wrapper methods. `ImageFit` gains the `from_ffi`/`to_ffi` stable-integer-code pair `ButtonVariant`/`TextVariant` already have (`MIKUI_IMAGE_FIT_CONTAIN`/`_COVER` for C, `mikui.IMAGE_FIT_CONTAIN`/`_COVER` for Python, `mikui::ImageFit` for C++). Byte-identical cross-binding parity test coverage (Rust/C/Python), a live-interpreter smoke test exercising real Python `bytes` marshalling, and C++ wrapper smoke coverage. Purely the FFI constructor surface — no new decode formats, fit-mode, or rounded-clip changes.
 - **`examples/shadcn-parity` gains `measure-input-text.mjs`, a dark-theme-safe re-measurement of item 532's Input text fixes, and closes the ~2px run-width delta item 532's own report had left open (#534).** Item 532 verified its box-model/half-leading fixes only in light theme (via an absolute luma text/background threshold that doesn't work against a near-black background) and never touched glyph-advance/run-width math. The new script instead separates ink from background by diffing each screenshot against its own sampled interior background — correct in either theme by construction — and confirms dark theme reproduces the identical, already-understood ~2px vertical residual item 532's commit documented, not a new regression. Re-measured against `main` today, the 142-vs-140px run-width delta item 532's original report flagged is **not reproducible** (both panes land on an identical 142px ink bounding box in both themes) — most likely an artifact of the box-model/baseline bugs item 532 itself fixed, though the pre-fix pane is no longer available to confirm that mechanism directly. Chasing it did turn up one real, independently-confirmed gap: `crates/text/tests/sfnt_lato_kerning.rs` pins that `SfntFace::kerning` never parses `GPOS` (only the legacy `kern` table, which the shipped Lato fixture doesn't have), so this crate never kerns Lato text at all — but a real browser's own `GPOS`-driven kerning only closes "disabled@example.com" up by 0.22px, two orders of magnitude too small to be item 532's reported delta, and small enough to round away once text lands on whole device pixels. Named here as a real font-shaping gap, not a fix for this issue — a full OpenType `GPOS` parser is out of scope.
 - **`mikui-wgpu`'s `EmbeddedRenderer::render_into` now wires up `Primitive::Image` (#321).** Closes the one host-embedded gap #196's own CHANGELOG entry called out as an explicit out-of-scope follow-up: `EmbeddedRenderer` previously silently skipped every `Image` primitive, the same no-op `Primitive::Backdrop` still gets there today. `EmbeddedRenderer` gains its own `ImageTextures` instance (decode/upload/cache for the decoded-bytes path, plus the host-texture registry) and `register_texture`/`unregister_texture` passthrough methods mirroring `Renderer`'s, and `render_into` drives the same per-primitive resolve-or-skip draw `Renderer::render`'s own `RenderCommand::Image` arm already does. `image.wgsl` gains `fs_image_encode_srgb`/`fs_image_clip_masked_encode_srgb` fragment entry points — the same dual-entry-point shape `fs_ui_triangles`/`fs_ui_triangles_encode_srgb` already use — so a host whose target has no automatic sRGB encode on write (`EmbeddedColorSpace::EncodedUnorm`) gets a manual linear-to-sRGB OETF applied before the direct, no-present-pass write; `EmbeddedColorSpace::Linear` keeps sampling through the existing pass-through entry points. `render::image`'s module (previously `#[cfg(not(target_arch = "wasm32"))]`, native-`Renderer`-only) is now cross-platform like `render::shadow` was promoted to in #481 round 8, since `EmbeddedRenderer` itself compiles for wasm32 (the `mikui-web` `webgpu-canvas` host) too.
-
+- **shadcn/ui foundational components: Checkbox, Radio Group, Select,
+  Textarea, Label, Separator, Tabs (#581).** All seven, headless-first
+  (`mikui_core::headless::{Checkbox, RadioGroup, Select, Textarea, Tabs}`
+  — logic-only state machines implementing `HeadlessComponent` plus
+  `Focusable`/`KeyboardInteractable`), promoted into cross-platform
+  `mikui_core::components` builders, wired into all three backends
+  (`mikui-web`, `mikui-wgpu`, `mikui-console`) from day one. `Label`
+  reuses the existing `TextVariant::Label` primitive rather than a new
+  node schema; `Separator` is a thin horizontal/vertical rule. `Tabs`
+  lowers to a `View` wrapper (a `Custom` "tabs" bar, then one panel
+  `View` per tab, toggled by the bare `hidden` utility class) rather
+  than owning real children directly — `mikui-layout` always treats a
+  `Custom` node as a measured leaf. `Select` models open/highlighted/
+  selected state exactly like native `<select>`/the W3C APG Listbox
+  combo-box (opening seeds the highlight from the current selection,
+  arrow keys browse only the highlight, confirm commits and closes);
+  `mikui-web` renders it as a real native `<select>`/`<option>` pair,
+  `mikui-wgpu` as an in-flow expansion (not a floating popover — the
+  deliberate, self-contained choice ahead of #271/#619's still-unmerged
+  shared overlay/dismissal contract, PR #651), and `mikui-console` as a
+  single cycling row with no disclosure list at all. `RadioGroup`/
+  `SegmentedSelect`/`Tabs`/`Select` are click-only on `mikui-wgpu` (no
+  keyboard arrow dispatch on that backend yet, pre-existing parity, not
+  a #581 regression).
 - **Backend-neutral accessibility tree (#68).** `mikui_runtime::semantics`
   adds `AccessRole`/`AccessAction` and `access_semantics(&Node)`, deriving
   role/accessible-name/description/disabled/focusable/action metadata
