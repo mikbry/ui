@@ -4589,7 +4589,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  wgpu/dark/button-outline/border
   PASS  wgpu/dark/button-outline/text
   PASS  wgpu/dark/button-outline/font-size
-  FAIL  wgpu/dark/button-outline/fill — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 2 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 11 }
+  FAIL  wgpu/dark/button-outline/fill — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 1 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 11 }
   PASS  wgpu/dark/button-disabled/font-size
   UNSUPPORTED  wgpu/dark/button-disabled/fill — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
   UNSUPPORTED  wgpu/dark/button-disabled/border — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
