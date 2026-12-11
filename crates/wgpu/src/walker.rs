@@ -359,7 +359,7 @@ pub struct WalkOptions<'a> {
     ///
     /// A real host (`WgpuApp`) only ever sets this to an enabled `Button`,
     /// or (#382) any other hit-testable node whose own `ResolvedStyle::hover`
-    /// is `Some` (today, only `Card` — see [`render_card`]) — `WgpuApp::
+    /// is `Some` (today, only `Card` — see `render_card`) — `WgpuApp::
     /// update_hovered_node`'s filter is exactly that disjunction. A `Button`
     /// needs no `hover:` class of its own to qualify (it always has a
     /// built-in `active_*` hover fallback, applied below), but a `Card` has
