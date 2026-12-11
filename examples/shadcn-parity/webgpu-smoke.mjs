@@ -160,7 +160,12 @@ async function connectCdp(port) {
 
 async function evaluate(cdp, expression) {
   const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, returnByValue: true });
-  if (exceptionDetails) throw new Error(exceptionDetails.text);
+  if (exceptionDetails) {
+    // `exceptionDetails.text` alone is often just the generic "Uncaught"
+    // — the real detail (if any) is on the exception's own RemoteObject.
+    const detail = exceptionDetails.exception?.description ?? exceptionDetails.exception?.value;
+    throw new Error(detail ? `${exceptionDetails.text}: ${detail}` : exceptionDetails.text);
+  }
   return result.value;
 }
 
@@ -204,13 +209,29 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize }) {
     );
     cdp = await raceTimeout(connectCdp(port), 10000, 'could not open a CDP WebSocket to Chrome within 10s');
     let state = null;
+    let lastPollError = null;
     while (Date.now() < deadline) {
-      state = await raceTimeout(
-        evaluate(cdp, "document.documentElement.getAttribute('data-smoke')"), 5000,
-        'Runtime.evaluate (data-smoke poll) timed out',
-      );
+      try {
+        state = await raceTimeout(
+          evaluate(cdp, "document.documentElement.getAttribute('data-smoke')"), 5000,
+          'Runtime.evaluate (data-smoke poll) timed out',
+        );
+        lastPollError = null;
+      } catch (err) {
+        // A poll landing mid-navigation (Chrome tearing down the initial
+        // `about:blank` execution context to replace it with the real
+        // page's) throws here — confirmed on CI, within ~250ms of Chrome
+        // starting, far too early for the real page to have loaded yet.
+        // Transient, not fatal: the real deadline below still bounds how
+        // long this can go on, same as an ordinary `state === null` tick.
+        lastPollError = err;
+        state = null;
+      }
       if (state !== null) break;
       await new Promise((r) => setTimeout(r, 150));
+    }
+    if (state === null && lastPollError) {
+      stderr += `\n(last data-smoke poll attempt threw: ${lastPollError.message})`;
     }
     if (state !== null) {
       await new Promise((r) => setTimeout(r, SETTLE_MS));
