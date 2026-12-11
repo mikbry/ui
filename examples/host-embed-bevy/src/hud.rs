@@ -154,6 +154,17 @@ pub fn rect_contains(rect: Rect, point: Point) -> bool {
         && point.y < rect.height_end()
 }
 
+/// Viewport the first event of a frame resolves against: the previous
+/// frame's, except before any frame has run, when the stored value is only a
+/// placeholder and the real current viewport is the truth.
+pub fn event_baseline(seen_a_frame: bool, stored: Size, current: Size) -> Size {
+    if seen_a_frame {
+        stored
+    } else {
+        current
+    }
+}
+
 /// Logical viewport the HUD is laid out for: the primary window when there is
 /// one, otherwise the offscreen render target (headless smoke mode has no
 /// window at all). `None` when neither exists yet.
@@ -174,10 +185,9 @@ impl HudState {
     /// arrival order; batching never changes which row a press or key hits.
     /// Returns whether the HUD consumed the event.
     pub fn apply(&mut self, viewport: Size, event: HudEvent) -> bool {
-        let viewport = match event {
-            HudEvent::Resized(size) => size,
-            _ => viewport,
-        };
+        // Resolve the event against the viewport it leaves behind, computed
+        // before the scale is overwritten below.
+        let viewport = self.viewport_after(viewport, event);
         let consumed = match event {
             HudEvent::Resized(_) => false,
             HudEvent::ScaleChanged(new) => {
@@ -211,19 +221,32 @@ impl HudState {
         consumed
     }
 
-    /// Apply a batch in arrival order, tracking [`HudEvent::Resized`] so each
-    /// event sees the viewport that was current when it happened. Returns the
-    /// viewport after the last event.
+    /// The logical viewport once `event` has happened. A resize replaces it;
+    /// a display-scale change keeps the physical size, so the logical size
+    /// scales by `old / new` even when the host sends no resize event.
+    pub fn viewport_after(&self, viewport: Size, event: HudEvent) -> Size {
+        match event {
+            HudEvent::Resized(size) => size,
+            HudEvent::ScaleChanged(new) if new.is_finite() && new > 0.0 && self.scale > 0.0 => {
+                let k = self.scale / new;
+                Size::new(viewport.width * k, viewport.height * k)
+            }
+            _ => viewport,
+        }
+    }
+
+    /// Apply a batch in arrival order, tracking [`HudEvent::Resized`] and
+    /// [`HudEvent::ScaleChanged`] so each event sees the viewport that was
+    /// current when it happened. Returns the viewport after the last event.
     pub fn apply_all(
         &mut self,
         mut viewport: Size,
         events: impl IntoIterator<Item = HudEvent>,
     ) -> Size {
         for event in events {
+            let next = self.viewport_after(viewport, event);
             self.apply(viewport, event);
-            if let HudEvent::Resized(size) = event {
-                viewport = size;
-            }
+            viewport = next;
         }
         viewport
     }
@@ -515,6 +538,69 @@ mod tests {
         assert!(hud.dimmed, "click activated row 1");
         assert!(hud.spinning, "row 0 untouched");
         assert_eq!(hud.scale, 1.0);
+    }
+
+    #[test]
+    fn click_after_a_scale_change_with_no_resize_event_uses_the_rescaled_viewport() {
+        // 2x -> 1x: physical size and pointer unchanged, so the logical
+        // viewport and pointer both double. No `Resized` event follows.
+        let target = center(HudLayout::new(VIEWPORT).rows[1]);
+        let half = Size::new(VIEWPORT.width / 2.0, VIEWPORT.height / 2.0);
+        let mut hud = HudState {
+            scale: 2.0,
+            ..HudState::default()
+        };
+        hud.apply(
+            half,
+            HudEvent::PointerMoved(Point::new(target.x / 2.0, target.y / 2.0)),
+        );
+        let end = hud.apply_all(
+            half,
+            [HudEvent::ScaleChanged(1.0), HudEvent::PrimaryPressed],
+        );
+        assert_eq!(end, VIEWPORT);
+        assert_eq!(hud.pointer, Some(target));
+        assert!(hud.dimmed, "click hit row 1 of the rescaled layout");
+        assert!(hud.spinning);
+        // Hover right after the event itself already uses the new layout.
+        let mut hover = HudState {
+            scale: 2.0,
+            ..HudState::default()
+        };
+        hover.apply(
+            half,
+            HudEvent::PointerMoved(Point::new(target.x / 2.0, target.y / 2.0)),
+        );
+        hover.apply(half, HudEvent::ScaleChanged(1.0));
+        assert_eq!(hover.hovered, Some(1));
+    }
+
+    #[test]
+    fn first_frame_events_resolve_against_the_real_viewport_not_the_placeholder() {
+        let placeholder = Size::new(1280.0, 720.0);
+        let real = Size::new(1600.0, 1000.0);
+        assert_eq!(event_baseline(false, placeholder, real), real);
+        assert_eq!(event_baseline(true, placeholder, real), placeholder);
+        // A first-frame click on a row of the real layout lands.
+        let p = center(HudLayout::new(real).rows[1]);
+        assert_ne!(HudLayout::new(placeholder).row_at(p), Some(1));
+        let mut hud = HudState::default();
+        hud.apply_all(
+            event_baseline(false, placeholder, real),
+            [HudEvent::PointerMoved(p), HudEvent::PrimaryPressed],
+        );
+        assert!(hud.dimmed);
+    }
+
+    #[test]
+    fn viewport_after_ignores_invalid_scales() {
+        let hud = HudState::default();
+        for bad in [0.0, -2.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                hud.viewport_after(VIEWPORT, HudEvent::ScaleChanged(bad)),
+                VIEWPORT
+            );
+        }
     }
 
     #[test]

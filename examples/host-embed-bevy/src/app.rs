@@ -19,7 +19,9 @@ use mikui_wgpu::{EmbeddedColorSpace, EmbeddedRenderer, Point, Size, WgpuTheme};
 
 use std::sync::{Arc, Mutex};
 
-use crate::hud::{build_scene, resolve_viewport, HudEvent, HudKey, HudState, MIN_VIEWPORT};
+use crate::hud::{
+    build_scene, event_baseline, resolve_viewport, HudEvent, HudKey, HudState, MIN_VIEWPORT,
+};
 use crate::smoke::{
     hud_rendered, scene_rendered, verify_artifact, CaptureOutcome, Frame, Smoke, SmokeAction,
 };
@@ -237,7 +239,7 @@ fn hud_input(
     };
     // Events resolve against the layout current when they arrived: start from
     // the previous frame's viewport and follow `Resized` events in order.
-    let previous = hud.viewport;
+    let previous = event_baseline(hud.scale.is_some(), hud.viewport, viewport);
     let scale = window.map_or(1.0, |w| w.scale_factor());
     hud.state.scale = hud.scale.unwrap_or(scale);
     hud.state.elapsed_secs = time.elapsed_secs();
