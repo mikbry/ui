@@ -340,6 +340,11 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "hover_card_trigger" => {
             render_hover_card_trigger(node, id, props, document, owner)?
         }
+        // `"alert_dialog_trigger"` (#672 round 2) is special-cased for
+        // the same `id`/`owner` reason `"hover_card_trigger"` above is.
+        NodeKind::Custom { type_name, props } if type_name == "alert_dialog_trigger" => {
+            render_alert_dialog_trigger(node, id, props, document, owner)?
+        }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
             // do not recurse automatically because a Custom may want to
@@ -2057,6 +2062,221 @@ fn render_context_menu_trigger(
                     &button_for_doc_escape,
                 );
                 let _ = button_for_doc_escape.focus();
+            },
+        )?;
+    }
+
+    Ok(button.into())
+}
+
+/// Toggles `trigger_element`'s next sibling (the content `View`
+/// `AlertDialog::lower_to_tree` always pushes right after the trigger)
+/// between `display: none` and shown — same mechanism
+/// [`sync_context_menu_visibility`]/[`sync_hover_card_visibility`] use.
+fn sync_alert_dialog_visibility(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
+    let is_open = mikui_core::components::alert_dialog::is_alert_dialog_open(tree, trigger_id);
+    if let Some(content_element) = trigger_element.next_element_sibling() {
+        if let Ok(content_element) = content_element.dyn_into::<web_sys::HtmlElement>() {
+            let _ = content_element
+                .style()
+                .set_property("display", if is_open { "" } else { "none" });
+        }
+    }
+}
+
+/// Finds an open `AlertDialog`'s own Cancel/Action `<button>` elements
+/// — the content `View`'s only two `<button>` children (title/
+/// description render as something else; see `AlertDialog`'s own doc
+/// for the fixed `[title, description, Cancel, Action]` child order) —
+/// by querying `trigger_element`'s next sibling directly rather than
+/// adding a `web-sys` `NodeList`/`query_selector_all` feature just for
+/// this: `Element::children()` (an `HtmlCollection`, already enabled
+/// for `HoverCard`'s own DOM lookups) is enough.
+fn alert_dialog_buttons(
+    trigger_element: &Element,
+) -> Option<(web_sys::HtmlElement, web_sys::HtmlElement)> {
+    let content = trigger_element.next_element_sibling()?;
+    let children = content.children();
+    let mut buttons = Vec::new();
+    for i in 0..children.length() {
+        let child = children.item(i)?;
+        if child.tag_name().eq_ignore_ascii_case("button") {
+            buttons.push(child.dyn_into::<web_sys::HtmlElement>().ok()?);
+        }
+    }
+    if buttons.len() != 2 {
+        return None;
+    }
+    let action = buttons.pop()?;
+    let cancel = buttons.pop()?;
+    Some((cancel, action))
+}
+
+/// Renders an `AlertDialog`'s trigger — the `"alert_dialog_trigger"`
+/// `NodeKind::Custom` node (#672 round 2, review finding #1: the
+/// component didn't exist on any backend). A plain `<button>` opened by
+/// an ordinary `click` (unlike [`render_context_menu_trigger`]'s
+/// right-click-only `contextmenu` affordance — an alert dialog trigger
+/// is a normal button, not a context menu), with its own modality
+/// enforced by three document-level listeners, all self-detaching the
+/// same way [`render_context_menu_trigger`]'s own document listeners
+/// are:
+///
+/// - `click`: closes on *any* document click while open (Cancel's/
+///   Action's own `on_press` already fired by the time this runs, since
+///   the click target's own listener always runs before it bubbles
+///   here — same "click anywhere dismisses it" model
+///   [`render_context_menu_trigger`]'s own document `click` listener
+///   already uses), **except** a click on the trigger element itself —
+///   without that exception, the very click that *opens* the dialog
+///   would immediately close it again on the same bubble, since
+///   opening and closing share one event type here (`click`), unlike
+///   `ContextMenu`'s `contextmenu`-opens/`click`-closes split.
+/// - `keydown` `Escape`: closes without firing anything, refocuses the
+///   trigger — same shape the Context Menu/Hover Card review round 2
+///   fixes already use.
+/// - `keydown` `Tab`/`Shift+Tab`: traps focus between Cancel and
+///   Action, `mikui-wgpu`'s own real per-`NodeId` Tab-focus trap's DOM
+///   equivalent (console instead drives this through the shared
+///   `highlighted` prop — see `AlertDialog`'s own doc on why the two
+///   backends diverge here). With only two stops, both directions are
+///   the same toggle, so `shift_key` needs no separate branch.
+///
+/// Unlike `mikui-wgpu`'s own strict capture-and-swallow modality (see
+/// `WgpuApp::mouse_input_allowed_given_open_alert_dialog`'s own doc),
+/// an outside click here still reaches its own target (the generic
+/// bubble-phase listener can only react after the fact, not swallow) —
+/// a deliberate, scope-recorded simplification matching the fidelity
+/// level `ContextMenu`'s own web backend already settled for, not a
+/// gap the review's six findings asked to close.
+fn render_alert_dialog_trigger(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let button = document
+        .create_element("button")?
+        .dyn_into::<web_sys::HtmlButtonElement>()?;
+    button.set_type("button");
+    button.set_text_content(Some(label));
+    button.set_disabled(disabled);
+    let class = if node.class.raw().is_empty() {
+        "btn btn-ghost alert-dialog-trigger".to_string()
+    } else {
+        format!("btn btn-ghost alert-dialog-trigger {}", node.class.raw())
+    };
+    button.set_class_name(&class);
+
+    if !disabled {
+        let node_index = id.index();
+        let node_generation = id.generation();
+
+        let owner_for_click = Rc::clone(owner);
+        let button_for_click = button.clone();
+        let onclick = Closure::wrap(Box::new(move |_event: web_sys::MouseEvent| {
+            let id = NodeId::from_raw(node_index, node_generation);
+            if mikui_core::components::alert_dialog::is_alert_dialog_open(
+                &owner_for_click.borrow(),
+                id,
+            ) {
+                return;
+            }
+            mikui_core::components::alert_dialog::open_alert_dialog(
+                &mut owner_for_click.borrow_mut(),
+                id,
+            );
+            sync_alert_dialog_visibility(&owner_for_click.borrow(), id, &button_for_click);
+            if let Some((cancel, _action)) = alert_dialog_buttons(&button_for_click) {
+                let _ = cancel.focus();
+            }
+        }) as Box<dyn FnMut(_)>);
+        button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
+        onclick.forget();
+
+        let owner_for_doc_click = Rc::clone(owner);
+        let button_for_doc_click = button.clone();
+        let trigger_target: web_sys::EventTarget = button.clone().into();
+        add_self_detaching_document_listener::<web_sys::MouseEvent, _>(
+            document,
+            "click",
+            button.clone().into(),
+            move |event| {
+                let id = NodeId::from_raw(node_index, node_generation);
+                if !mikui_core::components::alert_dialog::is_alert_dialog_open(
+                    &owner_for_doc_click.borrow(),
+                    id,
+                ) {
+                    return;
+                }
+                if event.target().as_ref() == Some(&trigger_target) {
+                    return;
+                }
+                mikui_core::components::alert_dialog::close_alert_dialog(
+                    &mut owner_for_doc_click.borrow_mut(),
+                    id,
+                );
+                sync_alert_dialog_visibility(
+                    &owner_for_doc_click.borrow(),
+                    id,
+                    &button_for_doc_click,
+                );
+            },
+        )?;
+
+        let owner_for_doc_keydown = Rc::clone(owner);
+        let button_for_doc_keydown = button.clone();
+        let document_for_keydown = document.clone();
+        add_self_detaching_document_listener::<web_sys::KeyboardEvent, _>(
+            document,
+            "keydown",
+            button.clone().into(),
+            move |event| {
+                let id = NodeId::from_raw(node_index, node_generation);
+                if !mikui_core::components::alert_dialog::is_alert_dialog_open(
+                    &owner_for_doc_keydown.borrow(),
+                    id,
+                ) {
+                    return;
+                }
+                match event.key().as_str() {
+                    "Escape" => {
+                        mikui_core::components::alert_dialog::close_alert_dialog(
+                            &mut owner_for_doc_keydown.borrow_mut(),
+                            id,
+                        );
+                        sync_alert_dialog_visibility(
+                            &owner_for_doc_keydown.borrow(),
+                            id,
+                            &button_for_doc_keydown,
+                        );
+                        let _ = button_for_doc_keydown.focus();
+                    }
+                    "Tab" => {
+                        if let Some((cancel, action)) =
+                            alert_dialog_buttons(&button_for_doc_keydown)
+                        {
+                            event.prevent_default();
+                            let active = document_for_keydown.active_element();
+                            let cancel_el: &web_sys::HtmlElement = &cancel;
+                            let on_cancel =
+                                active.as_deref() == Some(cancel_el.as_ref() as &Element);
+                            let _ = if on_cancel {
+                                action.focus()
+                            } else {
+                                cancel.focus()
+                            };
+                        }
+                    }
+                    _ => {}
+                }
             },
         )?;
     }

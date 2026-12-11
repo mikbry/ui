@@ -31,6 +31,12 @@ web-sys = { workspace = true, features = [
     # `render_slider`'s manual off-grid-endpoint keyboard handling in
     # `crates/web/tests/slider_off_grid_endpoint.rs`.
     "KeyboardEventInit",
+    # Browser-test-only (#672 round 2): synthesizes a bubbling `click`
+    # in `crates/web/tests/alert_dialog_dom.rs` — see
+    # `render_alert_dialog_trigger`'s own doc for why its close-on-
+    # any-click document listener needs a click that actually bubbles,
+    # unlike `MouseEvent::new`'s non-bubbling default.
+    "MouseEventInit",
     "EventTarget",
     "DomTokenList",
     "HtmlCollection",
