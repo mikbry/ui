@@ -189,7 +189,7 @@ pub fn render_tree(
     if let Some(css) = transform_css(&root.transform) {
         let style = merge_style(wrapper.get_attribute("style").as_deref(), css);
         wrapper.set_attribute("style", &style)?;
-        ensure_transformable_box(&wrapper, &root.transform)?;
+        ensure_transformable_box(document, &wrapper, &root.transform)?;
     }
     Ok(wrapper)
 }
@@ -327,7 +327,7 @@ fn render_node(
     if let Some(css) = transform_css(&node.transform) {
         let style = merge_style(element.get_attribute("style").as_deref(), css);
         element.set_attribute("style", &style)?;
-        ensure_transformable_box(&element, &node.transform)?;
+        ensure_transformable_box(document, &element, &node.transform)?;
     }
     Ok(element)
 }
@@ -355,6 +355,16 @@ fn merge_style(existing: Option<&str>, css: String) -> String {
     }
 }
 
+/// The `data-*` attribute [`ensure_transformable_box`] stamps on an element
+/// that needs the CSS fallback [`ensure_transform_fallback_stylesheet`]
+/// injects — kept as a `const` so the Rust-side marking and the CSS
+/// attribute-selector that reads it back can never drift apart.
+const TRANSFORM_MARKER_ATTR: &str = "data-mikui-transform";
+
+/// `id` of the single `<style>` [`ensure_transform_fallback_stylesheet`]
+/// injects into `<head>` — used only to make that injection idempotent.
+const TRANSFORM_FALLBACK_STYLE_ID: &str = "mikui-transform-fallback-style";
+
 /// Review follow-up (#267): CSS `transform` (`rotate()`/`scale()`) is a
 /// documented no-op on a non-replaced *inline* box — the spec's own
 /// wording, not a browser quirk — so a `rotation`/`scale` applied to an
@@ -365,39 +375,139 @@ fn merge_style(existing: Option<&str>, css: String) -> String {
 /// `opacity` has no such restriction (it applies to inline boxes fine), so
 /// this only triggers for an active rotation/scale.
 ///
-/// Checks the element's *actual resolved* `display` via
-/// `getComputedStyle` rather than guessing from the Rust-side `NodeKind` —
-/// a `NodeKind::Custom` renderer is an opaque downstream `Element` this
-/// module never inspects structurally, and even a built-in kind's own
-/// `display` can be overridden by whatever CSS a host loaded (the
-/// `examples/shadcn-parity` badge's own `.badge.parity-badge` rule already
-/// sets `display: inline-flex`, which is already transformable and must be
-/// left alone). Only the literal `"inline"` case gets patched, forcing
-/// `display: inline-block` — any other resolved value (`inline-flex`,
-/// `flex`, `grid`, `block`, …) already has a transformable box and is
-/// never touched, so a transformed flex `View` or `.toggle` label can't
-/// lose its own layout mode. `getComputedStyle` resolves a keyword
-/// property like `display` from the cascade + UA stylesheet without
-/// needing the element to be connected to the visible document yet, so
-/// this is safe to call while `render_node`/`render_tree` are still
-/// building a detached subtree.
+/// **Round 2 of this fix (review follow-up):** round 1 checked the
+/// element's resolved `display` via `getComputedStyle` right here, inline.
+/// That check could never fire — `render_node`/`render_tree` build every
+/// element bottom-up while fully detached from `document` (the caller only
+/// attaches the finished subtree *after* `render_tree` returns, e.g.
+/// `high_level::Mikui::run`'s own `renderer().append_child(&wrapper)`), and
+/// per the CSSOM spec `getComputedStyle` on an element that "is not being
+/// rendered" returns an empty `CSSStyleDeclaration` — every property,
+/// `display` included, reads back `""`, never `"inline"`. The round-1 fix
+/// shipped untested against a real browser and silently never applied.
+///
+/// Fixed by moving the decision to pure, connection-independent
+/// information — the element's own tag name, checked via
+/// [`is_naturally_inline_tag`] — and the actual *application* to a single
+/// CSS rule ([`ensure_transform_fallback_stylesheet`]) built to lose to
+/// *any* other author rule touching `display`, regardless of load order.
+///
+/// Two attempts at that rule failed empirically against
+/// `transformed_toggle_keeps_its_own_inline_flex_display`
+/// (`tests/transform_attrs.rs`, run for real in headless Chrome each time,
+/// not just compiled) before landing on the one below:
+///
+/// 1. **Wrapped in `@layer mikui-transform-fallback { ... }`, appended to
+///    `<head>`.** Lost: `styles.css` wraps `DEFAULT_COMPONENT_CSS` *itself*
+///    in `@layer mikui-defaults { ... }`, so `.toggle`'s own
+///    `:where(.toggle) { display: inline-flex; }` is a named-layer rule
+///    too — and for two named layers, cross-layer priority for
+///    normal-weight declarations goes to whichever layer's name was
+///    declared **later** in the document. Appending means ours loads
+///    after `DEFAULT_COMPONENT_CSS` has typically already loaded, so ours
+///    was the later-declared layer, and ours won.
+/// 2. **Unwrapped `:where([data-mikui-transform]) { ... }`, prepended as
+///    `<head>`'s first child.** Lost the same way, for the opposite
+///    reason: an element with no `@layer` at all is unconditionally
+///    treated as being in the cascade's implicit *final* layer, which
+///    always outranks every named layer regardless of specificity or
+///    source order — so being unlayered alone made ours win over
+///    `.toggle`'s layered rule, no matter where in `<head>` it sat.
+///
+/// The fix needs *both* properties attempt 1 and attempt 2 each got half
+/// right: it must be inside a **named layer** (unlike attempt 2), so an
+/// unlayered host rule — no `@layer` at all, e.g. a plain example
+/// stylesheet's `.badge.parity-badge { display: inline-flex; }` — always
+/// outranks it regardless of order; and that layer's name must be
+/// **prepended**, not appended (unlike attempt 1), so it is always the
+/// *first*-declared layer in the document. Layer order is fixed by each
+/// name's first appearance, not by when its content happens to run or
+/// load, so forcing our own layer's declaration to the very front of
+/// `<head>` — regardless of whether this function runs before or after a
+/// host loads its own CSS — guarantees `mikui-transform-fallback` is
+/// always the earliest-declared (hence lowest-priority) layer, and
+/// `mikui-defaults`, or any other named layer a host later declares,
+/// always outranks it. A plain `<span>` with no competing rule at all
+/// still beats the UA stylesheet's own `display: inline` default, since
+/// any author-origin rule, layered or not, outranks the separate,
+/// lower-priority UA origin.
 fn ensure_transformable_box(
+    document: &Document,
     element: &Element,
     transform: &mikui_runtime::Transform,
 ) -> Result<(), JsValue> {
     if transform.rotation == 0.0 && transform.scale == 1.0 {
         return Ok(());
     }
-    let Some(computed) = crate::utils::window().get_computed_style(element)? else {
+    if !is_naturally_inline_tag(&element.tag_name()) {
         return Ok(());
-    };
-    if computed.get_property_value("display")? == "inline" {
-        let style = merge_style(
-            element.get_attribute("style").as_deref(),
-            "display: inline-block;".to_string(),
-        );
-        element.set_attribute("style", &style)?;
     }
+    ensure_transform_fallback_stylesheet(document)?;
+    element.set_attribute(TRANSFORM_MARKER_ATTR, "")?;
+    Ok(())
+}
+
+/// HTML tags whose UA-default `display` is a non-replaced *inline* box —
+/// exactly the box CSS `transform` is a documented no-op on (see
+/// [`ensure_transformable_box`]'s own doc). Checked by tag name rather than
+/// `getComputedStyle`, which needs a connected element to resolve anything
+/// at all. Not exhaustive over every inline HTML element, just the ones a
+/// built-in renderer in this module — `"badge"`'s `<span>`, `"toggle"`'s
+/// `<label>` wrapper — or a plausible downstream `NodeKind::Custom` one
+/// actually produces; `Element::tag_name()` is always upper-case for an
+/// HTML-namespace element, so the comparison is too.
+fn is_naturally_inline_tag(tag_name: &str) -> bool {
+    matches!(
+        tag_name,
+        "SPAN"
+            | "A"
+            | "LABEL"
+            | "B"
+            | "I"
+            | "EM"
+            | "STRONG"
+            | "SMALL"
+            | "U"
+            | "SUB"
+            | "SUP"
+            | "ABBR"
+            | "CITE"
+            | "CODE"
+            | "MARK"
+            | "Q"
+            | "TIME"
+            | "VAR"
+            | "KBD"
+            | "SAMP"
+    )
+}
+
+/// Idempotently injects the one CSS rule [`ensure_transformable_box`]'s
+/// `data-mikui-transform` marker needs to actually take effect — see that
+/// function's own doc for why a runtime `getComputedStyle` check can't do
+/// this job instead, and for why the rule is unlayered, zero-specificity,
+/// and *prepended* rather than appended. Guarded by
+/// [`TRANSFORM_FALLBACK_STYLE_ID`] so calling this once per transformed
+/// node (the common case) only ever creates and inserts the `<style>`
+/// element the first time, regardless of how many times
+/// `render_node`/`render_tree` call it across however many trees share one
+/// `document`.
+fn ensure_transform_fallback_stylesheet(document: &Document) -> Result<(), JsValue> {
+    if document
+        .get_element_by_id(TRANSFORM_FALLBACK_STYLE_ID)
+        .is_some()
+    {
+        return Ok(());
+    }
+    let style = document.create_element("style")?;
+    style.set_id(TRANSFORM_FALLBACK_STYLE_ID);
+    style.set_text_content(Some(&format!(
+        "@layer mikui-transform-fallback {{ :where([{TRANSFORM_MARKER_ATTR}]) {{ display: inline-block; }} }}"
+    )));
+    let head = document.head().ok_or_else(|| {
+        JsValue::from_str("document has no <head> to inject the transform fallback stylesheet into")
+    })?;
+    head.insert_before(&style, head.first_child().as_ref())?;
     Ok(())
 }
 

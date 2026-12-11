@@ -154,18 +154,36 @@ breaking changes can land on minor bumps).
   `<span>` has no `display` rule of its own in either `DEFAULT_COMPONENT_
   CSS` or the browser's UA stylesheet, so `set_scale(badge, 0.0)` left it
   rendering at full size regardless of what the inline `style` string said
-  (`opacity` has no such restriction, so it was unaffected). Fixed with a
-  new `ensure_transformable_box`, called right after `transform_css`'s own
-  style is applied in both `render_node` and `render_tree`'s root-wrapper
-  path: it reads the element's *actual resolved* `display` via
-  `getComputedStyle` (not a guess from the Rust-side `NodeKind`, since a
-  `NodeKind::Custom` renderer's element is opaque to this module, and even
-  a built-in kind's resolved `display` can be overridden by whatever CSS a
-  host loaded) and forces `display: inline-block` only when it is the
-  literal value `"inline"` — any already-transformable value (`inline-
-  flex`, `flex`, `grid`, `block`, …) is left untouched, so a transformed
-  flex `View` or a `.toggle`'s own `display: inline-flex` (`styles.css`'s
-  `:where(.toggle)` rule) can't lose its layout mode. (7) On `mikui-
+  (`opacity` has no such restriction, so it was unaffected). The first fix
+  shipped for this (reading the element's resolved `display` via
+  `getComputedStyle` and patching it when literally `"inline"`) was never
+  actually exercised in a browser and turned out to be dead code:
+  `render_node`/`render_tree` build every element while it is still fully
+  detached from `document`, and per the CSSOM spec `getComputedStyle` on a
+  detached element returns an empty declaration, so the `"inline"` check
+  could never fire. Replaced with a connection-independent check — the
+  element's own tag name (`is_naturally_inline_tag`, checked against the
+  HTML tags whose UA-default `display` is non-replaced inline: `span`,
+  `a`, `label`, …) — paired with a single idempotent CSS rule
+  (`ensure_transform_fallback_stylesheet`) that forces
+  `display: inline-block` only through the cascade, never by touching the
+  element directly. That rule is wrapped in a named layer
+  (`@layer mikui-transform-fallback`) and always *prepended* as `<head>`'s
+  first child, so its layer is always the earliest-declared one regardless
+  of whether this runs before or after a host's own CSS loads — losing to
+  any other named layer a host declares later (including
+  `DEFAULT_COMPONENT_CSS`'s own `@layer mikui-defaults { :where(.toggle) {
+  display: inline-flex; } }`) and to any unlayered host rule (e.g. a plain
+  `.badge.parity-badge { display: inline-flex; }`), while still beating
+  the browser's own UA stylesheet default when nothing else targets the
+  element. Verified for real in headless Chrome
+  (`wasm-pack test --headless --chrome`), not just compiled: the badge
+  rotation/scale bounding-box tests and the `.toggle`/flex-`View`
+  non-regression tests in `crates/web/tests/transform_attrs.rs` all pass
+  against a live DOM, and a negative control (the marker attribute
+  temporarily disabled) confirmed both badge tests genuinely fail without
+  the fix, rather than passing on some coincidental `.badge` rule
+  elsewhere — `styles.css` has no `.badge` selector at all. (7) On `mikui-
   console`, the cascaded opacity `walk_children` already computed correctly
   for every node was only ever consumed by `Text`/`Image`'s own `Line::
   Dimmed` wrapping — a `Button`, `TextField`, `Toggle`, `Slider`,
