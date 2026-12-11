@@ -123,29 +123,36 @@
 //! builder and the real native compositor's group-opacity step can
 //! disagree with whenever `current_background` is itself wrong — e.g. the
 //! two issue #533 review comments' finding that `render_card`'s
-//! `current_background` doesn't fold in `card_elevated()`'s own shadow.
+//! `current_background` doesn't fold in `card_elevated()`'s own shadow —
+//! `card_ambient_background` now does fold it in, but only as a flat,
+//! whole-subtree approximation (see that function's own doc for exactly
+//! why, and its own numeric error bound against the review's worked
+//! example), not the fully correct, per-descendant-position value a real
+//! shadow's spatially-varying falloff would need.
 //!
-//! That disagreement runs in this builder's favor on native, not against
-//! it: a real `card_elevated()` shadow is itself a spatially-varying,
-//! per-pixel blur (`Primitive::Shadow`'s own analytic SDF), not a flat
-//! darkening `current_background` — one `Color` threaded ambiently through
-//! the whole subtree — could ever represent exactly regardless of what it
-//! folds in; the real compositor's pixel snapshot sidesteps that
-//! representational limit entirely by reading what was *actually painted*
-//! at each pixel, shadow included, rather than approximating it as one
-//! scalar. So on native, the review comments' own worked example (a
-//! disabled button over a translucent, shadowed card) composites
-//! correctly by construction, with no `current_background` fix needed for
-//! *that* step. This builder's prediction, and the embedded/web path's own
-//! real dimmed-color output, still go through `current_background` and so
-//! still carry the review comments' gap, unchanged by this PR — fixing
-//! `current_background` itself to fold in a shadow's real (spatially
-//! varying) contribution would need per-descendant-position ambient
-//! tracking, a materially different, larger change than #533's own
-//! border-blend-space scope, so it isn't attempted here. Same reasoning as
-//! the `Custom`-renderer limitation above: building a snapshot without a
-//! live renderer can't observe what only that renderer's own GPU pass
-//! computes, so it's documented rather than tracked as a case.
+//! On native, this doesn't matter at all: a real `card_elevated()` shadow
+//! is itself a spatially-varying, per-pixel blur (`Primitive::Shadow`'s own
+//! analytic SDF), not a flat darkening `current_background` — one `Color`
+//! threaded ambiently through the whole subtree — could ever represent
+//! exactly regardless of what it folds in; the real compositor's pixel
+//! snapshot sidesteps that representational limit entirely by reading what
+//! was *actually painted* at each pixel, shadow included, rather than
+//! approximating it as one scalar. So on native, the review comments' own
+//! worked example (a disabled button over a translucent, shadowed card)
+//! composites correctly by construction, with no `current_background` fix
+//! needed for *that* step at all. This builder's prediction, and the
+//! embedded/web path's own real dimmed-color output, both go through
+//! `current_background` and so both inherit `card_ambient_background`'s
+//! own documented approximation error whenever a descendant's disabled
+//! color is computed inside a `Card` — closer to the review comments' own
+//! figure than before this PR, never exact. A fully correct fix would need
+//! per-descendant-position ambient tracking threaded down from
+//! `render_card` through every intervening call, a materially larger
+//! change than #533's own border-blend-space scope, not attempted here.
+//! Same reasoning as the `Custom`-renderer limitation above: building a
+//! snapshot without a live renderer can't observe what only that
+//! renderer's own GPU pass computes, so it's documented rather than
+//! tracked as a case.
 
 use mikui_layout::{compute_layout, LayoutResult, Size as LayoutSize};
 use mikui_runtime::snapshot::{
@@ -304,6 +311,7 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
             ambient.foreground = foreground;
             ambient.background = card_ambient_background(
                 style.fill,
+                style.shadow,
                 ambient.background,
                 ctx.interaction.blend_space,
             );
@@ -582,8 +590,12 @@ mod tests {
             ButtonSize::Default,
         );
         let page_backdrop = seed_ambient_background(&theme, None);
-        let card_backdrop =
-            card_ambient_background(theme.tokens.card_fill, page_backdrop, BlendSpace::Linear);
+        let card_backdrop = card_ambient_background(
+            theme.tokens.card_fill,
+            theme.card_elevated().shadow,
+            page_backdrop,
+            BlendSpace::Linear,
+        );
         let expected_fill = crate::components::disabled_dim(
             style.idle_fill,
             card_backdrop,
@@ -649,8 +661,12 @@ mod tests {
             page_backdrop,
             BlendSpace::Linear,
         );
-        let card_backdrop =
-            card_ambient_background(theme.tokens.card_fill, page_backdrop, BlendSpace::Linear);
+        let card_backdrop = card_ambient_background(
+            theme.tokens.card_fill,
+            theme.card_elevated().shadow,
+            page_backdrop,
+            BlendSpace::Linear,
+        );
         let wrong_fill_if_leaked = crate::components::disabled_dim(
             style.idle_fill,
             card_backdrop,

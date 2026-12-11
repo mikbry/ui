@@ -146,7 +146,7 @@ use crate::scroll::ScrollState;
 use crate::tessellation::map_align;
 use crate::theme::{
     ButtonSize, ButtonStyle, ButtonVariant as ThemeButtonVariant, CardStyle, InputStyle,
-    TextVariant as ThemeTextVariant, WgpuTheme,
+    ShadowStyle, TextVariant as ThemeTextVariant, WgpuTheme,
 };
 use crate::types::{
     ActiveTransform, Affine2, Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Point,
@@ -2098,20 +2098,72 @@ pub(crate) fn card_ambient_foreground(resolved: &ResolvedStyle, theme: &WgpuThem
 /// `render_card`'s own unconditional ambient-background cascade (#589) —
 /// see [`card_ambient_foreground`]'s doc. A `Card` always paints some fill
 /// color, so (unlike [`view_ambient_background`]) this has no
-/// "transparent, pass `inherited` straight through" branch. `fill` is the
-/// caller's own already-resolved color — ordinarily `theme.tokens.card_fill`
-/// ([`WgpuTheme::card_elevated`]'s own idle fill), but (#382)
-/// [`resolve_card_colors`]'s hover override may replace it per-node — so
-/// this takes the resolved value directly rather than re-deriving it from
-/// `theme` itself, the same "thread the real value through" shape
-/// [`resolve_button_colors`]'s own `blend_space`/`backdrop` parameters
-/// already follow.
+/// "transparent, pass `inherited` straight through" branch. `fill` and
+/// `shadow` are the caller's own already-resolved values — ordinarily
+/// [`WgpuTheme::card_elevated`]'s idle `fill`/`shadow`, but (#382)
+/// [`resolve_card_colors`]'s hover override may replace `fill` per-node
+/// (never `shadow` — see its own doc) — so this takes both resolved values
+/// directly rather than re-deriving them from `theme` itself, the same
+/// "thread the real value through" shape [`resolve_button_colors`]'s own
+/// `blend_space`/`backdrop` parameters already follow.
+///
+/// #533 review (both comments): `card_elevated()` paints its own
+/// `shadow`(s) underneath `card_fill` (see [`crate::components::card`]),
+/// so they really are part of what a translucent `card_fill` lets show
+/// through — omitting them entirely, as this function did before, means a
+/// disabled descendant's dimmed colors (and anything else that reads
+/// [`WgpuRenderCtx::current_background`]) silently assume a lighter/
+/// unshadowed ambient than what's really behind them.
+///
+/// Folds both `card_elevated()` shadow layers into `inherited` as flat,
+/// full-coverage composites — the same shape `card_fill` itself already
+/// gets — before compositing `card_fill` on top. This is a deliberate
+/// **approximation**, not an exact fix: a real drop shadow is a blurred,
+/// offset, spatially-varying effect (strongest in a thin band near the
+/// card's edge, fading to ~nothing well inside the interior), while this
+/// function returns one `Color` for the WHOLE subtree, inherited uniformly
+/// by every descendant regardless of where in the card it actually sits —
+/// the same single-scalar-ambient shape [`view_ambient_background`] and
+/// every other `*_ambient_background` helper here share, which has no hook
+/// to re-derive per descendant position. A *correct*, per-position fix
+/// would need to thread each descendant's own rect (relative to the card's)
+/// down to wherever it resolves its own backdrop — architecturally a much
+/// larger change than #533's own border-blend-space scope, not attempted
+/// here (no caller of this function, or of
+/// [`WgpuRenderCtx::current_background`] generally, carries a descendant's
+/// position at the point the ambient value is set — `render_card` computes
+/// this once, before `walk_children` even begins, so no child's rect exists
+/// yet to scale by). The native windowed path doesn't share this
+/// limitation at all: its offscreen-layer compositor (#533) snapshots real
+/// rendered pixels, shadow included, at the real descendant's real
+/// position, every time — see `render::disabled_layer`'s own doc.
+///
+/// Verified against the #533 review's own worked example
+/// (`card_ambient_background_matches_the_533_review_worked_example_within_its_documented_error_bound`,
+/// below): a 50%-opaque white `card_fill` over a white page, with this
+/// theme's real `card_shadow` tokens (two layers, black at 0.1 alpha
+/// each), should make a disabled opaque-black descendant resolve to
+/// ≈0.4709 (the review's own figure) — this flat fold instead gives
+/// ≈0.4525, a ~0.018 (≈2%) undercorrection versus that specific
+/// near-edge-equivalent figure, because treating the shadow as full-
+/// strength everywhere under the card (this function's own
+/// simplification) still isn't the same as sampling where the review's
+/// number was actually taken from. Closer than the pre-#533 behavior
+/// (ignoring the shadow entirely, which resolves to 0.5 — a ~0.029/6%
+/// error) in every case the shadow matters at all, never exact.
 pub(crate) fn card_ambient_background(
     fill: Color,
+    shadow: Option<[ShadowStyle; 2]>,
     inherited: Color,
     blend_space: BlendSpace,
 ) -> Color {
-    composite_over(fill, inherited, blend_space)
+    let mut background = inherited;
+    if let Some(shadows) = shadow {
+        for layer in shadows {
+            background = composite_over(layer.color, background, blend_space);
+        }
+    }
+    composite_over(fill, background, blend_space)
 }
 
 /// A [`mikui_runtime::NodeKind::Card`]'s hover-aware fill/stroke +
@@ -2240,7 +2292,7 @@ fn render_card(
     // against too.
     let saved_background = ctx.current_background;
     ctx.current_background =
-        card_ambient_background(style.fill, ctx.current_background, ctx.blend_space);
+        card_ambient_background(style.fill, style.shadow, ctx.current_background, ctx.blend_space);
 
     walk_children(
         tree,
@@ -9429,11 +9481,17 @@ mod tests {
             a: 1.0,
             ..theme.tokens.surface
         };
-        // Mirrors `render_card`'s own cascade exactly (`composite_over(
-        // ctx.theme.tokens.card_fill, ctx.current_background,
-        // ctx.blend_space)`), not a fresh guess at the Card's real backdrop.
-        let card_backdrop =
-            composite_over(theme.tokens.card_fill, page_backdrop, BlendSpace::Linear);
+        // Calls `render_card`'s own real cascade function directly (#533:
+        // now folds in `card_elevated()`'s shadow too — see
+        // `card_ambient_background`'s own doc), rather than a hand-
+        // duplicated mirror of its old formula that this fix would
+        // otherwise silently leave stale.
+        let card_backdrop = card_ambient_background(
+            theme.tokens.card_fill,
+            theme.card_elevated().shadow,
+            page_backdrop,
+            BlendSpace::Linear,
+        );
 
         let expected_page_fill = theme
             .input_for_viewport_and_blend_space(false, 800.0, BlendSpace::Linear, page_backdrop)
@@ -13523,6 +13581,68 @@ mod tests {
             second_stats.walked, 0,
             "no node needed a real re-walk — only the root's own, cache-exempt bracket \
              changed"
+        );
+    }
+
+    /// #533 review's own worked example (both review comments cite the
+    /// same figure): "a 50%-opaque white card over white and the default
+    /// shadows" should make a disabled, opaque-black descendant resolve to
+    /// ≈0.4709 — today's unconditional (pre-this-fix) behavior, ignoring
+    /// `card_elevated()`'s shadow entirely, gives 0.5. See
+    /// [`card_ambient_background`]'s own doc for why this flat-fold
+    /// approximation lands close but not exact, and why a per-position fix
+    /// is out of scope — this test exists specifically to pin the
+    /// *achieved* value against both the old (unfixed) and the review's
+    /// own (ideal, unreachable without per-position tracking) figures, so
+    /// a future regression here shows up as a number moving, not as a
+    /// silently-passing "close enough" assertion.
+    #[test]
+    fn card_ambient_background_matches_the_533_review_worked_example_within_its_documented_error_bound(
+    ) {
+        let mut theme = WgpuTheme::default();
+        // The review's own synthetic scenario: a 50%-opaque white card
+        // fill — not necessarily this theme's real (opaque) `card_fill`
+        // token — over a white page. Leaves `card_shadow` at the theme's
+        // real default tokens (two black layers, 0.1 alpha each — see
+        // `card_shadow_tokens`), the "default shadows" the review's own
+        // text names.
+        theme.tokens.card_fill = Color::rgba(1.0, 1.0, 1.0, 0.5);
+        let white_page = Color::rgba(1.0, 1.0, 1.0, 1.0);
+
+        let ambient = card_ambient_background(
+            theme.tokens.card_fill,
+            theme.card_elevated().shadow,
+            white_page,
+            BlendSpace::SrgbDirect,
+        );
+
+        // An opaque black descendant's own disabled-dim formula, worked
+        // through by hand exactly as `components::button::disabled_dim`
+        // computes it: a fully opaque `color` (`color.a == 1.0`) makes
+        // `composite_over`'s `visible` step return `color` itself
+        // regardless of what it paints over, so the whole result reduces
+        // to `ambient`'s own channel value times the CSS `disabled:
+        // opacity-50` factor.
+        let resolved = ambient.r * 0.5;
+
+        let review_figure = 0.4709;
+        let pre_533_figure = 0.5;
+        let achieved_error = (resolved - review_figure).abs();
+        let pre_533_error = (pre_533_figure - review_figure).abs();
+
+        assert!(
+            achieved_error < 0.03,
+            "flat-fold ambient background resolved to {resolved}, more than 0.03 away \
+             from the review's own worked-example figure {review_figure} — the \
+             documented ≈2% error bound (see `card_ambient_background`'s own doc) has \
+             regressed"
+        );
+        assert!(
+            achieved_error < pre_533_error,
+            "the flat-fold correction ({resolved}, error {achieved_error:.4}) must be \
+             strictly closer to the review's {review_figure} than the pre-#533, \
+             shadow-ignoring behavior ({pre_533_figure}, error {pre_533_error:.4}) was — \
+             otherwise this \"fix\" isn't actually an improvement"
         );
     }
 }

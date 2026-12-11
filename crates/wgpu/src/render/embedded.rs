@@ -2501,5 +2501,156 @@ mod tests {
                 );
             }
         }
+
+        /// #533's own scope note: "verify against the real shader output
+        /// (not a derived formula) for both the browser/wasm and native
+        /// paths separately." This covers the browser/wasm half — the
+        /// `EncodedUnorm` combined-`Quad` border-over-fill path
+        /// `disabled_stroke_color`'s non-`slug` arm
+        /// (`disabled_dim_border`/`visible_border`) exists to fix — by
+        /// comparing two REAL renders through the real `quad_color`
+        /// shader rather than re-deriving an expected byte value by hand
+        /// (that derivation already lives in `components::button`'s own
+        /// CPU unit tests; this is the thing those tests *can't* prove:
+        /// that painting the formula's output through the real pipeline
+        /// actually looks like 50% backdrop/enabled, byte for byte).
+        /// Gated `!slug`: the `slug` build never draws a combined
+        /// fill+stroke `Quad` for a button at all (separate `VectorPath`
+        /// draws instead), so `disabled_stroke_color`'s other arm
+        /// (plain `disabled_dim`) applies, already covered by the
+        /// ordinary cross-draw blend `composite_over`'s own tests check.
+        #[cfg(not(feature = "slug"))]
+        #[test]
+        fn disabled_border_carrying_button_matches_fifty_percent_of_its_real_enabled_render() {
+            use crate::components::{composite_over, disabled_dim, disabled_stroke_color};
+            use crate::theme::{ButtonSize, ButtonVariant, WgpuTheme};
+            use crate::{BlendSpace, Stroke};
+
+            let size = 64u32;
+            let backdrop_wgpu = wgpu::Color {
+                r: 0.85,
+                g: 0.85,
+                b: 0.85,
+                a: 1.0,
+            };
+            let backdrop_color = crate::Color::rgba(0.85, 0.85, 0.85, 1.0);
+
+            let theme = WgpuTheme::default();
+            // `Outline` is the one variant that still carries a real,
+            // visible border today (#529 removed `Secondary`'s) — see
+            // `WgpuTheme::button_style_for_blend_space`'s own `Outline`
+            // arm.
+            let style = theme.button_style_for_blend_space(
+                ButtonVariant::Outline,
+                ButtonSize::Default,
+                BlendSpace::SrgbDirect,
+                backdrop_color,
+            );
+            assert!(
+                style.idle_stroke.a > 0.0,
+                "precondition: Outline must have a real, visible border for \
+                 this test to mean anything"
+            );
+
+            // An exaggerated stroke width — the theme's own real hairline
+            // (1px) is too thin to sample a non-anti-aliased interior
+            // pixel reliably; only the *colors* are under test here, not
+            // real component geometry (same convention `linear_blend_gpu`'s
+            // full-viewport quad already uses).
+            let stroke_width = 16.0f32;
+            let rect = crate::Rect::new(
+                crate::Point::new(8.0, 8.0),
+                crate::Size::new(size as f32 - 16.0, size as f32 - 16.0),
+            );
+            // Well inside the ring: 8px in from the rect's own edge, on a
+            // stroke that's 16px wide — nowhere near either the outer
+            // (backdrop) or inner (fill) anti-aliased transition.
+            let sample_x = rect.origin.x as u32 + 8;
+            let sample_y = size / 2;
+
+            let render = |fill: crate::Color, stroke: crate::Color| -> [u8; 4] {
+                let host = host(size, size);
+                host.clear(backdrop_wgpu);
+                let mut embedded = EmbeddedRenderer::new(
+                    host.device(),
+                    host.format(),
+                    EmbeddedColorSpace::EncodedUnorm,
+                );
+                let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
+                scene.push(crate::Primitive::Quad(crate::Quad {
+                    rect,
+                    fill,
+                    corner_radii: crate::CornerRadii::all(style.corner_radius),
+                    stroke: Some(Stroke {
+                        color: stroke,
+                        width: stroke_width,
+                    }),
+                }));
+                let mut encoder =
+                    host.device()
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("disabled-border #533 test encoder"),
+                        });
+                embedded.render_into(
+                    host.device(),
+                    host.queue(),
+                    &mut encoder,
+                    host.view(),
+                    (size, size),
+                    &scene,
+                    &BitmapTextSystem::new(),
+                );
+                host.queue().submit(Some(encoder.finish()));
+                let rgba = host.read_rgba().expect("readback");
+                pixel_at(&rgba, size, sample_x, sample_y)
+            };
+
+            let enabled_border = render(style.idle_fill, style.idle_stroke);
+
+            let visible_fill =
+                composite_over(style.idle_fill, backdrop_color, BlendSpace::SrgbDirect);
+            let disabled_fill = disabled_dim(
+                style.idle_fill,
+                backdrop_color,
+                backdrop_color,
+                BlendSpace::SrgbDirect,
+            );
+            let disabled_stroke = disabled_stroke_color(
+                style.idle_stroke,
+                style.idle_fill,
+                visible_fill,
+                backdrop_color,
+                BlendSpace::SrgbDirect,
+            );
+            let disabled_border = render(disabled_fill, disabled_stroke);
+
+            let backdrop_px = pixel_at(
+                &{
+                    let host = host(size, size);
+                    host.clear(backdrop_wgpu);
+                    host.read_rgba().expect("backdrop-only readback")
+                },
+                size,
+                sample_x,
+                sample_y,
+            );
+
+            for channel in 0..3 {
+                let expected =
+                    ((backdrop_px[channel] as u16 + enabled_border[channel] as u16) / 2) as u8;
+                let diff = disabled_border[channel].abs_diff(expected);
+                assert!(
+                    diff <= 4,
+                    "channel {channel}: disabled border was {}, expected ~{expected} \
+                     (50% of real backdrop {} and real enabled border {}) — \
+                     disabled_stroke_color's real output must land where the real \
+                     shader's own 50% group-opacity composite would, not just where \
+                     a hand-derived formula predicts",
+                    disabled_border[channel],
+                    backdrop_px[channel],
+                    enabled_border[channel]
+                );
+            }
+        }
     }
 }
