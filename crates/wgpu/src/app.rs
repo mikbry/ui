@@ -1041,7 +1041,13 @@ impl WgpuApp {
         // window/`Renderer` was first constructed.
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let clear_color = self.clear_color_for_theme();
+            let transparent = self
+                .state
+                .as_ref()
+                .map_or(self.wants_transparent_surface(), |state| {
+                    state.renderer.is_transparent()
+                });
+            let clear_color = self.clear_color_for_theme(transparent);
             if let Some(state) = self.state.as_mut() {
                 state.renderer.set_clear_color(clear_color);
             }
@@ -1335,17 +1341,35 @@ impl WgpuApp {
     /// The color [`Renderer::set_clear_color`]/[`EmbeddedRenderer`]'s
     /// equivalent should clear to for the current theme — `self.theme`'s
     /// own `tokens.surface`, except its alpha is forced fully transparent
-    /// (`0.0`) whenever [`Self::wants_transparent_surface`] is true. A
-    /// theme's `surface` token is authored opaque (`a: 1.0`) with no
-    /// vibrancy in mind, so without this override every call site that
-    /// re-applies the current theme's clear color (both the initial one
-    /// in `resumed` and every later one in [`Self::apply_theme`]) would
-    /// silently paint over the installed `NSVisualEffectView` again the
-    /// moment a theme changes, even though `Renderer::new` was told this
-    /// surface is transparent.
+    /// (`0.0`) whenever `transparent` is true. A theme's `surface` token
+    /// is authored opaque (`a: 1.0`) with no vibrancy in mind, so without
+    /// this override every call site that re-applies the current theme's
+    /// clear color (both the initial one in `resumed` and every later one
+    /// in [`Self::apply_theme`]) would silently paint over the installed
+    /// `NSVisualEffectView` again the moment a theme changes, even though
+    /// `Renderer::new` was told this surface is transparent.
+    ///
+    /// `transparent` must be the renderer's own *effective* transparency
+    /// ([`Renderer::is_transparent`]) once one exists — never
+    /// [`Self::wants_transparent_surface`]'s raw intent (#558 vibrancy
+    /// review round 10, Finding 1). `wants_transparent_surface` is what
+    /// this app *asked* `Renderer::new` for; the surface may have fallen
+    /// back to `wgpu::CompositeAlphaMode::Opaque` if it never advertised
+    /// `PostMultiplied` (`pick_alpha_mode`'s own doc), in which case the
+    /// compositor ignores every pixel's alpha and shows its RGB
+    /// unchanged. Clearing to `(theme_rgb, 0.0)` is fine on a surface that
+    /// actually honors alpha; premultiplying that same clear on an
+    /// `Opaque` surface instead zeroes out the RGB too (`set_clear_color`'s
+    /// own premultiply), which paints a solid *black* window — the exact
+    /// defect this parameter exists to prevent. Before any `Renderer`
+    /// exists (no window yet), its result is discarded by every caller
+    /// anyway (`root_backdrop_for_window_state`'s own `has_window` gate,
+    /// `apply_theme`'s own `self.state.as_mut()` guard), so callers pass
+    /// `self.wants_transparent_surface()` there as a harmless intent-only
+    /// stand-in.
     #[cfg(not(target_arch = "wasm32"))]
-    fn clear_color_for_theme(&self) -> crate::types::Color {
-        if self.wants_transparent_surface() {
+    fn clear_color_for_theme(&self, transparent: bool) -> crate::types::Color {
+        if transparent {
             self.theme.tokens.surface.with_alpha(0.0)
         } else {
             self.theme.tokens.surface
@@ -1615,7 +1639,13 @@ impl WgpuApp {
                 #[cfg(not(target_arch = "wasm32"))]
                 root_backdrop: root_backdrop_for_window_state(
                     self.state.is_some(),
-                    self.clear_color_for_theme(),
+                    self.clear_color_for_theme(
+                        self.state
+                            .as_ref()
+                            .map_or(self.wants_transparent_surface(), |state| {
+                                state.renderer.is_transparent()
+                            }),
+                    ),
                 ),
                 #[cfg(target_arch = "wasm32")]
                 root_backdrop: None,
@@ -4760,7 +4790,7 @@ impl ApplicationHandler for WgpuApp {
                 // theme before its first window — see `Renderer::
                 // clear_color`'s own doc comment.
                 let mut renderer = renderer;
-                renderer.set_clear_color(self.clear_color_for_theme());
+                renderer.set_clear_color(self.clear_color_for_theme(renderer.is_transparent()));
                 self.state = Some(WgpuAppState { window, renderer });
                 if self.core.is_some() {
                     // Re-derive the viewport from the window's real
@@ -9082,9 +9112,37 @@ mod tests {
     #[test]
     fn clear_color_for_theme_is_transparent_when_vibrancy_armed() {
         let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
-        assert_eq!(app.clear_color_for_theme().a, app.theme.tokens.surface.a);
+        assert_eq!(
+            app.clear_color_for_theme(app.wants_transparent_surface()).a,
+            app.theme.tokens.surface.a
+        );
         app.set_vibrancy(true);
-        assert_eq!(app.clear_color_for_theme().a, 0.0);
+        assert_eq!(
+            app.clear_color_for_theme(app.wants_transparent_surface()).a,
+            0.0
+        );
+    }
+
+    // #558 vibrancy review round 10, Finding 1: `clear_color_for_theme`'s
+    // own `transparent` parameter — never `wants_transparent_surface`'s
+    // raw intent — must be what decides the clear's alpha. Vibrancy being
+    // armed (`wants_transparent_surface() == true`) does not by itself
+    // mean the real surface ended up transparent: it may have fallen back
+    // to `wgpu::CompositeAlphaMode::Opaque` (`Renderer::is_transparent`
+    // would then report `false`), in which case this must still clear
+    // fully opaque — anything else zeroes the RGB too and paints the
+    // window solid black (`effective_transparent`'s own doc covers why).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn clear_color_for_theme_honors_the_passed_effective_transparency_not_vibrancy_armed() {
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        app.set_vibrancy(true);
+        assert!(app.wants_transparent_surface());
+        assert_eq!(
+            app.clear_color_for_theme(false).a,
+            app.theme.tokens.surface.a
+        );
+        assert_eq!(app.clear_color_for_theme(true).a, 0.0);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

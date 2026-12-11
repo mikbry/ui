@@ -830,13 +830,18 @@ pub struct Renderer {
     /// window always clears to a color that actually matches whatever its
     /// app's theme paints. See [`Self::set_clear_color`].
     clear_color: wgpu::Color,
-    /// Whether this renderer's surface/clear were configured for real
-    /// alpha transparency (#558 vibrancy review Finding 2) — set once at
-    /// construction from [`Self::new`]'s own `transparent` parameter,
-    /// never changed afterward. When `true`, [`Self::set_clear_color`]
-    /// keeps `color`'s own alpha instead of forcing it to `1.0`, and
-    /// [`Self::new`] picked a non-`Opaque` `wgpu::CompositeAlphaMode` so
-    /// that alpha actually reaches the compositor (e.g. so a macOS
+    /// Whether this renderer's surface/clear ended up actually configured
+    /// for real alpha transparency — set once at construction from
+    /// [`effective_transparent`]'s own return (#558 vibrancy review round
+    /// 10, Finding 1), never the raw `transparent` parameter [`Self::new`]
+    /// was *asked* for: a caller can request `transparent: true` on a
+    /// surface that doesn't advertise `PostMultiplied`, which falls back
+    /// to an ordinarily-opaque `wgpu::CompositeAlphaMode::Opaque` (see
+    /// [`pick_alpha_mode`]'s own doc) — this field reflects that fallback,
+    /// so [`Self::is_transparent`] always tells the truth about whether
+    /// alpha genuinely reaches the compositor, not merely what was asked
+    /// for. When `true`, [`Self::set_clear_color`] keeps `color`'s own
+    /// alpha instead of forcing it to `1.0` (e.g. so a macOS
     /// `NSVisualEffectView` installed behind this window, via
     /// [`crate::app::apply_vibrancy`], shows through wherever a frame's
     /// alpha is less than `1.0`).
@@ -979,6 +984,11 @@ impl Renderer {
                 capabilities.alpha_modes
             );
         }
+        // #558 vibrancy review round 10, Finding 1: shadow the raw request
+        // with whether the surface actually ended up transparent — see
+        // `effective_transparent`'s own doc for why `self.transparent`
+        // must never be the bare request.
+        let transparent = effective_transparent(transparent, alpha_mode);
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -1301,6 +1311,20 @@ impl Renderer {
             b: b as f64,
             a: a as f64,
         };
+    }
+
+    /// Whether this renderer's surface is *really* transparent — the
+    /// `effective_transparent` result [`Self::new`] actually settled
+    /// on, never the raw request a caller may have asked for (#558
+    /// vibrancy review round 10, Finding 1). Public, same as
+    /// [`Self::set_clear_color`]: a direct consumer of this type (not
+    /// just [`WgpuApp`](crate::app::WgpuApp)'s own windowed path) needs
+    /// this to decide its own clear color — including a
+    /// [`WgpuApp`](crate::app::WgpuApp) window itself, whose
+    /// `clear_color_for_theme` must agree with this renderer's own
+    /// fallback, not with whatever transparency it originally requested.
+    pub fn is_transparent(&self) -> bool {
+        self.transparent
     }
 
     /// The bind group a draw with `mask` active should bind at the #511
@@ -3072,6 +3096,25 @@ fn pick_alpha_mode(
         .or(first)
 }
 
+/// Whether a renderer is *really* transparent, after [`pick_alpha_mode`]'s
+/// own fallback — never just the raw `requested` flag (#558 vibrancy
+/// review round 10, Finding 1). `requested: true` only becomes real
+/// transparency if the surface actually ended up on
+/// `wgpu::CompositeAlphaMode::PostMultiplied`; when it fell back to
+/// `Opaque` (the surface didn't advertise `PostMultiplied` at all), the
+/// compositor ignores every pixel's alpha and shows its RGB verbatim —
+/// so [`Renderer::set_clear_color`]'s own alpha-preserving premultiply
+/// must not run either, or a `(theme_rgb, 0.0)` clear color
+/// (intentionally see-through *through* a transparent surface) instead
+/// becomes a stored `(0, 0, 0, 0)` that an opaque compositor paints as
+/// solid black. A pure function over the already-picked `alpha_mode`
+/// (rather than re-deriving it) so it's unit-testable without a real GPU,
+/// mirroring [`pick_alpha_mode`]'s own shape.
+#[cfg(not(target_arch = "wasm32"))]
+fn effective_transparent(requested: bool, alpha_mode: wgpu::CompositeAlphaMode) -> bool {
+    requested && alpha_mode == wgpu::CompositeAlphaMode::PostMultiplied
+}
+
 /// Picks this surface's `wgpu::TextureFormat` (#558 vibrancy review round
 /// 4). Pure over the advertised `formats` slice, mirroring
 /// [`pick_alpha_mode`]'s own shape so it's unit-testable without a real
@@ -3894,6 +3937,37 @@ mod tests {
     fn pick_alpha_mode_empty_capabilities_is_none() {
         assert_eq!(pick_alpha_mode(&[], false), None);
         assert_eq!(pick_alpha_mode(&[], true), None);
+    }
+
+    // #558 vibrancy review round 10, Finding 1: a requested transparency
+    // that `pick_alpha_mode` could only satisfy by falling back to
+    // `Opaque` must not be stored as transparent — this is the exact
+    // defect, so it's pinned directly rather than only exercised
+    // indirectly through `Renderer::new` (which needs a real GPU).
+    #[test]
+    fn effective_transparent_is_false_when_the_alpha_mode_fell_back_to_opaque() {
+        assert!(!effective_transparent(
+            true,
+            wgpu::CompositeAlphaMode::Opaque
+        ));
+    }
+
+    #[test]
+    fn effective_transparent_is_true_only_when_requested_and_post_multiplied() {
+        assert!(effective_transparent(
+            true,
+            wgpu::CompositeAlphaMode::PostMultiplied
+        ));
+    }
+
+    #[test]
+    fn effective_transparent_stays_false_when_not_requested_even_on_post_multiplied() {
+        // An opaque request never asked for transparency in the first
+        // place, regardless of what the surface happens to support.
+        assert!(!effective_transparent(
+            false,
+            wgpu::CompositeAlphaMode::PostMultiplied
+        ));
     }
 
     // #558 vibrancy review round 4: `pick_surface_format`'s own doc.

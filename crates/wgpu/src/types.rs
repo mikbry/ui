@@ -162,6 +162,24 @@ pub struct Backdrop {
 /// dimming applied — callers must not push this pair for a scene an
 /// `EmbeddedRenderer`-backed host will draw; see
 /// `crate::walker::WalkOptions::supports_disabled_layers`.
+///
+/// **Exactly one layer span open at a time, never nested, never
+/// containing a [`Primitive::Backdrop`]** (#558 vibrancy review round 10,
+/// Finding 2) — matching this marker's only real caller: a disabled
+/// control's own single, flat fill/stroke/label span, which has neither.
+/// The real `Renderer` finds a `PushLayer`'s matching `PopLayer` by
+/// scanning forward for the next one, and renders every primitive in
+/// between through the same non-recursive, single-segment path
+/// `Backdrop` itself uses — a second, nested `PushLayer` in that span
+/// would be mistaken for a plain draw and panic deep in the renderer
+/// (`LaneDraw::clip`'s own `unreachable!`), not here, with no indication
+/// of which scene construction caused it; likewise a `Backdrop` in that
+/// span has nothing of its own to sample (the scratch layer, unlike the
+/// live target, was never painted with anything to blur). [`Scene::
+/// push_layer`]/[`Scene::pop_layer`]/[`Scene::backdrop`] enforce this
+/// contract themselves — with a clear panic at the actual misuse site —
+/// rather than letting a scene that violates it reach the renderer at
+/// all.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DisabledLayerMarker {
     /// The layer's own bounding rect, logical-pixel scene space like
@@ -615,6 +633,16 @@ pub struct Scene {
     pub viewport: Size,
     pub primitives: Vec<Primitive>,
     pub animations: Vec<DotAnimationInstance>,
+    /// Whether a [`Scene::push_layer`] span is currently open — never
+    /// `true` on a finished scene, since [`Scene::pop_layer`] always
+    /// closes it again. Tracked so [`Scene::push_layer`]/[`Scene::
+    /// backdrop`] can enforce [`DisabledLayerMarker`]'s own "exactly one
+    /// span, never nested, never containing a `Backdrop`" contract with
+    /// an immediate, clear panic at the actual misuse site (#558
+    /// vibrancy review round 10, Finding 2) instead of letting a
+    /// malformed scene reach the renderer and panic somewhere far less
+    /// diagnostic.
+    in_layer: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1294,6 +1322,7 @@ impl Scene {
             viewport,
             primitives: Vec::new(),
             animations: Vec::new(),
+            in_layer: false,
         }
     }
 
@@ -1338,12 +1367,37 @@ impl Scene {
     /// round 8): see [`Primitive::PushLayer`]/[`DisabledLayerMarker`].
     /// `opacity` is the CSS group-opacity factor this layer's children
     /// are dimmed by.
+    ///
+    /// # Panics
+    ///
+    /// If a layer span is already open (nested `push_layer` calls aren't
+    /// supported — see [`DisabledLayerMarker`]'s own doc, #558 vibrancy
+    /// review round 10, Finding 2). Close the active one with
+    /// [`Scene::pop_layer`] first.
     pub fn push_layer(&mut self, rect: Rect, opacity: f32) {
+        assert!(
+            !self.in_layer,
+            "Scene::push_layer cannot nest — close the active layer with \
+             Scene::pop_layer before opening another one (#558 vibrancy \
+             review round 10, Finding 2: the renderer finds a layer's \
+             matching PopLayer by scanning forward for the next one and \
+             has no support for a nested span inside it)"
+        );
+        self.in_layer = true;
         self.push(Primitive::PushLayer(DisabledLayerMarker { rect, opacity }));
     }
 
     /// Close the most recently opened [`Scene::push_layer`] scope.
+    ///
+    /// # Panics
+    ///
+    /// If no layer span is currently open.
     pub fn pop_layer(&mut self) {
+        assert!(
+            self.in_layer,
+            "Scene::pop_layer called with no active Scene::push_layer scope to close"
+        );
+        self.in_layer = false;
         self.push(Primitive::PopLayer);
     }
 
@@ -1355,7 +1409,21 @@ impl Scene {
         self.push(Primitive::Quad(quad));
     }
 
+    /// # Panics
+    ///
+    /// If a [`Scene::push_layer`] span is currently open — a layer's own
+    /// scratch target has nothing of its own painted yet for a `Backdrop`
+    /// to sample (#558 vibrancy review round 10, Finding 2). Call this
+    /// before [`Scene::push_layer`] or after [`Scene::pop_layer`]
+    /// instead.
     pub fn backdrop(&mut self, backdrop: Backdrop) {
+        assert!(
+            !self.in_layer,
+            "Scene::backdrop cannot be called inside an active \
+             Scene::push_layer span (#558 vibrancy review round 10, \
+             Finding 2) — the layer's own offscreen scratch target has \
+             nothing of its own to sample yet"
+        );
         self.push(Primitive::Backdrop(backdrop));
     }
 
@@ -2007,5 +2075,76 @@ mod tests {
             opacity: 0.5,
         };
         assert_eq!(ancestor.compose_local(local).opacity, 0.25);
+    }
+
+    // #558 vibrancy review round 10, Finding 2: a nested `push_layer`
+    // used to silently build a scene that panicked much later, deep in
+    // the renderer's own `LaneDraw::clip` (`unreachable!`), with no
+    // indication of which scene construction caused it. `Scene::
+    // push_layer` must now reject the second, nested call immediately,
+    // at the actual misuse site.
+    #[test]
+    #[should_panic(expected = "Scene::push_layer cannot nest")]
+    fn push_layer_panics_on_a_nested_layer_span() {
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        scene.push_layer(rect, 0.5);
+        scene.push_layer(rect, 0.5);
+    }
+
+    #[test]
+    fn push_layer_then_pop_layer_then_push_layer_again_does_not_panic() {
+        // Two sequential (never nested) layer spans must stay legal —
+        // only *nesting* is forbidden.
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        scene.push_layer(rect, 0.5);
+        scene.pop_layer();
+        scene.push_layer(rect, 0.5);
+        scene.pop_layer();
+    }
+
+    #[test]
+    #[should_panic(expected = "Scene::pop_layer called with no active")]
+    fn pop_layer_panics_with_no_open_layer_span() {
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        scene.pop_layer();
+    }
+
+    // #558 vibrancy review round 10, Finding 2: a `Backdrop` inside a
+    // single layer hit a similar unreachable-deep-in-the-renderer panic
+    // — `Scene::backdrop` must now reject it immediately too.
+    #[test]
+    #[should_panic(expected = "Scene::backdrop cannot be called inside an active")]
+    fn backdrop_panics_inside_an_open_layer_span() {
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        scene.push_layer(rect, 0.5);
+        scene.backdrop(Backdrop {
+            rect,
+            corner_radii: CornerRadii::all(0.0),
+            blur_radius: 8.0,
+            tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
+        });
+    }
+
+    #[test]
+    fn backdrop_outside_any_layer_span_does_not_panic() {
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        scene.backdrop(Backdrop {
+            rect,
+            corner_radii: CornerRadii::all(0.0),
+            blur_radius: 8.0,
+            tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
+        });
+        scene.push_layer(rect, 0.5);
+        scene.pop_layer();
+        scene.backdrop(Backdrop {
+            rect,
+            corner_radii: CornerRadii::all(0.0),
+            blur_radius: 8.0,
+            tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
+        });
     }
 }
