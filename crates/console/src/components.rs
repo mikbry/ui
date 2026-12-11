@@ -69,6 +69,31 @@ pub struct ConsoleButton {
     /// through `Selectable::scroll_area` to move the console's per-area
     /// scroll focus onto whichever area the selection cursor lands in.
     pub scroll_area: Option<usize>,
+    /// This control's position in `walk_tree`'s single running, full
+    /// (unwindowed) depth-first walk order — review follow-up to #345.
+    /// Allocated once, by [`ScrollStats::alloc_stable_order`], at the
+    /// moment this `Selectable` is actually *constructed*: inside a
+    /// top-level `ScrollArea`'s own full scratch walk
+    /// (`push_scroll_area_lines`) if it lives inside one, or directly by
+    /// `walk_children` otherwise. Unlike this control's position in the
+    /// final, *windowed* `Vec<Selectable>` `Mikui` navigates — which
+    /// shifts whenever *any* top-level `ScrollArea` (not just this
+    /// control's own, if it has one) pages to a differently-sized visible
+    /// window — this value never changes across rebuilds as long as the
+    /// tree's own structure doesn't, because every scratch/top-level walk
+    /// that assigns it always visits the exact same controls in the exact
+    /// same order regardless of which page any `ScrollArea` currently
+    /// shows. `Mikui::build_layout` reads this (through
+    /// [`Selectable::stable_order`]) to re-find the previously-selected
+    /// control by *identity* after a rebuild, rather than trusting its
+    /// old positional index to still point at the same control: a bug
+    /// report reproduced exactly this going wrong — selecting a button in
+    /// one `ScrollArea`, then paging a *different*, earlier one, silently
+    /// moved the selection cursor onto a different control several rows
+    /// away, because paging the earlier area changed how many lines/
+    /// controls preceded this one in the flattened list even though
+    /// nothing about this control's own area changed at all.
+    pub stable_order: usize,
 }
 
 /// Console-side projection of a runtime `TextField` node (#312).
@@ -94,6 +119,8 @@ pub struct ConsoleTextField {
     pub dimmed: bool,
     /// See [`ConsoleButton::scroll_area`]'s own doc.
     pub scroll_area: Option<usize>,
+    /// See [`ConsoleButton::stable_order`]'s own doc.
+    pub stable_order: usize,
 }
 
 /// Console-side projection of a `"toggle"` `NodeKind::Custom` node (#580).
@@ -115,6 +142,8 @@ pub struct ConsoleToggle {
     pub dimmed: bool,
     /// See [`ConsoleButton::scroll_area`]'s own doc.
     pub scroll_area: Option<usize>,
+    /// See [`ConsoleButton::stable_order`]'s own doc.
+    pub stable_order: usize,
 }
 
 /// Console-side projection of a `"slider"` `NodeKind::Custom` node
@@ -149,6 +178,8 @@ pub struct ConsoleSlider {
     pub dimmed: bool,
     /// See [`ConsoleButton::scroll_area`]'s own doc.
     pub scroll_area: Option<usize>,
+    /// See [`ConsoleButton::stable_order`]'s own doc.
+    pub stable_order: usize,
 }
 
 /// Console-side projection of a `"segmented_select"` `NodeKind::Custom`
@@ -164,6 +195,8 @@ pub struct ConsoleSegmentedSelect {
     pub dimmed: bool,
     /// See [`ConsoleButton::scroll_area`]'s own doc.
     pub scroll_area: Option<usize>,
+    /// See [`ConsoleButton::stable_order`]'s own doc.
+    pub stable_order: usize,
 }
 
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
@@ -184,6 +217,8 @@ pub struct ConsoleMenuItem {
     pub dimmed: bool,
     /// See [`ConsoleButton::scroll_area`]'s own doc.
     pub scroll_area: Option<usize>,
+    /// See [`ConsoleButton::stable_order`]'s own doc.
+    pub stable_order: usize,
 }
 
 /// One interactive control, in tree-walk order. [`crate::high_level::Mikui`]
@@ -264,6 +299,20 @@ impl Selectable {
             Selectable::Toggle(toggle) => toggle.scroll_area,
             Selectable::Slider(slider) => slider.scroll_area,
             Selectable::SegmentedSelect(select) => select.scroll_area,
+        }
+    }
+
+    /// This control's identity, stable across rebuilds regardless of any
+    /// `ScrollArea`'s current page — see [`ConsoleButton::stable_order`]'s
+    /// own doc for what it is and why `Mikui::build_layout` needs it.
+    pub fn stable_order(&self) -> usize {
+        match self {
+            Selectable::Button(button) => button.stable_order,
+            Selectable::MenuItem(item) => item.stable_order,
+            Selectable::TextField(field) => field.stable_order,
+            Selectable::Toggle(toggle) => toggle.stable_order,
+            Selectable::Slider(slider) => slider.stable_order,
+            Selectable::SegmentedSelect(select) => select.stable_order,
         }
     }
 }
@@ -514,6 +563,11 @@ pub struct ScrollStats {
     /// own real content via `ConsoleApp::clamp_all_scroll_pages`, not just
     /// the single largest one `max_total_pages` reports.
     pub total_pages_per_area: Vec<usize>,
+    /// Running counter [`alloc_stable_order`](ScrollStats::alloc_stable_order)
+    /// hands out — private bookkeeping, not a stat any caller reads
+    /// directly. See [`Selectable::stable_order`]'s own doc for why it
+    /// exists.
+    next_stable_order: usize,
 }
 
 impl ScrollStats {
@@ -522,6 +576,22 @@ impl ScrollStats {
         self.scroll_area_count += 1;
         self.total_scroll_content_lines += total_lines;
         self.total_pages_per_area.push(total_pages);
+    }
+
+    /// Hand out the next identity in this walk's single running,
+    /// depth-first order — see [`Selectable::stable_order`]'s own doc.
+    /// Called exactly once per `Selectable` actually *constructed*
+    /// (whether inside a top-level `ScrollArea`'s own full, unwindowed
+    /// scratch walk in `push_scroll_area_lines`, or directly by
+    /// `walk_children`/`push_menu_list_lines` for a control outside every
+    /// `ScrollArea`) — never when `remap_selectable` later copies an
+    /// already-built `Selectable` into the caller's real `selectables`,
+    /// which must keep the identity it was built with, not get a fresh
+    /// one.
+    fn alloc_stable_order(&mut self) -> usize {
+        let order = self.next_stable_order;
+        self.next_stable_order += 1;
+        order
     }
 }
 
@@ -728,6 +798,7 @@ fn walk_children(
                     disabled: b.disabled,
                     dimmed: opacity < 1.0,
                     scroll_area: area_index,
+                    stable_order: stats.alloc_stable_order(),
                 }));
                 layout.push(Line::Button(index));
             }
@@ -742,6 +813,7 @@ fn walk_children(
                     invalid: f.invalid,
                     dimmed: opacity < 1.0,
                     scroll_area: area_index,
+                    stable_order: stats.alloc_stable_order(),
                 }));
                 layout.push(Line::TextField(index));
             }
@@ -754,7 +826,7 @@ fn walk_children(
                 layout.push(Line::Spacer);
             }
             NodeKind::Custom { type_name, props } if type_name == "menu_list" => {
-                push_menu_list_lines(props, layout, selectables, opacity, area_index);
+                push_menu_list_lines(props, layout, selectables, opacity, area_index, stats);
             }
             NodeKind::Custom { type_name, props } if type_name == "badge" => {
                 push_badge_line(props, layout, opacity);
@@ -778,6 +850,7 @@ fn walk_children(
                         .unwrap_or(false),
                     dimmed: opacity < 1.0,
                     scroll_area: area_index,
+                    stable_order: stats.alloc_stable_order(),
                 }));
                 layout.push(Line::Toggle(index));
             }
@@ -795,6 +868,7 @@ fn walk_children(
                         .unwrap_or(false),
                     dimmed: opacity < 1.0,
                     scroll_area: area_index,
+                    stable_order: stats.alloc_stable_order(),
                 }));
                 layout.push(Line::Slider(index));
             }
@@ -813,6 +887,7 @@ fn walk_children(
                         .unwrap_or(false),
                     dimmed: opacity < 1.0,
                     scroll_area: area_index,
+                    stable_order: stats.alloc_stable_order(),
                 }));
                 layout.push(Line::SegmentedSelect(index));
             }
@@ -955,6 +1030,7 @@ fn push_menu_list_lines(
     selectables: &mut Vec<Selectable>,
     opacity: f32,
     area_index: Option<usize>,
+    stats: &mut ScrollStats,
 ) {
     let selected_index = props.get("selected_index").and_then(|v| v.as_u64());
     let items = props
@@ -982,6 +1058,7 @@ fn push_menu_list_lines(
             initial,
             dimmed: opacity < 1.0,
             scroll_area: area_index,
+            stable_order: stats.alloc_stable_order(),
         }));
         layout.push(Line::MenuListItem(global_index));
     }

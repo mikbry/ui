@@ -429,11 +429,26 @@ window's own controls into the real `selectables` list, remapping
 their indices) — a hidden control must not be reachable by Up/Down any
 more than a hidden `Line` is visible. `Mkui::build_layout` clamps
 every tracked `ScrollArea`'s own page (`ConsoleApp::
-clamp_all_scroll_pages`, not just the focused one), the focus index
-itself, and `selected_index` back into range against the just-rebuilt
-content every time, since paging — or the tree's own `ScrollArea`
-count changing — can shrink any of those bounds out from under an
-already-advanced cursor.
+clamp_all_scroll_pages`, not just the focused one) and the focus index
+itself back into range every time, since paging — or the tree's own
+`ScrollArea` count changing — can shrink either bound out from under
+an already-advanced cursor. `selected_index` gets a stronger guarantee
+than a plain clamp: every `Selectable` carries a `stable_order` —
+its position in a single running, full (unwindowed) depth-first walk
+order, assigned once per control regardless of which page any
+`ScrollArea` currently shows — and `build_layout` re-finds the
+previously-selected control by that identity, snapping `selected_index`
+onto its new position rather than trusting the old raw index to still
+point at it. A raw clamp alone broke this: paging one `ScrollArea`
+changes how many lines/controls it contributes to the flattened list,
+which shifts the position of every control that follows it in
+tree-walk order even when *their own* area never paged at all —
+selecting a control in a later area, then paging an earlier one,
+could silently move the selection onto a different, unrelated control
+several rows away. The plain clamp is still the fallback once no
+control with a matching identity exists in the rebuilt list at all
+(the previously-selected control itself scrolled out of its own
+area's window, or there was no previous selection to preserve).
 
 A `ScrollArea` nested inside another one's window renders its full
 flattened content transparently — exactly the plain-`View` pass-

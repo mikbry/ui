@@ -444,6 +444,21 @@ impl Mikui {
 
     fn build_layout(&mut self) {
         let (_, height) = self.app.renderer().size();
+        // Review follow-up to #345: capture which control is actually
+        // selected, by stable identity, before `self.selectables` is
+        // thrown away and rebuilt below — a raw index alone can't survive
+        // that rebuild unchanged. Paging a *different*, earlier top-level
+        // `ScrollArea` changes how many lines/controls that area
+        // contributes to the flattened `Vec<Selectable>` this build
+        // produces, which shifts the position of every control that
+        // follows it even though nothing about *their* own area changed
+        // at all — `Selectable::stable_order` is exactly the identity
+        // that doesn't shift along with it (see its own doc).
+        let selected_identity = self
+            .selectables
+            .get(self.app.selected_index())
+            .map(Selectable::stable_order);
+
         let (layout, selectables, stats) =
             build_layout_for_height(self.core.tree(), self.app.scroll_pages(), height);
         // #345: clamp every tracked area's own page (not just the focused
@@ -452,7 +467,22 @@ impl Mikui {
         // own `ScrollArea` count shrank out from under it.
         self.app.clamp_all_scroll_pages(&stats.total_pages_per_area);
         self.app.clamp_focused_scroll_area(stats.scroll_area_count);
-        self.app.clamp_selected_index(selectables.len());
+
+        // Re-find the previously-selected control by identity rather than
+        // trusting its old positional index to still point at it. Only
+        // falls back to the plain clamp (the pre-fix behavior) when that
+        // control genuinely isn't in the new list at all — e.g. it
+        // scrolled out of its *own* area's visible page, or there was no
+        // previous selection to preserve (the very first build).
+        match selected_identity.and_then(|identity| {
+            selectables
+                .iter()
+                .position(|s| s.stable_order() == identity)
+        }) {
+            Some(new_index) => self.app.set_selected_index(new_index),
+            None => self.app.clamp_selected_index(selectables.len()),
+        }
+
         self.layout = layout;
         self.selectables = selectables;
         self.has_scroll_area = stats.scroll_area_count > 0;
@@ -1644,6 +1674,7 @@ mod tests {
             disabled: false,
             dimmed: true,
             scroll_area: None,
+            stable_order: 0,
         };
 
         let plain = button_styled_content(&button, true);
@@ -1667,6 +1698,7 @@ mod tests {
             disabled: false,
             dimmed: false,
             scroll_area: None,
+            stable_order: 0,
         };
         let plain = button_styled_content(&button, false);
         let content = dim_if(plain.clone(), button.dimmed);
@@ -2033,6 +2065,7 @@ mod tests {
             invalid: false,
             dimmed: false,
             scroll_area: None,
+            stable_order: 0,
         };
         for selected in [true, false] {
             let styled = text_field_styled_content(&field, selected, false);
@@ -2052,6 +2085,7 @@ mod tests {
             invalid: true,
             dimmed: false,
             scroll_area: None,
+            stable_order: 0,
         };
         let styled = text_field_styled_content(&field, false, false);
         assert!(
@@ -2072,6 +2106,7 @@ mod tests {
             invalid: false,
             dimmed: false,
             scroll_area: None,
+            stable_order: 0,
         };
         let styled = text_field_styled_content(&field, false, false);
         assert!(styled.content().contains("Email"));
@@ -2088,6 +2123,7 @@ mod tests {
             invalid: false,
             dimmed: false,
             scroll_area: None,
+            stable_order: 0,
         };
         let editing = text_field_styled_content(&field, true, true);
         let not_editing = text_field_styled_content(&field, true, false);
@@ -2108,6 +2144,7 @@ mod tests {
             invalid: false,
             dimmed: false,
             scroll_area: None,
+            stable_order: 0,
         };
         let editing = text_field_styled_content(&field, true, true);
         assert_eq!(editing.content(), "[a\u{2588}c]");
@@ -2378,6 +2415,28 @@ mod tests {
             .child(area_b)
     }
 
+    /// The exact asymmetric sizing from the bug report this regression
+    /// test reproduces: 10 buttons in the first `ScrollArea`, 25 in the
+    /// second — at the common 80x24 fallback terminal size this gives
+    /// area A 2 pages (9 then 1 buttons) and area B 3 (9, 9, then 7), so
+    /// paging A actually changes how many lines it contributes to the
+    /// flattened list, exercising the bug rather than leaving A's single
+    /// page unchanged.
+    fn two_sibling_scroll_areas_with_10_and_25_buttons() -> Mikui {
+        let mut area_a = mikui_core::components::ScrollArea::new();
+        let mut area_b = mikui_core::components::ScrollArea::new();
+        for i in 0..10 {
+            area_a = area_a.child(CoreButton::new(format!("A{i}")));
+        }
+        for i in 0..25 {
+            area_b = area_b.child(CoreButton::new(format!("B{i}")));
+        }
+        Mikui::new()
+            .expect("init mikui-console")
+            .child(area_a)
+            .child(area_b)
+    }
+
     #[test]
     fn page_down_only_advances_the_focused_top_level_scroll_area() {
         let mut app = two_sibling_scroll_areas_with_25_rows_each();
@@ -2622,6 +2681,67 @@ mod tests {
             0,
             "landing on a control outside every ScrollArea must not reset scroll \
              focus — it has nowhere sensible to reset it to"
+        );
+    }
+
+    /// Review follow-up to #345: the exact bug report, reproduced
+    /// directly. 10 buttons in area A (the first, earlier `ScrollArea`),
+    /// 25 in area B (the second) — at the common 80x24 fallback terminal
+    /// size this gives area A 2 pages (9 then 1 button) and area B 3 (9,
+    /// 9, then 7), so paging A really does change how many lines/controls
+    /// it contributes to the flattened `Vec<Selectable>`.
+    ///
+    /// Select B0 (area B's first button), Shift-Tab to move scroll focus
+    /// onto area A, then PageDown — paging A, not B. B0 never scrolled
+    /// and remains fully visible throughout. Before this fix,
+    /// `build_layout`'s rebuild just clamped the old *positional* index
+    /// back into range, which silently pointed it at a different control
+    /// several rows away (`B8`, in the reviewer's own repro) purely
+    /// because area A's shrinking page shifted where area B's own segment
+    /// starts in the flattened list — selection must instead still point
+    /// at B0, by identity, since B0 itself is unaffected.
+    #[test]
+    fn paging_a_different_earlier_scroll_area_does_not_move_the_selection_off_the_actually_selected_control(
+    ) {
+        let mut app = two_sibling_scroll_areas_with_10_and_25_buttons();
+        app.build_layout();
+
+        let b0_index = app
+            .selectables
+            .iter()
+            .position(|s| s.label() == "B0")
+            .expect("B0 must be a selectable on area B's first page");
+        app.app.set_selected_index(b0_index);
+        app.sync_focused_scroll_area();
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            1,
+            "selecting a B control must move scroll focus onto area B"
+        );
+
+        // Shift-Tab back onto area A — scroll focus only, must not itself
+        // move the selection cursor (see `run`'s own Tab/BackTab arms).
+        app.app.focus_prev_scroll_area(app.scroll_area_count);
+        assert_eq!(app.app.focused_scroll_area(), 0);
+        assert_eq!(
+            app.selectables[app.app.selected_index()].label(),
+            "B0",
+            "Shift-Tab changes scroll focus only — the selection cursor must stay on B0"
+        );
+
+        // PageDown now pages area A (the focused one, not B) — this is
+        // what actually changes area A's own contribution to the
+        // flattened list and exercises the bug.
+        app.app.scroll_page_down();
+        app.build_layout();
+
+        assert_eq!(
+            app.selectables[app.app.selected_index()].label(),
+            "B0",
+            "B0 is still fully visible — area B never paged — so the selection \
+             must still point at it, not silently jump to a different control \
+             several rows away just because area A's own page (and thus its \
+             contribution to the flattened selectables list) changed size"
         );
     }
 
