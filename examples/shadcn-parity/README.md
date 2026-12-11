@@ -939,7 +939,18 @@ Out of scope for #277, unrelated to this pane specifically:
 - `Primitive::Backdrop`/`Primitive::Image` support in
   `EmbeddedRenderer::render_into` — already tracked by #250.
 - ~~Wiring `webgpu-smoke.mjs` into CI~~ — done in #411 (the
-  `shadcn-parity-browser` job).
+  `shadcn-parity-browser` job), but non-gating there (`continue-on-error`):
+  headless Chrome's software-Vulkan WebGPU path proved unreliable on the
+  CI runner itself across four separate investigation rounds — Chrome's
+  own documented headless-WebGPU flags, this repo's own Mesa/Lavapipe ICD
+  (the same fix `gpu-offscreen` already uses for native wgpu tests),
+  verbose Chrome logging, and `--disable-dev-shm-usage` all still hit the
+  same silent hang (ANGLE reaches Vulkan physical-device selection, then
+  `requestAdapter()` never resolves and Chrome logs nothing further) — not
+  a code or script bug to fix here, and not a design choice like
+  `capture.mjs`'s own non-gating status above. `mikui-wgpu`'s native wgpu
+  test suite (`test`/`gpu-offscreen` jobs, no browser involved) remains
+  the real gate on canvas-pane regressions.
 
 ~~Out of scope for #406... filed as #411~~ — done. #411's `shadcn-parity-
 browser` CI job runs `compare-computed-styles.mjs` as a gate, partitioned
