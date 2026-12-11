@@ -140,8 +140,8 @@ use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
     card, composite_over, disabled_dim, disabled_stroke_color, emit_focus_ring,
     emit_inset_focus_ring, image as render_image_primitive, scroll_area, BlendSpace,
-    ScrollAreaViewport, StrokeDrawShape, DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA,
-    MIN_TOUCH_TARGET_PX,
+    ScrollAreaViewport, StrokeDrawShape, DISABLED_ALPHA_FACTOR, DISABLED_CSS_ALPHA_FACTOR,
+    FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
 };
 use crate::scroll::ScrollState;
 use crate::tessellation::map_align;
@@ -150,8 +150,8 @@ use crate::theme::{
     ShadowStyle, TextVariant as ThemeTextVariant, WgpuTheme,
 };
 use crate::types::{
-    ActiveTransform, Affine2, Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Point,
-    Primitive, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
+    ActiveTransform, Affine2, Color, CornerRadii, FontWeight, ImageEncoding, ImageSource,
+    NodeTransform, Point, Primitive, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
 /// Every active `ScrollArea` ancestor's own rounded clip shape (#511
@@ -3369,13 +3369,91 @@ fn render_button(
     // Every other caller (no capability, or simply not disabled) keeps
     // painting `fill`/`stroke_color`/`label_color` exactly as before.
     let use_layer = button.disabled && ctx.supports_disabled_layers;
-    let (quad_fill, quad_stroke, text_color) = if use_layer {
-        (base_fill, base_stroke, base_label)
+    // #533 review round 2 (Finding 1): a disabled button with no layer
+    // capability still needs a *correct* group opacity — including at the
+    // fill/stroke AA inner transition, where `quad_color` (`ui_triangles.wgsl`)
+    // linearly interpolates between whatever two colors `fill`/`stroke_color`
+    // carry. Baking two *separately* dimmed endpoints there and letting that
+    // interpolation run between them is wrong: dimming is not distributive
+    // over the interpolation (the review's own repro — a 1px translucent
+    // border sampled at a fractional coordinate lands at byte ~204 instead
+    // of the correct ~221).
+    //
+    // On `BlendSpace::SrgbDirect` specifically — the browser/WebGPU-canvas
+    // target, which blends through `fs_ui_triangles_encode_srgb` directly
+    // in sRGB-encoded space (`embedded.rs`'s own `EmbeddedColorSpace::EncodedUnorm`
+    // doc) — this is fixed exactly, with no extra GPU pass, by painting the
+    // Quad at its real *enabled* colors (`base_fill`/`base_stroke`, already
+    // resolved above) and scaling the *already-composited* final alpha by
+    // `DISABLED_CSS_ALPHA_FACTOR` via the existing per-primitive opacity
+    // mechanism (#267's `Vertex::opacity`) instead of pre-dimming either
+    // endpoint. This is algebraically exact: for any source color/alpha
+    // `(c, a)` composited by direct-sRGB alpha blending over a backdrop
+    // `bg`, scaling the source alpha to `k*a` before one blend
+    // (`c*(k*a) + bg*(1-k*a)`) is identical to compositing fully first and
+    // *then* lerping the result `k` of the way back toward `bg`
+    // (`k*(c*a+bg*(1-a)) + (1-k)*bg`, the exact same expression after
+    // expanding) — i.e. exactly shadcn's own `disabled:opacity-50` group-
+    // opacity semantics, matching `disabled_dim`'s own "always direct
+    // sRGB" step, and matching what `DisabledLayerCompositor` does for the
+    // native layer-capable path via a real second texture (#533's own
+    // "Corrected model"), but without needing one. The GPU's blend-over
+    // reads whatever is *really* behind this Quad, pixel-for-pixel, at
+    // draw time — more accurate than `disabled_dim`'s `backdrop` parameter
+    // (a single flat `Color` approximation), and exact even where
+    // `quad_color`'s own `t` is fractional (the AA inner edge the review
+    // flagged), since the shader now computes the real enabled-look
+    // stroke-over-fill mix *before* this scaling, not after dimming each
+    // endpoint separately.
+    //
+    // `BlendSpace::Linear` (a native, non-layer-capable caller) does not
+    // get this treatment: its own blend-over lerps in *linear* light, not
+    // direct sRGB, so the identity above does not hold there — see this
+    // PR's own "#533 review round 2" body heading for that disclosed,
+    // pre-existing limitation. Those paths, and every enabled button, keep
+    // painting `fill`/`stroke_color` exactly as before.
+    //
+    // Also gated on the variant actually carrying a visible border
+    // (`base_stroke.a > 0.0 && style.stroke_width > 0.0`): a borderless
+    // fill only ever hits `quad_color`'s `aa_mode == 1.0` path, which has
+    // no second color to mix in-shader at all — `disabled_dim`'s existing
+    // CPU-baked formula is already exactly correct there (no AA-mix-order
+    // bug is reachable without a stroke to mix against), and several
+    // existing tests (`shadcn-parity`'s own `disabled_default_button_*`
+    // fixtures) assert that a disabled `Quad`'s own `fill` field already
+    // carries the final, dimmed byte value directly — reusable, provably
+    // equivalent CPU state this fix has no reason to disturb for a variant
+    // it was never about.
+    let use_shader_group_opacity = button.disabled
+        && !use_layer
+        && ctx.blend_space == BlendSpace::SrgbDirect
+        && base_stroke.a > 0.0
+        && style.stroke_width > 0.0;
+    let (quad_fill, quad_stroke) = if use_layer || use_shader_group_opacity {
+        (base_fill, base_stroke)
     } else {
-        (fill, stroke_color, label_color)
+        (fill, stroke_color)
     };
+    // The label stays on its own CPU-dimmed `label_color` outside the
+    // opacity scope below even when `use_shader_group_opacity` — it is a
+    // separate draw painted *over* the Quad, not inside it, so scaling its
+    // own alpha the same way would dim it a second time against the
+    // Quad's already-real colors rather than against the real backdrop
+    // (the same class of double-dimming #533 fixed for fill-over-stroke,
+    // now at the text/fill boundary — out of this review's own scope, so
+    // left as the pre-existing approximation `use_layer`'s real offscreen
+    // layer already handles correctly for the capable path).
+    let text_color = if use_layer { base_label } else { label_color };
     if use_layer {
         ctx.scene.push_layer(rect);
+    }
+    if use_shader_group_opacity {
+        ctx.scene.push_transform(NodeTransform {
+            pivot: rect.origin,
+            rotation: 0.0,
+            scale: 1.0,
+            opacity: DISABLED_CSS_ALPHA_FACTOR,
+        });
     }
 
     let corner_radii = CornerRadii::all(style.corner_radius);
@@ -3388,6 +3466,9 @@ fn render_button(
             width: style.stroke_width.max(1.0),
         }),
     });
+    if use_shader_group_opacity {
+        ctx.scene.pop_transform();
+    }
 
     // #388: the real keyboard Tab-focus cycle (`WgpuApp::apply_tab_press`)
     // threads its current node through `ctx.focused_node`, same pattern as

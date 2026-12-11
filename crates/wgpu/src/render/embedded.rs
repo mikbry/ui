@@ -2657,5 +2657,192 @@ mod tests {
                 );
             }
         }
+
+        /// #533 review round 2 (Finding 1): the test above deliberately
+        /// samples deep inside a 16px-wide stroke ring, 8px from either
+        /// anti-aliased edge — nowhere near `quad_color`'s own fill/stroke
+        /// inner transition (`aa_mode == 2.0`'s fractional `t`). That
+        /// transition is exactly where `disabled_dim_border`'s old
+        /// approach (bake two *separately* dimmed fill/stroke endpoints,
+        /// let the shader's own AA mix interpolate between them) and the
+        /// real, correct group-opacity semantics (mix the real enabled
+        /// colors first, dim the one mixed result once) diverge — dimming
+        /// is not distributive over that interpolation. This test samples
+        /// a real 1px hairline stroke at a half-pixel-offset rect origin,
+        /// guaranteeing the inner transition falls at a fractional
+        /// sub-pixel position, and reproduces `walker::render_button`'s
+        /// own `use_shader_group_opacity` primitive sequence exactly
+        /// (`PushTransform{opacity: DISABLED_CSS_ALPHA_FACTOR}` around the
+        /// real, undimmed `Quad`, then `PopTransform`) rather than
+        /// re-deriving a CPU formula — so a regression back to the old
+        /// per-endpoint-dimming approach fails this test even though it
+        /// still passes the fifty-percent test above.
+        #[test]
+        fn disabled_border_fractional_aa_edge_matches_real_group_opacity() {
+            use crate::components::DISABLED_CSS_ALPHA_FACTOR;
+            use crate::types::NodeTransform;
+            use crate::{Color, Stroke};
+
+            let size = 32u32;
+            // Both fill and backdrop are the same opaque white — the outer
+            // (backdrop/stroke) edge is then invisible (no color change
+            // crosses it), isolating the inner fill/stroke transition as
+            // the *only* visible AA boundary this test samples. The
+            // stroke is opaque black — the review's own illustrative repro
+            // ("a black stroke over a white fill and backdrop"). The bug
+            // is not about alpha compositing at all: `quad_color`'s own
+            // fill/stroke AA mix runs in *linear* light (every `Color` is
+            // linearized on upload, `gui_vertices`' own `to_linear_rgba`
+            // call), but `disabled_dim`'s group-opacity lerp is "always
+            // direct sRGB" (gamma-encoded, non-linear) — baking the dim
+            // into each endpoint *before* that linear mix means the mix
+            // runs on `linearize(dim_srgb(color))`, not
+            // `dim_srgb(srgb_encode(mix_linear(real_colors)))`; those two
+            // don't commute (gamma decode is non-linear), independent of
+            // either endpoint's own alpha. Full opacity on both endpoints
+            // isolates exactly this gamma-space-ordering error — measured
+            // at exactly the review's own numbers, 204 (old) vs 221
+            // (correct), at this test's own 50%-coverage sample point.
+            let backdrop_wgpu = wgpu::Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 1.0,
+            };
+            let fill = Color::rgba(1.0, 1.0, 1.0, 1.0);
+            let stroke = Color::rgba(0.0, 0.0, 0.0, 1.0);
+
+            // A real 1px hairline, at a half-pixel-offset origin —
+            // guarantees the stroke's own inner AA transition falls at a
+            // fractional sub-pixel position rather than landing neatly on
+            // a texel boundary.
+            let stroke_width = 1.0f32;
+            let rect = crate::Rect::new(
+                crate::Point::new(10.5, 10.5),
+                crate::Size::new(size as f32 - 21.0, size as f32 - 21.0),
+            );
+            let sample_y = size / 2;
+            // `quad_color`'s own inner transition (`t == 0.5`,
+            // `ui_triangles.wgsl`: `t = clamp(0.5 + (d + stroke_width)/px,
+            // 0, 1)`) sits exactly where the outer-edge SDF `d ==
+            // -stroke_width` — `stroke_width` px further in from the
+            // rect's own left edge than the outer (backdrop/stroke)
+            // boundary at `rect.origin.x`. The texel whose own *center*
+            // (`x + 0.5`) lands closest to that point is `sample_x` below.
+            // Deliberately not picked by scanning for "the byte value
+            // farthest from either pure endpoint": in sRGB-encoded byte
+            // space that's a *different* texel, skewed well past the
+            // stroke's own true `t == 0.5` center-line by the gamma
+            // curve's own non-linearity (the dumped values below once
+            // confirmed this: `x = inner_edge - 1` reads back as the
+            // *full*-coverage ground truth already, where old and new
+            // have already reconverged — not informative for this test).
+            let sample_x = (rect.origin.x + stroke_width - 0.5).round() as u32;
+
+            let render_full = |quad: crate::Quad, opacity: Option<f32>| -> Vec<u8> {
+                let host = host(size, size);
+                host.clear(backdrop_wgpu);
+                let mut embedded = EmbeddedRenderer::new(
+                    host.device(),
+                    host.format(),
+                    EmbeddedColorSpace::EncodedUnorm,
+                );
+                let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
+                if let Some(opacity) = opacity {
+                    scene.push_transform(NodeTransform {
+                        pivot: quad.rect.origin,
+                        rotation: 0.0,
+                        scale: 1.0,
+                        opacity,
+                    });
+                }
+                scene.push(crate::Primitive::Quad(quad));
+                if opacity.is_some() {
+                    scene.pop_transform();
+                }
+                let mut encoder =
+                    host.device()
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("disabled-border fractional-AA #533 test encoder"),
+                        });
+                embedded.render_into(
+                    host.device(),
+                    host.queue(),
+                    &mut encoder,
+                    host.view(),
+                    (size, size),
+                    &scene,
+                    &BitmapTextSystem::new(),
+                );
+                host.queue().submit(Some(encoder.finish()));
+                host.read_rgba().expect("readback")
+            };
+
+            let quad = crate::Quad {
+                rect,
+                fill,
+                corner_radii: crate::CornerRadii::all(0.0),
+                stroke: Some(Stroke {
+                    color: stroke,
+                    width: stroke_width,
+                }),
+            };
+            let pure_stroke_quad = crate::Quad {
+                rect,
+                fill: Color::rgba(stroke.r, stroke.g, stroke.b, 1.0),
+                corner_radii: crate::CornerRadii::all(0.0),
+                stroke: None,
+            };
+
+            let enabled_rgba = render_full(quad, None);
+            let pure_stroke_rgba = render_full(pure_stroke_quad, None);
+            let backdrop_rgba = {
+                let host = host(size, size);
+                host.clear(backdrop_wgpu);
+                host.read_rgba().expect("backdrop-only readback")
+            };
+
+            let enabled_px = pixel_at(&enabled_rgba, size, sample_x, sample_y);
+            let pure_stroke_px = pixel_at(&pure_stroke_rgba, size, sample_x, sample_y);
+            let backdrop_px = pixel_at(&backdrop_rgba, size, sample_x, sample_y);
+            assert_ne!(
+                enabled_px, pure_stroke_px,
+                "sanity: the sampled pixel must be a genuine fractional AA \
+                 mix at the fill/stroke inner transition, not simply a \
+                 solid stroke-colored readback, or this test would not be \
+                 exercising the case `disabled_dim_border`'s old \
+                 per-endpoint dimming gets wrong — enabled={enabled_px:?} \
+                 pure_stroke={pure_stroke_px:?}"
+            );
+            assert_ne!(
+                enabled_px, backdrop_px,
+                "sanity: the sampled pixel must be inside the stroke's own \
+                 AA transition, not out past the (invisible, same-color) \
+                 outer edge — enabled={enabled_px:?} backdrop={backdrop_px:?}"
+            );
+
+            let disabled_rgba = render_full(quad, Some(DISABLED_CSS_ALPHA_FACTOR));
+            let disabled_px = pixel_at(&disabled_rgba, size, sample_x, sample_y);
+
+            for channel in 0..3 {
+                let expected =
+                    ((backdrop_px[channel] as u16 + enabled_px[channel] as u16) / 2) as u8;
+                let diff = disabled_px[channel].abs_diff(expected);
+                assert!(
+                    diff <= 3,
+                    "channel {channel}: disabled border at the fractional AA \
+                     edge (sampled x={sample_x}) was {}, expected ~{expected} \
+                     (a direct-sRGB 50% lerp of the real backdrop {} and the \
+                     real enabled render {}) — see #533 review round 2's \
+                     Finding 1: dimming the fill/stroke endpoints separately \
+                     before `quad_color`'s own AA mix does not equal mixing \
+                     the real enabled colors first and dimming the result \
+                     once",
+                    disabled_px[channel],
+                    backdrop_px[channel],
+                    enabled_px[channel]
+                );
+            }
+        }
     }
 }

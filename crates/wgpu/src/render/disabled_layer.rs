@@ -657,5 +657,328 @@ mod tests {
                  byte-for-byte unchanged, before={before:?} after={after:?}"
             );
         }
+
+        /// Resolve `view` (an MSAA attachment of `sample_count` samples) into
+        /// a fresh single-sample RGBA8 texture and read it back — the same
+        /// shape [`super::super::read_rgba`] gives `host`'s own target, but
+        /// for an arbitrary caller-owned MSAA view, which `OffscreenRenderer`
+        /// has no accessor for. A bare `load: Load` pass with no draw call
+        /// still performs the implicit MSAA resolve on end — the resolve is
+        /// driven by whatever the attachment already holds, not by this
+        /// pass's own (empty) draw list.
+        fn resolve_and_read(
+            device: &wgpu::Device,
+            queue: &wgpu::Queue,
+            view: &wgpu::TextureView,
+            format: wgpu::TextureFormat,
+            size: u32,
+        ) -> [u8; 4] {
+            let resolve_texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("disabled_layer MSAA test resolve target"),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let resolve_view = resolve_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("disabled_layer MSAA test resolve-only encoder"),
+            });
+            {
+                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("disabled_layer MSAA test resolve-only pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: Some(&resolve_view),
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+            }
+
+            let unpadded_bpr = size * 4;
+            let padded_bpr = unpadded_bpr.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+                * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            let readback = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("disabled_layer MSAA test readback buffer"),
+                size: (padded_bpr as u64) * (size as u64),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &resolve_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded_bpr),
+                        rows_per_image: Some(size),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(encoder.finish()));
+
+            let slice = readback.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |result| {
+                let _ = tx.send(result);
+            });
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("device poll for MSAA test readback must succeed");
+            rx.recv()
+                .expect("map callback channel must not drop")
+                .expect("MSAA test readback buffer map must succeed");
+            let data = slice
+                .get_mapped_range()
+                .expect("MSAA test readback buffer must be mapped");
+            let center = (size / 2) as usize;
+            let row_start = center * padded_bpr as usize;
+            let px = row_start + center * 4;
+            [data[px], data[px + 1], data[px + 2], data[px + 3]]
+        }
+
+        /// #533 review round 2: pins exactly the failure
+        /// `disabled_layer.wgsl`'s `fs_composite` doc now describes —
+        /// compositing a fully transparent layer must leave *every* MSAA
+        /// sample of the live attachment untouched, not just leave the
+        /// sample average looking right by coincidence.
+        ///
+        /// Sets up a KNOWN, backend-position-independent per-sample split
+        /// (`@builtin(sample_index)` forces one fragment-shader invocation
+        /// per sample, so this needs no real antialiased geometry and no
+        /// assumption about where a GPU places its own MSAA sample points):
+        /// at 4x MSAA, every pixel gets exactly 2 red + 2 blue samples,
+        /// written with `blend: None` so each sample holds its color
+        /// verbatim. Resolving that *before* compositing gives a known
+        /// purple-ish average (half red, half blue) — the ground truth this
+        /// test compares against.
+        ///
+        /// The layer is cleared fully transparent and the backdrop
+        /// (`source`) is cleared to solid green, a color that appears
+        /// nowhere else in this test — so the *old*, buggy formula (which
+        /// replaces every sample with the resolved backdrop regardless of
+        /// the layer's own coverage) is unambiguously distinguishable from
+        /// the fix (`discard`, which must leave the red/blue split exactly
+        /// as it was): the buggy formula resolves to solid green; the fixed
+        /// one resolves back to the same red/blue average measured before
+        /// compositing ran.
+        #[test]
+        fn composite_preserves_msaa_samples_at_zero_layer_coverage() {
+            let size = 32u32;
+            let sample_count = 4u32;
+            let host = host(size, size);
+            let format = host.format();
+
+            // The already-live-at-100%-coverage MSAA attachment the
+            // composite draw writes into — stands in for the real
+            // renderer's own MSAA UI color attachment (#533's own
+            // `layer_msaa_view` doc).
+            let draw_texture = host.device().create_texture(&wgpu::TextureDescriptor {
+                label: Some("disabled_layer MSAA test draw attachment"),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let draw_view = draw_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+            // Per-sample red/blue pipeline: `@builtin(sample_index)` forces
+            // one invocation per sample rather than per pixel, so the split
+            // is exact and independent of any real triangle edge's
+            // sub-pixel coverage weighting.
+            let shader = host
+                .device()
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("disabled_layer MSAA test sample-pattern shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        r#"
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+};
+
+@vertex
+fn vs_fullscreen(@builtin(vertex_index) vi: u32) -> VsOut {
+    var clip = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>( 3.0, -1.0),
+        vec2<f32>(-1.0,  3.0),
+    );
+    var out: VsOut;
+    out.pos = vec4<f32>(clip[vi], 0.0, 1.0);
+    return out;
+}
+
+@fragment
+fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> {
+    if (idx % 2u == 0u) {
+        return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    }
+    return vec4<f32>(0.0, 0.0, 1.0, 1.0);
+}
+"#
+                        .into(),
+                    ),
+                });
+            let pattern_layout =
+                host.device()
+                    .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some("disabled_layer MSAA test sample-pattern layout"),
+                        bind_group_layouts: &[],
+                        immediate_size: 0,
+                    });
+            let pattern_pipeline =
+                host.device()
+                    .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                        label: Some("disabled_layer MSAA test sample-pattern pipeline"),
+                        layout: Some(&pattern_layout),
+                        vertex: wgpu::VertexState {
+                            module: &shader,
+                            entry_point: Some("vs_fullscreen"),
+                            compilation_options: wgpu::PipelineCompilationOptions::default(),
+                            buffers: &[],
+                        },
+                        primitive: wgpu::PrimitiveState::default(),
+                        depth_stencil: None,
+                        multisample: wgpu::MultisampleState {
+                            count: sample_count,
+                            mask: !0,
+                            alpha_to_coverage_enabled: false,
+                        },
+                        fragment: Some(wgpu::FragmentState {
+                            module: &shader,
+                            entry_point: Some("fs_sample_pattern"),
+                            compilation_options: wgpu::PipelineCompilationOptions::default(),
+                            targets: &[Some(wgpu::ColorTargetState {
+                                format,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            })],
+                        }),
+                        multiview_mask: None,
+                        cache: None,
+                    });
+
+            {
+                let mut encoder =
+                    host.device()
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("disabled_layer MSAA test pattern-draw encoder"),
+                        });
+                {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("disabled_layer MSAA test pattern-draw pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &draw_view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    pass.set_pipeline(&pattern_pipeline);
+                    pass.draw(0..3, 0..1);
+                }
+                host.queue().submit(Some(encoder.finish()));
+            }
+
+            let before = resolve_and_read(host.device(), host.queue(), &draw_view, format, size);
+            assert!(
+                before[0] > 64 && before[2] > 64 && before[1] == 0,
+                "sanity: the red/blue sample pattern must resolve to a \
+                 genuine ~50/50 mix of both channels (not a flat red, \
+                 blue, or black pixel), or this test would not be \
+                 exercising a real per-sample split — got {before:?}"
+            );
+
+            // `source`/`backdrop_snapshot`: a solid green single-sample
+            // texture — a color that appears nowhere else here, so an
+            // old-formula regression (replacing every sample with this
+            // backdrop regardless of layer coverage) is unmistakable.
+            host.clear(wgpu::Color {
+                r: 0.0,
+                g: 1.0,
+                b: 0.0,
+                a: 1.0,
+            });
+
+            let compositor =
+                DisabledLayerCompositor::new(host.device(), format, size, size, sample_count);
+            clear_view(
+                host.device(),
+                host.queue(),
+                compositor.layer_view(),
+                wgpu::Color::TRANSPARENT,
+            );
+
+            let mut encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("disabled_layer MSAA test composite encoder"),
+                    });
+            compositor.composite(
+                host.device(),
+                &mut encoder,
+                host.texture(),
+                &draw_view,
+                None,
+                (0, 0, size, size),
+            );
+            host.queue().submit(Some(encoder.finish()));
+
+            let after = resolve_and_read(host.device(), host.queue(), &draw_view, format, size);
+
+            assert_ne!(
+                [after[0], after[1], after[2]],
+                [0u8, 255u8, 0u8],
+                "composite must not have replaced every sample with the \
+                 resolved green backdrop — that is exactly the pre-fix \
+                 bug this test pins; got {after:?}"
+            );
+            assert_eq!(
+                before, after,
+                "a fully transparent disabled layer must leave every MSAA \
+                 sample exactly as it was, not just leave the resolved \
+                 average looking unchanged — before={before:?} after={after:?}"
+            );
+        }
     }
 }

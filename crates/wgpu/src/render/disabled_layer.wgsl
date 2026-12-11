@@ -89,6 +89,36 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_composite(in: FullscreenVsOut) -> @location(0) vec4<f32> {
     let layer = textureSample(layer_tex, tex_sampler, in.uv);
+
+    // #533 review (round 2): this draw's own geometry is one oversized
+    // fullscreen triangle, scissored only to the *bounding* rect of the
+    // widget's `rect` — a rounded-corner widget leaves real pixels inside
+    // that rect, at its corners, where the layer was never touched
+    // (`layer.a == 0.0`, still exactly the `TRANSPARENT` clear color no
+    // draw overwrote). Falling through below would still *replace* the
+    // live attachment there with `backdrop_lin`'s own resolved value —
+    // numerically a no-op value-wise (`enabled_lin` reduces to
+    // `backdrop_lin` when `layer.a == 0.0`, so `mixed_srgb` lands back on
+    // plain `backdrop_lin`), but this pipeline's `multisample.count` can
+    // be > 1 (matches the live MSAA attachment — see
+    // `DisabledLayerCompositor::layer_msaa_view`'s own doc), and a replace
+    // write broadcasts that ONE resolved-average value into *every* sample
+    // at the pixel, uniformly — discarding whatever per-sample variance an
+    // earlier antialiased edge at that exact pixel (another widget's own
+    // rounded corner, a card's border, anything occupying the same screen
+    // pixel as this bounding-box corner) had left behind. A later draw
+    // that blends against only *some* of those samples then computes a
+    // wrong result, because the samples it reads no longer hold what was
+    // really there. `discard` instead leaves every sample at a
+    // zero-coverage pixel exactly as this pass's own `LoadOp::Load`
+    // found it — a true per-sample no-op, not just an average-preserving
+    // one. See `disabled_layer.rs`'s own
+    // `composite_preserves_msaa_samples_at_zero_layer_coverage` for the
+    // regression this pins.
+    if (layer.a <= 0.0) {
+        discard;
+    }
+
     let backdrop_lin = textureSample(backdrop_tex, tex_sampler, in.uv).rgb;
 
     // Step 1: the real "if this were enabled" appearance — the already-

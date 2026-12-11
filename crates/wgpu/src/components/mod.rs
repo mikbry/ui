@@ -95,6 +95,11 @@ pub(crate) use button::disabled_dim;
 // doc for why the border needs its own, non-`slug`/`slug`-forked path.
 pub(crate) use button::disabled_stroke_color;
 pub(crate) use button::StrokeDrawShape;
+// Crate-private: `walker::render_button` (#533 review round 2) reuses this
+// exact nominal alpha — shadcn's own `disabled:opacity-50` — for the
+// `SrgbDirect`-blend-space group-opacity trick (see that function's own
+// doc), instead of a second, independently-drifting `0.5` literal.
+pub(crate) use button::DISABLED_CSS_ALPHA_FACTOR;
 // Crate-private: `walker::render_card`/`render_view` need this to keep
 // `WgpuRenderCtx::current_background` (#506 review round 5) opaque at
 // every ancestor transition — a Card's own fill is itself translucent in
