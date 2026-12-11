@@ -41,6 +41,7 @@
 // macro-generated code, not any hand-written `.clone()` in this crate.
 #![allow(clippy::clone_on_copy)]
 
+use mikui_runtime::interact::{self, Selector};
 use mikui_runtime::{ActionId, AppTree, ButtonVariant, NodeId, StyleClass, TextVariant};
 use pyo3::prelude::*;
 use std::cell::RefCell;
@@ -115,6 +116,76 @@ impl PyActionId {
             "ActionId(index={}, generation={})",
             self.index, self.generation
         )
+    }
+}
+
+/// Owned mirror of `mikui_runtime::interact::Selector<'_>` (#592). A
+/// Python-facing class with one factory per variant
+/// (`label`/`placeholder`/`class_`/`id`) rather than a bare tagged struct —
+/// `Selector<'a>` borrows `&'a str`, which PyO3 cannot expose as a Python
+/// value directly, so this class owns the backing `String` instead and
+/// builds the borrowed `Selector` on demand, right before an `App` method
+/// hands it to `mikui_runtime::interact`.
+#[pyclass(frozen, name = "Selector", from_py_object)]
+#[derive(Clone, Debug)]
+pub struct PySelector(SelectorKind);
+
+#[derive(Clone, Debug)]
+enum SelectorKind {
+    Label(String),
+    Placeholder(String),
+    Class(String),
+    Id(PyNodeId),
+}
+
+#[pymethods]
+impl PySelector {
+    /// A `Button`'s visible label, or a `Text` node's content, matched
+    /// exactly.
+    #[staticmethod]
+    pub fn label(text: &str) -> Self {
+        Self(SelectorKind::Label(text.to_string()))
+    }
+
+    /// A `TextField`'s placeholder, matched exactly.
+    #[staticmethod]
+    pub fn placeholder(text: &str) -> Self {
+        Self(SelectorKind::Placeholder(text.to_string()))
+    }
+
+    /// One whitespace-separated token in the node's raw class string,
+    /// matched exactly. Named `class_` (not `class`, a Python keyword).
+    #[staticmethod]
+    pub fn class_(token: &str) -> Self {
+        Self(SelectorKind::Class(token.to_string()))
+    }
+
+    /// The `NodeId` handle itself — see
+    /// `mikui_runtime::interact::Selector::Id`'s own doc for why a caller
+    /// that already has one still goes through this path.
+    #[staticmethod]
+    pub fn id(node_id: PyNodeId) -> Self {
+        Self(SelectorKind::Id(node_id))
+    }
+
+    fn __repr__(&self) -> String {
+        match &self.0 {
+            SelectorKind::Label(s) => format!("Selector.label({s:?})"),
+            SelectorKind::Placeholder(s) => format!("Selector.placeholder({s:?})"),
+            SelectorKind::Class(s) => format!("Selector.class_({s:?})"),
+            SelectorKind::Id(id) => format!("Selector.id({id:?})"),
+        }
+    }
+}
+
+impl PySelector {
+    fn as_selector(&self) -> Selector<'_> {
+        match &self.0 {
+            SelectorKind::Label(s) => Selector::Label(s),
+            SelectorKind::Placeholder(s) => Selector::Placeholder(s),
+            SelectorKind::Class(s) => Selector::Class(s),
+            SelectorKind::Id(id) => Selector::Id((*id).into()),
+        }
     }
 }
 
@@ -259,6 +330,45 @@ impl App {
         Ok(id.into())
     }
 
+    /// Append a `TextField` under `parent` (#592 follow-up to #312's
+    /// runtime shape): the node kind `set_value`/`set_focus` operate on.
+    /// `id` is the HTML `id` attribute `mikui-web` sets on the rendered
+    /// `<input>` when present; `None` renders none.
+    #[pyo3(signature = (parent, value="", placeholder="", class_name="", disabled=false, invalid=false, id=None))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_field_child(
+        &self,
+        parent: PyNodeId,
+        value: &str,
+        placeholder: &str,
+        class_name: &str,
+        disabled: bool,
+        invalid: bool,
+        id: Option<String>,
+    ) -> PyResult<PyNodeId> {
+        let style = StyleClass::from_str(class_name);
+        style
+            .parse()
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))?;
+        let mut tree = self.tree.borrow_mut();
+        // P1 guard — see `view_child`.
+        if tree.get(parent.into()).is_none() {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
+                "stale or invalid parent NodeId",
+            ));
+        }
+        let node_id = tree.push_text_field_unchecked(
+            parent.into(),
+            value,
+            placeholder,
+            style,
+            disabled,
+            invalid,
+            id,
+        );
+        Ok(node_id.into())
+    }
+
     /// Remove `id` and every descendant from the tree, unregistering any
     /// action a removed `Button` held (#83). Raises `PyValueError` if `id`
     /// is stale/missing or names the root (the root has no parent to
@@ -302,6 +412,59 @@ impl App {
     /// real user interaction.
     pub fn fire_action(&self, py: Python<'_>, id: PyActionId) -> PyResult<()> {
         Self::invoke_callback(&self.tree, &self.callbacks, py, id.into())
+    }
+
+    /// Resolve `selector` (#592) to exactly one live node. Raises
+    /// `PyValueError` if it matched zero or more than one — the message
+    /// names which (`mikui_runtime::interact::ResolveError`'s own
+    /// `Display`).
+    pub fn resolve(&self, selector: &PySelector) -> PyResult<PyNodeId> {
+        let tree = self.tree.borrow();
+        interact::resolve(&tree, selector.as_selector())
+            .map(PyNodeId::from)
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))
+    }
+
+    /// Resolve `selector` to an enabled `Button` with a registered
+    /// `on_press` and fire it — the Python-equivalent of a real click,
+    /// through a selector instead of the `ActionId` `fire_action` already
+    /// takes.
+    ///
+    /// `mikui_runtime::interact::press` only fires a *locally* registered
+    /// action (see its own `PressOutcome` doc) — every button this
+    /// binding builds registers through `register_callback` instead, a
+    /// remote slot `interact::press` alone cannot reach. This finishes
+    /// that dispatch through the same `invoke_callback` path `fire_action`
+    /// uses.
+    pub fn press(&self, py: Python<'_>, selector: &PySelector) -> PyResult<()> {
+        let action = {
+            // Scoped so the `tree` borrow is dropped before the Python
+            // callable runs below — see `invoke_callback`'s own doc on why
+            // that matters (a reentrant call back into this `App`).
+            let tree = self.tree.borrow();
+            interact::press(&tree, selector.as_selector())
+                .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))?
+                .action
+        };
+        Self::invoke_callback(&self.tree, &self.callbacks, py, action)
+    }
+
+    /// Resolve `selector` to an enabled `TextField` and replace its value
+    /// — the Python-equivalent of typing into it. See
+    /// `mikui_runtime::interact::set_value`.
+    pub fn set_value(&self, selector: &PySelector, value: &str) -> PyResult<()> {
+        let mut tree = self.tree.borrow_mut();
+        interact::set_value(&mut tree, selector.as_selector(), value)
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))
+    }
+
+    /// Resolve `selector` to an enabled `TextField` and focus it — the
+    /// Python-equivalent of a click/Tab landing on it. See
+    /// `mikui_runtime::interact::set_focus`.
+    pub fn set_focus(&self, selector: &PySelector) -> PyResult<()> {
+        let mut tree = self.tree.borrow_mut();
+        interact::set_focus(&mut tree, selector.as_selector())
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))
     }
 
     /// Number of live nodes in the tree (includes the synthetic root).
@@ -381,6 +544,14 @@ impl App {
             .actions_mut()
             .register_remote()
             .into()
+    }
+
+    /// The currently-focused `TextField`, if any — used by the
+    /// `set_focus` parity test in `tests/parity.rs`, which has no other
+    /// way from outside this crate to observe `AppTree::focused_text_field`
+    /// (#592).
+    pub fn focused_text_field_for_test(&self) -> Option<PyNodeId> {
+        self.tree.borrow().focused_text_field().map(PyNodeId::from)
     }
 
     /// Look up `id` in `callbacks` and invoke the stored Python callable.
@@ -586,6 +757,7 @@ pub fn mikui_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<App>()?;
     m.add_class::<PyNodeId>()?;
     m.add_class::<PyActionId>()?;
+    m.add_class::<PySelector>()?;
     m.add_function(wrap_pyfunction!(create_app, m)?)?;
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(run_showcase, m)?)?;

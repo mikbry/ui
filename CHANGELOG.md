@@ -8,6 +8,37 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Added
+- **Selector-based interaction driver exposed over C/Python FFI (#592,
+  FFI exposure of #577).** `mikui_runtime::interact`'s `Selector`/
+  `resolve`/`press`/`set_value`/`set_focus` shipped Rust-only in #577;
+  `mikui-c` now exports `mikui_app_resolve`/`_press`/`_set_value`/
+  `_set_focus` over a `repr(C)` `MikuiSelector` (`kind` is a plain
+  `c_int` + `MIKUI_SELECTOR_*` constants, mirroring `MIKUI_BUTTON_*`'s
+  own "never a native enum across the FFI boundary" precedent, not a
+  real `enum`), and `mikui-py` exposes the same four operations as
+  `App` methods taking a new `Selector` pyclass with one static
+  factory per variant (`Selector.label`/`.placeholder`/`.class_`/
+  `.id`). `bindings/cpp/mikui.hpp`'s hand-written C++ wrapper gets a
+  matching `mikui::Selector` class and `App::resolve`/`press`/
+  `setValue`/`setFocus`. **Breaking (pre-1.0):**
+  `mikui_runtime::interact::press`'s return type changed from
+  `Result<RuntimeCtx, InteractError>` to
+  `Result<PressOutcome, InteractError>` (`PressOutcome { action,
+  ctx }`) — neither FFI binding ever registers a *local* closure
+  (`ActionRegistry::fire` alone can't reach a binding's own foreign
+  callback table), so `press` now hands back the fired `ActionId` and
+  each binding finishes dispatch itself through the same
+  `invoke_foreign_callback`/`invoke_callback` path `fire_action`
+  already uses. `MikuiErrorCode` also gained five additive variants
+  (`MikuiSelectorNotFound`/`MikuiSelectorAmbiguous`/
+  `MikuiWrongNodeKind`/`MikuiNodeDisabled`/`MikuiNoAction`, values
+  5–9) mirroring `ResolveError`/`InteractError` one-to-one, so a C
+  caller can branch on *why* an interact call failed instead of
+  string-matching `MikuiResult::message`; values 0–4 are unchanged.
+  `mikui_app_text_field_child`/`App.text_field_child` were also added
+  to both bindings — the load-bearing minimum needed to construct a
+  `TextField` node at all through either FFI surface, so
+  `set_value`/`set_focus` have something to test against.
 - **`Badge` finished to 3/3 backends (#580, P0 of the shadcn/ui coverage
   review, #276/#577).** `mikui-wgpu`'s `"badge"` `NodeKind::Custom` node
   (`bridge::builtins::BadgeRenderer`, #192) had no `mikui-web`/

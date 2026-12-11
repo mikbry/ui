@@ -109,11 +109,20 @@ int main() {
 - **`App::scrollAreaChild(parent, className)`**: Append a viewport-clipping scroll area under `parent` (#339). Mirrors `viewChild` exactly; only the `NodeKind` tag differs (#562).
 - **`App::textChild(parent, content, variant, className)`**: Append text.
 - **`App::buttonChild(parent, label, variant, className, onPress)`**: Append an enabled button (original six-argument C ABI). Pass `mikui::kNoAction` for no callback.
+- **`App::textFieldChild(parent, value, placeholder, className, disabled, invalid, id)`**: Append a text field under `parent` (#592).
 - **`App::removeNode(node)`**: Remove `node` and every descendant, unregistering any action a removed button held (#83). Throws `MikuiException` if `node` is stale/missing or names the root (#562).
 - **`App::registerCallback(callable)`**: Register a `std::function<void()>` and get an `MikuiActionId`. `App` owns the callable for its own lifetime. The callback fires both through `App::fireAction` and through real console-driven activation (Enter/Space on the button it's attached to) — the latter previously never reached a C++-registered callback at all (#562).
 - **`App::fireAction(id)`**: Fire a registered callback directly, without driving the console — for tests/harnesses (mirrors `mikui_app_fire_action`).
+- **`App::resolve(selector)`**: Resolve a `Selector` to exactly one live node (#592, FFI exposure of #577). Returns an invalid `NodeId` (see `NodeId::valid()`) if it matched zero or more than one.
+- **`App::press(selector)`**: Resolve `selector` to an enabled `Button` with a registered `onPress` and fire it — the selector-driven equivalent of `fireAction`.
+- **`App::setValue(selector, value)`**: Resolve `selector` to an enabled `TextField` and replace its value.
+- **`App::setFocus(selector)`**: Resolve `selector` to an enabled `TextField` and focus it.
 - **`App::runConsole()`**: Start the real interactive console backend (Sprint 4 restored — pre-Sprint-4 round-7 shipped a stub).
 - **`App::snapshotJson()`**: Canonical JSON snapshot of the tree (parity test fixture).
+
+`App::press`/`setValue`/`setFocus` throw `MikuiException` on failure; `e.code()` names the specific reason (`MIKUI_SELECTOR_NOT_FOUND`/`MIKUI_SELECTOR_AMBIGUOUS`/`MIKUI_WRONG_NODE_KIND`/`MIKUI_NODE_DISABLED`/`MIKUI_NO_ACTION`), not just `e.what()`'s message text (#592).
+
+- **`mikui::Selector`**: Strongly-typed selector, built through one of four static factories — `Selector::label(text)`, `Selector::placeholder(text)`, `Selector::byClass(token)` (named `byClass`, not `class`, a C++ keyword), `Selector::id(node)` — mirroring `mikui_runtime::interact::Selector`'s own four variants (#592).
 
 A callback that throws is caught at the FFI boundary (a C++ exception can
 never safely cross into Rust) and rethrown by whichever of
@@ -144,6 +153,7 @@ compete with `App` being RAII (#562).
 - **`MikuiNodeId`**: `(index, generation)` pair identifying a node — generation guards against use-after-free.
 - **`MikuiActionId`**: Same shape, separate arena, identifies an action callback.
 - **`MikuiResult`**: Operation result with `MikuiErrorCode` + message string.
+- **`MikuiSelector`**: `{ kind, text, id }` — `repr(C)` mirror of `mikui_runtime::interact::Selector` (#592). `kind` is one of the `MIKUI_SELECTOR_LABEL`/`_PLACEHOLDER`/`_CLASS`/`_ID` constants (plain `int`, not a native enum — see `MikuiSelector`'s own doc in `mikui.h` for why); `text` is read for the first three, `id` for `_ID`.
 
 #### Functions
 
@@ -153,9 +163,17 @@ compete with `App` being RAII (#562).
 - **`mikui_app_text_child(app, parent, content, variant, class_name)`**: Append text.
 - **`mikui_app_button_child(app, parent, label, variant, class_name, on_press)`**: Append an enabled button (original six-argument C ABI).
 - **`mikui_app_button_child_with_disabled(app, parent, label, variant, class_name, on_press, disabled)`**: Append a button with explicit state (`0` enabled, any nonzero value disabled).
+- **`mikui_app_text_field_child(app, parent, value, placeholder, class_name, disabled, invalid, id)`**: Append a text field under `parent` (#592); `id` may be NULL.
 - **`mikui_app_register_callback(app, fn, user_data)`**: Register C callback, returns `MikuiActionId`.
+- **`mikui_app_resolve(app, selector)`**: Resolve a `MikuiSelector` to exactly one live node (#592, FFI exposure of #577). Returns `MikuiNodeId{UINT_MAX, UINT_MAX}` if it matched zero or more than one, with no way to tell which apart from the return value alone.
+- **`mikui_app_resolve_checked(app, selector, MikuiNodeId* out_node)`**: Same resolution as `mikui_app_resolve`, but side-effect-free *and* reports the specific reason (`MIKUI_SELECTOR_NOT_FOUND` vs `MIKUI_SELECTOR_AMBIGUOUS`) through the returned `MikuiResult` rather than only a bare sentinel.
+- **`mikui_app_press(app, selector)`**: Resolve `selector` to an enabled `Button` with a registered `on_press` and fire it — the selector-driven equivalent of `mikui_app_fire_action`.
+- **`mikui_app_set_value(app, selector, value)`**: Resolve `selector` to an enabled `TextField` and replace its value.
+- **`mikui_app_set_focus(app, selector)`**: Resolve `selector` to an enabled `TextField` and focus it.
 - **`mikui_app_run_console(app)`**: Run the real interactive console backend.
 - **`mikui_app_snapshot_json(app)`**: Allocates a JSON snapshot string (host frees with `mikui_free_error_message`).
+
+`mikui_app_press`/`_set_value`/`_set_focus`/`_resolve_checked` report *why* through the returned `MikuiResult.code` — in addition to the five original `MikuiErrorCode` values (0–4), five additive ones (5–9, #592) mirror `mikui_runtime::interact`'s `ResolveError`/`InteractError` one-to-one: `MIKUI_SELECTOR_NOT_FOUND`, `MIKUI_SELECTOR_AMBIGUOUS`, `MIKUI_WRONG_NODE_KIND`, `MIKUI_NODE_DISABLED`, `MIKUI_NO_ACTION`.
 
 The C++ `App::buttonChild` wrapper uses the disabled-aware entry point with a
 trailing `bool disabled = false`; Python `App.button_child` likewise defaults
