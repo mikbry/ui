@@ -1,0 +1,387 @@
+//! The Bevy-independent half of the example: HUD state, layout, hit-testing
+//! and `Scene` building (#665).
+//!
+//! Nothing here names Bevy or wgpu devices, so `cargo test -p host-embed-bevy`
+//! exercises the whole input -> state -> scene path in a default build, with
+//! no GPU and without compiling the engine. The Bevy half (`app.rs`, behind
+//! the `bevy` feature) only feeds this module pointer/keyboard facts and
+//! hands the resulting [`Scene`] to [`mikui_wgpu::EmbeddedRenderer`].
+
+use mikui_wgpu::components::{
+    badge, counter_chip, glass_panel, label, progress_bar, toggle, ToggleRegions,
+};
+use mikui_wgpu::{
+    BadgeSize, BadgeVariant, Color, CornerRadii, GlassMode, IconId, Point, Quad, Rect, Scene, Size,
+    TextVariant, WgpuTheme,
+};
+
+/// Menu rows, top to bottom. The index is the row's identity everywhere.
+pub const MENU_ITEMS: [&str; 2] = ["Spin the scene", "Dim the light"];
+
+const PANEL_SIZE: Size = Size::new(280.0, 232.0);
+const PANEL_MARGIN: f32 = 24.0;
+const ROW_HEIGHT: f32 = 36.0;
+const ROW_GAP: f32 = 8.0;
+const TOGGLE_SIZE: Size = Size::new(44.0, 24.0);
+
+/// What the user has chosen. Owned by the host (Bevy main world) across
+/// frames; the renderer is immediate-mode and keeps none of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HudState {
+    /// Keyboard/pointer-selected menu row.
+    pub selected: usize,
+    /// Row under the pointer, if any.
+    pub hovered: Option<usize>,
+    /// Whether the 3D scene spins (row 0 / the toggle).
+    pub spinning: bool,
+    /// Whether the scene light is dimmed (row 1).
+    pub dimmed: bool,
+    /// Whether the panel is shown (`Tab` hides/shows it).
+    pub panel_visible: bool,
+    /// Seconds since start; drives the health-bar bob.
+    pub elapsed_secs: f32,
+}
+
+impl Default for HudState {
+    fn default() -> Self {
+        Self {
+            selected: 0,
+            hovered: None,
+            spinning: true,
+            dimmed: false,
+            panel_visible: true,
+            elapsed_secs: 0.0,
+        }
+    }
+}
+
+/// A keyboard action the host decoded from its own event stream. mikui has
+/// no engine-specific key type; the host maps its keys onto these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HudKey {
+    Up,
+    Down,
+    Activate,
+    TogglePanel,
+}
+
+/// Where everything sits for one viewport — shared by drawing and
+/// hit-testing so the two can never disagree.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HudLayout {
+    pub panel: Rect,
+    pub rows: [Rect; MENU_ITEMS.len()],
+    pub toggle: Rect,
+}
+
+impl HudLayout {
+    pub fn new(viewport: Size) -> Self {
+        let panel = Rect::new(
+            Point::new(
+                PANEL_MARGIN,
+                (viewport.height - PANEL_SIZE.height - PANEL_MARGIN).max(0.0),
+            ),
+            PANEL_SIZE,
+        );
+        // Content origin: glass padding + title line. Kept as plain
+        // constants so layout needs no theme.
+        let content_x = panel.origin.x + 16.0;
+        let content_w = panel.size.width - 32.0;
+        let first_row_y = panel.origin.y + 16.0 + 28.0 + 12.0;
+        let rows = std::array::from_fn(|i| {
+            Rect::new(
+                Point::new(content_x, first_row_y + i as f32 * (ROW_HEIGHT + ROW_GAP)),
+                Size::new(content_w, ROW_HEIGHT),
+            )
+        });
+        let toggle_y = rows[MENU_ITEMS.len() - 1].origin.y + ROW_HEIGHT + 20.0;
+        let toggle = Rect::new(
+            Point::new(content_x + content_w - TOGGLE_SIZE.width, toggle_y),
+            TOGGLE_SIZE,
+        );
+        Self {
+            panel,
+            rows,
+            toggle,
+        }
+    }
+
+    /// Row index under `point`, if any.
+    pub fn row_at(&self, point: Point) -> Option<usize> {
+        self.rows.iter().position(|r| rect_contains(*r, point))
+    }
+}
+
+/// Half-open point-in-rect test (mikui's `Rect` carries no `contains`).
+pub fn rect_contains(rect: Rect, point: Point) -> bool {
+    point.x >= rect.origin.x
+        && point.x < rect.width_end()
+        && point.y >= rect.origin.y
+        && point.y < rect.height_end()
+}
+
+impl HudState {
+    fn activate(&mut self, row: usize) {
+        match row {
+            0 => self.spinning = !self.spinning,
+            1 => self.dimmed = !self.dimmed,
+            _ => {}
+        }
+    }
+
+    /// Pointer moved (logical px) — updates hover. Returns whether the
+    /// pointer is over the panel, i.e. the HUD wants to capture it.
+    pub fn pointer_moved(&mut self, viewport: Size, position: Point) -> bool {
+        if !self.panel_visible {
+            self.hovered = None;
+            return false;
+        }
+        let layout = HudLayout::new(viewport);
+        self.hovered = layout.row_at(position);
+        rect_contains(layout.panel, position)
+    }
+
+    /// Primary button pressed at `position`. Returns whether mikui consumed
+    /// the click (so the host can keep it away from the game).
+    pub fn pointer_pressed(&mut self, viewport: Size, position: Point) -> bool {
+        if !self.panel_visible {
+            return false;
+        }
+        let layout = HudLayout::new(viewport);
+        if let Some(row) = layout.row_at(position) {
+            self.selected = row;
+            self.activate(row);
+            return true;
+        }
+        if rect_contains(layout.toggle, position) {
+            self.activate(0);
+            return true;
+        }
+        rect_contains(layout.panel, position)
+    }
+
+    /// A decoded key. Returns whether it was consumed.
+    pub fn key(&mut self, key: HudKey) -> bool {
+        if key == HudKey::TogglePanel {
+            self.panel_visible = !self.panel_visible;
+            self.hovered = None;
+            return true;
+        }
+        if !self.panel_visible {
+            return false;
+        }
+        let n = MENU_ITEMS.len();
+        match key {
+            HudKey::Up => self.selected = (self.selected + n - 1) % n,
+            HudKey::Down => self.selected = (self.selected + 1) % n,
+            HudKey::Activate => self.activate(self.selected),
+            HudKey::TogglePanel => unreachable!("handled above"),
+        }
+        true
+    }
+}
+
+/// Build this frame's HUD. `viewport` is logical px.
+pub fn build_scene(viewport: Size, hud: &HudState, theme: &WgpuTheme) -> Scene {
+    let mut scene = Scene::new(viewport);
+
+    // Always-on: a bobbing health bar, a score chip and a LIVE badge.
+    let health = 0.55 + 0.1 * (hud.elapsed_secs * 0.5).sin();
+    let bar = Rect::new(Point::new(24.0, 24.0), Size::new(220.0, 18.0));
+    progress_bar(&mut scene, bar, health, &theme.progress_bar());
+    counter_chip(
+        &mut scene,
+        Rect::new(
+            Point::new(bar.width_end() + 12.0, 20.0),
+            Size::new(96.0, 26.0),
+        ),
+        IconId(1),
+        2480,
+        "Score",
+        false,
+        false,
+        &theme.counter_chip(),
+    );
+    badge(
+        &mut scene,
+        Rect::new(
+            Point::new((viewport.width - 80.0).max(0.0), 24.0),
+            Size::new(56.0, 24.0),
+        ),
+        "LIVE",
+        BadgeVariant::Secondary,
+        BadgeSize::Sm,
+        theme,
+    );
+
+    if hud.panel_visible {
+        draw_panel(&mut scene, viewport, hud, theme);
+    }
+    scene
+}
+
+fn draw_panel(scene: &mut Scene, viewport: Size, hud: &HudState, theme: &WgpuTheme) {
+    let layout = HudLayout::new(viewport);
+    let content = glass_panel(
+        scene,
+        layout.panel,
+        theme.glass_panel_style(),
+        GlassMode::Solid,
+    );
+    let title = theme.title_style();
+    label(
+        scene,
+        Rect::new(
+            content.origin,
+            Size::new(content.size.width, title.line_height_px),
+        ),
+        "mikui over Bevy",
+        title,
+    );
+
+    for (i, text) in MENU_ITEMS.iter().enumerate() {
+        let row = layout.rows[i];
+        let fill = if hud.selected == i {
+            Some(Color::rgba(0.4, 0.6, 0.9, 0.35))
+        } else if hud.hovered == Some(i) {
+            Some(Color::rgba(0.6, 0.6, 0.6, 0.18))
+        } else {
+            None
+        };
+        if let Some(fill) = fill {
+            scene.quad(Quad {
+                rect: row,
+                fill,
+                corner_radii: CornerRadii::all(8.0),
+                stroke: None,
+            });
+        }
+        let style = theme.body_style();
+        label(
+            scene,
+            Rect::new(
+                Point::new(
+                    row.origin.x + 12.0,
+                    row.origin.y + (row.size.height - style.line_height_px) * 0.5,
+                ),
+                Size::new((row.size.width - 24.0).max(0.0), style.line_height_px),
+            ),
+            *text,
+            style,
+        );
+    }
+
+    let muted = theme.text_style(TextVariant::Muted);
+    label(
+        scene,
+        Rect::new(
+            Point::new(layout.rows[0].origin.x, layout.toggle.origin.y + 2.0),
+            Size::new(layout.toggle.origin.x - layout.rows[0].origin.x, 20.0),
+        ),
+        "Spinning",
+        muted,
+    );
+    let _regions: ToggleRegions = toggle(scene, layout.toggle, hud.spinning, &theme.toggle());
+    label(
+        scene,
+        Rect::new(
+            Point::new(layout.rows[0].origin.x, layout.toggle.origin.y + 36.0),
+            Size::new(layout.rows[0].size.width, 18.0),
+        ),
+        "Up/Down + Enter, click, Tab hides",
+        theme.text_style(TextVariant::Muted),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VIEWPORT: Size = Size::new(960.0, 720.0);
+
+    fn center(r: Rect) -> Point {
+        Point::new(
+            r.origin.x + r.size.width * 0.5,
+            r.origin.y + r.size.height * 0.5,
+        )
+    }
+
+    #[test]
+    fn rows_and_toggle_sit_inside_the_panel() {
+        let l = HudLayout::new(VIEWPORT);
+        for r in l.rows.iter().chain([&l.toggle]) {
+            assert!(rect_contains(l.panel, r.origin), "{r:?} origin in panel");
+            assert!(r.width_end() <= l.panel.width_end());
+            assert!(r.height_end() <= l.panel.height_end());
+        }
+    }
+
+    #[test]
+    fn click_on_row_selects_and_activates_it() {
+        let mut hud = HudState::default();
+        let l = HudLayout::new(VIEWPORT);
+        assert!(hud.pointer_pressed(VIEWPORT, center(l.rows[1])));
+        assert_eq!(hud.selected, 1);
+        assert!(hud.dimmed);
+        assert!(hud.spinning, "row 0 untouched");
+    }
+
+    #[test]
+    fn click_on_toggle_flips_spinning() {
+        let mut hud = HudState::default();
+        let l = HudLayout::new(VIEWPORT);
+        assert!(hud.pointer_pressed(VIEWPORT, center(l.toggle)));
+        assert!(!hud.spinning);
+    }
+
+    #[test]
+    fn click_outside_the_panel_is_not_consumed() {
+        let mut hud = HudState::default();
+        assert!(!hud.pointer_pressed(VIEWPORT, Point::new(600.0, 100.0)));
+        assert_eq!(hud, HudState::default());
+    }
+
+    #[test]
+    fn hover_tracks_rows_and_reports_panel_capture() {
+        let mut hud = HudState::default();
+        let l = HudLayout::new(VIEWPORT);
+        assert!(hud.pointer_moved(VIEWPORT, center(l.rows[1])));
+        assert_eq!(hud.hovered, Some(1));
+        assert!(!hud.pointer_moved(VIEWPORT, Point::new(600.0, 100.0)));
+        assert_eq!(hud.hovered, None);
+    }
+
+    #[test]
+    fn keyboard_navigates_wraps_and_activates() {
+        let mut hud = HudState::default();
+        assert!(hud.key(HudKey::Up), "wraps to last row");
+        assert_eq!(hud.selected, MENU_ITEMS.len() - 1);
+        assert!(hud.key(HudKey::Activate));
+        assert!(hud.dimmed);
+        assert!(hud.key(HudKey::Down));
+        assert_eq!(hud.selected, 0);
+    }
+
+    #[test]
+    fn hidden_panel_ignores_input_but_tab_restores_it() {
+        let mut hud = HudState::default();
+        assert!(hud.key(HudKey::TogglePanel));
+        assert!(!hud.key(HudKey::Down), "key falls through to the game");
+        let l = HudLayout::new(VIEWPORT);
+        assert!(!hud.pointer_pressed(VIEWPORT, center(l.rows[0])));
+        assert!(hud.spinning);
+        assert!(hud.key(HudKey::TogglePanel));
+        assert!(hud.panel_visible);
+    }
+
+    #[test]
+    fn scene_draws_more_when_the_panel_is_visible() {
+        let theme = WgpuTheme::default();
+        let mut hud = HudState::default();
+        let shown = build_scene(VIEWPORT, &hud, &theme);
+        hud.panel_visible = false;
+        let hidden = build_scene(VIEWPORT, &hud, &theme);
+        assert!(shown.primitives.len() > hidden.primitives.len());
+        assert!(!hidden.primitives.is_empty(), "base HUD always draws");
+    }
+}

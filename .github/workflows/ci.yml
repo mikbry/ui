@@ -276,6 +276,21 @@ jobs:
           set -euo pipefail
           cargo clippy -p gamepad-scroll --features game --all-targets --locked -- -D warnings
           cargo test -p gamepad-scroll --features game --locked
+      # #665: `host-embed-bevy`'s opt-in `bevy` feature pulls the whole Bevy
+      # engine, which the default `--workspace` legs never build (they only
+      # compile its engine-independent `hud` module + tests). Lint, build and
+      # doc that configuration explicitly, on macOS only (Metal, no extra
+      # system packages) — same gating as gamepad-scroll above. Bevy needs a
+      # newer rustc than the workspace MSRV, so the `msrv` job never builds it.
+      - name: Clippy + build + doc host-embed-bevy --features bevy (#665)
+        if: matrix.os == 'macos-latest'
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: |
+          set -euo pipefail
+          cargo clippy -p host-embed-bevy --features bevy --all-targets --locked -- -D warnings
+          cargo build -p host-embed-bevy --features bevy --locked
+          cargo doc -p host-embed-bevy --features bevy --no-deps --locked
       # `mikui-wgpu`'s own crate default now includes `slug` (2026-11-17
       # promotion, see its Cargo.toml) — the `--workspace` build above no
       # longer lints `mikui-wgpu`'s `cfg(not(feature = "slug"))` path at all
