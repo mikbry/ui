@@ -325,6 +325,9 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "segmented_select" => {
             render_segmented_select(node, id, props, document, owner)?
         }
+        NodeKind::Custom { type_name, props } if type_name == "radio_group" => {
+            render_radio_group(node, id, props, document, owner)?
+        }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
             // do not recurse automatically because a Custom may want to
@@ -1404,6 +1407,104 @@ fn sync_segmented_select(
     let id = NodeId::from_raw(index, generation);
     let action =
         mikui_core::components::segmented_select::select(&mut owner.borrow_mut(), id, option_index);
+    let Some(action_id) = action else {
+        return;
+    };
+    let mut ctx = owner.borrow().actions().fire(action_id);
+    if ctx.is_dirty() {
+        owner.borrow_mut().mark_dirty();
+    }
+    ctx.drain_emitted();
+}
+
+/// Render a `"radio_group"` `NodeKind::Custom` node (#581) as a group of
+/// real `<input type="radio">` elements sharing one generated `name` (so
+/// the browser itself enforces "exactly one checked," unlike
+/// [`render_segmented_select`]'s hand-rolled `aria-checked` bookkeeping
+/// across its own button group — a native radio input already *is* the
+/// W3C APG radio-group pattern, so there is no `role="radio"` to fake).
+/// Each option is wrapped in its own `<label>` so clicking the option
+/// text also selects it, same "lean on a native primitive" choice
+/// [`render_toggle`]/[`render_checkbox`] make.
+fn render_radio_group(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let options: Vec<String> = props
+        .get("options")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let selected = props
+        .get("selected")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let group = document.create_element("div")?;
+    let class = if node.class.raw().is_empty() {
+        "radio-group".to_string()
+    } else {
+        format!("radio-group {}", node.class.raw())
+    };
+    group.set_class_name(&class);
+    group.set_attribute("role", "radiogroup")?;
+
+    let group_name = format!("radio-group-{}-{}", id.index(), id.generation());
+    for (option_index, option) in options.iter().enumerate() {
+        let label = document.create_element("label")?;
+        label.set_class_name("radio-group-option");
+
+        let input = document
+            .create_element("input")?
+            .dyn_into::<web_sys::HtmlInputElement>()?;
+        input.set_type("radio");
+        input.set_name(&group_name);
+        input.set_checked(selected == Some(option_index));
+        input.set_disabled(disabled);
+
+        if !disabled {
+            let owner = Rc::clone(owner);
+            let node_index = id.index();
+            let node_generation = id.generation();
+            let onchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                sync_radio_group(&owner, node_index, node_generation, option_index);
+            }) as Box<dyn FnMut(_)>);
+            input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
+            onchange.forget();
+        }
+
+        label.append_child(&input)?;
+        let text = document.create_element("span")?;
+        text.set_text_content(Some(option));
+        label.append_child(&text)?;
+        group.append_child(&label)?;
+    }
+
+    Ok(group)
+}
+
+/// Drive `mikui_core::components::radio_group::select` for the
+/// `"radio_group"` node at `(index, generation)` in `owner`, then fire
+/// whichever action it returns — the `onchange` half of
+/// [`render_radio_group`]'s write-back, mirroring [`sync_segmented_select`].
+/// Unlike that function, there is no sibling `aria-checked` bookkeeping to
+/// do here — the native radio inputs' own `checked` state already updated
+/// before this handler ran.
+fn sync_radio_group(
+    owner: &Rc<RefCell<AppTree>>,
+    index: u32,
+    generation: u32,
+    option_index: usize,
+) {
+    let id = NodeId::from_raw(index, generation);
+    let action =
+        mikui_core::components::radio_group::select(&mut owner.borrow_mut(), id, option_index);
     let Some(action_id) = action else {
         return;
     };

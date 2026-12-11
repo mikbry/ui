@@ -409,6 +409,31 @@
     pointer-events: auto;
   }
 
+  /* `RadioGroup` (#581): real `<input type="radio">` elements, same
+     `accent-color` reasoning as `.toggle-input`/`.checkbox` above — no
+     hand-painted dot to theme, unlike `.segmented-select-option`'s plain
+     `<button>`s (which have no native "checked" look of their own). */
+  :where(.radio-group) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  :where(.radio-group-option) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+  }
+
+  :where(.radio-group-option input[type="radio"]) {
+    accent-color: var(--primary, oklch(0.205 0 0));
+  }
+
+  :where(.radio-group-option input[type="radio"]:disabled) {
+    cursor: not-allowed;
+  }
+
   /* `Separator` (#581): a single hairline divider, themed with the same
      `--border` token `.card`/`.scroll-area` already use above. */
   :where(.separator) {

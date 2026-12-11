@@ -45,6 +45,7 @@ pub mod checkbox;
 pub mod image;
 pub mod label;
 pub mod menu_list;
+pub mod radio_group;
 pub mod scroll_area;
 pub mod segmented_select;
 pub mod separator;
@@ -57,16 +58,17 @@ pub mod view;
 pub use badge::*;
 pub use button::*;
 pub use card::*;
-// `checkbox`/`toggle` both name their write-back helper `activate` (same
-// convention `segmented_select`'s `select`/`select_next`/`select_previous`
-// follow, just not colliding by accident) — every call site reaches it
-// through the submodule path (`components::checkbox::activate`,
-// `components::toggle::activate`), never the flat `components::` glob, so
-// only the builder type itself needs re-exporting here.
+// `checkbox`/`toggle` both name their write-back helper `activate`, and
+// `radio_group`/`segmented_select` both name theirs `select`/
+// `select_next`/`select_previous` — every call site reaches these through
+// the submodule path (`components::checkbox::activate`,
+// `components::radio_group::select`, …), never the flat `components::`
+// glob, so only each builder type itself needs re-exporting here.
 pub use checkbox::Checkbox;
 pub use image::*;
 pub use label::*;
 pub use menu_list::*;
+pub use radio_group::RadioGroup;
 pub use scroll_area::*;
 pub use segmented_select::*;
 pub use separator::*;
@@ -153,6 +155,7 @@ impl LoweringRegistry {
         reg.register::<Checkbox>();
         reg.register::<Slider>();
         reg.register::<SegmentedSelect>();
+        reg.register::<RadioGroup>();
         reg.register::<Separator>();
         reg
     }

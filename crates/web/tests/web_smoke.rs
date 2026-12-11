@@ -171,6 +171,37 @@ fn segmented_select_lowers_into_runtime_as_a_custom_segmented_select_node() {
 }
 
 #[test]
+fn radio_group_lowers_into_runtime_as_a_custom_radio_group_node() {
+    // #581: `mikui-web`'s DOM construction (`render_node`'s
+    // "radio_group" special-case) needs a real browser — see the module
+    // doc — but the lowering + `mikui_core::components::radio_group::
+    // select` write-back the `onchange` handler calls do not.
+    let core = mikui_core::components::Mikui::new().child(
+        RadioGroup::new()
+            .option("Small")
+            .option("Medium")
+            .option("Large")
+            .selected(1),
+    );
+
+    let mut groups = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "radio_group" {
+                groups += 1;
+                assert_eq!(
+                    props["options"],
+                    serde_json::json!(["Small", "Medium", "Large"])
+                );
+                assert_eq!(props["selected"], serde_json::json!(1));
+                assert_eq!(props["disabled"], serde_json::json!(false));
+            }
+        }
+    }
+    assert_eq!(groups, 1);
+}
+
+#[test]
 fn badge_lowers_into_runtime_as_a_custom_badge_node() {
     // #580: `mikui-web`'s DOM construction (`render_node`'s "badge"
     // special-case) needs a real browser — see the module doc — but the

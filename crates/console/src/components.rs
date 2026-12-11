@@ -212,6 +212,28 @@ pub struct ConsoleSegmentedSelect {
     pub scroll_area: Option<NodeId>,
 }
 
+/// Console-side projection of a `"radio_group"` `NodeKind::Custom` node
+/// (#581) — same Left/Right-adjusts, Up/Down-navigates split
+/// [`ConsoleSegmentedSelect`] shares (the console backend has no
+/// separate "move within a visually-vertical widget" gesture; Left/Right
+/// is simply this backend's one "adjust the focused control" key pair,
+/// independent of the widget's own visual orientation), with the two
+/// differences `mikui_core::headless::RadioGroup`'s own doc gives:
+/// `selected` is optional, and the adjustment wraps instead of clamping
+/// — see [`crate::high_level::Mikui::adjust_selected`]'s own radio-group
+/// arm.
+#[derive(Clone, Debug)]
+pub struct ConsoleRadioGroup {
+    pub node: NodeId,
+    pub options: Vec<String>,
+    pub selected: Option<usize>,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc.
+    pub scroll_area: Option<NodeId>,
+}
+
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
 /// node (written by `mikui_core::components::MenuList::lower_to_tree`).
 #[derive(Clone, Debug)]
@@ -285,6 +307,7 @@ pub enum Selectable {
     Checkbox(ConsoleCheckbox),
     Slider(ConsoleSlider),
     SegmentedSelect(ConsoleSegmentedSelect),
+    RadioGroup(ConsoleRadioGroup),
 }
 
 impl Selectable {
@@ -309,6 +332,7 @@ impl Selectable {
             Selectable::Checkbox(_) => None,
             Selectable::Slider(_) => None,
             Selectable::SegmentedSelect(_) => None,
+            Selectable::RadioGroup(_) => None,
         }
     }
 
@@ -325,6 +349,11 @@ impl Selectable {
                 .get(select.selected)
                 .map(String::as_str)
                 .unwrap_or(""),
+            Selectable::RadioGroup(group) => group
+                .selected
+                .and_then(|i| group.options.get(i))
+                .map(String::as_str)
+                .unwrap_or(""),
         }
     }
 
@@ -338,6 +367,9 @@ impl Selectable {
         ) || matches!(
             self,
             Selectable::SegmentedSelect(select) if !select.disabled
+        ) || matches!(
+            self,
+            Selectable::RadioGroup(group) if !group.disabled
         )
     }
 
@@ -354,6 +386,7 @@ impl Selectable {
             Selectable::Checkbox(checkbox) => checkbox.scroll_area,
             Selectable::Slider(slider) => slider.scroll_area,
             Selectable::SegmentedSelect(select) => select.scroll_area,
+            Selectable::RadioGroup(group) => group.scroll_area,
         }
     }
 
@@ -368,6 +401,7 @@ impl Selectable {
             Selectable::Checkbox(checkbox) => SelectableId::Node(checkbox.node),
             Selectable::Slider(slider) => SelectableId::Node(slider.node),
             Selectable::SegmentedSelect(select) => SelectableId::Node(select.node),
+            Selectable::RadioGroup(group) => SelectableId::Node(group.node),
         }
     }
 }
@@ -414,6 +448,12 @@ pub enum Line {
     /// see [`ConsoleSlider`]'s own doc for the same Left/Right-adjusts
     /// split.
     SegmentedSelect(usize),
+    /// A `RadioGroup` row (#581), referencing its
+    /// [`Selectable::RadioGroup`] in the same unified cursor space — see
+    /// [`ConsoleRadioGroup`]'s own doc for the same Left/Right-adjusts
+    /// split, plus the wrap-instead-of-clamp and optional-selection
+    /// differences from [`Line::SegmentedSelect`].
+    RadioGroup(usize),
     /// Top border of a `Card` node's bordered box (#270) — the console's
     /// own native primitive for the card chrome every other backend paints
     /// as a filled/stroked rect. Everything between a `CardTop` and its
@@ -993,6 +1033,27 @@ fn walk_children(
                 }));
                 layout.push(Line::SegmentedSelect(index));
             }
+            NodeKind::Custom { type_name, props } if type_name == "radio_group" => {
+                let index = selectables.len();
+                selectables.push(Selectable::RadioGroup(ConsoleRadioGroup {
+                    node: *child_id,
+                    options: props
+                        .get("options")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default(),
+                    selected: props
+                        .get("selected")
+                        .and_then(|v| v.as_u64())
+                        .map(|v| v as usize),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::RadioGroup(index));
+            }
             NodeKind::Root | NodeKind::Custom { .. } => {
                 // Root is unreachable here (we started at its children). An
                 // unrecognized custom node has no built-in console
@@ -1099,6 +1160,9 @@ fn push_scroll_area_lines(
             Line::Slider(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Slider),
             Line::SegmentedSelect(i) => {
                 remap_selectable(*i, &scoped_selectables, selectables, Line::SegmentedSelect)
+            }
+            Line::RadioGroup(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::RadioGroup)
             }
             other => other.clone(),
         };
@@ -1874,6 +1938,74 @@ mod tests {
     }
 
     #[test]
+    fn walk_tree_produces_a_radio_group_selectable_carrying_its_node_id() {
+        use mikui_core::components::RadioGroup;
+
+        let app = Mikui::new().child(
+            RadioGroup::new()
+                .option("Small")
+                .option("Medium")
+                .option("Large")
+                .selected(1),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::RadioGroup(0)]));
+        let Selectable::RadioGroup(group) = &selectables[0] else {
+            panic!("expected a RadioGroup selectable")
+        };
+        assert_eq!(group.options, vec!["Small", "Medium", "Large"]);
+        assert_eq!(group.selected, Some(1));
+        assert!(!group.disabled);
+        assert_eq!(
+            selectables[0].label(),
+            "Medium",
+            "label() reports the selected option"
+        );
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a RadioGroup never has a precomputed action to fire"
+        );
+        assert!(app.tree().get(group.node).is_some());
+    }
+
+    #[test]
+    fn walk_tree_produces_a_radio_group_selectable_with_no_selection() {
+        use mikui_core::components::RadioGroup;
+
+        let app = Mikui::new().child(RadioGroup::new().option("A").option("B"));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        let Selectable::RadioGroup(group) = &selectables[0] else {
+            panic!("expected a RadioGroup selectable")
+        };
+        assert_eq!(group.selected, None);
+        assert_eq!(
+            selectables[0].label(),
+            "",
+            "label() reports empty when nothing is selected"
+        );
+    }
+
+    #[test]
     fn text_variant_drives_line_style() {
         let app = Mikui::new().child(
             View::new()
@@ -1956,6 +2088,7 @@ mod tests {
                 Selectable::Checkbox(_) => panic!("expected only menu items"),
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
+                Selectable::RadioGroup(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(menu_items[0].label, "New Game");
@@ -1993,6 +2126,7 @@ mod tests {
                 Selectable::Checkbox(_) => panic!("expected only menu items"),
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
+                Selectable::RadioGroup(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);

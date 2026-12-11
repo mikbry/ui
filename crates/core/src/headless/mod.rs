@@ -1,6 +1,7 @@
 pub mod button;
 pub mod checkbox;
 pub mod menu_list;
+pub mod radio_group;
 pub mod segmented_select;
 pub mod slider;
 pub mod text;
@@ -11,6 +12,7 @@ pub mod traits;
 pub use button::*;
 pub use checkbox::*;
 pub use menu_list::*;
+pub use radio_group::*;
 pub use segmented_select::*;
 pub use slider::*;
 pub use text::*;

@@ -287,7 +287,7 @@ pub fn cursor_for_hit(
 fn is_dynamically_activated_custom(type_name: &str) -> bool {
     matches!(
         type_name,
-        "toggle" | "checkbox" | "segmented_select" | "slider"
+        "toggle" | "checkbox" | "segmented_select" | "radio_group" | "slider"
     )
 }
 
@@ -304,6 +304,17 @@ fn segment_index_at(hit_rect: Rect, cursor_x: f32, option_count: usize) -> usize
         return 0;
     }
     let fraction = ((cursor_x - hit_rect.origin.x) / hit_rect.size.width).clamp(0.0, 1.0);
+    ((fraction * option_count as f32) as usize).min(option_count - 1)
+}
+
+/// Same reasoning as [`segment_index_at`], for `"radio_group"`'s vertical
+/// stack of rows instead of a horizontal track — divides `hit_rect`'s
+/// *height* into `option_count` equal rows and clamps the same way.
+fn row_index_at(hit_rect: Rect, cursor_y: f32, option_count: usize) -> usize {
+    if option_count == 0 || hit_rect.size.height <= 0.0 {
+        return 0;
+    }
+    let fraction = ((cursor_y - hit_rect.origin.y) / hit_rect.size.height).clamp(0.0, 1.0);
     ((fraction * option_count as f32) as usize).min(option_count - 1)
 }
 
@@ -355,6 +366,18 @@ pub fn dispatch_custom_click(
             };
             let index = segment_index_at(hit_rect, cursor.x, option_count);
             mikui_core::components::segmented_select::select(tree, node, index)
+        }
+        "radio_group" => {
+            let option_count = match tree.get(node).map(|n| &n.kind) {
+                Some(NodeKind::Custom { props, .. }) => props
+                    .get("options")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0),
+                _ => 0,
+            };
+            let index = row_index_at(hit_rect, cursor.y, option_count);
+            mikui_core::components::radio_group::select(tree, node, index)
         }
         // #580/#598: click-to-position for a `Slider` — the only
         // interaction a host with no drag-tracking of its own (`mikui-
@@ -1396,6 +1419,59 @@ mod tests {
             props["selected"],
             serde_json::json!(2),
             "a release at x=250 of a 300-wide, 3-option track must land on the third segment"
+        );
+    }
+
+    #[test]
+    fn row_index_at_divides_the_stack_into_equal_rows_and_clamps() {
+        let rect = Rect::new(Point::new(0.0, 10.0), Size::new(160.0, 72.0));
+        assert_eq!(row_index_at(rect, 10.0, 3), 0);
+        assert_eq!(row_index_at(rect, 33.0, 3), 0);
+        assert_eq!(row_index_at(rect, 35.0, 3), 1);
+        assert_eq!(row_index_at(rect, 70.0, 3), 2);
+        assert_eq!(
+            row_index_at(rect, 1000.0, 3),
+            2,
+            "must clamp past the bottom edge rather than panic/overflow"
+        );
+        assert_eq!(
+            row_index_at(rect, -5.0, 3),
+            0,
+            "must clamp before the top edge"
+        );
+    }
+
+    #[test]
+    fn row_index_at_with_zero_options_or_zero_height_never_panics() {
+        let zero_height = Rect::new(Point::new(0.0, 0.0), Size::new(160.0, 0.0));
+        assert_eq!(row_index_at(zero_height, 10.0, 3), 0);
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(160.0, 72.0));
+        assert_eq!(row_index_at(rect, 10.0, 0), 0);
+    }
+
+    #[test]
+    fn dispatch_custom_click_resolves_a_radio_group_row_from_the_cursor() {
+        use mikui_core::components::{Mikui as CoreMikui, RadioGroup};
+
+        let mut app = CoreMikui::new().child(RadioGroup::new().option("A").option("B").option("C"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(160.0, 72.0));
+
+        let result = dispatch_custom_click(app.tree_mut(), id, rect, Point::new(0.0, 70.0));
+        assert!(
+            result.is_some(),
+            "radio_group must be dynamically activated"
+        );
+        assert_eq!(result.unwrap(), None, "no on_change was registered");
+
+        let NodeKind::Custom { props, .. } = &app.tree().get(id).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(
+            props["selected"],
+            serde_json::json!(2),
+            "a release at y=70 of a 72-tall, 3-option stack must land on the third row"
         );
     }
 

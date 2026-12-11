@@ -16,8 +16,8 @@ use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
 use crate::components::{
-    walk_tree, ConsoleBadgeVariant, ConsoleCheckbox, ConsoleSegmentedSelect, ConsoleSlider,
-    ConsoleToggle, Line, ScrollWindow, Selectable,
+    walk_tree, ConsoleBadgeVariant, ConsoleCheckbox, ConsoleRadioGroup, ConsoleSegmentedSelect,
+    ConsoleSlider, ConsoleToggle, Line, ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -426,6 +426,24 @@ impl Mikui {
                     }
                 }
             }
+            Selectable::RadioGroup(group) => {
+                // Same write-back shape as the `SegmentedSelect` arm
+                // above — `select_next`/`select_previous` wrap instead
+                // of clamping here, see `ConsoleRadioGroup`'s own doc.
+                let node = group.node;
+                let action_id = if forward {
+                    mikui_core::components::radio_group::select_next(self.core.tree_mut(), node)
+                } else {
+                    mikui_core::components::radio_group::select_previous(self.core.tree_mut(), node)
+                };
+                self.core.tree_mut().mark_dirty();
+                if let Some(action_id) = action_id {
+                    let ctx = self.core.tree().actions().fire(action_id);
+                    if ctx.is_dirty() {
+                        self.core.tree_mut().mark_dirty();
+                    }
+                }
+            }
             _ => return,
         }
 
@@ -777,6 +795,17 @@ impl Mikui {
                         current_row += 1;
                     }
                 }
+                Line::RadioGroup(index) => {
+                    if let Some(Selectable::RadioGroup(group)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(radio_group_styled_content(group, is_selected), group.dimmed),
+                        )?;
+                        current_row += 1;
+                    }
+                }
             }
         }
 
@@ -907,23 +936,24 @@ fn build_layout_for_height(
 /// duplicating each variant's text/color decision a second time.
 ///
 /// `None` for `Line::Spacer` (prints nothing, just advances the row), for
-/// the seven `Selectable`-indexed, interactive variants (`Line::Button`/
+/// the `Selectable`-indexed, interactive variants (`Line::Button`/
 /// `Line::MenuListItem`/`Line::TextField`/`Line::Toggle`/`Line::Checkbox`/
-/// `Line::Slider`/`Line::SegmentedSelect`), and for `Line::ScrollIndicator`
-/// (#345) — all eight read live state (cursor/edit-mode, or scroll focus)
-/// this helper has no access to, so `render()` handles each directly in its
-/// own dedicated match arm instead, comparing against `self.app` fresh on
-/// every call rather than anything baked into the `Line` at walk time (an
-/// earlier cut of #345 cached scroll focus in the `Line` itself and went
-/// stale the moment focus changed without a `build_layout()` rebuild —
-/// exactly the kind of bug this live-comparison pattern, already used for
-/// selection, avoids). `walk_children` never wraps any of these eight in
-/// `Line::Dimmed` in the first place (see that variant's own doc comment),
-/// so `render()`'s `Line::Dimmed` arm never actually calls this with one of
-/// them nested inside — a dimmed `ScrollIndicator` gets its own matching
-/// special case there instead (see that arm's own doc), and the other seven
-/// dim through their own `ConsoleButton`/etc. struct's `dimmed` field and
-/// [`dim_if`] — see [`crate::components::ConsoleButton::dimmed`]'s doc.
+/// `Line::Slider`/`Line::SegmentedSelect`/`Line::RadioGroup`), and for
+/// `Line::ScrollIndicator` (#345) — every one of them reads live state
+/// (cursor/edit-mode, or scroll focus) this helper has no access to, so
+/// `render()` handles each directly in its own dedicated match arm instead,
+/// comparing against `self.app` fresh on every call rather than anything
+/// baked into the `Line` at walk time (an earlier cut of #345 cached scroll
+/// focus in the `Line` itself and went stale the moment focus changed
+/// without a `build_layout()` rebuild — exactly the kind of bug this
+/// live-comparison pattern, already used for selection, avoids).
+/// `walk_children` never wraps any of these in `Line::Dimmed` in the first
+/// place (see that variant's own doc comment), so `render()`'s
+/// `Line::Dimmed` arm never actually calls this with one of them nested
+/// inside — a dimmed `ScrollIndicator` gets its own matching special case
+/// there instead (see that arm's own doc), and the rest dim through their
+/// own `ConsoleButton`/etc. struct's `dimmed` field and [`dim_if`] — see
+/// [`crate::components::ConsoleButton::dimmed`]'s doc.
 fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
     match line {
         Line::Heading(text) => Some(text.clone().white().bold()),
@@ -965,6 +995,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::Checkbox(_)
         | Line::Slider(_)
         | Line::SegmentedSelect(_)
+        | Line::RadioGroup(_)
         | Line::ScrollIndicator { .. }
         | Line::Dimmed(_) => None,
     }
@@ -1312,6 +1343,44 @@ fn segmented_select_styled_content(
         .join(" ");
 
     if select.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue().bold()
+    } else {
+        text.white()
+    }
+}
+
+/// Decide the styled text for one `RadioGroup` row (#581): same
+/// bracket-the-selected-option convention as
+/// `segmented_select_styled_content`, except a `None` selection (unlike
+/// `SegmentedSelect`, which always has *some* option highlighted) brackets
+/// nothing — see [`ConsoleRadioGroup`]'s own doc.
+fn radio_group_styled_content(
+    group: &ConsoleRadioGroup,
+    is_selected: bool,
+) -> StyledContent<String> {
+    let text = group
+        .options
+        .iter()
+        .enumerate()
+        .map(|(i, option)| {
+            if group.selected == Some(i) {
+                format!("[{option}]")
+            } else {
+                option.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    if group.disabled {
         return if is_selected {
             text.dark_grey().underlined()
         } else {
@@ -2238,6 +2307,56 @@ mod tests {
         assert_eq!(
             select.selected, 1,
             "already at the last option, clamps in place"
+        );
+    }
+
+    #[test]
+    fn right_on_a_radio_group_advances_the_selection_and_fires_on_change_once() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_in = Rc::clone(&seen);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::RadioGroup::new()
+                .option("A")
+                .option("B")
+                .option("C")
+                .selected(0)
+                .on_change(move |index| seen_in.borrow_mut().push(index)),
+        );
+        app.build_layout();
+
+        app.adjust_selected(true);
+
+        let Selectable::RadioGroup(group) = &app.selectables[0] else {
+            panic!("expected a RadioGroup selectable")
+        };
+        assert_eq!(group.selected, Some(1));
+        assert_eq!(*seen.borrow(), vec![1], "on_change must fire exactly once");
+    }
+
+    #[test]
+    fn right_at_the_last_radio_option_wraps_to_the_first() {
+        // #581: unlike `SegmentedSelect`'s clamp (see
+        // `right_at_the_last_option_is_a_no_op_that_still_rebuilds`),
+        // `RadioGroup` wraps — see `ConsoleRadioGroup`'s own doc.
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::RadioGroup::new()
+                .option("A")
+                .option("B")
+                .selected(1),
+        );
+        app.build_layout();
+
+        app.adjust_selected(true);
+
+        let Selectable::RadioGroup(group) = &app.selectables[0] else {
+            panic!("expected a RadioGroup selectable")
+        };
+        assert_eq!(
+            group.selected,
+            Some(0),
+            "must wrap back to the first option"
         );
     }
 
@@ -3352,12 +3471,12 @@ mod tests {
         );
     }
 
-    /// The six interactive, `Selectable`-indexed variants, plus
+    /// The interactive, `Selectable`-indexed variants, plus
     /// `Line::ScrollIndicator` (#345), have no position-independent styled
     /// content to hand back — `render()`'s own `Line::Dimmed` arm relies on
     /// exactly this to know it can never receive one of these nested inside
     /// a `Line::Dimmed` in practice (`walk_children` never wraps one; the
-    /// six `Selectable`-indexed ones dim through their own struct's
+    /// `Selectable`-indexed ones dim through their own struct's
     /// `dimmed` field and `dim_if` instead — see
     /// [`crate::components::ConsoleButton::dimmed`]'s doc — and
     /// `ScrollIndicator` gets its own matching special case in that arm,
@@ -3372,6 +3491,7 @@ mod tests {
         assert!(simple_line_styled_content(&Line::Checkbox(0)).is_none());
         assert!(simple_line_styled_content(&Line::Slider(0)).is_none());
         assert!(simple_line_styled_content(&Line::SegmentedSelect(0)).is_none());
+        assert!(simple_line_styled_content(&Line::RadioGroup(0)).is_none());
         assert!(simple_line_styled_content(&Line::ScrollIndicator {
             page: 1,
             total_pages: 1,

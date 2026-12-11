@@ -287,6 +287,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::ToggleRenderer);
         registry.register(builtins::CheckboxRenderer);
         registry.register(builtins::SegmentedSelectRenderer);
+        registry.register(builtins::RadioGroupRenderer);
         registry.register(builtins::SliderRenderer);
         registry.register(builtins::SeparatorRenderer);
         registry
@@ -383,8 +384,8 @@ pub mod builtins {
         SLIDER_WIDTH_PX, TOOLTIP_GAP_PX,
     };
     use crate::theme::{
-        BadgeSize, BadgeVariant, CheckboxStyle, DotSize, DotVariant, SegmentedStyle, SliderStyle,
-        ToggleStyle,
+        BadgeSize, BadgeVariant, CheckboxStyle, DotSize, DotVariant, RadioGroupStyle,
+        SegmentedStyle, SliderStyle, ToggleStyle,
     };
     use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Rect, Size};
     use crate::walker::HitTestEntry;
@@ -1033,6 +1034,107 @@ pub mod builtins {
         }
     }
 
+    /// Built-in `RadioGroup` renderer (#581). Like [`SegmentedSelectRenderer`],
+    /// the real action depends on which row the click landed on, so a
+    /// single whole-group [`HitTestEntry`] is pushed with `action: None`
+    /// — see `crate::pointer::is_dynamically_activated_custom` and its
+    /// `row_index_at` helper, the vertical-stack counterpart to
+    /// `segment_index_at`. Props:
+    ///
+    /// - `options` (array of string, required) — one label per row
+    /// - `selected` (number or null, default `null`)
+    /// - `disabled` (bool, default `false`)
+    /// - `x`, `y` (number, optional) — absolute origin; defaults to the
+    ///   walker's current `(content_x, cursor_y)`
+    /// - `width` (number, optional) — defaults to `160.0`
+    /// - `height` (number, optional) — defaults to
+    ///   `options.len() * style.row_height`
+    pub struct RadioGroupRenderer;
+
+    impl WgpuRenderable for RadioGroupRenderer {
+        fn type_name(&self) -> &str {
+            "radio_group"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let options: Vec<String> = props
+                .get("options")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let selected = props
+                .get("selected")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+
+            let style = ctx.theme.radio_group();
+            let default_height = options.len() as f32 * style.row_height;
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(crate::components::RADIO_GROUP_WIDTH_PX);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(default_height);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let style = if disabled {
+                dim_radio_group_style(style, DISABLED_ALPHA_FACTOR)
+            } else {
+                style
+            };
+
+            let labels: Vec<&str> = options.iter().map(String::as_str).collect();
+            crate::components::radio_group(ctx.scene, rect, &labels, selected, &style);
+
+            ctx.hits.push(HitTestEntry {
+                rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(0.0),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Dim every color in a [`RadioGroupStyle`] by `factor`, mirroring
+    /// [`dim_checkbox_style`]'s own per-field dim (geometry fields
+    /// untouched).
+    fn dim_radio_group_style(style: RadioGroupStyle, factor: f32) -> RadioGroupStyle {
+        RadioGroupStyle {
+            ring_fill: style.ring_fill.multiply_alpha(factor),
+            border: style.border.multiply_alpha(factor),
+            indicator_fill: style.indicator_fill.multiply_alpha(factor),
+            ..style
+        }
+    }
+
     /// Built-in `Slider` renderer (#580/#598). Like [`ToggleRenderer`]/
     /// [`SegmentedSelectRenderer`], this is interactive: it registers one
     /// [`HitTestEntry`] (widened to the thumb's full visual extent at
@@ -1297,6 +1399,7 @@ mod tests {
         assert!(registry.has_renderer_for("toggle"));
         assert!(registry.has_renderer_for("checkbox"));
         assert!(registry.has_renderer_for("segmented_select"));
+        assert!(registry.has_renderer_for("radio_group"));
         assert!(registry.has_renderer_for("slider"));
         assert!(registry.has_renderer_for("separator"));
         assert!(!registry.has_renderer_for("anything-else"));
@@ -2096,6 +2199,94 @@ mod tests {
         assert!(
             hits[0].disabled,
             "a disabled segmented_select's hit entry must block, not activate"
+        );
+        assert_eq!(hits[0].action, None);
+    }
+
+    // ---- #581: RadioGroup paints a vertical stack of rows and
+    // registers a single whole-group hit entry ----
+
+    #[test]
+    fn radio_group_renderer_registers_one_whole_group_hit_entry_with_no_fixed_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "radio_group");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "options": ["Small", "Medium", "Large"], "selected": 1, "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("radio_group", &node, &props, &mut ctx)
+            .expect("radio_group dispatch ok");
+        let cursor_y = ctx.cursor_y;
+
+        assert_eq!(
+            hits.len(),
+            1,
+            "radio_group must register exactly one whole-group hit entry"
+        );
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None);
+        assert!(!hits[0].disabled);
+        assert_eq!(
+            hits[0].rect.size.height,
+            3.0 * crate::components::RADIO_GROUP_ROW_HEIGHT_PX,
+            "default height must cover every option"
+        );
+        for label in ["Small", "Medium", "Large"] {
+            assert!(
+                scene
+                    .primitives
+                    .iter()
+                    .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == label)),
+                "every option label must be painted, missing {label:?}"
+            );
+        }
+        assert_eq!(
+            cursor_y,
+            10.0 + 3.0 * crate::components::RADIO_GROUP_ROW_HEIGHT_PX,
+            "radio_group must advance the cursor past itself"
+        );
+    }
+
+    #[test]
+    fn radio_group_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "radio_group");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "options": ["A", "B"], "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("radio_group", &node, &props, &mut ctx)
+            .expect("radio_group dispatch ok");
+
+        assert!(
+            hits[0].disabled,
+            "a disabled radio_group's hit entry must block, not activate"
         );
         assert_eq!(hits[0].action, None);
     }

@@ -59,7 +59,7 @@ pub mod prelude {
     // Components (high-level cross-platform components)
     pub use crate::components::{
         Badge, BadgeSize, BadgeVariant, Button, Card, Checkbox, Component, Image, ImageFit,
-        ImageSource, Label, MenuList, Mikui, ScrollArea, SegmentedSelect, Separator,
+        ImageSource, Label, MenuList, Mikui, RadioGroup, ScrollArea, SegmentedSelect, Separator,
         SeparatorOrientation, Slider, Text, TextField, TextureHandle, Toggle, View,
     };
 
@@ -72,6 +72,7 @@ pub mod prelude {
         Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant,
         Checkbox as HeadlessCheckbox, CheckboxBuilder, Focusable, KeyboardInteractable,
         MenuList as HeadlessMenuList, MenuListBuilder, MenuListItem,
+        RadioGroup as HeadlessRadioGroup, RadioGroupBuilder,
         SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder,
         Slider as HeadlessSlider, SliderBuilder, Text as HeadlessText, TextAlign, TextBuilder,
         TextEditState, TextVariant, TextWeight, Toggle as HeadlessToggle, ToggleBuilder,

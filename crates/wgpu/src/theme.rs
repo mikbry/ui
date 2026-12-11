@@ -960,6 +960,30 @@ pub struct CheckboxStyle {
     pub hit_padding: f32,
 }
 
+/// Concrete, resolved radio-group look-and-feel (#581): a vertical stack
+/// of rows, each a circular outline with a centered dot once selected —
+/// unlike [`CheckboxStyle`]'s square box, the ring itself never fills
+/// solid; only the inner dot ([`indicator_fill`](Self::indicator_fill))
+/// appears or disappears, matching shadcn's own `RadioGroupItem` look
+/// (and native `<input type="radio">`'s own rendering).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RadioGroupStyle {
+    pub ring_fill: Color,
+    pub border: Color,
+    pub border_width: f32,
+    /// Diameter of the circular ring each option is drawn into.
+    pub indicator_diameter: f32,
+    /// Fill of the inner dot painted once an option is selected —
+    /// shadcn's own `text-primary` dot.
+    pub indicator_fill: Color,
+    /// Fixed height of each option's row (ring + label), including any
+    /// vertical breathing room around the ring.
+    pub row_height: f32,
+    /// Horizontal gap between the ring and its label.
+    pub label_gap: f32,
+    pub label_style: TextStyle,
+}
+
 /// Concrete, resolved segmented-select look-and-feel — one continuous pill
 /// track with a sliding highlight behind the selected segment.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1844,6 +1868,22 @@ impl WgpuTheme {
             corner_radius: self.tokens.spacing.radius_tight,
             indicator_fill: self.tokens.primary_foreground,
             hit_padding: 6.0,
+        }
+    }
+
+    /// Default radio-group look: an unfilled ring per option, a
+    /// primary-tinted dot once selected — see [`RadioGroupStyle`]'s own
+    /// doc for why the ring itself never fills, unlike [`Self::checkbox`].
+    pub fn radio_group(&self) -> RadioGroupStyle {
+        RadioGroupStyle {
+            ring_fill: self.tokens.surface_sunken,
+            border: self.tokens.border.with_alpha(0.4),
+            border_width: self.tokens.spacing.stroke_width_hairline,
+            indicator_diameter: 16.0,
+            indicator_fill: self.tokens.primary.with_alpha(0.9),
+            row_height: crate::components::RADIO_GROUP_ROW_HEIGHT_PX,
+            label_gap: 8.0,
+            label_style: self.body_style(),
         }
     }
 

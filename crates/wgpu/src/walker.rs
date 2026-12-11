@@ -1147,6 +1147,17 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                     crate::components::SEGMENTED_SELECT_HEIGHT_PX,
                 )
             }
+            "radio_group" => {
+                let option_count = props
+                    .get("options")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                (
+                    crate::components::RADIO_GROUP_WIDTH_PX,
+                    option_count as f32 * crate::components::RADIO_GROUP_ROW_HEIGHT_PX,
+                )
+            }
             _ => return Measured::default(),
         };
         let width = props

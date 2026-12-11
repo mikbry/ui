@@ -65,6 +65,7 @@ mod image;
 mod info_list;
 mod panel;
 mod progress_bar;
+mod radio_group;
 mod scroll_area;
 mod scrollbar;
 mod segmented_select;
@@ -118,6 +119,10 @@ pub use image::{fit_uv, image};
 pub use info_list::info_list;
 pub use panel::{glass_panel, panel, titled_panel};
 pub use progress_bar::progress_bar;
+pub use radio_group::{
+    radio_group, DEFAULT_ROW_HEIGHT_PX as RADIO_GROUP_ROW_HEIGHT_PX,
+    DEFAULT_WIDTH_PX as RADIO_GROUP_WIDTH_PX,
+};
 pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions, ScrollAreaViewport};
 pub use scrollbar::scrollbar;
 pub use segmented_select::{
