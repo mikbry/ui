@@ -1710,11 +1710,15 @@ impl Renderer {
                     // children (drawn normally below, same invariant as
                     // every other non-triangle lane above) start from a
                     // clean boundary — same reasoning as `Backdrop`/`Image`/
-                    // `Shadow` above. `range` is always a single marker
-                    // primitive (#533: `PushLayer`/`PopLayer` each get
-                    // their own lane boundary, never coalescing with each
-                    // other or anything else — see `classify_primitive`),
-                    // never both at once.
+                    // `Shadow` above. `range` usually holds exactly one
+                    // marker (#533: a real `PushLayer`/`PopLayer` pair
+                    // always has at least the pushed node's own Quad/Text
+                    // between them, on other lanes, which breaks the
+                    // coalesce) but, like adjacent `PushClip`/`PopClip`
+                    // (see `classify_primitive`'s own `Clip` test), an
+                    // empty span *can* coalesce into one `Layer` command
+                    // covering both — the loop below handles either shape
+                    // the same way, one primitive at a time.
                     if let Some(open) = pending_triangles.take() {
                         lane_draws.extend(make_triangles(
                             open,

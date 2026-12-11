@@ -461,6 +461,60 @@ mod tests {
         assert_eq!(cmd.primitives(), 6..8);
     }
 
+    fn push_layer() -> Primitive {
+        Primitive::PushLayer(crate::types::DisabledLayerMarker {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(64.0, 32.0)),
+        })
+    }
+
+    #[test]
+    fn classify_routes_layer_markers_to_their_own_lane() {
+        assert_eq!(classify_primitive(&push_layer()), RenderLane::Layer);
+        assert_eq!(classify_primitive(&Primitive::PopLayer), RenderLane::Layer);
+    }
+
+    #[test]
+    fn layer_markers_route_to_their_own_lane_preserving_paint_order() {
+        // UI, Layer(push), UI, Text, Layer(pop), UI — same no-global-regroup
+        // invariant as every other lane above: a disabled button's own
+        // `PushLayer`/`PopLayer` span must not get merged with an unrelated
+        // triangle run on either side.
+        let prims = vec![
+            quad(),
+            push_layer(),
+            quad(),
+            text(),
+            Primitive::PopLayer,
+            quad(),
+        ];
+        let cmds = build_render_commands(&prims, classify_primitive);
+        assert_eq!(
+            cmds,
+            vec![
+                RenderCommand::UiTriangles(0..1),
+                RenderCommand::Layer(1..2),
+                RenderCommand::UiTriangles(2..3),
+                RenderCommand::BitmapText(3..4),
+                RenderCommand::Layer(4..5),
+                RenderCommand::UiTriangles(5..6),
+            ]
+        );
+    }
+
+    #[test]
+    fn adjacent_layer_markers_coalesce_into_one_command() {
+        let prims = vec![push_layer(), Primitive::PopLayer];
+        let cmds = build_render_commands(&prims, classify_primitive);
+        assert_eq!(cmds, vec![RenderCommand::Layer(0..2)]);
+    }
+
+    #[test]
+    fn layer_lane_and_primitives_accessors_agree_with_variant() {
+        let cmd = RenderCommand::Layer(9..11);
+        assert_eq!(cmd.lane(), RenderLane::Layer);
+        assert_eq!(cmd.primitives(), 9..11);
+    }
+
     #[test]
     fn backdrop_primitive_routes_to_its_own_lane_preserving_paint_order() {
         // UI, Backdrop, UI — same no-global-regroup invariant as the Slug

@@ -9991,6 +9991,96 @@ mod tests {
         );
     }
 
+    /// #533: a disabled button whose `WalkOptions::supports_disabled_layers`
+    /// is `true` pushes a `PushLayer`/`PopLayer` span around its chrome,
+    /// painted at the *enabled*-look (undimmed) colors, instead of baking
+    /// a dimmed color into the Quad/Text directly — the structural fix
+    /// this issue's own "Corrected model" section proposes. The hit-test
+    /// blocker (no `action`, `disabled: true`) is unaffected either way —
+    /// same assertion as the un-layered twin above.
+    #[test]
+    fn disabled_button_pushes_an_offscreen_layer_when_the_pipeline_supports_it() {
+        let idle = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .on_press(|| {}),
+        );
+        let idle_quad = walk(&idle)
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(*q),
+                _ => None,
+            })
+            .expect("idle button must paint a quad");
+
+        let disabled = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .on_press(|| {})
+                .disabled(true),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+            supports_disabled_layers: true,
+        };
+        let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
+
+        let primitives = &out.scene.primitives;
+        let push_at = primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushLayer(_)))
+            .expect("supports_disabled_layers must push a PushLayer marker");
+        let pop_at = primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopLayer))
+            .expect("every PushLayer must have a matching PopLayer");
+        assert!(
+            push_at < pop_at,
+            "PushLayer must precede its own PopLayer, not the reverse"
+        );
+
+        let quad = primitives[push_at + 1..pop_at]
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(*q),
+                _ => None,
+            })
+            .expect("the layer span must carry the button's own Quad");
+        assert_eq!(
+            quad.fill, idle_quad.fill,
+            "the layer's child Quad must paint the undimmed, enabled-look fill — \
+             dimming happens once, in the compositor, not baked in here too"
+        );
+        assert!(
+            primitives[push_at + 1..pop_at]
+                .iter()
+                .any(|p| matches!(p, Primitive::Text(_))),
+            "the layer span must carry the button's own label Text"
+        );
+
+        assert_eq!(out.hit_tests.len(), 1);
+        let blocker = out.hit_tests[0];
+        assert!(blocker.disabled);
+        assert_eq!(blocker.action, None);
+    }
+
     /// #294 acceptance criterion: `mikui-wgpu`'s real pointer hover feeds
     /// back into `ResolvedStyle::hover_colors()` for a `Button` at paint
     /// time, mirroring `mikui-console`'s `hover:` treatment (#269).

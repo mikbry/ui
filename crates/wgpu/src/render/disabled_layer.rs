@@ -358,4 +358,221 @@ mod tests {
             .validate(&module)
             .expect("disabled_layer.wgsl must pass naga validation");
     }
+
+    #[cfg(feature = "gpu-tests")]
+    mod gpu {
+        use super::super::DisabledLayerCompositor;
+        use crate::render::offscreen::OffscreenRenderer;
+
+        fn host(width: u32, height: u32) -> OffscreenRenderer {
+            OffscreenRenderer::new(width, height).expect(
+                "offscreen adapter/device must be available on the CI Vulkan/Lavapipe runner",
+            )
+        }
+
+        fn pixel_at(rgba: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
+            let idx = ((y * width + x) * 4) as usize;
+            [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]]
+        }
+
+        /// Clear an arbitrary view to a flat color and store it — like
+        /// [`OffscreenRenderer::clear`], but against any view, not just the
+        /// host's own (here: a [`DisabledLayerCompositor`]'s own
+        /// `layer_view`, which `OffscreenRenderer` doesn't own). `color` is
+        /// written verbatim — wgpu's `LoadOp::Clear` is not itself a
+        /// blend — so a premultiplied value (e.g. half-alpha white as
+        /// `{0.5, 0.5, 0.5, 0.5}`) must be passed pre-multiplied, exactly
+        /// as a real straight-alpha-over-transparent UI draw would leave
+        /// it.
+        fn clear_view(
+            device: &wgpu::Device,
+            queue: &wgpu::Queue,
+            view: &wgpu::TextureView,
+            color: wgpu::Color,
+        ) {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("disabled_layer test clear encoder"),
+            });
+            {
+                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("disabled_layer test clear pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(color),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+            }
+            queue.submit(Some(encoder.finish()));
+        }
+
+        /// #533 core acceptance criterion, mirroring
+        /// `backdrop::tests::gpu::interior_tracks_the_live_backdrop_not_a_static_texture`:
+        /// the compositor must read whatever is *actually* behind it this
+        /// frame (via its own fresh `copy_texture_to_texture` snapshot),
+        /// never a stale backdrop captured once at construction — the
+        /// entire reason `composite` snapshots `source` on every call
+        /// instead of caching it in `new`.
+        #[test]
+        fn composite_tracks_the_live_backdrop_not_a_cached_snapshot() {
+            let size = 32u32;
+            let host = host(size, size);
+            let compositor =
+                DisabledLayerCompositor::new(host.device(), host.format(), size, size, 1);
+            let center = size / 2;
+
+            // A half-alpha white layer so the backdrop actually shows
+            // through — a fully opaque layer would make the backdrop
+            // irrelevant to the result, defeating the point of this test.
+            clear_view(
+                host.device(),
+                host.queue(),
+                compositor.layer_view(),
+                wgpu::Color {
+                    r: 0.5,
+                    g: 0.5,
+                    b: 0.5,
+                    a: 0.5,
+                },
+            );
+
+            host.clear(wgpu::Color {
+                r: 1.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            });
+            {
+                let mut encoder =
+                    host.device()
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("disabled_layer red test encoder"),
+                        });
+                compositor.composite(
+                    host.device(),
+                    &mut encoder,
+                    host.texture(),
+                    host.view(),
+                    None,
+                    (0, 0, size, size),
+                );
+                host.queue().submit(Some(encoder.finish()));
+            }
+            let over_red = pixel_at(
+                &host.read_rgba().expect("red readback"),
+                size,
+                center,
+                center,
+            );
+
+            host.clear(wgpu::Color {
+                r: 0.0,
+                g: 0.0,
+                b: 1.0,
+                a: 1.0,
+            });
+            {
+                let mut encoder =
+                    host.device()
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("disabled_layer blue test encoder"),
+                        });
+                compositor.composite(
+                    host.device(),
+                    &mut encoder,
+                    host.texture(),
+                    host.view(),
+                    None,
+                    (0, 0, size, size),
+                );
+                host.queue().submit(Some(encoder.finish()));
+            }
+            let over_blue = pixel_at(
+                &host.read_rgba().expect("blue readback"),
+                size,
+                center,
+                center,
+            );
+
+            assert_ne!(
+                over_red, over_blue,
+                "the same half-alpha layer composited over two different \
+                 backdrops must produce two different results — red gave \
+                 {over_red:?}, blue gave {over_blue:?}"
+            );
+        }
+
+        /// Validates the assumption [`super::super::super::layer_scissor`]'s
+        /// own doc relies on (#533): where the layer is fully transparent
+        /// — every pixel outside a disabled widget's own footprint — the
+        /// composite must be a no-op, leaving the backdrop exactly as it
+        /// was. This is what lets the real dispatch loop scissor the
+        /// composite draw to the widget's own `rect` (or skip it under a
+        /// narrowed clip) without touching the rest of the frame, instead
+        /// of always touching the whole viewport.
+        #[test]
+        fn composite_is_a_no_op_where_the_layer_is_fully_transparent() {
+            let size = 32u32;
+            let host = host(size, size);
+            let compositor =
+                DisabledLayerCompositor::new(host.device(), host.format(), size, size, 1);
+            let center = size / 2;
+
+            clear_view(
+                host.device(),
+                host.queue(),
+                compositor.layer_view(),
+                wgpu::Color::TRANSPARENT,
+            );
+
+            let backdrop = wgpu::Color {
+                r: 0.2,
+                g: 0.6,
+                b: 0.9,
+                a: 1.0,
+            };
+            host.clear(backdrop);
+            let before = pixel_at(
+                &host.read_rgba().expect("pre-composite readback"),
+                size,
+                center,
+                center,
+            );
+
+            let mut encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("disabled_layer no-op test encoder"),
+                    });
+            compositor.composite(
+                host.device(),
+                &mut encoder,
+                host.texture(),
+                host.view(),
+                None,
+                (0, 0, size, size),
+            );
+            host.queue().submit(Some(encoder.finish()));
+            let after = pixel_at(
+                &host.read_rgba().expect("post-composite readback"),
+                size,
+                center,
+                center,
+            );
+
+            assert_eq!(
+                before, after,
+                "a fully transparent layer must leave the backdrop \
+                 byte-for-byte unchanged, before={before:?} after={after:?}"
+            );
+        }
+    }
 }
