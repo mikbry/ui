@@ -193,12 +193,23 @@ mod tests {
 
     #[test]
     fn scroll_area_focus_ring_matches_text_field_focus_ring() {
-        let ring_rule = "{\n    border-color: var(--ring, oklch(0.708 0 0));\n    outline: 2px solid transparent;\n    outline-offset: 2px;\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);\n  }";
-        let scroll_area_rule = format!(":where(.scroll-area:focus-visible) {ring_rule}");
-        let text_field_rule = format!(":where(.text-field:focus-visible) {ring_rule}");
+        let shared_prefix = "{\n    border-color: var(--ring, oklch(0.708 0 0));\n    outline: 2px solid transparent;\n    outline-offset: 2px;\n";
+        let scroll_area_rule = format!(
+            ":where(.scroll-area:focus-visible) {shared_prefix}    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);\n  }}"
+        );
+        // #647: `.text-field:focus-visible` additionally layers input.tsx's
+        // own `shadow-xs` behind the ring (`--tw-ring-shadow` before
+        // `--tw-shadow` in Tailwind's own composite, confirmed via
+        // dist/shadcn.css) — `.scroll-area` has no `shadow-xs` equivalent in
+        // real shadcn/ui, so the two rules' otherwise-shared border-color/
+        // outline/outline-offset convention intentionally diverges on
+        // `box-shadow` alone.
+        let text_field_rule = format!(
+            ":where(.text-field:focus-visible) {shared_prefix}    box-shadow:\n      0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent),\n      0 1px 2px 0 rgb(0 0 0 / 0.05);\n  }}"
+        );
         assert!(
             DEFAULT_COMPONENT_CSS.contains(&scroll_area_rule),
-            "`.scroll-area:focus-visible` doesn't match `.text-field:focus-visible`'s ring/outline/fallback convention"
+            "`.scroll-area:focus-visible` doesn't match its own expected ring/outline/fallback convention"
         );
         assert!(
             DEFAULT_COMPONENT_CSS.contains(&text_field_rule),
@@ -248,7 +259,7 @@ mod tests {
             DEFAULT_COMPONENT_CSS.contains(":where(.text-field:focus-visible[aria-invalid=\"true\"])"),
             "DEFAULT_COMPONENT_CSS is missing a `.text-field:focus-visible[aria-invalid=\"true\"]` rule"
         );
-        let invalid_focus_rule = ":where(.text-field:focus-visible[aria-invalid=\"true\"]) {\n    border-color: var(--destructive, oklch(0.577 0.245 27.325));\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);\n  }";
+        let invalid_focus_rule = ":where(.text-field:focus-visible[aria-invalid=\"true\"]) {\n    border-color: var(--destructive, oklch(0.577 0.245 27.325));\n    box-shadow:\n      0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent),\n      0 1px 2px 0 rgb(0 0 0 / 0.05);\n  }";
         assert!(
             DEFAULT_COMPONENT_CSS.contains(invalid_focus_rule),
             "`.text-field:focus-visible[aria-invalid=\"true\"]` rule shape changed — update this test's expected CSS to match"
@@ -259,7 +270,7 @@ mod tests {
     // `dark:aria-invalid:ring-destructive/40` (vs. 20% in light mode).
     #[test]
     fn text_field_focus_visible_invalid_ring_is_brighter_in_dark_mode() {
-        let dark_invalid_focus_rule = ":where(.dark .text-field:focus-visible[aria-invalid=\"true\"]) {\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);\n  }";
+        let dark_invalid_focus_rule = ":where(.dark .text-field:focus-visible[aria-invalid=\"true\"]) {\n    box-shadow:\n      0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent),\n      0 1px 2px 0 rgb(0 0 0 / 0.05);\n  }";
         assert!(
             DEFAULT_COMPONENT_CSS.contains(dark_invalid_focus_rule),
             "DEFAULT_COMPONENT_CSS is missing (or has a differently-shaped) `.dark .text-field:focus-visible[aria-invalid=\"true\"]` rule"
