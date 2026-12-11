@@ -307,6 +307,21 @@ fn render_node(
             registry.render_custom_node(document, type_name, props, tree)?
         }
     };
+    // #605 review: a `Custom` node whose props carry no explicit `"a11y"`
+    // hint is managing its own semantics directly (e.g. a renderer that
+    // sets `role="dialog"` itself) — `custom_access_semantics` only has a
+    // `Generic`-role/unnamed/non-focusable default to fall back to in
+    // that case, and applying that here would silently clobber whatever
+    // real role/attributes the renderer already set. Every other node
+    // kind is one this module fully owns the semantics of, so it always
+    // applies.
+    let apply_generic_aria = match &node.kind {
+        NodeKind::Custom { props, .. } => mikui_runtime::custom_has_explicit_access_hint(props),
+        _ => true,
+    };
+    if apply_generic_aria {
+        apply_aria_attributes(&element, node)?;
+    }
     // #267: applied uniformly after the `NodeKind` match (every arm's own
     // element, not re-derived per kind) rather than threaded into each arm
     // above — a node's rotation/scale/opacity is independent of what kind
@@ -330,6 +345,98 @@ fn render_node(
         ensure_transformable_box(document, &element, &node.transform)?;
     }
     Ok(element)
+}
+
+/// Set the ARIA attributes [`mikui_a11y::aria_attributes_for_semantics`]
+/// derives for `node` onto the element just rendered for it — #605's
+/// `mikui-web` half of issue #68's web adapter (the `mikui-wgpu`/native
+/// `AccessKit` half stays separately tracked, blocked on #56).
+///
+/// It never reads or clears an attribute a node's own render path set
+/// that isn't one of the five this function owns (`aria-invalid` on
+/// `TextField`, the native `disabled`/`src` et al.), since none of those
+/// overlap with `role`/`aria-label`/`aria-labelledby`/`aria-disabled`/
+/// `tabindex`. Those five it *fully reconciles* — set when the derived
+/// [`mikui_a11y::AriaAttributes`] carries a value, removed when it
+/// doesn't — rather than only ever adding (#605 review): a
+/// `NodeKind::Custom` renderer that opted into the generated semantics
+/// (`apply_generic_aria` above, gated on
+/// [`mikui_runtime::custom_has_explicit_access_hint`]) may have already
+/// set one of these itself, e.g. `aria-disabled="true"` on its own
+/// element before this function ever sees it. A hint saying
+/// `disabled: false` resolves to `AriaAttributes::disabled == None`
+/// (`attribute_pairs()` omits a `false` value as redundant-with-absence
+/// noise — see that field's own doc comment), which previously meant
+/// *no attribute pair to set*, not *clear the stale one* — the fully
+/// opted-in node still read as disabled. Same bug, same fix, for `role`
+/// turning `generic` (`AriaAttributes::label` is `None` there — ARIA 1.2
+/// prohibits naming the `generic` role,
+/// <https://www.w3.org/TR/wai-aria-1.2/#generic>): a previously-named
+/// custom element's old `aria-label` — or `aria-labelledby`, the other
+/// name source that same prohibition covers and that `AriaAttributes`
+/// never emits at all, so it is always cleared on an opted-in node —
+/// used to survive the role change untouched, which is exactly the
+/// prohibited state the role change was supposed to produce. Note what
+/// this deliberately does *not* reconcile: a renderer's own native
+/// `disabled` attribute (as opposed to `aria-disabled`) is left alone
+/// even when a hint contradicts it, since flipping it would change real
+/// interactive behavior (click/focus suppression), not just what
+/// assistive tech announces — out of scope for an *accessibility*
+/// attributes pass. A node this module creates fresh every render
+/// (every built-in `NodeKind`) never has a stale value of its own to
+/// clear, so this is a no-op difference for every caller except an
+/// opted-in `Custom` — which is also the only case
+/// [`mikui_runtime::custom_has_explicit_access_hint`] lets reach this
+/// function with pre-existing attributes at all; an unhinted `Custom`
+/// never calls this function and stays untouched exactly as before.
+///
+/// **Deliberately skips `aria-label` for `NodeKind::TextField`** (#605
+/// review, fourth round, replacing three earlier rounds' worth of
+/// resolve-and-remove machinery — `resolve_native_label_associations`
+/// and friends, all deleted): `semantics.rs` derives a `TextField`'s
+/// only name source today from its own `placeholder`, which
+/// `render_text_field` already sets as a real HTML attribute. Per
+/// HTML-AAM's accessible-name computation for a text input
+/// (<https://www.w3.org/TR/html-aam-1.0/#input-type-text-input-type-password-input-type-search-input-type-tel-input-type-url-accessible-name-computation>),
+/// the browser *already* falls back to `placeholder` itself — below
+/// `aria-label`/`aria-labelledby`, any associated `<label>`, and
+/// `title` — and does so live, recomputed by the browser's own
+/// accessibility tree on every DOM change. Setting `aria-label` to that
+/// same value here would only duplicate that native fallback while also
+/// permanently outranking a real native label per the accname
+/// computation order
+/// (<https://www.w3.org/TR/accname-1.2/#computation-steps>) — including
+/// one that doesn't exist yet when this function runs, which no
+/// synchronous resolve-and-remove pass can ever see no matter how it's
+/// timed (the fourth review round's actual finding: a host mounting
+/// this tree's `wrapper` underneath its own existing `<label>`, or
+/// adding a `<label for="...">` to the document sometime after render,
+/// both left the generated `aria-label` in place and winning). Omitting
+/// the attribute entirely gets every one of those cases right for free,
+/// with no code here at all.
+fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Result<(), JsValue> {
+    let semantics = mikui_runtime::access_semantics(node);
+    let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
+    let is_text_field = matches!(node.kind, NodeKind::TextField(_));
+    let pairs: Vec<(&str, String)> = aria
+        .attribute_pairs()
+        .into_iter()
+        .filter(|(name, _)| *name != "aria-label" || !is_text_field)
+        .collect();
+    for name in [
+        "role",
+        "aria-label",
+        "aria-labelledby",
+        "aria-disabled",
+        "tabindex",
+    ] {
+        match pairs.iter().find(|(n, _)| *n == name) {
+            Some((_, value)) => element.set_attribute(name, value)?,
+            None if element.has_attribute(name) => element.remove_attribute(name)?,
+            None => {}
+        }
+    }
+    Ok(())
 }
 
 /// Append `css` to `existing`'s own `style` attribute value rather than

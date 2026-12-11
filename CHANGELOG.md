@@ -8,6 +8,41 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Added
+- **Backend-neutral accessibility tree (#68).** `mikui_runtime::semantics`
+  adds `AccessRole`/`AccessAction` and `access_semantics(&Node)`, deriving
+  role/accessible-name/description/disabled/focusable/action metadata
+  from a node's `kind` alone — built-in nodes get it for free, and a
+  `Custom` node can provide its own via a reserved `"a11y"` key on its
+  JSON props. A button is only `focusable`/given a `Press` action when it
+  actually has an `on_press` handler, matching `mikui-wgpu`'s and
+  `mikui-web`'s canvas backend's own focus rule. The new `mikui-a11y`
+  crate pairs that with `mikui-layout::LayoutResult` into an `AccessTree`:
+  computed bounds, hidden/overlay nodes omitted (reusing `mikui-layout`'s
+  own rule), and a derived focus-traversal order over focusable nodes.
+  Also ships `aria_attributes(&AccessNode)` and
+  `aria_attributes_for_semantics(&AccessSemantics)`, mapping a node to the
+  ARIA `role`/`aria-label`/`aria-disabled`/`tabindex` values a DOM adapter
+  would set — and `mikui-web` actually sets them on every element it
+  renders (`crates/web/src/render.rs`), not just a data-only mapping, with
+  one deliberate exception: a `TextField`'s placeholder-derived name is
+  never set as a real `aria-label` attribute, since HTML-AAM's own
+  accessible-name computation for a text input already falls back to the
+  native `placeholder` attribute, live, below any real `<label>` —
+  letting the browser do that instead of this crate avoids depending on
+  when or where this tree ends up mounted relative to the host's own
+  markup. For a `NodeKind::Custom` node that opts into this derivation
+  (an explicit `"a11y"` props hint), `apply_aria_attributes` fully
+  reconciles `role`/`aria-label`/`aria-labelledby`/`aria-disabled`/
+  `tabindex` — clearing one a `CustomWebRenderable` already set that the
+  hint now contradicts (e.g. a stale `aria-disabled="true"` when the
+  hint says `disabled: false`, or a stale `aria-label` once the role
+  resolves to `generic`, which ARIA 1.2 prohibits naming), not just
+  adding what the hint supplies. An unhinted `Custom` node never calls
+  this reconciliation at all and stays fully untouched either way. See
+  ADR 0016 for the shape, the dependency direction, and the wgpu/native
+  `AccessKit` (#605, blocked on #56) + console adapters this issue
+  defers as follow-ups.
+
 - **Double/triple-click word/whole-value selection in `mikui-web`'s canvas `TextField` (#574), the follow-up #571 itself deferred.** Ports `mikui-wgpu::WgpuApp`'s #571 click-count tracking onto `canvas::CanvasApp::on_pointer_down` — `last_text_field_press` (now keyed on this backend's `now_ms()` milliseconds rather than `std::time::Instant`, unavailable on `wasm32-unknown-unknown`) advances a capped-at-3 click count for a press within the same 500ms/4-logical-px double-click interval/radius on the same field. A 2nd click selects the word (or non-word run) under the pointer via the shared, backend-neutral `text_field_word_click_hit` + `word_range_at` pair #571 added; a 3rd selects the field's entire value. Neither begins a drag the way a plain click's `begin_text_field_drag` does. Also ports #571's own follow-up fix: a new `text_field_click_gesture` token, independent of `text_field_drag`, keeps a double-/triple-click's field focused (and its selection intact) when the release lands outside the field — now also pointer-captured on press so that release reaches `on_pointer_up` even when it lands outside the `<canvas>` element entirely.
 
 - **Selector-based interaction driver exposed over C/Python FFI (#592,

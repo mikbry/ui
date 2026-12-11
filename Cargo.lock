@@ -1050,6 +1050,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mikui-a11y"
+version = "0.10.0"
+dependencies = [
+ "mikui-layout",
+ "mikui-runtime",
+ "serde_json",
+]
+
+[[package]]
 name = "mikui-c"
 version = "0.10.0"
 dependencies = [
@@ -1172,6 +1181,7 @@ version = "0.10.0"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
+ "mikui-a11y",
  "mikui-core",
  "mikui-runtime",
  "mikui-style",
