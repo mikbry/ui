@@ -15,6 +15,13 @@
 pub(crate) struct DisabledLayerCompositor {
     format: wgpu::TextureFormat,
     composite_pipeline: wgpu::RenderPipeline,
+    /// Either [`disabled_layer.wgsl`]'s `fs_composite_1x`-compatible layout
+    /// (binds `layer_tex`/`backdrop_tex`/`tex_sampler`) or its
+    /// `fs_composite_msaa`-compatible one (binds `backdrop_tex`/
+    /// `tex_sampler`/`layer_tex_ms`) — never both, chosen once in `new`
+    /// from `sample_count`, which never changes after construction (see
+    /// `Self::sample_count`'s own doc). [`Self::composite`] must build its
+    /// one bind group to match whichever this is.
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     /// Transparent scratch target the layer's own children (ordinary
@@ -64,37 +71,82 @@ impl DisabledLayerCompositor {
             label: Some("mikui-wgpu Disabled Layer Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("disabled_layer.wgsl").into()),
         });
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("mikui-wgpu Disabled Layer Bind Group Layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
+        // #533 review round 4: which of `disabled_layer.wgsl`'s two entry
+        // points this instance uses is fixed forever at construction, by
+        // `sample_count` — never a per-draw choice — so only the one
+        // matching bind group layout/entry point is ever built, not both.
+        // See `fs_composite_msaa`'s own doc for why the MSAA case needs a
+        // structurally different binding (the *raw*, unresolved attachment,
+        // read with `textureLoad`, not `textureSample`) rather than just a
+        // different shader body against the same bindings.
+        let bind_group_layout = if sample_count <= 1 {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("mikui-wgpu Disabled Layer Bind Group Layout (1x)"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
                     },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
                     },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            })
+        } else {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("mikui-wgpu Disabled Layer Bind Group Layout (MSAA)"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            // Multisampled textures can only be `textureLoad`-ed,
+                            // never `textureSample`-d, so there is no sampler
+                            // filtering to request here.
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: true,
+                        },
+                        count: None,
+                    },
+                ],
+            })
+        };
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("mikui-wgpu Disabled Layer Pipeline Layout"),
             bind_group_layouts: &[Some(&bind_group_layout)],
@@ -122,16 +174,12 @@ impl DisabledLayerCompositor {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_composite"),
-                // #533 review round 3: `fs_composite`'s own `SAMPLE_COUNT`
-                // override constant must match this same pipeline's own
-                // `multisample.count` below exactly — it is what turns a
-                // continuous layer-coverage fraction into a correctly-
-                // sized discrete `sample_mask` (see the shader's own doc).
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[("SAMPLE_COUNT", sample_count as f64)],
-                    ..Default::default()
-                },
+                entry_point: Some(if sample_count <= 1 {
+                    "fs_composite_1x"
+                } else {
+                    "fs_composite_msaa"
+                }),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
                     // This fragment fully determines the output pixel
@@ -157,7 +205,7 @@ impl DisabledLayerCompositor {
 
         let (width, height) = (width.max(1), height.max(1));
         let layer_view = create_layer_view(device, format, width, height);
-        let layer_msaa_view = super::create_msaa_color_view(device, width, height, sample_count);
+        let layer_msaa_view = create_layer_msaa_view(device, format, width, height, sample_count);
         let (backdrop_snapshot, backdrop_snapshot_view) =
             create_backdrop_snapshot(device, format, width, height);
 
@@ -185,7 +233,7 @@ impl DisabledLayerCompositor {
         }
         self.layer_view = create_layer_view(device, self.format, width, height);
         self.layer_msaa_view =
-            super::create_msaa_color_view(device, width, height, self.sample_count);
+            create_layer_msaa_view(device, self.format, width, height, self.sample_count);
         let (backdrop_snapshot, backdrop_snapshot_view) =
             create_backdrop_snapshot(device, self.format, width, height);
         self.backdrop_snapshot = backdrop_snapshot;
@@ -274,10 +322,15 @@ impl DisabledLayerCompositor {
             },
         );
 
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mikui-wgpu Disabled Layer Composite Bind Group"),
-            layout: &self.bind_group_layout,
-            entries: &[
+        // #533 review round 4: the MSAA path binds the *raw* multisampled
+        // `layer_msaa_view` at binding 3 (never binding 0 — that slot
+        // doesn't even exist in the MSAA bind group layout) so
+        // `fs_composite_msaa` can `textureLoad` each sample's own real,
+        // unresolved value instead of reading one resolved-and-rounded
+        // average; see that function's own doc for why round 3's approach
+        // (deriving a sample count from the resolved alpha) was wrong.
+        let entries: Vec<wgpu::BindGroupEntry<'_>> = if self.sample_count <= 1 {
+            vec![
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(&self.layer_view),
@@ -290,7 +343,31 @@ impl DisabledLayerCompositor {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
-            ],
+            ]
+        } else {
+            vec![
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self.backdrop_snapshot_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(
+                        self.layer_msaa_view
+                            .as_ref()
+                            .expect("sample_count > 1 must have built a layer_msaa_view"),
+                    ),
+                },
+            ]
+        };
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mikui-wgpu Disabled Layer Composite Bind Group"),
+            layout: &self.bind_group_layout,
+            entries: &entries,
         });
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -338,6 +415,45 @@ fn create_layer_view(
         view_formats: &[],
     });
     texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// Like [`super::create_msaa_color_view`] (same size/sample-count shape as
+/// [`super::Renderer`]'s own `msaa_color_view`, which the layer's children
+/// draw into alongside the real one), but with `TEXTURE_BINDING` on top of
+/// `RENDER_ATTACHMENT` (#533 review round 4) — `fs_composite_msaa` needs to
+/// *read* this attachment, not just resolve from it, so it can't reuse that
+/// shared helper, whose own texture is never meant to be sampled (`Renderer`
+/// only ever resolves it into the single-sample intermediate). Built from
+/// this struct's own `format` parameter rather than the shared helper's
+/// hardcoded `INTERMEDIATE_FORMAT`, matching [`create_layer_view`]'s own
+/// choice — tests build a [`DisabledLayerCompositor`] against
+/// `OffscreenRenderer`'s `Rgba8Unorm`, not the real renderer's linear
+/// intermediate format.
+fn create_layer_msaa_view(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    width: u32,
+    height: u32,
+    sample_count: u32,
+) -> Option<wgpu::TextureView> {
+    if sample_count <= 1 {
+        return None;
+    }
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("mikui-wgpu Disabled Layer MSAA Scratch"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    Some(texture.create_view(&wgpu::TextureViewDescriptor::default()))
 }
 
 fn create_backdrop_snapshot(
@@ -447,7 +563,7 @@ mod tests {
         /// UI draw leaves behind) over an opaque black backdrop.
         ///
         /// Hand-derived expected value, matching `disabled_layer.wgsl`'s
-        /// `fs_composite` exactly: `enabled_lin = layer.rgb +
+        /// `fs_composite_1x`/`composite_sample` exactly: `enabled_lin = layer.rgb +
         /// backdrop_lin*(1-layer.a) = 0.5 + 0*0.5 = 0.5`; `mixed_srgb =
         /// mix(linear_to_srgb(0), linear_to_srgb(0.5), 0.5) ≈
         /// mix(0, 0.7354, 0.5) ≈ 0.3677`; stored value (this format keeps
@@ -1115,7 +1231,7 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
         }
 
         /// #533 review round 2: pins exactly the failure
-        /// `disabled_layer.wgsl`'s `fs_composite` doc now describes —
+        /// `disabled_layer.wgsl`'s `fs_composite_msaa` doc now describes —
         /// compositing a fully transparent layer must leave *every* MSAA
         /// sample of the live attachment untouched, not just leave the
         /// sample average looking right by coincidence.
@@ -1165,10 +1281,17 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
 
             let compositor =
                 DisabledLayerCompositor::new(host.device(), format, size, size, sample_count);
+            // #533 review round 4: clear the *raw* MSAA attachment
+            // `fs_composite_msaa` actually reads now, not the resolved
+            // `layer_view` — clearing the latter would leave the former
+            // (whatever `new` happened to initialize it to) untouched, so
+            // the test would no longer be exercising what it claims to.
             clear_view(
                 host.device(),
                 host.queue(),
-                compositor.layer_view(),
+                compositor
+                    .layer_msaa_view()
+                    .expect("sample_count > 1 must build a layer_msaa_view"),
                 wgpu::Color::TRANSPARENT,
             );
 
@@ -1204,34 +1327,307 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
             );
         }
 
-        /// #533 review round 3: round 2's fix only handled `layer.a ==
-        /// 0.0` (a plain `discard`) — this pins the finding that a
-        /// *partially* covered pixel still replaced every sample
-        /// uniformly, since the old formula computed one resolved-average
-        /// color and wrote it everywhere regardless of coverage.
+        /// #533 review round 4: round 3's `fs_composite_msaa` (then named
+        /// `fs_composite`) derived "how many samples does the layer's own
+        /// geometry cover" from the *resolved* alpha's magnitude
+        /// (`round(layer.a * SAMPLE_COUNT)`). That conflates two different
+        /// things that both shrink the same resolved alpha — a partial AA
+        /// edge, and a fully-covered but *translucent material* — and a
+        /// low-but-uniform material alpha rounds down to zero covered
+        /// samples just as readily as a mostly-uncovered edge pixel does.
+        /// shadcn's own Outline button recipe hits this directly: its idle
+        /// fill is a deliberately faint `/30`-opacity tint
+        /// (`theme.rs`'s own `button_style_outline_idle_fill_is_a_faint_input_tint_not_muted`
+        /// pins alpha `< 0.1`) that covers a button's *entire* interior,
+        /// not an edge — at 4x MSAA, round 3's formula rounded that down to
+        /// zero covered samples everywhere, discarding the whole fill.
         ///
-        /// Same [`draw_sample_pattern`] ground truth as the zero-coverage
-        /// test above (2 red + 2 blue samples per pixel at 4x MSAA), but
-        /// this time the layer is cleared to a *half*-covered premultiplied
-        /// white (`{0.5, 0.5, 0.5, 0.5}` — the same clear value
-        /// `composite_matches_the_hand_derived_group_opacity_formula` uses,
-        /// so this reuses that test's own hand-derivation) over a solid
-        /// green backdrop (a color that, again, appears nowhere else).
+        /// Reads the real alpha straight from [`crate::theme::WgpuTheme`]
+        /// rather than a hardcoded stand-in, so this test tracks whatever
+        /// that token actually resolves to, and hand-derives the expected
+        /// composite byte from it with the same CPU-side
+        /// `srgb_to_linear`/`linear_to_srgb` this crate's own GPU shader
+        /// mirrors in WGSL (see `disabled_layer.wgsl`'s own doc), rather
+        /// than pinning a byte value that would silently stop meaning
+        /// anything once the token's exact hue/alpha drifted.
+        #[test]
+        fn composite_preserves_a_fully_covered_low_alpha_material_fill() {
+            use crate::theme::{ButtonSize, ButtonVariant, WgpuTheme};
+            use crate::types::{linear_to_srgb, srgb_to_linear};
+
+            let size = 32u32;
+            let sample_count = 4u32;
+            let host = host(size, size);
+            let format = host.format();
+
+            // `WgpuTheme::dark()`, not `::default()` — `default` resolves
+            // the *host OS's* current light/dark appearance, so it is not
+            // deterministic across machines/CI; shadcn's `dark:bg-input/30`
+            // recipe (the one this test exercises) only applies in dark
+            // mode.
+            let alpha = WgpuTheme::dark()
+                .button_style(ButtonVariant::Outline, ButtonSize::Default)
+                .idle_fill
+                .a;
+            assert!(
+                alpha > 0.0 && alpha < 0.1,
+                "sanity: this test only exercises the reported regression \
+                 if Outline's own idle fill is still a faint, low (but \
+                 nonzero) alpha tint — got {alpha}"
+            );
+
+            // Backdrop: solid black, so the hand-derivation below reduces
+            // to the same `mix(linear_to_srgb(0), ..., 0.5)` shape
+            // `composite_matches_the_hand_derived_group_opacity_formula`
+            // already uses.
+            host.clear(wgpu::Color {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            });
+
+            let compositor =
+                DisabledLayerCompositor::new(host.device(), format, size, size, sample_count);
+            // The layer's fill genuinely, fully covers this pixel — no AA
+            // edge here at all, just the material's own low alpha,
+            // identical on every sample (straight color is white: r=g=b=a
+            // premultiplied means straight_rgb = rgb/a = (1,1,1)).
+            clear_view(
+                host.device(),
+                host.queue(),
+                compositor
+                    .layer_msaa_view()
+                    .expect("sample_count > 1 must build a layer_msaa_view"),
+                wgpu::Color {
+                    r: alpha as f64,
+                    g: alpha as f64,
+                    b: alpha as f64,
+                    a: alpha as f64,
+                },
+            );
+
+            let draw_texture = host.device().create_texture(&wgpu::TextureDescriptor {
+                label: Some("disabled_layer low-alpha-fill test draw attachment"),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let draw_view = draw_texture.create_view(&wgpu::TextureViewDescriptor::default());
+            // Pre-existing content distinct from both black (the backdrop)
+            // and the expected dim composite result, so "nothing happened"
+            // (round 3's bug: every sample discarded) is unmistakable.
+            clear_view(
+                host.device(),
+                host.queue(),
+                &draw_view,
+                wgpu::Color {
+                    r: 0.0,
+                    g: 1.0,
+                    b: 0.0,
+                    a: 1.0,
+                },
+            );
+
+            let mut encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("disabled_layer low-alpha-fill test composite encoder"),
+                    });
+            compositor.composite(
+                host.device(),
+                &mut encoder,
+                host.texture(),
+                &draw_view,
+                None,
+                (0, 0, size, size),
+            );
+            host.queue().submit(Some(encoder.finish()));
+
+            let after = resolve_and_read(host.device(), host.queue(), &draw_view, format, size);
+
+            // Same two-step formula `disabled_layer.wgsl`'s `composite_sample`
+            // applies on the GPU: `enabled_lin = layer.rgb + backdrop*(1 -
+            // layer.a)` with `backdrop = 0` reduces to `layer.rgb = alpha`
+            // on every channel; then the 50% direct-sRGB group-opacity mix
+            // toward the (black) backdrop.
+            let mixed_srgb = 0.5 * linear_to_srgb(alpha);
+            let expected_component = srgb_to_linear(mixed_srgb);
+            let expected_byte = (expected_component * 255.0).round() as i32;
+            let tolerance = 8i32;
+            for (channel, name) in [(after[0], "R"), (after[1], "G"), (after[2], "B")] {
+                let diff = (channel as i32 - expected_byte).abs();
+                assert!(
+                    diff <= tolerance,
+                    "{name} channel {channel} should land within {tolerance} of the \
+                     hand-derived expected value {expected_byte} for a fully-covered, \
+                     low-alpha ({alpha}) disabled fill — got {after:?}. Round 3's bug \
+                     discarded every sample here (rounding {alpha} * {sample_count} \
+                     down to zero covered samples), leaving the pre-existing green \
+                     (0, 255, 0, 255) untouched instead."
+                );
+            }
+        }
+
+        /// Draw a fullscreen triangle whose fragment shader only writes
+        /// samples `2` and `3` of a 4x MSAA attachment — `idx == 0 || idx
+        /// == 1` discards, leaving those two samples at whatever the
+        /// attachment already held (same `@builtin(sample_index)`
+        /// per-invocation mechanism [`draw_sample_pattern`] and
+        /// `disabled_layer.wgsl`'s own `fs_composite_msaa` both rely on).
+        /// `load` controls whether this draw clears first (`true`, for
+        /// building the layer's own selective-coverage content from
+        /// nothing) or loads the attachment's existing content (`false`,
+        /// for the "a later draw covers only some of those samples"
+        /// scenario — see
+        /// `composite_preserves_msaa_samples_at_partial_layer_coverage`'s
+        /// own doc).
+        fn draw_touching_only_samples_two_and_three(
+            device: &wgpu::Device,
+            queue: &wgpu::Queue,
+            format: wgpu::TextureFormat,
+            view: &wgpu::TextureView,
+            sample_count: u32,
+            color: [f32; 4],
+            load: bool,
+        ) {
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("disabled_layer MSAA test samples-2-3-only shader"),
+                source: wgpu::ShaderSource::Wgsl(
+                    format!(
+                        r#"
+struct VsOut {{
+    @builtin(position) pos: vec4<f32>,
+}};
+
+@vertex
+fn vs_fullscreen(@builtin(vertex_index) vi: u32) -> VsOut {{
+    var clip = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>( 3.0, -1.0),
+        vec2<f32>(-1.0,  3.0),
+    );
+    var out: VsOut;
+    out.pos = vec4<f32>(clip[vi], 0.0, 1.0);
+    return out;
+}}
+
+@fragment
+fn fs_samples_2_3_only(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> {{
+    if (idx == 2u || idx == 3u) {{
+        return vec4<f32>({}, {}, {}, {});
+    }}
+    discard;
+}}
+"#,
+                        color[0], color[1], color[2], color[3]
+                    )
+                    .into(),
+                ),
+            });
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("disabled_layer MSAA test samples-2-3-only layout"),
+                bind_group_layouts: &[],
+                immediate_size: 0,
+            });
+            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("disabled_layer MSAA test samples-2-3-only pipeline"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_fullscreen"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState {
+                    count: sample_count,
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_samples_2_3_only"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("disabled_layer MSAA test samples-2-3-only encoder"),
+            });
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("disabled_layer MSAA test samples-2-3-only pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: if load {
+                                wgpu::LoadOp::Load
+                            } else {
+                                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                            },
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&pipeline);
+                pass.draw(0..3, 0..1);
+            }
+            queue.submit(Some(encoder.finish()));
+        }
+
+        /// #533 review round 3 found that round 2's fix only handled
+        /// `layer.a == 0.0` (a plain `discard`): a *partially* covered
+        /// pixel still replaced every sample uniformly with one resolved-
+        /// average color. Round 3's own attempted fix (`round(layer.a *
+        /// SAMPLE_COUNT)` turned into a `sample_mask`) was itself wrong —
+        /// see `disabled_layer.wgsl`'s `fs_composite_msaa` doc for why —
+        /// and is replaced here by reading the *raw* MSAA attachment
+        /// directly, per sample, never resolving at all.
         ///
-        /// At `layer.a == 0.5` and `SAMPLE_COUNT == 4`,
-        /// `disabled_layer.wgsl`'s own `covered` rounds to exactly 2, so
-        /// the fix must touch *exactly* 2 of the pixel's 4 samples (one red
-        /// source sample, one blue) with the fully-covered group-opacity
-        /// color `C` and leave the other 2 (one red, one blue) completely
-        /// alone — "a later [draw] covers only some of those samples"
-        /// (the review's own words) is exactly what the preserved red/blue
-        /// samples stand in for here, without needing a second real draw:
-        /// the expected resolved average, `(2*C + RED + BLUE) / 4`, is
-        /// only reachable if the per-sample split survived the composite —
-        /// the pre-fix bug (replace every sample with one resolved-average
-        /// value) instead collapses to a *flat* color matching the
-        /// single-sample pinned-value test's own 28/255/28 exactly,
-        /// wherever it lands within this test's own tolerance.
+        /// This test pins the review's own scenario precisely: the layer's
+        /// geometry genuinely covers only samples 2 and 3 of this pixel
+        /// (built via [`draw_touching_only_samples_two_and_three`], not
+        /// inferred from a resolved alpha), and a *later* draw — standing
+        /// in for some other, unrelated primitive sharing this exact pixel
+        /// — then covers those same two samples again, overwriting
+        /// whatever the composite left there. A correct composite must
+        /// have touched *exactly* samples 2 and 3 (same ones the layer's
+        /// own geometry reached), so after the later draw overwrites them,
+        /// none of the disabled composite's own color survives anywhere —
+        /// samples 0/1 were never touched by the composite (the layer
+        /// never reached them), and samples 2/3 are overwritten again.
+        ///
+        /// Round 3's bug (and any implementation that infers *how many*
+        /// samples to touch without knowing *which* ones the layer's own
+        /// geometry hit) instead picks the low-index samples 0/1 — this
+        /// test's own `covered = round(0.5 * 4) = 2` means `(1u <<
+        /// 2u) - 1u` covers exactly samples 0 and 1 — so the composite
+        /// color lands on 0/1 (never touched by the later draw) while 2/3
+        /// end up holding the later draw's own color: the disabled color
+        /// then *does* survive to the final resolve, on the wrong samples.
         #[test]
         fn composite_preserves_msaa_samples_at_partial_layer_coverage() {
             let size = 32u32;
@@ -1239,34 +1635,62 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
             let host = host(size, size);
             let format = host.format();
 
-            let (_draw_texture, draw_view) =
-                draw_sample_pattern(host.device(), host.queue(), format, size, sample_count);
-
-            let before = resolve_and_read(host.device(), host.queue(), &draw_view, format, size);
-            assert!(
-                before[0] > 64 && before[2] > 64 && before[1] == 0,
-                "sanity: the red/blue sample pattern must resolve to a \
-                 genuine ~50/50 mix of both channels — got {before:?}"
-            );
-
+            // Backdrop: solid black, matching
+            // `composite_matches_the_hand_derived_group_opacity_formula`'s
+            // own hand-derivation (a half-alpha white layer over black
+            // composites to byte ≈28 per channel) — reused below as "the
+            // disabled color" to check does *not* survive.
             host.clear(wgpu::Color {
                 r: 0.0,
-                g: 1.0,
+                g: 0.0,
                 b: 0.0,
                 a: 1.0,
             });
 
             let compositor =
                 DisabledLayerCompositor::new(host.device(), format, size, size, sample_count);
+            // The layer's own geometry covers only samples 2 and 3 of every
+            // pixel — built directly, not inferred from a resolved alpha.
+            draw_touching_only_samples_two_and_three(
+                host.device(),
+                host.queue(),
+                format,
+                compositor
+                    .layer_msaa_view()
+                    .expect("sample_count > 1 must build a layer_msaa_view"),
+                sample_count,
+                [0.5, 0.5, 0.5, 0.5],
+                false,
+            );
+
+            // The live attachment this disabled widget's composite draws
+            // into — a solid, distinctive green standing in for "whatever
+            // was already there", on every sample, before this widget's
+            // own composite runs.
+            let draw_texture = host.device().create_texture(&wgpu::TextureDescriptor {
+                label: Some("disabled_layer MSAA partial-coverage test draw attachment"),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let draw_view = draw_texture.create_view(&wgpu::TextureViewDescriptor::default());
             clear_view(
                 host.device(),
                 host.queue(),
-                compositor.layer_view(),
+                &draw_view,
                 wgpu::Color {
-                    r: 0.5,
-                    g: 0.5,
-                    b: 0.5,
-                    a: 0.5,
+                    r: 0.0,
+                    g: 1.0,
+                    b: 0.0,
+                    a: 1.0,
                 },
             );
 
@@ -1285,23 +1709,38 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
             );
             host.queue().submit(Some(encoder.finish()));
 
+            // The "later draw": some other, unrelated primitive that
+            // happens to cover exactly the same two samples the disabled
+            // layer's own geometry did — standing in for the review's "a
+            // later [draw] covers only some of those samples". Loads
+            // (never clears) the existing attachment, so samples 0/1 stay
+            // exactly as the composite above left them.
+            draw_touching_only_samples_two_and_three(
+                host.device(),
+                host.queue(),
+                format,
+                &draw_view,
+                sample_count,
+                [1.0, 0.0, 1.0, 1.0],
+                true,
+            );
+
             let after = resolve_and_read(host.device(), host.queue(), &draw_view, format, size);
 
-            // Hand-derived (same two-step formula as
-            // `composite_matches_the_hand_derived_group_opacity_formula`,
-            // but at full — not resolved-average — coverage, since a
-            // *covered* sample under the fix is treated as fully inside
-            // the layer's shape): straight_rgb = (0.5,0.5,0.5)/0.5 =
-            // white; mixed_srgb = mix(linear_to_srgb(green),
-            // linear_to_srgb(white), 0.5) = (0.5, 1.0, 0.5) per (R,G,B);
-            // C = srgb_to_linear(that) ≈ (0.214, 1.0, 0.214) → byte ≈ (55,
-            // 255, 55). Only 2 of the 4 samples (one red source sample,
-            // one blue) become `C`; the other 2 (one red, one blue) are
-            // untouched. Resolved average over all 4:
-            // R = (55*2 + 255 + 0) / 4 ≈ 91, G = (255*2 + 0 + 0) / 4 =
-            // 127.5, B = same as R ≈ 91.
-            let expected = [91i32, 128i32, 91i32];
-            let tolerance = 10i32;
+            // Correct: samples 0/1 are still the original green (the
+            // composite never touched them; neither did the later draw),
+            // samples 2/3 are the later draw's magenta (it overwrote
+            // whatever the composite put there) — resolved average ≈
+            // (127, 127, 127), and critically, nowhere near the disabled
+            // color's own ≈28 on any channel. A composite that instead
+            // wrote the disabled color onto samples 0/1 (round 3's own
+            // bug: it always picks the *low* bits of its mask, regardless
+            // of which samples the layer's geometry actually covers) would
+            // leave the disabled color sitting on 0/1 since the later draw
+            // never reaches them, giving a resolved G channel near 14 —
+            // clearly outside this tolerance.
+            let expected = [127i32, 127i32, 127i32];
+            let tolerance = 12i32;
             for (channel, (got, name)) in [after[0], after[1], after[2]]
                 .into_iter()
                 .zip(["R", "G", "B"])
@@ -1310,22 +1749,16 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
                 let diff = (got as i32 - expected[channel]).abs();
                 assert!(
                     diff <= tolerance,
-                    "{name} channel {got} should land within {tolerance} of the \
-                     hand-derived expected value {} for a partially-covered \
-                     composite that preserves untouched samples — got {after:?}. \
-                     The pre-fix bug (replace every sample uniformly) instead \
-                     lands near the single-sample pinned test's own flat \
-                     (28, 255, 28)",
+                    "{name} channel {got} should land within {tolerance} of {} — no \
+                     trace of the disabled composite's own ≈28 color must survive \
+                     once a later draw overwrites exactly the samples the layer's \
+                     own geometry covered; got {after:?}. A composite that instead \
+                     wrote the disabled color onto samples the layer's geometry \
+                     never touched would leave it stranded where the later draw \
+                     can't reach it.",
                     expected[channel]
                 );
             }
-            assert_ne!(
-                [after[0], after[1], after[2]],
-                [before[0], before[1], before[2]],
-                "a partially-covered composite must change *something* \
-                 (half the samples get overwritten) — matching `before` \
-                 exactly would mean the composite draw did nothing at all"
-            );
         }
     }
 }
