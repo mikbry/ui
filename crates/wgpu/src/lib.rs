@@ -129,6 +129,9 @@ pub mod slug_text;
 
 mod tessellation;
 
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub use app::__debug_embedded_titlebar_window_attributes;
 pub use app::WgpuApp;
 pub use bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererRegistry};
 pub use high_level::Mikui;

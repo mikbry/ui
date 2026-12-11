@@ -246,6 +246,21 @@ pub struct WgpuApp {
     ///
     /// [bp]: mikui_core::components::Button::on_press
     theme_toggle_requested: Rc<Cell<bool>>,
+    /// Opt-in "modern Mac app" window chrome (#557) — `false` by default,
+    /// matching `platform_host`/`theme_toggle_enabled`'s own "the host
+    /// decides, the library ships no default" shape. When enabled,
+    /// `window_attributes` (private — the window-creation builder)
+    /// applies winit's own
+    /// `WindowAttributesExtMacOS` recipe (`with_fullsize_content_view` +
+    /// `with_titlebar_transparent` + `with_title_hidden`, all three
+    /// together — a single flag alone leaves the titlebar bar visible)
+    /// on macOS, so the window's traffic-light buttons sit directly in
+    /// the content view instead of a separate opaque titlebar strip.
+    /// `cfg`-gated (unlike the two fields above) because it is read only
+    /// from the native, winit-owned window-creation path — there is no
+    /// cross-wasm shared-handle wiring like #569's button needs.
+    #[cfg(not(target_arch = "wasm32"))]
+    embedded_titlebar: bool,
     /// Most recent `(physical_width, physical_height, os_scale_factor)` an
     /// embedding host pushed via [`WgpuApp::set_surface_size`] (#179).
     /// `None` until the first call. Lets [`WgpuApp::set_ui_scale`] recompute
@@ -756,6 +771,8 @@ impl WgpuApp {
             theme_toggle_enabled: false,
             theme_toggle_requested: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
+            embedded_titlebar: false,
+            #[cfg(not(target_arch = "wasm32"))]
             last_surface_size: None,
             #[cfg(not(target_arch = "wasm32"))]
             redraw_requested: false,
@@ -1203,6 +1220,29 @@ impl WgpuApp {
     pub fn with_window_title(mut self, title: impl Into<String>) -> Self {
         self.window_title = title.into();
         self
+    }
+
+    /// Whether the "modern Mac app" embedded-traffic-lights window chrome
+    /// (#557) is armed for the next `resumed` event. See
+    /// [`WgpuApp::set_embedded_titlebar`].
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn embedded_titlebar(&self) -> bool {
+        self.embedded_titlebar
+    }
+
+    /// Arm (or disarm) the "modern Mac app" embedded-traffic-lights window
+    /// chrome (#557) for the next `resumed` event — `false` by default on
+    /// every `mikui-wgpu` consumer until it opts in, matching
+    /// [`WgpuApp::set_platform_host`]'s own "the host decides" shape. On
+    /// macOS this makes `window_attributes` (private) apply winit's own
+    /// `fullsize_content_view` + `titlebar_transparent` + `title_hidden`
+    /// combination, so the window's traffic lights sit directly in the
+    /// content view with no separate opaque titlebar strip; a no-op on
+    /// every other target (winit's own `WindowAttributesExtMacOS` is
+    /// macOS-only, and this crate doesn't try to fake the look elsewhere).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_embedded_titlebar(&mut self, enabled: bool) {
+        self.embedded_titlebar = enabled;
     }
 
     /// Run the event loop in headless mode — build the scene once, then
@@ -1952,12 +1992,19 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn window_attributes(&self) -> WindowAttributes {
         let viewport = self.scene.viewport;
-        Window::default_attributes()
+        let attrs = Window::default_attributes()
             .with_title(self.window_title.clone())
             .with_inner_size(winit::dpi::LogicalSize::new(
                 viewport.width as f64,
                 viewport.height as f64,
-            ))
+            ));
+        #[cfg(target_os = "macos")]
+        let attrs = if self.embedded_titlebar {
+            apply_embedded_titlebar(attrs)
+        } else {
+            attrs
+        };
+        attrs
     }
 
     /// Fire the action attached to `click_hit` through the tree's
@@ -4263,6 +4310,63 @@ fn logical_viewport_from_physical_size(
 ) -> Size {
     let scale = (scale_factor as f32).max(f32::EPSILON);
     Size::new(size.width as f32 / scale, size.height as f32 / scale)
+}
+
+/// Applies the "modern Mac app" embedded-traffic-lights recipe (#557) to a
+/// `WindowAttributes` builder: `with_fullsize_content_view` +
+/// `with_titlebar_transparent` + `with_title_hidden`, all three together
+/// — issue #557's own research (a tao PR comment) found that any single
+/// one of these alone leaves the titlebar bar visible, and
+/// `crates/wgpu/tests/macos_embedded_titlebar.rs` exercises the full
+/// combination against a real `NSWindow` rather than trusting that
+/// secondhand. Deliberately **not** `with_titlebar_hidden`: winit's macOS
+/// backend (`platform_impl::macos::window_delegate`) drops
+/// `NSWindowStyleMask::Titled`/`Closable` for that flag, which removes
+/// the traffic-light buttons entirely rather than embedding them — that
+/// same test file's `titlebar_hidden` control reproduces this on a real
+/// window too, confirming it is not just a reading of winit's source.
+///
+/// A free function (not a `WgpuApp` method) so
+/// [`__debug_embedded_titlebar_window_attributes`] can build the exact same
+/// `WindowAttributes` production code does, without needing a live
+/// `WgpuApp` to call it on — see that function's own doc for why a test
+/// needs this seam at all. `window_attributes` (private — the
+/// window-creation builder) applies this *after* `with_title`/
+/// `with_inner_size` and never calls `with_decorations` at all, leaving
+/// it at winit's own `true` default. Winit's own `WindowAttributesExtMacOS`
+/// doc warns titlebar properties are "overwritten by `with_decorations`";
+/// reading winit 0.30.13's actual implementation (confirmed by this file's
+/// own `decorations_false`/`decorations_true` test controls) shows the
+/// real mechanism is value-based, not order-based — `with_decorations`
+/// itself is a plain field setter, and
+/// `platform_impl::macos::window_delegate` picks its style mask from
+/// `attrs.decorations` at window-creation time regardless of when that
+/// field was last set. So the actual constraint this crate must hold is
+/// "never call `with_decorations(false)`", not "call it only before the
+/// titlebar flags".
+#[cfg(target_os = "macos")]
+fn apply_embedded_titlebar(attrs: WindowAttributes) -> WindowAttributes {
+    use winit::platform::macos::WindowAttributesExtMacOS;
+    attrs
+        .with_fullsize_content_view(true)
+        .with_titlebar_transparent(true)
+        .with_title_hidden(true)
+}
+
+/// Test-only seam (#557): the exact `WindowAttributes` a `WgpuApp` with
+/// `embedded_titlebar` armed would request, built without needing a live
+/// `WgpuApp` instance. Not part of this crate's public contract
+/// (`#[doc(hidden)]`, re-exported from `lib.rs` gated the same way) — same
+/// shape as `mikui-native`'s own `__debug_*` re-exports, and for the same
+/// reason: `crates/wgpu/tests/macos_embedded_titlebar.rs` needs to drive a
+/// real winit event loop to get a real `NSWindow` to inspect, and doing
+/// that through this exact seam — rather than reimplementing the flag
+/// combination in the test — is what makes the test actually verify
+/// production code instead of its own copy of it.
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub fn __debug_embedded_titlebar_window_attributes() -> WindowAttributes {
+    apply_embedded_titlebar(Window::default_attributes())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -8350,6 +8454,45 @@ mod tests {
         assert!(app.theme_toggle_enabled());
         app.set_theme_toggle_enabled(false);
         assert!(!app.theme_toggle_enabled());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn embedded_titlebar_defaults_to_false() {
+        // #557: the library ships no default window chrome — a host must
+        // opt in via `set_embedded_titlebar`, same "host decides" shape as
+        // `platform_host`/`theme_toggle_enabled`.
+        let app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        assert!(!app.embedded_titlebar());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn set_embedded_titlebar_round_trips() {
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        app.set_embedded_titlebar(true);
+        assert!(app.embedded_titlebar());
+        app.set_embedded_titlebar(false);
+        assert!(!app.embedded_titlebar());
+    }
+
+    // #557: `WindowAttributes`'s macOS `platform_specific` fields winit's
+    // `WindowAttributesExtMacOS::with_*` calls write into are private to
+    // winit — there is no public getter to assert the flags landed here,
+    // so this unit test only guards against the builder chain itself
+    // panicking or failing to compile under the real macOS target. The
+    // real structural check (does the real `NSWindow` actually end up
+    // with the right `styleMask`/`titlebarAppearsTransparent`/
+    // `titleVisibility`, and do the traffic-light buttons survive) lives
+    // in `crates/wgpu/tests/macos_embedded_titlebar.rs` instead, which
+    // can inspect the live AppKit object this unit test cannot reach.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn window_attributes_builds_with_embedded_titlebar_on_macos() {
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        let _ = app.window_attributes();
+        app.set_embedded_titlebar(true);
+        let _ = app.window_attributes();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
