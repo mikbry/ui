@@ -121,8 +121,20 @@
     font-size: 0.75rem;
   }
 
+  /* #267 review follow-up: the disabled dim is split into a custom
+     property consumed via `calc()` rather than a plain `opacity: 0.5`,
+     so a `set_opacity`-driven inline style (`render::transform_css`)
+     multiplies with it instead of overriding it outright — an inline
+     `style` attribute always wins a specificity fight against *any*
+     class/pseudo-class rule, disabled dim included, so a direct
+     `opacity: 0.5` here would otherwise vanish the instant a transform
+     opacity was set, and reappear at its *raw* value rather than the
+     product of the two. */
+  :where(button.btn) {
+    opacity: var(--mikui-disabled-opacity, 1);
+  }
   :where(button.btn:disabled) {
-    opacity: 0.5;
+    --mikui-disabled-opacity: 0.5;
     /* Native disabled buttons block the painted surface without activating.
        pointer-events:none would expose enabled controls underneath. */
     pointer-events: auto;
@@ -144,6 +156,11 @@
     border-radius: var(--radius-md, 8px);
     padding: 0.25rem 0.75rem;
     font-size: inherit;
+    /* #267 review follow-up: see `button.btn`'s own comment above — the
+       disabled dim composes with a `set_opacity`-driven inline style via
+       this custom property, rather than being unconditionally clobbered
+       by it. */
+    opacity: var(--mikui-disabled-opacity, 1);
     /* #427: fades the focus-ring appearance, the invalid-state
        border-color switch below, and the disabled-state opacity change
        over shadcn's own `--default-transition-duration` (.15s), matching
@@ -162,7 +179,7 @@
   }
 
   :where(.text-field:disabled) {
-    opacity: 0.5;
+    --mikui-disabled-opacity: 0.5;
     pointer-events: auto;
   }
 

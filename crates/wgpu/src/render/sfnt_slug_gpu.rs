@@ -395,7 +395,7 @@ fn cross_provider_slug_and_bitmap_fallback_compose_in_order() {
         RenderCommand::SlugGlyphs(range) => range.clone(),
         _ => unreachable!("commands[0] asserted SlugGlyphs above"),
     };
-    let collected = super::scene_slug_glyphs(&scene.primitives[slug_range]);
+    let collected = super::scene_slug_glyphs(&scene.primitives[slug_range], None);
     assert_eq!(
         collected, slug_result.glyphs,
         "scene_slug_glyphs round-trips the placed glyphs"
@@ -491,6 +491,9 @@ fn cross_provider_slug_and_bitmap_fallback_compose_in_order() {
                 }
                 RenderCommand::Clip(_) => {
                     panic!("test scene has no Clip primitives; Clip command unexpected");
+                }
+                RenderCommand::Transform(_) => {
+                    panic!("test scene has no Transform primitives; Transform command unexpected");
                 }
             }
         }
