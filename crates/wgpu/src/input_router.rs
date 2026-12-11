@@ -293,6 +293,19 @@ pub struct InputRouter {
     /// only reaches the branches that set it when `!modal` — and reset
     /// everywhere `trap_focus` itself resets, so a fresh (re)topmost
     /// entry always starts assuming neither.
+    ///
+    /// Cached, not re-derived, so every read of it alone is a staleness
+    /// risk once it's true: it was only ever a sound "nothing left to
+    /// trap this key for" verdict because no modal existed anywhere in
+    /// the stack *at the moment it was set* — and ordinarily nothing
+    /// could change that without also resetting this flag (a push or
+    /// pop always did, until round 5's `OverlayStack::push` dedup plus
+    /// round 6's now-conditional reset in `push_overlay_entry` made a
+    /// push to a *covered* node skip that reset). A push reusing a
+    /// covered node's identity can turn it modal without this flag ever
+    /// learning about it — see [`InputRouter::tab_boundary_already_crossed`],
+    /// the one place this should be read through instead of directly
+    /// (review, this round).
     boundary_crossed: bool,
     /// Latched from the most recent `WindowEvent::ModifiersChanged`.
     /// Decides Tab's direction: forward when `false`, backward
@@ -706,6 +719,22 @@ impl InputRouter {
         }
         let top = self.modal_stack.top()?;
         if top.modal {
+            // A modal never dismisses on focus loss ([`DismissOn::modal`],
+            // checked above), but a non-Tab focus change landing on one
+            // of its own controls — a pointer click moving focus from A
+            // to B inside the same dialog, say — must still update
+            // `trap_focus` to match (review, this round): otherwise the
+            // next Tab press resumes from wherever Tab itself last left
+            // it (A), re-visiting a control focus has already moved past
+            // rather than advancing from where it visibly is now (B).
+            // Unlike the non-modal branch below, there's no "fell out
+            // entirely" case to handle here — a modal's own `owned` set
+            // is already the only one that can matter while it's
+            // topmost, and leaving it doesn't change that.
+            if node.is_some_and(|n| top.owned.contains(&n)) {
+                self.trap_focus = node;
+                self.boundary_crossed = false;
+            }
             return None;
         }
         let landed_inside = node.is_some_and(|n| {
@@ -1163,7 +1192,7 @@ impl InputRouter {
             }
         }
 
-        if self.modal_stack.top().is_some() && !self.boundary_crossed {
+        if self.modal_stack.top().is_some() && !self.tab_boundary_already_crossed() {
             // An open modal/overlay claims every other key too — the
             // keyboard equivalent of "while any modal is open, every
             // primary-button press is Consumed" above (#188's pointer-side
@@ -1176,16 +1205,21 @@ impl InputRouter {
             // the text-focus-only check below, reaching the host's own
             // gameplay input while an overlay is open.
             //
-            // `!self.boundary_crossed` (review P2#1): that flag is only
-            // ever set once Tab has already carried focus all the way
-            // out of every entry on the stack *and* found no modal
-            // anywhere to hand it to instead (`decide_tab_press`'s own
-            // doc) — at that point this entry (and the whole stack)
-            // has nothing left to claim ordinary keys *for*, even
-            // though it's still technically open; claiming them anyway
-            // would mean a persistent, non-modal, opted-out overlay
-            // permanently swallows the host's own gameplay input the
-            // moment it's opened, never mind where focus actually is.
+            // `tab_boundary_already_crossed` (review P2#1, re-pointed at
+            // that helper this round): only once Tab has already carried
+            // focus all the way out of every entry on the stack *and*
+            // found no modal anywhere to hand it to instead
+            // (`decide_tab_press`'s own doc) — at that point this entry
+            // (and the whole stack) has nothing left to claim ordinary
+            // keys *for*, even though it's still technically open;
+            // claiming them anyway would mean a persistent, non-modal,
+            // opted-out overlay permanently swallows the host's own
+            // gameplay input the moment it's opened, never mind where
+            // focus actually is. Going through the helper instead of the
+            // raw field means a modal that appeared beneath this entry
+            // since — a push reusing a covered node's identity, review
+            // this round — still gets its keys claimed here too, not
+            // just inside `decide_tab_press` itself.
             return Routed::Consumed;
         }
 
@@ -1234,21 +1268,39 @@ impl InputRouter {
     /// OverlayStack::nearest_modal_owned`]) and wraps, same as a modal's
     /// own cycle would, rather than stopping at a "consumed, nothing
     /// focused" dead end once this entry's own controls run out.
+    /// Whether `boundary_crossed`'s cached "nothing left to trap a key
+    /// for" verdict is still trustworthy right now (review, this round
+    /// — see `boundary_crossed`'s own doc on why a cached `true` can go
+    /// stale): only once no modal exists anywhere in the stack, since a
+    /// push reusing a covered node's identity can turn it modal without
+    /// resetting the flag. Every read of `boundary_crossed` that decides
+    /// whether an open overlay still claims a key (`decide_tab_press`'s
+    /// own fall-through, `decide_key_press`'s and `decide_escape_press`'s
+    /// "claims every other key" gates) goes through this instead of the
+    /// raw field, so all three agree the instant a modal reappears
+    /// beneath them.
+    fn tab_boundary_already_crossed(&self) -> bool {
+        self.boundary_crossed && !self.modal_stack.has_modal()
+    }
+
     fn decide_tab_press(&mut self, hit_entries: &[HitTestEntry]) -> Option<bool> {
         loop {
             let modal = self.modal_stack.top()?.modal;
-            if !modal && self.boundary_crossed {
+            if !modal && self.tab_boundary_already_crossed() {
                 // Already fell all the way through on an earlier press
                 // — no modal existed anywhere in the stack at that
-                // moment, and nothing has pushed or popped since (both
-                // reset this), so recomputing now would only re-confirm
-                // the same "nothing left to trap this Tab" verdict.
-                // Returning it directly instead also avoids reading
-                // `trap_focus == None` as "never entered" and jumping
-                // straight back into this entry's own controls (review
-                // P2#1, two rounds back: a persistent, non-modal,
-                // opted-out entry re-capturing focus the moment Tab
-                // leaves it).
+                // moment, and ordinarily nothing would have pushed or
+                // popped since (both reset this), so recomputing now
+                // would only re-confirm the same "nothing left to trap
+                // this Tab" verdict. Returning it directly instead also
+                // avoids reading `trap_focus == None` as "never entered"
+                // and jumping straight back into this entry's own
+                // controls (review P2#1, two rounds back: a persistent,
+                // non-modal, opted-out entry re-capturing focus the
+                // moment Tab leaves it). See
+                // `tab_boundary_already_crossed`'s own doc for why this
+                // now rechecks live stack state instead of trusting the
+                // cached flag alone (review, this round).
                 return Some(false);
             }
             // A non-modal entry that opted *out* of focus-loss dismissal
@@ -1389,19 +1441,23 @@ impl InputRouter {
         if self.modal_stack.escape_target().is_some() {
             self.dismiss_top();
             true
-        } else if self.modal_stack.top().is_some() && !self.boundary_crossed {
+        } else if self.modal_stack.top().is_some() && !self.tab_boundary_already_crossed() {
             // On top, but this entry didn't opt into Escape dismissal —
             // consumed anyway, not ignored, matching `escape_target`'s
             // `None` meaning either "opted out" or "nothing's open"; only
             // the latter actually falls through below.
             //
-            // `!self.boundary_crossed` (review P2, this round, item #3):
-            // same reasoning as `decide_key_press`'s identical gate —
-            // once Tab has already carried focus all the way out of
-            // every entry on the stack with no modal anywhere to hand
-            // it to instead, this entry has nothing left to claim
-            // Escape *for* either, even though it's technically still
-            // open.
+            // `tab_boundary_already_crossed` (review P2, two rounds
+            // back, item #3; re-pointed at that helper this round): same
+            // reasoning as `decide_key_press`'s identical gate — once Tab
+            // has already carried focus all the way out of every entry
+            // on the stack with no modal anywhere to hand it to instead,
+            // this entry has nothing left to claim Escape *for* either,
+            // even though it's technically still open. Going through the
+            // helper instead of the raw field means a modal that
+            // appeared beneath this entry since — a push reusing a
+            // covered node's identity, review this round — still gets
+            // Escape claimed here too.
             true
         } else {
             let had_armed = self.pointer.armed().is_some();
@@ -2792,6 +2848,55 @@ mod tests {
         assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
     }
 
+    #[test]
+    fn notify_focus_moved_updates_a_modals_own_tab_position_instead_of_ignoring_it() {
+        // Review, this round: a dialog with controls A, B, C. Tab to A,
+        // then a pointer click (or anything else that isn't Tab) moves
+        // real focus onto B — `notify_focus_moved(Some(b))` is how a
+        // host reports that. Before this round, the modal branch
+        // returned immediately without touching `trap_focus`, so the
+        // next Tab resumed from A (where Tab itself last left it) and
+        // landed on B again, instead of advancing from B (where focus
+        // visibly is now) onto C.
+        let a = NodeId::from_raw(10, 0);
+        let b = NodeId::from_raw(11, 0);
+        let c = NodeId::from_raw(12, 0);
+        let entries = [
+            button_at(10, Rect::new(Point::new(10.0, 10.0), Size::new(20.0, 20.0))),
+            button_at(11, Rect::new(Point::new(40.0, 10.0), Size::new(20.0, 20.0))),
+            button_at(12, Rect::new(Point::new(70.0, 10.0), Size::new(20.0, 20.0))),
+        ];
+        let mut router = InputRouter::new();
+        router.push_modal(NodeId::from_raw(1, 0), dialog_panel_rect(), vec![a, b, c]);
+
+        router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert_eq!(router.trapped_focus_node(), Some(a), "first Tab enters A");
+
+        assert_eq!(
+            router.notify_focus_moved(Some(b)),
+            None,
+            "a modal never dismisses on focus moving between its own controls"
+        );
+
+        router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(c),
+            "must advance from B, where focus actually moved to, onto C — \
+             not resume from the stale A and land back on B"
+        );
+    }
+
     // ---- focus-loss dismissal must actually be wired to a real focus
     // event, not just reachable via `notify_focus_moved` with no
     // production caller. ----
@@ -3483,6 +3588,200 @@ mod tests {
             Some(NodeId::from_raw(1, 0)),
             "still open — it only ever opted out of dismissal, not of \
              staying on the stack"
+        );
+    }
+
+    #[test]
+    fn tab_does_not_escape_a_covered_entry_that_turns_modal_while_boundary_crossed_is_still_set() {
+        // Review, this round: two non-modal entries — a lower one and,
+        // on top of it, one with `DismissOn::none()`. Tab leaves the
+        // top entry's own (single) control, setting `boundary_crossed`
+        // (no modal existed anywhere in the stack at that moment).
+        // `push_modal` is then called on the *lower* entry's own
+        // existing node — round 5's `OverlayStack::push` dedup replaces
+        // it in place rather than moving it to the top, and round 6's
+        // now-conditional reset in `push_overlay_entry` only clears
+        // `boundary_crossed` when a push lands on top of the stack, so
+        // a push to this covered node leaves it untouched even though
+        // the entry just became a real modal. Before this round, the
+        // next Tab trusted that stale `boundary_crossed` and returned
+        // straight to the host without ever rechecking whether a modal
+        // now existed — Tab escaping past a modal, the #188 invariant
+        // this whole contract exists to prevent.
+        let lower = NodeId::from_raw(2, 0);
+        let top = NodeId::from_raw(1, 0);
+        let top_control = NodeId::from_raw(10, 0);
+        let lower_controls = [
+            NodeId::from_raw(20, 0),
+            NodeId::from_raw(21, 0),
+            NodeId::from_raw(22, 0),
+        ];
+
+        let mut router = InputRouter::new();
+        router.push_overlay(lower, popover_rect(), vec![], DismissOn::popover());
+        router.push_overlay(top, popover_rect(), vec![top_control], DismissOn::none());
+
+        let top_entries = [button_at(
+            10,
+            Rect::new(Point::new(220.0, 220.0), Size::new(40.0, 20.0)),
+        )];
+        router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &top_entries,
+        );
+        assert_eq!(router.trapped_focus_node(), Some(top_control), "enters it");
+
+        let leaving = router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &top_entries,
+        );
+        assert!(
+            !leaving.routed.is_consumed(),
+            "leaves the top entry's one control — boundary_crossed is now set"
+        );
+
+        // The lower entry turns modal in place, underneath the still-open
+        // top entry — not a reopen of whatever is topmost right now.
+        router.push_modal(lower, popover_rect(), lower_controls.to_vec());
+
+        let lower_entries = [
+            button_at(20, Rect::new(Point::new(10.0, 10.0), Size::new(20.0, 20.0))),
+            button_at(21, Rect::new(Point::new(40.0, 10.0), Size::new(20.0, 20.0))),
+            button_at(22, Rect::new(Point::new(70.0, 10.0), Size::new(20.0, 20.0))),
+        ];
+        let after_turning_modal = router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &lower_entries,
+        );
+        assert!(
+            after_turning_modal.routed.is_consumed(),
+            "a modal now exists beneath the top entry — this Tab must not \
+             leak through to the host on a stale boundary_crossed verdict"
+        );
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(lower_controls[0]),
+            "must land inside the newly modal entry's own controls, \
+             folded into the top entry's cycle the same way an \
+             already-modal stack would have been from the start"
+        );
+    }
+
+    #[test]
+    fn an_ordinary_key_does_not_escape_a_covered_entry_that_turns_modal_while_boundary_crossed_is_still_set(
+    ) {
+        // Sibling of the Tab version above (review, this round,
+        // adversarial self-review): `decide_key_press`'s own "an open
+        // overlay claims every other key" gate reads the exact same
+        // `boundary_crossed` flag, through the same
+        // `tab_boundary_already_crossed` helper now — a modal appearing
+        // beneath a covered push must stop this gate from letting an
+        // ordinary nav key (ArrowDown here) leak to the host's own
+        // gameplay input too, not just Tab.
+        let lower = NodeId::from_raw(2, 0);
+        let top = NodeId::from_raw(1, 0);
+        let top_control = NodeId::from_raw(10, 0);
+        let lower_controls = [NodeId::from_raw(20, 0)];
+
+        let mut router = InputRouter::new();
+        router.push_overlay(lower, popover_rect(), vec![], DismissOn::popover());
+        router.push_overlay(top, popover_rect(), vec![top_control], DismissOn::none());
+
+        let top_entries = [button_at(
+            10,
+            Rect::new(Point::new(220.0, 220.0), Size::new(40.0, 20.0)),
+        )];
+        router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &top_entries,
+        );
+        router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &top_entries,
+        );
+
+        router.push_modal(lower, popover_rect(), lower_controls.to_vec());
+
+        let arrow_down = router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::ArrowDown),
+            ElementState::Pressed,
+            false,
+            &[],
+        );
+        assert!(
+            arrow_down.routed.is_consumed(),
+            "a modal now exists beneath the top entry — an ordinary nav \
+             key must not leak through to the host on a stale \
+             boundary_crossed verdict either"
+        );
+    }
+
+    #[test]
+    fn escape_does_not_fall_through_past_a_covered_entry_that_turns_modal_while_boundary_crossed_is_still_set(
+    ) {
+        // Sibling of the Tab version above (review, this round,
+        // adversarial self-review): `decide_escape_press`'s own "an
+        // open overlay claims Escape too" gate has the identical stale-
+        // `boundary_crossed` hazard — before this round, it would have
+        // treated the stack as if nothing were open, canceling mikui's
+        // own pointer/text-focus state and handing Escape to the host
+        // (e.g. its own pause menu) even though a modal had just
+        // appeared beneath the covered entry.
+        let lower = NodeId::from_raw(2, 0);
+        let top = NodeId::from_raw(1, 0);
+        let top_control = NodeId::from_raw(10, 0);
+        let lower_controls = [NodeId::from_raw(20, 0)];
+
+        let mut router = InputRouter::new();
+        router.push_overlay(lower, popover_rect(), vec![], DismissOn::popover());
+        router.push_overlay(top, popover_rect(), vec![top_control], DismissOn::none());
+
+        let top_entries = [button_at(
+            10,
+            Rect::new(Point::new(220.0, 220.0), Size::new(40.0, 20.0)),
+        )];
+        router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &top_entries,
+        );
+        router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &top_entries,
+        );
+
+        router.push_modal(lower, popover_rect(), lower_controls.to_vec());
+
+        let escape = router.route_key(
+            PhysicalKey::Code(KeyCode::Escape),
+            ElementState::Pressed,
+            false,
+        );
+        assert!(
+            escape.routed.is_consumed(),
+            "a modal now exists beneath the top entry — Escape must not \
+             fall through to the host on a stale boundary_crossed \
+             verdict either, even though this covered entry itself \
+             never dismisses on Escape"
+        );
+        assert_eq!(
+            router.top_modal(),
+            Some(top),
+            "consumed without dismissing anything — the opted-out top \
+             entry and the newly modal entry beneath it both stay open"
         );
     }
 
