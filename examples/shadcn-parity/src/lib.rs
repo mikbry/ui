@@ -674,6 +674,27 @@ pub fn context_menus(harness: bool) -> View {
         )
 }
 
+/// Alert Dialog row (#672 round 2, review finding #1: the component
+/// didn't exist on any backend). Closed by default — click (or Enter)
+/// on the trigger opens it; Cancel and Action are both wired to a
+/// no-op so the row has something to click through without the whole
+/// fixture needing a destructive action behind it.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn alert_dialogs(harness: bool) -> View {
+    View::new()
+        .class(harness_class("parity-alert-dialog-row mt-6", harness))
+        .child(
+            AlertDialog::new("Delete account")
+                .title("Are you absolutely sure?")
+                .description(
+                    "This action cannot be undone. This will permanently delete your account.",
+                )
+                .on_cancel(|| {})
+                .on_action(|| {})
+                .class(harness_class("parity-alert-dialog", harness)),
+        )
+}
+
 /// #483: the DOM pane (`mikui.html`/`shadcn.html`) gets its uniform page
 /// margin for free from `body { padding: 24px }` in each page's own CSS —
 /// it applies identically to the Card and to every sibling below it since
@@ -753,6 +774,9 @@ pub fn canvas_root(harness: bool) -> View {
         .child(input_otps(harness))
         .child(commands(harness))
         .child(context_menus(harness))
+        // #672 round 2: appended after every pre-existing row, same
+        // convention #580/#582 established above.
+        .child(alert_dialogs(harness))
 }
 
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
@@ -763,9 +787,9 @@ pub fn canvas_root(harness: bool) -> View {
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
     use super::{
-        accordions, alerts, avatars, badges, breadcrumbs, buttons, card, collapsibles, commands,
-        context_menus, input_otps, inputs, paginations, scroll_area, skeletons, sliders,
-        toggle_groups, toggles,
+        accordions, alert_dialogs, alerts, avatars, badges, breadcrumbs, buttons, card,
+        collapsibles, commands, context_menus, input_otps, inputs, paginations, scroll_area,
+        skeletons, sliders, toggle_groups, toggles,
     };
     use wasm_bindgen::prelude::*;
 
@@ -801,6 +825,9 @@ mod web {
             .child(input_otps(true))
             .child(commands(true))
             .child(context_menus(true))
+            // #672 round 2: appended last, same order as `canvas_root()`
+            // above, so both panes stay in lockstep.
+            .child(alert_dialogs(true))
             .run()
     }
 }
@@ -1848,12 +1875,13 @@ mod tests {
         }
         assert_eq!(cards, 1, "exactly one Card node");
         assert_eq!(
-            button_count, 23,
+            button_count, 25,
             "card footer (2) + button row (4) + #582's collapsible (2) \
              and accordion (2) trigger buttons + pagination's 7 buttons \
              (prev/next + 5 page numbers for page 5 of 20) + command's 3 \
              item buttons (Apple/Banana/Cherry) + context menu's 3 item \
-             buttons (Copy/Paste/Delete)"
+             buttons (Copy/Paste/Delete) + #672 round 2's alert dialog's \
+             2 buttons (Cancel/Action)"
         );
     }
 
@@ -2870,7 +2898,7 @@ mod tests {
             DomMatch(f32),
             KnownGap(f32),
         }
-        let expectations: [(&str, RowParity); 18] = [
+        let expectations: [(&str, RowParity); 19] = [
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
@@ -2896,6 +2924,11 @@ mod tests {
             // the same real `btn`/`h-9` (36px) recipe `button-row`'s own
             // `DomMatch` above already pins, not a gap of its own.
             ("context-menu-row", RowParity::DomMatch(36.0)),
+            // #672 round 2: same reasoning as `context-menu-row` just
+            // above — closed by default, content collapses to zero, so
+            // this row is just the trigger `<button>`'s own real
+            // `btn`/`h-9` (36px) height.
+            ("alert-dialog-row", RowParity::DomMatch(36.0)),
         ];
 
         assert_eq!(
@@ -2930,14 +2963,17 @@ mod tests {
         // other amount (which would mean an unrelated row also shifted).
         let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 1874.0).abs() < 0.5,
+            (natural_height - 1934.0).abs() < 0.5,
             "natural content height must reflect the post-#525-fix row \
              heights (966, see git history for that figure's own \
              breakdown) plus #582's ten new rows: 10 * mt-6 margins \
              (240) + their own heights (alert 136 + skeleton 44 + \
              breadcrumb 20 + avatar 20 + collapsible 100 + accordion 92 \
              + pagination 36 + input-otp 40 + command 144 + context menu \
-             36 (closed by default) = 668) = 1874, got {natural_height}"
+             36 (closed by default) = 668) = 1874, plus #672 round 2's \
+             alert-dialog row (closed by default, same shape as context \
+             menu): mt-6 margin (24) + its own height (36) = 60, giving \
+             1934, got {natural_height}"
         );
     }
 

@@ -283,11 +283,12 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            18,
+            19,
             "canvas_root's own card + button row + input row + scroll area \
              + #580's badge/toggle/slider/toggle-group rows + #582's \
              alert/skeleton/breadcrumb/avatar/collapsible/accordion/\
-             pagination/input-otp/command/context-menu rows"
+             pagination/input-otp/command/context-menu rows + #672 round \
+             2's alert-dialog row"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
