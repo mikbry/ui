@@ -1384,6 +1384,24 @@ fn table_column_plan(
             }
         }
     }
+    // #274 review round 5: `distribute_main_axis` only ever consults
+    // `ceiling` while handing out *extra* free space to growers — it
+    // never re-examines a column's starting `basis` against its own
+    // ceiling. A column whose widest cell sets an explicit `w-*` (basis)
+    // while another row's *same* column sets a tighter `max-w-*`
+    // (ceiling) therefore kept its raw, unclamped basis as the column's
+    // resolved width — e.g. `w-20` (basis 80) next to `max-w-10`
+    // (ceiling 40) resolved the whole column at 80, which the `max-w-10`
+    // cell then had to silently re-clamp back down to 40 for *itself*
+    // inside `layout_container`'s own `force_width` path, desyncing that
+    // one cell's rendered box from the column width every other cell (and
+    // `row_width`'s own accounting) used. Clamping `basis` to `ceiling`
+    // here — once, for every consumer (`layout_table`, `table_natural_width`,
+    // `table_min_content_width` alike) — means the column's resolved width
+    // can never conflict with a narrower `max-w-*` cell to begin with.
+    for j in 0..max_cols {
+        basis[j] = basis[j].min(ceiling[j]);
+    }
 
     TableColumnPlan {
         section_rows,
@@ -1586,6 +1604,16 @@ fn layout_table(
     // section/row, same conservative aggregation `plan.col_gap` already
     // uses, so no row's own padding is ever double-counted (once here,
     // implicitly again were a per-row budget used instead).
+    //
+    // #274 review round 5: that same shared `plan.sec_pad_x`/`row_pad_x`
+    // must also be what *placement* insets every section/row's own cells
+    // by below, not each section's/row's own actual padding — negotiating
+    // columns against the conservative (max-across-rows) padding but then
+    // starting a less-padded row's cursor from its own smaller inset
+    // handed that row "free" extra space the negotiation never accounted
+    // for, shifting its columns relative to every other row's (e.g. a
+    // lone `px-4` row's second column landing 16px to the right of every
+    // other row's). Same reasoning already applied to `col_gap` above.
     let budget = (inner_width - plan.sec_pad_x * 2.0 - plan.row_pad_x * 2.0).max(0.0);
     let col_widths = resolve_table_column_widths(tree, measure, viewport_width, &plan, budget);
     let col_gap = plan.col_gap;
@@ -1599,7 +1627,6 @@ fn layout_table(
             cursor_y += section_gap;
         }
         let sec_style = &tree.get(sec_id).expect("section must exist").resolved;
-        let sec_pad_x = padding_x_px(sec_style);
         let sec_pad_y = padding_y_px(sec_style);
         let row_gap_y = gap_px(sec_style, Direction::Column);
 
@@ -1610,12 +1637,14 @@ fn layout_table(
                 row_cursor_y += row_gap_y;
             }
             let row_style = &tree.get(row.id).expect("row must exist").resolved;
-            let row_pad_x = padding_x_px(row_style);
             let row_pad_y = padding_y_px(row_style);
 
             let mut cell_children: Vec<(NodeId, Point, ComputedNode)> =
                 Vec::with_capacity(row.cells.len());
-            let mut cursor_x = row_pad_x;
+            // #274 review round 5: start from the shared `plan.row_pad_x`
+            // (the max across every row), not this row's own padding —
+            // see the `budget` comment above for why the two must agree.
+            let mut cursor_x = plan.row_pad_x;
             let mut row_content_height = 0.0_f32;
             for (j, &cell_id) in row.cells.iter().enumerate() {
                 // #274 review round 4's P2: the gap used *here* must be
@@ -1637,7 +1666,7 @@ fn layout_table(
 
             let row_width = col_widths.iter().sum::<f32>()
                 + col_gap * col_widths.len().saturating_sub(1) as f32
-                + row_pad_x * 2.0;
+                + plan.row_pad_x * 2.0;
             let row_height = row_content_height + row_pad_y * 2.0;
             row_children.push((
                 row.id,
@@ -1651,11 +1680,16 @@ fn layout_table(
             row_cursor_y += row_height;
         }
 
-        let section_width = (inner_width - sec_pad_x * 2.0).max(0.0);
+        // #274 review round 5: the same shared-vs-own distinction above
+        // applies to a section's own horizontal padding too — a header
+        // with `px-*` and a body without it would otherwise misalign
+        // their columns exactly the way a padded row did against an
+        // unpadded one.
+        let section_width = (inner_width - plan.sec_pad_x * 2.0).max(0.0);
         let section_height = row_cursor_y + sec_pad_y;
         children.push((
             sec_id,
-            Point::new(sec_pad_x, cursor_y),
+            Point::new(plan.sec_pad_x, cursor_y),
             ComputedNode {
                 size: Size::new(section_width, section_height),
                 children: row_children,

@@ -796,6 +796,118 @@ mod tests {
     }
 
     #[test]
+    fn a_table_rows_second_column_lands_at_the_same_x_whether_or_not_that_row_has_its_own_padding()
+    {
+        // #274 review round 5: the column *budget* was already negotiated
+        // against the shared, max-across-rows padding (round 4's P2), but
+        // *placement* still started each row's own cursor from that row's
+        // own actual padding — a row with no padding at all got "free"
+        // extra room the negotiation never budgeted for, shifting its
+        // columns relative to a padded row's. Reproduces the review's own
+        // numbers: with a `px-4` row and a plain row, both `w-20`/`w-20`,
+        // the second column landed at 96px in the padded row and 80px in
+        // the other before this fix.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let w20 = || mikui_runtime::StyleClass::from_str("w-20".to_string());
+        let table = tree.push_table_unchecked(
+            root,
+            mikui_runtime::StyleClass::from_str("w-50".to_string()),
+        );
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let padded_row = tree.push_table_row_unchecked(
+            body,
+            mikui_runtime::StyleClass::from_str("px-4".to_string()),
+        );
+        let pr0 =
+            tree.push_table_cell_unchecked(padded_row, mikui_runtime::TableCellKind::Data, w20());
+        let pr1 =
+            tree.push_table_cell_unchecked(padded_row, mikui_runtime::TableCellKind::Data, w20());
+
+        let plain_row = tree.push_table_row_unchecked(body, empty_class());
+        let qr0 =
+            tree.push_table_cell_unchecked(plain_row, mikui_runtime::TableCellKind::Data, w20());
+        let qr1 =
+            tree.push_table_cell_unchecked(plain_row, mikui_runtime::TableCellKind::Data, w20());
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+        let padded_col1_x = result.get(pr1).unwrap().origin.x;
+        let plain_col1_x = result.get(qr1).unwrap().origin.x;
+        assert!(
+            (padded_col1_x - plain_col1_x).abs() < 0.01,
+            "both rows' second column must land at the same x regardless \
+             of which row has its own px-4 — got padded={padded_col1_x} plain={plain_col1_x}"
+        );
+        assert!(
+            (result.get(pr0).unwrap().origin.x - result.get(qr0).unwrap().origin.x).abs() < 0.01,
+            "first column must also start at the same x in both rows"
+        );
+    }
+
+    #[test]
+    fn a_tighter_max_w_on_one_rows_cell_caps_the_whole_columns_width_not_just_that_cell() {
+        // #274 review round 5: a column's resolved width came straight
+        // from its widest cell's own basis, with `ceiling` (the tightest
+        // `max-w-*` across every cell in that column) only ever consulted
+        // while handing out extra free space to growers — never applied
+        // to the basis itself. A `w-20` cell's 80px basis in one row and
+        // a `max-w-10` cell's 40px ceiling in another row's *same* column
+        // therefore resolved the column at 80px, which the `max-w-10`
+        // cell then had to silently shrink itself back down to 40px for,
+        // desyncing its own rendered box from the column every other
+        // cell (and the row's own width accounting) used.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let w20 = || mikui_runtime::StyleClass::from_str("w-20".to_string());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row_a = tree.push_table_row_unchecked(body, empty_class());
+        let a0 = tree.push_table_cell_unchecked(
+            row_a,
+            mikui_runtime::TableCellKind::Data,
+            mikui_runtime::StyleClass::from_str("max-w-10".to_string()),
+        );
+        let a1 = tree.push_table_cell_unchecked(row_a, mikui_runtime::TableCellKind::Data, w20());
+
+        let row_b = tree.push_table_row_unchecked(body, empty_class());
+        let b0 = tree.push_table_cell_unchecked(row_b, mikui_runtime::TableCellKind::Data, w20());
+        let b1 = tree.push_table_cell_unchecked(row_b, mikui_runtime::TableCellKind::Data, w20());
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+        let a0_width = result.get(a0).unwrap().size.width;
+        let b0_width = result.get(b0).unwrap().size.width;
+        assert!(
+            (a0_width - 40.0).abs() < 0.01,
+            "the max-w-10 cell must render at its own 40px ceiling, got {a0_width}"
+        );
+        assert!(
+            (b0_width - 40.0).abs() < 0.01,
+            "the column's other row's w-20 cell must be capped at the \
+             same 40px the column resolved to, not keep its own 80px \
+             basis, got {b0_width}"
+        );
+        let a1_x = result.get(a1).unwrap().origin.x;
+        let b1_x = result.get(b1).unwrap().origin.x;
+        assert!(
+            (a1_x - 40.0).abs() < 0.01 && (b1_x - 40.0).abs() < 0.01,
+            "the second column must start at x=40 in both rows, matching \
+             the first column's capped width, got a1_x={a1_x} b1_x={b1_x}"
+        );
+    }
+
+    #[test]
     fn max_w_4xl_container_goes_full_width_on_a_narrow_viewport() {
         let showcase = build_showcase_tree();
         let measure = FakeMeasure::new();

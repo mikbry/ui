@@ -31,7 +31,7 @@ use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, NodeId, NodeKind, ResolvedStyle, TableSectionKind,
     TextVariant,
 };
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthChar;
 
 /// Console-side projection of a runtime `Button` node.
 ///
@@ -1230,12 +1230,12 @@ fn push_table_lines(
     for section in &sections {
         for row in &section.rows {
             for (i, cell) in row.iter().enumerate() {
-                widths[i] = widths[i].max(UnicodeWidthStr::width(cell.as_str()));
+                widths[i] = widths[i].max(display_width(cell.as_str()));
             }
         }
     }
 
-    let sep_width = UnicodeWidthStr::width(TABLE_COLUMN_SEPARATOR);
+    let sep_width = display_width(TABLE_COLUMN_SEPARATOR);
     let total_sep_width = sep_width * column_count.saturating_sub(1);
     let budget = term_width.saturating_sub(total_sep_width);
 
@@ -1317,11 +1317,40 @@ fn sanitize_cell_text(s: String) -> String {
 /// untouched if it already fits — the final backstop `push_table_lines`
 /// applies to a fully-formatted row/rule string, see its own comment.
 fn clamp_line_width(s: String, max_width: usize) -> String {
-    if UnicodeWidthStr::width(s.as_str()) <= max_width {
+    if display_width(s.as_str()) <= max_width {
         s
     } else {
         fit_to_width(&s, max_width)
     }
+}
+
+/// `s`'s true terminal display width (#274 review round 5) — `widths[i]`'s
+/// own column negotiation, `fit_to_width`'s truncation, and this clamp's
+/// own fits-already check must all agree on exactly how wide a string
+/// is, the same "one shared measurement, not several that can drift"
+/// discipline `TableColumnPlan` already enforces for the px-based
+/// backends (#274 review round 4's P1). Plain [`UnicodeWidthStr::width`]
+/// measures a base glyph and a trailing emoji variation selector
+/// (`U+FE0F`) as two separate codepoints (1 + 0 = 1 column), but every
+/// terminal this project targets paints that *pair* as one double-width
+/// emoji glyph once the selector forces emoji presentation — undercounting
+/// it let a cell like `"♥️abc"` truncate to `"♥️…"`, which measured as 2
+/// columns by the old per-codepoint sum while actually painting 3.
+fn display_width(s: &str) -> usize {
+    let mut total = 0usize;
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if matches!(chars.peek(), Some('\u{FE0F}')) {
+            chars.next();
+            total += 2;
+        } else if matches!(chars.peek(), Some('\u{FE0E}')) {
+            chars.next();
+            total += UnicodeWidthChar::width(ch).unwrap_or(0).min(1);
+        } else {
+            total += UnicodeWidthChar::width(ch).unwrap_or(0);
+        }
+    }
+    total
 }
 
 /// Render one row's cells, each padded/truncated to its negotiated column
@@ -1340,7 +1369,7 @@ fn format_table_row(cells: &[String], widths: &[usize]) -> String {
 /// always returns a string exactly `width` display columns wide (`""` if
 /// `width` is `0`).
 fn fit_to_width(s: &str, width: usize) -> String {
-    let natural = UnicodeWidthStr::width(s);
+    let natural = display_width(s);
     if natural <= width {
         return format!("{s}{}", " ".repeat(width - natural));
     }
@@ -1350,12 +1379,25 @@ fn fit_to_width(s: &str, width: usize) -> String {
     let keep = width - 1;
     let mut truncated = String::new();
     let mut used = 0usize;
-    for ch in s.chars() {
-        let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
+        // #274 review round 5: a base glyph plus its trailing emoji
+        // variation selector is one unbreakable, double-width cluster for
+        // truncation purposes too — see `display_width`'s own doc.
+        let (cluster_len, cw) = if matches!(chars.peek(), Some('\u{FE0F}')) {
+            (2, 2)
+        } else if matches!(chars.peek(), Some('\u{FE0E}')) {
+            (2, UnicodeWidthChar::width(ch).unwrap_or(0).min(1))
+        } else {
+            (1, UnicodeWidthChar::width(ch).unwrap_or(0))
+        };
         if used + cw > keep {
             break;
         }
         truncated.push(ch);
+        if cluster_len == 2 {
+            truncated.push(chars.next().expect("peeked Some above"));
+        }
         used += cw;
     }
     format!("{truncated}{}…", " ".repeat(keep - used))
@@ -2543,7 +2585,7 @@ mod tests {
             layout,
             vec![
                 Line::TableHeaderRow(expected_header.clone()),
-                Line::TableRule("─".repeat(5 + 3 + UnicodeWidthStr::width(TABLE_COLUMN_SEPARATOR))),
+                Line::TableRule("─".repeat(5 + 3 + display_width(TABLE_COLUMN_SEPARATOR))),
                 Line::TableRow(expected_row0),
                 Line::TableRow(expected_row1),
                 Line::Spacer,
@@ -2662,7 +2704,49 @@ mod tests {
                     _ => None,
                 };
                 if let Some(text) = text {
-                    let width = UnicodeWidthStr::width(text.as_str());
+                    let width = display_width(text.as_str());
+                    assert!(
+                        width <= term_width,
+                        "term_width={term_width} produced a {width}-column-wide \
+                         line: {text:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn table_cells_with_an_emoji_variation_selector_never_exceed_the_terminal_width() {
+        // #274 review round 5: a base glyph followed by an emoji
+        // variation selector (`U+FE0F`) measured as 1 display column
+        // under plain per-codepoint `UnicodeWidthStr::width` (the base's
+        // own narrow width, plus 0 for the selector), but every terminal
+        // this project targets paints that pair as a double-width emoji
+        // glyph. `fit_to_width` truncated `"♥️abc"` to `"♥️…"` in a
+        // 2-column terminal by that old accounting, which *measured* as
+        // exactly 2 columns but actually painted 3 once the terminal gave
+        // the heart its real double-width emoji presentation.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let build = || {
+            Mikui::new().child(Table::new().row(CoreTableRow::new().cell(TableCell::text("♥️abc"))))
+        };
+
+        for term_width in 1..=10usize {
+            let app = build();
+            let mut layout = Vec::new();
+            let mut selectables = Vec::new();
+            walk_tree(
+                app.tree(),
+                &mut layout,
+                &mut selectables,
+                ScrollWindow::default(),
+                term_width,
+            );
+
+            for line in &layout {
+                if let Line::TableRow(text) = line {
+                    let width = display_width(text.as_str());
                     assert!(
                         width <= term_width,
                         "term_width={term_width} produced a {width}-column-wide \
