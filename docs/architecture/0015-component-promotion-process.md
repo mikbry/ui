@@ -433,22 +433,33 @@ clamp_all_scroll_pages`, not just the focused one) and the focus index
 itself back into range every time, since paging — or the tree's own
 `ScrollArea` count changing — can shrink either bound out from under
 an already-advanced cursor. `selected_index` gets a stronger guarantee
-than a plain clamp: every `Selectable` carries a `stable_order` —
-its position in a single running, full (unwindowed) depth-first walk
-order, assigned once per control regardless of which page any
-`ScrollArea` currently shows — and `build_layout` re-finds the
-previously-selected control by that identity, snapping `selected_index`
-onto its new position rather than trusting the old raw index to still
-point at it. A raw clamp alone broke this: paging one `ScrollArea`
-changes how many lines/controls it contributes to the flattened list,
-which shifts the position of every control that follows it in
-tree-walk order even when *their own* area never paged at all —
-selecting a control in a later area, then paging an earlier one,
-could silently move the selection onto a different, unrelated control
-several rows away. The plain clamp is still the fallback once no
-control with a matching identity exists in the rebuilt list at all
-(the previously-selected control itself scrolled out of its own
-area's window, or there was no previous selection to preserve).
+than a plain clamp: every `Selectable` carries a persistent
+`SelectableId` (`Selectable::id`) — a `Button`/`TextField`/`Toggle`/
+`Slider`/`SegmentedSelect`'s own runtime tree `NodeId`, or for a
+`MenuList` item (which has no `NodeId` of its own, only a slot in its
+owning menu's packed JSON props) that menu's `NodeId` paired with the
+item's index — and `build_layout` re-finds the previously-selected
+control by that identity, snapping `selected_index` onto its new
+position rather than trusting the old raw index to still point at it.
+A raw clamp alone broke this: paging one `ScrollArea` changes how many
+lines/controls it contributes to the flattened list, which shifts the
+position of every control that follows it in tree-walk order even when
+*their own* area never paged at all — selecting a control in a later
+area, then paging an earlier one, could silently move the selection
+onto a different, unrelated control several rows away. An interim fix
+tried a recomputed traversal ordinal instead of a raw index, which
+traded one recomputed-identity bug for another: removing *any* control
+anywhere in the tree — even one on a hidden page of a completely
+different area — reassigned every later control's ordinal the same
+way paging did, so the same kind of silent wrong-selection could still
+happen, just via a different trigger. Deriving identity from the
+node itself rather than recomputing it from the current tree/layout
+shape is immune to both: neither an unrelated area's pagination nor an
+unrelated tree mutation elsewhere changes a control's own `NodeId`. The
+plain clamp is still the fallback once no control with a matching
+identity exists in the rebuilt list at all (the previously-selected
+control itself scrolled out of its own area's window, was removed from
+the tree entirely, or there was no previous selection to preserve).
 
 A `ScrollArea` nested inside another one's window renders its full
 flattened content transparently — exactly the plain-`View` pass-

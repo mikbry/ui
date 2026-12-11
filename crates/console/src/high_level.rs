@@ -445,19 +445,23 @@ impl Mikui {
     fn build_layout(&mut self) {
         let (_, height) = self.app.renderer().size();
         // Review follow-up to #345: capture which control is actually
-        // selected, by stable identity, before `self.selectables` is
-        // thrown away and rebuilt below — a raw index alone can't survive
-        // that rebuild unchanged. Paging a *different*, earlier top-level
-        // `ScrollArea` changes how many lines/controls that area
-        // contributes to the flattened `Vec<Selectable>` this build
-        // produces, which shifts the position of every control that
-        // follows it even though nothing about *their* own area changed
-        // at all — `Selectable::stable_order` is exactly the identity
-        // that doesn't shift along with it (see its own doc).
+        // selected, by persistent identity, before `self.selectables` is
+        // thrown away and rebuilt below — neither a raw index nor a
+        // recomputed traversal ordinal (this fix's own predecessor)
+        // survives that rebuild unchanged. A raw index drifts whenever an
+        // unrelated top-level `ScrollArea` pages to a differently-sized
+        // window; a traversal ordinal drifts whenever *any* control
+        // anywhere in the tree is added or removed, even one on a hidden
+        // page of a different area — both are the same root cause
+        // (identity recomputed from the current tree/layout shape) hit
+        // two different ways. `SelectableId` carries identity from the
+        // tree node itself instead, so there's nothing to recompute and
+        // nothing for an unrelated change elsewhere to shift (see its own
+        // doc).
         let selected_identity = self
             .selectables
             .get(self.app.selected_index())
-            .map(Selectable::stable_order);
+            .map(Selectable::id);
 
         let (layout, selectables, stats) =
             build_layout_for_height(self.core.tree(), self.app.scroll_pages(), height);
@@ -472,13 +476,12 @@ impl Mikui {
         // trusting its old positional index to still point at it. Only
         // falls back to the plain clamp (the pre-fix behavior) when that
         // control genuinely isn't in the new list at all — e.g. it
-        // scrolled out of its *own* area's visible page, or there was no
-        // previous selection to preserve (the very first build).
-        match selected_identity.and_then(|identity| {
-            selectables
-                .iter()
-                .position(|s| s.stable_order() == identity)
-        }) {
+        // scrolled out of its *own* area's visible page, it was removed
+        // from the tree entirely, or there was no previous selection to
+        // preserve (the very first build).
+        match selected_identity
+            .and_then(|identity| selectables.iter().position(|s| s.id() == identity))
+        {
             Some(new_index) => self.app.set_selected_index(new_index),
             None => self.app.clamp_selected_index(selectables.len()),
         }
@@ -1667,6 +1670,7 @@ mod tests {
         use crossterm::style::Attribute;
 
         let button = crate::components::ConsoleButton {
+            node: mikui_runtime::NodeId::from_raw(0, 0),
             label: "Save".to_string(),
             variant: ButtonVariant::Primary,
             on_press: None,
@@ -1674,7 +1678,6 @@ mod tests {
             disabled: false,
             dimmed: true,
             scroll_area: None,
-            stable_order: 0,
         };
 
         let plain = button_styled_content(&button, true);
@@ -1691,6 +1694,7 @@ mod tests {
     #[test]
     fn dim_if_is_a_no_op_when_not_dimmed() {
         let button = crate::components::ConsoleButton {
+            node: mikui_runtime::NodeId::from_raw(0, 0),
             label: "Save".to_string(),
             variant: ButtonVariant::Primary,
             on_press: None,
@@ -1698,7 +1702,6 @@ mod tests {
             disabled: false,
             dimmed: false,
             scroll_area: None,
-            stable_order: 0,
         };
         let plain = button_styled_content(&button, false);
         let content = dim_if(plain.clone(), button.dimmed);
@@ -2065,7 +2068,6 @@ mod tests {
             invalid: false,
             dimmed: false,
             scroll_area: None,
-            stable_order: 0,
         };
         for selected in [true, false] {
             let styled = text_field_styled_content(&field, selected, false);
@@ -2085,7 +2087,6 @@ mod tests {
             invalid: true,
             dimmed: false,
             scroll_area: None,
-            stable_order: 0,
         };
         let styled = text_field_styled_content(&field, false, false);
         assert!(
@@ -2106,7 +2107,6 @@ mod tests {
             invalid: false,
             dimmed: false,
             scroll_area: None,
-            stable_order: 0,
         };
         let styled = text_field_styled_content(&field, false, false);
         assert!(styled.content().contains("Email"));
@@ -2123,7 +2123,6 @@ mod tests {
             invalid: false,
             dimmed: false,
             scroll_area: None,
-            stable_order: 0,
         };
         let editing = text_field_styled_content(&field, true, true);
         let not_editing = text_field_styled_content(&field, true, false);
@@ -2144,7 +2143,6 @@ mod tests {
             invalid: false,
             dimmed: false,
             scroll_area: None,
-            stable_order: 0,
         };
         let editing = text_field_styled_content(&field, true, true);
         assert_eq!(editing.content(), "[a\u{2588}c]");
@@ -2742,6 +2740,77 @@ mod tests {
              must still point at it, not silently jump to a different control \
              several rows away just because area A's own page (and thus its \
              contribution to the flattened selectables list) changed size"
+        );
+    }
+
+    /// Depth-first search of `tree` for a `Button` node with this exact
+    /// `label`, returning its `NodeId` — a test-only way to reach a node
+    /// the test never captured an id for at construction time (the
+    /// `mikui_core::components` builder API hands back the modified
+    /// parent, not each child's own id).
+    fn find_button_node_id(tree: &mikui_runtime::AppTree, label: &str) -> mikui_runtime::NodeId {
+        fn walk(
+            tree: &mikui_runtime::AppTree,
+            id: mikui_runtime::NodeId,
+            label: &str,
+        ) -> Option<mikui_runtime::NodeId> {
+            let node = tree.get(id)?;
+            if let mikui_runtime::NodeKind::Button(b) = &node.kind {
+                if b.label == label {
+                    return Some(id);
+                }
+            }
+            node.children
+                .iter()
+                .find_map(|&child| walk(tree, child, label))
+        }
+        walk(tree, tree.root(), label)
+            .unwrap_or_else(|| panic!("no Button labeled {label:?} found in the tree"))
+    }
+
+    /// Review follow-up to #345, round 2. The first fix for the cross-area
+    /// paging bug above replaced the raw positional index with a
+    /// *recomputed traversal ordinal* (`stable_order`, since replaced by
+    /// `SelectableId`'s persistent `NodeId`) — which drifted too, just
+    /// under a different trigger: reassigning that ordinal to every
+    /// control from a single running counter means removing *any*
+    /// control anywhere in the tree, even one on a hidden page of a
+    /// completely different area that was never visible, shifts every
+    /// later control's ordinal. Same root cause as the paging bug
+    /// (identity recomputed from the current tree/layout shape) hit a
+    /// different way, not a new one.
+    ///
+    /// Reproduced directly: two sibling `ScrollArea`s of 25 buttons each,
+    /// select B1, then remove A24 — hidden, off area A's own current
+    /// page — from the tree entirely (as a host's own callback mutating
+    /// the tree in response to some action might). Area B's own visible
+    /// list never changed at all, so the selection must still point at
+    /// B1.
+    #[test]
+    fn removing_a_hidden_button_in_a_different_scroll_area_does_not_move_the_selection() {
+        let mut app = two_sibling_scroll_areas_with_25_rows_each();
+        app.build_layout();
+
+        let b1_index = app
+            .selectables
+            .iter()
+            .position(|s| s.label() == "B1")
+            .expect("B1 must be a selectable on area B's first page");
+        app.app.set_selected_index(b1_index);
+
+        let a24 = find_button_node_id(app.core.tree(), "A24");
+        app.core
+            .tree_mut()
+            .remove_node(a24)
+            .expect("A24 must exist in the tree to be removed");
+        app.build_layout();
+
+        assert_eq!(
+            app.selectables[app.app.selected_index()].label(),
+            "B1",
+            "removing an unrelated, hidden button in a different ScrollArea \
+             must not move the selection off B1 — area B's own visible list \
+             never changed at all"
         );
     }
 
