@@ -79,6 +79,13 @@ pub enum RenderLane {
     /// later drawable lane's geometry/alpha until the matching
     /// `PopTransform`.
     Transform,
+    /// `Primitive::PushLayer`/`Primitive::PopLayer` markers (#533). Carries
+    /// no geometry of its own, like `Clip` — the native renderer redirects
+    /// every drawable lane between the two markers into an offscreen
+    /// scratch layer instead of drawing anything itself, then composites
+    /// that whole layer back at `PopLayer`. See [`crate::types::
+    /// DisabledLayerMarker`].
+    Layer,
 }
 
 /// One ordered draw command: a lane plus the contiguous `Scene::primitives`
@@ -104,6 +111,8 @@ pub enum RenderCommand {
     Clip(Range<usize>),
     /// Transform markers (#267) for `primitives[range]`.
     Transform(Range<usize>),
+    /// Layer markers (#533) for `primitives[range]`.
+    Layer(Range<usize>),
 }
 
 impl RenderCommand {
@@ -119,6 +128,7 @@ impl RenderCommand {
             RenderCommand::Shadow(_) => RenderLane::Shadow,
             RenderCommand::Clip(_) => RenderLane::Clip,
             RenderCommand::Transform(_) => RenderLane::Transform,
+            RenderCommand::Layer(_) => RenderLane::Layer,
         }
     }
 
@@ -133,7 +143,8 @@ impl RenderCommand {
             | RenderCommand::Image(r)
             | RenderCommand::Shadow(r)
             | RenderCommand::Clip(r)
-            | RenderCommand::Transform(r) => r.clone(),
+            | RenderCommand::Transform(r)
+            | RenderCommand::Layer(r) => r.clone(),
         }
     }
 
@@ -148,6 +159,7 @@ impl RenderCommand {
             RenderLane::Shadow => RenderCommand::Shadow(range),
             RenderLane::Clip => RenderCommand::Clip(range),
             RenderLane::Transform => RenderCommand::Transform(range),
+            RenderLane::Layer => RenderCommand::Layer(range),
         }
     }
 }
@@ -201,6 +213,11 @@ pub fn classify_primitive(primitive: &Primitive) -> RenderLane {
         // change, so a drawable lane's coalesced primitive range is never
         // pushed/popped mid-range — see `RenderLane::Transform`'s own doc.
         Primitive::PushTransform(_) | Primitive::PopTransform => RenderLane::Transform,
+        // Layer markers (#533) are never tessellated or drawn either — they
+        // only drive which pass target the renderer draws into between
+        // them — so they get their own lane rather than riding along with
+        // `UiTriangles` or `Clip`.
+        Primitive::PushLayer(_) | Primitive::PopLayer => RenderLane::Layer,
     }
 }
 

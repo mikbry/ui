@@ -499,6 +499,9 @@ fn cross_provider_slug_and_bitmap_fallback_compose_in_order() {
                 RenderCommand::Transform(_) => {
                     panic!("test scene has no Transform primitives; Transform command unexpected");
                 }
+                RenderCommand::Layer(_) => {
+                    panic!("test scene has no Layer primitives; Layer command unexpected");
+                }
             }
         }
     }

@@ -136,6 +136,42 @@ pub struct Backdrop {
     pub tint: Color,
 }
 
+/// Open an offscreen-layer-compositing scope (#533): everything pushed after
+/// this, up to the matching [`Primitive::PopLayer`], paints into a
+/// transparent scratch layer instead of the live target; at the matching
+/// `PopLayer` that whole already-rendered layer composites over the real
+/// backdrop in one step — exactly what CSS `opacity: 0.5` does to an
+/// element's own (opaque) subtree, and the structural fix issue #533's own
+/// "Corrected model" section proposes for a disabled widget's bake, instead
+/// of patching each layer's dimming formula against a CPU-predicted
+/// backdrop one at a time.
+///
+/// A marker, not a container (mirrors [`Primitive::PushClip`]/
+/// [`Primitive::PopClip`]'s own shape) — the primitives between the two
+/// markers are ordinary `Quad`/`Text`/`VectorPath`/etc. primitives at their
+/// real, *enabled*-looking colors, so they classify, Slug-expand, and
+/// tessellate through every existing path unchanged; only the render
+/// pipeline's own pass target is redirected for that span. Native-only (like
+/// [`Primitive::Backdrop`]'s real blur): [`crate::render::embedded::EmbeddedRenderer`]
+/// has no offscreen-texture/frame-sampling capability to run this with (see
+/// that module's own "What it does not (yet) support" doc), so it treats
+/// both markers as a no-op and draws the primitives between them directly,
+/// at their enabled look, with no dimming applied — callers must not push
+/// this pair for a scene an `EmbeddedRenderer`-backed host will draw; see
+/// `crate::walker::WalkOptions::supports_disabled_layers`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DisabledLayerMarker {
+    /// The layer's own bounding rect, logical-pixel scene space like every
+    /// other geometry value here (ADR 0006 §"Viewport units contract") —
+    /// what [`Primitive::PopLayer`]'s composite draw is scissored to
+    /// (intersected with whatever clip scope is already active, same rule
+    /// [`Primitive::PushClip`] follows). Must contain every primitive pushed
+    /// between the two markers; a primitive painting outside it is clipped
+    /// away by the composite step even though it drew into the scratch
+    /// layer fine.
+    pub rect: Rect,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stroke {
     pub color: Color,
@@ -310,6 +346,14 @@ pub enum Primitive {
     PushTransform(NodeTransform),
     /// End the most recently opened [`Primitive::PushTransform`] scope.
     PopTransform,
+    /// Open an offscreen-layer-compositing scope (#533). See
+    /// [`DisabledLayerMarker`]'s own doc for the full contract.
+    PushLayer(DisabledLayerMarker),
+    /// Close the most recently opened [`Primitive::PushLayer`] scope,
+    /// compositing everything painted since over the real backdrop at
+    /// shadcn's `disabled:opacity-50` group opacity. See
+    /// [`DisabledLayerMarker`]'s own doc.
+    PopLayer,
 }
 
 /// The local (not yet composed with an ancestor's) rotation/scale/opacity a
@@ -1276,6 +1320,17 @@ impl Scene {
     /// Close the most recently opened [`Scene::push_transform`] scope.
     pub fn pop_transform(&mut self) {
         self.push(Primitive::PopTransform);
+    }
+
+    /// Open an offscreen-layer-compositing scope (#533): see
+    /// [`Primitive::PushLayer`]/[`DisabledLayerMarker`].
+    pub fn push_layer(&mut self, rect: Rect) {
+        self.push(Primitive::PushLayer(DisabledLayerMarker { rect }));
+    }
+
+    /// Close the most recently opened [`Scene::push_layer`] scope.
+    pub fn pop_layer(&mut self) {
+        self.push(Primitive::PopLayer);
     }
 
     pub fn shadow(&mut self, shadow: Shadow) {

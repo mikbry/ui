@@ -282,7 +282,12 @@ fn group_opacity_lerp(visible: Color, backdrop: Color) -> Color {
 /// a cross-draw GPU blend varying by target like everything else, with no
 /// in-shader step to mirror separately.
 #[cfg(not(feature = "slug"))]
-fn visible_border(stroke: Color, fill: Color, backdrop: Color, cross_draw_space: BlendSpace) -> Color {
+fn visible_border(
+    stroke: Color,
+    fill: Color,
+    backdrop: Color,
+    cross_draw_space: BlendSpace,
+) -> Color {
     let in_shader = linear_premultiplied_over(stroke, fill);
     composite_over(in_shader, backdrop, cross_draw_space)
 }
@@ -319,7 +324,12 @@ fn linear_premultiplied_over(top: Color, bottom: Color) -> Color {
 /// `cross_draw_space` is the real per-target space the (fill+stroke)-combined
 /// draw's own GPU blend over `backdrop` runs in.
 #[cfg(not(feature = "slug"))]
-fn disabled_dim_border(stroke: Color, fill: Color, backdrop: Color, cross_draw_space: BlendSpace) -> Color {
+fn disabled_dim_border(
+    stroke: Color,
+    fill: Color,
+    backdrop: Color,
+    cross_draw_space: BlendSpace,
+) -> Color {
     if stroke.a <= 0.0 {
         return stroke;
     }
@@ -1538,8 +1548,13 @@ mod tests {
         let backdrop = Color::from_srgb(1.0, 1.0, 1.0);
 
         let visible_fill_srgb = composite_over(fill, backdrop, BlendSpace::SrgbDirect);
-        let fixed =
-            disabled_stroke_color(stroke, fill, visible_fill_srgb, backdrop, BlendSpace::SrgbDirect);
+        let fixed = disabled_stroke_color(
+            stroke,
+            fill,
+            visible_fill_srgb,
+            backdrop,
+            BlendSpace::SrgbDirect,
+        );
 
         // The pre-#533 formula: the in-shader mix ran in `SrgbDirect` too.
         let buggy = disabled_dim(stroke, visible_fill_srgb, backdrop, BlendSpace::SrgbDirect);
