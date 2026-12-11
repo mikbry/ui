@@ -16,8 +16,8 @@ use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
 use crate::components::{
-    walk_tree, ConsoleBadgeVariant, ConsoleSegmentedSelect, ConsoleSlider, ConsoleToggle, Line,
-    ScrollWindow, Selectable,
+    walk_tree, ConsoleBadgeVariant, ConsoleCheckbox, ConsoleSegmentedSelect, ConsoleSlider,
+    ConsoleToggle, Line, ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -210,6 +210,12 @@ impl Mikui {
                         Some(Selectable::TextField(field)) if !field.disabled => {
                             self.editing = true;
                         }
+                        // Space-only, like native `<input type="checkbox">`
+                        // and `mikui_core::headless::Checkbox::
+                        // handle_key_down` — Enter is reserved for form
+                        // submission, unlike `Toggle`, which activates on
+                        // both (see `ConsoleCheckbox`'s own doc).
+                        Some(Selectable::Checkbox(_)) => {}
                         _ => self.activate_selected(),
                     },
                     KeyCode::Char(' ') => self.activate_selected(),
@@ -283,6 +289,27 @@ impl Mikui {
             // `ConsoleToggle::checked` (what `render`'s `Line::Toggle` arm
             // actually reads) goes stale until some unrelated action
             // happens to trigger a rebuild.
+            self.core.tree_mut().mark_dirty();
+            if let Some(action_id) = action_id {
+                let ctx = self.core.tree().actions().fire(action_id);
+                if ctx.is_dirty() {
+                    self.core.tree_mut().mark_dirty();
+                }
+            }
+            self.build_layout();
+            return;
+        }
+
+        if let Selectable::Checkbox(checkbox) = selectable {
+            if checkbox.disabled {
+                return;
+            }
+            let node = checkbox.node;
+            let action_id = mikui_core::components::checkbox::activate(self.core.tree_mut(), node);
+            // Same unconditional-rebuild reasoning as the `Toggle` arm
+            // above: `activate` already wrote the flipped `checked`/
+            // cleared `indeterminate` back to the tree even when
+            // `action_id` comes back `None`.
             self.core.tree_mut().mark_dirty();
             if let Some(action_id) = action_id {
                 let ctx = self.core.tree().actions().fire(action_id);
@@ -710,6 +737,20 @@ impl Mikui {
                         current_row += 1;
                     }
                 }
+                Line::Checkbox(index) => {
+                    if let Some(Selectable::Checkbox(checkbox)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                checkbox_styled_content(checkbox, is_selected),
+                                checkbox.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
                 Line::Slider(index) => {
                     if let Some(Selectable::Slider(slider)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
@@ -866,21 +907,21 @@ fn build_layout_for_height(
 /// duplicating each variant's text/color decision a second time.
 ///
 /// `None` for `Line::Spacer` (prints nothing, just advances the row), for
-/// the six `Selectable`-indexed, interactive variants (`Line::Button`/
-/// `Line::MenuListItem`/`Line::TextField`/`Line::Toggle`/`Line::Slider`/
-/// `Line::SegmentedSelect`), and for `Line::ScrollIndicator` (#345) — all
-/// seven read live state (cursor/edit-mode, or scroll focus) this helper has
-/// no access to, so `render()` handles each directly in its own dedicated
-/// match arm instead, comparing against `self.app` fresh on every call
-/// rather than anything baked into the `Line` at walk time (an earlier cut
-/// of #345 cached scroll focus in the `Line` itself and went stale the
-/// moment focus changed without a `build_layout()` rebuild — exactly the
-/// kind of bug this live-comparison pattern, already used for selection,
-/// avoids). `walk_children` never wraps any of these seven in
+/// the seven `Selectable`-indexed, interactive variants (`Line::Button`/
+/// `Line::MenuListItem`/`Line::TextField`/`Line::Toggle`/`Line::Checkbox`/
+/// `Line::Slider`/`Line::SegmentedSelect`), and for `Line::ScrollIndicator`
+/// (#345) — all eight read live state (cursor/edit-mode, or scroll focus)
+/// this helper has no access to, so `render()` handles each directly in its
+/// own dedicated match arm instead, comparing against `self.app` fresh on
+/// every call rather than anything baked into the `Line` at walk time (an
+/// earlier cut of #345 cached scroll focus in the `Line` itself and went
+/// stale the moment focus changed without a `build_layout()` rebuild —
+/// exactly the kind of bug this live-comparison pattern, already used for
+/// selection, avoids). `walk_children` never wraps any of these eight in
 /// `Line::Dimmed` in the first place (see that variant's own doc comment),
 /// so `render()`'s `Line::Dimmed` arm never actually calls this with one of
 /// them nested inside — a dimmed `ScrollIndicator` gets its own matching
-/// special case there instead (see that arm's own doc), and the other six
+/// special case there instead (see that arm's own doc), and the other seven
 /// dim through their own `ConsoleButton`/etc. struct's `dimmed` field and
 /// [`dim_if`] — see [`crate::components::ConsoleButton::dimmed`]'s doc.
 fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
@@ -921,6 +962,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::MenuListItem(_)
         | Line::TextField(_)
         | Line::Toggle(_)
+        | Line::Checkbox(_)
         | Line::Slider(_)
         | Line::SegmentedSelect(_)
         | Line::ScrollIndicator { .. }
@@ -1171,6 +1213,37 @@ fn toggle_styled_content(toggle: &ConsoleToggle, is_selected: bool) -> StyledCon
     let text = format!("[{mark}] {}", toggle.label);
 
     if toggle.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue().bold()
+    } else {
+        text.white()
+    }
+}
+
+/// Decide the styled text for one `Checkbox` row (#581): a bracketed
+/// mark — `[x]` checked, `[~]` indeterminate, `[ ]` neither — same
+/// no-color-terminal-legible reasoning as `toggle_styled_content`'s own
+/// mark. No label text (unlike `Toggle`'s own inline label) — see
+/// `ConsoleCheckbox`'s own doc for why; the caller pairs this row with a
+/// separate `Label`/`Text` row.
+fn checkbox_styled_content(checkbox: &ConsoleCheckbox, is_selected: bool) -> StyledContent<String> {
+    let mark = if checkbox.indeterminate {
+        '~'
+    } else if checkbox.checked {
+        'x'
+    } else {
+        ' '
+    };
+    let text = format!("[{mark}]");
+
+    if checkbox.disabled {
         return if is_selected {
             text.dark_grey().underlined()
         } else {
@@ -1986,6 +2059,75 @@ mod tests {
         };
         assert!(
             toggle.checked,
+            "the rebuilt selectable must reflect the flip even with no on_change"
+        );
+    }
+
+    #[test]
+    fn space_on_a_checkbox_flips_it_and_fires_on_change() {
+        // #581: `activate_selected`'s `Checkbox` special case drives
+        // `mikui_core::components::checkbox::activate`, mirroring the
+        // `Toggle` special case right above.
+        let seen = Rc::new(RefCell::new(None));
+        let seen_in = Rc::clone(&seen);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Checkbox::new()
+                .checked(false)
+                .on_change(move |checked| *seen_in.borrow_mut() = Some(checked)),
+        );
+        app.build_layout();
+
+        app.activate_selected();
+
+        let Selectable::Checkbox(checkbox) = &app.selectables[0] else {
+            panic!("expected a Checkbox selectable")
+        };
+        assert!(checkbox.checked, "Space must check the box");
+        assert_eq!(*seen.borrow(), Some(true));
+
+        app.activate_selected();
+        let Selectable::Checkbox(checkbox) = &app.selectables[0] else {
+            panic!("expected a Checkbox selectable")
+        };
+        assert!(
+            !checkbox.checked,
+            "a second activation must flip it back off"
+        );
+        assert_eq!(*seen.borrow(), Some(false));
+    }
+
+    #[test]
+    fn activate_selected_on_a_disabled_checkbox_is_a_no_op() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Checkbox::new()
+                .checked(false)
+                .disabled(true),
+        );
+        app.build_layout();
+
+        app.activate_selected();
+
+        let Selectable::Checkbox(checkbox) = &app.selectables[0] else {
+            panic!("expected a Checkbox selectable")
+        };
+        assert!(!checkbox.checked, "a disabled checkbox must not flip");
+    }
+
+    #[test]
+    fn a_checkbox_with_no_on_change_still_rebuilds_selectables_on_activation() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Checkbox::new().checked(false));
+        app.build_layout();
+
+        app.activate_selected();
+
+        let Selectable::Checkbox(checkbox) = &app.selectables[0] else {
+            panic!("expected a Checkbox selectable")
+        };
+        assert!(
+            checkbox.checked,
             "the rebuilt selectable must reflect the flip even with no on_change"
         );
     }
@@ -3227,6 +3369,7 @@ mod tests {
         assert!(simple_line_styled_content(&Line::MenuListItem(0)).is_none());
         assert!(simple_line_styled_content(&Line::TextField(0)).is_none());
         assert!(simple_line_styled_content(&Line::Toggle(0)).is_none());
+        assert!(simple_line_styled_content(&Line::Checkbox(0)).is_none());
         assert!(simple_line_styled_content(&Line::Slider(0)).is_none());
         assert!(simple_line_styled_content(&Line::SegmentedSelect(0)).is_none());
         assert!(simple_line_styled_content(&Line::ScrollIndicator {

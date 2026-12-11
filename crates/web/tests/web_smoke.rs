@@ -93,6 +93,30 @@ fn toggle_lowers_into_runtime_as_a_custom_toggle_node() {
 }
 
 #[test]
+fn checkbox_lowers_into_runtime_as_a_custom_checkbox_node() {
+    // #581: `mikui-web`'s DOM construction (`render_node`'s "checkbox"
+    // special-case) needs a real browser — see the module doc — but the
+    // lowering it consumes, and the write-back `mikui_core::components::
+    // checkbox::activate` helper every backend's activation path calls,
+    // are both host-runnable.
+    let core = mikui_core::components::Mikui::new()
+        .child(Checkbox::new().checked(true).indeterminate(false));
+
+    let mut checkboxes = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "checkbox" {
+                checkboxes += 1;
+                assert_eq!(props["checked"], serde_json::json!(true));
+                assert_eq!(props["indeterminate"], serde_json::json!(false));
+                assert_eq!(props["disabled"], serde_json::json!(false));
+            }
+        }
+    }
+    assert_eq!(checkboxes, 1);
+}
+
+#[test]
 fn slider_lowers_into_runtime_as_a_custom_slider_node() {
     // #580/#598: `mikui-web`'s DOM construction (`render_node`'s "slider"
     // special-case, a real `<input type="range">`) needs a real browser —

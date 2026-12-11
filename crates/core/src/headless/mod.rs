@@ -1,4 +1,5 @@
 pub mod button;
+pub mod checkbox;
 pub mod menu_list;
 pub mod segmented_select;
 pub mod slider;
@@ -8,6 +9,7 @@ pub mod toggle;
 pub mod traits;
 
 pub use button::*;
+pub use checkbox::*;
 pub use menu_list::*;
 pub use segmented_select::*;
 pub use slider::*;

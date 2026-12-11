@@ -938,6 +938,28 @@ pub struct ToggleStyle {
     pub label_gap: f32,
 }
 
+/// Concrete, resolved checkbox look-and-feel (#581): a square box with a
+/// border, filled solid once checked, with a small inset "indicator"
+/// quad distinguishing checked (a centered square) from indeterminate (a
+/// centered horizontal dash) — see
+/// [`crate::components::checkbox`]'s own doc for why this is quad-only
+/// rather than a drawn checkmark glyph (no icon atlas / bitmap-font glyph
+/// coverage to lean on for one yet).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CheckboxStyle {
+    pub idle_fill: Color,
+    pub checked_fill: Color,
+    pub border: Color,
+    pub border_width: f32,
+    pub corner_radius: f32,
+    /// Fill of the inner checked/indeterminate indicator — shadcn's own
+    /// `text-primary-foreground`, painted on top of `checked_fill`.
+    pub indicator_fill: Color,
+    /// Extra padding added to the hit rect, mirroring
+    /// [`ToggleStyle::hit_padding`].
+    pub hit_padding: f32,
+}
+
 /// Concrete, resolved segmented-select look-and-feel — one continuous pill
 /// track with a sliding highlight behind the selected segment.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1807,6 +1829,21 @@ impl WgpuTheme {
             hit_padding: 6.0,
             label_style: self.body_style(),
             label_gap: crate::components::TOGGLE_LABEL_GAP_PX,
+        }
+    }
+
+    /// Default checkbox look: a recessed-sunken idle box (matching
+    /// `toggle()`'s own idle-track tone), a primary-tinted fill once
+    /// checked, with the inner indicator painted in `primary_foreground`.
+    pub fn checkbox(&self) -> CheckboxStyle {
+        CheckboxStyle {
+            idle_fill: self.tokens.surface_sunken,
+            checked_fill: self.tokens.primary.with_alpha(0.9),
+            border: self.tokens.border.with_alpha(0.4),
+            border_width: self.tokens.spacing.stroke_width_hairline,
+            corner_radius: self.tokens.spacing.radius_tight,
+            indicator_fill: self.tokens.primary_foreground,
+            hit_padding: 6.0,
         }
     }
 

@@ -285,7 +285,10 @@ pub fn cursor_for_hit(
 /// copying the same `type_name == "toggle"` check and it only being
 /// applied to one of them.
 fn is_dynamically_activated_custom(type_name: &str) -> bool {
-    matches!(type_name, "toggle" | "segmented_select" | "slider")
+    matches!(
+        type_name,
+        "toggle" | "checkbox" | "segmented_select" | "slider"
+    )
 }
 
 /// Index of the segment at `cursor_x` within a `"segmented_select"`'s
@@ -340,6 +343,7 @@ pub fn dispatch_custom_click(
     };
     let action = match type_name.as_str() {
         "toggle" => mikui_core::components::toggle::activate(tree, node),
+        "checkbox" => mikui_core::components::checkbox::activate(tree, node),
         "segmented_select" => {
             let option_count = match tree.get(node).map(|n| &n.kind) {
                 Some(NodeKind::Custom { props, .. }) => props

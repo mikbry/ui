@@ -1134,6 +1134,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             return Measured::new(width, height);
         }
         let (default_width, default_height) = match type_name {
+            "checkbox" => (18.0, 18.0),
             "segmented_select" => {
                 let option_count = props
                     .get("options")

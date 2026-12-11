@@ -308,6 +308,17 @@
     cursor: not-allowed;
   }
 
+  /* `Checkbox` (#581): a native `<input type="checkbox">`, same
+     `accent-color` reasoning as `.toggle-input` above — no hand-painted
+     box/checkmark to theme. */
+  :where(.checkbox) {
+    accent-color: var(--primary, oklch(0.205 0 0));
+  }
+
+  :where(.checkbox:disabled) {
+    cursor: not-allowed;
+  }
+
   /* `Slider`: a native `<input type="range">`, same reasoning as
      `.toggle-input` above — `accent-color` themes the filled track/thumb
      without a hand-painted track/thumb of its own. */

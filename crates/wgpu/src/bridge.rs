@@ -285,6 +285,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::DotRenderer);
         registry.register(builtins::TooltipRenderer);
         registry.register(builtins::ToggleRenderer);
+        registry.register(builtins::CheckboxRenderer);
         registry.register(builtins::SegmentedSelectRenderer);
         registry.register(builtins::SliderRenderer);
         registry.register(builtins::SeparatorRenderer);
@@ -382,7 +383,8 @@ pub mod builtins {
         SLIDER_WIDTH_PX, TOOLTIP_GAP_PX,
     };
     use crate::theme::{
-        BadgeSize, BadgeVariant, DotSize, DotVariant, SegmentedStyle, SliderStyle, ToggleStyle,
+        BadgeSize, BadgeVariant, CheckboxStyle, DotSize, DotVariant, SegmentedStyle, SliderStyle,
+        ToggleStyle,
     };
     use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Rect, Size};
     use crate::walker::HitTestEntry;
@@ -828,6 +830,103 @@ pub mod builtins {
         }
     }
 
+    /// Built-in `Checkbox` renderer (#581). Like [`ToggleRenderer`], the
+    /// real action depends on which way the box is about to flip, so the
+    /// pushed [`HitTestEntry`] always carries `action: None` — see
+    /// `crate::pointer::is_dynamically_activated_custom`. Props:
+    ///
+    /// - `checked` (bool, default `false`)
+    /// - `indeterminate` (bool, default `false`)
+    /// - `disabled` (bool, default `false`) — dims the box by the same
+    ///   fixed alpha factor [`ToggleRenderer`] uses, and omits the hit
+    ///   entry's action
+    /// - `x`, `y` (number, optional) — absolute origin; defaults to the
+    ///   walker's current `(content_x, cursor_y)`
+    /// - `width`, `height` (number, optional) — defaults to `(18, 18)`
+    pub struct CheckboxRenderer;
+
+    impl WgpuRenderable for CheckboxRenderer {
+        fn type_name(&self) -> &str {
+            "checkbox"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let checked = props
+                .get("checked")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let indeterminate = props
+                .get("indeterminate")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(18.0);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(18.0);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let style = ctx.theme.checkbox();
+            let style = if disabled {
+                dim_checkbox_style(style, DISABLED_ALPHA_FACTOR)
+            } else {
+                style
+            };
+            let regions =
+                crate::components::checkbox(ctx.scene, rect, checked, indeterminate, &style);
+
+            ctx.hits.push(HitTestEntry {
+                rect: regions.hit_rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(style.corner_radius),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Dim every color in a [`CheckboxStyle`] by `factor`, mirroring
+    /// [`dim_toggle_style`]'s own per-field dim (geometry fields —
+    /// `border_width`, `corner_radius`, `hit_padding` — untouched).
+    fn dim_checkbox_style(style: CheckboxStyle, factor: f32) -> CheckboxStyle {
+        CheckboxStyle {
+            idle_fill: style.idle_fill.multiply_alpha(factor),
+            checked_fill: style.checked_fill.multiply_alpha(factor),
+            border: style.border.multiply_alpha(factor),
+            indicator_fill: style.indicator_fill.multiply_alpha(factor),
+            ..style
+        }
+    }
+
     /// Built-in `SegmentedSelect`/"Toggle Group" renderer (#580/#598).
     /// Like [`ToggleRenderer`], this is interactive: it registers one
     /// [`HitTestEntry`] covering the *whole* track rather than one per
@@ -1196,6 +1295,7 @@ mod tests {
         assert!(registry.has_renderer_for("dot"));
         assert!(registry.has_renderer_for("tooltip"));
         assert!(registry.has_renderer_for("toggle"));
+        assert!(registry.has_renderer_for("checkbox"));
         assert!(registry.has_renderer_for("segmented_select"));
         assert!(registry.has_renderer_for("slider"));
         assert!(registry.has_renderer_for("separator"));
@@ -1771,6 +1871,134 @@ mod tests {
         assert!(
             labeled_hits[0].rect.size.width > unlabeled_hits[0].rect.size.width,
             "a labeled toggle's hit entry must widen to cover the label too"
+        );
+    }
+
+    // ---- #581: Checkbox paints a box (+ indicator) and registers a hit entry ----
+
+    #[test]
+    fn checkbox_renderer_registers_a_hit_entry_with_no_fixed_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "checkbox");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "checked": true, "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("checkbox", &node, &props, &mut ctx)
+            .expect("checkbox dispatch ok");
+        let cursor_y = ctx.cursor_y;
+
+        assert_eq!(
+            hits.len(),
+            1,
+            "checkbox must register exactly one hit entry"
+        );
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None);
+        assert!(!hits[0].disabled);
+        assert_eq!(
+            cursor_y, 28.0,
+            "checkbox must advance the cursor past itself (y + default height 18)"
+        );
+    }
+
+    #[test]
+    fn checkbox_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "checkbox");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "checked": false, "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("checkbox", &node, &props, &mut ctx)
+            .expect("checkbox dispatch ok");
+
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].disabled);
+        assert_eq!(hits[0].action, None);
+    }
+
+    #[test]
+    fn checkbox_renderer_paints_an_indicator_only_when_checked_or_indeterminate() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "checkbox");
+        let node = tree.get(node_id).expect("node").clone();
+
+        let mut unchecked_scene = Scene::new(Size::new(400.0, 300.0));
+        let mut unchecked_hits: Vec<HitTestEntry> = Vec::new();
+        {
+            let mut ctx = render_ctx(
+                &tree,
+                &registry,
+                &mut unchecked_scene,
+                &theme,
+                &mut unchecked_hits,
+                &text_system,
+            );
+            registry
+                .render_custom_node("checkbox", &node, &serde_json::json!({}), &mut ctx)
+                .expect("checkbox dispatch ok");
+        }
+        assert_eq!(
+            unchecked_scene.primitives.len(),
+            1,
+            "unchecked paints only the box"
+        );
+
+        let mut checked_scene = Scene::new(Size::new(400.0, 300.0));
+        let mut checked_hits: Vec<HitTestEntry> = Vec::new();
+        {
+            let mut ctx = render_ctx(
+                &tree,
+                &registry,
+                &mut checked_scene,
+                &theme,
+                &mut checked_hits,
+                &text_system,
+            );
+            registry
+                .render_custom_node(
+                    "checkbox",
+                    &node,
+                    &serde_json::json!({ "checked": true }),
+                    &mut ctx,
+                )
+                .expect("checkbox dispatch ok");
+        }
+        assert_eq!(
+            checked_scene.primitives.len(),
+            2,
+            "checked paints the box plus an indicator"
         );
     }
 

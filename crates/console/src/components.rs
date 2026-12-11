@@ -141,6 +141,28 @@ pub struct ConsoleToggle {
     pub scroll_area: Option<NodeId>,
 }
 
+/// Console-side projection of a `"checkbox"` `NodeKind::Custom` node
+/// (#581) — same "carries its live `NodeId`, no precomputed
+/// `on_activate()`" shape as [`ConsoleToggle`], with one addition:
+/// `indeterminate`, a display-only flag rendered as `[~]` (vs. `[x]`/`[ ]`
+/// for checked/unchecked) but otherwise inert — Space always clears it,
+/// same as every other backend (see `mikui_core::headless::Checkbox`'s
+/// own doc). Unlike `Toggle`, console's checkbox has no inline label
+/// prop of its own (see `mikui_core::components::Checkbox`'s own doc) —
+/// callers pair it with a separate `Label`/`Text` row, so this struct
+/// carries none.
+#[derive(Clone, Debug)]
+pub struct ConsoleCheckbox {
+    pub node: NodeId,
+    pub checked: bool,
+    pub indeterminate: bool,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc.
+    pub scroll_area: Option<NodeId>,
+}
+
 /// Console-side projection of a `"slider"` `NodeKind::Custom` node
 /// (#580/#598).
 ///
@@ -260,6 +282,7 @@ pub enum Selectable {
     MenuItem(ConsoleMenuItem),
     TextField(ConsoleTextField),
     Toggle(ConsoleToggle),
+    Checkbox(ConsoleCheckbox),
     Slider(ConsoleSlider),
     SegmentedSelect(ConsoleSegmentedSelect),
 }
@@ -283,6 +306,7 @@ impl Selectable {
             Selectable::MenuItem(item) => item.on_select,
             Selectable::TextField(_) => None,
             Selectable::Toggle(_) => None,
+            Selectable::Checkbox(_) => None,
             Selectable::Slider(_) => None,
             Selectable::SegmentedSelect(_) => None,
         }
@@ -294,6 +318,7 @@ impl Selectable {
             Selectable::MenuItem(item) => &item.label,
             Selectable::TextField(field) => &field.value,
             Selectable::Toggle(toggle) => &toggle.label,
+            Selectable::Checkbox(_) => "",
             Selectable::Slider(_) => "",
             Selectable::SegmentedSelect(select) => select
                 .options
@@ -326,6 +351,7 @@ impl Selectable {
             Selectable::MenuItem(item) => item.scroll_area,
             Selectable::TextField(field) => field.scroll_area,
             Selectable::Toggle(toggle) => toggle.scroll_area,
+            Selectable::Checkbox(checkbox) => checkbox.scroll_area,
             Selectable::Slider(slider) => slider.scroll_area,
             Selectable::SegmentedSelect(select) => select.scroll_area,
         }
@@ -339,6 +365,7 @@ impl Selectable {
             Selectable::MenuItem(item) => SelectableId::MenuItem(item.menu_node, item.item_index),
             Selectable::TextField(field) => SelectableId::Node(field.node),
             Selectable::Toggle(toggle) => SelectableId::Node(toggle.node),
+            Selectable::Checkbox(checkbox) => SelectableId::Node(checkbox.node),
             Selectable::Slider(slider) => SelectableId::Node(slider.node),
             Selectable::SegmentedSelect(select) => SelectableId::Node(select.node),
         }
@@ -372,6 +399,12 @@ pub enum Line {
     /// Space/Enter on this row goes through `activate_selected`'s special
     /// case rather than `Selectable::on_activate`.
     Toggle(usize),
+    /// A `Checkbox` row (#581), referencing its [`Selectable::Checkbox`]
+    /// in the same unified cursor space — see that variant's own doc for
+    /// why Space (not Enter — see `mikui_core::headless::Checkbox`'s own
+    /// doc) on this row goes through `activate_selected`'s special case
+    /// rather than `Selectable::on_activate`.
+    Checkbox(usize),
     /// A `Slider` row (#580/#598), referencing its [`Selectable::Slider`]
     /// in the same unified cursor space — see that variant's own doc for
     /// why Left/Right (not Up/Down/Space/Enter) adjust it.
@@ -904,6 +937,27 @@ fn walk_children(
                 }));
                 layout.push(Line::Toggle(index));
             }
+            NodeKind::Custom { type_name, props } if type_name == "checkbox" => {
+                let index = selectables.len();
+                selectables.push(Selectable::Checkbox(ConsoleCheckbox {
+                    node: *child_id,
+                    checked: props
+                        .get("checked")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    indeterminate: props
+                        .get("indeterminate")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::Checkbox(index));
+            }
             NodeKind::Custom { type_name, props } if type_name == "slider" => {
                 let index = selectables.len();
                 selectables.push(Selectable::Slider(ConsoleSlider {
@@ -1039,6 +1093,9 @@ fn push_scroll_area_lines(
                 remap_selectable(*i, &scoped_selectables, selectables, Line::TextField)
             }
             Line::Toggle(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Toggle),
+            Line::Checkbox(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::Checkbox)
+            }
             Line::Slider(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Slider),
             Line::SegmentedSelect(i) => {
                 remap_selectable(*i, &scoped_selectables, selectables, Line::SegmentedSelect)
@@ -1698,6 +1755,45 @@ mod tests {
     }
 
     #[test]
+    fn walk_tree_produces_a_checkbox_selectable_carrying_its_node_id() {
+        // #581: like `Toggle`, a `Checkbox` carries its live `NodeId` (so
+        // `activate_selected`'s special case can write back to it) and
+        // never has a precomputed action to fire.
+        use mikui_core::components::Checkbox;
+
+        let app = Mikui::new().child(Checkbox::new().checked(true).indeterminate(false));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::Checkbox(0)]));
+        let Selectable::Checkbox(checkbox) = &selectables[0] else {
+            panic!("expected a Checkbox selectable")
+        };
+        assert!(checkbox.checked);
+        assert!(!checkbox.indeterminate);
+        assert!(!checkbox.disabled);
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a Checkbox never has a precomputed action to fire"
+        );
+
+        let node = app.tree().get(checkbox.node);
+        assert!(
+            node.is_some(),
+            "the carried NodeId must resolve in the tree"
+        );
+    }
+
+    #[test]
     fn walk_tree_produces_a_slider_selectable_carrying_its_node_id() {
         // #580/#598: like `Toggle`, a `Slider` carries its live `NodeId`
         // (so `Mikui::adjust_selected` can write back to it) and never
@@ -1857,6 +1953,7 @@ mod tests {
                 Selectable::Button(_) => panic!("expected only menu items"),
                 Selectable::TextField(_) => panic!("expected only menu items"),
                 Selectable::Toggle(_) => panic!("expected only menu items"),
+                Selectable::Checkbox(_) => panic!("expected only menu items"),
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
             })
@@ -1893,6 +1990,7 @@ mod tests {
                 Selectable::Button(_) => panic!("expected only menu items"),
                 Selectable::TextField(_) => panic!("expected only menu items"),
                 Selectable::Toggle(_) => panic!("expected only menu items"),
+                Selectable::Checkbox(_) => panic!("expected only menu items"),
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
             })
@@ -2435,6 +2533,55 @@ mod tests {
             "the inside toggle's own checked state, independent of the \
              outside one"
         );
+    }
+
+    /// Same collision class `scroll_area_toggle_does_not_collide_with_an_
+    /// outside_controls_index` guards against (#581: `push_scroll_area_
+    /// lines`'s remap `match` must also carry a `Line::Checkbox` arm).
+    #[test]
+    fn scroll_area_checkbox_does_not_collide_with_an_outside_controls_index() {
+        use mikui_core::components::Checkbox;
+
+        let app = Mikui::new()
+            .child(Checkbox::new().checked(true))
+            .child(mikui_core::components::ScrollArea::new().child(Checkbox::new().checked(false)));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            2,
+            "both the outside and the inside checkbox must get their own \
+             real, global selectable"
+        );
+        let checkbox_lines: Vec<usize> = layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::Checkbox(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(checkbox_lines.len(), 2);
+        assert_ne!(
+            checkbox_lines[0], checkbox_lines[1],
+            "the inside checkbox must not collide with the outside checkbox's index"
+        );
+
+        let Selectable::Checkbox(outside) = &selectables[checkbox_lines[0]] else {
+            panic!("expected the outside row to be a Checkbox selectable")
+        };
+        let Selectable::Checkbox(inside) = &selectables[checkbox_lines[1]] else {
+            panic!("expected the inside row to be a Checkbox selectable")
+        };
+        assert!(outside.checked);
+        assert!(!inside.checked);
     }
 
     /// Same collision `scroll_area_toggle_does_not_collide_with_an_

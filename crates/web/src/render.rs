@@ -314,6 +314,9 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "toggle" => {
             render_toggle(node, id, props, document, owner)?
         }
+        NodeKind::Custom { type_name, props } if type_name == "checkbox" => {
+            render_checkbox(node, id, props, document, owner)?
+        }
         // `"slider"`/`"segmented_select"` (#580/#598) are special-cased for
         // the same `id`/`owner` reason `"toggle"` above is.
         NodeKind::Custom { type_name, props } if type_name == "slider" => {
@@ -1011,6 +1014,86 @@ fn render_toggle(
 fn sync_toggle(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) {
     let id = NodeId::from_raw(index, generation);
     let action = mikui_core::components::toggle::activate(&mut owner.borrow_mut(), id);
+    let Some(action_id) = action else {
+        return;
+    };
+    let mut ctx = owner.borrow().actions().fire(action_id);
+    if ctx.is_dirty() {
+        owner.borrow_mut().mark_dirty();
+    }
+    ctx.drain_emitted();
+}
+
+/// Render a `"checkbox"` `NodeKind::Custom` node (#581) as a real
+/// `<input type="checkbox">` with no wrapper `<label>` — unlike
+/// [`render_toggle`], a checkbox is normally paired with a *separate*
+/// [`mikui_core::components::Label`] rather than carrying its own inline
+/// label text (see [`mikui_core::components::Checkbox`]'s own doc).
+///
+/// Leans on the browser's own native checkbox click-to-flip semantics,
+/// same choice [`render_toggle`] makes, with one addition: the native
+/// `indeterminate` property has no HTML *attribute* form (it only exists
+/// as a DOM property, unlike `checked`), so it is set imperatively via
+/// `set_indeterminate` right after construction. The `onchange` handler
+/// still calls [`mikui_core::components::checkbox::activate`] (via
+/// [`sync_checkbox`]) so the tree's own `checked`/`indeterminate` props
+/// and `on_change` firing go through the same single write-back path
+/// every other backend uses.
+fn render_checkbox(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let checked = props
+        .get("checked")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let indeterminate = props
+        .get("indeterminate")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let input = document
+        .create_element("input")?
+        .dyn_into::<web_sys::HtmlInputElement>()?;
+    input.set_type("checkbox");
+    let class = if node.class.raw().is_empty() {
+        "checkbox".to_string()
+    } else {
+        format!("checkbox {}", node.class.raw())
+    };
+    input.set_class_name(&class);
+    input.set_checked(checked);
+    input.set_indeterminate(indeterminate);
+    input.set_disabled(disabled);
+
+    if !disabled {
+        let owner = Rc::clone(owner);
+        let node_index = id.index();
+        let node_generation = id.generation();
+        let onchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_checkbox(&owner, node_index, node_generation);
+        }) as Box<dyn FnMut(_)>);
+        input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
+        onchange.forget();
+    }
+
+    Ok(input.into())
+}
+
+/// Drive `mikui_core::components::checkbox::activate` for the
+/// `"checkbox"` node at `(index, generation)` in `owner`, then fire
+/// whichever action it returns — the `onchange` half of
+/// [`render_checkbox`]'s write-back, mirroring [`sync_toggle`].
+fn sync_checkbox(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) {
+    let id = NodeId::from_raw(index, generation);
+    let action = mikui_core::components::checkbox::activate(&mut owner.borrow_mut(), id);
     let Some(action_id) = action else {
         return;
     };

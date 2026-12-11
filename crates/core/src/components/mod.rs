@@ -41,6 +41,7 @@ use mikui_runtime::{AppTree, ClassParseError, NodeId};
 pub mod badge;
 pub mod button;
 pub mod card;
+pub mod checkbox;
 pub mod image;
 pub mod label;
 pub mod menu_list;
@@ -56,6 +57,13 @@ pub mod view;
 pub use badge::*;
 pub use button::*;
 pub use card::*;
+// `checkbox`/`toggle` both name their write-back helper `activate` (same
+// convention `segmented_select`'s `select`/`select_next`/`select_previous`
+// follow, just not colliding by accident) — every call site reaches it
+// through the submodule path (`components::checkbox::activate`,
+// `components::toggle::activate`), never the flat `components::` glob, so
+// only the builder type itself needs re-exporting here.
+pub use checkbox::Checkbox;
 pub use image::*;
 pub use label::*;
 pub use menu_list::*;
@@ -65,7 +73,7 @@ pub use separator::*;
 pub use slider::*;
 pub use text::*;
 pub use text_field::*;
-pub use toggle::*;
+pub use toggle::Toggle;
 pub use view::*;
 
 /// Marker trait for every renderable component.
@@ -142,6 +150,7 @@ impl LoweringRegistry {
         reg.register::<MenuList>();
         reg.register::<Badge>();
         reg.register::<Toggle>();
+        reg.register::<Checkbox>();
         reg.register::<Slider>();
         reg.register::<SegmentedSelect>();
         reg.register::<Separator>();
