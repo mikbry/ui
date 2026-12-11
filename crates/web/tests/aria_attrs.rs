@@ -185,6 +185,10 @@ fn text_field_placeholder_names_the_field_when_there_is_no_native_label() {
         input.get_attribute("aria-label"),
         Some("name@example.com".to_string())
     );
+    assert!(
+        !input.has_attribute("data-mikui-generated-aria-label"),
+        "the internal fallback-tracking marker must never leak into the rendered DOM"
+    );
 }
 
 #[wasm_bindgen_test]
@@ -387,11 +391,42 @@ fn text_field_placeholder_does_not_override_a_label_rendered_by_a_sibling_in_the
     );
 }
 
-struct WrappingLabelRenderer;
+struct CustomFieldRenderer;
 
-impl CustomWebRenderable for WrappingLabelRenderer {
+impl CustomWebRenderable for CustomFieldRenderer {
     fn type_name(&self) -> &str {
-        "wrapping_label_stub"
+        "custom_field_stub"
+    }
+
+    fn render_custom(
+        &self,
+        document: &web_sys::Document,
+        props: &serde_json::Value,
+        _registry: &WebRendererRegistry,
+        _tree: &AppTree,
+    ) -> Result<web_sys::Element, JsValue> {
+        // A renderer this crate doesn't own, naming its own `<input>` on
+        // purpose — `aria-label` happens to equal `placeholder` by that
+        // renderer's own deliberate choice, not because this crate's
+        // `TextField` fallback produced it. Never routes through
+        // `apply_aria_attributes`, so it never carries the internal
+        // "generated fallback" marker a real `TextField` would.
+        let id = props.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let input = document.create_element("input")?;
+        if !id.is_empty() {
+            input.set_attribute("id", id)?;
+        }
+        input.set_attribute("placeholder", "name@example.com")?;
+        input.set_attribute("aria-label", "name@example.com")?;
+        Ok(input)
+    }
+}
+
+struct CustomFieldWrappedInLabelRenderer;
+
+impl CustomWebRenderable for CustomFieldWrappedInLabelRenderer {
+    fn type_name(&self) -> &str {
+        "custom_field_wrapped_in_label_stub"
     }
 
     fn render_custom(
@@ -401,14 +436,11 @@ impl CustomWebRenderable for WrappingLabelRenderer {
         _registry: &WebRendererRegistry,
         _tree: &AppTree,
     ) -> Result<web_sys::Element, JsValue> {
-        // Simulates the *implicit* label association
-        // (`<label>…<input>…</label>`, no `for` at all) — the other
-        // native way an `<input>` gets a name, which a `for`-only check
-        // always missed. Sets `aria-label`/`placeholder` by hand to the
-        // same value, exactly mirroring what `render_text_field` +
-        // `apply_aria_attributes` would have produced for a real
-        // `TextField`, without needing a `Label` node kind to nest one
-        // inside (this crate has none).
+        // Same deliberate self-naming as `CustomFieldRenderer`, but also
+        // nested inside a `<label>` with no `for` — the implicit native
+        // association. Real accname precedence still has `aria-label`
+        // win over *any* native label, deliberate or not, so wrapping
+        // this in a `<label>` must not change the outcome either.
         let label = document.create_element("label")?;
         let input = document.create_element("input")?;
         input.set_attribute("placeholder", "name@example.com")?;
@@ -419,19 +451,30 @@ impl CustomWebRenderable for WrappingLabelRenderer {
 }
 
 #[wasm_bindgen_test]
-fn placeholder_label_does_not_override_an_implicit_wrapping_label_association() {
-    // Regression (#605 review, second round): "an enclosing (wrapping,
-    // not for=) label[...] bypasses this check" — a `for`-only check
-    // never catches `<label>Email <input></label>`, the other way HTML
-    // natively associates a label with a field.
+fn a_custom_renderers_deliberate_aria_label_survives_a_wrapping_label() {
+    // Regression (#605 review, third round): matching cleanup on
+    // "`aria-label` happens to equal `placeholder`" isn't proof this
+    // crate's `TextField` fallback produced that `aria-label` — a
+    // renderer this crate doesn't own can set both on purpose, and that
+    // is a real, explicit accessible name this pass must never delete,
+    // wrapping `<label>` or not. (This also exercises the *implicit*
+    // wrapping association itself — `<label>...<input>...</label>`, no
+    // `for` — since that's the only way to put a literal `<label>` tag
+    // around an `<input>` without a `Label` node kind, which this crate
+    // has none of.)
     let mut tree = AppTree::new();
     let root = tree.root();
-    tree.push_custom(root, "wrapping_label_stub", serde_json::json!({}), "")
-        .expect("push_custom");
+    tree.push_custom(
+        root,
+        "custom_field_wrapped_in_label_stub",
+        serde_json::json!({}),
+        "",
+    )
+    .expect("push_custom");
     let tree_rc = Rc::new(RefCell::new(tree));
     let doc = document();
     let mut registry = WebRendererRegistry::with_defaults();
-    registry.register(WrappingLabelRenderer);
+    registry.register(CustomFieldWrappedInLabelRenderer);
     let wrapper = {
         let tree_ref = tree_rc.borrow();
         render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
@@ -443,8 +486,51 @@ fn placeholder_label_does_not_override_an_implicit_wrapping_label_association() 
         .expect("an input element");
     assert_eq!(
         input.get_attribute("aria-label"),
-        None,
-        "an implicit wrapping <label> must suppress the placeholder fallback too"
+        Some("name@example.com".to_string()),
+        "a deliberately-set aria-label must survive even inside a wrapping <label>"
+    );
+}
+
+#[wasm_bindgen_test]
+fn a_custom_renderers_deliberate_aria_label_survives_a_for_matching_sibling_label() {
+    // Same concern as the wrapping-label case above, but for the other
+    // native association (`<label for="...">`): a `for=`-matching
+    // sibling label existing is not proof this crate's `TextField`
+    // fallback produced the matching `<input>`'s `aria-label`.
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    tree.push_custom(
+        root,
+        "custom_field_stub",
+        serde_json::json!({ "id": "custom-field-survives-for-label" }),
+        "",
+    )
+    .expect("push_custom");
+    tree.push_custom(
+        root,
+        "label_for_stub",
+        serde_json::json!({ "for": "custom-field-survives-for-label" }),
+        "",
+    )
+    .expect("push_custom");
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    let mut registry = WebRendererRegistry::with_defaults();
+    registry.register(CustomFieldRenderer);
+    registry.register(LabelForRenderer);
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+
+    let input = wrapper
+        .query_selector("input")
+        .expect("query_selector")
+        .expect("an input element");
+    assert_eq!(
+        input.get_attribute("aria-label"),
+        Some("name@example.com".to_string()),
+        "a deliberately-set aria-label must survive a for=-matching sibling label too"
     );
 }
 

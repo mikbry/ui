@@ -302,8 +302,28 @@ fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Resul
     for (name, value) in aria.attribute_pairs() {
         element.set_attribute(name, &value)?;
     }
+    // Tag exactly the `aria-label`s this fallback actually generated (a
+    // `TextField`'s own placeholder-derived name — see
+    // `resolve_native_label_associations`), so that later cleanup pass
+    // can tell this apart from an `aria-label` a custom renderer set on
+    // its own `<input>` on purpose, which happens to equal that same
+    // renderer's own `placeholder` value by coincidence or deliberate
+    // choice (#605 review, third round) — matching on attribute *value*
+    // equality can't tell those apart, but matching on "did this
+    // function put it there" can.
+    if aria.label.is_some() && matches!(node.kind, NodeKind::TextField(_)) {
+        element.set_attribute(GENERATED_ARIA_LABEL_MARKER, "")?;
+    }
     Ok(())
 }
+
+/// Internal-only marker attribute [`apply_aria_attributes`] sets on a
+/// `TextField`'s `<input>` when the `aria-label` it just applied is the
+/// placeholder-derived fallback (not any real app-supplied name) —
+/// [`resolve_native_label_associations`] is the only reader, and always
+/// strips it back off before `render_tree` returns, so it never appears
+/// in the rendered DOM a caller or test observes.
+const GENERATED_ARIA_LABEL_MARKER: &str = "data-mikui-generated-aria-label";
 
 /// Remove a `TextField`'s placeholder-derived `aria-label` wherever a
 /// real native label already identifies it — per the accname
@@ -341,35 +361,43 @@ fn resolve_native_label_associations(
 ) -> Result<(), JsValue> {
     let wrapper_labels = wrapper.query_selector_all("label")?;
     let document_labels = document.query_selector_all("label")?;
-    let candidates = wrapper.query_selector_all("input[aria-label]")?;
+    let candidates = wrapper.query_selector_all("input")?;
     for i in 0..candidates.length() {
         let input = candidates
             .get(i)
             .expect("index < length")
             .dyn_into::<Element>()
             .expect("query_selector_all only yields Element nodes");
-        // Only a `TextField`'s own placeholder fallback is ever in play
-        // here: `render_text_field` sets both attributes from the same
-        // `field.placeholder` value, so the two are equal (and non-empty)
-        // if and only if this is that case — an app-supplied `aria-label`
-        // on, say, a `Custom` node never happens to equal that node's own
-        // `placeholder` attribute, because non-`TextField` kinds never
-        // set one at all (`get_attribute` returns `None`, which can't
-        // equal a `Some` label).
-        let aria_label = input.get_attribute("aria-label");
-        if aria_label.is_none() || aria_label != input.get_attribute("placeholder") {
+        // Only ever touch an `<input>` `apply_aria_attributes` itself
+        // marked as carrying its own placeholder-derived fallback (#605
+        // review, third round): matching on "`aria-label` happens to
+        // equal `placeholder`" instead was wrong, because a custom
+        // renderer never routed through that function can deliberately
+        // set both to the same value on purpose, and that's a real,
+        // explicit accessible name this pass must never delete.
+        if !input.has_attribute(GENERATED_ARIA_LABEL_MARKER) {
             continue;
         }
+        // A `for`-based association needs a real `id` to match against,
+        // but the implicit *wrapping* association
+        // (`<label>...<input>...</label>`, no `for` at all) needs none
+        // — so this must run unconditionally rather than behind the
+        // same early-exit an empty `id` used to apply to both checks
+        // (#605 review, third round): an id-less field whose fallback
+        // label should lose to a wrapping `<label>` was otherwise never
+        // getting that check run at all.
         let id = input.id();
-        if id.is_empty() {
-            continue;
-        }
-        let has_native_label = label_list_has_for(&wrapper_labels, &id)
-            || label_list_has_for(&document_labels, &id)
-            || has_wrapping_label_ancestor(&input);
-        if has_native_label {
+        let has_for_label = if id.is_empty() {
+            false
+        } else {
+            label_list_has_for(&wrapper_labels, &id) || label_list_has_for(&document_labels, &id)
+        };
+        if has_for_label || has_wrapping_label_ancestor(&input) {
             input.remove_attribute("aria-label")?;
         }
+        // Internal bookkeeping only — never meant to be observable in
+        // the rendered DOM.
+        input.remove_attribute(GENERATED_ARIA_LABEL_MARKER)?;
     }
     Ok(())
 }
@@ -979,5 +1007,91 @@ mod tests {
             .trim_end_matches('=')
             .chars()
             .all(|c| BASE64_ALPHABET.contains(&(c as u8))));
+    }
+}
+
+/// DOM-touching tests for [`resolve_native_label_associations`] — these
+/// exercise it directly (it's private to this module, unlike the
+/// `tests/aria_attrs.rs` integration tests, which only see `mikui-web`'s
+/// public API) so they can drive the exact detached, marker-carrying DOM
+/// shape a real `TextField` render produces, including a case —
+/// id-less, wrapped in a plain `<label>` — that no node kind this crate
+/// ships can actually produce end-to-end (no `Label` node kind exists),
+/// so there's no other way to cover it.
+#[cfg(all(test, target_arch = "wasm32"))]
+mod native_label_resolution_tests {
+    use super::*;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    #[wasm_bindgen_test]
+    fn implicit_wrapping_label_is_detected_for_an_input_with_no_id() {
+        // Regression (#605 review, third round): an early `continue` on
+        // an empty `id` used to skip the wrapping-label check
+        // altogether, but the implicit association
+        // (`<label>...<input>...</label>`) is defined by nesting alone
+        // and needs no `id` at all.
+        let document = crate::utils::document();
+        let wrapper = document.create_element("div").unwrap();
+        let label = document.create_element("label").unwrap();
+        let input = document.create_element("input").unwrap();
+        input
+            .set_attribute("placeholder", "name@example.com")
+            .unwrap();
+        input
+            .set_attribute("aria-label", "name@example.com")
+            .unwrap();
+        // Only `apply_aria_attributes` ever sets this in production (a
+        // real `TextField`'s own placeholder fallback); set by hand here
+        // to simulate that without needing a full `render_tree` pass.
+        input
+            .set_attribute(GENERATED_ARIA_LABEL_MARKER, "")
+            .unwrap();
+        label.append_child(&input).unwrap();
+        wrapper.append_child(&label).unwrap();
+
+        resolve_native_label_associations(&document, &wrapper).expect("resolve");
+
+        assert_eq!(
+            input.get_attribute("aria-label"),
+            None,
+            "a wrapping <label> must suppress the placeholder fallback even with no id"
+        );
+        assert!(
+            !input.has_attribute(GENERATED_ARIA_LABEL_MARKER),
+            "the internal marker must never leak into the rendered DOM"
+        );
+    }
+
+    #[wasm_bindgen_test]
+    fn an_unmarked_inputs_aria_label_is_left_alone_even_inside_a_wrapping_label() {
+        // Regression (#605 review, third round): matching by attribute
+        // *value* (`aria-label == placeholder`) isn't proof this crate
+        // generated the label — a renderer this crate doesn't own can
+        // set both to the same value on purpose. Only the marker
+        // `apply_aria_attributes` itself sets is proof of that, so an
+        // input lacking it must be left untouched regardless of what
+        // wraps it.
+        let document = crate::utils::document();
+        let wrapper = document.create_element("div").unwrap();
+        let label = document.create_element("label").unwrap();
+        let input = document.create_element("input").unwrap();
+        input
+            .set_attribute("placeholder", "name@example.com")
+            .unwrap();
+        input
+            .set_attribute("aria-label", "name@example.com")
+            .unwrap();
+        label.append_child(&input).unwrap();
+        wrapper.append_child(&label).unwrap();
+
+        resolve_native_label_associations(&document, &wrapper).expect("resolve");
+
+        assert_eq!(
+            input.get_attribute("aria-label"),
+            Some("name@example.com".to_string()),
+            "an aria-label this module never generated must survive, marker or not"
+        );
     }
 }
