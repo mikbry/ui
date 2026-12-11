@@ -243,12 +243,14 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize }) {
     return { dom: `<!DOCTYPE html>\n${outerHTML}`, elapsedMs: Date.now() - started, state, stderr };
   } finally {
     cdp?.close();
-    // `child.kill()` only sends the signal — Chrome (and its own renderer/
-    // GPU subprocesses, still shutting down) keeps writing into
-    // `userDataDir` for a bit after that, so removing it immediately races
-    // a real crash: `ENOTEMPTY` on `Default/` mid-teardown, confirmed
-    // empirically on the very first local run of this rewrite. Wait for
-    // the exit event (bounded, with a SIGKILL escalation) before cleanup.
+    // `child.kill()` only sends the signal to the main Chrome process —
+    // its own renderer/GPU subprocesses are *separate* OS processes
+    // (Chrome's multi-process model) that can still be tearing down and
+    // writing into `userDataDir` briefly even after the main process's
+    // own `exit` event fires, confirmed on CI (Linux): `ENOTEMPTY` on
+    // `Default/` right after waiting for that event. Wait for it anyway
+    // (bounded, with a SIGKILL escalation) since it's necessary, just not
+    // sufficient — the retry loop below covers the rest.
     if (child.exitCode === null && child.signalCode === null) {
       child.kill();
       await new Promise((resolveExit) => {
@@ -256,7 +258,15 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize }) {
         child.once('exit', () => { clearTimeout(forceKill); resolveExit(); });
       });
     }
-    rmSync(userDataDir, { recursive: true, force: true });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        rmSync(userDataDir, { recursive: true, force: true });
+        break;
+      } catch (err) {
+        if ((err.code !== 'ENOTEMPTY' && err.code !== 'EBUSY') || attempt >= 10) throw err;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
   }
 }
 
