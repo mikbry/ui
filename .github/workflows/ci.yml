@@ -1034,6 +1034,24 @@ jobs:
       # Chrome steps below to fail fast on a logic regression.
       - name: Run compare-lib.mjs unit tests
         run: node --test examples/shadcn-parity/compare-lib.test.mjs
+      # webgpu-smoke.mjs needs a real WebGPU adapter, and Chrome's ANGLE
+      # Vulkan backend needs a system Vulkan loader + ICD to reach even its
+      # own bundled SwiftShader software implementation through — a bare
+      # ubuntu-latest runner has neither (confirmed empirically: without
+      # this, Chrome's own `navigator.gpu.requestAdapter()` returns null,
+      # "webgpu found no adapters"). `gpu-offscreen` above already solves
+      # this exact gap for native (non-browser) wgpu tests the same way;
+      # mirror it here rather than inventing a second mechanism.
+      - name: Install Mesa/Lavapipe Vulkan ICD (for webgpu-smoke.mjs's WebGPU adapter)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1)"
+          if [ -z "$icd" ]; then
+            echo "::error::Lavapipe ICD JSON not found after installing mesa-vulkan-drivers"
+            exit 1
+          fi
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
       # ubuntu-latest is expected to ship Google Chrome by default — verify
       # rather than assume (same "fail loud, not silently" discipline as
       # the gpu-offscreen job's ICD/layer checks above), and resolve
@@ -1057,11 +1075,12 @@ jobs:
       # for Chrome's own (the issue's own anticipated need). The WebGPU
       # flags are Chrome's documented headless-WebGPU-without-a-real-GPU
       # recipe (developer.chrome.com "Supercharge Web AI model testing"):
-      # ANGLE's Vulkan backend, falling back to Chrome's bundled SwiftShader
-      # software Vulkan implementation when no hardware adapter exists —
-      # only webgpu-smoke.mjs's own module doc says it needs a real adapter
-      # negotiation; capture.mjs/compare-computed-styles.mjs already pass
-      # their own `--disable-gpu` and don't need this.
+      # ANGLE's Vulkan backend, routed through the Lavapipe ICD installed
+      # above (`VK_ICD_FILENAMES`, inherited from `$GITHUB_ENV`) since this
+      # runner has no hardware adapter — only webgpu-smoke.mjs's own module
+      # doc says it needs a real adapter negotiation;
+      # capture.mjs/compare-computed-styles.mjs already pass their own
+      # `--disable-gpu` and don't need any of this.
       - name: Build the shadcn-parity wasm pkgs + compiled reference CSS
         run: examples/shadcn-parity/build.sh
       - name: Screenshot capture self-check (capture.mjs, #278) — non-gating smoke, no pixel diff
