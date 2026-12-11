@@ -7,6 +7,7 @@
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
 
 use mikui_core::components::AlertDialog;
+use mikui_core::components::Button;
 use mikui_core::components::Mikui as CoreMikui;
 use mikui_runtime::{AppTree, NodeId};
 use mikui_web::render::{render_tree, WebRendererRegistry};
@@ -46,6 +47,56 @@ fn mount_alert_dialog(dialog: AlertDialog) -> (web_sys::HtmlButtonElement, Rc<Re
     (trigger, tree_rc)
 }
 
+/// Same as [`mount_alert_dialog`], plus a sibling `Button` mounted
+/// right after it — for proving an outside click never reaches that
+/// sibling's own handler while the dialog is open (see
+/// `render_alert_dialog_trigger`'s own doc on the capture-phase
+/// swallow).
+fn mount_alert_dialog_with_sibling_button(
+    dialog: AlertDialog,
+    sibling: Button,
+) -> (
+    web_sys::HtmlButtonElement,
+    web_sys::HtmlButtonElement,
+    Rc<RefCell<AppTree>>,
+) {
+    let core = CoreMikui::new().child(dialog).child(sibling);
+    let (tree, _unused_registry) = core.into_parts();
+    let tree_rc = Rc::new(RefCell::new(tree));
+
+    let doc = document();
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    doc.body()
+        .expect("document body")
+        .append_child(&wrapper)
+        .expect("append wrapper");
+
+    let trigger = wrapper
+        .query_selector("button.alert-dialog-trigger")
+        .expect("query_selector")
+        .expect("a trigger button")
+        .dyn_into::<web_sys::HtmlButtonElement>()
+        .expect("trigger is an HtmlButtonElement");
+    // `AlertDialog::lower_to_tree`'s own wrapper `View` (the trigger's
+    // parent) is itself a direct child of the app's own top-level
+    // element — the sibling `Button` mounted right after it is that
+    // wrapper's own next sibling, not the trigger's (the trigger's own
+    // next sibling is the dialog's *content* `View`).
+    let sibling_button = trigger
+        .parent_element()
+        .expect("the AlertDialog's own wrapper View")
+        .next_element_sibling()
+        .expect("the sibling Button, mounted right after the dialog's own wrapper View")
+        .dyn_into::<web_sys::HtmlButtonElement>()
+        .expect("sibling is an HtmlButtonElement");
+
+    (trigger, sibling_button, tree_rc)
+}
+
 /// The trigger's own `NodeId` — `tree`'s root's only child is the
 /// `AlertDialog`'s wrapper `View`, whose own first child is the
 /// `"alert_dialog_trigger"` node (see `AlertDialog::lower_to_tree`).
@@ -56,10 +107,11 @@ fn trigger_node_id(tree: &Rc<RefCell<AppTree>>) -> NodeId {
     tree_ref.get(wrapper_id).unwrap().children[0]
 }
 
-/// `bubbles: true` — the close-on-any-click document listener (see
-/// `render_alert_dialog_trigger`'s own doc) needs the click to bubble
-/// up from whatever was clicked, and `MouseEvent::new`'s default is
-/// `bubbles: false`.
+/// `bubbles: true` — `render_alert_dialog_trigger`'s own document-level
+/// listeners need the click to bubble (or, for the capture-phase one,
+/// simply to be dispatched at all through the normal capture-then-
+/// bubble flow) up from whatever was clicked, and `MouseEvent::new`'s
+/// default is `bubbles: false`.
 fn dispatch_click(target: &web_sys::EventTarget) {
     let init = web_sys::MouseEventInit::new();
     init.set_bubbles(true);
@@ -116,6 +168,15 @@ fn clicking_the_trigger_opens_it_and_focuses_cancel() {
         cancel.tag_name()
     );
     assert!(cancel.is_same_node(document().active_element().as_deref()));
+
+    // Every test in this file shares one `document` for the whole
+    // binary's run (wasm-bindgen-test never reloads the page between
+    // tests) — leaving a dialog open here would leave its capture-
+    // phase listener live too, silently swallowing every later test's
+    // own trigger click (see `render_alert_dialog_trigger`'s own doc
+    // on that listener). Close it before returning, same convention
+    // `render_context_menu_trigger`'s own DOM tests already follow.
+    dispatch_keydown(&cancel, "Escape");
 }
 
 #[wasm_bindgen_test]
@@ -152,6 +213,10 @@ fn tab_wraps_between_cancel_and_action_only() {
     dispatch_keydown(&action, "Tab");
     assert!(cancel.is_same_node(document().active_element().as_deref()));
 
+    // See `clicking_the_trigger_opens_it_and_focuses_cancel`'s own
+    // cleanup comment — must not leave this dialog open for later
+    // tests in the same shared `document`.
+    dispatch_keydown(&cancel, "Escape");
     let _ = tree;
 }
 
@@ -191,6 +256,43 @@ fn clicking_cancel_closes_it_even_with_no_caller_supplied_handler() {
 }
 
 #[wasm_bindgen_test]
+fn an_outside_click_is_swallowed_entirely_and_the_dialog_stays_open() {
+    let clicked = Rc::new(RefCell::new(0u32));
+    let clicked_in = Rc::clone(&clicked);
+    let (trigger, sibling, tree) = mount_alert_dialog_with_sibling_button(
+        AlertDialog::new("Delete"),
+        Button::new("Elsewhere").on_press(move || *clicked_in.borrow_mut() += 1),
+    );
+    let trigger_id = trigger_node_id(&tree);
+    dispatch_click(&trigger);
+    assert!(mikui_core::components::alert_dialog::is_alert_dialog_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+
+    dispatch_click(&sibling);
+
+    assert_eq!(
+        *clicked.borrow(),
+        0,
+        "the capture-phase listener must swallow the click before the \
+         sibling's own handler ever runs — a real modal block, not \
+         just a close-on-outside-click"
+    );
+    assert!(
+        mikui_core::components::alert_dialog::is_alert_dialog_open(&tree.borrow(), trigger_id),
+        "an outside click must not close the dialog either"
+    );
+
+    // See `clicking_the_trigger_opens_it_and_focuses_cancel`'s own
+    // cleanup comment — this test's dialog must end up open for its
+    // own assertions above, but still must not stay open past this
+    // test's return.
+    let (cancel, _action) = buttons_of(&trigger);
+    dispatch_keydown(&cancel, "Escape");
+}
+
+#[wasm_bindgen_test]
 fn a_detached_triggers_document_listeners_stop_touching_tree_state() {
     let (trigger, tree) = mount_alert_dialog(AlertDialog::new("Delete"));
     let trigger_id = trigger_node_id(&tree);
@@ -202,10 +304,13 @@ fn a_detached_triggers_document_listeners_stop_touching_tree_state() {
 
     trigger.remove();
 
-    let click = web_sys::Event::new("click").expect("Event::new");
-    document()
-        .dispatch_event(&click)
-        .expect("dispatch_event should succeed");
+    // Escape, not a click: the close-on-click listener only reacts to
+    // Cancel/Action now (see `render_alert_dialog_trigger`'s own doc),
+    // so a bare document click would prove nothing either way here —
+    // Escape is the listener that still unconditionally acts on
+    // `is_alert_dialog_open` state, same as `render_context_menu_
+    // trigger`'s own equivalent regression test.
+    dispatch_keydown(&document(), "Escape");
 
     assert!(
         mikui_core::components::alert_dialog::is_alert_dialog_open(&tree.borrow(), trigger_id),

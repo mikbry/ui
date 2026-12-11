@@ -1833,6 +1833,40 @@ fn add_self_detaching_document_listener<E, F>(
     document: &Document,
     event_name: &'static str,
     anchor: Element,
+    handler: F,
+) -> Result<(), JsValue>
+where
+    E: JsCast,
+    F: FnMut(&E) + 'static,
+{
+    add_self_detaching_document_listener_with_capture(document, event_name, anchor, false, handler)
+}
+
+/// Capture-phase twin of [`add_self_detaching_document_listener`] (#672
+/// round 2) — used only by `render_alert_dialog_trigger`'s own outside-
+/// click swallow, which must run *before* the click ever reaches its
+/// real target (a capture-phase document listener fires on the way
+/// down, ahead of any bubble-phase listener on the target itself),
+/// where every other document listener in this file reacts only
+/// *after* the target's own handler already ran.
+fn add_self_detaching_capturing_document_listener<E, F>(
+    document: &Document,
+    event_name: &'static str,
+    anchor: Element,
+    handler: F,
+) -> Result<(), JsValue>
+where
+    E: JsCast,
+    F: FnMut(&E) + 'static,
+{
+    add_self_detaching_document_listener_with_capture(document, event_name, anchor, true, handler)
+}
+
+fn add_self_detaching_document_listener_with_capture<E, F>(
+    document: &Document,
+    event_name: &'static str,
+    anchor: Element,
+    capture: bool,
     mut handler: F,
 ) -> Result<(), JsValue>
 where
@@ -1846,9 +1880,10 @@ where
     let closure = Closure::wrap(Box::new(move |raw_event: web_sys::Event| {
         if !anchor.is_connected() {
             if let Some(closure) = slot_for_closure.borrow_mut().take() {
-                let _ = document_for_closure.remove_event_listener_with_callback(
+                let _ = document_for_closure.remove_event_listener_with_callback_and_bool(
                     event_name,
                     closure.as_ref().unchecked_ref(),
+                    capture,
                 );
             }
             return;
@@ -1857,7 +1892,11 @@ where
             handler(&typed_event);
         }
     }) as Box<dyn FnMut(_)>);
-    document.add_event_listener_with_callback(event_name, closure.as_ref().unchecked_ref())?;
+    document.add_event_listener_with_callback_and_bool(
+        event_name,
+        closure.as_ref().unchecked_ref(),
+        capture,
+    )?;
     *slot.borrow_mut() = Some(closure);
     Ok(())
 }
@@ -2118,20 +2157,26 @@ fn alert_dialog_buttons(
 /// an ordinary `click` (unlike [`render_context_menu_trigger`]'s
 /// right-click-only `contextmenu` affordance — an alert dialog trigger
 /// is a normal button, not a context menu), with its own modality
-/// enforced by three document-level listeners, all self-detaching the
+/// enforced by four document-level listeners, all self-detaching the
 /// same way [`render_context_menu_trigger`]'s own document listeners
 /// are:
 ///
-/// - `click`: closes on *any* document click while open (Cancel's/
-///   Action's own `on_press` already fired by the time this runs, since
-///   the click target's own listener always runs before it bubbles
-///   here — same "click anywhere dismisses it" model
-///   [`render_context_menu_trigger`]'s own document `click` listener
-///   already uses), **except** a click on the trigger element itself —
-///   without that exception, the very click that *opens* the dialog
-///   would immediately close it again on the same bubble, since
-///   opening and closing share one event type here (`click`), unlike
-///   `ContextMenu`'s `contextmenu`-opens/`click`-closes split.
+/// - a **capture**-phase `click`
+///   ([`add_self_detaching_capturing_document_listener`]): while open,
+///   any click whose target lands outside the trigger-plus-content
+///   subtree is `stop_propagation`/`prevent_default`'d before it ever
+///   reaches that outside target's own listener — true swallowing, the
+///   DOM equivalent of `mikui-wgpu`'s own
+///   `WgpuApp::mouse_input_allowed_given_open_alert_dialog`. Unlike
+///   `ContextMenu` (a dismissible popup, correctly closed by any
+///   outside click), an alert dialog is *interruptive*: the user must
+///   choose Cancel or Action, so background content must stay
+///   unreachable while it's open, same as every other backend.
+/// - a bubble-phase `click` that closes **only** when the target is
+///   Cancel or Action (found fresh via [`alert_dialog_buttons`]) —
+///   narrower than [`render_context_menu_trigger`]'s own "any click
+///   closes" document listener for the reason just above: nothing else
+///   should ever close this dialog by being clicked.
 /// - `keydown` `Escape`: closes without firing anything, refocuses the
 ///   trigger — same shape the Context Menu/Hover Card review round 2
 ///   fixes already use.
@@ -2141,14 +2186,6 @@ fn alert_dialog_buttons(
 ///   `highlighted` prop — see `AlertDialog`'s own doc on why the two
 ///   backends diverge here). With only two stops, both directions are
 ///   the same toggle, so `shift_key` needs no separate branch.
-///
-/// Unlike `mikui-wgpu`'s own strict capture-and-swallow modality (see
-/// `WgpuApp::mouse_input_allowed_given_open_alert_dialog`'s own doc),
-/// an outside click here still reaches its own target (the generic
-/// bubble-phase listener can only react after the fact, not swallow) —
-/// a deliberate, scope-recorded simplification matching the fidelity
-/// level `ContextMenu`'s own web backend already settled for, not a
-/// gap the review's six findings asked to close.
 fn render_alert_dialog_trigger(
     node: &mikui_runtime::Node,
     id: NodeId,
@@ -2201,9 +2238,51 @@ fn render_alert_dialog_trigger(
         button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
         onclick.forget();
 
+        // Swallows an outside click before it ever reaches its real
+        // target — see this fn's own doc for why a capture-phase
+        // listener, not the bubble-phase one below, is what makes this
+        // a true modal block rather than `ContextMenu`'s own looser
+        // "closes but the outside target still fires too" fidelity.
+        let owner_for_capture = Rc::clone(owner);
+        let button_for_capture = button.clone();
+        add_self_detaching_capturing_document_listener::<web_sys::MouseEvent, _>(
+            document,
+            "click",
+            button.clone().into(),
+            move |event| {
+                let id = NodeId::from_raw(node_index, node_generation);
+                if !mikui_core::components::alert_dialog::is_alert_dialog_open(
+                    &owner_for_capture.borrow(),
+                    id,
+                ) {
+                    return;
+                }
+                let Some(target_node) = event
+                    .target()
+                    .and_then(|t| t.dyn_into::<web_sys::Node>().ok())
+                else {
+                    return;
+                };
+                let trigger_node: &web_sys::Node = &button_for_capture;
+                if trigger_node.is_same_node(Some(&target_node)) {
+                    return;
+                }
+                if let Some(content) = button_for_capture.next_element_sibling() {
+                    let content_node: &web_sys::Node = &content;
+                    if content_node.contains(Some(&target_node)) {
+                        return;
+                    }
+                }
+                event.stop_propagation();
+                event.prevent_default();
+            },
+        )?;
+
+        // Closes only when the click landed on Cancel or Action — see
+        // this fn's own doc for why this is narrower than
+        // `render_context_menu_trigger`'s own "any click closes".
         let owner_for_doc_click = Rc::clone(owner);
         let button_for_doc_click = button.clone();
-        let trigger_target: web_sys::EventTarget = button.clone().into();
         add_self_detaching_document_listener::<web_sys::MouseEvent, _>(
             document,
             "click",
@@ -2216,7 +2295,20 @@ fn render_alert_dialog_trigger(
                 ) {
                     return;
                 }
-                if event.target().as_ref() == Some(&trigger_target) {
+                let Some((cancel, action)) = alert_dialog_buttons(&button_for_doc_click) else {
+                    return;
+                };
+                let Some(target_node) = event
+                    .target()
+                    .and_then(|t| t.dyn_into::<web_sys::Node>().ok())
+                else {
+                    return;
+                };
+                let cancel_node: &web_sys::Node = &cancel;
+                let action_node: &web_sys::Node = &action;
+                if !cancel_node.is_same_node(Some(&target_node))
+                    && !action_node.is_same_node(Some(&target_node))
+                {
                     return;
                 }
                 mikui_core::components::alert_dialog::close_alert_dialog(
