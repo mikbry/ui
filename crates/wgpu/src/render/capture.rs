@@ -581,6 +581,93 @@ mod tests {
             );
         }
 
+        /// A tiny solid-green PNG — the `Image`-lane counterpart of
+        /// `encode_solid_blue_png` above, used only by the regression
+        /// below so its own fill color is visually distinct from the
+        /// Quad test's blue.
+        fn encode_solid_green_png() -> Vec<u8> {
+            let pixels: Vec<u8> = [0u8, 255, 0, 255]
+                .iter()
+                .copied()
+                .cycle()
+                .take(16)
+                .collect();
+            let mut bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut bytes, 2, 2);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                let mut writer = encoder.write_header().expect("png header must write");
+                writer
+                    .write_image_data(&pixels)
+                    .expect("png frame must write");
+            }
+            bytes
+        }
+
+        /// #511 regression, `Image`-lane counterpart to the `Quad` test
+        /// above: `render::image`'s own clip-masked pipeline
+        /// (`build_image_pipeline_clip_masked`, `fs_image_clip_masked`,
+        /// bound at `@group(1)`) must exclude a pixel outside the
+        /// rounded mask the same way the triangle lane's does — this is
+        /// the one other primitive kind the issue names explicitly.
+        ///
+        /// The clip is a 64px-wide box spanning x:[32, 96] (clear of the
+        /// `Quad` test's own x:[0, 64] clip, were the two ever combined
+        /// in one scene) with every corner radius 24, same AA-clearance
+        /// reasoning as the `Quad` test. The sample at (92, 4) sits
+        /// 28.28px from the top-right arc's own center at (72, 24);
+        /// (80, 32) sits 11.3px from it, well inside.
+        #[test]
+        fn capture_scene_rgba_clips_an_images_content_to_its_rounded_corners() {
+            let clip_rect = Rect::new(Point::new(32.0, 0.0), Size::new(H as f32, H as f32));
+            let radius = 24.0;
+
+            let mut scene = Scene::new(Size::new(W as f32, H as f32));
+            scene.push_clip_rounded(clip_rect, CornerRadii::all(radius));
+            scene.image(crate::types::PlacedImage {
+                rect: clip_rect,
+                uv_min: [0.0, 0.0],
+                uv_max: [1.0, 1.0],
+                corner_radii: CornerRadii::all(0.0),
+                source: ImageSource::Encoded {
+                    encoding: ImageEncoding::Png,
+                    bytes: Arc::from(encode_solid_green_png().into_boxed_slice()),
+                    cache_key: 3,
+                },
+            });
+            scene.pop_clip();
+
+            let offscreen = harness();
+            let text_system = BitmapTextSystem::new();
+            let pixels = capture_scene_rgba_with_slug_weights(
+                &offscreen,
+                &scene,
+                &text_system,
+                None,
+                None,
+                None,
+                Some(Color::rgba(1.0, 0.0, 0.0, 1.0)),
+            )
+            .expect("capture must succeed");
+
+            assert_eq!(
+                texel(&pixels, 92, 4),
+                [255, 0, 0, 255],
+                "a pixel in the bounding box's own top-right corner, outside \
+                 the rounded clip's quarter-circle, must still show the \
+                 clear color through — a plain rectangular scissor (the \
+                 #511 bug) would have let the image's fill paint over it \
+                 instead"
+            );
+            assert_eq!(
+                texel(&pixels, 80, 32),
+                [0, 255, 0, 255],
+                "a pixel well inside the rounded clip's own body must still \
+                 show the image's fill"
+            );
+        }
+
         /// #504 sixth follow-up review (advisor-caught): `text_field_
         /// editable`'s selection recolor paints the label through a
         /// disjoint partition of clip-scoped passes (`crate::components::

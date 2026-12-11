@@ -61,7 +61,11 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-#[cfg(not(target_arch = "wasm32"))]
+// #511: unconditional, not `#[cfg(not(target_arch = "wasm32"))]` like the
+// native-only imports around it — `build_clip_mask_bind_group` (shared by
+// both the native `Renderer` and the wasm32-compiled
+// `embedded::EmbeddedRenderer`) needs `create_buffer_init` on every
+// target, same as `embedded.rs`'s own unconditional import of this trait.
 use wgpu::util::DeviceExt;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::window::Window;
