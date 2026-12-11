@@ -607,6 +607,13 @@ pub struct ThemeTokens {
     /// without `WgpuTheme::input` needing to detect that itself.
     /// `WgpuTheme::dark()` keeps this at `1.0` (today's dark-mode tint);
     /// `WgpuTheme::light()` sets it to `0.0`.
+    ///
+    /// #492: `button_style`'s `ButtonVariant::Outline` arm reuses this same
+    /// scalar for its *hover* fill, not just `InputStyle`'s idle one — real
+    /// shadcn's outline-button hover recipe has the identical light/dark
+    /// split (`hover:bg-accent` in light, `dark:hover:bg-input/50` in
+    /// dark), so the same "which palette am I" seam applies there too,
+    /// `lerp`-ing between the two instead of a hard light/dark branch.
     pub input_idle_fill_opacity: f32,
     /// Focused [`InputStyle`]'s `stroke` (#424) — split off `primary`
     /// specifically so a theme can fix the focus-visible border's contrast
@@ -834,6 +841,25 @@ pub enum TextVariant {
 /// Concrete, resolved button look-and-feel. Lower-level widgets
 /// (`widgets::button_with`) take this directly. Higher-level widgets take
 /// `(variant, size)` and resolve through [`WgpuTheme::button_style`].
+///
+/// #492: real shadcn's `Outline` recipe also carries `shadow-xs` (a subtle
+/// `0 1px 2px 0 rgb(0 0 0 / 0.05)` idle-state box-shadow,
+/// `examples/shadcn-parity/mikui.css`'s own `.btn-outline.parity-btn` rule)
+/// with no field here to represent it — verified directly against
+/// `examples/shadcn-parity/shadcn.html`'s pinned class lists that
+/// `Default`'s own real recipe (`bg-primary text-primary-foreground
+/// hover:bg-primary/90`, no `shadow-xs` at all) does *not* also carry one:
+/// `Outline` is the only Button variant shadcn gives a shadow. This crate
+/// does have real shadow-rendering infrastructure already (`Shadow`/
+/// `ShadowStyle`/`render::shadow`, backing `Card`'s own `card_shadow`
+/// elevation via [`WgpuTheme::card_elevated`]) — adding a field here would
+/// be wiring, not new infrastructure. Dropped anyway: no `ButtonStyle`
+/// variant paints a shadow today, and `Outline` being the first one to
+/// gain a barely-visible 1px/5%-alpha shadow — while every sibling variant
+/// stays shadowless — would make the variant set *less* visually uniform,
+/// not more faithful to shadcn overall; the issue this fix closes (#492)
+/// explicitly scopes this as "evaluate ... or whether that's acceptable to
+/// drop," and this is that evaluation's conclusion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ButtonStyle {
     pub idle_fill: Color,
@@ -2368,6 +2394,17 @@ impl WgpuTheme {
                     self.tokens.card_fill,
                     idle_fill_css_alpha,
                 ) * self.tokens.input_idle_fill_opacity;
+                // #492: the dark-mode hover recipe (`dark:hover:bg-
+                // input/50`) tints from the same `input` token as
+                // `idle_fill` above, just at a higher CSS alpha (`/50`
+                // vs. `/30`) — same derivation, different modifier.
+                let active_fill_css_alpha = self.tokens.input.a * 0.50;
+                let active_fill_alpha = crate::types::linear_alpha_for_srgb_blend(
+                    self.tokens.input,
+                    self.tokens.card_fill,
+                    active_fill_css_alpha,
+                );
+                let dark_hover_fill = self.tokens.input.with_alpha(active_fill_alpha);
                 ButtonStyle {
                     idle_fill: self.tokens.input.with_alpha(idle_fill_alpha),
                     idle_stroke: self.tokens.input,
@@ -2387,17 +2424,27 @@ impl WgpuTheme {
                     // `accent` matches the *light*-mode hover (`hover:bg-
                     // accent`) exactly; real shadcn's *dark*-mode hover is a
                     // different recipe entirely (`dark:hover:bg-input/50`,
-                    // not `accent`), which this one token can't represent —
-                    // `idle_fill` just above has the same pre-existing gap
-                    // (it already always applies the *dark*-only `dark:bg-
-                    // input/30` recipe, light or dark theme instance alike;
-                    // `active_fill` here instead always applies the
-                    // *light*-only recipe). Fixing both to branch per theme
-                    // needs this builder to know which theme it's resolving
-                    // for at all, which it currently doesn't — out of scope
-                    // for this change; deferred.
-                    active_fill: self.tokens.accent,
-                    active_stroke: self.tokens.surface,
+                    // not `accent`). #492: branch between the two per theme
+                    // via `input_idle_fill_opacity` (the same 0.0-light /
+                    // 1.0-dark scalar `idle_fill` above already branches
+                    // on) instead of always applying the light-only
+                    // `accent` recipe regardless of theme — `lerp` from
+                    // `accent` (`t = 0.0`, light) to `dark_hover_fill`
+                    // (`t = 1.0`, dark) so a theme instance between the two
+                    // blends rather than hard-switching. `text-accent-
+                    // foreground` carries no `dark:` override in shadcn's
+                    // own class list, so `active_label` needs no branch.
+                    active_fill: self
+                        .tokens
+                        .accent
+                        .lerp(dark_hover_fill, self.tokens.input_idle_fill_opacity),
+                    // shadcn's hover classes (`hover:bg-accent hover:text-
+                    // accent-foreground dark:hover:bg-input/50`) never
+                    // touch `border`/`border-input` — the border stays
+                    // exactly `idle_stroke`'s own value through the hover
+                    // state. `tokens.surface` here pre-#492 was a stray
+                    // literal with no shadcn class backing it at all.
+                    active_stroke: self.tokens.input,
                     active_label: self.tokens.accent_foreground,
                     corner_radius: corner_radius.max(self.tokens.spacing.radius_relaxed),
                     stroke_width,
@@ -2967,6 +3014,89 @@ mod tests {
         let outline = theme.button_style(ButtonVariant::Outline, ButtonSize::Default);
         assert_eq!(outline.active_fill, theme.tokens.accent);
         assert_eq!(outline.active_label, theme.tokens.accent_foreground);
+    }
+
+    /// #492: `Outline`'s hover fill must branch per theme like `idle_fill`
+    /// already does — real shadcn's dark-mode hover recipe is
+    /// `dark:hover:bg-input/50`, not the light-mode `hover:bg-accent` the
+    /// pre-#492 code always applied regardless of theme instance. A dark
+    /// theme (`input_idle_fill_opacity == 1.0`) must resolve to an
+    /// `input`-hued tint, distinct from `accent`, mirroring
+    /// `button_style_outline_idle_fill_is_a_faint_input_tint_not_muted`'s
+    /// own idle-state coverage for the active state.
+    #[test]
+    fn button_style_outline_active_fill_resolves_to_input_tint_in_dark_theme() {
+        let theme = WgpuTheme::dark();
+        assert_eq!(
+            theme.tokens.input_idle_fill_opacity, 1.0,
+            "fixture must actually be in the dark-recipe regime for this \
+             test to mean anything"
+        );
+        let outline = theme.button_style(ButtonVariant::Outline, ButtonSize::Default);
+        assert_ne!(
+            outline.active_fill, theme.tokens.accent,
+            "a dark theme's Outline hover fill must not reuse the light-only \
+             `accent` recipe — real shadcn's dark-mode hover is \
+             `dark:hover:bg-input/50`, a different token family"
+        );
+        for (channel, got, want) in [
+            ("r", outline.active_fill.r, theme.tokens.input.r),
+            ("g", outline.active_fill.g, theme.tokens.input.g),
+            ("b", outline.active_fill.b, theme.tokens.input.b),
+        ] {
+            assert!(
+                (got - want).abs() < 1e-5,
+                "a dark theme's Outline hover fill must tint from `input`'s \
+                 own hue, matching shadcn's `dark:hover:bg-input/50` recipe \
+                 — channel {channel} got {got}, want {want}"
+            );
+        }
+        assert!(
+            outline.active_fill.a > outline.idle_fill.a,
+            "the hover tint's `/50` modifier must read as more opaque than \
+             the idle fill's own `/30`, got hover alpha {} vs. idle alpha {}",
+            outline.active_fill.a,
+            outline.idle_fill.a
+        );
+    }
+
+    /// #492: `input_idle_fill_opacity` must be the actual switch deciding
+    /// `active_fill`'s recipe, not an incidental side effect of
+    /// `WgpuTheme::light()`'s other token choices — starting from
+    /// `WgpuTheme::dark()` (which would otherwise resolve the `input`-tint
+    /// branch per
+    /// `button_style_outline_active_fill_resolves_to_input_tint_in_dark_theme`
+    /// just above) and zeroing only this one scalar must still collapse
+    /// `active_fill` back to plain `accent`, proving the scalar — not the
+    /// theme instance's other tokens — is what the resolver actually reads.
+    #[test]
+    fn button_style_outline_active_fill_stays_accent_when_input_tint_is_disabled() {
+        let mut theme = WgpuTheme::dark();
+        theme.tokens.input_idle_fill_opacity = 0.0;
+        let outline = theme.button_style(ButtonVariant::Outline, ButtonSize::Default);
+        assert_eq!(
+            outline.active_fill, theme.tokens.accent,
+            "zeroing input_idle_fill_opacity on a dark theme must still leave Outline's hover \
+             fill at the plain `accent` recipe, got {:?}",
+            outline.active_fill
+        );
+    }
+
+    /// #492: shadcn's hover classes (`hover:bg-accent hover:text-accent-
+    /// foreground dark:hover:bg-input/50`) never touch the border — it
+    /// must stay exactly `idle_stroke`'s own value through the hover
+    /// state, in both themes. Pre-#492 this was a stray `tokens.surface`
+    /// literal with no shadcn class backing it at all.
+    #[test]
+    fn button_style_outline_active_stroke_matches_idle_stroke() {
+        for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+            let outline = theme.button_style(ButtonVariant::Outline, ButtonSize::Default);
+            assert_eq!(
+                outline.active_stroke, outline.idle_stroke,
+                "Outline's hover border must stay unchanged from its idle \
+                 border — shadcn's hover classes never touch border color"
+            );
+        }
     }
 
     /// #509: `Secondary`'s hover must resolve to its own `secondary`
