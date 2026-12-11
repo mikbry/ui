@@ -1,0 +1,851 @@
+#![forbid(unsafe_code)]
+//! # mikui-a11y — backend-neutral accessibility tree over `AppTree`
+//!
+//! Issue #68: once mkui renders custom UI through wgpu/vector/text instead
+//! of DOM/native widgets, accessibility cannot be derived from the OS
+//! widget tree the way a native toolkit gets it for free. This crate pairs
+//! two substrates that already exist for other reasons:
+//!
+//! - [`mikui_runtime::semantics`] — role/accessible-name/description/
+//!   disabled/action metadata, derived from a node's `kind` alone (no
+//!   geometry).
+//! - [`mikui_layout::LayoutResult`] — computed border-box rects, and (per
+//!   ADR 0014) the omission of hidden/overlay subtrees from layout
+//!   entirely.
+//!
+//! into one [`AccessTree`]: a flattened, `NodeId`-keyed list of
+//! [`AccessNode`]s carrying role, name, description, disabled/focusable
+//! state, actions, computed bounds, and a focus-traversal order — the
+//! shape a web/wgpu/console adapter (ADR 0016) turns into real DOM
+//! attributes, an `AccessKit`-style tree, or a textual affordance list.
+//!
+//! ## Dependency direction
+//!
+//! `mikui-runtime` → `mikui-layout` → `mikui-a11y`, the same one-way
+//! shape `mikui-layout` itself sits in relative to `mikui-runtime` (ADR
+//! 0014). This crate owns no renderer/device/surface type and no text
+//! shaping — same "no renderer types" rule `mikui-layout`'s own crate docs
+//! state (`grep -rn "wgpu::\|web_sys::\|crossterm::" crates/a11y/src` must
+//! stay empty).
+//!
+//! ## What omission means here
+//!
+//! [`compute_accessibility_tree`] includes exactly the nodes
+//! [`mikui_layout::LayoutResult::get`] has a rect for — nothing more,
+//! nothing less. A node is missing from a `LayoutResult` for two reasons
+//! (ADR 0014): it resolved `hidden` at the layout's viewport, or it sits
+//! inside a subtree rooted at a `LeafMeasure::is_overlay` node (a tooltip/
+//! floating menu). This crate does not distinguish the two — both are
+//! "not part of the tree a focus/screen-reader sweep should see right
+//! now", which satisfies this issue's "hidden nodes are omitted"
+//! acceptance criterion, but it also means an *open* overlay (a visible
+//! tooltip or menu) is invisible to today's accessibility tree, same as
+//! it is to layout. That is a named tolerance, not a silent gap — see
+//! `docs/architecture/0016-backend-neutral-accessibility-tree.md`'s
+//! Consequences section for the follow-up this implies for the real
+//! `mikui-wgpu`/`mikui-web` overlay adapters.
+
+use std::collections::HashMap;
+
+use mikui_layout::{LayoutResult, Rect};
+use mikui_runtime::{access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, NodeId};
+
+/// One node in the accessibility tree: [`mikui_runtime::semantics`]'s
+/// role/name/action metadata, joined with its computed [`Rect`] and its
+/// position in the tree's focus order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccessNode {
+    pub id: NodeId,
+    /// `None` for a top-level node (a direct child of `AppTree`'s
+    /// synthetic root) — the root itself never gets an entry in this
+    /// tree (same convention `mikui_layout::LayoutResult` uses, "same
+    /// precedent as the `mikui-wgpu` walker, which starts painting from
+    /// `root.children`"), so `Some(tree.root())` would be a dangling
+    /// reference no `AccessTree::get` call could ever resolve. A
+    /// consumer walking ancestry, or looking for the tree's roots,
+    /// should treat `parent == None` as "this is a root", not as
+    /// "unknown".
+    pub parent: Option<NodeId>,
+    /// Only children that themselves have an entry in this tree — a
+    /// hidden/overlay-dropped child never appears here, so a consumer
+    /// never needs to re-check visibility while walking `children`.
+    pub children: Vec<NodeId>,
+    pub role: AccessRole,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub disabled: bool,
+    pub focusable: bool,
+    /// `Some(n)` for the `n`-th focusable node in tree (pre-)order, `None`
+    /// for a non-focusable node. Issue #68's "define focus traversal order
+    /// for interactive nodes" — reading order is the only order this crate
+    /// has any basis for; a tab-index-style override is not modeled today
+    /// (no node carries one) and would be a `mikui-runtime` data addition,
+    /// not a change to this derivation.
+    pub focus_order: Option<u32>,
+    pub actions: Vec<AccessAction>,
+    pub bounds: Rect,
+}
+
+/// Flattened, `NodeId`-keyed accessibility tree — the output of
+/// [`compute_accessibility_tree`]. Mirrors [`mikui_layout::LayoutResult`]'s
+/// own shape (a pre-order `Vec` for deterministic iteration, a map for
+/// `get`) for the same reason: `NodeId` has no `Ord`, so there is no
+/// sorted view to expose instead.
+#[derive(Debug, Default)]
+pub struct AccessTree {
+    order: Vec<NodeId>,
+    nodes: HashMap<NodeId, AccessNode>,
+}
+
+impl AccessTree {
+    pub fn get(&self, id: NodeId) -> Option<&AccessNode> {
+        self.nodes.get(&id)
+    }
+
+    /// Every included node, pre-order (a node always precedes its
+    /// descendants; siblings keep their source order) — the same
+    /// traversal [`mikui_layout::LayoutResult::iter`] documents, and the
+    /// order [`AccessNode::focus_order`] is numbered against.
+    pub fn iter(&self) -> impl Iterator<Item = &AccessNode> + '_ {
+        self.order.iter().map(move |id| &self.nodes[id])
+    }
+
+    pub fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+}
+
+/// Build the accessibility tree for `tree`, using `layout`'s already-
+/// computed rects for bounds and for which nodes are even present (see
+/// this crate's module docs on omission). `layout` must have been computed
+/// from this same `tree` — a `layout` from an unrelated tree simply yields
+/// an empty (or nonsensical) result, same contract
+/// [`mikui_layout::LayoutResult::get`] already has with a foreign `NodeId`.
+pub fn compute_accessibility_tree(tree: &AppTree, layout: &LayoutResult) -> AccessTree {
+    let mut out = AccessTree::default();
+    let mut focus_counter: u32 = 0;
+    // Walk from the root through `children`, the same traversal
+    // `mikui_runtime::snapshot` and `mikui_layout::compute_layout` use —
+    // never the arena's own slot order, which free-list reuse can
+    // reshuffle after a remove (#83).
+    if let Some(root_node) = tree.get(tree.root()) {
+        for &child in &root_node.children {
+            // `None`, not `Some(tree.root())`: the synthetic root never
+            // gets its own entry in this tree, so a top-level node's
+            // parent must be `None` — see `AccessNode::parent`'s docs.
+            visit(tree, layout, child, None, &mut out, &mut focus_counter);
+        }
+    }
+    out
+}
+
+/// Visit `id` and its descendants, pre-order. Returns `true` if `id` got
+/// an entry (i.e. the caller should list it as one of its own `children`).
+fn visit(
+    tree: &AppTree,
+    layout: &LayoutResult,
+    id: NodeId,
+    parent: Option<NodeId>,
+    out: &mut AccessTree,
+    focus_counter: &mut u32,
+) -> bool {
+    let Some(bounds) = layout.get(id) else {
+        // Hidden or inside a dropped overlay subtree (ADR 0014) — omit
+        // this node and never recurse into its children either: layout
+        // already decided nothing in this subtree is part of the tree.
+        return false;
+    };
+    let Some(node) = tree.get(id) else {
+        return false;
+    };
+    let semantics = access_semantics(node);
+    let focus_order = if semantics.focusable {
+        let order = *focus_counter;
+        *focus_counter += 1;
+        Some(order)
+    } else {
+        None
+    };
+
+    out.order.push(id);
+    out.nodes.insert(
+        id,
+        AccessNode {
+            id,
+            parent,
+            children: Vec::new(),
+            role: semantics.role,
+            name: semantics.name,
+            description: semantics.description,
+            disabled: semantics.disabled,
+            focusable: semantics.focusable,
+            focus_order,
+            actions: semantics.actions,
+            bounds,
+        },
+    );
+
+    let mut children = Vec::new();
+    for &child in &node.children {
+        if visit(tree, layout, child, Some(id), out, focus_counter) {
+            children.push(child);
+        }
+    }
+    out.nodes
+        .get_mut(&id)
+        .expect("just inserted above")
+        .children = children;
+    true
+}
+
+/// The web adapter proof the issue's "beyond the first adapter proof" line
+/// scopes in — `mikui-web` (#605's DOM half) sets these as real HTML
+/// attributes via [`aria_attributes_for_semantics`]; an `AccessKit` tree
+/// and console affordances remain follow-up work (#605's wgpu/native
+/// half, blocked on #56). Maps an [`AccessNode`] to the ARIA attribute
+/// values `mikui-web` sets on the element it renders; this crate stays
+/// DOM-free (no `web_sys`), so it returns plain data rather than touching
+/// any element itself.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AriaAttributes {
+    /// The `role="..."` value, or `None` when the node's role needs none
+    /// (today: only [`AccessRole::StaticText`] — see the match in
+    /// [`aria_attributes`]/[`aria_attributes_for_semantics`]). This crate
+    /// has no view into which HTML tag a caller ends up using, so it
+    /// always returns the role its own derivation settles on; a caller
+    /// whose native element already implies that role (`mikui-web`'s real
+    /// `<button>`/`<input>`/`<img>`) ends up with a harmless, spec-legal
+    /// redundant attribute rather than a suppressed one.
+    pub role: Option<&'static str>,
+    /// `aria-label`. `None` whenever `role` is `generic` (explicit or
+    /// implicit, i.e. no `role` attribute at all) even if the node has a
+    /// name — ARIA 1.2 prohibits naming the `generic` role
+    /// (<https://www.w3.org/TR/wai-aria-1.2/#generic>), so
+    /// [`aria_attributes`] never emits one there regardless of what
+    /// [`AccessNode::name`] carries.
+    ///
+    /// For an [`AccessRole::TextField`] node, this is still derived from
+    /// the field's `placeholder` (its only name source today), but
+    /// `mikui-web` deliberately does *not* set it as a real `aria-label`
+    /// attribute on the `<input>` it renders (#605 review, fourth
+    /// round) — HTML-AAM's own accessible-name computation already
+    /// falls back to the native `placeholder` attribute below any real
+    /// label, live and dynamically, which a static `aria-label` set at
+    /// render time can't be made to do. A future non-DOM adapter (e.g.
+    /// `AccessKit`) has no such native fallback to lean on, so this
+    /// field keeps carrying the value for that case.
+    pub label: Option<String>,
+    /// `aria-disabled`. Only emitted when the node is actually marked
+    /// disabled — an absent attribute and `aria-disabled="false"` are
+    /// equivalent to assistive tech, so this stays `None` instead of
+    /// always-present noise.
+    pub disabled: Option<bool>,
+    /// `tabindex`. `Some(0)` for a focusable node (document tab order);
+    /// `Some(-1)` for a non-focusable one. This is always present, never
+    /// omitted: a merely-absent `tabindex` does nothing to a native
+    /// element the HTML spec already puts in the default tab order
+    /// (`<button>`, `<input>`, …), so a handlerless `Button` would stay a
+    /// real Tab stop in `mikui-web` despite being excluded from this
+    /// crate's own focus order — `tabindex="-1"` is the only attribute
+    /// value that actually removes an element from sequential keyboard
+    /// navigation
+    /// (<https://html.spec.whatwg.org/multipage/interaction.html#the-tabindex-attribute>).
+    pub tabindex: Option<i32>,
+}
+
+impl AriaAttributes {
+    /// `(attribute-name, value)` pairs ready to set on an element, in a
+    /// fixed order. Only attributes that actually apply are present.
+    pub fn attribute_pairs(&self) -> Vec<(&'static str, String)> {
+        let mut pairs = Vec::new();
+        if let Some(role) = self.role {
+            pairs.push(("role", role.to_string()));
+        }
+        if let Some(label) = &self.label {
+            pairs.push(("aria-label", label.clone()));
+        }
+        if let Some(disabled) = self.disabled {
+            pairs.push(("aria-disabled", disabled.to_string()));
+        }
+        if let Some(tabindex) = self.tabindex {
+            pairs.push(("tabindex", tabindex.to_string()));
+        }
+        pairs
+    }
+}
+
+/// Derive the ARIA attributes `mikui-web` (or any DOM-based adapter) would
+/// set for `node`. Pure function of [`AccessNode`] — no DOM access, so it
+/// is exercised directly by this crate's own tests rather than requiring
+/// `mikui-web`/`web_sys`.
+pub fn aria_attributes(node: &AccessNode) -> AriaAttributes {
+    resolve_aria_attributes(
+        node.role,
+        node.name.as_deref(),
+        node.disabled,
+        node.focusable,
+    )
+}
+
+/// The same derivation as [`aria_attributes`], for a caller that only has
+/// [`AccessSemantics`] — role/name/disabled/focusable, no computed
+/// bounds — rather than a full tree-backed [`AccessNode`].
+///
+/// `mikui-web`'s DOM render path (#605) is exactly this caller: it lays
+/// elements out through the browser's own CSS (ADR 0013) and never runs
+/// [`mikui_layout::compute_layout`], so it has no [`LayoutResult`] to
+/// build an [`AccessTree`] from — but it already calls
+/// [`mikui_runtime::access_semantics`] per node to render it, and can pass
+/// that straight through here. Both functions share every rule; the only
+/// difference is what the caller already has in hand.
+pub fn aria_attributes_for_semantics(semantics: &AccessSemantics) -> AriaAttributes {
+    resolve_aria_attributes(
+        semantics.role,
+        semantics.name.as_deref(),
+        semantics.disabled,
+        semantics.focusable,
+    )
+}
+
+fn resolve_aria_attributes(
+    role: AccessRole,
+    name: Option<&str>,
+    disabled: bool,
+    focusable: bool,
+) -> AriaAttributes {
+    let aria_role = match role {
+        AccessRole::Window => Some("document"),
+        AccessRole::Generic => Some("generic"),
+        AccessRole::Group => Some("group"),
+        // ARIA 1.2's `region` landmark role requires an accessible name
+        // (https://www.w3.org/TR/wai-aria-1.2/#region) — an unnamed
+        // landmark is invalid, not merely unlabeled. Built-in
+        // `ScrollArea` semantics never set a name today (#68 has no
+        // label mechanism for it yet), so fall back to the non-landmark
+        // `group` role (naming optional there) whenever there is none;
+        // only promote to `region` once the node actually has a name.
+        AccessRole::ScrollView => {
+            if name.is_some() {
+                Some("region")
+            } else {
+                Some("group")
+            }
+        }
+        // Plain static text needs no role at all — a `<div>` with text
+        // content is already exposed as text to assistive tech; an
+        // explicit `role="text"` is non-standard ARIA.
+        AccessRole::StaticText => None,
+        AccessRole::Button => Some("button"),
+        AccessRole::TextField => Some("textbox"),
+        AccessRole::Image => Some("img"),
+        // `AccessRole` is `#[non_exhaustive]` (future roles land without a
+        // breaking change) — fall back to the same "no special treatment"
+        // role `AccessRole::Generic` itself maps to, rather than a panic.
+        _ => Some("generic"),
+    };
+    // ARIA 1.2 prohibits naming the `generic` role
+    // (https://www.w3.org/TR/wai-aria-1.2/#generic) — "Setting the
+    // accessible name on an element with the generic role negatively
+    // impacts users". This applies whether the role is explicit
+    // (`AccessRole::Generic`) or implicit (`role == None`: `StaticText`'s
+    // bare `<div>` has no semantics of its own either), so gate on the
+    // *resolved* ARIA role string, not on `role` directly — every other
+    // role in this match either requires or permits a name.
+    let name_prohibited = matches!(aria_role, None | Some("generic"));
+    AriaAttributes {
+        role: aria_role,
+        label: if name_prohibited {
+            None
+        } else {
+            name.map(str::to_string)
+        },
+        disabled: if disabled { Some(true) } else { None },
+        tabindex: Some(if focusable { 0 } else { -1 }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mikui_layout::{compute_layout, Size};
+    use mikui_runtime::{ButtonVariant, ResolvedStyle, TextVariant};
+
+    use super::*;
+
+    /// Deterministic fake measurer, same shape as `mikui-layout`'s own
+    /// test fixture — exact-pixel assertions here must not depend on real
+    /// glyph metrics.
+    struct FakeMeasure;
+
+    impl mikui_layout::LeafMeasure for FakeMeasure {
+        fn measure_text(
+            &self,
+            content: &str,
+            _variant: TextVariant,
+            _style: &ResolvedStyle,
+            _max_width_px: Option<f32>,
+        ) -> mikui_layout::Measured {
+            mikui_layout::Measured::new(content.chars().count() as f32 * 8.0, 20.0)
+        }
+
+        fn measure_button(
+            &self,
+            label: &str,
+            _variant: ButtonVariant,
+            _style: &ResolvedStyle,
+            _max_width_px: Option<f32>,
+        ) -> mikui_layout::Measured {
+            mikui_layout::Measured::new(label.chars().count() as f32 * 8.0 + 32.0, 36.0)
+        }
+
+        fn measure_text_field(
+            &self,
+            value: &str,
+            placeholder: &str,
+            _style: &ResolvedStyle,
+            max_width_px: Option<f32>,
+        ) -> mikui_layout::Measured {
+            let natural = value.len().max(placeholder.len()) as f32 * 8.0;
+            mikui_layout::Measured::new(max_width_px.unwrap_or(natural), 28.0)
+        }
+    }
+
+    /// Issue #68's required fixture: a small `View -> Text + Button` tree.
+    /// The button carries a real `on_press` handler — a button with none
+    /// has nothing a Press action could fire, so it is neither focusable
+    /// nor given one (#605's own regression test below covers that case).
+    fn build_view_text_button_tree() -> (AppTree, NodeId, NodeId, NodeId) {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+        let view = tree.push_view(root, "flex flex-col").unwrap();
+        let text = tree
+            .push_text(view, "Profile", TextVariant::Heading2, "")
+            .unwrap();
+        let button = tree
+            .push_button(view, "Save", ButtonVariant::Primary, "", Some(action))
+            .unwrap();
+        (tree, view, text, button)
+    }
+
+    #[test]
+    fn view_text_button_tree_has_stable_ids_labels_roles_and_bounds() {
+        let (tree, view, text, button) = build_view_text_button_tree();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+
+        // AC: "Tests cover a small View -> Text + Button tree and verify
+        // stable ids, labels, roles, and bounds."
+        assert_eq!(access.len(), 3);
+
+        let view_node = access.get(view).expect("view must be in the tree");
+        assert_eq!(view_node.id, view);
+        assert_eq!(view_node.role, AccessRole::Generic);
+        assert_eq!(
+            view_node.parent, None,
+            "a top-level node's parent must be None, not a dangling Some(root)"
+        );
+        assert_eq!(view_node.children, vec![text, button]);
+        assert!(view_node.bounds.size.width > 0.0 && view_node.bounds.size.height > 0.0);
+
+        let text_node = access.get(text).expect("text must be in the tree");
+        assert_eq!(text_node.role, AccessRole::StaticText);
+        assert_eq!(text_node.name, Some("Profile".to_string()));
+        assert_eq!(text_node.parent, Some(view));
+        assert!(text_node.bounds.size.width > 0.0);
+
+        let button_node = access.get(button).expect("button must be in the tree");
+        assert_eq!(button_node.role, AccessRole::Button);
+        assert_eq!(button_node.name, Some("Save".to_string()));
+        assert!(button_node.focusable);
+        assert_eq!(button_node.actions, vec![AccessAction::Press]);
+        assert!(button_node.bounds.size.width > 0.0 && button_node.bounds.size.height > 0.0);
+
+        // Bounds come from `mikui-layout`, not renderer-private geometry:
+        // the button's box must sit inside the view's, same as the layout
+        // pass computed it.
+        assert!(button_node.bounds.origin.y >= view_node.bounds.origin.y);
+        assert!(button_node.bounds.bottom() <= view_node.bounds.bottom() + 0.01);
+    }
+
+    #[test]
+    fn node_id_stays_stable_across_a_label_mutation() {
+        // "Keep accessibility IDs tied to NodeId stability" — mutating a
+        // node's content in place must not change which NodeId its
+        // AccessNode is keyed by, and the new name must show up on the
+        // *same* id, not a new one.
+        let (mut tree, _view, _text, button) = build_view_text_button_tree();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let before = compute_accessibility_tree(&tree, &layout);
+        assert_eq!(before.get(button).unwrap().name, Some("Save".to_string()));
+
+        assert!(tree.set_button_label(button, "Saving..."));
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let after = compute_accessibility_tree(&tree, &layout);
+
+        assert_eq!(
+            after.get(button).unwrap().name,
+            Some("Saving...".to_string())
+        );
+        assert_eq!(after.get(button).unwrap().id, button);
+    }
+
+    #[test]
+    fn disabled_button_is_omitted_from_focus_order_and_has_no_actions() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let ok_action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+        let enabled = tree
+            .push_button(root, "Ok", ButtonVariant::Primary, "", Some(ok_action))
+            .unwrap();
+        let delete_action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+        let disabled = tree
+            .push_button_with_disabled(
+                root,
+                "Delete",
+                ButtonVariant::Destructive,
+                "",
+                Some(delete_action),
+                true,
+            )
+            .unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+
+        let enabled_node = access.get(enabled).unwrap();
+        assert!(enabled_node.focusable);
+        assert_eq!(enabled_node.focus_order, Some(0));
+
+        let disabled_node = access.get(disabled).unwrap();
+        assert!(!disabled_node.focusable);
+        assert_eq!(disabled_node.focus_order, None);
+        assert!(disabled_node.disabled);
+        assert!(disabled_node.actions.is_empty());
+    }
+
+    #[test]
+    fn handlerless_button_is_omitted_from_focus_order_and_has_no_actions() {
+        // Regression (#605 review): an enabled button with no `on_press`
+        // has nothing a Press action could fire — `AppTree`'s own
+        // `interact::press` rejects it, and both `mikui-wgpu`'s and
+        // `mikui-web`'s canvas backend's `is_focusable` require
+        // `!disabled && on_press.is_some()`. The accessibility tree must
+        // agree: this button must consume no focus-order slot, and a
+        // sibling with a real handler must still get the next one.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let handlerless = tree
+            .push_button(root, "Decorative", ButtonVariant::Primary, "", None)
+            .unwrap();
+        let action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+        let with_handler = tree
+            .push_button(root, "Save", ButtonVariant::Primary, "", Some(action))
+            .unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+
+        let handlerless_node = access.get(handlerless).unwrap();
+        assert!(
+            !handlerless_node.disabled,
+            "the button itself is not disabled"
+        );
+        assert!(!handlerless_node.focusable);
+        assert_eq!(handlerless_node.focus_order, None);
+        assert!(handlerless_node.actions.is_empty());
+        assert_eq!(
+            aria_attributes(handlerless_node).tabindex,
+            Some(-1),
+            "an absent tabindex would leave the native <button> a real Tab stop"
+        );
+
+        assert_eq!(access.get(with_handler).unwrap().focus_order, Some(0));
+    }
+
+    #[test]
+    fn focus_order_follows_tree_order_across_siblings_and_depth() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let first_action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+        let first = tree
+            .push_button(
+                root,
+                "First",
+                ButtonVariant::Primary,
+                "",
+                Some(first_action),
+            )
+            .unwrap();
+        let group = tree.push_view(root, "").unwrap();
+        let second_action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+        let second = tree
+            .push_button(
+                group,
+                "Second",
+                ButtonVariant::Secondary,
+                "",
+                Some(second_action),
+            )
+            .unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+
+        assert_eq!(access.get(first).unwrap().focus_order, Some(0));
+        assert_eq!(access.get(second).unwrap().focus_order, Some(1));
+    }
+
+    #[test]
+    fn top_level_nodes_have_no_dangling_parent_reference() {
+        // Regression: every direct child of `AppTree`'s synthetic root
+        // must report `parent == None`, not `Some(tree.root())` — the
+        // root never gets its own entry in this tree (same as
+        // `mikui_layout::LayoutResult`), so `Some(tree.root())` would be
+        // a reference `AccessTree::get` could never resolve, and no node
+        // would ever be discoverable as a root by checking `parent`.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let first = tree.push_view(root, "").unwrap();
+        let second = tree
+            .push_button(root, "Second", ButtonVariant::Primary, "", None)
+            .unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+
+        assert_eq!(access.get(first).unwrap().parent, None);
+        assert_eq!(access.get(second).unwrap().parent, None);
+        // The synthetic root itself is still never a resolvable node.
+        assert!(access.get(root).is_none());
+    }
+
+    #[test]
+    fn hidden_node_and_its_subtree_are_omitted() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let visible_action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+        let visible = tree
+            .push_button(
+                root,
+                "Visible",
+                ButtonVariant::Primary,
+                "",
+                Some(visible_action),
+            )
+            .unwrap();
+        let hidden_container = tree.push_view(root, "hidden").unwrap();
+        let hidden_child = tree
+            .push_button(hidden_container, "Hidden", ButtonVariant::Primary, "", None)
+            .unwrap();
+
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+
+        assert!(access.get(visible).is_some());
+        assert!(access.get(hidden_container).is_none());
+        assert!(access.get(hidden_child).is_none());
+        // The hidden button must not even consume a focus-order slot.
+        assert_eq!(access.get(visible).unwrap().focus_order, Some(0));
+    }
+
+    #[test]
+    fn responsive_hidden_node_is_omitted_below_its_breakpoint_and_present_at_it() {
+        // #473-style viewport-aware hidden: `hidden sm:block` must be
+        // omitted below the `sm:` breakpoint and present at/above it,
+        // exactly mirroring `mikui-layout`'s own
+        // `header_caption_is_hidden_below_sm_and_visible_at_and_above_it`.
+        let mut tree = AppTree::new();
+        let caption = tree
+            .push_text(
+                tree.root(),
+                "Modern UI toolkit",
+                TextVariant::Caption,
+                "hidden sm:block",
+            )
+            .unwrap();
+
+        let narrow_layout = compute_layout(&tree, Size::new(639.0, 300.0), &FakeMeasure);
+        let narrow = compute_accessibility_tree(&tree, &narrow_layout);
+        assert!(narrow.get(caption).is_none());
+
+        let wide_layout = compute_layout(&tree, Size::new(640.0, 300.0), &FakeMeasure);
+        let wide = compute_accessibility_tree(&tree, &wide_layout);
+        assert!(wide.get(caption).is_some());
+    }
+
+    #[test]
+    fn aria_attributes_cover_role_label_disabled_and_tabindex() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let button = tree
+            .push_button_with_disabled(root, "Delete", ButtonVariant::Destructive, "", None, true)
+            .unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+        let node = access.get(button).unwrap();
+
+        let aria = aria_attributes(node);
+        assert_eq!(aria.role, Some("button"));
+        assert_eq!(aria.label, Some("Delete".to_string()));
+        assert_eq!(aria.disabled, Some(true));
+        assert_eq!(
+            aria.tabindex,
+            Some(-1),
+            "a disabled button is not in tab order"
+        );
+        assert_eq!(
+            aria.attribute_pairs(),
+            vec![
+                ("role", "button".to_string()),
+                ("aria-label", "Delete".to_string()),
+                ("aria-disabled", "true".to_string()),
+                ("tabindex", "-1".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn aria_attributes_give_static_text_no_role_and_no_label() {
+        // Regression: a bare `<div>` with no `role` attribute is still
+        // implicitly the `generic` role, and ARIA 1.2 prohibits naming
+        // `generic` (https://www.w3.org/TR/wai-aria-1.2/#generic) — an
+        // `aria-label` here would be an invalid attribute, not just a
+        // redundant one, even though the node does have a name.
+        let mut tree = AppTree::new();
+        let text = tree
+            .push_text(tree.root(), "Profile", TextVariant::Heading2, "")
+            .unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+        assert_eq!(access.get(text).unwrap().name, Some("Profile".to_string()));
+        let aria = aria_attributes(access.get(text).unwrap());
+        assert_eq!(aria.role, None);
+        assert_eq!(aria.label, None);
+        assert_eq!(aria.tabindex, Some(-1));
+    }
+
+    #[test]
+    fn aria_attributes_never_label_a_named_generic_node() {
+        // Same prohibition as the static-text case above, but for the
+        // explicit `generic` role (e.g. a `Custom` node whose own `a11y`
+        // hint claims it) — ARIA 1.2 draws no distinction between
+        // explicit and implicit `generic` for this rule.
+        let mut tree = AppTree::new();
+        let props = serde_json::json!({
+            "a11y": { "role": "generic", "name": "Should never surface" }
+        });
+        let wrapper = tree.push_custom(tree.root(), "wrapper", props, "").unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+        assert_eq!(
+            access.get(wrapper).unwrap().name,
+            Some("Should never surface".to_string())
+        );
+        let aria = aria_attributes(access.get(wrapper).unwrap());
+        assert_eq!(aria.role, Some("generic"));
+        assert_eq!(aria.label, None);
+    }
+
+    #[test]
+    fn aria_attributes_give_an_unnamed_scroll_area_the_non_landmark_group_role() {
+        // Regression: `region` requires an accessible name
+        // (https://www.w3.org/TR/wai-aria-1.2/#region). Built-in
+        // `ScrollArea` never has one today, so it must not become an
+        // unnamed `region` landmark.
+        let mut tree = AppTree::new();
+        let scroll = tree.push_scroll_area(tree.root(), "").unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+        let node = access.get(scroll).unwrap();
+        assert_eq!(node.name, None);
+        // An empty ScrollArea (no children at all) is not a Tab stop
+        // either, same as a disabled Button/TextField (#390/#495).
+        assert!(!node.focusable);
+        assert_eq!(node.focus_order, None);
+        let aria = aria_attributes(node);
+        assert_eq!(aria.role, Some("group"));
+        assert_eq!(aria.label, None);
+        assert_eq!(aria.tabindex, Some(-1));
+    }
+
+    #[test]
+    fn non_empty_scroll_area_is_a_tab_stop_positioned_before_its_own_children() {
+        // Regression: both `mikui-wgpu` (#390) and `mikui-web` (#495)
+        // already make a non-empty `ScrollArea` itself a Tab stop,
+        // positioned *before* its own children in document order (the
+        // `<div tabindex="0">`-style scroll-container convention) — the
+        // accessibility tree's derived focus order must agree, not omit
+        // an existing keyboard target.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let scroll = tree.push_scroll_area(root, "").unwrap();
+        let inside_action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+        let button = tree
+            .push_button(
+                scroll,
+                "Inside",
+                ButtonVariant::Primary,
+                "",
+                Some(inside_action),
+            )
+            .unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+
+        let scroll_node = access.get(scroll).unwrap();
+        assert!(scroll_node.focusable);
+        assert_eq!(scroll_node.focus_order, Some(0));
+        assert_eq!(aria_attributes(scroll_node).tabindex, Some(0));
+
+        let button_node = access.get(button).unwrap();
+        assert_eq!(button_node.focus_order, Some(1));
+    }
+
+    #[test]
+    fn aria_attributes_promote_a_named_scroll_view_to_the_region_landmark_role() {
+        let mut tree = AppTree::new();
+        let props = serde_json::json!({
+            "a11y": { "role": "scroll_view", "name": "Settings panel" }
+        });
+        let panel = tree
+            .push_custom(tree.root(), "settings_panel", props, "")
+            .unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+        let aria = aria_attributes(access.get(panel).unwrap());
+        assert_eq!(aria.role, Some("region"));
+        assert_eq!(aria.label, Some("Settings panel".to_string()));
+    }
+
+    #[test]
+    fn aria_attributes_for_semantics_agrees_with_aria_attributes_for_the_same_node() {
+        // #605: `mikui-web` has only `AccessSemantics` (no `LayoutResult`,
+        // so no `AccessTree`/`AccessNode`) when it renders each element.
+        // `aria_attributes_for_semantics` must derive the exact same
+        // attributes `aria_attributes` would from the equivalent
+        // tree-backed node — same rules, different caller shape.
+        let mut tree = AppTree::new();
+        let button = tree
+            .push_button_with_disabled(
+                tree.root(),
+                "Delete",
+                ButtonVariant::Destructive,
+                "",
+                None,
+                true,
+            )
+            .unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+        let from_node = aria_attributes(access.get(button).unwrap());
+
+        let semantics = mikui_runtime::access_semantics(tree.get(button).unwrap());
+        let from_semantics = aria_attributes_for_semantics(&semantics);
+
+        assert_eq!(from_node, from_semantics);
+        assert_eq!(from_semantics.role, Some("button"));
+        assert_eq!(from_semantics.label, Some("Delete".to_string()));
+        assert_eq!(from_semantics.disabled, Some(true));
+        assert_eq!(from_semantics.tabindex, Some(-1));
+    }
+}

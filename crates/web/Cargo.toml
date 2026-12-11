@@ -6,6 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+mikui-a11y = { path = "../a11y" }
 mikui-core = { path = "../core" }
 mikui-runtime = { path = "../runtime" }
 serde_json = { workspace = true }

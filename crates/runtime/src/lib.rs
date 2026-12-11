@@ -32,6 +32,11 @@
 //!   driver: resolve a node by label/placeholder/class/id, then press its
 //!   button / set its text field's value / focus it, entirely through
 //!   text, with no OS-level input simulation or real display required.
+//! - [`semantics`] (#68) — [`AccessRole`]/[`AccessAction`] and
+//!   [`access_semantics`], the backend-neutral accessibility vocabulary
+//!   every `NodeKind` (and `Custom`'s reserved `"a11y"` props key) derives
+//!   role/name/action metadata from. See
+//!   `docs/architecture/0016-backend-neutral-accessibility-tree.md`.
 //!
 //! ## Why a separate crate
 //!
@@ -56,6 +61,7 @@ pub mod animation;
 pub mod diff;
 pub mod interact;
 pub mod props;
+pub mod semantics;
 pub mod style;
 pub mod tree;
 
@@ -70,6 +76,9 @@ pub use diff::{diff_keyed, DiffOp};
 pub use props::{
     ButtonVariant, ButtonVariantParseError, ImageFit, ImageFormat, TextVariant,
     TextVariantParseError,
+};
+pub use semantics::{
+    access_semantics, custom_has_explicit_access_hint, AccessAction, AccessRole, AccessSemantics,
 };
 pub use style::{
     ClassParseError, ColorRole, ResolvedStyle, ResponsiveOverride, StateStyle, StyleClass,

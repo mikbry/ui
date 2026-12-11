@@ -83,6 +83,13 @@ and the records below.
   through with `Card` (#270) and folding in `Button`'s `disabled` field
   (#245) as the first completed case. Includes the component status table
   and why Tooltip is next but not yet.
+- [ADR 0016 — A backend-neutral accessibility tree over `AppTree`](0016-backend-neutral-accessibility-tree.md)
+  — `mikui_runtime::semantics` owns role/name/action vocabulary; the new
+  `mikui-a11y` crate pairs it with `mikui-layout`'s computed rects (and
+  reuses its hidden/overlay omission rule) into a tree with derived focus
+  order. The ARIA mapping ships wired into `mikui-web`'s real DOM
+  elements; wgpu/native `AccessKit` (#605, blocked on #56) and console
+  adapters are follow-ups (#68).
 
 ## ADR format conventions
 
