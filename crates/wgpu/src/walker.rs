@@ -957,11 +957,15 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
     }
 
     /// Mirrors `bridge.rs::builtins::BadgeRenderer`'s own `width`/`height`
-    /// prop defaults (80×22) so a `badge` custom node reserves the same
-    /// box in the flex layout that `BadgeRenderer::render` actually paints
-    /// into. Every other `Custom` type (including `dot`, which has no
-    /// width/height props and painted zero cursor advance pre-#287)
-    /// contributes no size, matching the trait's own default.
+    /// prop defaults — a `badge` custom node's own natural content box as
+    /// of #654 (real-glyph-measured label width/height, not the flat
+    /// `(80, 22)` every badge used to get regardless of label length) —
+    /// so a `badge` custom node reserves the same box in the flex layout
+    /// that `BadgeRenderer::render` actually paints into. `segmented_select`
+    /// keeps its own fixed-per-option default below; every other `Custom`
+    /// type (including `dot`, which has no width/height props and painted
+    /// zero cursor advance pre-#287) contributes no size, matching the
+    /// trait's own default.
     fn measure_custom(
         &self,
         type_name: &str,
@@ -1050,8 +1054,56 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .unwrap_or(24.0);
             return Measured::new(track_width + label_width, height);
         }
+        if type_name == "badge" {
+            // #654: real-glyph-measured label width/height, against the
+            // same `size`-resolved `WgpuTheme::badge_label_metrics`
+            // padding/label-style `BadgeRenderer::render` paints with —
+            // not a flat `(80, 22)` regardless of what `label` actually is
+            // (the fixed box both wasted space around a short label and
+            // overran a long one into the renderer's ellipsis-truncation
+            // fallback). An explicit `width`/`height` prop still overrides,
+            // same precedence as every other arm here.
+            //
+            // `.ceil()` on the box (never on `label_width` itself, which
+            // this and `BadgeRenderer::render`'s own identical formula
+            // must keep feeding the same real measurement into): adding
+            // then subtracting `padding` loses a hair of float precision
+            // either way — "Beta" measured 26.390001px but this formula,
+            // without the `.ceil()`, once rounded the box itself down to
+            // 26.39px, 0.000001px narrower than the label it holds, which
+            // was enough for `slug_text::expand_slug_text`'s own exact `>`
+            // overflow comparison to call it overflow and fall all the way
+            // back to an un-expanded "…" bitmap primitive. `.ceil()`
+            // guarantees the box is never narrower than what was actually
+            // measured, in either direction this sum/difference could
+            // round.
+            let label = props
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("badge");
+            let size =
+                crate::bridge::builtins::badge_size(props.get("size").and_then(|v| v.as_str()));
+            let (_corner_radius, padding, label_style) = self.theme.badge_label_metrics(size);
+            let label_width = crate::components::measure_label_width(
+                self.text_system,
+                self.slug_font_id.unwrap_or(FontId::BITMAP),
+                label_style.font_size_px,
+                label_style.line_height_px,
+                label,
+            );
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or((padding.left + label_width + padding.right).ceil());
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or((label_style.line_height_px + padding.top + padding.bottom).ceil());
+            return Measured::new(width, height);
+        }
         let (default_width, default_height) = match type_name {
-            "badge" => (80.0, 22.0),
             "segmented_select" => {
                 let option_count = props
                     .get("options")
@@ -5086,7 +5138,7 @@ mod tests {
     /// measurer must reserve width for it too, or a sibling laid out
     /// after the toggle in a row would overlap the label `render` paints.
     #[test]
-    fn measure_custom_widens_a_toggle_with_a_label_and_leaves_badge_untouched() {
+    fn measure_custom_widens_a_toggle_with_a_label() {
         use mikui_runtime::style::ResolvedStyle;
 
         let theme = WgpuTheme::default();
@@ -5165,12 +5217,86 @@ mod tests {
              width — the label still reserves the same extra width on top \
              of it that it does over the plain 44px default track"
         );
+    }
 
-        // `badge`'s own fixed default must stay exactly as it was — this
-        // change only touches the `"toggle"` arm.
-        let badge =
-            measure.measure_custom("badge", &serde_json::json!({ "label": "x" }), &style, None);
-        assert_eq!(badge.size.width, 80.0);
+    /// #654: a `badge` custom node must reserve its own real content box
+    /// (real-glyph-measured label width + theme padding) instead of the
+    /// flat `(80, 22)` every badge used to get regardless of label
+    /// length — a short label ("New") must reserve a visibly narrower box
+    /// than a long one ("Destructive"), the same shape
+    /// `measure_custom_widens_a_toggle_with_a_label` already proves for
+    /// `"toggle"`.
+    #[test]
+    fn measure_custom_sizes_a_badge_to_its_own_real_label_width() {
+        use mikui_runtime::style::ResolvedStyle;
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 1024.0,
+        };
+        let style = ResolvedStyle::default();
+
+        let short = measure.measure_custom(
+            "badge",
+            &serde_json::json!({ "label": "New" }),
+            &style,
+            None,
+        );
+        let long = measure.measure_custom(
+            "badge",
+            &serde_json::json!({ "label": "Destructive" }),
+            &style,
+            None,
+        );
+        assert!(
+            short.size.width < long.size.width,
+            "a short label's badge ({}) must reserve a narrower box than a \
+             long label's ({}) — both are flat 80px under the pre-#654 \
+             fixed-box default this guards against",
+            short.size.width,
+            long.size.width,
+        );
+        assert_ne!(
+            short.size.width, 80.0,
+            "a short label's badge must not keep the old flat 80px default"
+        );
+
+        // `size: "sm"` resolves a visibly smaller font (10px vs. the
+        // default's 13px, `WgpuTheme::badge_label_metrics`) — its box must
+        // shrink to match, same label.
+        let small = measure.measure_custom(
+            "badge",
+            &serde_json::json!({ "label": "Destructive", "size": "sm" }),
+            &style,
+            None,
+        );
+        assert!(
+            small.size.width < long.size.width,
+            "an sm badge must reserve a narrower box than a default-size \
+             badge with the same label"
+        );
+        assert!(
+            small.size.height < long.size.height,
+            "an sm badge must reserve a shorter box than a default-size \
+             badge with the same label"
+        );
+
+        // An explicit `width`/`height` prop still overrides, same
+        // precedence as every other arm in `measure_custom`.
+        let overridden = measure.measure_custom(
+            "badge",
+            &serde_json::json!({ "label": "New", "width": 120.0, "height": 30.0 }),
+            &style,
+            None,
+        );
+        assert_eq!(overridden.size.width, 120.0);
+        assert_eq!(overridden.size.height, 30.0);
     }
 
     /// #580/#598 review follow-up: `measure_custom`'s `"toggle"` arm and
