@@ -23,6 +23,10 @@ web-sys = { workspace = true, features = [
 # resolves panel siblings from the live DOM instead of capturing them at
 # construction time.
 "HtmlCollection",
+    # `Element::query_selector_all`'s return type (#581 review round 8's
+    # `panel_has_focusable_content` fix) -- iterates every match rather
+    # than just the first, so each can be checked for a hidden ancestor.
+    "NodeList",
     "HtmlDivElement",
     "HtmlLabelElement",
     "HtmlHeadElement",

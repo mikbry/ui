@@ -863,6 +863,24 @@ impl CanvasApp {
             self.focus_ring_fade_anchor_ms = None;
             self.disarm_focus_ring_fade_frame();
         }
+        // #581 review round 8, mirroring `WgpuApp`'s own #588 review
+        // follow-up fix: the same idea, generalized to `self.focused_node`
+        // itself rather than just the tree's `focused_text_field` slot
+        // above. The one real call site for a Custom control's own key
+        // dispatch (`on_key_down`'s `apply_focused_custom_control_key`
+        // branch) trusts `self.focused_node` to already be accurate by the
+        // time it runs rather than re-checking visibility itself — the
+        // same contract native's own single call site relies on — so this
+        // is the one place that contract has to actually hold. See
+        // `clear_focused_node_if_hidden_at_viewport`'s own doc.
+        if clear_focused_node_if_hidden_at_viewport(
+            self.core.tree_mut(),
+            &mut self.focused_node,
+            viewport.width,
+        ) {
+            self.focus_ring_fade_anchor_ms = None;
+            self.disarm_focus_ring_fade_frame();
+        }
         let hovered_node = self
             .pointer
             .hovered(&self.hit_tests, self.device_pixel_ratio);
@@ -1672,8 +1690,14 @@ impl CanvasApp {
     /// having to spin up a full `CanvasApp` (which needs a live WebGPU
     /// device/surface this crate's plain `#[wasm_bindgen_test]`s, run via
     /// `wasm-pack test --node`, don't have).
-    fn set_focused_node(&mut self, new_focus: Option<NodeId>) {
-        set_focused_node(self.core.tree_mut(), &mut self.focused_node, new_focus);
+    ///
+    /// Returns whether it actually closed an open select on its way —
+    /// see the free function's own doc (#581 review round 8) for why a
+    /// caller that immediately scrolls the new focus target into view,
+    /// as [`CanvasApp::apply_tab_press`] does, must recompute layout
+    /// first when this returns `true`.
+    fn set_focused_node(&mut self, new_focus: Option<NodeId>) -> bool {
+        set_focused_node(self.core.tree_mut(), &mut self.focused_node, new_focus)
     }
 
     /// Move [`CanvasApp::focused_node`] to the next (`shift == false`) or
@@ -1736,7 +1760,16 @@ impl CanvasApp {
         if Some(new_focus) == self.focused_node {
             return self.scroll_into_view(new_focus);
         }
-        self.set_focused_node(Some(new_focus));
+        if self.set_focused_node(Some(new_focus)) {
+            // #581 review round 8: closing the select focus just left
+            // changed its own measured height, which can shift
+            // `new_focus`'s own layout position — recompute before
+            // deciding how far (if at all) to scroll it into view below,
+            // or that call would read `self.layouts` as it stood *while
+            // the list was still open*. Mirrors the native
+            // `WgpuApp::apply_tab_press`'s own identical fix.
+            self.rebuild_and_render();
+        }
         // #416: `new_focus` may be a real, focusable node `focus_order`
         // found in `self.layouts`, but which currently sits scrolled out
         // of its ancestor `ScrollArea`'s own viewport — bring it on
@@ -3316,9 +3349,43 @@ fn tab_in_entry(order: &[NodeId], arrived_from_after: bool) -> Option<NodeId> {
 fn blur_focused_text_field(tree: &mut AppTree, focused_node: &mut Option<NodeId>) -> bool {
     let changed = tree.blur_text_field();
     if changed {
-        *focused_node = None;
+        // #581 review round 8 adversarial self-review: route through
+        // `set_focused_node` like every other write site in this file
+        // does (round 7's own fix), rather than a bare assignment — in
+        // the unusual case where `*focused_node` was pointing at an open
+        // `Select` distinct from the `TextField` this just blurred (the
+        // two foci can diverge), a bare assignment would leave that
+        // Select open and orphaned from `*focused_node` with no way to
+        // ever close it again through the keyboard.
+        set_focused_node(tree, focused_node, None);
     }
     changed
+}
+
+/// Clears `*focused_node` (through [`set_focused_node`], so an open
+/// `Select` being cleared closes along with it) whenever it currently
+/// points at a node `tree` reports hidden at `viewport_width` — #581
+/// review round 8, mirroring the native `WgpuApp::try_rebuild_scene_from_tree`'s
+/// own #588 review follow-up fix, generalized from
+/// [`blur_focused_text_field`]'s text-field-only case to `focused_node`
+/// itself: "Canvas controls can keep receiving keystrokes after a resize
+/// hides them... A Select inside a `hidden sm:block` View can therefore
+/// stay open and accept a selection after the View disappears." Returns
+/// whether it actually cleared anything, so [`CanvasApp::rebuild_and_render`]
+/// knows whether to also reset its own focus-ring fade bookkeeping.
+fn clear_focused_node_if_hidden_at_viewport(
+    tree: &mut AppTree,
+    focused_node: &mut Option<NodeId>,
+    viewport_width: f32,
+) -> bool {
+    let hidden = match *focused_node {
+        Some(id) => tree.is_hidden_at_viewport(id, viewport_width),
+        None => false,
+    };
+    if hidden {
+        set_focused_node(tree, focused_node, None);
+    }
+    hidden
 }
 
 /// What losing real DOM keyboard focus on the canvas element itself (#391
@@ -3823,15 +3890,26 @@ fn close_focused_open_select(tree: &mut AppTree, focused: Option<NodeId>) -> boo
 /// points at, so the first one had no way to close at all. A no-op (no
 /// close attempted) when `new_focus` is the same node already focused
 /// — nothing actually left it.
+///
+/// Returns whether it actually closed an open select (#581 review
+/// round 8: "Tabbing away from an open Select can leave the next
+/// focused control offscreen"). Closing one changes its own measured
+/// height, which can shift every later sibling's layout position —
+/// [`CanvasApp::apply_tab_press`] (the one caller that immediately
+/// scrolls `new_focus` into view afterward) must recompute layout
+/// first when this returns `true`, or that scroll reads
+/// `self.layouts` as it stood *while the list was still open*.
 fn set_focused_node(
     tree: &mut AppTree,
     focused_node: &mut Option<NodeId>,
     new_focus: Option<NodeId>,
-) {
-    if new_focus != *focused_node {
-        close_focused_open_select(tree, *focused_node);
-        *focused_node = new_focus;
+) -> bool {
+    if new_focus == *focused_node {
+        return false;
     }
+    let closed_a_select = close_focused_open_select(tree, *focused_node);
+    *focused_node = new_focus;
+    closed_a_select
 }
 
 /// Routes a real keyboard key to the keyboard-focused `checkbox`/
@@ -6481,7 +6559,10 @@ mod tests {
             |p: &serde_json::Value| p.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
 
         let mut focused_node = None;
-        set_focused_node(app.tree_mut(), &mut focused_node, Some(first_id));
+        assert!(
+            !set_focused_node(app.tree_mut(), &mut focused_node, Some(first_id)),
+            "nothing was focused before -- there was no open select to close"
+        );
         assert!(apply_focused_custom_control_key(
             app.tree_mut(),
             first_id,
@@ -6511,7 +6592,13 @@ mod tests {
             "sanity: the second ArrowDown must have moved the highlight"
         );
 
-        set_focused_node(app.tree_mut(), &mut focused_node, Some(second_id));
+        assert!(
+            set_focused_node(app.tree_mut(), &mut focused_node, Some(second_id)),
+            "#581 review round 8: this return value is what \
+             CanvasApp::apply_tab_press now reads to decide whether it must \
+             rebuild layout before scrolling the new focus target into view \
+             -- it must report true exactly when it actually closed one"
+        );
         assert_eq!(focused_node, Some(second_id));
         assert!(
             !is_open(&props_of(&app, first_id)),
@@ -6539,6 +6626,83 @@ mod tests {
         assert!(
             !is_open(&props_of(&app, first_id)),
             "opening the second select must not reopen the first"
+        );
+    }
+
+    /// #581 review round 8: "Canvas controls can keep receiving
+    /// keystrokes after a resize hides them... A Select inside a `hidden
+    /// sm:block` View can therefore stay open and accept a selection
+    /// after the View disappears. Clear hidden keyboard focus through
+    /// the same setter that dismisses the Select on Tab."
+    /// [`clear_focused_node_if_hidden_at_viewport`] is the function
+    /// `CanvasApp::rebuild_and_render` now calls on every rebuild
+    /// (including the one `CanvasApp::resize` triggers) to enforce
+    /// exactly that; this drives it directly, the same level this
+    /// module's test suite can actually reach without a `CanvasApp`/GPU
+    /// device (see this module's own repeated doc note on that
+    /// limitation).
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn clearing_hidden_focus_closes_an_open_select_the_same_way_tab_away_does() {
+        use mikui_core::components::{Mikui as CoreMikui, Select, View};
+
+        let mut app = CoreMikui::new().child(
+            View::new()
+                .class("hidden sm:block")
+                .child(Select::new().option("x").option("y").option("z")),
+        );
+        let view_id = app.tree().get(app.tree().root()).unwrap().children[0];
+        let select_id = app.tree().get(view_id).unwrap().children[0];
+
+        let props_of = |app: &mikui_core::components::Mikui| -> serde_json::Value {
+            match &app.tree().get(select_id).unwrap().kind {
+                NodeKind::Custom { props, .. } => props.clone(),
+                _ => panic!("expected a Custom select node"),
+            }
+        };
+        let is_open =
+            |p: &serde_json::Value| p.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+
+        let mut focused_node = Some(select_id);
+        assert!(apply_focused_custom_control_key(
+            app.tree_mut(),
+            select_id,
+            &Key::Down,
+            false
+        ));
+        assert!(
+            is_open(&props_of(&app)),
+            "fixture precondition: the select is open and focused"
+        );
+
+        // #sm: (640px) -- still visible above it, so a rebuild at this
+        // width must leave the open, focused select alone.
+        assert!(
+            !clear_focused_node_if_hidden_at_viewport(app.tree_mut(), &mut focused_node, 800.0),
+            "the select is visible at 800px -- nothing to clear"
+        );
+        assert_eq!(focused_node, Some(select_id));
+        assert!(
+            is_open(&props_of(&app)),
+            "the select must still be open at a width where it's visible"
+        );
+
+        // A resize crosses the `sm:` breakpoint down to 600px -- the
+        // `hidden sm:block` wrapper now hides the select (and, with it,
+        // the keyboard focus that was sitting on it).
+        assert!(
+            clear_focused_node_if_hidden_at_viewport(app.tree_mut(), &mut focused_node, 600.0),
+            "the select is hidden below the sm: breakpoint -- its focus must clear"
+        );
+        assert_eq!(
+            focused_node, None,
+            "the hidden select must no longer be the keyboard-focused node, or a \
+             later ArrowDown/Enter key dispatch would still reach it"
+        );
+        assert!(
+            !is_open(&props_of(&app)),
+            "clearing hidden focus must close the select through set_focused_node, \
+             the same way Tabbing away from it does -- not leave it open and \
+             invisible, ready to reappear expanded the instant it's shown again"
         );
     }
 
@@ -8381,6 +8545,142 @@ mod tests {
                     <= viewport.origin.y + viewport.size.height + 0.01,
             "the scrolled-to button must land fully inside the ScrollArea's own box: \
              {new_target_rect:?} vs viewport {viewport:?}"
+        );
+    }
+
+    /// #581 review round 8: "Tabbing away from an open Select can leave
+    /// the next focused control offscreen... Closing the first Select
+    /// moves the second upward, but `scroll_into_view` uses the layout
+    /// from before the list collapsed. The canvas uses the same
+    /// ordering." Mirrors the native
+    /// `tabbing_away_from_an_open_select_rescrolls_against_the_post_close_layout`
+    /// test's own exact fixture (two `Select`s in a 128px `ScrollArea`),
+    /// but at the level this module's test suite can actually drive
+    /// without a `CanvasApp`/GPU device (see this module's own repeated
+    /// doc note on that limitation): a real [`walk_app_tree`] pass
+    /// (`walk_output_for`, no GPU involved) stands in for
+    /// `CanvasApp::rebuild_and_render`'s own layout half. Proves the
+    /// *stale* (pre-close) layout [`CanvasApp::apply_tab_press`] used to
+    /// feed `scroll_areas_into_view` computes a materially wrong,
+    /// over-scrolled offset, while the *fresh* (post-close) layout the
+    /// round 8 fix rewalks for first correctly finds nothing to scroll
+    /// at all.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn stale_pre_close_select_layout_would_over_scroll_but_a_fresh_post_close_walk_does_not() {
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
+
+        let mut core = CoreMikui::new().child(
+            ScrollArea::new()
+                .class("h-32")
+                .child(Select::new().option("a").option("b").option("c"))
+                .child(Select::new().option("x").option("y").option("z")),
+        );
+        let scroll_area_id = core
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::ScrollArea(_)))
+            .expect("fixture must contain the ScrollArea")
+            .id;
+        let (select1_id, select2_id) = {
+            let node = core.tree().get(scroll_area_id).unwrap();
+            (node.children[0], node.children[1])
+        };
+
+        let closed_output = walk_output_for(&core, &HashMap::new());
+        let closed_scroll_areas = scroll_areas_from(&core, &closed_output.layouts);
+        let (_, closed_viewport) = closed_scroll_areas[0];
+        let select2_closed_rect = closed_output
+            .layouts
+            .iter()
+            .find(|l| l.node == select2_id)
+            .map(|l| l.rect)
+            .expect("the second select must have a layout entry");
+        assert!(
+            select2_closed_rect.origin.y + select2_closed_rect.size.height
+                <= closed_viewport.origin.y + closed_viewport.size.height,
+            "fixture precondition: both closed selects fit the 128px viewport without \
+             scrolling: {select2_closed_rect:?} vs viewport {closed_viewport:?}"
+        );
+
+        // Open the first select (ArrowDown) -- same as Tab-focusing it
+        // and pressing Down would. This pushes the second select's
+        // layout position down past the viewport.
+        assert!(apply_focused_custom_control_key(
+            core.tree_mut(),
+            select1_id,
+            &Key::Down,
+            false
+        ));
+        let open_output = walk_output_for(&core, &HashMap::new());
+        let open_scroll_areas = scroll_areas_from(&core, &open_output.layouts);
+        let stale_select2_rect = open_output
+            .layouts
+            .iter()
+            .find(|l| l.node == select2_id)
+            .map(|l| l.rect)
+            .expect("the second select must still have a layout entry while the first is open");
+        assert!(
+            stale_select2_rect.origin.y + stale_select2_rect.size.height
+                > open_scroll_areas[0].1.origin.y + open_scroll_areas[0].1.size.height,
+            "fixture precondition: opening the first select pushes the second one below \
+             the viewport: {stale_select2_rect:?} vs viewport {:?}",
+            open_scroll_areas[0].1
+        );
+
+        // Close the first select the same way leaving it via Tab does
+        // (`close_focused_open_select`) -- the tree now agrees the
+        // second select's *real* position is back where it was, but
+        // `open_output`'s layouts (captured above, before this close)
+        // still describe the list as open.
+        assert!(close_focused_open_select(core.tree_mut(), Some(select1_id)));
+
+        // The bug: feeding the *stale* pre-close rect (and its matching
+        // stale `scroll_areas`) into `scroll_areas_into_view` -- exactly
+        // what running it before any rewalk would do -- computes a
+        // real, nonzero scroll purely from geometry that no longer
+        // describes the tree.
+        let mut stale_scroll_offsets = HashMap::new();
+        let stale_changed = scroll_areas_into_view(
+            &open_scroll_areas,
+            stale_select2_rect,
+            &mut stale_scroll_offsets,
+            &open_output.scroll_content_lens,
+        );
+        assert!(
+            stale_changed,
+            "scrolling against the stale, still-open layout must compute a scroll -- this \
+             is the bug the round 8 fix's rewalk avoids"
+        );
+        assert!(stale_scroll_offsets.values().next().copied().unwrap_or(0.0) > 0.0);
+
+        // The fix: rewalking first (what `CanvasApp::apply_tab_press`
+        // now does via `rebuild_and_render` whenever
+        // `CanvasApp::set_focused_node` reports it closed a select)
+        // finds the second select already fits -- nothing to scroll.
+        let fresh_output = walk_output_for(&core, &HashMap::new());
+        let fresh_scroll_areas = scroll_areas_from(&core, &fresh_output.layouts);
+        let fresh_select2_rect = fresh_output
+            .layouts
+            .iter()
+            .find(|l| l.node == select2_id)
+            .map(|l| l.rect)
+            .expect("the second select must have a layout entry once the first is closed");
+        assert_eq!(
+            fresh_select2_rect, select2_closed_rect,
+            "once the first select is closed again, the second select's real position must \
+             match its original, both-closed position exactly"
+        );
+        let mut fresh_scroll_offsets = HashMap::new();
+        let fresh_changed = scroll_areas_into_view(
+            &fresh_scroll_areas,
+            fresh_select2_rect,
+            &mut fresh_scroll_offsets,
+            &fresh_output.scroll_content_lens,
+        );
+        assert!(
+            !fresh_changed,
+            "the second select's real, post-close position already fits the viewport -- \
+             scrolling against fresh geometry must be a no-op"
         );
     }
 

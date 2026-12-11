@@ -1841,25 +1841,87 @@ fn wire_tabs_panel_aria(wrapper: &Element) {
 }
 
 /// Whether `panel` contains at least one element a plain Tab keystroke
-/// can land on — used by [`wire_tabs_panel_aria`] (#581 review round 7)
-/// to decide whether the panel itself needs `tabindex="0"`. Mirrors the
-/// standard native-focusable-element list (anchors with an `href`,
-/// un-disabled form controls) plus anything this crate itself ever puts
-/// a non-negative `tabindex` on (e.g. a `Tabs` bar's own active
-/// trigger, nested inside a panel) — `[tabindex]:not([tabindex="-1"])`
-/// alone would also match `tabindex="0"`, so it's written as `:not`
-/// rather than `[tabindex="0"]` to still catch any explicit non-`-1`,
-/// non-`0` value.
+/// can actually land on — used by [`wire_tabs_panel_aria`] (#581 review
+/// round 7) to decide whether the panel itself needs `tabindex="0"`.
+/// The selector alone mirrors the standard native-focusable-element
+/// list (anchors with an `href`, un-disabled form controls) plus
+/// anything this crate itself ever puts a non-negative `tabindex` on
+/// (e.g. a `Tabs` bar's own active trigger, nested inside a panel) —
+/// `[tabindex]:not([tabindex="-1"])` alone would also match
+/// `tabindex="0"`, so it's written as `:not` rather than
+/// `[tabindex="0"]` to still catch any explicit non-`-1`, non-`0`
+/// value.
+///
+/// Review round 8: "A panel with visible text and a button inside a
+/// hidden View matches `panel_has_focusable_content`, so the panel
+/// gets no Tab stop even though the browser skips the hidden button."
+/// `query_selector` alone matches by DOM structure, blind to whether a
+/// match is actually reachable — a candidate nested inside a `View`
+/// carrying the real `hidden` attribute (round 6's own fix, which
+/// applies to *any* `View` whose class is exactly `"hidden"`, not just
+/// a `Tabs` panel's own) is never really focusable, since the browser
+/// drops it (and everything inside it) from the tab order along with
+/// the hidden subtree. [`candidate_is_reachable`] walks each match's
+/// own ancestor chain back up to (but *not* past) `panel` itself,
+/// checking for a `hidden` attribute at each step — deliberately
+/// stopping at `panel`'s own boundary rather than checking `panel`
+/// too, since an inactive `Tabs` panel is *itself* `hidden` at the
+/// point this runs (mount time, before any tab has ever been
+/// switched), which would otherwise make every panel but the active
+/// one report "nothing focusable" regardless of its real content —
+/// moot in practice (an already-`hidden` panel is already out of the
+/// tab order wholesale), but wrong, and risks leaving a stale
+/// `tabindex="0"` double-Tab-stop behind once the user later switches
+/// to a panel whose own content *is* really focusable (this
+/// `tabindex` decision, unlike the `hidden` attribute itself, is never
+/// revisited after mount — see `apply_tabs_selection`'s own doc).
+///
+/// Scoped to the `hidden` *attribute* specifically, not a full
+/// `getComputedStyle` walk for CSS-only hiding (e.g. an opt-in-
+/// stylesheet-only `"hidden sm:block"` responsive class, round 6's own
+/// class != `"hidden"`-only fix never touches): that's the same,
+/// already-documented opt-in-stylesheet boundary every other check in
+/// this file accepts, not a new gap this fix is responsible for
+/// closing.
 fn panel_has_focusable_content(panel: &Element) -> bool {
-    panel
-        .query_selector(
-            "a[href], button:not([disabled]), input:not([disabled]), \
-             select:not([disabled]), textarea:not([disabled]), \
-             [tabindex]:not([tabindex=\"-1\"])",
-        )
-        .ok()
-        .flatten()
-        .is_some()
+    let Ok(matches) = panel.query_selector_all(
+        "a[href], button:not([disabled]), input:not([disabled]), \
+         select:not([disabled]), textarea:not([disabled]), \
+         [tabindex]:not([tabindex=\"-1\"])",
+    ) else {
+        return false;
+    };
+    (0..matches.length()).any(|i| {
+        matches
+            .item(i)
+            .and_then(|node| node.dyn_into::<Element>().ok())
+            .is_some_and(|candidate| candidate_is_reachable(&candidate, panel))
+    })
+}
+
+/// Walks from `candidate` up to (but not past) `boundary`, returning
+/// `false` the moment any element strictly between them — `candidate`
+/// itself included, `boundary` itself excluded — carries the real
+/// `hidden` attribute. See [`panel_has_focusable_content`]'s own doc
+/// for why the walk stops *at* `boundary` rather than checking it too.
+fn candidate_is_reachable(candidate: &Element, boundary: &Element) -> bool {
+    let mut current = candidate.clone();
+    loop {
+        if current.is_same_node(Some(boundary.as_ref())) {
+            return true;
+        }
+        if current.has_attribute("hidden") {
+            return false;
+        }
+        let Some(parent) = current.parent_element() else {
+            // Walked off the top without ever reaching `boundary` --
+            // `candidate` wasn't actually inside it after all (should
+            // not happen for a `query_selector_all` match, but there's
+            // nothing left to check either way).
+            return true;
+        };
+        current = parent;
+    }
 }
 
 /// What a `Tabs` trigger's `onclick`/`onkeydown` handler asks

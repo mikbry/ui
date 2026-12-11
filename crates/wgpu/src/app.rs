@@ -2654,13 +2654,24 @@ impl WgpuApp {
     /// (no close attempted) when `new_focus` is the same node already
     /// focused — nothing actually left it.
     #[cfg(not(target_arch = "wasm32"))]
-    fn set_focused_node(&mut self, new_focus: Option<NodeId>) {
-        if new_focus != self.focused_node {
-            if let Some(leaving) = self.focused_node {
-                self.close_select_if_open(leaving);
-            }
-            self.focused_node = new_focus;
+    ///
+    /// Returns whether it actually closed an open select on its way —
+    /// closing one changes that select's own measured height, which can
+    /// shift every later sibling's layout position (#581 review round
+    /// 8): a caller that immediately calls [`WgpuApp::scroll_into_view`]
+    /// against the *new* focus target (as [`WgpuApp::apply_tab_press`]
+    /// does) must recompute layout first when this returns `true`, or
+    /// `scroll_into_view` scrolls against stale, pre-close geometry.
+    fn set_focused_node(&mut self, new_focus: Option<NodeId>) -> bool {
+        if new_focus == self.focused_node {
+            return false;
         }
+        let closed_a_select = match self.focused_node {
+            Some(leaving) => self.close_select_if_open(leaving),
+            None => false,
+        };
+        self.focused_node = new_focus;
+        closed_a_select
     }
 
     /// Cancel an in-progress keyboard Enter/Space activation press, if
@@ -2745,7 +2756,17 @@ impl WgpuApp {
             // the scroll.
             return self.scroll_into_view(new_focus) || armed_changed;
         }
-        self.set_focused_node(Some(new_focus));
+        if self.set_focused_node(Some(new_focus)) {
+            // #581 review round 8: closing the select focus just left
+            // changed its own measured height, which can shift
+            // `new_focus`'s own layout position — recompute before
+            // deciding how far (if at all) to scroll it into view below,
+            // or that call would read `self.layouts` as it stood *while
+            // the list was still open*, scrolling against where
+            // `new_focus` used to sit rather than where it actually
+            // ends up once the list collapses.
+            self.rebuild_scene_from_tree();
+        }
         // #388 review follow-up: `new_focus` may be a real, focusable node
         // that `focus_order` found in `self.layouts`, but which currently
         // sits scrolled out of its ancestor `ScrollArea`'s own viewport —
@@ -7807,6 +7828,118 @@ mod tests {
                 && hit.rect.height_end() <= scroll_rect.height_end() + 0.01,
             "the re-focused button must land fully inside the ScrollArea's own box: \
              {:?} vs box {:?}",
+            hit.rect,
+            scroll_rect
+        );
+    }
+
+    /// #581 review round 8: "Tabbing away from an open Select can leave
+    /// the next focused control offscreen. I reproduced this in native
+    /// WGPU with two Selects inside a 128 px ScrollArea. Closing the
+    /// first Select moves the second upward, but `scroll_into_view`
+    /// uses the layout from before the list collapsed." `apply_tab_press`
+    /// (round 7) closes the select focus is leaving via
+    /// [`WgpuApp::set_focused_node`] *before* calling
+    /// [`WgpuApp::scroll_into_view`] on the newly focused node — but
+    /// closing the select changes the open select's own measured
+    /// height ([`crate::components::SELECT_OPTION_ROW_HEIGHT_PX`]
+    /// per option), which shifts every later sibling's layout position.
+    /// Without recomputing layout first, `scroll_into_view` read
+    /// `self.layouts` as it stood *while the list was still open* —
+    /// computing a scroll target for where the next control used to be,
+    /// not where it actually ends up once the list collapses.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn tabbing_away_from_an_open_select_rescrolls_against_the_post_close_layout() {
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        // `h-32` (128px) matches the review's own repro exactly. Two
+        // closed selects (36px trigger each, 72px total) comfortably fit
+        // inside it with no scrolling needed at all; the first select
+        // open with 3 options grows to 36 + 3*32 = 132px, pushing the
+        // second select's trigger down to 132..168 -- past the 128px
+        // viewport, needing a scroll. Once the first select closes again
+        // (back to 36px), the second select's *real* position is back at
+        // 36..72, which needs no scroll at all.
+        let core = CoreMikui::new().child(
+            ScrollArea::new()
+                .class("h-32")
+                .child(Select::new().option("a").option("b").option("c"))
+                .child(Select::new().option("x").option("y").option("z")),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        let (scroll_id, scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+        let order = app.focus_order();
+        assert_eq!(
+            order.len(),
+            3,
+            "the ScrollArea itself, plus both selects, are all Tab stops: {order:?}"
+        );
+        let (select1_id, select2_id) = (order[1], order[2]);
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(scroll_id));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(select1_id));
+        assert_eq!(
+            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
+            0.0,
+            "fixture precondition: both closed selects fit without scrolling"
+        );
+
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowDown), false));
+        app.rebuild_scene_from_tree();
+        let props_of = |app: &WgpuApp, id: NodeId| -> serde_json::Value {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            match &core_ref.tree().get(id).unwrap().kind {
+                NodeKind::Custom { props, .. } => props.clone(),
+                _ => panic!("expected a Custom select node"),
+            }
+        };
+        assert_eq!(
+            props_of(&app, select1_id)
+                .get("open")
+                .and_then(|v| v.as_bool()),
+            Some(true),
+            "fixture precondition: the first select is open"
+        );
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(select2_id));
+        assert_eq!(
+            props_of(&app, select1_id)
+                .get("open")
+                .and_then(|v| v.as_bool()),
+            Some(false),
+            "fixture precondition: leaving the first select via Tab closed it"
+        );
+        assert_eq!(
+            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
+            0.0,
+            "the second select's *real*, post-close position (36..72) already fits the \
+             128px viewport -- scrolling against the stale, still-open layout (where it \
+             sat at 132..168) would wrongly scroll down by 40px"
+        );
+
+        app.rebuild_scene_from_tree();
+        let hit = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == select2_id)
+            .expect("the second select must be hit-testable -- not scrolled out of view")
+            .clone();
+        assert!(
+            hit.rect.origin.y >= scroll_rect.origin.y - 0.01
+                && hit.rect.height_end() <= scroll_rect.height_end() + 0.01,
+            "the newly focused second select must land fully inside the ScrollArea's own \
+             box: {:?} vs box {:?}",
             hit.rect,
             scroll_rect
         );

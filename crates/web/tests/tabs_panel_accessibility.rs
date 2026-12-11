@@ -248,6 +248,107 @@ fn a_panel_with_no_focusable_content_gets_tabindex_zero_but_one_with_a_button_do
     );
 }
 
+/// #581 review round 8: "DOM Tabs can still skip the active panel. A
+/// panel with visible text and a button inside a hidden View matches
+/// `panel_has_focusable_content`, so the panel gets no Tab stop even
+/// though the browser skips the hidden button." Builds a tab whose
+/// content is visible text *plus* a `Button` nested inside a second,
+/// bare-`"hidden"`-classed `View` — real-browser-hidden, the same way
+/// [`mount_tabs_tree`]'s own `hidden` panels are, via `render_node`'s
+/// `NodeKind::View` arm (round 6) setting the real `hidden` attribute.
+/// Mounted **without** `DEFAULT_COMPONENT_CSS` too, so only that real
+/// attribute (never the opt-in CSS class) can be doing any hiding — a
+/// pre-fix `panel_has_focusable_content` ignoring it entirely would
+/// still "find" the button via plain DOM structure.
+fn mount_tabs_tree_with_a_hidden_button_in_one_panel() -> (
+    Vec<web_sys::HtmlButtonElement>,
+    Vec<web_sys::HtmlDivElement>,
+) {
+    let core = CoreMikui::new().child(
+        Tabs::new()
+            .tab(
+                "D",
+                View::new()
+                    .child(Text::new("visible text"))
+                    .child(View::new().class("hidden").child(Button::new("click me"))),
+            )
+            .tab("A", View::new().child(Text::new("a"))),
+    );
+    let (tree, _unused_registry) = core.into_parts();
+    let tree_rc = Rc::new(RefCell::new(tree));
+
+    let doc = document();
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    doc.body()
+        .expect("document body")
+        .append_child(&wrapper)
+        .expect("append wrapper");
+
+    let triggers: Vec<web_sys::HtmlButtonElement> = (1..=2)
+        .map(|i| {
+            wrapper
+                .query_selector(&format!(".tabs-list > button:nth-child({i})"))
+                .expect("query_selector")
+                .expect("a trigger button")
+                .dyn_into::<web_sys::HtmlButtonElement>()
+                .expect("trigger is an HtmlButtonElement")
+        })
+        .collect();
+    let bar = wrapper
+        .query_selector(".tabs-list")
+        .expect("query_selector")
+        .expect("a tabs-list bar");
+    let tabs_wrapper = bar.parent_element().expect("the tabs-internal wrapper");
+    let panel_nodes = tabs_wrapper.children();
+    let panels: Vec<web_sys::HtmlDivElement> = (1..panel_nodes.length())
+        .map(|i| {
+            panel_nodes
+                .item(i)
+                .expect("a panel div")
+                .dyn_into::<web_sys::HtmlDivElement>()
+                .expect("panel is an HtmlDivElement")
+        })
+        .collect();
+    assert_eq!(triggers.len(), 2, "fixture precondition: two triggers");
+    assert_eq!(panels.len(), 2, "fixture precondition: two panels");
+    (triggers, panels)
+}
+
+#[wasm_bindgen_test]
+fn a_panel_whose_only_button_sits_inside_a_hidden_view_still_gets_tabindex_zero() {
+    let (_triggers, panels) = mount_tabs_tree_with_a_hidden_button_in_one_panel();
+
+    let button_in_d = panels[0]
+        .query_selector("button")
+        .expect("query_selector")
+        .expect("D's button must still exist in the DOM, just inside a hidden ancestor");
+    assert!(
+        button_in_d
+            .parent_element()
+            .expect("button's immediate parent View")
+            .has_attribute("hidden"),
+        "fixture precondition: the button's own parent View must carry the real \
+         hidden attribute, not the panel itself"
+    );
+    assert!(
+        !panels[0].has_attribute("hidden"),
+        "fixture precondition: D is selected -- the panel itself must not be hidden, \
+         only the inner View wrapping its button"
+    );
+
+    assert_eq!(
+        panels[0].get_attribute("tabindex"),
+        Some("0".to_string()),
+        "D's only button is unreachable (nested inside a hidden View), so the panel \
+         must still become its own Tab stop -- a browser Tab press would otherwise \
+         skip D's content entirely despite its visible text"
+    );
+}
+
 /// #581 review round 7: "DOM Tabs generate duplicate IDs when two
 /// independently mounted apps allocate the same tab node ID. The second
 /// app's aria-controls and aria-labelledby can then resolve to elements
