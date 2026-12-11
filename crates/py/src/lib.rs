@@ -42,7 +42,10 @@
 #![allow(clippy::clone_on_copy)]
 
 use mikui_runtime::interact::{self, Selector};
-use mikui_runtime::{ActionId, AppTree, ButtonVariant, NodeId, StyleClass, TextVariant};
+use mikui_runtime::{
+    ActionId, AppTree, ButtonVariant, ImageFit, ImageSource, NodeId, StyleClass, TextVariant,
+    TextureHandle,
+};
 use pyo3::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -367,6 +370,93 @@ impl App {
             id,
         );
         Ok(node_id.into())
+    }
+
+    /// Append an `Image` under `parent`, sourced from already-encoded PNG
+    /// or WebP `bytes` (#320, mirroring `mikui_core::components::Image::
+    /// from_encoded` at the FFI layer). Sniffs the format and decodes once
+    /// to recover width/height — `bytes` itself (not the decoded pixels)
+    /// becomes the node's source, so a backend with its own decoder never
+    /// pays for a redundant decode. Raises `PyValueError` if `bytes` does
+    /// not decode as a recognized format.
+    #[pyo3(signature = (parent, bytes, fit, class_name=""))]
+    pub fn image_child_from_bytes(
+        &self,
+        parent: PyNodeId,
+        bytes: &[u8],
+        fit: i32,
+        class_name: &str,
+    ) -> PyResult<PyNodeId> {
+        let fit = ImageFit::from_ffi(fit)
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))?;
+        let style = StyleClass::from_str(class_name);
+        style
+            .parse()
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))?;
+        let format = mikui_core::image::sniff_format(bytes)
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))?;
+        let decoded = mikui_core::image::decode_rgba8(bytes, format)
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))?;
+        let source = ImageSource::Encoded {
+            format,
+            bytes: bytes.to_vec(),
+        };
+        let mut tree = self.tree.borrow_mut();
+        // P1 guard — see `view_child`.
+        if tree.get(parent.into()).is_none() {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
+                "stale or invalid parent NodeId",
+            ));
+        }
+        let id = tree.push_image_unchecked(
+            parent.into(),
+            source,
+            fit,
+            decoded.width,
+            decoded.height,
+            style,
+        );
+        Ok(id.into())
+    }
+
+    /// Append an `Image` under `parent`, sourced from a GPU texture the
+    /// host already registered with its own renderer (#320, mirroring
+    /// `mikui_core::components::Image::from_texture` at the FFI layer —
+    /// this crate never touches a real GPU resource to ask a texture its
+    /// size). `width`/`height` are the host's own.
+    #[pyo3(signature = (parent, handle, width, height, fit, class_name=""))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn image_child_from_texture(
+        &self,
+        parent: PyNodeId,
+        handle: u64,
+        width: u32,
+        height: u32,
+        fit: i32,
+        class_name: &str,
+    ) -> PyResult<PyNodeId> {
+        let fit = ImageFit::from_ffi(fit)
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))?;
+        let style = StyleClass::from_str(class_name);
+        style
+            .parse()
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))?;
+        let mut tree = self.tree.borrow_mut();
+        // P1 guard — see `view_child`.
+        if tree.get(parent.into()).is_none() {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
+                "stale or invalid parent NodeId",
+            ));
+        }
+        let id = tree.push_image_unchecked(
+            parent.into(),
+            ImageSource::Texture(TextureHandle(handle)),
+            fit,
+            width,
+            height,
+            style,
+        );
+        Ok(id.into())
     }
 
     /// Remove `id` and every descendant from the tree, unregistering any
@@ -778,6 +868,10 @@ pub fn mikui_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("TEXT_CAPTION", TextVariant::Caption.to_ffi())?;
     m.add("TEXT_LABEL", TextVariant::Label.to_ffi())?;
     m.add("TEXT_CODE", TextVariant::Code.to_ffi())?;
+
+    // Image fit constants
+    m.add("IMAGE_FIT_CONTAIN", ImageFit::Contain.to_ffi())?;
+    m.add("IMAGE_FIT_COVER", ImageFit::Cover.to_ffi())?;
 
     Ok(())
 }

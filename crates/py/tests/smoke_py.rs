@@ -263,3 +263,61 @@ except ValueError:
             .expect("python selector smoke script failed");
     });
 }
+
+/// End-to-end, real-interpreter check of the `Image` FFI constructors
+/// (#320): unlike `tests/parity.rs` (which calls `App::image_child_from_
+/// bytes`/`_from_texture` directly from Rust), this drives them through a
+/// real Python `bytes` object — the one marshalling path no Rust-side
+/// test can exercise, since PyO3's `&[u8]` extraction only runs when a
+/// genuine Python object crosses the boundary — and through the
+/// `mikui.IMAGE_FIT_*` module constants a real caller would import.
+#[test]
+fn python_interpreter_builds_images_from_bytes_and_from_a_texture() {
+    ensure_inittab_registered();
+
+    Python::attach(|py| {
+        let script = CString::new(
+            r#"
+import base64
+import mikui
+
+app = mikui.App()
+root = app.root()
+
+# A 2x1 RGBA PNG, base64-encoded — decoded here into a real Python
+# `bytes` object, the same way a caller loading a file would end up
+# with one, so the FFI boundary actually marshals Python bytes rather
+# than a Rust-side Vec<u8> built directly.
+png_bytes = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR42mPgEpH7D8IACDMCd1RK8nQAAAAASUVORK5CYII="
+)
+
+image = app.image_child_from_bytes(root, png_bytes, mikui.IMAGE_FIT_COVER, "rounded-lg")
+assert image is not None
+
+texture_image = app.image_child_from_texture(root, 42, 64, 32, mikui.IMAGE_FIT_CONTAIN)
+assert texture_image is not None
+
+dumped = app.snapshot_json()
+# Decoded from the 2x1 PNG above, not caller-supplied.
+assert '"width":2' in dumped and '"height":1' in dumped
+assert '"fit":"cover"' in dumped
+# Caller-supplied, since a texture handle carries no intrinsic size.
+assert '"width":64' in dumped and '"height":32' in dumped
+assert '"fit":"contain"' in dumped
+
+# Undecodable bytes must raise ValueError, never a PanicException.
+try:
+    app.image_child_from_bytes(root, b"not an image", mikui.IMAGE_FIT_CONTAIN)
+    raise AssertionError("undecodable bytes must raise")
+except ValueError:
+    pass
+"#,
+        )
+        .expect("script contains no interior NUL");
+
+        let globals = PyDict::new(py);
+        py.run(script.as_c_str(), Some(&globals), None)
+            .expect("python image smoke script failed");
+    });
+}

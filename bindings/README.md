@@ -110,6 +110,8 @@ int main() {
 - **`App::textChild(parent, content, variant, className)`**: Append text.
 - **`App::buttonChild(parent, label, variant, className, onPress)`**: Append an enabled button (original six-argument C ABI). Pass `mikui::kNoAction` for no callback.
 - **`App::textFieldChild(parent, value, placeholder, className, disabled, invalid, id)`**: Append a text field under `parent` (#592).
+- **`App::imageChildFromBytes(parent, bytes, fit, className)`**: Append an image under `parent`, sourced from already-encoded PNG or WebP `bytes` (#320). Sniffs the format and decodes once to recover width/height; returns an invalid `NodeId` if `bytes` does not decode as a recognized format.
+- **`App::imageChildFromTexture(parent, textureHandle, width, height, fit, className)`**: Append an image under `parent`, sourced from a GPU texture the host already registered with its own renderer (#320). `width`/`height` are the host's own.
 - **`App::removeNode(node)`**: Remove `node` and every descendant, unregistering any action a removed button held (#83). Throws `MikuiException` if `node` is stale/missing or names the root (#562).
 - **`App::registerCallback(callable)`**: Register a `std::function<void()>` and get an `MikuiActionId`. `App` owns the callable for its own lifetime. The callback fires both through `App::fireAction` and through real console-driven activation (Enter/Space on the button it's attached to) — the latter previously never reached a C++-registered callback at all (#562).
 - **`App::fireAction(id)`**: Fire a registered callback directly, without driving the console — for tests/harnesses (mirrors `mikui_app_fire_action`).
@@ -144,6 +146,7 @@ compete with `App` being RAII (#562).
 
 - **`mikui::ButtonVariant`**: Primary, Secondary, Destructive, Outline, Ghost, Link.
 - **`mikui::TextVariant`**: Body, Heading1, Heading2, Heading3, Caption, Label, Code.
+- **`mikui::ImageFit`**: Contain, Cover (#320).
 
 ### C API (mikui.h)
 
@@ -164,6 +167,8 @@ compete with `App` being RAII (#562).
 - **`mikui_app_button_child(app, parent, label, variant, class_name, on_press)`**: Append an enabled button (original six-argument C ABI).
 - **`mikui_app_button_child_with_disabled(app, parent, label, variant, class_name, on_press, disabled)`**: Append a button with explicit state (`0` enabled, any nonzero value disabled).
 - **`mikui_app_text_field_child(app, parent, value, placeholder, class_name, disabled, invalid, id)`**: Append a text field under `parent` (#592); `id` may be NULL.
+- **`mikui_app_image_child_from_bytes(app, parent, bytes, bytes_len, fit, class_name)`**: Append an image under `parent`, sourced from already-encoded PNG or WebP `bytes` (#320). Sniffs the format and decodes once to recover width/height; returns `MikuiNodeId{UINT_MAX, UINT_MAX}` if `bytes` does not decode as a recognized format or `fit` is not a `MIKUI_IMAGE_FIT_*` constant.
+- **`mikui_app_image_child_from_texture(app, parent, texture_handle, width, height, fit, class_name)`**: Append an image under `parent`, sourced from a GPU texture the host already registered with its own renderer (#320). `width`/`height` are the host's own.
 - **`mikui_app_register_callback(app, fn, user_data)`**: Register C callback, returns `MikuiActionId`.
 - **`mikui_app_resolve(app, selector)`**: Resolve a `MikuiSelector` to exactly one live node (#592, FFI exposure of #577). Returns `MikuiNodeId{UINT_MAX, UINT_MAX}` if it matched zero or more than one, with no way to tell which apart from the return value alone.
 - **`mikui_app_resolve_checked(app, selector, MikuiNodeId* out_node)`**: Same resolution as `mikui_app_resolve`, but side-effect-free *and* reports the specific reason (`MIKUI_SELECTOR_NOT_FOUND` vs `MIKUI_SELECTOR_AMBIGUOUS`) through the returned `MikuiResult` rather than only a bare sentinel.

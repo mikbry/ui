@@ -128,6 +128,37 @@ pub enum ImageFit {
     Cover,
 }
 
+impl ImageFit {
+    /// Stable integer code used by C / Python FFI to identify a fit mode.
+    /// Order is **load-bearing** — the C header exposes the same numbers as
+    /// `MIKUI_IMAGE_FIT_CONTAIN` / `MIKUI_IMAGE_FIT_COVER`. Do not reorder.
+    pub fn from_ffi(code: i32) -> Result<Self, ImageFitParseError> {
+        match code {
+            0 => Ok(Self::Contain),
+            1 => Ok(Self::Cover),
+            other => Err(ImageFitParseError(other)),
+        }
+    }
+
+    pub fn to_ffi(self) -> i32 {
+        match self {
+            Self::Contain => 0,
+            Self::Cover => 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageFitParseError(pub i32);
+
+impl std::fmt::Display for ImageFitParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown image fit code: {}", self.0)
+    }
+}
+
+impl std::error::Error for ImageFitParseError {}
+
 /// Encoding of an `Image` node's [`crate::tree::ImageSource::Encoded`]
 /// bytes (#196). Scoped to the two formats issue #196 asks for; a decoder
 /// routes on this tag instead of re-sniffing magic bytes at every
@@ -179,5 +210,19 @@ mod tests {
             let code = variant.to_ffi();
             assert_eq!(TextVariant::from_ffi(code).unwrap(), variant);
         }
+    }
+
+    #[test]
+    fn image_fit_ffi_roundtrip() {
+        for fit in [ImageFit::Contain, ImageFit::Cover] {
+            let code = fit.to_ffi();
+            assert_eq!(ImageFit::from_ffi(code).unwrap(), fit);
+        }
+    }
+
+    #[test]
+    fn image_fit_ffi_rejects_unknown_code() {
+        assert!(ImageFit::from_ffi(99).is_err());
+        assert!(ImageFit::from_ffi(-1).is_err());
     }
 }
