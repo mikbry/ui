@@ -2506,23 +2506,27 @@ mod tests {
         /// (not a derived formula) for both the browser/wasm and native
         /// paths separately." This covers the browser/wasm half — the
         /// `EncodedUnorm` combined-`Quad` border-over-fill path
-        /// `disabled_stroke_color`'s non-`slug` arm
+        /// `disabled_stroke_color`'s `StrokeDrawShape::Combined` case
         /// (`disabled_dim_border`/`visible_border`) exists to fix — by
         /// comparing two REAL renders through the real `quad_color`
         /// shader rather than re-deriving an expected byte value by hand
         /// (that derivation already lives in `components::button`'s own
         /// CPU unit tests; this is the thing those tests *can't* prove:
         /// that painting the formula's output through the real pipeline
-        /// actually looks like 50% backdrop/enabled, byte for byte).
-        /// Gated `!slug`: the `slug` build never draws a combined
-        /// fill+stroke `Quad` for a button at all (separate `VectorPath`
-        /// draws instead), so `disabled_stroke_color`'s other arm
-        /// (plain `disabled_dim`) applies, already covered by the
-        /// ordinary cross-draw blend `composite_over`'s own tests check.
-        #[cfg(not(feature = "slug"))]
+        /// actually looks like 50% backdrop/enabled, byte for byte). This
+        /// test builds its own `Primitive::Quad` directly (not through
+        /// `components::button`), the same combined fill+stroke shape
+        /// every build draws here regardless of the crate's `slug`
+        /// feature — `EmbeddedRenderer` has no separate-`VectorPath`
+        /// chrome path at all (see this module's own "What it does not
+        /// (yet) support" doc) — so it is not itself feature-gated;
+        /// `disabled_stroke_color` is always called with
+        /// `StrokeDrawShape::Combined` below, matching that geometry.
         #[test]
         fn disabled_border_carrying_button_matches_fifty_percent_of_its_real_enabled_render() {
-            use crate::components::{composite_over, disabled_dim, disabled_stroke_color};
+            use crate::components::{
+                composite_over, disabled_dim, disabled_stroke_color, StrokeDrawShape,
+            };
             use crate::theme::{ButtonSize, ButtonVariant, WgpuTheme};
             use crate::{BlendSpace, Stroke};
 
@@ -2621,6 +2625,7 @@ mod tests {
                 visible_fill,
                 backdrop_color,
                 BlendSpace::SrgbDirect,
+                StrokeDrawShape::Combined,
             );
             let disabled_border = render(disabled_fill, disabled_stroke);
 
