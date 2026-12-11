@@ -4,144 +4,7 @@
     "version": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (captured with Google Chrome 158.0.8127.108)",
     "source": "examples/shadcn-parity/shadcn.html"
   },
-  "known_gaps": [
-    [
-      "button-default/lineHeight",
-      "mikui.css's .btn line-height approximates button.tsx's compiled recipe, not byte-identical (#406's first run)"
-    ],
-    [
-      "button-default/paddingTop",
-      "mikui.css's .btn vertical padding approximates button.tsx's compiled recipe, not byte-identical (#406's first run)"
-    ],
-    [
-      "button-default/paddingBottom",
-      "mikui.css's .btn vertical padding approximates button.tsx's compiled recipe, not byte-identical (#406's first run)"
-    ],
-    [
-      "button-outline/lineHeight",
-      "mikui.css's .btn line-height approximates button.tsx's compiled recipe, not byte-identical (#406's first run)"
-    ],
-    [
-      "button-outline/paddingTop",
-      "mikui.css's .btn vertical padding approximates button.tsx's compiled recipe, not byte-identical (#406's first run)"
-    ],
-    [
-      "button-outline/paddingBottom",
-      "mikui.css's .btn vertical padding approximates button.tsx's compiled recipe, not byte-identical (#406's first run)"
-    ],
-    [
-      "button-disabled/lineHeight",
-      "mikui.css's .btn line-height approximates button.tsx's compiled recipe, not byte-identical (#406's first run)"
-    ],
-    [
-      "button-disabled/paddingTop",
-      "mikui.css's .btn vertical padding approximates button.tsx's compiled recipe, not byte-identical (#406's first run)"
-    ],
-    [
-      "button-disabled/paddingBottom",
-      "mikui.css's .btn vertical padding approximates button.tsx's compiled recipe, not byte-identical (#406's first run)"
-    ],
-    [
-      "button-focus-target/lineHeight",
-      "mikui.css's .btn line-height approximates button.tsx's compiled recipe, not byte-identical (#406's first run)"
-    ],
-    [
-      "button-focus-target/paddingTop",
-      "mikui.css's .btn vertical padding approximates button.tsx's compiled recipe, not byte-identical (#406's first run)"
-    ],
-    [
-      "button-focus-target/paddingBottom",
-      "mikui.css's .btn vertical padding approximates button.tsx's compiled recipe, not byte-identical (#406's first run)"
-    ],
-    [
-      "card-footer-cancel (button, outline)/lineHeight",
-      "shares mikui.css's .btn line-height approximation with the button row (#406's first run)"
-    ],
-    [
-      "card-footer-cancel (button, outline)/paddingTop",
-      "shares mikui.css's .btn vertical-padding approximation with the button row (#406's first run)"
-    ],
-    [
-      "card-footer-cancel (button, outline)/paddingBottom",
-      "shares mikui.css's .btn vertical-padding approximation with the button row (#406's first run)"
-    ],
-    [
-      "card-footer-invite (button, default)/lineHeight",
-      "shares mikui.css's .btn line-height approximation with the button row (#406's first run)"
-    ],
-    [
-      "card-footer-invite (button, default)/paddingTop",
-      "shares mikui.css's .btn vertical-padding approximation with the button row (#406's first run)"
-    ],
-    [
-      "card-footer-invite (button, default)/paddingBottom",
-      "shares mikui.css's .btn vertical-padding approximation with the button row (#406's first run)"
-    ],
-    [
-      "card/borderTopLeftRadius",
-      "Card reads --radius (0.625rem) directly instead of shadcn's rounded-xl (0.875rem) — documented in README.md's comparison table"
-    ],
-    [
-      "card/borderTopRightRadius",
-      "Card reads --radius (0.625rem) directly instead of shadcn's rounded-xl (0.875rem) — documented in README.md's comparison table"
-    ],
-    [
-      "card/borderBottomRightRadius",
-      "Card reads --radius (0.625rem) directly instead of shadcn's rounded-xl (0.875rem) — documented in README.md's comparison table"
-    ],
-    [
-      "card/borderBottomLeftRadius",
-      "Card reads --radius (0.625rem) directly instead of shadcn's rounded-xl (0.875rem) — documented in README.md's comparison table"
-    ],
-    [
-      "card/height",
-      "downstream of the button/description line-height approximations above (#406's first run)"
-    ],
-    [
-      "card-header/height",
-      "downstream of the button line-height approximation above (#406's first run)"
-    ],
-    [
-      "card-description/height",
-      "downstream of card-description's own line-height approximation, next entry (#406's first run)"
-    ],
-    [
-      "card-description/lineHeight",
-      "mikui.css's .parity-card-description line-height approximates the compiled recipe, not byte-identical (#406's first run)"
-    ],
-    [
-      "input-default/boxShadow",
-      "crates/web/styles.css's .text-field has no shadow-xs equivalent (#406's first run)"
-    ],
-    [
-      "input-default/backgroundColor",
-      "crates/web/styles.css's .text-field has no dark:bg-input/30 fill equivalent (#406's first run)"
-    ],
-    [
-      "input-disabled/boxShadow",
-      "crates/web/styles.css's .text-field has no shadow-xs equivalent (#406's first run)"
-    ],
-    [
-      "input-disabled/backgroundColor",
-      "crates/web/styles.css's .text-field has no dark:bg-input/30 fill equivalent (#406's first run)"
-    ],
-    [
-      "input-invalid/boxShadow",
-      "crates/web/styles.css's .text-field has no shadow-xs equivalent (#406's first run)"
-    ],
-    [
-      "input-invalid/backgroundColor",
-      "crates/web/styles.css's .text-field has no dark:bg-input/30 fill equivalent (#406's first run)"
-    ],
-    [
-      "input-focus-target/boxShadow",
-      "crates/web/styles.css's .text-field has no shadow-xs layer alongside its focus ring (#406's first run)"
-    ],
-    [
-      "input-focus-target/backgroundColor",
-      "crates/web/styles.css's .text-field has no dark:bg-input/30 fill equivalent (#406's first run)"
-    ]
-  ],
+  "known_gaps": [],
   "cases": [
     {
       "case_id": "card/fontSize",
@@ -175,28 +38,28 @@
     },
     {
       "case_id": "card/borderTopLeftRadius",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopRightRadius",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomRightRadius",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomLeftRadius",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/height",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"198px\" vs shadcn \"197px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopWidth",
@@ -305,8 +168,8 @@
     },
     {
       "case_id": "card-header/height",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"43px\" vs shadcn \"42px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-header/borderTopWidth",
@@ -440,8 +303,8 @@
     },
     {
       "case_id": "card-description/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/paddingTop",
@@ -485,8 +348,8 @@
     },
     {
       "case_id": "card-description/height",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/borderTopWidth",
@@ -710,13 +573,13 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingRight",
@@ -725,8 +588,8 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingLeft",
@@ -820,13 +683,13 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingRight",
@@ -835,8 +698,8 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingLeft",
@@ -910,13 +773,13 @@
     },
     {
       "case_id": "button-default/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingRight",
@@ -925,8 +788,8 @@
     },
     {
       "case_id": "button-default/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingLeft",
@@ -1000,13 +863,13 @@
     },
     {
       "case_id": "button-outline/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingRight",
@@ -1015,8 +878,8 @@
     },
     {
       "case_id": "button-outline/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingLeft",
@@ -1110,13 +973,13 @@
     },
     {
       "case_id": "button-disabled/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingRight",
@@ -1125,8 +988,8 @@
     },
     {
       "case_id": "button-disabled/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingLeft",
@@ -1200,13 +1063,13 @@
     },
     {
       "case_id": "button-focus-target/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingRight",
@@ -1215,8 +1078,8 @@
     },
     {
       "case_id": "button-focus-target/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingLeft",
@@ -1380,13 +1243,13 @@
     },
     {
       "case_id": "input-default/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/color",
@@ -1490,13 +1353,13 @@
     },
     {
       "case_id": "input-disabled/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/color",
@@ -1600,13 +1463,13 @@
     },
     {
       "case_id": "input-invalid/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/color",
@@ -1710,13 +1573,13 @@
     },
     {
       "case_id": "input-focus-target/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-desktop-button: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/color",
@@ -2980,28 +2843,28 @@
     },
     {
       "case_id": "card/borderTopLeftRadius",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopRightRadius",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomRightRadius",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomLeftRadius",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/height",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"198px\" vs shadcn \"197px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopWidth",
@@ -3110,8 +2973,8 @@
     },
     {
       "case_id": "card-header/height",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"43px\" vs shadcn \"42px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-header/borderTopWidth",
@@ -3245,8 +3108,8 @@
     },
     {
       "case_id": "card-description/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/paddingTop",
@@ -3290,8 +3153,8 @@
     },
     {
       "case_id": "card-description/height",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/borderTopWidth",
@@ -3515,13 +3378,13 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingRight",
@@ -3530,8 +3393,8 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingLeft",
@@ -3625,13 +3488,13 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingRight",
@@ -3640,8 +3503,8 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingLeft",
@@ -3715,13 +3578,13 @@
     },
     {
       "case_id": "button-default/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingRight",
@@ -3730,8 +3593,8 @@
     },
     {
       "case_id": "button-default/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingLeft",
@@ -3805,13 +3668,13 @@
     },
     {
       "case_id": "button-outline/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingRight",
@@ -3820,8 +3683,8 @@
     },
     {
       "case_id": "button-outline/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingLeft",
@@ -3915,13 +3778,13 @@
     },
     {
       "case_id": "button-disabled/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingRight",
@@ -3930,8 +3793,8 @@
     },
     {
       "case_id": "button-disabled/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingLeft",
@@ -4005,13 +3868,13 @@
     },
     {
       "case_id": "button-focus-target/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingRight",
@@ -4020,8 +3883,8 @@
     },
     {
       "case_id": "button-focus-target/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingLeft",
@@ -4185,13 +4048,13 @@
     },
     {
       "case_id": "input-default/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/color",
@@ -4295,13 +4158,13 @@
     },
     {
       "case_id": "input-disabled/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/color",
@@ -4405,13 +4268,13 @@
     },
     {
       "case_id": "input-invalid/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/color",
@@ -4515,13 +4378,13 @@
     },
     {
       "case_id": "input-focus-target/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px\" vs shadcn \"oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-desktop-input: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/color",
@@ -5785,28 +5648,28 @@
     },
     {
       "case_id": "card/borderTopLeftRadius",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopRightRadius",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomRightRadius",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomLeftRadius",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/height",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"198px\" vs shadcn \"197px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopWidth",
@@ -5915,8 +5778,8 @@
     },
     {
       "case_id": "card-header/height",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"43px\" vs shadcn \"42px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-header/borderTopWidth",
@@ -6050,8 +5913,8 @@
     },
     {
       "case_id": "card-description/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/paddingTop",
@@ -6095,8 +5958,8 @@
     },
     {
       "case_id": "card-description/height",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/borderTopWidth",
@@ -6320,13 +6183,13 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingRight",
@@ -6335,8 +6198,8 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingLeft",
@@ -6430,13 +6293,13 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingRight",
@@ -6445,8 +6308,8 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingLeft",
@@ -6520,13 +6383,13 @@
     },
     {
       "case_id": "button-default/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingRight",
@@ -6535,8 +6398,8 @@
     },
     {
       "case_id": "button-default/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingLeft",
@@ -6610,13 +6473,13 @@
     },
     {
       "case_id": "button-outline/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingRight",
@@ -6625,8 +6488,8 @@
     },
     {
       "case_id": "button-outline/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingLeft",
@@ -6720,13 +6583,13 @@
     },
     {
       "case_id": "button-disabled/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingRight",
@@ -6735,8 +6598,8 @@
     },
     {
       "case_id": "button-disabled/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingLeft",
@@ -6810,13 +6673,13 @@
     },
     {
       "case_id": "button-focus-target/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingRight",
@@ -6825,8 +6688,8 @@
     },
     {
       "case_id": "button-focus-target/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingLeft",
@@ -6990,13 +6853,13 @@
     },
     {
       "case_id": "input-default/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/color",
@@ -7100,13 +6963,13 @@
     },
     {
       "case_id": "input-disabled/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/color",
@@ -7210,13 +7073,13 @@
     },
     {
       "case_id": "input-invalid/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/color",
@@ -7320,13 +7183,13 @@
     },
     {
       "case_id": "input-focus-target/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-button: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/color",
@@ -8590,28 +8453,28 @@
     },
     {
       "case_id": "card/borderTopLeftRadius",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopRightRadius",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomRightRadius",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomLeftRadius",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/height",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"198px\" vs shadcn \"197px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopWidth",
@@ -8720,8 +8583,8 @@
     },
     {
       "case_id": "card-header/height",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"43px\" vs shadcn \"42px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-header/borderTopWidth",
@@ -8855,8 +8718,8 @@
     },
     {
       "case_id": "card-description/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/paddingTop",
@@ -8900,8 +8763,8 @@
     },
     {
       "case_id": "card-description/height",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/borderTopWidth",
@@ -9125,13 +8988,13 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingRight",
@@ -9140,8 +9003,8 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingLeft",
@@ -9235,13 +9098,13 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingRight",
@@ -9250,8 +9113,8 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingLeft",
@@ -9325,13 +9188,13 @@
     },
     {
       "case_id": "button-default/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingRight",
@@ -9340,8 +9203,8 @@
     },
     {
       "case_id": "button-default/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingLeft",
@@ -9415,13 +9278,13 @@
     },
     {
       "case_id": "button-outline/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingRight",
@@ -9430,8 +9293,8 @@
     },
     {
       "case_id": "button-outline/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingLeft",
@@ -9525,13 +9388,13 @@
     },
     {
       "case_id": "button-disabled/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingRight",
@@ -9540,8 +9403,8 @@
     },
     {
       "case_id": "button-disabled/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingLeft",
@@ -9615,13 +9478,13 @@
     },
     {
       "case_id": "button-focus-target/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingRight",
@@ -9630,8 +9493,8 @@
     },
     {
       "case_id": "button-focus-target/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingLeft",
@@ -9795,13 +9658,13 @@
     },
     {
       "case_id": "input-default/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/color",
@@ -9905,13 +9768,13 @@
     },
     {
       "case_id": "input-disabled/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/color",
@@ -10015,13 +9878,13 @@
     },
     {
       "case_id": "input-invalid/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/color",
@@ -10125,13 +9988,13 @@
     },
     {
       "case_id": "input-focus-target/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px\" vs shadcn \"oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-desktop-input: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/color",
@@ -11395,28 +11258,28 @@
     },
     {
       "case_id": "card/borderTopLeftRadius",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopRightRadius",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomRightRadius",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomLeftRadius",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/height",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"198px\" vs shadcn \"197px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopWidth",
@@ -11525,8 +11388,8 @@
     },
     {
       "case_id": "card-header/height",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"43px\" vs shadcn \"42px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-header/borderTopWidth",
@@ -11660,8 +11523,8 @@
     },
     {
       "case_id": "card-description/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/paddingTop",
@@ -11705,8 +11568,8 @@
     },
     {
       "case_id": "card-description/height",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/borderTopWidth",
@@ -11930,13 +11793,13 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingRight",
@@ -11945,8 +11808,8 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingLeft",
@@ -12040,13 +11903,13 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingRight",
@@ -12055,8 +11918,8 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingLeft",
@@ -12130,13 +11993,13 @@
     },
     {
       "case_id": "button-default/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingRight",
@@ -12145,8 +12008,8 @@
     },
     {
       "case_id": "button-default/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingLeft",
@@ -12220,13 +12083,13 @@
     },
     {
       "case_id": "button-outline/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingRight",
@@ -12235,8 +12098,8 @@
     },
     {
       "case_id": "button-outline/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingLeft",
@@ -12330,13 +12193,13 @@
     },
     {
       "case_id": "button-disabled/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingRight",
@@ -12345,8 +12208,8 @@
     },
     {
       "case_id": "button-disabled/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingLeft",
@@ -12420,13 +12283,13 @@
     },
     {
       "case_id": "button-focus-target/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingRight",
@@ -12435,8 +12298,8 @@
     },
     {
       "case_id": "button-focus-target/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingLeft",
@@ -12600,13 +12463,13 @@
     },
     {
       "case_id": "input-default/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/color",
@@ -12710,13 +12573,13 @@
     },
     {
       "case_id": "input-disabled/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/color",
@@ -12820,13 +12683,13 @@
     },
     {
       "case_id": "input-invalid/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/color",
@@ -12930,13 +12793,13 @@
     },
     {
       "case_id": "input-focus-target/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-narrow-button: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/color",
@@ -14200,28 +14063,28 @@
     },
     {
       "case_id": "card/borderTopLeftRadius",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopRightRadius",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomRightRadius",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomLeftRadius",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/height",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"198px\" vs shadcn \"197px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopWidth",
@@ -14330,8 +14193,8 @@
     },
     {
       "case_id": "card-header/height",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"43px\" vs shadcn \"42px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-header/borderTopWidth",
@@ -14465,8 +14328,8 @@
     },
     {
       "case_id": "card-description/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/paddingTop",
@@ -14510,8 +14373,8 @@
     },
     {
       "case_id": "card-description/height",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/borderTopWidth",
@@ -14735,13 +14598,13 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingRight",
@@ -14750,8 +14613,8 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingLeft",
@@ -14845,13 +14708,13 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingRight",
@@ -14860,8 +14723,8 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingLeft",
@@ -14935,13 +14798,13 @@
     },
     {
       "case_id": "button-default/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingRight",
@@ -14950,8 +14813,8 @@
     },
     {
       "case_id": "button-default/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingLeft",
@@ -15025,13 +14888,13 @@
     },
     {
       "case_id": "button-outline/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingRight",
@@ -15040,8 +14903,8 @@
     },
     {
       "case_id": "button-outline/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingLeft",
@@ -15135,13 +14998,13 @@
     },
     {
       "case_id": "button-disabled/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingRight",
@@ -15150,8 +15013,8 @@
     },
     {
       "case_id": "button-disabled/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingLeft",
@@ -15225,13 +15088,13 @@
     },
     {
       "case_id": "button-focus-target/lineHeight",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingTop",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingRight",
@@ -15240,8 +15103,8 @@
     },
     {
       "case_id": "button-focus-target/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingLeft",
@@ -15405,13 +15268,13 @@
     },
     {
       "case_id": "input-default/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/color",
@@ -15515,13 +15378,13 @@
     },
     {
       "case_id": "input-disabled/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/color",
@@ -15625,13 +15488,13 @@
     },
     {
       "case_id": "input-invalid/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/color",
@@ -15735,13 +15598,13 @@
     },
     {
       "case_id": "input-focus-target/boxShadow",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px\" vs shadcn \"oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ light-narrow-input: mikui \"oklch(1 0 0)\" vs shadcn \"rgba(0, 0, 0, 0)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/color",
@@ -17005,28 +16868,28 @@
     },
     {
       "case_id": "card/borderTopLeftRadius",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopRightRadius",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomRightRadius",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomLeftRadius",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/height",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"198px\" vs shadcn \"197px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopWidth",
@@ -17135,8 +16998,8 @@
     },
     {
       "case_id": "card-header/height",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"43px\" vs shadcn \"42px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-header/borderTopWidth",
@@ -17270,8 +17133,8 @@
     },
     {
       "case_id": "card-description/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/paddingTop",
@@ -17315,8 +17178,8 @@
     },
     {
       "case_id": "card-description/height",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/borderTopWidth",
@@ -17540,13 +17403,13 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingRight",
@@ -17555,8 +17418,8 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingLeft",
@@ -17650,13 +17513,13 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingRight",
@@ -17665,8 +17528,8 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingLeft",
@@ -17740,13 +17603,13 @@
     },
     {
       "case_id": "button-default/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingRight",
@@ -17755,8 +17618,8 @@
     },
     {
       "case_id": "button-default/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingLeft",
@@ -17830,13 +17693,13 @@
     },
     {
       "case_id": "button-outline/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingRight",
@@ -17845,8 +17708,8 @@
     },
     {
       "case_id": "button-outline/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingLeft",
@@ -17940,13 +17803,13 @@
     },
     {
       "case_id": "button-disabled/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingRight",
@@ -17955,8 +17818,8 @@
     },
     {
       "case_id": "button-disabled/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingLeft",
@@ -18030,13 +17893,13 @@
     },
     {
       "case_id": "button-focus-target/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingRight",
@@ -18045,8 +17908,8 @@
     },
     {
       "case_id": "button-focus-target/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingLeft",
@@ -18210,13 +18073,13 @@
     },
     {
       "case_id": "input-default/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/color",
@@ -18320,13 +18183,13 @@
     },
     {
       "case_id": "input-disabled/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/color",
@@ -18430,13 +18293,13 @@
     },
     {
       "case_id": "input-invalid/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/color",
@@ -18540,13 +18403,13 @@
     },
     {
       "case_id": "input-focus-target/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-button: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/color",
@@ -19810,28 +19673,28 @@
     },
     {
       "case_id": "card/borderTopLeftRadius",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopRightRadius",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomRightRadius",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderBottomLeftRadius",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"10px\" vs shadcn \"14px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/height",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"198px\" vs shadcn \"197px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card/borderTopWidth",
@@ -19940,8 +19803,8 @@
     },
     {
       "case_id": "card-header/height",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"43px\" vs shadcn \"42px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-header/borderTopWidth",
@@ -20075,8 +19938,8 @@
     },
     {
       "case_id": "card-description/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/paddingTop",
@@ -20120,8 +19983,8 @@
     },
     {
       "case_id": "card-description/height",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"21px\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-description/borderTopWidth",
@@ -20345,13 +20208,13 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingRight",
@@ -20360,8 +20223,8 @@
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-cancel (button, outline)/paddingLeft",
@@ -20455,13 +20318,13 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingRight",
@@ -20470,8 +20333,8 @@
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "card-footer-invite (button, default)/paddingLeft",
@@ -20545,13 +20408,13 @@
     },
     {
       "case_id": "button-default/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingRight",
@@ -20560,8 +20423,8 @@
     },
     {
       "case_id": "button-default/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-default/paddingLeft",
@@ -20635,13 +20498,13 @@
     },
     {
       "case_id": "button-outline/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingRight",
@@ -20650,8 +20513,8 @@
     },
     {
       "case_id": "button-outline/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-outline/paddingLeft",
@@ -20745,13 +20608,13 @@
     },
     {
       "case_id": "button-disabled/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingRight",
@@ -20760,8 +20623,8 @@
     },
     {
       "case_id": "button-disabled/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-disabled/paddingLeft",
@@ -20835,13 +20698,13 @@
     },
     {
       "case_id": "button-focus-target/lineHeight",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"normal\" vs shadcn \"20px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingTop",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingRight",
@@ -20850,8 +20713,8 @@
     },
     {
       "case_id": "button-focus-target/paddingBottom",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"0px\" vs shadcn \"8px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "button-focus-target/paddingLeft",
@@ -21015,13 +20878,13 @@
     },
     {
       "case_id": "input-default/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-default/color",
@@ -21125,13 +20988,13 @@
     },
     {
       "case_id": "input-disabled/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-disabled/color",
@@ -21235,13 +21098,13 @@
     },
     {
       "case_id": "input-invalid/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"none\" vs shadcn \"rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-invalid/color",
@@ -21345,13 +21208,13 @@
     },
     {
       "case_id": "input-focus-target/boxShadow",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px\" vs shadcn \"oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/backgroundColor",
-      "outcome": "fail",
-      "detail": "@ dark-narrow-input: mikui \"oklch(0.145 0 0)\" vs shadcn \"oklab(1 0 0 / 0.045)\""
+      "outcome": "pass",
+      "detail": null
     },
     {
       "case_id": "input-focus-target/color",

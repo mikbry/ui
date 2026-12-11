@@ -38,19 +38,29 @@ foreground, 1px border, radius, and shadow, plus disabled Button opacity and
 pointer behavior. Other layout utilities and Button variant styles remain
 application-owned. No global reset, palette, padding, or typography is installed.
 
-Card reads `--card`, `--card-foreground`, `--border`, and `--radius` as complete
-CSS values, with neutral fallbacks. Set them on the app root or a card; unstyled
-children inherit the foreground. `Image` reads `--radius` too (the same clip
-radius every backend's `Image` applies unconditionally — see ADR 0015), and
-its host-texture placeholder reads `--muted`/`--muted-foreground`. The
-`mikui-defaults` cascade layer and `:where()` selectors let application classes
-override defaults, even when those unlayered classes appear earlier in the
-stylesheet. For example:
+Card reads `--card`, `--card-foreground`, `--border`, and `--radius-xl` (#647 —
+previously the flat `--radius`, matching shadcn/ui's real `Card`, which uses
+Tailwind's `rounded-xl` rather than its base radius) as complete CSS values,
+with neutral fallbacks. Set them on the app root or a card; unstyled children
+inherit the foreground. `Image` reads the plain `--radius` (unchanged — the
+same clip radius every backend's `Image` applies unconditionally — see ADR
+0015), and its host-texture placeholder reads `--muted`/`--muted-foreground`.
+The `mikui-defaults` cascade layer and `:where()` selectors let application
+classes override defaults, even when those unlayered classes appear earlier in
+the stylesheet. For example:
 
 ```css
-.my-app { --card: #202024; --card-foreground: #fafafa; --radius: 12px; }
+.my-app { --card: #202024; --card-foreground: #fafafa; --radius-xl: 12px; }
 .featured-card { border-color: gold; }
 ```
+
+A plain `@import "tailwindcss"` with no app-defined `--radius-xl` of its own
+gets Tailwind's own default radius scale instead of this recipe's neutral
+fallback — Tailwind's `@theme` variables are real CSS custom properties, so
+one already being defined (by Tailwind itself) always outranks a `var(--x,
+fallback)` fallback, which only ever applies when the variable is undefined
+entirely. `--radius-md` (used by `TextField`'s own recipe, `crates/web/
+styles.css`) behaves the same way.
 
 Use `Card::new().class("featured-card")` to retain both classes. A consumer using
 its own cascade layers should declare `mikui-defaults` after reset/base layers

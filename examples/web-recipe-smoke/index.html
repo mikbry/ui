@@ -31,14 +31,21 @@
     assert(css.color === 'oklch(0.145 0 0)', 'default foreground');
     assert(css.borderTopWidth === '1px' && css.borderTopStyle === 'solid', 'border');
     assert(css.borderTopColor === 'oklch(0.922 0 0)', 'border color');
-    assert(css.borderTopLeftRadius === '8px' && css.boxShadow !== 'none', 'radius/shadow');
+    // #647: `rounded-xl`'s `14px` (`var(--radius-xl)`), not `rounded-md`'s
+    // `8px` (`var(--radius-md)`) — see crates/web/styles.css's own comment
+    // on `.card`'s `border-radius`.
+    assert(css.borderTopLeftRadius === '14px' && css.boxShadow !== 'none', 'radius/shadow');
     assert(getComputedStyle(card.firstElementChild).color === css.color, 'child inherits');
     const override = getComputedStyle(document.querySelector('.consumer-card'));
     assert(override.backgroundColor === 'rgb(1, 2, 3)' && override.color === 'rgb(4, 5, 6)' && override.borderTopLeftRadius === '12px', 'consumer class overrides');
     card.style.setProperty('--card', 'rgb(11, 22, 33)');
     card.style.setProperty('--card-foreground', 'rgb(44, 55, 66)');
     card.style.setProperty('--border', 'rgb(77, 88, 99)');
-    card.style.setProperty('--radius', '20px');
+    // #647: Card reads `--radius-xl` for its own corner radius, not the
+    // flat `--radius` (which `Image` still reads unconditionally — see
+    // crates/web/README.md) — so the theme-variable override below targets
+    // `--radius-xl` directly, not `--radius`.
+    card.style.setProperty('--radius-xl', '20px');
     css = getComputedStyle(card);
     assert(css.backgroundColor === 'rgb(11, 22, 33)' && css.color === 'rgb(44, 55, 66)' && css.borderTopColor === 'rgb(77, 88, 99)' && css.borderTopLeftRadius === '20px', 'application theme variables');
     assert(getComputedStyle(card.firstElementChild).color === 'rgb(44, 55, 66)', 'themed inheritance');

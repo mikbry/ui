@@ -16,7 +16,9 @@
     background-color: var(--card, oklch(1 0 0));
     color: var(--card-foreground, oklch(0.145 0 0));
     border: 1px solid var(--border, oklch(0.922 0 0));
-    border-radius: var(--radius, 0.5rem);
+    /* shadcn/ui's real Card uses Tailwind's `rounded-xl` (`--radius-xl:
+       calc(var(--radius) * 1.4)`), not the flat `--radius` value — #647. */
+    border-radius: var(--radius-xl, 14px);
     box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
   }
 
@@ -147,7 +149,10 @@
      and mikui-web's visible treatment for it also matches
      mikui-wgpu's destructive-stroke chrome and mikui-console's marker. */
   :where(.text-field) {
-    background-color: var(--background, oklch(1 0 0));
+    /* input.tsx's own recipe is `bg-transparent dark:bg-input/30` — light
+       mode takes no fill of its own, only the dark-mode rule below adds
+       one (#647). */
+    background-color: transparent;
     color: var(--foreground, oklch(0.145 0 0));
     border: 1px solid var(--input, oklch(0.922 0 0));
     /* shadcn/ui input.tsx's `rounded-md` resolves to the `--radius-md`
@@ -156,6 +161,8 @@
     border-radius: var(--radius-md, 8px);
     padding: 0.25rem 0.75rem;
     font-size: inherit;
+    /* input.tsx's `shadow-xs` utility — #647. */
+    box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
     /* #267 review follow-up: see `button.btn`'s own comment above — the
        disabled dim composes with a `set_opacity`-driven inline style via
        this custom property, rather than being unconditionally clobbered
@@ -170,12 +177,35 @@
   }
 
   /* See the `.scroll-area:focus-visible` comment above: the transparent
-     `outline` (not `none`) is the required `forced-colors` fallback. */
+     `outline` (not `none`) is the required `forced-colors` fallback. The
+     `shadow-xs` layer from the base `.text-field` rule stays alongside the
+     focus ring rather than being replaced by it — real shadcn's `shadow-xs`
+     utility is never removed on focus, only the ring is added on top (#647).
+     Ring before shadow-xs, not the reverse — Tailwind's own composite
+     (`--tw-ring-shadow` before `--tw-shadow`, confirmed via dist/shadcn.css)
+     orders them this way, and `box-shadow` is a layered stack where order
+     changes the serialized `getComputedStyle` value even though both
+     layers paint the same either way. */
   :where(.text-field:focus-visible) {
     border-color: var(--ring, oklch(0.708 0 0));
     outline: 2px solid transparent;
     outline-offset: 2px;
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    box-shadow:
+      0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent),
+      0 1px 2px 0 rgb(0 0 0 / 0.05);
+  }
+
+  /* input.tsx's `dark:bg-input/30` — a faint fill distinguishing the field
+     from the page background in dark mode, same recipe
+     `examples/shadcn-parity/mikui.css`'s `.dark .btn-outline.parity-btn`
+     already uses for Button's outline variant (#376, #647). The fallback
+     stays `light()`'s own `--input` literal, same as every other fallback
+     in this file (see the module doc above) — it only matters when
+     `--input` is undefined entirely, an unstyled baseline that doesn't
+     stop being light-default just because this rule happens to be
+     `.dark`-scoped. */
+  :where(.dark .text-field) {
+    background-color: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 30%, transparent);
   }
 
   :where(.text-field:disabled) {
@@ -191,18 +221,26 @@
      destructive tint while focused (`aria-invalid:ring-destructive/20`),
      not just the border above — without this, focusing an invalid field
      painted the ordinary `--ring` box-shadow on top of the red border. */
+  /* The `shadow-xs` layer from the base `.text-field` rule stays here too
+     (#647) — real shadcn's `aria-invalid:ring-destructive/20` only
+     overrides `--tw-ring-color`, it never clears `--tw-shadow`. */
   :where(.text-field:focus-visible[aria-invalid="true"]) {
     border-color: var(--destructive, oklch(0.577 0.245 27.325));
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+    box-shadow:
+      0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent),
+      0 1px 2px 0 rgb(0 0 0 / 0.05);
   }
 
   /* shadcn's own aria-invalid ring goes to 40% opacity under `.dark`
      (`dark:aria-invalid:ring-destructive/40`) — brighter than light mode's
      20% so the tint stays visible against a dark background. `WebApp`
      applies `.dark` to `<body>` (see examples/shadcn-parity/README.md's
-     "Theming mechanism" row), so it's a reachable ancestor here. */
+     "Theming mechanism" row), so it's a reachable ancestor here. Same
+     `shadow-xs` layer as the light-mode rule above (#647). */
   :where(.dark .text-field:focus-visible[aria-invalid="true"]) {
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+    box-shadow:
+      0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent),
+      0 1px 2px 0 rgb(0 0 0 / 0.05);
   }
 
   /* `Toggle` ("Switch", #580/#598): a native `<input type="checkbox"

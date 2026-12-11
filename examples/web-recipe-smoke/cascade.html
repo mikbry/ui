@@ -38,7 +38,10 @@
     assert(css.borderTopColor === '__BORDER_COLOR__', 'Card border color');
     assert(css.backgroundColor === '__CARD_FILL__', 'Card fill');
     assert(css.color === '__CARD_FOREGROUND__', 'Card foreground');
-    assert(css.borderTopLeftRadius === '8px' && css.boxShadow !== 'none', 'Card radius/shadow');
+    // #647: `rounded-xl`'s `14px` (`var(--radius-xl)`), not `rounded-md`'s
+    // `8px` (`var(--radius-md)`) — see crates/web/styles.css's own comment
+    // on `.card`'s `border-radius`.
+    assert(css.borderTopLeftRadius === '14px' && css.boxShadow !== 'none', 'Card radius/shadow');
     assert(getComputedStyle(card.firstElementChild).color === css.color, 'child inheritance');
     assert(style('disabled').opacity === '0.5', 'disabled dimming survives base reset');
     assert(style('disabled').pointerEvents === 'auto', 'disabled pointer blocking');

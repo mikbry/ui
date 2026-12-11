@@ -54,9 +54,39 @@ try {
       run(process.execPath, [cli, '-i', join(fixture, `${mode}.css`), '-o', join(fixture, css), '--minify']);
     }
     let page = html.replace('__CSS__', css).replace('__TAILWIND__', String(mode !== 'plain'));
+    // #647: pin `--radius-xl` explicitly in `tailwind`/`regressed`/`showcase`
+    // (every mode that imports real Tailwind — `plain` deliberately doesn't,
+    // see below). Tailwind's own default theme (`theme.css`) defines a real
+    // `--radius-xl: 0.75rem` — compiled in because this very bundle's own
+    // `crates/web/styles.css` writes `var(--radius-xl, 14px)` (and `.text-
+    // field`'s `var(--radius-md, 8px)`), and Tailwind 4 only emits onto
+    // `:root` the subset of its `@theme` scale that something in the
+    // compiled output actually references — confirmed empirically: the
+    // compiled `tailwind.compiled.css` carries `--radius-md`/`--radius-xl`
+    // but none of `--radius-xs/-sm/-lg/-2xl/-3xl/-4xl`, the rest of that
+    // same `@theme` scale. A real, defined `--radius-xl` always outranks
+    // the library's own `var(--radius-xl, 14px)` fallback (which only ever
+    // applies when the variable is undefined entirely), so leaving it
+    // unpinned would make the Card radius/shadow assertion below
+    // mode-dependent for a reason this test has no opinion about. `plain`
+    // mode imports no Tailwind at all, so nothing here ever collides with
+    // its fallback — leaving it unpinned keeps that fallback itself
+    // under real browser coverage, not just this test's own literal.
+    if (mode !== 'plain') {
+      page = page.replace('<html lang="en">', '<html lang="en" style="--radius-xl: 0.875rem">');
+    }
     if (mode === 'showcase') {
-      // Normalize application-owned tokens so the same assertions test precedence.
-      page = page.replace('<html lang="en">', '<html lang="en" style="--card: #fff; --card-foreground: #18181b; --border: #e4e4e7; --radius: 0.5rem">');
+      // Normalize application-owned tokens so the same assertions test
+      // precedence (`--radius-xl` is already set above — `globals.css`'s
+      // own `calc(var(--radius) + 4px)` formula and the shadcn-parity
+      // fixture's `calc(var(--radius) * 1.4)` disagree, so deriving it from
+      // `--radius` here would tie this assertion to whichever formula
+      // `web-showcase/globals.css` happens to use today instead of the one
+      // number the Card recipe actually needs pinned).
+      page = page.replace(
+        'style="--radius-xl: 0.875rem"',
+        'style="--card: #fff; --card-foreground: #18181b; --border: #e4e4e7; --radius: 0.5rem; --radius-xl: 0.875rem"',
+      );
       // #550: these hex-literal overrides are unchanged (intentionally
       // overriding the default, not asserting it), and hex-specified
       // colors still resolve through `getComputedStyle` as `rgb(...)` on

@@ -306,9 +306,14 @@ const EXPECTED_FOCUS_RING = {
     button:
       'outline: none; border-color: var(--ring); ' +
       'box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);',
+    // #647: the `shadow-xs` layer from the base `.text-field` rule stays
+    // alongside the ring on focus (mirrored below), same as shadcn's own
+    // composite — see this module's doc above. Ring before shadow-xs,
+    // matching crates/web/styles.css's own ordering comment.
     input:
       'border-color: var(--ring, #3b82f6); outline: 2px solid transparent; outline-offset: 2px; ' +
-      'box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #3b82f6) 50%, transparent);',
+      'box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #3b82f6) 50%, transparent), ' +
+      '0 1px 2px 0 rgb(0 0 0 / 0.05);',
   },
   shadcn: {
     button: ['outline-none', 'focus-visible:border-ring', 'focus-visible:ring-[3px]', 'focus-visible:ring-ring/50'],
