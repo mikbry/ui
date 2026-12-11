@@ -2285,9 +2285,11 @@ impl WgpuTheme {
     /// translucent `input`-tinted fills (idle `/30`, hover `/50`) for the
     /// actual `blend_space`/`backdrop` the target composites against,
     /// instead of always assuming [`BlendSpace::Linear`]/`tokens.card_fill`
-    /// (#492 review). This is the exact #546 lesson [`Self::input_resolve`]
-    /// already applies for `InputStyle`'s own analogous `input`-tinted
-    /// fill: `linear_alpha_for_srgb_blend`'s correction only holds for a
+    /// (#492 review). This is the exact #546 lesson `input_resolve`
+    /// (crate-private — see [`Self::input_and_blend_space`] for its public
+    /// face) already applies for `InputStyle`'s own analogous `input`-
+    /// tinted fill: `linear_alpha_for_srgb_blend`'s correction only holds
+    /// for a
     /// [`BlendSpace::Linear`] target (every native `WgpuApp` mode) against
     /// the real backdrop the fill actually composites over — a
     /// [`BlendSpace::SrgbDirect`] target (`crates/web/src/canvas.rs`'s
