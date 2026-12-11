@@ -76,13 +76,15 @@ use shadow::{build_shadow_pipeline, shadow_vertex_buffer, shadow_vertices_for_ra
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 #[cfg(not(target_arch = "wasm32"))]
+use crate::tessellation::tessellate_primitives_with_scale;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::types::Backdrop;
 use crate::types::QuadAA;
 use crate::types::Rect;
 use crate::CornerRadii;
 use crate::GuiTriangle;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{tessellate_primitives, Scene};
+use crate::Scene;
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_core::error::MikuiError;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1049,11 +1051,33 @@ impl Renderer {
 
         // Tessellate a contiguous triangle-lane primitive range into one vertex
         // buffer, tagged with the clip rect (#336) active when that range was
-        // pushed — or `None` when it yields no geometry.
-        let make_triangles = |range: Range<usize>, clip: ActiveClip| -> Option<LaneDraw> {
-            let triangles =
-                tessellate_primitives(&primitives[range], text_system, device_pixel_ratio);
-            let vertices = gui_vertices(&triangles, scene.viewport.width, scene.viewport.height);
+        // pushed — or `None` when it yields no geometry. `transform` (#267)
+        // is the composed rotation/scale/opacity active when the range was
+        // pushed (`transform_stack.last()`, mirroring `clip`'s own timing) —
+        // applied inside `gui_vertices`, in pixel space, *after* `local_pos`/
+        // `rect_size` are derived from the untransformed point (rotating the
+        // point first would corrupt the rounded-corner SDF those feed).
+        // `node_scale` (#267 review follow-up) also reaches the tessellator
+        // itself, not just `gui_vertices` — see `tessellate_primitives_with_
+        // scale`'s own doc for why a rounded `Quad`'s AA feather padding
+        // needs to know it too, not just the position transform below.
+        let make_triangles = |range: Range<usize>,
+                              clip: ActiveClip,
+                              transform: Option<crate::types::ActiveTransform>|
+         -> Option<LaneDraw> {
+            let node_scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
+            let triangles = tessellate_primitives_with_scale(
+                &primitives[range],
+                text_system,
+                device_pixel_ratio,
+                node_scale,
+            );
+            let vertices = gui_vertices(
+                &triangles,
+                scene.viewport.width,
+                scene.viewport.height,
+                transform.as_ref(),
+            );
             if vertices.is_empty() {
                 return None;
             }
@@ -1086,6 +1110,17 @@ impl Renderer {
         // value.
         let mut clip_stack: Vec<PhysEdges> = Vec::new();
         let mut clip_logical_stack: Vec<LogicalEdges> = Vec::new();
+        // #267: the active transform stack, each entry the fully-composed
+        // `ActiveTransform` in effect after a `Primitive::PushTransform`
+        // (see `apply_transform_primitive`/`ActiveTransform::compose_local`),
+        // popped back by `Primitive::PopTransform` as the `Transform` lane's
+        // markers are visited below — see `render_command::RenderLane::Transform`.
+        // Same per-range timing guarantee `clip_stack` has, for the same
+        // reason: a `Transform` command never coalesces with an adjacent
+        // drawable lane, so every primitive accumulated into
+        // `pending_triangles` between two flushes was pushed under exactly
+        // the transform in effect when the run opened.
+        let mut transform_stack: Vec<crate::types::ActiveTransform> = Vec::new();
         for command in &commands {
             let range = command.primitives();
             match command {
@@ -1097,7 +1132,11 @@ impl Renderer {
                 }
                 RenderCommand::Clip(_) => {
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     for primitive in &primitives[range] {
                         apply_clip_primitive(
@@ -1108,20 +1147,37 @@ impl Renderer {
                             device_pixel_ratio_y,
                             self.config.width,
                             self.config.height,
+                            transform_stack.last(),
                         );
+                    }
+                }
+                RenderCommand::Transform(_) => {
+                    if let Some(open) = pending_triangles.take() {
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
+                    }
+                    for primitive in &primitives[range] {
+                        apply_transform_primitive(primitive, &mut transform_stack);
                     }
                 }
                 RenderCommand::SlugGlyphs(_) => {
                     // Flush any open triangle run so the Slug glyphs composite
                     // over exactly the primitives that preceded them.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     // Without the `slug` feature `classify_primitive` never
                     // emits a SlugGlyphs command, so this arm cannot run.
                     #[cfg(feature = "slug")]
                     {
-                        let glyphs = scene_slug_glyphs(&primitives[range]);
+                        let glyphs = scene_slug_glyphs(&primitives[range], transform_stack.last());
                         // Slug glyphs are placed in the same logical-pixel
                         // viewport as everything else (#97, ADR 0006), but
                         // dilation (#157 Phase 2 step 4) and the small-text
@@ -1145,14 +1201,18 @@ impl Renderer {
                     // composite over exactly the primitives that preceded
                     // them — same invariant as the Slug glyph arm above.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     // Without the `slug` feature `classify_primitive` never
                     // emits a VectorPath command, so this arm cannot run.
                     #[cfg(feature = "slug")]
                     {
                         let paths = scene_vector_paths(&primitives[range]);
-                        let paints = vector_path_paints(&paths);
+                        let paints = vector_path_paints(&paths, transform_stack.last());
                         if let Some(prepared) = self.slug_adapter.prepare_path_paints(
                             &self.device,
                             &self.queue,
@@ -1169,7 +1229,11 @@ impl Renderer {
                     // samples exactly the primitives that preceded it — same
                     // invariant as the Slug/VectorPath arms above.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     for primitive in &primitives[range] {
                         if let crate::types::Primitive::Backdrop(backdrop) = primitive {
@@ -1183,7 +1247,11 @@ impl Renderer {
                     // over exactly the primitives that preceded it — same
                     // invariant as every other non-triangle lane above.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     for primitive in &primitives[range] {
                         let crate::types::Primitive::Image(placed) = primitive else {
@@ -1203,6 +1271,7 @@ impl Renderer {
                             placed,
                             scene.viewport.width,
                             scene.viewport.height,
+                            transform_stack.last(),
                         );
                         lane_draws.push(LaneDraw::Image {
                             buffer,
@@ -1216,13 +1285,18 @@ impl Renderer {
                     // over exactly the primitives that preceded it — same
                     // invariant as every other non-triangle lane above.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     let vertices = shadow_vertices_for_range(
                         &primitives[range.clone()],
                         scene.viewport.width,
                         scene.viewport.height,
                         device_pixel_ratio.min(device_pixel_ratio_y),
+                        transform_stack.last(),
                     );
                     if let Some(buffer) = shadow_vertex_buffer(&self.device, &vertices) {
                         lane_draws.push(LaneDraw::Shadow {
@@ -1235,7 +1309,11 @@ impl Renderer {
             }
         }
         if let Some(open) = pending_triangles.take() {
-            lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+            lane_draws.extend(make_triangles(
+                open,
+                clip_stack.last().copied(),
+                transform_stack.last().copied(),
+            ));
         }
 
         {
@@ -1716,6 +1794,7 @@ pub(crate) fn scissor_rect_px(
 /// collapsed into it, since the stack's own length (not its top entry's
 /// value) is what tells those two states apart. `PopClip` stays balanced
 /// either way.
+#[allow(clippy::too_many_arguments)] // every argument is load-bearing, borrowed caller state — same escape hatch `draw_images` and `EmbeddedRenderer::render_into` already use.
 pub(crate) fn apply_clip_primitive(
     primitive: &crate::types::Primitive,
     clip_stack: &mut Vec<PhysEdges>,
@@ -1724,6 +1803,7 @@ pub(crate) fn apply_clip_primitive(
     device_pixel_ratio_y: f32,
     target_width: u32,
     target_height: u32,
+    transform: Option<&crate::types::ActiveTransform>,
 ) {
     let ancestor_physical = || {
         clip_stack
@@ -1737,9 +1817,22 @@ pub(crate) fn apply_clip_primitive(
             .copied()
             .unwrap_or(LogicalEdges::UNBOUNDED)
     };
+    // #267: a clip pushed inside an active rotation/scale scope must
+    // narrow against where its rect *actually* lands on screen, not its
+    // own untransformed logical coordinates — otherwise a scaled
+    // `ScrollArea`/`TextField` clips its (correctly scaled) content
+    // against a stale, unscaled box. `transform_rect_bounds` is exact
+    // under a pure scale; under rotation it is the documented
+    // axis-aligned-bounding-box fallback (see its own doc comment) since
+    // a GPU scissor rect can never itself be rotated.
+    let transform_rect = |rect: Rect| match transform {
+        Some(transform) => transform.affine.transform_rect_bounds(rect),
+        None => rect,
+    };
     match primitive {
         crate::types::Primitive::PushClip(rect) => {
-            let narrowed_logical = ancestor_logical().intersect(LogicalEdges::from_rect(*rect));
+            let rect = transform_rect(*rect);
+            let narrowed_logical = ancestor_logical().intersect(LogicalEdges::from_rect(rect));
             let physical = if narrowed_logical.is_empty() {
                 PhysEdges::EMPTY
             } else {
@@ -1750,7 +1843,8 @@ pub(crate) fn apply_clip_primitive(
             clip_logical_stack.push(narrowed_logical);
         }
         crate::types::Primitive::PushSelectionPass(highlight, pass) => {
-            let snapped = snap_highlight(*highlight, device_pixel_ratio_x, device_pixel_ratio_y);
+            let highlight = transform_rect(*highlight);
+            let snapped = snap_highlight(highlight, device_pixel_ratio_x, device_pixel_ratio_y);
             clip_stack.push(selection_pass_box(*pass, ancestor_physical(), snapped));
             clip_logical_stack.push(ancestor_logical());
         }
@@ -1760,6 +1854,34 @@ pub(crate) fn apply_clip_primitive(
         }
         _ => unreachable!(
             "classify_primitive routes only PushClip/PushSelectionPass/PopClip to RenderLane::Clip"
+        ),
+    }
+}
+
+/// Update `transform_stack` from one `Primitive::PushTransform`/
+/// `Primitive::PopTransform` marker (#267) — the `Transform`-lane
+/// counterpart to [`apply_clip_primitive`]. A push composes the node's own
+/// local rotation/scale/opacity with whatever transform is already active
+/// (`transform_stack.last()`, or identity if the stack is empty), so
+/// nested scopes cascade — see [`crate::types::ActiveTransform::compose_local`].
+pub(crate) fn apply_transform_primitive(
+    primitive: &crate::types::Primitive,
+    transform_stack: &mut Vec<crate::types::ActiveTransform>,
+) {
+    match primitive {
+        crate::types::Primitive::PushTransform(local) => {
+            let active = transform_stack
+                .last()
+                .copied()
+                .unwrap_or(crate::types::ActiveTransform::IDENTITY)
+                .compose_local(*local);
+            transform_stack.push(active);
+        }
+        crate::types::Primitive::PopTransform => {
+            transform_stack.pop();
+        }
+        _ => unreachable!(
+            "classify_primitive routes only PushTransform/PopTransform to RenderLane::Transform"
         ),
     }
 }
@@ -1799,16 +1921,81 @@ pub(crate) fn resolved_scissor(
 /// this lane skipped linearization (it drew straight into an sRGB surface),
 /// which composited Slug text in a different space than the UI lane. The
 /// size-independent blob (curves/bands) is untouched.
+///
+/// `transform` (#267 review follow-up) is the active transform in effect for
+/// this primitive range — `None` for an untransformed caller, equivalent to
+/// [`crate::types::ActiveTransform::IDENTITY`]. Opacity is a plain CPU-side
+/// alpha multiply on a color this function already computes. Rotation and
+/// uniform scale are applied by reaching into [`PlacedSlugGlyph::rotation`]/
+/// `origin_px`/`scale_px_per_unit` — the *only* knobs the adapter exposes for
+/// a pre-encoded glyph blob (unlike [`vector_path_paints`]'s `PlacedVectorPath`/
+/// `PlacedStroke`, which can instead fold a transform straight into the
+/// path's own geometry via `VectorPath::transform`, since those are encoded
+/// fresh every frame — see that function's own doc). A node whose text
+/// renders through Slug must transform the same way the triangle/Image/
+/// Shadow lanes do: a `set_opacity`/`set_rotation`/`set_scale` on a themed
+/// `Card`, say, must not leave its label fixed in place while its chrome
+/// rotates and scales around it.
 #[cfg(feature = "slug")]
-fn scene_slug_glyphs(primitives: &[crate::Primitive]) -> Vec<PlacedSlugGlyph> {
+fn scene_slug_glyphs(
+    primitives: &[crate::Primitive],
+    transform: Option<&crate::types::ActiveTransform>,
+) -> Vec<PlacedSlugGlyph> {
+    let transform = transform
+        .copied()
+        .unwrap_or(crate::types::ActiveTransform::IDENTITY);
+    let opacity = transform.opacity;
+    // `transform.affine` is always a similarity (uniform scale + rotation,
+    // never skew) — see `Affine2::around_pivot`/`compose`'s own docs — so
+    // decomposing it into a single scale factor and a single rotation angle
+    // this way is exact, not an approximation, no matter how many ancestor
+    // `Primitive::PushTransform` scopes have already composed into it.
+    let node_scale = transform.affine.a.hypot(transform.affine.b);
+    let node_rotation = transform.affine.b.atan2(transform.affine.a);
     primitives
         .iter()
         .filter_map(|p| match p {
             crate::Primitive::SlugGlyph(glyph) => {
                 use crate::types::srgb_to_linear;
                 let [r, g, b, a] = glyph.color;
+                // #267 review follow-up: `set_scale(node, 0.0)` (or any
+                // active transform collapsing toward zero scale) must make
+                // the glyph actually disappear — skip it outright rather
+                // than hand `pack`/`vs_slug`'s per-pixel divide a near-zero
+                // divisor, which blows up to `inf`/`NaN` instead. Gated on
+                // `node_scale` (the *transform's own* scale factor), not the
+                // combined placement scale: an untransformed caller
+                // (`transform: None`) always has `node_scale == 1.0`, so
+                // this can never change behavior for a pre-existing glyph
+                // whose own `scale_px_per_unit` happened to be tiny — that
+                // case is unaffected by this PR and still falls through to
+                // `pack`/`vs_slug`'s pre-existing `.max(f32::EPSILON)`
+                // clamp, same as before #267.
+                if node_scale.abs() < MIN_VISIBLE_SCALE_PX_PER_UNIT {
+                    return None;
+                }
+                let origin = transform.affine.apply(crate::types::Point::new(
+                    glyph.origin_px[0],
+                    glyph.origin_px[1],
+                ));
                 Some(PlacedSlugGlyph {
-                    color: [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a],
+                    color: [
+                        srgb_to_linear(r),
+                        srgb_to_linear(g),
+                        srgb_to_linear(b),
+                        a * opacity,
+                    ],
+                    origin_px: [origin.x, origin.y],
+                    scale_px_per_unit: glyph.scale_px_per_unit * node_scale,
+                    rotation: glyph.rotation + node_rotation,
+                    // `pack`'s small-text baseline snap compares this
+                    // against a fixed physical-pixel threshold — it must
+                    // reflect the glyph's actual *on-screen* cap height
+                    // under the active transform's scale, not its
+                    // pre-transform one, or a node-scaled-up small font
+                    // would wrongly keep snapping (and a scaled-down large
+                    // one would wrongly skip it).
+                    cap_height_px: glyph.cap_height_px * node_scale,
                     ..glyph.clone()
                 })
             }
@@ -1816,6 +2003,16 @@ fn scene_slug_glyphs(primitives: &[crate::Primitive]) -> Vec<PlacedSlugGlyph> {
         })
         .collect()
 }
+
+/// Below this placement scale, a Slug glyph or vector path is treated as
+/// fully collapsed and skipped outright (#267 review follow-up) — see
+/// [`scene_slug_glyphs`]/[`vector_path_paints`]. Deliberately *not*
+/// `f32::EPSILON`: that is small enough that a near-zero divide in
+/// `pack`/`vs_slug` can still overflow toward `inf`/`NaN` before the result
+/// ever reaches a meaningful coverage test, and visually a sub-this-scale
+/// shape is indistinguishable from invisible anyway.
+#[cfg(feature = "slug")]
+const MIN_VISIBLE_SCALE_PX_PER_UNIT: f32 = 1e-4;
 
 /// Collect the [`crate::types::PlacedVectorPath`]s carried by a primitive
 /// slice, in order (#139). This is the scene-level seam between the renderer
@@ -1858,29 +2055,133 @@ fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<crate::types::Plac
 /// with neither `fill_color` nor `stroke` set paints nothing and contributes
 /// no paint to the result (checked here, not deferred to
 /// `encode_fill`/`encode_stroke`, though those would also skip it).
+///
+/// `transform` (#267 review follow-up) is the active transform in effect for
+/// this primitive range — `None` for an untransformed caller, equivalent to
+/// [`crate::types::ActiveTransform::IDENTITY`]. Opacity is a plain CPU-side
+/// alpha multiply on both the fill and stroke paint's color here, same as
+/// [`scene_slug_glyphs`]'s own opacity handling. Rotation and uniform scale
+/// are applied by rewriting each path's own `transform` (an arbitrary
+/// [`mikui_vector2d::Affine2`] the encoder honours before placement, #304) —
+/// unlike a pre-encoded Slug glyph blob, these paths are lowered fresh every
+/// frame (`SlugAdapter::prepare_path_paints` → `encode_fill`/`encode_stroke`
+/// → `encode_vector_path`), so there is a real per-frame hook to fold the
+/// node's own rotation straight into the geometry rather than needing a new
+/// adapter capability — see [`rotate_path_transform`]'s own doc for the
+/// derivation.
 #[cfg(feature = "slug")]
-fn vector_path_paints(paths: &[crate::types::PlacedVectorPath]) -> Vec<PathPaint> {
+fn vector_path_paints(
+    paths: &[crate::types::PlacedVectorPath],
+    transform: Option<&crate::types::ActiveTransform>,
+) -> Vec<PathPaint> {
+    let transform = transform
+        .copied()
+        .unwrap_or(crate::types::ActiveTransform::IDENTITY);
+    let opacity = transform.opacity;
+    // Same similarity decomposition as `scene_slug_glyphs` — exact, not an
+    // approximation, since `transform.affine` is never a skew.
+    let node_scale = transform.affine.a.hypot(transform.affine.b);
+    let node_rotation = transform.affine.b.atan2(transform.affine.a);
     let mut paints = Vec::with_capacity(paths.len() * 2);
     for placed in paths {
+        let scale_px_per_unit = placed.scale_px_per_unit * node_scale;
+        // #267 review follow-up: `set_scale(node, 0.0)` must make the
+        // path's fill/stroke actually disappear — same "skip outright,
+        // don't let a near-zero scale divide blow up downstream" guard as
+        // `scene_slug_glyphs`'s `MIN_VISIBLE_SCALE_PX_PER_UNIT`, gated on
+        // `node_scale` (the transform's own factor, always `1.0` for an
+        // untransformed `None` caller) rather than the combined placement
+        // scale — see that function's own comment for why.
+        if node_scale.abs() < MIN_VISIBLE_SCALE_PX_PER_UNIT {
+            continue;
+        }
+        let origin = transform.affine.apply(crate::types::Point::new(
+            placed.origin_px[0],
+            placed.origin_px[1],
+        ));
+        let origin_px = [origin.x, origin.y];
         if let Some(fill_color) = placed.fill_color {
+            let mut color = fill_color.to_linear_rgba();
+            color[3] *= opacity;
+            let mut path = (*placed.path).clone();
+            path.transform = rotate_path_transform(path.transform, node_rotation);
             paints.push(PathPaint::Fill(AdapterPlacedVectorPath {
-                path: (*placed.path).clone(),
-                origin_px: placed.origin_px,
-                scale_px_per_unit: placed.scale_px_per_unit,
-                color: fill_color.to_linear_rgba(),
+                path,
+                origin_px,
+                scale_px_per_unit,
+                color,
             }));
         }
         if let Some(stroke) = &placed.stroke {
+            let mut color = placed.stroke_color.to_linear_rgba();
+            color[3] *= opacity;
+            let mut path = (*placed.path).clone();
+            path.transform = rotate_path_transform(path.transform, node_rotation);
             paints.push(PathPaint::Stroke(AdapterPlacedStroke {
-                path: (*placed.path).clone(),
+                path,
                 stroke: stroke.clone(),
-                origin_px: placed.origin_px,
-                scale_px_per_unit: placed.scale_px_per_unit,
-                color: placed.stroke_color.to_linear_rgba(),
+                origin_px,
+                scale_px_per_unit,
+                color,
             }));
         }
     }
     paints
+}
+
+/// Fold a clockwise-positive screen-space rotation `node_rotation` (radians,
+/// `mikui_wgpu::types::Affine2`'s own convention) into a path's existing
+/// local-space `transform`, so the two compose correctly for
+/// `encode_vector_path` (#267 review follow-up: this is what lets
+/// [`vector_path_paints`] rotate a `Card`'s vector fill/border with its
+/// node, with no `mikui-vector2d-wgpu` adapter change at all).
+///
+/// `PlacedVectorPath::origin_px`/`scale_px_per_unit` is a translate +
+/// uniform-scale-only placement (no rotation slot — see
+/// `mikui_vector2d_wgpu::PlacedVectorPath`'s own doc), applied *after* the
+/// path's local `transform`, with a y-flip in between (font/path units are
+/// y-up; screen is y-down). Composing the active transform `A` (screen-space,
+/// y-down) directly into `origin_px`/`scale_px_per_unit` can only ever
+/// capture `A`'s translate and uniform-scale component, never its rotation.
+/// Deriving what *does* need to land in the path's own local `transform`
+/// (`F` = the y-flip `diag(1, -1)`, `T_p` = the path's existing transform):
+///
+/// ```text
+/// screen = origin + scale · F · T_p(p)                    (before)
+/// screen' = A(screen) = A(origin) + scale · A_lin · F · T_p(p)   (after, A affine)
+/// ```
+///
+/// Choosing `origin' = A(origin)` and `scale' = scale · s` (`s` = `A`'s own
+/// uniform scale factor) leaves exactly `A_lin · F · T_p(p) = s · F ·
+/// T'(p)` to solve for the new local transform `T'`: `T' = (1/s) · F ·
+/// A_lin · F · T_p`. Since `A_lin = s · R(θ)` (a pure rotation `R` scaled by
+/// `s`), `F · R(θ) · F` is `R(θ)` conjugated by the y-flip, which — per
+/// `mikui_vector2d::Affine2`'s own doc ("SVG's `rotate(θ)` is this struct's
+/// `rotate(−θ)`") — is exactly `R(−θ)`. So `T' = R(−θ) ∘ T_p`: a pure
+/// rotation by `-node_rotation`, with no scale or translation of its own,
+/// composed *outside* (applied after) the path's existing transform.
+#[cfg(feature = "slug")]
+fn rotate_path_transform(
+    inner: mikui_vector2d::Affine2,
+    node_rotation: f32,
+) -> mikui_vector2d::Affine2 {
+    if node_rotation == 0.0 {
+        return inner;
+    }
+    // `R(-θ)` in this crate's own `a, b, c, d` convention (see
+    // `mikui_wgpu::types::Affine2::around_pivot`) is `{ a: cosθ, b: -sinθ,
+    // c: sinθ, d: cosθ }` — i.e. built from `θ`'s *own* (un-negated) sine
+    // and cosine, with the sign flip already folded into which terms carry
+    // a leading `-` below. Negating `θ` first would double-flip those signs.
+    let (sin, cos) = node_rotation.sin_cos();
+    mikui_vector2d::Affine2 {
+        a: cos * inner.a + sin * inner.b,
+        b: -sin * inner.a + cos * inner.b,
+        c: cos * inner.c + sin * inner.d,
+        d: -sin * inner.c + cos * inner.d,
+        tx: cos * inner.tx + sin * inner.ty,
+        ty: -sin * inner.tx + cos * inner.ty,
+    }
 }
 
 /// Switch the `CAMetalLayer` backing `surface` into synchronous-present mode
@@ -2243,6 +2544,16 @@ fn create_present_bind_group(
 /// color for a combined fill+stroke `Quad` — see
 /// [`QuadAA::FillStroke`](crate::types::QuadAA::FillStroke) — unused padding
 /// otherwise, same as `stroke_width`.
+///
+/// `opacity` (#267 review follow-up) is the active transform's opacity —
+/// `1.0` for an untransformed vertex. It is deliberately carried as its own
+/// field rather than pre-multiplied into `color`/`stroke_color`'s own alpha
+/// here: `ui_triangles.wgsl`'s `aa_mode == 2.0` fill+stroke combine is
+/// non-linear in its two input alphas, so scaling them independently before
+/// compositing does not scale the composited result by the same factor —
+/// see that shader's `VertexInput::opacity` doc for the exact repro. The
+/// shader applies this to its own *final* composited alpha instead, which
+/// is exact for every `aa_mode`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct Vertex {
@@ -2254,10 +2565,11 @@ pub(crate) struct Vertex {
     stroke_width: f32,
     stroke_color: [f32; 4],
     aa_mode: f32,
+    opacity: f32,
 }
 
 impl Vertex {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
+    const ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
         0 => Float32x3,
         1 => Float32x4,
         2 => Float32x2,
@@ -2266,6 +2578,7 @@ impl Vertex {
         5 => Float32,
         6 => Float32x4,
         7 => Float32,
+        8 => Float32,
     ];
 
     fn layout() -> wgpu::VertexBufferLayout<'static> {
@@ -2286,17 +2599,58 @@ impl Vertex {
 ///
 /// #496: also lowers each triangle's [`QuadAA`] into the SDF attributes
 /// `fs_ui_triangles`/`fs_ui_triangles_encode_srgb` test against — `local_pos`
-/// is computed per vertex (`point` relative to the SDF reference rect's own
-/// origin), everything else is constant across a shape's vertices.
-pub(crate) fn gui_vertices(triangles: &[GuiTriangle], width: f32, height: f32) -> Vec<Vertex> {
+/// is computed per vertex (`local_point` relative to the SDF reference
+/// rect's own origin), everything else is constant across a shape's
+/// vertices.
+/// `transform` (#267) is the composed rotation/scale/opacity active for
+/// every triangle in `triangles` (`None` for an untransformed caller, same
+/// as every pre-#267 call site) — the real GPU dispatchers' own case, one
+/// shared value for a whole `RenderCommand` range, applied here to
+/// `GuiTriangle::points`. A triangle tessellated by the ADR-0006 escape
+/// hatch inside its *own* active transform scope (#267 review follow-up)
+/// instead arrives with that transform already baked into `points` (see
+/// that field's own doc) — `transform` here is `None` for that caller, so
+/// `position_point` below is just `point`, unchanged. `local_pos` is
+/// derived from `GuiTriangle::local_points`, never `points`, deliberately:
+/// those feed the rounded-rect SDF anti-aliasing test, which must stay in
+/// the shape's own local space regardless of how the shape is rotated/
+/// scaled on screen — reading it from a rotated `points` instead would make
+/// a rotated rounded corner's SDF test compare against the wrong local
+/// coordinates. Rotation/scale is applied in logical-pixel space
+/// (`transform.affine`), never in NDC — NDC's x/y axes are independently
+/// rescaled by `width`/`height`, so rotating there would shear a
+/// non-square viewport. Opacity is carried as its own `Vertex::opacity`
+/// field, deliberately *not* pre-multiplied into `color`/`stroke_color`'s
+/// own alpha here — `ui_triangles.wgsl`'s `aa_mode == 2.0` fill+stroke
+/// combine is non-linear in its two input alphas, so scaling them
+/// independently before compositing would not scale the composited result
+/// by the same factor (see that shader's `VertexInput::opacity` doc for the
+/// exact repro). The shader applies `opacity` to its own final composited
+/// alpha instead, which is exact for every `aa_mode`.
+pub(crate) fn gui_vertices(
+    triangles: &[GuiTriangle],
+    width: f32,
+    height: f32,
+    transform: Option<&crate::types::ActiveTransform>,
+) -> Vec<Vertex> {
     let width = width.max(1.0);
     let height = height.max(1.0);
+    let outer_opacity = transform.map_or(1.0, |t| t.opacity);
     triangles
         .iter()
         .flat_map(|triangle| {
             let color = triangle.color.to_linear_rgba();
             let aa = triangle.aa;
-            triangle.points.into_iter().map(move |point| {
+            // `triangle.opacity` (#267 review follow-up) is the ADR-0006
+            // escape hatch's own per-triangle case, `1.0` for every
+            // pre-#267 triangle and every real-GPU-dispatcher triangle —
+            // composed with `outer_opacity` rather than replacing it, so
+            // either source (or, in principle, both at once) lands
+            // correctly on the final vertex.
+            let opacity = triangle.opacity * outer_opacity;
+            (0..3).map(move |i| {
+                let point = triangle.points[i];
+                let local_point = triangle.local_points[i];
                 let (rect, radii, stroke_width, stroke_color, aa_mode) = match aa {
                     QuadAA::None => (None, CornerRadii::all(0.0), 0.0, [0.0; 4], 0.0),
                     QuadAA::Fill { rect, radii } => (Some(rect), radii, 0.0, [0.0; 4], 1.0),
@@ -2314,17 +2668,25 @@ pub(crate) fn gui_vertices(triangles: &[GuiTriangle], width: f32, height: f32) -
                     ),
                 };
                 let local_pos = match rect {
-                    Some(rect) => [point.x - rect.origin.x, point.y - rect.origin.y],
+                    Some(rect) => [local_point.x - rect.origin.x, local_point.y - rect.origin.y],
                     None => [0.0, 0.0],
                 };
                 let rect_size = match rect {
                     Some(rect) => [rect.size.width, rect.size.height],
                     None => [0.0, 0.0],
                 };
+                // Rotate/scale *only* the position that feeds NDC — never
+                // `local_pos`/`rect_size` above, which must stay in the
+                // shape's own unrotated local space (see this function's
+                // own doc comment).
+                let position_point = match transform {
+                    Some(t) => t.affine.apply(point),
+                    None => point,
+                };
                 Vertex {
                     position: [
-                        (point.x / width) * 2.0 - 1.0,
-                        1.0 - (point.y / height) * 2.0,
+                        (position_point.x / width) * 2.0 - 1.0,
+                        1.0 - (position_point.y / height) * 2.0,
                         0.0,
                     ],
                     color,
@@ -2339,6 +2701,7 @@ pub(crate) fn gui_vertices(triangles: &[GuiTriangle], width: f32, height: f32) -
                     stroke_width,
                     stroke_color,
                     aa_mode,
+                    opacity,
                 }
             })
         })
@@ -2424,7 +2787,7 @@ fn render_input_counts(
     height: f32,
 ) -> RenderInputCounts {
     let triangles = crate::tessellate_scene_with_text(scene, text_system);
-    let vertices = gui_vertices(&triangles, width, height);
+    let vertices = gui_vertices(&triangles, width, height, None);
     RenderInputCounts {
         primitives: scene.primitives.len(),
         triangles: triangles.len(),
@@ -2468,6 +2831,7 @@ mod tests {
             scale_px_per_unit: 1.0,
             color,
             cap_height_px: f32::INFINITY,
+            rotation: 0.0,
         };
         let g0 = make([1.0, 0.0, 0.0, 1.0]);
         let g1 = make([0.0, 1.0, 0.0, 1.0]);
@@ -2485,7 +2849,57 @@ mod tests {
             quad,
             crate::Primitive::SlugGlyph(g1.clone()),
         ];
-        assert_eq!(scene_slug_glyphs(&prims), vec![g0, g1]);
+        assert_eq!(scene_slug_glyphs(&prims, None), vec![g0, g1]);
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn scene_slug_glyphs_opacity_multiplies_the_linearized_alpha() {
+        // #267 review follow-up: opacity is a plain CPU-side alpha
+        // multiply on the color this seam already linearizes, applied
+        // *after* linearization (alpha itself is never gamma-encoded, so
+        // there is nothing to linearize about it).
+        use mikui_vector2d::Vec2;
+        use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use std::sync::Arc;
+
+        let glyph = PlacedSlugGlyph {
+            blob: Arc::new(SlugGlyph {
+                revision: 1,
+                fill_rule: FillRule::NonZero,
+                bounds: GlyphBounds {
+                    x_min: 0.0,
+                    y_min: 0.0,
+                    x_max: 1.0,
+                    y_max: 1.0,
+                },
+                curves: vec![SlugCurve {
+                    p0: Vec2::new(0.0, 0.0),
+                    p1: Vec2::new(1.0, 1.0),
+                    p2: Vec2::new(1.0, 1.0),
+                }],
+                horizontal_bands: Vec::new(),
+                horizontal_curve_indices: Vec::new(),
+                vertical_bands: Vec::new(),
+                vertical_curve_indices: Vec::new(),
+            }),
+            origin_px: [0.0, 0.0],
+            scale_px_per_unit: 1.0,
+            color: [1.0, 0.0, 0.0, 0.8],
+            cap_height_px: f32::INFINITY,
+            rotation: 0.0,
+        };
+        let prims = vec![crate::Primitive::SlugGlyph(glyph)];
+        let half_opacity = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::IDENTITY,
+            opacity: 0.5,
+        };
+        let full = scene_slug_glyphs(&prims, None);
+        let half = scene_slug_glyphs(&prims, Some(&half_opacity));
+        assert_eq!(full[0].color[3], 0.8);
+        assert!((half[0].color[3] - 0.4).abs() < 1e-6);
+        // RGB untouched by opacity.
+        assert_eq!(full[0].color[0], half[0].color[0]);
     }
 
     #[cfg(feature = "slug")]
@@ -2557,7 +2971,7 @@ mod tests {
         };
         let fill_only = test_vector_path(1.0);
 
-        let paints = vector_path_paints(&[fill_and_stroke, fill_only]);
+        let paints = vector_path_paints(&[fill_and_stroke, fill_only], None);
         assert_eq!(
             paints.len(),
             3,
@@ -2602,7 +3016,288 @@ mod tests {
             stroke: None,
             ..test_vector_path(1.0)
         };
-        assert!(vector_path_paints(&[nothing]).is_empty());
+        assert!(vector_path_paints(&[nothing], None).is_empty());
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn vector_path_paints_opacity_multiplies_fill_and_stroke_alpha() {
+        use mikui_vector2d_wgpu::{LineCap, LineJoin, Stroke};
+
+        let fill_and_stroke = crate::PlacedVectorPath {
+            stroke: Some(Stroke {
+                width_px: 4.0,
+                cap: LineCap::Round,
+                join: LineJoin::Round,
+                dash: None,
+            }),
+            stroke_color: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
+            ..test_vector_path(1.0)
+        };
+        let half_opacity = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::IDENTITY,
+            opacity: 0.5,
+        };
+        let full = vector_path_paints(std::slice::from_ref(&fill_and_stroke), None);
+        let half = vector_path_paints(std::slice::from_ref(&fill_and_stroke), Some(&half_opacity));
+        let PathPaint::Fill(full_fill) = &full[0] else {
+            unreachable!()
+        };
+        let PathPaint::Fill(half_fill) = &half[0] else {
+            unreachable!()
+        };
+        assert!((half_fill.color[3] - full_fill.color[3] * 0.5).abs() < 1e-6);
+        let PathPaint::Stroke(full_stroke) = &full[1] else {
+            unreachable!()
+        };
+        let PathPaint::Stroke(half_stroke) = &half[1] else {
+            unreachable!()
+        };
+        assert!((half_stroke.color[3] - full_stroke.color[3] * 0.5).abs() < 1e-6);
+    }
+
+    /// Replicates the *un-rotated* forward placement
+    /// `encode_vector_path`/`pack` apply to a path-local point: `path.transform`
+    /// first (local, y-up), then a uniform scale + y-flip + translate into
+    /// screen pixels. Used by the rotation/scale regression tests below to
+    /// independently check `vector_path_paints`'/`scene_slug_glyphs`' output
+    /// against "transform the *already-placed* screen point directly" —
+    /// the two must agree exactly for any active transform, since that is
+    /// the whole point of folding the active transform into the placement.
+    #[cfg(feature = "slug")]
+    fn place_local_point(
+        local: mikui_vector2d::Vec2,
+        path_transform: mikui_vector2d::Affine2,
+        origin_px: [f32; 2],
+        scale_px_per_unit: f32,
+    ) -> crate::types::Point {
+        let p = path_transform.transform_point(local);
+        crate::types::Point::new(
+            origin_px[0] + p.x * scale_px_per_unit,
+            origin_px[1] - p.y * scale_px_per_unit,
+        )
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn vector_path_paints_rotation_and_scale_match_directly_transforming_the_placed_screen_point() {
+        // #267 P1 review follow-up: a `Card`'s vector fill/border must
+        // rotate and scale exactly the way every other primitive does —
+        // "place with the old (identity) transform, then apply the active
+        // transform to the result" must land on the *same* screen point as
+        // "place with whatever new origin/scale/path.transform
+        // `vector_path_paints` computed". A non-identity `path.transform`
+        // on the fixture (translate + scale) exercises the composition
+        // order (`rotate_path_transform`'s `M ∘ T_p`, not `T_p ∘ M`).
+        use mikui_vector2d::{Affine2 as PathAffine, Vec2};
+
+        let path_transform = PathAffine {
+            a: 2.0,
+            b: 0.0,
+            c: 0.0,
+            d: 2.0,
+            tx: 3.0,
+            ty: -1.0,
+        };
+        let placed = crate::PlacedVectorPath {
+            stroke: None,
+            stroke_color: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
+            fill_color: Some(crate::Color::rgba(1.0, 1.0, 1.0, 1.0)),
+            origin_px: [40.0, 120.0],
+            scale_px_per_unit: 3.0,
+            ..test_vector_path(1.0)
+        };
+        let mut placed = placed;
+        std::sync::Arc::make_mut(&mut placed.path).transform = path_transform;
+
+        let node = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(
+                crate::types::Point::new(100.0, 50.0),
+                std::f32::consts::FRAC_PI_2,
+                1.5,
+            ),
+            opacity: 1.0,
+        };
+
+        let paints = vector_path_paints(std::slice::from_ref(&placed), Some(&node));
+        let PathPaint::Fill(fill) = &paints[0] else {
+            unreachable!("fixture has a fill_color")
+        };
+
+        for local in [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(5.0, 0.0),
+            Vec2::new(0.0, 7.0),
+            Vec2::new(-2.0, 4.0),
+        ] {
+            let before = place_local_point(
+                local,
+                path_transform,
+                placed.origin_px,
+                placed.scale_px_per_unit,
+            );
+            let expected = node.affine.apply(before);
+            let actual = place_local_point(
+                local,
+                fill.path.transform,
+                fill.origin_px,
+                fill.scale_px_per_unit,
+            );
+            assert!(
+                (actual.x - expected.x).abs() < 1e-3 && (actual.y - expected.y).abs() < 1e-3,
+                "local {local:?}: expected {expected:?}, got {actual:?} \
+                 (placing via vector_path_paints' own origin/scale/path.transform \
+                 must land on the same screen point as directly transforming \
+                 the already-placed point)"
+            );
+        }
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn vector_path_paints_skips_a_primitive_whose_combined_scale_collapses_to_zero() {
+        // #267 P1 review follow-up repro: `set_scale(card, 0.0)` must make
+        // the card's vector fill/border actually disappear, not stay fully
+        // visible while only its shadow/bitmap children collapse.
+        let placed = test_vector_path(1.0);
+        let collapsed = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(
+                crate::types::Point::new(0.0, 0.0),
+                0.0,
+                0.0,
+            ),
+            opacity: 1.0,
+        };
+        assert!(vector_path_paints(std::slice::from_ref(&placed), Some(&collapsed)).is_empty());
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn scene_slug_glyphs_rotation_and_scale_match_directly_transforming_the_placed_screen_point() {
+        // Same regression contract as `vector_path_paints`' own version
+        // above, for the Slug *text* lane — the review's other named repro
+        // ("Slug text itself stays untransformed too").
+        use mikui_vector2d::Vec2;
+        use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use std::sync::Arc;
+
+        let glyph = PlacedSlugGlyph {
+            blob: Arc::new(SlugGlyph {
+                revision: 1,
+                fill_rule: FillRule::NonZero,
+                bounds: GlyphBounds {
+                    x_min: 0.0,
+                    y_min: 0.0,
+                    x_max: 1.0,
+                    y_max: 1.0,
+                },
+                curves: vec![SlugCurve {
+                    p0: Vec2::new(0.0, 0.0),
+                    p1: Vec2::new(1.0, 1.0),
+                    p2: Vec2::new(1.0, 1.0),
+                }],
+                horizontal_bands: Vec::new(),
+                horizontal_curve_indices: Vec::new(),
+                vertical_bands: Vec::new(),
+                vertical_curve_indices: Vec::new(),
+            }),
+            origin_px: [40.0, 120.0],
+            scale_px_per_unit: 3.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+            cap_height_px: f32::INFINITY,
+            rotation: 0.0,
+        };
+        let prims = vec![crate::Primitive::SlugGlyph(glyph.clone())];
+        let node = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(
+                crate::types::Point::new(100.0, 50.0),
+                std::f32::consts::FRAC_PI_2,
+                1.5,
+            ),
+            opacity: 1.0,
+        };
+        let placed = scene_slug_glyphs(&prims, Some(&node));
+        let identity = mikui_vector2d::Affine2::IDENTITY;
+
+        for local in [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(5.0, 0.0),
+            Vec2::new(0.0, 7.0),
+            Vec2::new(-2.0, 4.0),
+        ] {
+            let before =
+                place_local_point(local, identity, glyph.origin_px, glyph.scale_px_per_unit);
+            let expected = node.affine.apply(before);
+            // A glyph has no `path.transform` to fold a rotation into — it
+            // carries its own `rotation` field instead, applied by `pack`'s
+            // own forward map: `screen = origin + scale * R(rotation) *
+            // flip_y(local)` — rotation *after* the y-flip, unlike
+            // `PlacedVectorPath::path.transform` (`place_local_point`'s
+            // model above), which rotates *before* it. The two aren't
+            // interchangeable: `vs_slug`'s inverse is derived against this
+            // exact formula (see that function's own doc), so the
+            // regression check here must match it, not reuse
+            // `place_local_point`.
+            let (sin, cos) = placed[0].rotation.sin_cos();
+            let flipped = (local.x, -local.y);
+            let rotated = (
+                cos * flipped.0 - sin * flipped.1,
+                sin * flipped.0 + cos * flipped.1,
+            );
+            let actual = crate::types::Point::new(
+                placed[0].origin_px[0] + placed[0].scale_px_per_unit * rotated.0,
+                placed[0].origin_px[1] + placed[0].scale_px_per_unit * rotated.1,
+            );
+            assert!(
+                (actual.x - expected.x).abs() < 1e-3 && (actual.y - expected.y).abs() < 1e-3,
+                "local {local:?}: expected {expected:?}, got {actual:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn scene_slug_glyphs_skips_a_glyph_whose_combined_scale_collapses_to_zero() {
+        use mikui_vector2d::Vec2;
+        use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use std::sync::Arc;
+
+        let glyph = PlacedSlugGlyph {
+            blob: Arc::new(SlugGlyph {
+                revision: 1,
+                fill_rule: FillRule::NonZero,
+                bounds: GlyphBounds {
+                    x_min: 0.0,
+                    y_min: 0.0,
+                    x_max: 1.0,
+                    y_max: 1.0,
+                },
+                curves: vec![SlugCurve {
+                    p0: Vec2::new(0.0, 0.0),
+                    p1: Vec2::new(1.0, 1.0),
+                    p2: Vec2::new(1.0, 1.0),
+                }],
+                horizontal_bands: Vec::new(),
+                horizontal_curve_indices: Vec::new(),
+                vertical_bands: Vec::new(),
+                vertical_curve_indices: Vec::new(),
+            }),
+            origin_px: [0.0, 0.0],
+            scale_px_per_unit: 1.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+            cap_height_px: f32::INFINITY,
+            rotation: 0.0,
+        };
+        let prims = vec![crate::Primitive::SlugGlyph(glyph)];
+        let collapsed = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(
+                crate::types::Point::new(0.0, 0.0),
+                0.0,
+                0.0,
+            ),
+            opacity: 1.0,
+        };
+        assert!(scene_slug_glyphs(&prims, Some(&collapsed)).is_empty());
     }
 
     #[test]
@@ -2697,7 +3392,7 @@ mod tests {
             ],
             crate::Color::rgba(1.0, 0.0, 0.0, 1.0),
         );
-        let vertices = gui_vertices(&[triangle], 100.0, 100.0);
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0, None);
         assert_eq!(vertices.len(), 3);
         // (0, 0) → (-1, 1, 0); (100, 0) → (1, 1, 0); (0, 100) → (-1, -1, 0).
         assert_eq!(vertices[0].position, [-1.0, 1.0, 0.0]);
@@ -2721,7 +3416,7 @@ mod tests {
             ],
             crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
         );
-        let vertices = gui_vertices(&[triangle], 800.0, 600.0);
+        let vertices = gui_vertices(&[triangle], 800.0, 600.0, None);
         // x=200 in a 800-wide logical viewport → (200/800)*2 - 1 = -0.5,
         // independent of the physical surface size.
         assert!((vertices[0].position[0] - (-0.5)).abs() < f32::EPSILON);
@@ -2740,11 +3435,192 @@ mod tests {
             ],
             crate::Color::rgba(0.5, 0.5, 0.5, 1.0),
         );
-        let vertices = gui_vertices(&[triangle], 0.0, 0.0);
+        let vertices = gui_vertices(&[triangle], 0.0, 0.0, None);
         for v in vertices {
             assert!(v.position[0].is_finite());
             assert!(v.position[1].is_finite());
         }
+    }
+
+    // ---- #267: gui_vertices + an active transform ----
+
+    #[test]
+    fn gui_vertices_rotates_position_90_degrees_about_the_pivot() {
+        // A 10×10 quad's single point at its own top-left corner (0, 0),
+        // rotated 90° clockwise about the pivot (5, 5): (0, 0) is 5 units
+        // "above" the pivot (smaller y, same x), which rotates to 5 units
+        // to its "right" (larger x, same y) — i.e. (10, 0) — matching
+        // `affine_around_pivot_rotates_90_degrees_clockwise` in
+        // `types.rs`'s own tests.
+        let triangle = GuiTriangle::solid(
+            [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(10.0, 0.0),
+                crate::Point::new(0.0, 10.0),
+            ],
+            crate::Color::rgba(1.0, 0.0, 0.0, 1.0),
+        );
+        let transform = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(
+                crate::Point::new(5.0, 5.0),
+                std::f32::consts::FRAC_PI_2,
+                1.0,
+            ),
+            opacity: 1.0,
+        };
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0, Some(&transform));
+        // (0, 0) rotates to (10, 0) → NDC (10/100)*2-1 = -0.8, 1-(0/100)*2 = 1.0.
+        assert!((vertices[0].position[0] - (-0.8)).abs() < 1e-5);
+        assert!((vertices[0].position[1] - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn gui_vertices_transform_leaves_local_pos_and_rect_size_untouched() {
+        // The rounded-corner SDF (`local_pos`/`rect_size`) must stay in the
+        // shape's own unrotated local space — only the final NDC-feeding
+        // position rotates. Otherwise a rotated rounded rect would sample
+        // the wrong point of its own corner SDF.
+        let rect = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        let triangle = GuiTriangle {
+            points: [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(10.0, 0.0),
+                crate::Point::new(0.0, 10.0),
+            ],
+            local_points: [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(10.0, 0.0),
+                crate::Point::new(0.0, 10.0),
+            ],
+            color: crate::Color::rgba(1.0, 0.0, 0.0, 1.0),
+            aa: crate::types::QuadAA::Fill {
+                rect,
+                radii: crate::types::CornerRadii::all(2.0),
+            },
+            opacity: 1.0,
+        };
+        let without = gui_vertices(&[triangle], 100.0, 100.0, None);
+        let transform = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(
+                crate::Point::new(5.0, 5.0),
+                std::f32::consts::FRAC_PI_2,
+                1.0,
+            ),
+            opacity: 1.0,
+        };
+        let with = gui_vertices(&[triangle], 100.0, 100.0, Some(&transform));
+        for (a, b) in without.iter().zip(with.iter()) {
+            assert_eq!(a.local_pos, b.local_pos);
+            assert_eq!(a.rect_size, b.rect_size);
+            assert_eq!(a.corner_radii, b.corner_radii);
+        }
+        // But the NDC-feeding position *did* change under the rotation.
+        assert_ne!(without[0].position, with[0].position);
+    }
+
+    #[test]
+    fn gui_vertices_opacity_sets_the_vertex_opacity_field_not_color_alpha() {
+        // #267 review follow-up: opacity is carried as `Vertex::opacity`,
+        // untouched by `gui_vertices` itself — `color`/`stroke_color` stay
+        // exactly the triangle's own linearized colors regardless of
+        // `transform.opacity`. `ui_triangles.wgsl` applies `opacity` to its
+        // own *final* composited alpha (see that shader's
+        // `VertexInput::opacity` doc for why: pre-multiplying `color.a`
+        // and `stroke_color.a` independently is only exact for `aa_mode`
+        // 0.0/1.0 — `aa_mode == 2.0`'s fill+stroke combine is non-linear in
+        // its two input alphas, so scaling them before compositing would
+        // not scale the composited result by the same factor).
+        let triangle = GuiTriangle::solid(
+            [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(10.0, 0.0),
+                crate::Point::new(0.0, 10.0),
+            ],
+            crate::Color::rgba(0.8, 0.4, 0.2, 1.0),
+        );
+        let transform = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::IDENTITY,
+            opacity: 0.5,
+        };
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0, Some(&transform));
+        let plain = gui_vertices(&[triangle], 100.0, 100.0, None);
+        assert_eq!(vertices[0].color, plain[0].color);
+        assert_eq!(plain[0].opacity, 1.0);
+        assert_eq!(vertices[0].opacity, 0.5);
+    }
+
+    #[test]
+    fn gui_vertices_opacity_leaves_fill_stroke_colors_untouched_too() {
+        // Same invariant as the test above, for a `QuadAA::FillStroke`
+        // quad specifically — `stroke_color` must stay exactly as authored
+        // (the shader, not this function, is what must zero the
+        // composited result under `opacity: 0.0`; see
+        // `gui_vertices_opacity_sets_the_vertex_opacity_field_not_color_alpha`'s
+        // doc for why pre-scaling `stroke_color.a` here would be wrong).
+        let triangle = GuiTriangle {
+            points: [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(10.0, 0.0),
+                crate::Point::new(0.0, 10.0),
+            ],
+            local_points: [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(10.0, 0.0),
+                crate::Point::new(0.0, 10.0),
+            ],
+            color: crate::Color::rgba(0.8, 0.4, 0.2, 1.0),
+            aa: QuadAA::FillStroke {
+                rect: crate::Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(10.0, 10.0)),
+                radii: crate::CornerRadii::all(0.0),
+                stroke_color: crate::Color::rgba(0.1, 0.1, 0.1, 1.0),
+                stroke_width: 2.0,
+            },
+            opacity: 1.0,
+        };
+        let transform = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::IDENTITY,
+            opacity: 0.0,
+        };
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0, Some(&transform));
+        let plain = gui_vertices(&[triangle], 100.0, 100.0, None);
+        assert_eq!(vertices[0].color, plain[0].color);
+        assert_eq!(vertices[0].stroke_color, plain[0].stroke_color);
+        assert_eq!(vertices[0].opacity, 0.0);
+    }
+
+    #[test]
+    fn fill_stroke_opacity_composite_is_exact_only_when_applied_to_the_final_alpha() {
+        // #267 review follow-up: a from-scratch Rust reimplementation of
+        // `ui_triangles.wgsl`'s `quad_color` fill+stroke "stroke-over-fill,
+        // in premultiplied space" combine, proving in a GPU-less unit test
+        // (no `gpu-tests` adapter needed) exactly what the shader's own doc
+        // comment claims — that pre-scaling each input alpha by `opacity`
+        // independently produces the *wrong* final alpha for an opaque
+        // stroke over an opaque fill, while post-scaling the composited
+        // result is exact.
+        fn composite_alpha(fill_a: f32, stroke_a: f32) -> f32 {
+            // Fully inside the stroke ring (t = 1.0, coverage = 1.0): the
+            // composite collapses to `stroke.a + fill.a * (1 - stroke.a)`.
+            stroke_a + fill_a * (1.0 - stroke_a)
+        }
+        let fill_a = 1.0;
+        let stroke_a = 1.0;
+        let opacity = 0.5;
+
+        // Wrong: scale each input alpha, then composite.
+        let pre_scaled = composite_alpha(fill_a * opacity, stroke_a * opacity);
+        assert!(
+            (pre_scaled - 0.75).abs() < 1e-6,
+            "pre-scaling reproduces the known-bad 0.75 (not 0.5) result"
+        );
+
+        // Right: composite first, then scale the result — what
+        // `fs_ui_triangles`/`fs_ui_triangles_encode_srgb` actually do.
+        let post_scaled = composite_alpha(fill_a, stroke_a) * opacity;
+        assert!((post_scaled - 0.5).abs() < 1e-6);
     }
 
     #[test]
@@ -2956,7 +3832,7 @@ mod tests {
             ],
             crate::Color::from_srgb_a(0.5, 0.5, 0.5, 0.5),
         );
-        let vertices = gui_vertices(&[triangle], 1.0, 1.0);
+        let vertices = gui_vertices(&[triangle], 1.0, 1.0, None);
         for v in &vertices {
             assert!((v.color[0] - 0.21404114).abs() < 1e-5);
             assert!((v.color[1] - 0.21404114).abs() < 1e-5);
@@ -2978,7 +3854,7 @@ mod tests {
             ],
             crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
         );
-        let vertices = gui_vertices(&[triangle], 100.0, 100.0);
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0, None);
         for v in &vertices {
             assert_eq!(v.aa_mode, 0.0, "a plain triangle must disable the SDF test");
             assert_eq!(v.local_pos, [0.0, 0.0]);
@@ -3001,10 +3877,16 @@ mod tests {
                 crate::Point::new(50.0, 20.0),
                 crate::Point::new(10.0, 50.0),
             ],
+            local_points: [
+                crate::Point::new(10.0, 20.0),
+                crate::Point::new(50.0, 20.0),
+                crate::Point::new(10.0, 50.0),
+            ],
             color: crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
             aa: QuadAA::Fill { rect, radii },
+            opacity: 1.0,
         };
-        let vertices = gui_vertices(&[triangle], 100.0, 100.0);
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0, None);
 
         assert_eq!(vertices[0].local_pos, [0.0, 0.0]);
         assert_eq!(vertices[1].local_pos, [40.0, 0.0]);
@@ -3033,6 +3915,11 @@ mod tests {
                 crate::Point::new(20.0, 0.0),
                 crate::Point::new(0.0, 20.0),
             ],
+            local_points: [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(20.0, 0.0),
+                crate::Point::new(0.0, 20.0),
+            ],
             color: crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
             aa: QuadAA::FillStroke {
                 rect,
@@ -3040,8 +3927,9 @@ mod tests {
                 stroke_color: crate::Color::rgba(0.0, 0.0, 1.0, 1.0),
                 stroke_width: 1.5,
             },
+            opacity: 1.0,
         };
-        let vertices = gui_vertices(&[triangle], 100.0, 100.0);
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0, None);
         for v in &vertices {
             assert_eq!(v.aa_mode, 2.0, "fill+stroke mode must be tagged 2.0");
             assert_eq!(v.rect_size, [20.0, 20.0]);
@@ -3370,6 +4258,7 @@ mod tests {
                             dpr_y,
                             target_w,
                             target_h,
+                            None,
                         );
                         let Some(ancestor_box) =
                             resolved_scissor(base_stack.last().copied(), target_w, target_h)
@@ -3389,6 +4278,7 @@ mod tests {
                                 dpr_y,
                                 target_w,
                                 target_h,
+                                None,
                             );
                             pass_boxes[i] =
                                 resolved_scissor(cs.last().copied(), target_w, target_h);
@@ -3482,6 +4372,62 @@ mod tests {
         );
     }
 
+    /// #267 review follow-up: a `Primitive::PushClip` pushed inside an
+    /// active transform scope must narrow against where its rect
+    /// *actually lands on screen*, not its own untransformed logical
+    /// coordinates — a rotated/scaled `ScrollArea`/`TextField` clips its
+    /// (correctly transformed) content against a stale, untransformed
+    /// box otherwise. Named repro from the review: a 20x20 logical clip
+    /// doubled by an active 2x scale must resolve to a 40x40 physical
+    /// scissor, not 20x20.
+    #[test]
+    fn push_clip_under_an_active_scale_resolves_to_the_scaled_box() {
+        use crate::types::{ActiveTransform, Affine2, Primitive};
+
+        let target_w = 200u32;
+        let target_h = 200u32;
+        let rect = Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(20.0, 20.0));
+
+        let mut stack = Vec::new();
+        let mut logical = Vec::new();
+        apply_clip_primitive(
+            &Primitive::PushClip(rect),
+            &mut stack,
+            &mut logical,
+            1.0,
+            1.0,
+            target_w,
+            target_h,
+            None,
+        );
+        let unscaled = resolved_scissor(stack.last().copied(), target_w, target_h).unwrap();
+        assert_eq!(unscaled, (0, 0, 20, 20));
+
+        let transform = ActiveTransform {
+            affine: Affine2::around_pivot(crate::Point::new(0.0, 0.0), 0.0, 2.0),
+            opacity: 1.0,
+        };
+        let mut scaled_stack = Vec::new();
+        let mut scaled_logical = Vec::new();
+        apply_clip_primitive(
+            &Primitive::PushClip(rect),
+            &mut scaled_stack,
+            &mut scaled_logical,
+            1.0,
+            1.0,
+            target_w,
+            target_h,
+            Some(&transform),
+        );
+        let scaled = resolved_scissor(scaled_stack.last().copied(), target_w, target_h).unwrap();
+        assert_eq!(
+            scaled,
+            (0, 0, 40, 40),
+            "a clip pushed under an active 2x scale must resolve to a \
+             doubled scissor box, not the untransformed 20x20 one"
+        );
+    }
+
     /// #504 sixth follow-up review, fifth round: the required new sweep
     /// for the review's own counterexample — the fourth round's
     /// `PushClip` handling rounded a pushed rect's own edges
@@ -3555,6 +4501,7 @@ mod tests {
                 dpr_y,
                 target_w,
                 target_h,
+                None,
             );
             apply_clip_primitive(
                 &Primitive::PushClip(ancestor),
@@ -3564,6 +4511,7 @@ mod tests {
                 dpr_y,
                 target_w,
                 target_h,
+                None,
             );
             let ancestor_box = resolved_scissor(stack.last().copied(), target_w, target_h)
                 .unwrap_or((0, 0, target_w, target_h));
@@ -3575,6 +4523,7 @@ mod tests {
                 dpr_y,
                 target_w,
                 target_h,
+                None,
             );
             let child_box = resolved_scissor(stack.last().copied(), target_w, target_h);
             let child_logical = *logical.last().unwrap();

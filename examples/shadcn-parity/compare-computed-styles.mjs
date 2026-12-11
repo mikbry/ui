@@ -20,8 +20,29 @@ import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE } from './parity-targets.mjs';
-import { diffReports, formatFindings } from './compare-lib.mjs';
+import { diffReports, buildCases, formatFindings } from './compare-lib.mjs';
+import { KNOWN_GAPS } from './known-gaps.mjs';
+
+// #590: the pinned shadcn/ui reference this whole fixture compares
+// against — see README.md's "Pinned reference" section. Shared by every
+// `mikui_conformance::Oracle` this directory's tooling builds (the
+// `--export` JSON below, and `crates/wgpu`'s own conformance consumer).
+const SHADCN_PIN = 'shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4';
+
+// `--export <path>`: in addition to this script's normal printed report
+// (unchanged either way), write a `mikui_conformance::Report`-shaped JSON
+// file — `{ oracle, known_gaps, cases, shadcn_raw }` — to `path`. Consumed
+// by `crates/wgpu/tests/shadcn_conformance.rs` (no browser needed there:
+// that test reads this committed export, it doesn't regenerate it) and by
+// this directory's own coverage-table generator. `shadcn_raw` is every
+// captured shadcn-side value (`{ [combo]: { [target]: { [prop]: value } }
+// }`), needed by the wgpu-backend consumer for properties (font-size)
+// `diffReports`/`buildCases`'s own mikui-vs-shadcn comparison doesn't
+// cover (mikui-web's own DOM values, not mikui-wgpu's).
+const exportPathArg = process.argv.indexOf('--export');
+const exportPath = exportPathArg !== -1 ? process.argv[exportPathArg + 1] : null;
 
 // Same rationale as capture.mjs's own `run()`: `spawnSync` would block this
 // process's event loop for the subprocess's whole lifetime, including the
@@ -142,6 +163,27 @@ try {
     process.exitCode = 1;
   } else {
     console.log('\nNo mismatches found.');
+  }
+
+  if (exportPath) {
+    const cases = buildCases(reports, TARGETS, PROPERTIES);
+    const shadcnRaw = {};
+    for (const [combo, { shadcn }] of Object.entries(reports)) {
+      shadcnRaw[combo] = shadcn;
+    }
+    const chromeVersion = execFileSync(chrome, ['--version']).toString().trim();
+    const payload = {
+      oracle: {
+        id: 'shadcn-ui',
+        version: `${SHADCN_PIN} (captured with ${chromeVersion})`,
+        source: 'examples/shadcn-parity/shadcn.html',
+      },
+      known_gaps: Object.entries(KNOWN_GAPS),
+      cases,
+      shadcn_raw: shadcnRaw,
+    };
+    await writeFile(exportPath, JSON.stringify(payload, null, 2));
+    console.log(`\nExported ${cases.length} cases to ${exportPath}`);
   }
 } finally {
   server.close();

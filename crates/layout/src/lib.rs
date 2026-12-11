@@ -53,7 +53,10 @@ pub mod flex;
 pub mod geometry;
 pub mod measure;
 
-pub use flex::{compute_layout, leaf_padding_px, LayoutResult, WIDTH_RECOVERY_EPSILON_PX};
+pub use flex::{
+    compute_layout, explicit_height_px, explicit_width_px, leaf_padding_px, LayoutResult,
+    WIDTH_RECOVERY_EPSILON_PX,
+};
 pub use geometry::{Point, Rect, Size};
 pub use measure::{LeafMeasure, Measured};
 

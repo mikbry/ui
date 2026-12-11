@@ -69,6 +69,135 @@ fn card_and_disabled_button_lower_into_runtime_correctly() {
 }
 
 #[test]
+fn toggle_lowers_into_runtime_as_a_custom_toggle_node() {
+    // #580: `mikui-web`'s DOM construction (`render_node`'s "toggle"
+    // special-case) needs a real browser — see the module doc — but the
+    // lowering it consumes, and the write-back `mikui_core::components::
+    // toggle::activate` helper every backend's activation path calls, are
+    // both host-runnable.
+    let core = mikui_core::components::Mikui::new()
+        .child(Toggle::new().label("Airplane mode").checked(true));
+
+    let mut toggles = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "toggle" {
+                toggles += 1;
+                assert_eq!(props["label"], serde_json::json!("Airplane mode"));
+                assert_eq!(props["checked"], serde_json::json!(true));
+                assert_eq!(props["disabled"], serde_json::json!(false));
+            }
+        }
+    }
+    assert_eq!(toggles, 1);
+}
+
+#[test]
+fn slider_lowers_into_runtime_as_a_custom_slider_node() {
+    // #580/#598: `mikui-web`'s DOM construction (`render_node`'s "slider"
+    // special-case, a real `<input type="range">`) needs a real browser —
+    // see the module doc — but the lowering it consumes, and the
+    // write-back `mikui_core::components::slider::set_value` the
+    // `oninput` handler calls, are both host-runnable.
+    let core = mikui_core::components::Mikui::new()
+        .child(Slider::new().min(0.0).max(10.0).step(1.0).value(4.0));
+
+    let mut sliders = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "slider" {
+                sliders += 1;
+                assert_eq!(props["min"], serde_json::json!(0.0));
+                assert_eq!(props["max"], serde_json::json!(10.0));
+                assert_eq!(props["step"], serde_json::json!(1.0));
+                assert_eq!(props["value"], serde_json::json!(4.0));
+                assert_eq!(props["disabled"], serde_json::json!(false));
+            }
+        }
+    }
+    assert_eq!(sliders, 1);
+}
+
+#[test]
+fn segmented_select_lowers_into_runtime_as_a_custom_segmented_select_node() {
+    // Same reasoning as `slider_lowers_into_runtime_as_a_custom_slider_node`
+    // — the `role="radiogroup"` DOM construction needs a real browser, the
+    // lowering + `mikui_core::components::segmented_select::select`
+    // write-back the `onclick` handler calls do not.
+    let core = mikui_core::components::Mikui::new().child(
+        SegmentedSelect::new()
+            .option("EN")
+            .option("FR")
+            .option("DE")
+            .selected(1),
+    );
+
+    let mut selects = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "segmented_select" {
+                selects += 1;
+                assert_eq!(props["options"], serde_json::json!(["EN", "FR", "DE"]));
+                assert_eq!(props["selected"], serde_json::json!(1));
+                assert_eq!(props["disabled"], serde_json::json!(false));
+            }
+        }
+    }
+    assert_eq!(selects, 1);
+}
+
+#[test]
+fn badge_lowers_into_runtime_as_a_custom_badge_node() {
+    // #580: `mikui-web`'s DOM construction (`render_node`'s "badge"
+    // special-case) needs a real browser — see the module doc — but the
+    // lowering it consumes is host-runnable, same as every other case
+    // above.
+    let core = mikui_core::components::Mikui::new().child(
+        Badge::new("v1.0")
+            .variant(BadgeVariant::Destructive)
+            .size(BadgeSize::Sm),
+    );
+
+    let mut badges = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "badge" {
+                badges += 1;
+                assert_eq!(props["label"], serde_json::json!("v1.0"));
+                assert_eq!(props["variant"], serde_json::json!("destructive"));
+                assert_eq!(props["size"], serde_json::json!("sm"));
+            }
+        }
+    }
+    assert_eq!(badges, 1);
+}
+
+#[test]
+fn a_node_s_transform_set_through_apptree_is_visible_on_the_lowered_node() {
+    // #267: `mikui-web`'s DOM rendering reads `Node::transform` directly
+    // (see `render::transform_css`'s own unit tests for the CSS it
+    // produces) — this proves the value a host sets via
+    // `AppTree::set_rotation`/`set_scale`/`set_opacity` actually lands on
+    // the same node `render_node` would read, through the same lowering
+    // path `render_tree` consumes (DOM construction itself needs a real
+    // browser — see the module doc).
+    let mut core = mikui_core::components::Mikui::new().child(Text::new("needle"));
+    let text_id = core.tree().get(core.tree().root()).unwrap().children[0];
+
+    assert!(core.tree().get(text_id).unwrap().transform.is_identity());
+
+    core.tree_mut().set_rotation(text_id, 1.25);
+    core.tree_mut().set_scale(text_id, 0.5);
+    core.tree_mut().set_opacity(text_id, 0.75);
+
+    let transform = core.tree().get(text_id).unwrap().transform;
+    assert_eq!(transform.rotation, 1.25);
+    assert_eq!(transform.scale, 0.5);
+    assert_eq!(transform.opacity, 0.75);
+    assert!(!transform.is_identity());
+}
+
+#[test]
 fn text_field_lowers_into_runtime_with_its_props() {
     // #312: exercised through the same lowering path `render_tree`
     // consumes — DOM construction itself needs a real browser (see the

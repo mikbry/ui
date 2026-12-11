@@ -23,7 +23,9 @@
 #![cfg(feature = "parity-test")]
 
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 use std::ffi::CString;
+use std::sync::Once;
 
 // `#[pymodule(name = "mikui")] fn mikui_py` expands to a sibling `mod
 // mikui_py` holding the `__PYO3_NAME` / `__pyo3_init` glue that
@@ -33,6 +35,21 @@ use std::ffi::CString;
 // the *Python-facing* module plain `mikui` despite the Rust item keeping
 // the `mikui_py` name (#561).
 use mikui_py::mikui_py;
+
+/// `pyo3::append_to_inittab!` panics ("called `append_to_inittab` but a
+/// Python interpreter is already running") if the interpreter has already
+/// started — true from this file's second test onward, once any earlier
+/// test's `Python::attach` has run. Guard with `Once` (mirrors
+/// `tests/console_dispatch.rs`'s own `ensure_inittab_registered`) so
+/// exactly one test actually registers the module, regardless of which
+/// one `cargo test`'s thread scheduler happens to run first.
+static INIT_INITTAB: Once = Once::new();
+
+fn ensure_inittab_registered() {
+    INIT_INITTAB.call_once(|| {
+        pyo3::append_to_inittab!(mikui_py);
+    });
+}
 
 /// Pins `pyproject.toml`'s maturin/PyPI module name to the PyO3
 /// `#[pymodule(name = "...")]` override above (#561). Nothing else checks
@@ -78,10 +95,9 @@ fn pyproject_module_name_matches_pymodule_override() {
 
 #[test]
 fn python_interpreter_builds_and_fires_through_bindings() {
-    // Must run before the interpreter is first attached: makes
-    // `import mikui` resolve to the in-process extension module rather
-    // than a wheel on `sys.path`.
-    pyo3::append_to_inittab!(mikui_py);
+    // Makes `import mikui` resolve to the in-process extension module
+    // rather than a wheel on `sys.path`.
+    ensure_inittab_registered();
 
     Python::attach(|py| {
         // Mirrors the README Python example: nested handle-based build,
@@ -152,7 +168,98 @@ assert snapshot, "snapshot_json() produced empty JSON"
         )
         .expect("script contains no interior NUL");
 
-        py.run(script.as_c_str(), None, None)
+        let globals = PyDict::new(py);
+        py.run(script.as_c_str(), Some(&globals), None)
             .expect("python smoke script failed");
+    });
+}
+
+/// End-to-end, real-interpreter check of the selector-based interaction
+/// driver's Python surface (#592, FFI exposure of #577): `mikui.Selector`'s
+/// factories, and `App.resolve`/`press`/`set_value`/`set_focus` dispatched
+/// the way a real `import mikui` caller does (through PyO3's generated
+/// Python method dispatchers, not called directly from Rust the way
+/// `tests/parity.rs` exercises the same methods).
+#[test]
+fn python_interpreter_drives_a_tree_through_selectors() {
+    ensure_inittab_registered();
+
+    Python::attach(|py| {
+        let script = CString::new(
+            r#"
+import mikui
+
+app = mikui.App()
+root = app.root()
+
+fired = []
+def on_click():
+    fired.append(True)
+
+action = app.register_callback(on_click)
+button = app.button_child(root, "Save", mikui.BUTTON_PRIMARY, "", action)
+field = app.text_field_child(root, "", "Email", "", False, False, None)
+
+# resolve: a selector finds the same node the handle-based build already
+# has, without needing that handle.
+assert app.resolve(mikui.Selector.label("Save")) == button
+assert app.resolve(mikui.Selector.placeholder("Email")) == field
+assert app.resolve(mikui.Selector.id(button)) == button
+try:
+    app.resolve(mikui.Selector.label("Nope"))
+    raise AssertionError("resolve must raise when nothing matches")
+except ValueError:
+    pass
+
+# press: fires the real registered Python callback via its label, not
+# the ActionId `fire_action` already takes.
+app.press(mikui.Selector.label("Save"))
+assert fired == [True], f"press did not fire the callback: {fired}"
+
+# set_value / set_focus: drive the text field by its placeholder.
+app.set_value(mikui.Selector.placeholder("Email"), "hello@example.com")
+import json
+snapshot = json.loads(app.snapshot_json())
+assert "hello@example.com" in json.dumps(snapshot)
+
+app.set_focus(mikui.Selector.placeholder("Email"))
+
+# A disabled button rejects press with a ValueError naming why.
+disabled = app.button_child(root, "Cancel", mikui.BUTTON_SECONDARY, "", None, True)
+try:
+    app.press(mikui.Selector.label("Cancel"))
+    raise AssertionError("press must raise for a disabled button")
+except ValueError as e:
+    assert "disabled" in str(e)
+
+# The headline removal use case, through `press` instead of `fire_action`
+# (see the sibling `fire_action` version in the test above): a row's own
+# delete button removes itself from inside its own callback, fired by
+# selector rather than by its own ActionId. `App::press` must drop its
+# callback-table borrow before calling into Python, or this reentrant
+# `remove_node` hits an already-borrowed RefCell and raises
+# PanicException instead of completing normally.
+row = app.view_child(root, "")
+deleted = []
+def on_delete():
+    app.remove_node(delete_button)
+    deleted.append(True)
+
+delete_action = app.register_callback(on_delete)
+delete_button = app.button_child(row, "Delete", mikui.BUTTON_DESTRUCTIVE, "", delete_action)
+app.press(mikui.Selector.label("Delete"))
+assert deleted == [True], "the delete callback itself must complete normally"
+try:
+    app.resolve(mikui.Selector.id(delete_button))
+    raise AssertionError("the button must actually be gone after the reentrant removal")
+except ValueError:
+    pass
+"#,
+        )
+        .expect("script contains no interior NUL");
+
+        let globals = PyDict::new(py);
+        py.run(script.as_c_str(), Some(&globals), None)
+            .expect("python selector smoke script failed");
     });
 }

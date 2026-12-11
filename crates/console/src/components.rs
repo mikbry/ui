@@ -49,6 +49,20 @@ pub struct ConsoleButton {
     /// content`) but [`Selectable::on_activate`] refuses to hand back its
     /// action, the terminal's equivalent of "no hit rect"/"no onclick".
     pub disabled: bool,
+    /// Review follow-up (#267): this node's own cascaded opacity (composed
+    /// with every ancestor's, same as `walk_children`'s own
+    /// `ancestor_opacity`) was below `1.0` at walk time. Unlike `Text`/
+    /// `Image`, a `Button` is `Selectable`-indexed and read back by `render`
+    /// through the live cursor, not re-flattened fresh every walk purely as
+    /// a `Line` — so it can't be wrapped in `Line::Dimmed` the way those two
+    /// are (see that variant's own doc for why): `render()` would have to
+    /// unwrap it to find the index underneath, defeating the whole point of
+    /// a flat `Vec<Line>`. Carrying the flag directly on this struct instead
+    /// means `high_level::button_styled_content`'s own `(is_selected,
+    /// disabled)`-driven styling is untouched; `render()` just chains
+    /// `.dim()` onto whatever it returns, same mechanism `Line::Dimmed`
+    /// itself uses.
+    pub dimmed: bool,
 }
 
 /// Console-side projection of a runtime `TextField` node (#312).
@@ -70,6 +84,72 @@ pub struct ConsoleTextField {
     pub placeholder: String,
     pub disabled: bool,
     pub invalid: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+}
+
+/// Console-side projection of a `"toggle"` `NodeKind::Custom` node (#580).
+///
+/// Carries `node` (the live `NodeId`), same reason [`ConsoleTextField`]
+/// does: Space/Enter must write the flip back to the tree through
+/// `mikui_core::components::toggle::activate`, not just read a
+/// construction-time snapshot. Never has a precomputed `on_activate()`
+/// action (see that method's own doc) — the action to fire isn't known
+/// until `activate` has actually flipped `checked` and picked
+/// `on_check_action`/`on_uncheck_action` accordingly.
+#[derive(Clone, Debug)]
+pub struct ConsoleToggle {
+    pub node: NodeId,
+    pub label: String,
+    pub checked: bool,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+}
+
+/// Console-side projection of a `"slider"` `NodeKind::Custom` node
+/// (#580/#598).
+///
+/// Carries `node`, same reason [`ConsoleToggle`] does: Left/Right write
+/// the new value back to the tree through
+/// `mikui_core::components::slider::{increment, decrement}`, not just
+/// read a construction-time snapshot. Unlike `Toggle`, a `Slider` never
+/// has an `ActionId` to fire at all — see `mikui_core::components::
+/// Slider`'s own doc for why `on_change` is deliberately absent — so
+/// `run()`'s Left/Right handler has nothing to fire, only a value to
+/// write and a redraw to force.
+///
+/// `Up`/`Down` stay bound to inter-control navigation on the console
+/// (same as every other row); only `Left`/`Right` adjust this row's
+/// value, matching the W3C APG convention of a dedicated key pair for
+/// "adjust the control" separate from whatever moves focus — not the
+/// headless `Slider::handle_key_down`'s own `ArrowUp`/`ArrowDown`-also-
+/// adjust mapping, which only makes sense where arrow keys aren't
+/// already claimed for navigation (wgpu/web, once focus-driven keyboard
+/// activation reaches a slider there).
+#[derive(Clone, Debug)]
+pub struct ConsoleSlider {
+    pub node: NodeId,
+    pub min: f32,
+    pub max: f32,
+    pub step: f32,
+    pub value: f32,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+}
+
+/// Console-side projection of a `"segmented_select"` `NodeKind::Custom`
+/// node (#580/#598) — see [`ConsoleSlider`]'s own doc for the Left/Right-
+/// adjusts, Up/Down-navigates split this shares.
+#[derive(Clone, Debug)]
+pub struct ConsoleSegmentedSelect {
+    pub node: NodeId,
+    pub options: Vec<String>,
+    pub selected: usize,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
 }
 
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
@@ -86,6 +166,8 @@ pub struct ConsoleMenuItem {
     /// loop reads this exactly once, to seed its live cursor before the
     /// first render — it is not consulted again afterwards.
     pub initial: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
 }
 
 /// One interactive control, in tree-walk order. [`crate::high_level::Mikui`]
@@ -97,6 +179,9 @@ pub enum Selectable {
     Button(ConsoleButton),
     MenuItem(ConsoleMenuItem),
     TextField(ConsoleTextField),
+    Toggle(ConsoleToggle),
+    Slider(ConsoleSlider),
+    SegmentedSelect(ConsoleSegmentedSelect),
 }
 
 impl Selectable {
@@ -104,13 +189,22 @@ impl Selectable {
     /// if any was registered. A `TextField` never has one — Enter instead
     /// toggles the run loop's typed-input edit mode (#312), handled
     /// entirely in `crate::high_level::Mikui::run`, not through the
-    /// `ActionRegistry`.
+    /// `ActionRegistry`. A `Toggle` never has one either, for a different
+    /// reason (see [`ConsoleToggle`]'s own doc): the run loop's
+    /// `activate_selected` special-cases it, calling
+    /// `mikui_core::components::toggle::activate` instead of reading this.
+    /// `Slider`/`SegmentedSelect` never have one either — Left/Right, not
+    /// Enter/Space, drive them (see [`ConsoleSlider`]'s own doc), so
+    /// `on_activate` is simply a no-op for both.
     pub fn on_activate(&self) -> Option<ActionId> {
         match self {
             Selectable::Button(button) if button.disabled => None,
             Selectable::Button(button) => button.on_press,
             Selectable::MenuItem(item) => item.on_select,
             Selectable::TextField(_) => None,
+            Selectable::Toggle(_) => None,
+            Selectable::Slider(_) => None,
+            Selectable::SegmentedSelect(_) => None,
         }
     }
 
@@ -119,7 +213,27 @@ impl Selectable {
             Selectable::Button(button) => &button.label,
             Selectable::MenuItem(item) => &item.label,
             Selectable::TextField(field) => &field.value,
+            Selectable::Toggle(toggle) => &toggle.label,
+            Selectable::Slider(_) => "",
+            Selectable::SegmentedSelect(select) => select
+                .options
+                .get(select.selected)
+                .map(String::as_str)
+                .unwrap_or(""),
         }
+    }
+
+    /// Whether Left/Right on this row adjust its own value instead of
+    /// moving the selection cursor — see [`ConsoleSlider`]'s own doc for
+    /// why this split exists only on the console backend.
+    pub fn is_adjustable(&self) -> bool {
+        matches!(
+            self,
+            Selectable::Slider(slider) if !slider.disabled
+        ) || matches!(
+            self,
+            Selectable::SegmentedSelect(select) if !select.disabled
+        )
     }
 }
 
@@ -145,6 +259,20 @@ pub enum Line {
     /// that variant's own doc for why `is this row selected/editing`
     /// stays a render-time comparison rather than something baked in here.
     TextField(usize),
+    /// A `Toggle` row (#580), referencing its [`Selectable::Toggle`] in the
+    /// same unified cursor space — see that variant's own doc for why
+    /// Space/Enter on this row goes through `activate_selected`'s special
+    /// case rather than `Selectable::on_activate`.
+    Toggle(usize),
+    /// A `Slider` row (#580/#598), referencing its [`Selectable::Slider`]
+    /// in the same unified cursor space — see that variant's own doc for
+    /// why Left/Right (not Up/Down/Space/Enter) adjust it.
+    Slider(usize),
+    /// A `SegmentedSelect` row (#580/#598), referencing its
+    /// [`Selectable::SegmentedSelect`] in the same unified cursor space —
+    /// see [`ConsoleSlider`]'s own doc for the same Left/Right-adjusts
+    /// split.
+    SegmentedSelect(usize),
     /// Top border of a `Card` node's bordered box (#270) — the console's
     /// own native primitive for the card chrome every other backend paints
     /// as a filled/stroked rect. Everything between a `CardTop` and its
@@ -173,6 +301,92 @@ pub enum Line {
         page: usize,
         total_pages: usize,
     },
+    /// Console-native rendering of a `"badge"` `NodeKind::Custom` node
+    /// (#580) — `mikui_core::components::Badge` lowers to the exact same
+    /// schema `mikui_wgpu::bridge::builtins::BadgeRenderer` already parses
+    /// (#192); this is `mikui-console`'s half of finishing it to 3/3
+    /// backends. Non-interactive (no `Selectable` entry, same as
+    /// `Line::Image`) — a badge carries no focus/activation state. `size`
+    /// is parsed from the node's props but otherwise unused here: the
+    /// terminal has no font-size concept, same call `Button`/`Text`
+    /// already make for their own variant/size axes.
+    Badge {
+        label: String,
+        variant: ConsoleBadgeVariant,
+    },
+    /// A content-bearing line wrapped because its source node's `#267`
+    /// [`mikui_runtime::Transform::opacity`] was set below `1.0` (via
+    /// `AppTree::set_opacity`) — the console's only representable piece of
+    /// the per-node rotation/scale/opacity primitive. `walk_children` wraps
+    /// any *simple* line's own push in this when the source node's opacity
+    /// is less than `1.0` — `Text`/`Image`/`CardTop`/`CardBottom`/`Badge`/
+    /// `ScrollIndicator` (review follow-up: originally only `Text`/`Image`
+    /// did, the rest stayed fully bright under a faded ancestor; see
+    /// `dim_if_transparent`'s own doc for the full list and for why the
+    /// `Selectable`-indexed rows — `Button`/`TextField`/`Toggle`/`Slider`/
+    /// `SegmentedSelect`/`MenuListItem` — dim through their own struct
+    /// field instead of this variant); `high_level::Mikui::render`
+    /// unwraps it and chains crossterm's `Attribute::Dim` onto whatever
+    /// styling the inner line would otherwise get.
+    ///
+    /// A `Box` because `Line` is otherwise a flat, unboxed enum and this is
+    /// the one variant that wraps another `Line` by value — cheap relative
+    /// to the `String`s `walk_tree`/`walk_children` already heap-allocate
+    /// building this `Vec<Line>` fresh every walk; this is not the
+    /// zero-per-frame-allocation path `AppTree`'s own `set_rotation`/
+    /// `set_scale`/`set_opacity` setters guarantee (see that type's doc
+    /// comment) — that contract covers mutating the tree, not re-flattening
+    /// it into lines for the terminal.
+    ///
+    /// Terminals have no fractional alpha, so this is a binary cue (dim or
+    /// not) rather than a continuous fade — a host animating opacity from
+    /// `1.0` to `0.0` sees one visible step here, not a smooth transition.
+    /// `0.0` still produces a (maximally dimmed) line rather than dropping
+    /// it from the flattened output: doing the latter would shift every
+    /// later line's row position, a more surprising behavior change than a
+    /// line the host asked to fade out still occupying its row.
+    ///
+    /// `rotation`/`scale` have **no representable effect in this backend at
+    /// all** — not even approximated — and this variant carries nothing for
+    /// either. The terminal has no pixel/geometry model (ADR 0015: "there is
+    /// no nested-box model"; a `Line` is a fixed-width text row, not
+    /// anything with an angle or a scale factor), so there is no sensible
+    /// terminal-native cue to invent (box-drawing "tilt" characters or a
+    /// resized glyph are not a real rotation/scale and would misrepresent
+    /// the primitive rather than document its absence). This is the
+    /// documented backend gap issue #267's acceptance criteria explicitly
+    /// allows ("console may only meaningfully support opacity/no-op the
+    /// others — document the gap explicitly rather than hide it").
+    Dimmed(Box<Line>),
+}
+
+/// Visual flavour of a [`Line::Badge`] row — mirrors
+/// `mikui_wgpu::theme::BadgeVariant` one-for-one (see
+/// `mikui_core::components::BadgeVariant`'s own doc for why every backend
+/// gets its own copy of this enum rather than a shared one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConsoleBadgeVariant {
+    Default,
+    Destructive,
+    Outline,
+    Secondary,
+    Ghost,
+    Link,
+}
+
+/// Parse a `"badge"` node's `variant` prop string into a
+/// [`ConsoleBadgeVariant`], falling back to `Default` for an absent or
+/// unrecognized value — mirrors
+/// `mikui_wgpu::bridge::builtins::badge_variant`'s own fallback exactly.
+fn console_badge_variant(s: Option<&str>) -> ConsoleBadgeVariant {
+    match s.unwrap_or("default") {
+        "destructive" => ConsoleBadgeVariant::Destructive,
+        "outline" => ConsoleBadgeVariant::Outline,
+        "secondary" => ConsoleBadgeVariant::Secondary,
+        "ghost" => ConsoleBadgeVariant::Ghost,
+        "link" => ConsoleBadgeVariant::Link,
+        _ => ConsoleBadgeVariant::Default,
+    }
 }
 
 /// The console's view of a `ScrollArea`'s live scroll state (#337) — host-
@@ -250,6 +464,18 @@ pub fn walk_tree(
     let Some(root) = tree.get(tree.root()) else {
         return stats;
     };
+    // #267 review follow-up: the root's own `transform.opacity` (settable
+    // via `AppTree::set_opacity(tree.root(), ...)`, same as any other
+    // node) used to be silently dropped here — this function always
+    // seeded the cascade at `1.0` regardless of what the root itself
+    // carried, so a root-only opacity change rendered fully visible
+    // console output while wgpu/web both dimmed. Seeding with the root's
+    // own opacity instead makes it cascade into every descendant exactly
+    // the way any other ancestor's opacity already does (see
+    // `walk_children`'s own doc on `ancestor_opacity`) — rotation/scale
+    // stay the documented no-ops they always were on this backend (see
+    // `Line::Dimmed`'s own doc: "rotation/scale have no representable
+    // effect in this backend at all").
     walk_children(
         tree,
         &root.children,
@@ -257,6 +483,7 @@ pub fn walk_tree(
         selectables,
         Some(scroll),
         &mut stats,
+        root.transform.opacity,
     );
     stats
 }
@@ -268,6 +495,39 @@ pub fn walk_tree(
 /// transparently, same as a plain `View` — see `push_scroll_area_lines`'s
 /// doc for why double-windowing an already-windowed stream is wrong rather
 /// than just a rarer case to also paginate.
+/// Wrap `line` in [`Line::Dimmed`] when `opacity` is below identity
+/// (`1.0`) — the call every *simple* (non-`Selectable`-indexed)
+/// content-bearing `Line` push goes through to apply a node's own `#267`
+/// opacity: `Text`/`Image`/`CardTop`/`CardBottom`/`Badge`/`ScrollIndicator`.
+/// A plain pass-through at `opacity == 1.0` (the default for every node
+/// that never calls `AppTree::set_opacity`) keeps every pre-#267 tree
+/// producing the exact same `Vec<Line>` it always did — no `Line::Dimmed`
+/// ever appears unless a host actually set a non-default opacity.
+///
+/// Review follow-up: `Button`/`TextField`/`Toggle`/`Slider`/
+/// `SegmentedSelect`/`MenuListItem` never go through this — they're
+/// `Selectable`-indexed, read back by `render()` through the live cursor
+/// rather than re-flattened fresh, so wrapping them here would hide the
+/// index `render()` (and `push_scroll_area_lines`'s own remap) needs to
+/// find them. Each one's own `ConsoleButton`/etc. struct carries a
+/// `dimmed: bool` field instead — see [`ConsoleButton::dimmed`]'s doc.
+fn dim_if_transparent(line: Line, opacity: f32) -> Line {
+    if opacity < 1.0 {
+        Line::Dimmed(Box::new(line))
+    } else {
+        line
+    }
+}
+
+/// Review follow-up: `ancestor_opacity` is the product of every ancestor's
+/// own `node.transform.opacity` already walked through on the way here
+/// (`1.0` at the root, same as an untransformed tree always produced
+/// before #267) — console opacity must cascade the same way wgpu/web
+/// composite a transformed subtree, so a `View` at opacity `0.5` dims its
+/// `Text`/`Image` descendants too, not just a child that happens to carry
+/// its own `set_opacity` call. Multiplying (not just comparing) composes
+/// correctly across nested transformed ancestors, mirroring
+/// `ActiveTransform::compose_local`'s own opacity multiply in `mikui-wgpu`.
 fn walk_children(
     tree: &AppTree,
     children: &[mikui_runtime::NodeId],
@@ -275,14 +535,24 @@ fn walk_children(
     selectables: &mut Vec<Selectable>,
     scroll: Option<ScrollWindow>,
     stats: &mut ScrollStats,
+    ancestor_opacity: f32,
 ) {
     for child_id in children {
         let Some(node) = tree.get(*child_id) else {
             continue;
         };
+        let opacity = ancestor_opacity * node.transform.opacity;
         match &node.kind {
             NodeKind::View(_) => {
-                walk_children(tree, &node.children, layout, selectables, scroll, stats);
+                walk_children(
+                    tree,
+                    &node.children,
+                    layout,
+                    selectables,
+                    scroll,
+                    stats,
+                    opacity,
+                );
             }
             // #337: paginated into fixed-size windows of flattened lines,
             // each followed by a `[page/total_pages]` `Line::ScrollIndicator`
@@ -302,16 +572,38 @@ fn walk_children(
                         selectables,
                         window,
                         stats,
+                        opacity,
                     );
                 }
                 None => {
-                    walk_children(tree, &node.children, layout, selectables, None, stats);
+                    walk_children(
+                        tree,
+                        &node.children,
+                        layout,
+                        selectables,
+                        None,
+                        stats,
+                        opacity,
+                    );
                 }
             },
             NodeKind::Card(_) => {
-                layout.push(Line::CardTop);
-                walk_children(tree, &node.children, layout, selectables, scroll, stats);
-                layout.push(Line::CardBottom);
+                // Review follow-up (#267): the card's own border chrome
+                // dims along with everything else under it, not just its
+                // children — a faded `Card` used to keep its border at
+                // full brightness while every child inside it correctly
+                // dimmed.
+                layout.push(dim_if_transparent(Line::CardTop, opacity));
+                walk_children(
+                    tree,
+                    &node.children,
+                    layout,
+                    selectables,
+                    scroll,
+                    stats,
+                    opacity,
+                );
+                layout.push(dim_if_transparent(Line::CardBottom, opacity));
             }
             NodeKind::Text(t) => {
                 let content = t.content.clone();
@@ -323,7 +615,12 @@ fn walk_children(
                     TextVariant::Body | TextVariant::Code => Line::Body(content),
                     _ => Line::Body(content),
                 };
-                layout.push(line);
+                // #267: wrap in `Line::Dimmed` when this node's own opacity,
+                // composed with every ancestor's, is below identity — see
+                // that variant's doc comment for the console's binary
+                // (dim-or-not) opacity cue and why rotation/scale have no
+                // equivalent here at all.
+                layout.push(dim_if_transparent(line, opacity));
                 layout.push(Line::Spacer);
             }
             NodeKind::Button(b) => {
@@ -334,6 +631,7 @@ fn walk_children(
                     on_press: b.on_press,
                     style: node.resolved.clone(),
                     disabled: b.disabled,
+                    dimmed: opacity < 1.0,
                 }));
                 layout.push(Line::Button(index));
             }
@@ -346,18 +644,77 @@ fn walk_children(
                     placeholder: f.placeholder.clone(),
                     disabled: f.disabled,
                     invalid: f.invalid,
+                    dimmed: opacity < 1.0,
                 }));
                 layout.push(Line::TextField(index));
             }
             NodeKind::Image(img) => {
-                layout.push(Line::Image {
+                let line = Line::Image {
                     width: img.width,
                     height: img.height,
-                });
+                };
+                layout.push(dim_if_transparent(line, opacity));
                 layout.push(Line::Spacer);
             }
             NodeKind::Custom { type_name, props } if type_name == "menu_list" => {
-                push_menu_list_lines(props, layout, selectables);
+                push_menu_list_lines(props, layout, selectables, opacity);
+            }
+            NodeKind::Custom { type_name, props } if type_name == "badge" => {
+                push_badge_line(props, layout, opacity);
+            }
+            NodeKind::Custom { type_name, props } if type_name == "toggle" => {
+                let index = selectables.len();
+                selectables.push(Selectable::Toggle(ConsoleToggle {
+                    node: *child_id,
+                    label: props
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    checked: props
+                        .get("checked")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                }));
+                layout.push(Line::Toggle(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "slider" => {
+                let index = selectables.len();
+                selectables.push(Selectable::Slider(ConsoleSlider {
+                    node: *child_id,
+                    min: props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                    max: props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+                    step: props.get("step").and_then(|v| v.as_f64()).unwrap_or(0.1) as f32,
+                    value: props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                }));
+                layout.push(Line::Slider(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "segmented_select" => {
+                let index = selectables.len();
+                selectables.push(Selectable::SegmentedSelect(ConsoleSegmentedSelect {
+                    node: *child_id,
+                    options: props
+                        .get("options")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default(),
+                    selected: props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                }));
+                layout.push(Line::SegmentedSelect(index));
             }
             NodeKind::Root | NodeKind::Custom { .. } => {
                 // Root is unreachable here (we started at its children). An
@@ -367,7 +724,15 @@ fn walk_children(
                 // special case, added ad hoc rather than waiting on that
                 // registry). For now we recurse into any children so a
                 // custom container still surfaces its descendents.
-                walk_children(tree, &node.children, layout, selectables, scroll, stats);
+                walk_children(
+                    tree,
+                    &node.children,
+                    layout,
+                    selectables,
+                    scroll,
+                    stats,
+                    opacity,
+                );
             }
         }
     }
@@ -405,6 +770,7 @@ fn push_scroll_area_lines(
     selectables: &mut Vec<Selectable>,
     scroll: ScrollWindow,
     stats: &mut ScrollStats,
+    ancestor_opacity: f32,
 ) {
     let mut content = Vec::new();
     let mut scoped_selectables = Vec::new();
@@ -415,6 +781,7 @@ fn push_scroll_area_lines(
         &mut scoped_selectables,
         None,
         stats,
+        ancestor_opacity,
     );
 
     let page_lines = scroll.page_lines.max(1);
@@ -435,14 +802,22 @@ fn push_scroll_area_lines(
             Line::TextField(i) => {
                 remap_selectable(*i, &scoped_selectables, selectables, Line::TextField)
             }
+            Line::Toggle(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Toggle),
+            Line::Slider(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Slider),
+            Line::SegmentedSelect(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::SegmentedSelect)
+            }
             other => other.clone(),
         };
         layout.push(remapped);
     }
-    layout.push(Line::ScrollIndicator {
-        page: page + 1,
-        total_pages,
-    });
+    layout.push(dim_if_transparent(
+        Line::ScrollIndicator {
+            page: page + 1,
+            total_pages,
+        },
+        ancestor_opacity,
+    ));
 }
 
 /// Copy `scoped[local_index]` into the caller's real `selectables`,
@@ -467,6 +842,7 @@ fn push_menu_list_lines(
     props: &serde_json::Value,
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
+    opacity: f32,
 ) {
     let selected_index = props.get("selected_index").and_then(|v| v.as_u64());
     let items = props
@@ -492,16 +868,32 @@ fn push_menu_list_lines(
             label,
             on_select,
             initial,
+            dimmed: opacity < 1.0,
         }));
         layout.push(Line::MenuListItem(global_index));
     }
     layout.push(Line::Spacer);
 }
 
+/// Push one [`Line::Badge`] row for a `"badge"` `NodeKind::Custom` node
+/// (#580). Non-interactive — unlike [`push_menu_list_lines`], this never
+/// touches `selectables`.
+fn push_badge_line(props: &serde_json::Value, layout: &mut Vec<Line>, opacity: f32) {
+    let label = props
+        .get("label")
+        .and_then(|v| v.as_str())
+        .unwrap_or("badge")
+        .to_string();
+    let variant = console_badge_variant(props.get("variant").and_then(|v| v.as_str()));
+    layout.push(dim_if_transparent(Line::Badge { label, variant }, opacity));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_core::components::{Button, MenuList, Mikui, Text, TextField, View};
+    use mikui_core::components::{
+        Badge, BadgeVariant, Button, MenuList, Mikui, Text, TextField, View,
+    };
     use mikui_core::headless::TextVariant;
     use std::cell::Cell;
     use std::rc::Rc;
@@ -560,6 +952,292 @@ mod tests {
     }
 
     #[test]
+    fn walk_tree_does_not_dim_a_default_opacity_text_node() {
+        // #267: a node that never had its opacity set must produce the
+        // exact same plain `Line` as before this feature existed — no
+        // `Line::Dimmed` wrapper unless a host actually set one.
+        let mut app = Mikui::new().child(Text::new("hp: 100"));
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        assert_eq!(layout, vec![Line::Body("hp: 100".into()), Line::Spacer]);
+
+        // Setting it right back to identity makes no difference either —
+        // `set_opacity` itself is a no-op there, and `walk_tree` never
+        // wraps at `opacity == 1.0` regardless.
+        let text_id = app.tree().get(app.tree().root()).unwrap().children[0];
+        app.tree_mut().set_opacity(text_id, 1.0);
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        assert_eq!(layout, vec![Line::Body("hp: 100".into()), Line::Spacer]);
+    }
+
+    #[test]
+    fn walk_tree_dims_a_text_node_with_opacity_below_identity() {
+        let mut app = Mikui::new().child(Text::new("hp: 10"));
+        let text_id = app.tree().get(app.tree().root()).unwrap().children[0];
+        app.tree_mut().set_opacity(text_id, 0.4);
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        assert_eq!(
+            layout,
+            vec![
+                Line::Dimmed(Box::new(Line::Body("hp: 10".into()))),
+                Line::Spacer,
+            ]
+        );
+    }
+
+    #[test]
+    fn walk_tree_dims_every_line_when_the_root_itself_has_opacity_below_identity() {
+        // #267 review follow-up: `set_opacity` on `tree.root()` is the
+        // literal repro the review named ("accepting the call while
+        // silently ignoring it is the bug") — before this fix, `walk_tree`
+        // always seeded its cascade at `1.0` regardless of what the root
+        // itself carried, so this produced the exact same plain `Line`s as
+        // `walk_tree_does_not_dim_a_default_opacity_text_node` above, even
+        // though wgpu/web both dim a root-opacity scene. The root's own
+        // opacity must now cascade exactly like any other ancestor's.
+        let mut app = Mikui::new().child(Text::new("hp: 100"));
+        let root_id = app.tree().root();
+        assert!(app.tree_mut().set_opacity(root_id, 0.0));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        assert_eq!(
+            layout,
+            vec![
+                Line::Dimmed(Box::new(Line::Body("hp: 100".into()))),
+                Line::Spacer,
+            ]
+        );
+    }
+
+    #[test]
+    fn walk_tree_dims_every_supported_node_kind_under_a_faded_root() {
+        // #267 review follow-up: the test above this one only ever
+        // exercised a `Text` child, so its name claimed more than it
+        // actually checked — `Button`/`TextField`/`Toggle`/`Slider`/
+        // `SegmentedSelect`/`Badge`/a `Card`'s own border chrome/`MenuList`
+        // items all stayed fully bright under a faded root until this fix,
+        // even though a faded `Text`/`Image` already dimmed correctly. One
+        // of every affected kind, nested inside a `Card` inside the faded
+        // root, proves `walk_tree` now wraps/flags every affected kind —
+        // but wrapping alone isn't enough to prove `render()` actually
+        // renders a faded one correctly: `Line::Badge` wrapped in
+        // `Line::Dimmed` here still made a faded badge vanish outright,
+        // since `render()`'s `Line::Dimmed` arm had no styled content to
+        // hand back for it (see `simple_line_styled_content` in
+        // `high_level.rs`, and its own
+        // `a_badge_under_a_faded_ancestor_renders_dimmed_instead_of_vanishing`
+        // test for the actual render-level proof).
+        use mikui_core::components::{Card, MenuList, SegmentedSelect, Slider, Toggle};
+
+        let mut app = Mikui::new().child(
+            Card::new()
+                .child(Text::new("hp: 100"))
+                .child(Button::new("ok"))
+                .child(TextField::new("hi"))
+                .child(Toggle::new().label("flag"))
+                .child(Slider::new().min(0.0).max(1.0).value(0.5))
+                .child(SegmentedSelect::new().option("A").option("B"))
+                .child(Badge::new("v1.0"))
+                .child(MenuList::new().item("one")),
+        );
+        let root_id = app.tree().root();
+        assert!(app.tree_mut().set_opacity(root_id, 0.25));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        let mut saw = std::collections::HashSet::new();
+        for line in &layout {
+            match line {
+                Line::Spacer => {}
+                Line::Dimmed(inner) => {
+                    let key = match inner.as_ref() {
+                        Line::CardTop => "card_top",
+                        Line::CardBottom => "card_bottom",
+                        Line::Badge { .. } => "badge",
+                        Line::Body(_) | Line::Heading(_) | Line::Muted(_) => "text",
+                        other => panic!("unexpected simple line wrapped in Dimmed: {other:?}"),
+                    };
+                    saw.insert(key);
+                }
+                Line::Button(i) => {
+                    assert!(matches!(&selectables[*i], Selectable::Button(b) if b.dimmed));
+                    saw.insert("button");
+                }
+                Line::TextField(i) => {
+                    assert!(matches!(&selectables[*i], Selectable::TextField(f) if f.dimmed));
+                    saw.insert("text_field");
+                }
+                Line::Toggle(i) => {
+                    assert!(matches!(&selectables[*i], Selectable::Toggle(t) if t.dimmed));
+                    saw.insert("toggle");
+                }
+                Line::Slider(i) => {
+                    assert!(matches!(&selectables[*i], Selectable::Slider(s) if s.dimmed));
+                    saw.insert("slider");
+                }
+                Line::SegmentedSelect(i) => {
+                    assert!(matches!(&selectables[*i], Selectable::SegmentedSelect(s) if s.dimmed));
+                    saw.insert("segmented_select");
+                }
+                Line::MenuListItem(i) => {
+                    assert!(matches!(&selectables[*i], Selectable::MenuItem(m) if m.dimmed));
+                    saw.insert("menu_item");
+                }
+                other => panic!(
+                    "expected every content-bearing line to be dimmed or Selectable-indexed, got {other:?}"
+                ),
+            }
+        }
+        for expected in [
+            "card_top",
+            "card_bottom",
+            "badge",
+            "text",
+            "button",
+            "text_field",
+            "toggle",
+            "slider",
+            "segmented_select",
+            "menu_item",
+        ] {
+            assert!(
+                saw.contains(expected),
+                "expected to see a dimmed {expected} line in the flattened layout"
+            );
+        }
+    }
+
+    #[test]
+    fn walk_tree_cascades_a_views_opacity_to_its_text_and_image_descendants() {
+        // Review follow-up: opacity set on an ancestor `View` must dim its
+        // descendant `Text`/`Image` rows too, not just a node that calls
+        // `set_opacity` on itself directly — matching the way `mikui-wgpu`/
+        // `mikui-web` composite a transformed subtree's opacity across its
+        // whole descendant chain, not just the node that set it.
+        let mut app = Mikui::new().child(View::new().child(Text::new("hp: 10")).child(
+            mikui_core::components::Image::from_texture(mikui_runtime::TextureHandle(1), 16, 16),
+        ));
+        let view_id = app.tree().get(app.tree().root()).unwrap().children[0];
+        app.tree_mut().set_opacity(view_id, 0.5);
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        assert_eq!(
+            layout,
+            vec![
+                Line::Dimmed(Box::new(Line::Body("hp: 10".into()))),
+                Line::Spacer,
+                Line::Dimmed(Box::new(Line::Image {
+                    width: 16,
+                    height: 16
+                })),
+                Line::Spacer,
+            ]
+        );
+    }
+
+    #[test]
+    fn walk_tree_composes_opacity_across_two_nested_transformed_ancestors() {
+        // A child under two transformed ancestors sees the *product* of
+        // both opacities, not just the nearer one — proves the cascade
+        // multiplies rather than overwrites at each level.
+        let mut app = Mikui::new().child(View::new().child(View::new().child(Text::new("x"))));
+        let outer_id = app.tree().get(app.tree().root()).unwrap().children[0];
+        let outer = app.tree().get(outer_id).unwrap();
+        let inner_id = outer.children[0];
+        app.tree_mut().set_opacity(outer_id, 0.5);
+        app.tree_mut().set_opacity(inner_id, 0.5);
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        // 0.5 * 0.5 = 0.25, still below identity, so the leaf is dimmed —
+        // the binary cue can't distinguish 0.25 from 0.5, but it must not
+        // skip dimming just because each individual ancestor's own factor
+        // alone wouldn't necessarily have triggered it.
+        assert_eq!(
+            layout,
+            vec![Line::Dimmed(Box::new(Line::Body("x".into()))), Line::Spacer]
+        );
+    }
+
+    #[test]
+    fn walk_tree_dims_an_image_node_with_opacity_below_identity() {
+        let mut app = Mikui::new().child(mikui_core::components::Image::from_texture(
+            mikui_runtime::TextureHandle(1),
+            16,
+            16,
+        ));
+        let image_id = app.tree().get(app.tree().root()).unwrap().children[0];
+        app.tree_mut().set_opacity(image_id, 0.0);
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        assert_eq!(
+            layout,
+            vec![
+                Line::Dimmed(Box::new(Line::Image {
+                    width: 16,
+                    height: 16
+                })),
+                Line::Spacer,
+            ]
+        );
+    }
+
+    #[test]
     fn walk_tree_produces_a_text_field_selectable_carrying_its_node_id() {
         // #312: unlike `Button`, a `TextField` carries its live `NodeId`
         // (so the console's edit loop can write back to it) and never has
@@ -601,6 +1279,170 @@ mod tests {
             node.is_some(),
             "the carried NodeId must resolve in the tree"
         );
+    }
+
+    #[test]
+    fn walk_tree_produces_a_badge_line_with_no_selectable() {
+        // #580: a badge is non-interactive — it must never add a
+        // `Selectable`, same as `Line::Image`'s own stub.
+        let app = Mikui::new().child(Badge::new("v1.0").variant(BadgeVariant::Destructive));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert!(selectables.is_empty());
+        assert_eq!(
+            layout,
+            vec![Line::Badge {
+                label: "v1.0".to_string(),
+                variant: ConsoleBadgeVariant::Destructive,
+            }]
+        );
+    }
+
+    #[test]
+    fn badge_with_an_unrecognized_variant_falls_back_to_default() {
+        // Mirrors `mikui_wgpu::bridge::builtins::badge_variant`'s own
+        // fallback for a malformed/legacy prop value.
+        let mut layout = Vec::new();
+        push_badge_line(
+            &serde_json::json!({"label": "x", "variant": "nonsense"}),
+            &mut layout,
+            1.0,
+        );
+        assert_eq!(
+            layout,
+            vec![Line::Badge {
+                label: "x".to_string(),
+                variant: ConsoleBadgeVariant::Default,
+            }]
+        );
+    }
+
+    #[test]
+    fn walk_tree_produces_a_toggle_selectable_carrying_its_node_id() {
+        // #580: like `TextField`, a `Toggle` carries its live `NodeId` (so
+        // `activate_selected`'s special case can write back to it) and
+        // never has a precomputed action to fire.
+        use mikui_core::components::Toggle;
+
+        let app = Mikui::new().child(Toggle::new().label("Airplane mode").checked(true));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::Toggle(0)]));
+        let Selectable::Toggle(toggle) = &selectables[0] else {
+            panic!("expected a Toggle selectable")
+        };
+        assert_eq!(toggle.label, "Airplane mode");
+        assert!(toggle.checked);
+        assert!(!toggle.disabled);
+        assert_eq!(selectables[0].label(), "Airplane mode");
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a Toggle never has a precomputed action to fire"
+        );
+
+        let node = app.tree().get(toggle.node);
+        assert!(
+            node.is_some(),
+            "the carried NodeId must resolve in the tree"
+        );
+    }
+
+    #[test]
+    fn walk_tree_produces_a_slider_selectable_carrying_its_node_id() {
+        // #580/#598: like `Toggle`, a `Slider` carries its live `NodeId`
+        // (so `Mikui::adjust_selected` can write back to it) and never
+        // has a precomputed action to fire — a `Slider` has no
+        // `on_change` at all (see `mikui_core::components::Slider`'s
+        // own doc).
+        use mikui_core::components::Slider;
+
+        let app = Mikui::new().child(Slider::new().min(0.0).max(10.0).step(1.0).value(4.0));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::Slider(0)]));
+        let Selectable::Slider(slider) = &selectables[0] else {
+            panic!("expected a Slider selectable")
+        };
+        assert_eq!(slider.min, 0.0);
+        assert_eq!(slider.max, 10.0);
+        assert_eq!(slider.step, 1.0);
+        assert_eq!(slider.value, 4.0);
+        assert!(!slider.disabled);
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a Slider never has an action to fire"
+        );
+        assert!(app.tree().get(slider.node).is_some());
+    }
+
+    #[test]
+    fn walk_tree_produces_a_segmented_select_selectable_carrying_its_node_id() {
+        use mikui_core::components::SegmentedSelect;
+
+        let app = Mikui::new().child(
+            SegmentedSelect::new()
+                .option("EN")
+                .option("FR")
+                .option("DE")
+                .selected(1),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::SegmentedSelect(0)]));
+        let Selectable::SegmentedSelect(select) = &selectables[0] else {
+            panic!("expected a SegmentedSelect selectable")
+        };
+        assert_eq!(select.options, vec!["EN", "FR", "DE"]);
+        assert_eq!(select.selected, 1);
+        assert!(!select.disabled);
+        assert_eq!(
+            selectables[0].label(),
+            "FR",
+            "label() reports the selected option"
+        );
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a SegmentedSelect never has a precomputed action to fire"
+        );
+        assert!(app.tree().get(select.node).is_some());
     }
 
     #[test]
@@ -682,6 +1524,9 @@ mod tests {
                 Selectable::MenuItem(item) => item,
                 Selectable::Button(_) => panic!("expected only menu items"),
                 Selectable::TextField(_) => panic!("expected only menu items"),
+                Selectable::Toggle(_) => panic!("expected only menu items"),
+                Selectable::Slider(_) => panic!("expected only menu items"),
+                Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(menu_items[0].label, "New Game");
@@ -715,6 +1560,9 @@ mod tests {
                 Selectable::MenuItem(item) => item.initial,
                 Selectable::Button(_) => panic!("expected only menu items"),
                 Selectable::TextField(_) => panic!("expected only menu items"),
+                Selectable::Toggle(_) => panic!("expected only menu items"),
+                Selectable::Slider(_) => panic!("expected only menu items"),
+                Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);
@@ -1027,5 +1875,285 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    /// Regression for a remap-safety concern the review's own "dim every
+    /// node type" fix could have introduced: `dimmed` lives on each
+    /// `Console*` struct rather than a `Line::Dimmed` wrapper specifically
+    /// because `push_scroll_area_lines`'s remap `match` only knows how to
+    /// re-home a bare `Line::Button(i)`/etc., not one nested inside a
+    /// `Dimmed` (see [`ConsoleButton::dimmed`]'s own doc) — so it must
+    /// survive `remap_selectable`'s `scoped[local_index].clone()`
+    /// unchanged, on whichever page the button actually lands on.
+    #[test]
+    fn scroll_area_button_pagination_keeps_dimmed_state_and_remaps_the_right_selectable() {
+        let build = || {
+            Mikui::new().child(
+                View::new().child(
+                    mikui_core::components::ScrollArea::new()
+                        .child(Button::new("A"))
+                        .child(Button::new("B"))
+                        .child(Button::new("C"))
+                        .child(Button::new("D")),
+                ),
+            )
+        };
+        let scroll_of = |page: usize| ScrollWindow {
+            page,
+            page_lines: 2,
+        };
+
+        let mut app = build();
+        let view_id = app.tree().get(app.tree().root()).unwrap().children[0];
+        assert!(app.tree_mut().set_opacity(view_id, 0.5));
+
+        for (page, expected_labels) in [(0, ["A", "B"]), (1, ["C", "D"])] {
+            let mut layout = Vec::new();
+            let mut selectables = Vec::new();
+            walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(page));
+
+            let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
+            assert_eq!(
+                labels, expected_labels,
+                "page {page} must show the right rows"
+            );
+            for selectable in &selectables {
+                let Selectable::Button(button) = selectable else {
+                    panic!("expected a Button selectable")
+                };
+                assert!(
+                    button.dimmed,
+                    "page {page}'s button must stay dimmed after the scroll remap"
+                );
+            }
+        }
+    }
+
+    /// `push_scroll_area_lines`'s remap `match` must handle `Line::Toggle`
+    /// the same way it already does `Line::Button`/`Line::MenuListItem`/
+    /// `Line::TextField` — a `Toggle`'s scoped-local index into
+    /// `scoped_selectables` is meaningless once copied into the caller's
+    /// real `selectables` at a different (global) index. Mirrors
+    /// `scroll_area_pagination_windows_lines_and_reports_the_right_totals`'s
+    /// own Button-based coverage, but for the kind this bug actually hit.
+    #[test]
+    fn scroll_area_toggle_pagination_remaps_its_selectable_onto_each_page() {
+        use mikui_core::components::Toggle;
+
+        let build = || {
+            Mikui::new().child(
+                mikui_core::components::ScrollArea::new()
+                    .child(Toggle::new().label("A").checked(true))
+                    .child(Toggle::new().label("B"))
+                    .child(Toggle::new().label("C").checked(true))
+                    .child(Toggle::new().label("D")),
+            )
+        };
+        let scroll_of = |page: usize| ScrollWindow {
+            page,
+            page_lines: 2,
+        };
+
+        let app = build();
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(0));
+        assert_eq!(
+            layout
+                .iter()
+                .filter(|l| matches!(l, Line::Toggle(_)))
+                .count(),
+            2,
+            "page 1 must emit exactly the two Toggle rows it shows"
+        );
+        let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
+        assert_eq!(labels, vec!["A", "B"], "page 1 must show only A, B");
+        for line in &layout {
+            if let Line::Toggle(i) = line {
+                assert!(
+                    selectables.get(*i).is_some(),
+                    "a remapped Toggle's global index must resolve in selectables"
+                );
+            }
+        }
+
+        let app = build();
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(1));
+        let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
+        assert_eq!(labels, vec!["C", "D"], "page 2 must show only C, D");
+        let checked: Vec<bool> = selectables
+            .iter()
+            .map(|s| {
+                let Selectable::Toggle(toggle) = s else {
+                    panic!("expected a Toggle selectable")
+                };
+                toggle.checked
+            })
+            .collect();
+        assert_eq!(
+            checked,
+            vec![true, false],
+            "page 2's remapped selectables must carry C/D's own checked \
+             state, not some other row's"
+        );
+    }
+
+    /// The exact bug reviewers reproduced: before `push_scroll_area_lines`
+    /// grew a `Line::Toggle` remap arm, that arm fell through to `other =>
+    /// other.clone()`, which kept the `ScrollArea` content's
+    /// *scoped-local* index as if it were already a global one — the
+    /// inner `Toggle`'s real `Selectable` (pushed into `scoped_selectables`
+    /// by the inner `walk_children`, never copied into the caller's real
+    /// `selectables`) was silently discarded. An *outside* control placed
+    /// before the `ScrollArea` lands at global index 0 — the same index
+    /// the inner `ScrollArea`'s own first (and only) interactive child
+    /// gets inside its own scoped vec — so the inner row's `Line::Toggle(0)`
+    /// pointed straight at the unrelated outside toggle's `Selectable`
+    /// instead of its own.
+    #[test]
+    fn scroll_area_toggle_does_not_collide_with_an_outside_controls_index() {
+        use mikui_core::components::Toggle;
+
+        let app = Mikui::new()
+            .child(Toggle::new().label("outside").checked(true))
+            .child(
+                mikui_core::components::ScrollArea::new()
+                    .child(Toggle::new().label("inside").checked(false)),
+            );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            2,
+            "both the outside and the inside toggle must get their own \
+             real, global selectable — the inside one must not be \
+             silently discarded"
+        );
+        let toggle_lines: Vec<usize> = layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::Toggle(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            toggle_lines.len(),
+            2,
+            "both toggles must have a Line::Toggle row, each with a distinct \
+             remapped global index"
+        );
+        assert_ne!(
+            toggle_lines[0], toggle_lines[1],
+            "the inside toggle must not collide with the outside toggle's index"
+        );
+
+        let labels: Vec<&str> = toggle_lines
+            .iter()
+            .map(|i| selectables[*i].label())
+            .collect();
+        assert_eq!(
+            labels,
+            vec!["outside", "inside"],
+            "each Line::Toggle must resolve to its own matching Selectable, \
+             not the other control's"
+        );
+
+        let Selectable::Toggle(outside) = &selectables[toggle_lines[0]] else {
+            panic!("expected the outside row to be a Toggle selectable")
+        };
+        let Selectable::Toggle(inside) = &selectables[toggle_lines[1]] else {
+            panic!("expected the inside row to be a Toggle selectable")
+        };
+        assert!(outside.checked, "the outside toggle's own checked state");
+        assert!(
+            !inside.checked,
+            "the inside toggle's own checked state, independent of the \
+             outside one"
+        );
+    }
+
+    /// Same collision `scroll_area_toggle_does_not_collide_with_an_
+    /// outside_controls_index` guards against, for `Slider` and
+    /// `SegmentedSelect` — `push_scroll_area_lines`'s remap `match` needs
+    /// its own arm for each new `Line` variant, or it falls through to
+    /// `other => other.clone()` and silently keeps the wrong (scoped-
+    /// local) index.
+    #[test]
+    fn scroll_area_slider_and_segmented_select_do_not_collide_with_an_outside_controls_index() {
+        use mikui_core::components::{SegmentedSelect, Slider};
+
+        let app = Mikui::new()
+            .child(Slider::new().min(0.0).max(10.0).value(1.0))
+            .child(
+                mikui_core::components::ScrollArea::new()
+                    .child(Slider::new().min(0.0).max(10.0).value(9.0))
+                    .child(SegmentedSelect::new().option("A").option("B").selected(1)),
+            );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            3,
+            "the outside slider plus both inside controls must each get \
+             their own real, global selectable"
+        );
+        let slider_lines: Vec<usize> = layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::Slider(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            slider_lines.len(),
+            2,
+            "both sliders must have a Line::Slider row"
+        );
+        assert_ne!(
+            slider_lines[0], slider_lines[1],
+            "the inside slider must not collide with the outside slider's index"
+        );
+        let Selectable::Slider(outside) = &selectables[slider_lines[0]] else {
+            panic!("expected the outside row to be a Slider selectable")
+        };
+        let Selectable::Slider(inside) = &selectables[slider_lines[1]] else {
+            panic!("expected the inside row to be a Slider selectable")
+        };
+        assert_eq!(outside.value, 1.0, "the outside slider's own value");
+        assert_eq!(
+            inside.value, 9.0,
+            "the inside slider's own value, independent of the outside one"
+        );
+
+        let select_line = layout
+            .iter()
+            .find_map(|l| match l {
+                Line::SegmentedSelect(i) => Some(*i),
+                _ => None,
+            })
+            .expect("the inside SegmentedSelect must have a Line::SegmentedSelect row");
+        let Selectable::SegmentedSelect(select) = &selectables[select_line] else {
+            panic!("expected a SegmentedSelect selectable")
+        };
+        assert_eq!(select.options, vec!["A", "B"]);
+        assert_eq!(select.selected, 1);
     }
 }

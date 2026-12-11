@@ -206,6 +206,22 @@ mod tests {
         );
     }
 
+    // #580/#598 review follow-up: `render_segmented_select`'s buttons have
+    // no native "checked" appearance (unlike `.toggle`'s `<input
+    // type="checkbox">`), so `aria-checked` alone painted nothing — the
+    // selected option looked identical to the rest despite the attribute
+    // itself being correct. Pins the opt-in rule that actually makes the
+    // selection visible, so it can't silently regress back to invisible.
+    #[test]
+    fn segmented_select_has_a_visible_selected_state_rule() {
+        assert!(
+            DEFAULT_COMPONENT_CSS
+                .contains(":where(.segmented-select-option[aria-checked=\"true\"])"),
+            "DEFAULT_COMPONENT_CSS is missing a `.segmented-select-option[aria-checked=\"true\"]` \
+             rule — without it, `aria-checked` alone paints nothing on a plain <button>"
+        );
+    }
+
     // A real (if transparent) `outline` must survive on both rules above —
     // `outline: none` would make the focus ring invisible under Windows
     // High Contrast / `forced-colors: active`, which strips `box-shadow`

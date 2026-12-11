@@ -4,7 +4,7 @@
 //! component's resulting state requires either OS-level input simulation
 //! (blocked by sandboxed Accessibility permissions in CI, per #567/#552's
 //! own investigation) or a real display. [`ActionRegistry`][crate::actions::ActionRegistry]
-//! already supports firing a registered action by [`ActionId`][crate::actions::ActionId],
+//! already supports firing a registered action by [`ActionId`],
 //! and every FFI binding already exposes `fire_action`/`register_callback` —
 //! what's missing is a way to find "the button labeled X" or "the field
 //! with this placeholder" from outside the code that built the tree.
@@ -17,13 +17,20 @@
 //! than mutating node state directly, so caret/anchor clamping and the
 //! single-focused-field invariant stay owned in one place.
 //!
-//! Scope: Rust-only for now. FFI exposure (C/Python) is a follow-up, not
-//! part of this minimum — no binding has asked for it yet, and the
-//! selector/error types below aren't yet shaped for a stable C ABI.
+//! FFI exposure (#592): `mikui-c` exports `mikui_app_resolve`/`_press`/
+//! `_set_value`/`_set_focus` over a `repr(C)` `MikuiSelector`, and
+//! `mikui-py` exposes the same four operations as `App` methods taking a
+//! `Selector` pyclass with one factory per variant. Neither binding can
+//! fire a *locally* registered action (see [`PressOutcome`]'s own doc on
+//! why `press` hands the fired [`ActionId`] back) — every button an FFI
+//! binding builds registers through [`ActionRegistry::register_remote`][crate::actions::ActionRegistry::register_remote]
+//! instead, and each binding's own `mikui_app_press`/`App::press` finishes
+//! that dispatch through its own foreign-callback table, the same way its
+//! existing `fire_action` entry point already does.
 
 use std::fmt;
 
-use crate::actions::RuntimeCtx;
+use crate::actions::{ActionId, RuntimeCtx};
 use crate::tree::{AppTree, Node, NodeId, NodeKind};
 
 /// How to find a node from outside the code that built the tree.
@@ -163,6 +170,27 @@ impl From<ResolveError> for InteractError {
     }
 }
 
+/// The outcome of a successful [`press`]: the [`ActionId`] that was
+/// resolved and fired, plus the [`RuntimeCtx`] a *locally* registered
+/// action (one from [`ActionRegistry::register_local`][crate::actions::ActionRegistry::register_local])
+/// populated.
+///
+/// `action` exists for a caller whose `on_press` lives in its own,
+/// out-of-crate callback table — every C/Python FFI binding, which only
+/// ever registers through [`ActionRegistry::register_remote`][crate::actions::ActionRegistry::register_remote]
+/// (it cannot hold a `Box<dyn Fn>` across the ABI boundary). [`ActionRegistry::fire`][crate::actions::ActionRegistry::fire]
+/// — the call `press` makes below — silently no-ops for a remote slot (by
+/// design: the registry is callback-source-agnostic), so `ctx` alone would
+/// make `press` look like it fired when, for an FFI binding's button, it
+/// did nothing. Returning `action` lets such a binding finish the dispatch
+/// itself afterward, the same way its own explicit `fire_action` entry
+/// point already does.
+#[derive(Debug)]
+pub struct PressOutcome {
+    pub action: ActionId,
+    pub ctx: RuntimeCtx,
+}
+
 /// Resolve `selector` to an enabled `Button` with a registered `on_press`,
 /// and fire it — the same [`ActionRegistry::fire`][crate::actions::ActionRegistry::fire]
 /// call site a real pointer-click hit-test already uses (see
@@ -170,7 +198,11 @@ impl From<ResolveError> for InteractError {
 /// `tree.actions().fire(action_id)` the identical way), so this drives the
 /// exact same closure a real click would, through a text-only selector
 /// instead of OS-level input simulation.
-pub fn press(tree: &AppTree, selector: Selector<'_>) -> Result<RuntimeCtx, InteractError> {
+///
+/// See [`PressOutcome`] for why the fired `ActionId` comes back alongside
+/// the `RuntimeCtx` — a remote (FFI-registered) action needs it to finish
+/// dispatch through the binding's own callback table.
+pub fn press(tree: &AppTree, selector: Selector<'_>) -> Result<PressOutcome, InteractError> {
     let id = resolve(tree, selector)?;
     let node = tree.get(id).expect("resolve returned a live id");
     let NodeKind::Button(button) = &node.kind else {
@@ -180,7 +212,8 @@ pub fn press(tree: &AppTree, selector: Selector<'_>) -> Result<RuntimeCtx, Inter
         return Err(InteractError::Disabled);
     }
     let action = button.on_press.ok_or(InteractError::NoAction)?;
-    Ok(tree.actions().fire(action))
+    let ctx = tree.actions().fire(action);
+    Ok(PressOutcome { action, ctx })
 }
 
 /// Resolve `selector` to an enabled `TextField` and replace its value,
@@ -293,8 +326,19 @@ mod tests {
     #[test]
     fn press_fires_the_registered_action() {
         let (tree, button, ..) = build_tree();
-        let ctx = press(&tree, Selector::Id(button)).unwrap();
-        assert!(ctx.is_dirty());
+        let outcome = press(&tree, Selector::Id(button)).unwrap();
+        assert!(outcome.ctx.is_dirty());
+    }
+
+    #[test]
+    fn press_outcome_carries_the_fired_action_id() {
+        let (tree, button, ..) = build_tree();
+        let NodeKind::Button(props) = &tree.get(button).unwrap().kind else {
+            panic!("expected a button");
+        };
+        let expected = props.on_press.unwrap();
+        let outcome = press(&tree, Selector::Id(button)).unwrap();
+        assert_eq!(outcome.action, expected);
     }
 
     #[test]

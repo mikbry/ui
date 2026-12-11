@@ -31,6 +31,10 @@ web-sys = { workspace = true, features = [
     "Event",
     "MouseEvent",
     "KeyboardEvent",
+    # Browser-test-only (#580/#598): synthesizes a `keydown` to drive
+    # `render_slider`'s manual off-grid-endpoint keyboard handling in
+    # `crates/web/tests/slider_off_grid_endpoint.rs`.
+    "KeyboardEventInit",
     "EventTarget",
     "DomTokenList",
     "CssStyleDeclaration",

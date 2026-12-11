@@ -328,6 +328,24 @@ pub struct WgpuApp {
     /// dragged id no longer appears in `scroll_areas`.
     #[cfg(not(target_arch = "wasm32"))]
     scroll_drag: Option<(NodeId, crate::scroll::ScrollState)>,
+    /// In-progress `Slider` press-and-hold drag (#580/#598), mirroring
+    /// `scroll_drag`'s own lifecycle exactly: set by
+    /// [`WgpuApp::begin_slider_drag`] on a press landing on an enabled
+    /// `"slider"` `HitTestEntry` (which also immediately jumps the value
+    /// to that press position, matching a native `<input type="range">`),
+    /// updated on every `CursorMoved` via [`WgpuApp::update_slider_drag`]
+    /// against a *fresh* lookup of the node's current `HitTestEntry` in
+    /// `self.hit_tests` (not a cached rect — unlike `scroll_drag`, which
+    /// carries its own `ScrollState`, a slider has no extra state to
+    /// carry beyond which node is being dragged, so there is nothing to
+    /// seed once and reuse), and cleared on `MouseInput::Released` via
+    /// [`WgpuApp::end_slider_drag`]. Also cleared (drag ends, not
+    /// cancelled — the value already written stands) if the node drops
+    /// out of `self.hit_tests` mid-drag, same as `scroll_drag`'s own
+    /// "dragged id no longer appears" guard. `None` when no drag is in
+    /// progress.
+    #[cfg(not(target_arch = "wasm32"))]
+    slider_drag: Option<NodeId>,
     /// `Some((node, anchor))` from [`WgpuApp::begin_text_field_drag`]
     /// landing on an enabled `TextField`, until the matching
     /// `MouseInput::Released` (#446) — `anchor` is the caret byte offset
@@ -463,11 +481,13 @@ pub struct WgpuApp {
     /// rather than a mutable toggle a frame could increment twice (or
     /// zero times) depending on how many `about_to_wait` ticks land
     /// inside one half-period. Set in [`WgpuApp::new`], and restarted by
-    /// `handle_text_field_focus_click` (on a newly-focused field) and
-    /// `apply_focused_text_field_key` (on every applied edit) — matching
-    /// common `<input>` UX, where typing or gaining focus always shows
-    /// the caret rather than leaving it to join whatever phase happens to
-    /// already be running.
+    /// every call to [`WgpuApp::restart_caret_blink`] — see that method's
+    /// own doc for the full list of call sites (focus transitions,
+    /// applied edits, click-driven caret moves, and a successful
+    /// clipboard cut/paste, #459) — matching common `<input>` UX, where
+    /// typing, gaining focus, or moving the caret always shows it rather
+    /// than leaving it to join whatever phase happens to already be
+    /// running.
     #[cfg(not(target_arch = "wasm32"))]
     caret_blink_anchor: std::time::Instant,
     /// Blink phase as of the last `about_to_wait` tick that actually
@@ -489,6 +509,28 @@ pub struct WgpuApp {
     /// caret would never actually repaint on a toggle.
     #[cfg(not(target_arch = "wasm32"))]
     caret_blink_redraw_pending: bool,
+    /// Shared flag a clipboard cut/paste callback sets once its mutation
+    /// actually applies (#459 review follow-up). `PlatformHost::
+    /// copy_to_clipboard_then`/`paste_from_clipboard` are callback-based
+    /// specifically because a host is allowed to defer completion
+    /// arbitrarily (`PlatformHost`'s own doc) — the callback closures
+    /// `try_clipboard_shortcut` builds can only close over a cloned
+    /// `Rc<RefCell<Mikui>>`, never `&mut WgpuApp` itself (same reason
+    /// [`apply_clipboard_paste_to_core`] is a free function, not a method —
+    /// see that function's own doc), so a callback firing after
+    /// `try_clipboard_shortcut` has already returned has no way to touch
+    /// `self.caret_blink_anchor` directly. This `Rc<Cell<bool>>` is the
+    /// seam: every cut/paste callback sets it `true` on a successful
+    /// mutation, and [`WgpuApp::drain_pending_caret_blink_restart`] is the
+    /// *only* reader — called once right after dispatch (covers a host
+    /// that completes synchronously, true of every native host this crate
+    /// ships today) and again on every subsequent
+    /// `on_about_to_wait_tick` (covers one that genuinely defers, even by
+    /// a single tick) — so the restart fires exactly once however late the
+    /// callback actually runs, rather than only when it happens to run
+    /// before the dispatching call returns.
+    #[cfg(not(target_arch = "wasm32"))]
+    caret_blink_restart_pending: Rc<Cell<bool>>,
     /// Anchor instant for the text-field focus-ring color fade (#457, the
     /// second real consumer #425's own Scope section deferred): `Some(now)`
     /// from the moment a field *gains* focus, cleared back to `None` by
@@ -501,11 +543,13 @@ pub struct WgpuApp {
     /// field's chrome snaps to idle instantly, exactly as it did before
     /// this field existed — see the #457 PR description's scope-decision
     /// note. Set on gaining focus and cleared on losing it at the same
-    /// three call sites that restart/clear `caret_blink_anchor` for a
-    /// focus transition (Tab, click, Escape) — unlike that field, this one
-    /// is *not* also restarted by `apply_focused_text_field_key` on every
-    /// edit, since re-fading the ring on every keystroke isn't the
-    /// behavior being ported here.
+    /// focus-transition call sites that restart/clear `caret_blink_anchor`
+    /// for a focus transition (Tab, click, Escape) — unlike that field,
+    /// this one is *not* also restarted by [`WgpuApp::restart_caret_blink`]'s
+    /// other call sites (an applied edit, a click-driven caret move that
+    /// doesn't change focus, a clipboard cut/paste, #459), since
+    /// re-fading the ring on every one of those isn't the behavior being
+    /// ported here — only an actual focus transition does.
     #[cfg(not(target_arch = "wasm32"))]
     focus_ring_fade_anchor: Option<std::time::Instant>,
 }
@@ -714,6 +758,8 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             scroll_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
+            slider_drag: None,
+            #[cfg(not(target_arch = "wasm32"))]
             text_field_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
             last_text_field_press: None,
@@ -735,6 +781,8 @@ impl WgpuApp {
             caret_blink_last_visible: None,
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_redraw_pending: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            caret_blink_restart_pending: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             focus_ring_fade_anchor: None,
         }
@@ -1826,8 +1874,48 @@ impl WgpuApp {
     /// Caller must have already resolved `click_hit` via the press-to-
     /// arm state machine (see [`crate::pointer::PointerState::on_release`]).
     #[cfg(not(target_arch = "wasm32"))]
-    fn fire_action(&mut self, click_hit: crate::pointer::ClickHit) -> bool {
-        let Some(action_id) = click_hit.action else {
+    fn fire_action(
+        &mut self,
+        click_hit: crate::pointer::ClickHit,
+        cursor: crate::types::Point,
+    ) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+
+        // #580/#597/#598: a dynamically-activated Custom node
+        // (`"toggle"`, `"segmented_select"`, …) has a `HitTestEntry` that
+        // carries no `action` at render time — the real action isn't
+        // known until the click/drag has actually run, and (for
+        // `"segmented_select"`) depends on exactly where within the
+        // entry's own `rect` the release landed. `dispatch_custom_click`
+        // resolves it through the node's own core write-back helper (the
+        // same one every backend's activation path calls) instead of
+        // reimplementing it here; `None` means `click_hit.node` isn't one
+        // of those, so fall back to the ordinary fixed action.
+        let action_id = {
+            let mut core_mut = core.borrow_mut();
+            match crate::pointer::dispatch_custom_click(
+                core_mut.tree_mut(),
+                click_hit.node,
+                click_hit.value_rect.unwrap_or(click_hit.rect),
+                cursor,
+            ) {
+                Some(action_id) => {
+                    // Already marked dirty by `dispatch_custom_click`. A
+                    // dynamically-activated node with nothing registered
+                    // to fire (e.g. a toggle with no `on_change`) still
+                    // redraws — don't fall through to the plain
+                    // "no action, no redraw" `false` below.
+                    if action_id.is_none() {
+                        return true;
+                    }
+                    action_id
+                }
+                None => click_hit.action,
+            }
+        };
+        let Some(action_id) = action_id else {
             return false;
         };
         self.fire_action_id(action_id)
@@ -1845,6 +1933,7 @@ impl WgpuApp {
         let Some(core) = self.core.as_ref() else {
             return false;
         };
+
         // Borrow scoping: `fire` only needs `&self`, so we drop the
         // immutable borrow before re-borrowing mutably to propagate the
         // dirty bit. Holding both at once is the round-7 anti-pattern.
@@ -2295,7 +2384,10 @@ impl WgpuApp {
         // `update_armed_node`.
         let armed_changed = self.update_armed_node();
         let drag_ended = self.end_scroll_thumb_drag();
-        self.blur_focused_text_field() || drag_ended || armed_changed
+        // #580/#598: Escape also cancels an in-progress `Slider` drag,
+        // same as the scrollbar-thumb drag just above.
+        let slider_drag_ended = self.end_slider_drag();
+        self.blur_focused_text_field() || drag_ended || slider_drag_ended || armed_changed
     }
 
     /// Cancel an in-progress keyboard Enter/Space activation press, if
@@ -2386,6 +2478,11 @@ impl WgpuApp {
         let Some(core) = self.core.as_ref() else {
             return true;
         };
+        // Cloning the `Rc` (cheap) ends the borrow of `self.core` itself,
+        // so `self.restart_caret_blink()` below — a `&mut self` method
+        // call — can run while `core` is still alive and used again
+        // further down (`core.borrow_mut().tree_mut().mark_dirty()`).
+        let core = Rc::clone(core);
         let new_is_text_field = {
             let core_ref = core.borrow();
             core_ref
@@ -2406,8 +2503,7 @@ impl WgpuApp {
             // #351: restart the blink phase so a newly Tab-focused field's
             // caret starts visible instead of silently joining whatever
             // phase already happens to be running, same as a click-focus.
-            self.caret_blink_anchor = std::time::Instant::now();
-            self.caret_blink_last_visible = None;
+            self.restart_caret_blink();
             // #457: start this field's focus-ring fade from idle chrome,
             // same as a click-focus.
             self.focus_ring_fade_anchor = Some(std::time::Instant::now());
@@ -2816,6 +2912,89 @@ impl WgpuApp {
         self.scroll_drag.take().is_some()
     }
 
+    /// Begin a `Slider` press-and-hold drag if `cursor` lands on a live,
+    /// enabled `"slider"` `HitTestEntry` (#580/#598) — mirrors
+    /// [`WgpuApp::begin_scroll_thumb_drag`]'s own role in
+    /// [`WgpuApp::handle_mouse_press`], called just ahead of it so a press
+    /// on a slider's track never also runs the normal press-to-arm click
+    /// gesture. Unlike a scrollbar thumb (which must be grabbed exactly),
+    /// a press *anywhere* on the track jumps the value to that position
+    /// immediately — the same "click-to-position" behavior a native
+    /// `<input type="range">` gives for free — via
+    /// [`crate::pointer::dispatch_custom_click`], the identical helper
+    /// `WgpuApp::fire_action`'s release path and `mikui-web`'s canvas mode
+    /// both already call, so the click-to-position math lives in exactly
+    /// one place regardless of whether a drag follows. Returns `true` if
+    /// a drag began — the caller must not also run its normal press-to-
+    /// arm click handling for this press.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn begin_slider_drag(&mut self, cursor: crate::types::Point) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let Some(hit) = crate::pointer::hit_test(&self.hit_tests, cursor) else {
+            return false;
+        };
+        let mut core_mut = core.borrow_mut();
+        let is_slider = matches!(
+            core_mut.tree().get(hit.node).map(|n| &n.kind),
+            Some(NodeKind::Custom { type_name, .. }) if type_name == "slider"
+        );
+        if !is_slider {
+            return false;
+        }
+        crate::pointer::dispatch_custom_click(
+            core_mut.tree_mut(),
+            hit.node,
+            hit.value_rect.unwrap_or(hit.rect),
+            cursor,
+        );
+        drop(core_mut);
+        self.slider_drag = Some(hit.node);
+        true
+    }
+
+    /// Continue an in-progress `Slider` drag to `cursor` (#580/#598); a
+    /// no-op returning `false` if no drag is in progress. Re-reads the
+    /// dragged node's *current* `HitTestEntry` from `self.hit_tests` each
+    /// call — not a rect cached at drag start — so a window resize or
+    /// scroll mid-drag re-targets against fresh geometry instead of a
+    /// stale snapshot, the same freshness [`WgpuApp::update_scroll_thumb_drag`]
+    /// gets from recomputing its own regions every call. If the dragged
+    /// node has dropped out of `self.hit_tests` (removed from the tree
+    /// mid-gesture), ends the drag rather than dragging against stale
+    /// geometry — mirroring [`WgpuApp::update_scroll_thumb_drag`]'s
+    /// identical guard.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_slider_drag(&mut self, cursor: crate::types::Point) -> bool {
+        let Some(node) = self.slider_drag else {
+            return false;
+        };
+        let Some(entry) = self.hit_tests.iter().find(|e| e.node == node) else {
+            self.slider_drag = None;
+            return false;
+        };
+        let rect = entry.value_rect.unwrap_or(entry.rect);
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        crate::pointer::dispatch_custom_click(core.borrow_mut().tree_mut(), node, rect, cursor);
+        true
+    }
+
+    /// End an in-progress `Slider` drag, if any (#580/#598). Returns
+    /// `true` if a drag was actually ended — the caller's signal that
+    /// this press/release pair was a slider gesture, not a normal click,
+    /// mirroring [`WgpuApp::end_scroll_thumb_drag`] exactly. The value at
+    /// release time was already written by the drag's own last
+    /// [`WgpuApp::update_slider_drag`] (or, for a press with no
+    /// subsequent move, by [`WgpuApp::begin_slider_drag`] itself) — there
+    /// is nothing further to commit here.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn end_slider_drag(&mut self) -> bool {
+        self.slider_drag.take().is_some()
+    }
+
     /// Resolves which `ScrollArea` an arrow/Page Up/Down/Home/End key
     /// event targets, highest-priority match first:
     ///
@@ -2930,6 +3109,59 @@ impl WgpuApp {
         true
     }
 
+    /// Restarts the caret blink phase (#351/#459): resets
+    /// [`WgpuApp::caret_blink_anchor`] to "now" and clears
+    /// [`WgpuApp::caret_blink_last_visible`] so the next
+    /// `on_about_to_wait_tick` comparison starts fresh rather than
+    /// comparing against a phase anchored before this call. Shared by
+    /// every site that needs the caret to read as visible right now
+    /// instead of silently joining whatever phase already happens to be
+    /// running (which could be "off"): a focus transition
+    /// (`handle_text_field_focus_click`, `apply_tab_press`), an applied
+    /// edit (`apply_focused_text_field_key`), a click-driven caret move
+    /// within an already-focused field that doesn't itself change focus
+    /// (`begin_text_field_drag`, `extend_text_field_drag_selection`,
+    /// `select_word_at_text_field_click`,
+    /// `select_all_at_text_field_click`), and a clipboard cut/paste that
+    /// actually mutates the field (#459, `try_clipboard_shortcut`) — the
+    /// two gaps #459 itself was filed for.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn restart_caret_blink(&mut self) {
+        self.caret_blink_anchor = std::time::Instant::now();
+        self.caret_blink_last_visible = None;
+    }
+
+    /// Drains [`WgpuApp::caret_blink_restart_pending`] (#459 review
+    /// follow-up): if a clipboard cut/paste callback set it since the
+    /// last drain, clears it back to `false` and restarts the blink;
+    /// otherwise a no-op. Returns whether it actually restarted, so a
+    /// caller that also needs to request a redraw (`on_about_to_wait_tick`)
+    /// knows to do so.
+    ///
+    /// Called from two places so the restart fires exactly once however
+    /// late the callback actually runs: right after
+    /// `try_clipboard_shortcut` dispatches the cut/paste (covers a host
+    /// whose callback already fired by the time the dispatching call
+    /// returns — true of every native `PlatformHost` this crate ships
+    /// today), and again on every subsequent `on_about_to_wait_tick`
+    /// (covers a host that genuinely defers completion, even by a single
+    /// tick — `PlatformHost`'s own doc explicitly permits this, and a
+    /// one-shot check immediately after dispatch alone would silently
+    /// miss it, the exact gap this method closes). `Cell::replace` reads
+    /// and clears in one step so a callback firing concurrently with a
+    /// drain (not possible single-threaded today, but cheap to get right)
+    /// can never have its `true` silently dropped between a read and a
+    /// separate clear.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn drain_pending_caret_blink_restart(&mut self) -> bool {
+        if self.caret_blink_restart_pending.replace(false) {
+            self.restart_caret_blink();
+            true
+        } else {
+            false
+        }
+    }
+
     /// Decide and apply the click-to-focus/blur consequence of a mouse
     /// release (#312). `clicked` is whatever `NodeId` the press-to-arm
     /// gesture resolved to (`None` on a miss). Focuses `clicked` if it
@@ -2963,8 +3195,7 @@ impl WgpuApp {
             // #351: restart the blink phase so a newly-focused field's
             // caret starts visible instead of silently joining whatever
             // phase already happens to be running (which could be "off").
-            self.caret_blink_anchor = std::time::Instant::now();
-            self.caret_blink_last_visible = None;
+            self.restart_caret_blink();
             // #457: start this field's focus-ring fade from idle chrome.
             self.focus_ring_fade_anchor = Some(std::time::Instant::now());
         } else if changed {
@@ -3008,6 +3239,15 @@ impl WgpuApp {
     /// Shares the actual hit-test with `mikui-web`'s `canvas::CanvasApp::
     /// begin_text_field_drag` via [`crate::pointer::text_field_caret_hit`]
     /// rather than reimplementing it here.
+    ///
+    /// #459: restarts the caret blink whenever this actually moves the
+    /// caret (`set_text_field_value`'s own `bool` return — the "did the
+    /// caret's position actually change" signal, independent of whether
+    /// focus itself changed). A click within a field that's *already*
+    /// focused reaches this same path but never touches
+    /// `handle_text_field_focus_click`'s `changed && newly_focused` gate
+    /// (focus itself didn't change), so without this the caret could land
+    /// mid-click on the hidden half of the blink cycle and stay invisible.
     #[cfg(not(target_arch = "wasm32"))]
     fn begin_text_field_drag(&mut self, armed: Option<NodeId>, x: f32) -> Option<(NodeId, usize)> {
         let core = self.core.as_ref()?;
@@ -3026,9 +3266,13 @@ impl WgpuApp {
             )
         };
         let (node_id, value, caret) = hit?;
-        core.borrow_mut()
+        let changed = core
+            .borrow_mut()
             .tree_mut()
             .set_text_field_value(node_id, &value, caret, None);
+        if changed {
+            self.restart_caret_blink();
+        }
         Some((node_id, caret))
     }
 
@@ -3099,6 +3343,12 @@ impl WgpuApp {
     /// plain click, a word-select never seeds
     /// [`WgpuApp::text_field_drag`] (the issue's own fix bullet — "rather
     /// than starting a drag from a single caret position").
+    ///
+    /// #459: restarts the caret blink whenever this actually changes the
+    /// selection — same "did the caret move" signal
+    /// [`WgpuApp::begin_text_field_drag`] uses, for the identical reason:
+    /// a double-click within an already-focused field never changes
+    /// `focus_text_field`'s own return value either.
     #[cfg(not(target_arch = "wasm32"))]
     fn select_word_at_text_field_click(&mut self, armed: Option<NodeId>, x: f32) -> Option<NodeId> {
         let core = self.core.as_ref()?;
@@ -3119,9 +3369,13 @@ impl WgpuApp {
         let (node_id, value, at) = hit?;
         let (start, end) = crate::components::word_range_at(&value, at);
         let anchor = (start != end).then_some(start);
-        core.borrow_mut()
+        let changed = core
+            .borrow_mut()
             .tree_mut()
             .set_text_field_value(node_id, &value, end, anchor);
+        if changed {
+            self.restart_caret_blink();
+        }
         Some(node_id)
     }
 
@@ -3137,6 +3391,10 @@ impl WgpuApp {
     /// enabled `TextField` at all (`armed` itself, re-checked directly
     /// against the tree). Returns `Some(node)` on success, `None` on a
     /// miss or a disabled field, same contract as its siblings.
+    ///
+    /// #459: restarts the caret blink whenever this actually changes the
+    /// selection, same reason and same signal as
+    /// [`WgpuApp::select_word_at_text_field_click`].
     #[cfg(not(target_arch = "wasm32"))]
     fn select_all_at_text_field_click(&mut self, armed: Option<NodeId>) -> Option<NodeId> {
         let core = self.core.as_ref()?;
@@ -3149,9 +3407,13 @@ impl WgpuApp {
             }
         };
         let anchor = (!value.is_empty()).then_some(0);
-        core.borrow_mut()
-            .tree_mut()
-            .set_text_field_value(node_id, &value, value.len(), anchor);
+        let changed =
+            core.borrow_mut()
+                .tree_mut()
+                .set_text_field_value(node_id, &value, value.len(), anchor);
+        if changed {
+            self.restart_caret_blink();
+        }
         Some(node_id)
     }
 
@@ -3178,6 +3440,14 @@ impl WgpuApp {
         // no rebuild of its own.
         if self.begin_scroll_thumb_drag(cursor) {
             return false;
+        }
+        // #580/#598: same reasoning as the scrollbar-thumb check above,
+        // for a `Slider` press — it also immediately jumps the value to
+        // the press position, so the caller's rebuild/redraw is already
+        // covered by that write-back, not by the plain "nothing changed
+        // on press" `false` the scrollbar case returns.
+        if self.begin_slider_drag(cursor) {
+            return true;
         }
         // Press-to-arm: record the topmost-hit node; never fire on press
         // (Codex round-10 Q4).
@@ -3230,6 +3500,12 @@ impl WgpuApp {
     /// changed — same "caller decides whether to rebuild + request a
     /// redraw" contract [`WgpuApp::update_scroll_thumb_drag`] already
     /// uses for its own `CursorMoved`-driven drag.
+    ///
+    /// #459: restarts the caret blink whenever the drag actually moves the
+    /// caret, same signal/reasoning as [`WgpuApp::begin_text_field_drag`]
+    /// — a drag never changes focus itself, so without this a selection
+    /// dragged to a stop could leave the caret stuck on the hidden half of
+    /// the blink cycle right where the user's attention is.
     #[cfg(not(target_arch = "wasm32"))]
     fn extend_text_field_drag_selection(&mut self, x: f32) -> bool {
         let Some((node_id, anchor)) = self.text_field_drag else {
@@ -3255,9 +3531,14 @@ impl WgpuApp {
         let Some((node_id, value, caret)) = hit else {
             return false;
         };
-        core.borrow_mut()
-            .tree_mut()
-            .set_text_field_value(node_id, &value, caret, Some(anchor))
+        let changed =
+            core.borrow_mut()
+                .tree_mut()
+                .set_text_field_value(node_id, &value, caret, Some(anchor));
+        if changed {
+            self.restart_caret_blink();
+        }
+        changed
     }
 
     /// `WindowEvent::MouseInput`'s `ElementState::Released` arm's full
@@ -3292,6 +3573,27 @@ impl WgpuApp {
         // landed outside every hit-test entry.
         if self.end_scroll_thumb_drag() {
             return false;
+        }
+        if self.end_slider_drag() {
+            // #580/#598 review follow-up: the *value* at release time was
+            // already written (and its redraw already requested) by
+            // `begin_slider_drag`/`update_slider_drag`, so there is
+            // nothing further to fire there — but unlike the scrollbar
+            // thumb above (not a focusable form control, same as a real
+            // native scrollbar), a `Slider` press/drag is itself a click
+            // on an interactive control and must apply the exact same
+            // focus cleanup an ordinary click does below
+            // (`handle_text_field_focus_click`/`sync_focused_node_on_click`)
+            // — without this, a previously-focused `TextField` silently
+            // stayed focused through a slider interaction elsewhere, so
+            // subsequent typing kept editing it. The generic path below
+            // would instead pass `Some(this slider's node)` here, but
+            // both helpers treat any non-`TextField` node the same as
+            // `None` — a slider is never a `TextField`, so passing `None`
+            // directly reaches the exact same blur/clear-focus outcome.
+            let focus_changed = self.handle_text_field_focus_click(None);
+            let keyboard_focus_changed = self.sync_focused_node_on_click(None);
+            return focus_changed || keyboard_focus_changed;
         }
         let click = self.pointer.on_release(&self.hit_tests, cursor);
         // #366: `on_release` clears the armed slot unconditionally (win
@@ -3329,7 +3631,7 @@ impl WgpuApp {
                 || drag_node.is_some()
                 || gesture_node.is_some();
         };
-        self.fire_action(click) || focus_changed || keyboard_focus_changed || armed_changed
+        self.fire_action(click, cursor) || focus_changed || keyboard_focus_changed || armed_changed
     }
 
     /// `WindowEvent::CursorLeft`'s full decision, factored out so it's
@@ -3498,8 +3800,7 @@ impl WgpuApp {
         // caret is visible right at the insertion point instead of
         // silently invisible for up to half a blink period purely because
         // of when the key happened to land.
-        self.caret_blink_anchor = std::time::Instant::now();
-        self.caret_blink_last_visible = None;
+        self.restart_caret_blink();
         true
     }
 
@@ -3571,15 +3872,19 @@ impl WgpuApp {
     /// (`PlatformHost`'s own doc explains why: a web host's real
     /// clipboard read is `Promise`-based) — the callback here closes only
     /// over a cloned `Rc<RefCell<mikui_core::components::Mikui>>`, a
-    /// snapshot of the focused field taken before the call, and a shared
-    /// dirty flag, never `self`, so it stays valid whether the host
-    /// invokes it immediately (true of every `PlatformHost` this crate
-    /// ships) or later. A later-firing callback would still correctly
-    /// mutate the tree — but only if the focused field still matches
-    /// that snapshot exactly ([`apply_clipboard_paste_to_core`]'s own
-    /// doc; review follow-up on #447) — just without this call
-    /// triggering *this* frame's redraw, a documented limitation, not a
-    /// silent gap, since no async native host exists yet to hit it.
+    /// snapshot of the focused field taken before the call, a shared
+    /// dirty flag, and a clone of [`WgpuApp::caret_blink_restart_pending`]
+    /// — never `self` itself, so it stays valid whether the host invokes
+    /// it immediately (true of every `PlatformHost` this crate ships) or
+    /// later. A later-firing callback still correctly mutates the tree —
+    /// but only if the focused field still matches that snapshot exactly
+    /// ([`apply_clipboard_paste_to_core`]'s own doc; review follow-up on
+    /// #447) — and, as of #459's review follow-up, still gets its redraw
+    /// and caret-blink restart too: it can't call `self.restart_caret_blink()`
+    /// directly, so it only sets the shared flag, but
+    /// [`WgpuApp::drain_pending_caret_blink_restart`] drains that flag
+    /// and requests a redraw again on every subsequent
+    /// `on_about_to_wait_tick`, not only right after this call returns.
     ///
     /// Returns `None` — same as "not intercepted, fall through" — when no
     /// `platform_host` is configured at all (review follow-up on #447):
@@ -3626,6 +3931,13 @@ impl WgpuApp {
             let core = Rc::clone(core);
             let dirty = Rc::new(Cell::new(false));
             let dirty_flag = Rc::clone(&dirty);
+            // #459 review follow-up: a *separate* handle on the same
+            // shared flag `drain_pending_caret_blink_restart` reads —
+            // `dirty`/`dirty_flag` above exist only to compute this
+            // call's own `Some(bool)` return and die with this stack
+            // frame, so they can't carry a genuinely deferred callback's
+            // result anywhere; this one outlives the call via `self`.
+            let blink_pending = Rc::clone(&self.caret_blink_restart_pending);
             platform_host.copy_to_clipboard_then(
                 &text,
                 Box::new(move |result| {
@@ -3633,9 +3945,20 @@ impl WgpuApp {
                         && delete_focused_text_field_selection_if_unchanged(&core, &snapshot)
                     {
                         dirty_flag.set(true);
+                        blink_pending.set(true);
                     }
                 }),
             );
+            // #459: drains `blink_pending` right now in case the callback
+            // above already ran synchronously (true of every native
+            // `PlatformHost` this crate ships today) — restarting the
+            // blink immediately rather than waiting for the next tick.
+            // A host that genuinely defers completion (`PlatformHost`'s
+            // own doc explicitly permits this) still gets the restart:
+            // `on_about_to_wait_tick` drains the same flag on every
+            // subsequent tick, so a callback firing even a tick later
+            // than this call is never silently missed.
+            self.drain_pending_caret_blink_restart();
             Some(dirty.get())
         } else if ch.eq_ignore_ascii_case("v") {
             // #447 review regression: captured here, before the
@@ -3648,13 +3971,20 @@ impl WgpuApp {
             let core = Rc::clone(core);
             let dirty = Rc::new(Cell::new(false));
             let dirty_flag = Rc::clone(&dirty);
+            let blink_pending = Rc::clone(&self.caret_blink_restart_pending);
             platform_host.paste_from_clipboard(Box::new(move |result| {
                 if let Ok(text) = result {
                     if apply_clipboard_paste_to_core(&core, &snapshot, &text) {
                         dirty_flag.set(true);
+                        blink_pending.set(true);
                     }
                 }
             }));
+            // #459: same reasoning as the Ctrl/Cmd+X arm above — drains
+            // `blink_pending` now for a synchronous host, and
+            // `on_about_to_wait_tick` drains the same flag again on every
+            // later tick for one that genuinely defers.
+            self.drain_pending_caret_blink_restart();
             Some(dirty.get())
         } else {
             None
@@ -3989,6 +4319,16 @@ impl ApplicationHandler for WgpuApp {
                 // this must redraw regardless of the active-resize window.
                 if let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) {
                     if self.update_scroll_thumb_drag(cursor) {
+                        self.rebuild_scene_from_tree();
+                        if let Some(state) = self.state.as_ref() {
+                            state.window.request_redraw();
+                        }
+                    }
+                    // #580/#598: continue an in-progress `Slider` drag on
+                    // every move, same "redraw regardless of the
+                    // active-resize window" rationale as the scroll-thumb
+                    // drag just above.
+                    if self.update_slider_drag(cursor) {
                         self.rebuild_scene_from_tree();
                         if let Some(state) = self.state.as_ref() {
                             state.window.request_redraw();
@@ -4330,9 +4670,16 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn on_about_to_wait_tick(&mut self) -> Option<std::time::Instant> {
         self.frame_counter = self.frame_counter.saturating_add(1);
+        // #459 review follow-up: drains unconditionally (not folded into
+        // the `||` chain below as a lazily-evaluated operand) so a
+        // genuinely deferred clipboard callback's restart is never
+        // delayed an extra tick purely because `resize_redraw_pump_armed`
+        // or `redraw_requested` already short-circuited past it.
+        let blink_restarted_from_clipboard = self.drain_pending_caret_blink_restart();
         if self.resize_redraw_pump_armed()
             || self.redraw_requested
             || self.focus_ring_fade_in_progress()
+            || blink_restarted_from_clipboard
         {
             if let Some(state) = self.state.as_ref() {
                 state.window.request_redraw();
@@ -6282,6 +6629,7 @@ mod tests {
                             disabled: false,
                             corner_radii: anchor.corner_radii,
                             clip_rect: anchor.clip_rect,
+                            value_rect: anchor.value_rect,
                         });
                     }
                 }
@@ -7904,10 +8252,18 @@ mod tests {
             )
         };
 
-        app.fire_action(crate::pointer::ClickHit {
-            node: button_node,
-            action: Some(action_id),
-        });
+        app.fire_action(
+            crate::pointer::ClickHit {
+                node: button_node,
+                action: Some(action_id),
+                rect: crate::types::Rect::new(
+                    crate::types::Point::new(0.0, 0.0),
+                    crate::types::Size::new(0.0, 0.0),
+                ),
+                value_rect: None,
+            },
+            crate::types::Point::new(0.0, 0.0),
+        );
 
         assert!(
             !flag.get(),
@@ -8293,15 +8649,433 @@ mod tests {
             )
         };
 
-        app.fire_action(crate::pointer::ClickHit {
-            node: button_node,
-            action: Some(action_id),
-        });
+        app.fire_action(
+            crate::pointer::ClickHit {
+                node: button_node,
+                action: Some(action_id),
+                rect: crate::types::Rect::new(
+                    crate::types::Point::new(0.0, 0.0),
+                    crate::types::Size::new(0.0, 0.0),
+                ),
+                value_rect: None,
+            },
+            crate::types::Point::new(0.0, 0.0),
+        );
 
         assert_eq!(
             *app.theme(),
             WgpuTheme::default(),
             "an unarmed toggle must not swap the theme even if the flag was set"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_inside_a_toggles_hit_rect_flips_it_and_fires_on_change() {
+        // #580: goes through the *real* press/release path
+        // (`handle_mouse_press` -> `handle_mouse_release` ->
+        // `fire_action`), not a hand-built `ClickHit` — proving a
+        // toggle's `HitTestEntry` (always `action: None`, see
+        // `bridge::builtins::ToggleRenderer`) still arms and fires end to
+        // end, through `mikui_core::components::toggle::activate` rather
+        // than `click_hit.action`.
+        use mikui_core::components::{Mikui as CoreMikui, Toggle};
+
+        let seen = Rc::new(Cell::new(None));
+        let seen_in = Rc::clone(&seen);
+        let core = CoreMikui::new().child(
+            Toggle::new()
+                .checked(false)
+                .on_change(move |checked| seen_in.set(Some(checked))),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the toggle must produce a hit-test entry");
+        let press = crate::types::Point::new(
+            hit.rect.origin.x + hit.rect.size.width / 2.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+
+        // `update_armed_node`'s own "pressed" visual-feedback tracking
+        // (#366) is Button-only, so a toggle's press legitimately reports
+        // no change here — what matters is that `PointerState::on_press`
+        // (a separate, unconditional arm, independent of node kind)
+        // still arms it for release to find.
+        app.handle_mouse_press(press, now);
+        assert!(
+            app.handle_mouse_release(press),
+            "releasing on the armed toggle must request a redraw"
+        );
+
+        assert_eq!(
+            seen.get(),
+            Some(true),
+            "on_change must fire with the toggle's new value"
+        );
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(hit.node).unwrap().kind else {
+            panic!("expected a Custom toggle node")
+        };
+        assert_eq!(
+            props["checked"],
+            serde_json::json!(true),
+            "the click must write the flipped value back to the tree"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn pressing_and_dragging_a_slider_writes_its_value_through_the_real_pointer_path() {
+        // #580/#598: goes through the real press/move/release path
+        // (`handle_mouse_press` -> `handle_mouse_release`, with a
+        // `CursorMoved`-equivalent `update_slider_drag` in between), not
+        // a hand-built `dispatch_custom_click` call — mirroring
+        // `clicking_inside_a_toggles_hit_rect_flips_it_and_fires_on_change`'s
+        // own "prove it end to end" reasoning. The press alone (no move)
+        // must already jump the value to that position, matching a
+        // native `<input type="range">`'s own click-to-position.
+        use mikui_core::components::{Mikui as CoreMikui, Slider};
+
+        let core = CoreMikui::new().child(Slider::new().min(0.0).max(10.0).step(1.0).value(0.0));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the slider must produce a hit-test entry");
+        let left_edge = crate::types::Point::new(
+            hit.rect.origin.x + 1.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+
+        assert!(
+            app.handle_mouse_press(left_edge, now),
+            "a press on the slider must request a redraw from the \
+             immediate click-to-position jump"
+        );
+        assert!(app.slider_drag.is_some(), "the press must begin a drag");
+        let value_at = |app: &WgpuApp, node: mikui_runtime::NodeId| {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let NodeKind::Custom { props, .. } = &core_ref.tree().get(node).unwrap().kind else {
+                panic!("expected a Custom slider node")
+            };
+            props["value"].as_f64().unwrap()
+        };
+        assert!(
+            value_at(&app, hit.node) < 1.0,
+            "a press near the track's left edge must jump the value near \
+             its minimum"
+        );
+
+        let middle =
+            crate::types::Point::new(hit.rect.origin.x + hit.rect.size.width / 2.0, left_edge.y);
+        assert!(
+            app.update_slider_drag(middle),
+            "moving while the drag is in progress must request a redraw"
+        );
+        assert!(
+            (value_at(&app, hit.node) - 5.0).abs() < 0.01,
+            "dragging to the track's midpoint must set the value to its \
+             own midpoint (5.0 of 0..=10)"
+        );
+
+        assert!(
+            !app.handle_mouse_release(middle),
+            "ending a slider drag has nothing further to fire/rebuild — \
+             the value was already written by the drag itself, mirroring \
+             end_scroll_thumb_drag's own contract"
+        );
+        assert!(app.slider_drag.is_none(), "release must end the drag");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn dragging_a_slider_past_the_tracks_end_clamps_to_max() {
+        use mikui_core::components::{Mikui as CoreMikui, Slider};
+
+        let core = CoreMikui::new().child(Slider::new().min(0.0).max(10.0).step(1.0).value(0.0));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the slider must produce a hit-test entry");
+        let press = crate::types::Point::new(
+            hit.rect.origin.x,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+
+        let past_the_end = crate::types::Point::new(hit.rect.origin.x + 10_000.0, press.y);
+        app.update_slider_drag(past_the_end);
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(hit.node).unwrap().kind else {
+            panic!("expected a Custom slider node")
+        };
+        assert_eq!(
+            props["value"],
+            serde_json::json!(10.0),
+            "a drag released far past the track's right edge must clamp \
+             to max, not overshoot it"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn pressing_a_disabled_slider_does_not_begin_a_drag() {
+        use mikui_core::components::{Mikui as CoreMikui, Slider};
+
+        let core =
+            CoreMikui::new().child(Slider::new().min(0.0).max(10.0).value(3.0).disabled(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the slider must still produce a (disabled) hit-test entry");
+        let press = crate::types::Point::new(
+            hit.rect.origin.x + hit.rect.size.width / 2.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+
+        assert!(
+            app.slider_drag.is_none(),
+            "a disabled slider's HitTestEntry is filtered by hit_test, so \
+             a press on it must never begin a drag"
+        );
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(hit.node).unwrap().kind else {
+            panic!("expected a Custom slider node")
+        };
+        assert_eq!(
+            props["value"],
+            serde_json::json!(3.0),
+            "a disabled slider's value must not move on press"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_width_class_on_a_slider_is_honored_by_both_render_and_hit_testing() {
+        // #580/#598 review follow-up: `WgpuLeafMeasure::measure_custom`'s
+        // `"slider"` arm used to ignore `node.resolved`'s `w-*`/`h-*`
+        // class entirely, reserving only `props`/the hardcoded
+        // `SLIDER_WIDTH_PX` default in the real layout — `class("w-80")`
+        // never touches `props`, so the real post-layout rect stayed
+        // 200px wide even though the class asked for 320px. Both
+        // `SliderRenderer::render`'s painted geometry and its
+        // `HitTestEntry` derive from that same (now-fixed) rect via
+        // `ctx.resolved_size`, so this checks both consequences: the
+        // painted track width, and a press far enough into the real
+        // 320px track that it would have missed the old 200px one.
+        use mikui_core::components::{Mikui as CoreMikui, Slider};
+
+        let core =
+            CoreMikui::new().child(Slider::new().min(0.0).max(10.0).value(5.0).class("w-80"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the slider must produce a hit-test entry");
+        let track_rect = hit
+            .value_rect
+            .expect("SliderRenderer always sets value_rect to its own unwidened track rect");
+        assert_eq!(
+            track_rect.size.width, 320.0,
+            "a `w-80` class must resolve to the real 320px-wide allocated \
+             track, not the hardcoded 200px SLIDER_WIDTH_PX default"
+        );
+
+        // 310px into the track is well past where the old 200px-wide
+        // (plus a small thumb-overhang widening) hit box could ever
+        // reach, so a hit here only succeeds against the real 320px box.
+        let near_right_edge = crate::types::Point::new(
+            track_rect.origin.x + 310.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+        assert!(
+            app.handle_mouse_press(near_right_edge, now),
+            "a press 310px into the real 320px-wide track must register a \
+             hit and jump the value, not miss the hit test entirely"
+        );
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(hit.node).unwrap().kind else {
+            panic!("expected a Custom slider node")
+        };
+        assert!(
+            props["value"].as_f64().unwrap() > 9.0,
+            "a press 310/320 of the way across the track must jump the \
+             value near its max (10.0), not leave it at the initial 5.0 \
+             a missed hit would"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn escape_cancels_an_in_progress_slider_drag() {
+        // #580/#598 review: `apply_escape_press` already cancelled an
+        // in-progress scroll-thumb drag; a slider drag needs the exact
+        // same cancellation so a later stray release can't resolve
+        // against a drag Escape was supposed to have ended.
+        use mikui_core::components::{Mikui as CoreMikui, Slider};
+
+        let core = CoreMikui::new().child(Slider::new().min(0.0).max(10.0).value(0.0));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the slider must produce a hit-test entry");
+        let press = crate::types::Point::new(
+            hit.rect.origin.x + hit.rect.size.width / 2.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+        assert!(app.slider_drag.is_some(), "the press must begin a drag");
+
+        assert!(
+            app.apply_escape_press(),
+            "Escape must report a change when it cancels an in-progress slider drag"
+        );
+        assert!(
+            app.slider_drag.is_none(),
+            "Escape must clear the in-progress slider drag"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_a_slider_blurs_a_previously_focused_text_field() {
+        // #580/#598 review follow-up: `begin_slider_drag`/`end_slider_drag`
+        // sit *before* `handle_mouse_press`/`handle_mouse_release`'s own
+        // text-field blur/focus-sync logic — mirroring
+        // `begin_scroll_thumb_drag`/`end_scroll_thumb_drag`'s identical
+        // early return is correct for a scrollbar thumb (not a focusable
+        // form control, same as a real native scrollbar) but was wrong
+        // for a `Slider`: unlike a scrollbar, a real `<input
+        // type="range">` *is* an interactive form control, and clicking
+        // one blurs whatever else was focused the same way clicking any
+        // other control does. Before this fix, a focused `TextField`
+        // silently stayed focused through a slider click elsewhere, so
+        // subsequent typing kept editing it.
+        use mikui_core::components::{Mikui as CoreMikui, Slider, TextField};
+
+        let core = CoreMikui::new()
+            .child(TextField::new("hi"))
+            .child(Slider::new().min(0.0).max(10.0).value(0.0));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.core
+            .as_ref()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .focus_text_field(field);
+        app.focused_node = Some(field);
+        app.rebuild_scene_from_tree();
+
+        let slider_hit = *app
+            .hit_tests
+            .iter()
+            .find(|h| h.node != field)
+            .expect("the slider must also produce a hit-test entry");
+        let press = crate::types::Point::new(
+            slider_hit.rect.origin.x + slider_hit.rect.size.width / 2.0,
+            slider_hit.rect.origin.y + slider_hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+        assert!(
+            app.handle_mouse_release(press),
+            "a release that blurs a focused text field must report a \
+             change, so the caller rebuilds + redraws to reflect it"
+        );
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        assert_eq!(
+            core_ref.tree().focused_text_field(),
+            None,
+            "pressing and releasing on a slider must blur an unrelated \
+             previously-focused text field, the same as clicking any \
+             other non-text-field control does"
+        );
+        assert_eq!(
+            app.focused_node, None,
+            "the Tab-focus ring must likewise clear"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_toggle_with_no_on_change_still_flips_visually_on_click() {
+        // #580 (advisor round): `activate` returns `None` both when
+        // nothing flipped (disabled/wrong node) and when it flipped but
+        // has no registered handler — the two must not collapse into the
+        // same "no redraw" behavior. `fire_action`'s `is_toggle` branch
+        // now marks the tree dirty and returns `true` unconditionally
+        // once `activate` has run, specifically so a toggle with no
+        // `on_change` still redraws — it does *not* rely on
+        // `update_armed_node`'s own "pressed" visual-feedback tracking
+        // (#366), which is Button-only and stays `false` for a toggle's
+        // press/release either way.
+        use mikui_core::components::{Mikui as CoreMikui, Toggle};
+
+        let core = CoreMikui::new().child(Toggle::new().checked(false));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the toggle must produce a hit-test entry");
+        let press = crate::types::Point::new(
+            hit.rect.origin.x + hit.rect.size.width / 2.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+
+        app.handle_mouse_press(press, now);
+        assert!(
+            app.handle_mouse_release(press),
+            "fire_action's is_toggle branch must report a redraw \
+             unconditionally once activate has run, even with no \
+             on_change registered to fire"
+        );
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(hit.node).unwrap().kind else {
+            panic!("expected a Custom toggle node")
+        };
+        assert_eq!(
+            props["checked"],
+            serde_json::json!(true),
+            "a toggle with no on_change must still flip on click"
         );
     }
 
@@ -9276,6 +10050,250 @@ mod tests {
         assert_eq!(f.caret, "not-an-email".len());
     }
 
+    // ---- #459: caret blink restarts on a click-driven caret reposition
+    // within an already-focused field, even though focus itself doesn't
+    // change ----
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_to_a_new_caret_position_in_an_already_focused_field_restarts_the_blink() {
+        // The regression this issue exists for: `handle_text_field_focus_click`'s
+        // own blink restart only fires on a genuine focus transition
+        // (`changed && newly_focused`) — a second click elsewhere *within*
+        // a field that's already focused moves the caret via
+        // `begin_text_field_drag` but never touches that gate, so before
+        // this fix the blink anchor never restarted here.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        let first = crate::types::Point::new(text_rect.origin.x, text_rect.origin.y);
+        let t0 = std::time::Instant::now();
+        assert!(app.handle_mouse_press(first, t0));
+        app.handle_mouse_release(first);
+        assert_eq!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            Some(field),
+            "precondition: the field is now focused"
+        );
+
+        // Backdate the anchor well into the blink-off half-period, then
+        // click again — past the double-click interval, so this is a
+        // fresh plain click, not a word-select — at a DIFFERENT x within
+        // the same, already-focused field.
+        app.caret_blink_anchor = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(
+                mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS + 250,
+            ))
+            .expect("backdating under a second never underflows");
+        assert!(
+            !mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "sanity: the backdated anchor must actually land in the off phase"
+        );
+
+        let second = crate::types::Point::new(
+            text_rect.origin.x + text_rect.size.width,
+            text_rect.origin.y,
+        );
+        let t1 = t0 + WgpuApp::DOUBLE_CLICK_INTERVAL + std::time::Duration::from_millis(1);
+        assert!(app.handle_mouse_press(second, t1));
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_ne!(f.caret, 0, "sanity: the caret actually moved");
+        drop(core_ref);
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a click-driven caret move within an already-focused field \
+             must restart the blink exactly like a focus transition does"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_at_the_current_caret_position_does_not_restart_the_blink() {
+        // #459 review follow-up: the fix is keyed on `set_text_field_value`'s
+        // own "did anything actually change" signal, not a blanket reset on
+        // every click — a click that lands exactly where the caret already
+        // is must leave a still-running blink phase alone.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        let press = crate::types::Point::new(text_rect.origin.x, text_rect.origin.y);
+        let t0 = std::time::Instant::now();
+        assert!(app.handle_mouse_press(press, t0));
+        app.handle_mouse_release(press);
+
+        app.caret_blink_anchor = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(
+                mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS + 250,
+            ))
+            .expect("backdating under a second never underflows");
+        let anchor_before = app.caret_blink_anchor;
+
+        // Same spot, past the double-click interval — a second plain
+        // click that resolves to the exact same caret offset as before.
+        let t1 = t0 + WgpuApp::DOUBLE_CLICK_INTERVAL + std::time::Duration::from_millis(1);
+        app.handle_mouse_press(press, t1);
+
+        assert_eq!(
+            app.caret_blink_anchor, anchor_before,
+            "a click that doesn't move the caret must not restart the blink"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn double_clicking_in_an_already_focused_field_restarts_the_blink() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("not-an-email"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        let advance = mikui_text::GLYPH_ADVANCE_PX
+            * mikui_text::bitmap_scale(app.theme.input(true).text_style.font_size_px);
+        let press =
+            crate::types::Point::new(text_rect.origin.x + 9.5 * advance, text_rect.origin.y);
+        let t0 = std::time::Instant::now();
+        assert!(app.handle_mouse_press(press, t0));
+        app.handle_mouse_release(press);
+
+        app.caret_blink_anchor = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(
+                mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS + 250,
+            ))
+            .expect("backdating under a second never underflows");
+        assert!(!mikui_runtime::animation::caret_visible(
+            app.caret_blink_anchor.elapsed()
+        ));
+
+        let t1 = t0 + std::time::Duration::from_millis(50);
+        assert!(app.handle_mouse_press(press, t1));
+
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a double-click word-select within an already-focused field \
+             must restart the blink"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn triple_clicking_in_an_already_focused_field_restarts_the_blink() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("not-an-email"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        let press = crate::types::Point::new(text_rect.origin.x, text_rect.origin.y);
+        let t0 = std::time::Instant::now();
+        assert!(app.handle_mouse_press(press, t0));
+        app.handle_mouse_release(press);
+        let t1 = t0 + std::time::Duration::from_millis(50);
+        assert!(app.handle_mouse_press(press, t1));
+        app.handle_mouse_release(press);
+
+        app.caret_blink_anchor = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(
+                mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS + 250,
+            ))
+            .expect("backdating under a second never underflows");
+        assert!(!mikui_runtime::animation::caret_visible(
+            app.caret_blink_anchor.elapsed()
+        ));
+
+        let t2 = t1 + std::time::Duration::from_millis(50);
+        assert!(app.handle_mouse_press(press, t2));
+
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a triple-click select-all within an already-focused field \
+             must restart the blink"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn dragging_a_selection_restarts_the_blink_as_the_caret_moves() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+
+        let drag = app.begin_text_field_drag(Some(field), text_rect.origin.x);
+        app.text_field_drag = drag;
+
+        app.caret_blink_anchor = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(
+                mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS + 250,
+            ))
+            .expect("backdating under a second never underflows");
+        assert!(!mikui_runtime::animation::caret_visible(
+            app.caret_blink_anchor.elapsed()
+        ));
+
+        assert!(
+            app.extend_text_field_drag_selection(text_rect.origin.x + text_rect.size.width + 100.0)
+        );
+
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "extending a drag selection must restart the blink as the \
+             caret's own end of the selection moves"
+        );
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn typing_into_a_focused_text_field_updates_its_value_and_caret() {
@@ -9749,6 +10767,365 @@ mod tests {
             panic!("expected TextField")
         };
         assert_eq!(f.value, "hi");
+    }
+
+    // ---- #459: caret blink restarts once a clipboard cut/paste mutation
+    // actually succeeds ----
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn backdate_caret_blink_into_the_off_phase(app: &mut WgpuApp) {
+        app.caret_blink_anchor = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(
+                mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS + 250,
+            ))
+            .expect("backdating under a second never underflows");
+        assert!(
+            !mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "sanity: the backdated anchor must actually land in the off phase"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_x_restarts_the_caret_blink_once_the_delete_actually_applies() {
+        // The regression this issue exists for: neither
+        // `apply_clipboard_paste_to_core` nor
+        // `delete_focused_text_field_selection_if_unchanged` ever touched
+        // the blink anchor — they're free functions closing only over a
+        // cloned `Rc<RefCell<Mikui>>`, never `&mut WgpuApp` — so a
+        // successful cut used to leave a stale blink phase behind even
+        // though it just changed what the caret is sitting next to.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("x".into())),
+            Some(true)
+        );
+
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a successful cut must restart the blink"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_x_with_a_rejected_copy_does_not_restart_the_caret_blink() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        host.copy_should_fail.set(true);
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+        let anchor_before = app.caret_blink_anchor;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("x".into())),
+            Some(false)
+        );
+
+        assert_eq!(
+            app.caret_blink_anchor, anchor_before,
+            "a cut that never actually deleted anything must not restart the blink"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_v_restarts_the_caret_blink_once_the_paste_actually_applies() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        *host.paste_result.borrow_mut() = Some(Ok("bye".to_string()));
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("v".into())),
+            Some(true)
+        );
+
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a successful paste must restart the blink"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_v_with_an_empty_clipboard_does_not_restart_the_caret_blink() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        *host.paste_result.borrow_mut() = Some(Ok(String::new()));
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+        let anchor_before = app.caret_blink_anchor;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("v".into())),
+            Some(false)
+        );
+
+        assert_eq!(
+            app.caret_blink_anchor, anchor_before,
+            "an empty-clipboard paste that applied nothing must not restart the blink"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_c_never_restarts_the_caret_blink() {
+        // Ctrl+C never mutates the field — nothing for the caret to have
+        // visibly moved alongside, so unlike Ctrl+X/Ctrl+V it must not
+        // restart the blink.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+        let anchor_before = app.caret_blink_anchor;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("c".into())),
+            Some(false)
+        );
+
+        assert_eq!(app.caret_blink_anchor, anchor_before);
+    }
+
+    /// Test-only [`mikui_core::platform::PlatformHost`] that never calls
+    /// back synchronously (#459 review follow-up) — unlike
+    /// `RecordingPlatformHost`, which always resolves its callback before
+    /// `copy_to_clipboard_then`/`paste_from_clipboard` returns, this one
+    /// *captures* the callback and does nothing else, so the test itself
+    /// controls exactly when (if ever) it fires via
+    /// `resolve_pending_copy`/`resolve_pending_paste`. Exists because
+    /// `PlatformHost`'s own doc explicitly permits a host to defer
+    /// completion arbitrarily — a host that always happens to call back
+    /// synchronously (every real host this crate ships today) can never
+    /// exercise that case, and `try_clipboard_shortcut`'s own immediate
+    /// drain-on-dispatch alone would silently miss it.
+    #[cfg(not(target_arch = "wasm32"))]
+    type PendingCopyCallback = Box<dyn FnOnce(Result<(), mikui_core::error::MikuiError>)>;
+    #[cfg(not(target_arch = "wasm32"))]
+    type PendingPasteCallback = Box<dyn FnOnce(Result<String, mikui_core::error::MikuiError>)>;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[derive(Default)]
+    struct DeferredPlatformHost {
+        pending_copy: RefCell<Option<PendingCopyCallback>>,
+        pending_paste: RefCell<Option<PendingPasteCallback>>,
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl DeferredPlatformHost {
+        /// Fires whatever `copy_to_clipboard_then` callback is currently
+        /// captured, simulating the real OS write settling an arbitrary
+        /// amount of time (at least one event-loop tick, in these tests)
+        /// after it was dispatched. Panics if nothing is pending — every
+        /// test using this double dispatches first.
+        fn resolve_pending_copy(&self, result: Result<(), mikui_core::error::MikuiError>) {
+            let callback = self
+                .pending_copy
+                .borrow_mut()
+                .take()
+                .expect("a copy_to_clipboard_then callback must be pending to resolve");
+            callback(result);
+        }
+
+        /// Same as [`Self::resolve_pending_copy`], for the
+        /// `paste_from_clipboard` callback.
+        fn resolve_pending_paste(&self, result: Result<String, mikui_core::error::MikuiError>) {
+            let callback = self
+                .pending_paste
+                .borrow_mut()
+                .take()
+                .expect("a paste_from_clipboard callback must be pending to resolve");
+            callback(result);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl mikui_core::platform::PlatformHost for DeferredPlatformHost {
+        fn copy_to_clipboard(&self, _text: &str) -> Result<(), mikui_core::error::MikuiError> {
+            Ok(())
+        }
+
+        fn copy_to_clipboard_then(
+            &self,
+            _text: &str,
+            callback: Box<dyn FnOnce(Result<(), mikui_core::error::MikuiError>)>,
+        ) {
+            *self.pending_copy.borrow_mut() = Some(callback);
+        }
+
+        fn share(
+            &self,
+            _request: mikui_core::platform::ShareRequest,
+        ) -> Result<(), mikui_core::error::MikuiError> {
+            Ok(())
+        }
+
+        fn paste_from_clipboard(
+            &self,
+            callback: Box<dyn FnOnce(Result<String, mikui_core::error::MikuiError>)>,
+        ) {
+            *self.pending_paste.borrow_mut() = Some(callback);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_x_restarts_the_caret_blink_even_when_the_delete_callback_is_genuinely_deferred() {
+        // The regression this review follow-up exists for: the original
+        // #459 fix only drained the pending-restart flag once, right
+        // after dispatch — correct for every native `PlatformHost` this
+        // crate ships (all synchronous today) but silently wrong for a
+        // host that defers completion, which `PlatformHost`'s own doc
+        // explicitly allows. `DeferredPlatformHost` never calls back on
+        // its own, so dispatch alone must NOT restart the blink; only
+        // once the test resolves the callback (simulating a tick later)
+        // and a subsequent `on_about_to_wait_tick` runs must the restart
+        // actually happen.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(DeferredPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+        let anchor_after_dispatch_only = app.caret_blink_anchor;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("x".into())),
+            Some(false),
+            "nothing has actually deleted yet — the callback hasn't run"
+        );
+        assert_eq!(
+            app.caret_blink_anchor, anchor_after_dispatch_only,
+            "dispatch alone, with no callback having fired, must not \
+             restart the blink"
+        );
+        {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+                panic!("expected TextField")
+            };
+            assert_eq!(f.value, "hi", "sanity: nothing deleted yet");
+        }
+
+        // Simulate the real OS clipboard write settling a tick later.
+        host.resolve_pending_copy(Ok(()));
+        {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+                panic!("expected TextField")
+            };
+            assert_eq!(f.value, "", "the deferred callback must still delete");
+        }
+        // The callback itself can't touch `self` — only the next tick
+        // drains the pending flag it set.
+        assert_eq!(
+            app.caret_blink_anchor, anchor_after_dispatch_only,
+            "resolving the callback alone, before any tick, must not \
+             restart the blink yet either"
+        );
+
+        app.on_about_to_wait_tick();
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a deferred cut's restart must land on the very next tick \
+             once its callback finally resolves"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_v_restarts_the_caret_blink_even_when_the_paste_callback_is_genuinely_deferred() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(DeferredPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+        let anchor_after_dispatch_only = app.caret_blink_anchor;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("v".into())),
+            Some(false),
+            "nothing has actually pasted yet — the callback hasn't run"
+        );
+        assert_eq!(
+            app.caret_blink_anchor, anchor_after_dispatch_only,
+            "dispatch alone, with no callback having fired, must not \
+             restart the blink"
+        );
+
+        // Simulate the real OS clipboard read settling a tick later.
+        host.resolve_pending_paste(Ok("bye".to_string()));
+        {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+                panic!("expected TextField")
+            };
+            assert_eq!(f.value, "bye", "the deferred callback must still paste");
+        }
+        assert_eq!(
+            app.caret_blink_anchor, anchor_after_dispatch_only,
+            "resolving the callback alone, before any tick, must not \
+             restart the blink yet either"
+        );
+
+        app.on_about_to_wait_tick();
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a deferred paste's restart must land on the very next tick \
+             once its callback finally resolves"
+        );
     }
 
     /// #447 review regression: `try_clipboard_shortcut` used to match on

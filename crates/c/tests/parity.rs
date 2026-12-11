@@ -367,6 +367,129 @@ fn scroll_area_child_produces_byte_identical_snapshots_in_rust_and_c() {
     assert_eq!(rust_json, c_json);
 }
 
+/// #592: `mikui_app_text_field_child` must snapshot byte-identically to
+/// the Rust reference builder — the same parity gate every other node
+/// kind already has to clear, extended to the `TextField` shape the
+/// selector-based interaction driver's `set_value`/`set_focus` operate
+/// on.
+#[test]
+fn text_field_child_produces_byte_identical_snapshots_in_rust_and_c() {
+    let rust_json = {
+        let mut tree = mikui_runtime::AppTree::new();
+        let root = tree.root();
+        tree.push_text_field(root, "hello", "Email", "", false, false, None)
+            .unwrap();
+        TreeSnapshot::of(&tree).to_json()
+    };
+
+    // SAFETY: single-threaded test; every pointer comes from a
+    // `Box::into_raw`/`CString` we own and free/drop within this scope.
+    let c_json = unsafe {
+        let app = mikui_app_new();
+        let root = mikui_app_root(app);
+        let value = CString::new("hello").unwrap();
+        let placeholder = CString::new("Email").unwrap();
+        let empty = CString::new("").unwrap();
+        mikui_app_text_field_child(
+            app,
+            root,
+            value.as_ptr(),
+            placeholder.as_ptr(),
+            empty.as_ptr(),
+            0,
+            0,
+            ptr::null(),
+        );
+        let json_ptr = mikui_app_snapshot_json(app);
+        assert!(!json_ptr.is_null());
+        let json = CStr::from_ptr(json_ptr).to_str().unwrap().to_string();
+        mikui_free_error_message(json_ptr);
+        mikui_app_free(app);
+        json
+    };
+
+    assert_eq!(rust_json, c_json);
+}
+
+/// #592: the selector-based interaction driver, exercised through the C
+/// FFI, must reach the exact same `AppTree` mutations as the Rust
+/// reference `mikui_runtime::interact` calls — `mikui_app_resolve`/
+/// `_set_value`/`_set_focus` against a `TextField` built through each
+/// binding's own surface.
+#[test]
+fn set_value_and_set_focus_produce_byte_identical_snapshots_in_rust_and_c() {
+    let rust_json = {
+        let mut tree = mikui_runtime::AppTree::new();
+        let root = tree.root();
+        let field = tree
+            .push_text_field(root, "", "Email", "", false, false, None)
+            .unwrap();
+        mikui_runtime::interact::set_value(
+            &mut tree,
+            mikui_runtime::interact::Selector::Placeholder("Email"),
+            "hello@example.com",
+        )
+        .unwrap();
+        mikui_runtime::interact::set_focus(&mut tree, mikui_runtime::interact::Selector::Id(field))
+            .unwrap();
+        TreeSnapshot::of(&tree).to_json()
+    };
+
+    // SAFETY: single-threaded test; every pointer comes from a
+    // `Box::into_raw`/`CString` we own and free/drop within this scope.
+    let c_json = unsafe {
+        let app = mikui_app_new();
+        let root = mikui_app_root(app);
+        let empty = CString::new("").unwrap();
+        let placeholder = CString::new("Email").unwrap();
+        let field = mikui_app_text_field_child(
+            app,
+            root,
+            empty.as_ptr(),
+            placeholder.as_ptr(),
+            empty.as_ptr(),
+            0,
+            0,
+            ptr::null(),
+        );
+        assert_ne!(field, invalid_node_for_test());
+
+        let value = CString::new("hello@example.com").unwrap();
+        let selector = MikuiSelector {
+            kind: MIKUI_SELECTOR_PLACEHOLDER,
+            text: placeholder.as_ptr(),
+            id: field,
+        };
+        let result = mikui_app_set_value(app, selector, value.as_ptr());
+        assert!(matches!(result.code, MikuiErrorCode::MikuiSuccess));
+
+        let id_selector = MikuiSelector {
+            kind: MIKUI_SELECTOR_ID,
+            text: ptr::null(),
+            id: field,
+        };
+        let result = mikui_app_set_focus(app, id_selector);
+        assert!(matches!(result.code, MikuiErrorCode::MikuiSuccess));
+
+        let json_ptr = mikui_app_snapshot_json(app);
+        assert!(!json_ptr.is_null());
+        let json = CStr::from_ptr(json_ptr).to_str().unwrap().to_string();
+        mikui_free_error_message(json_ptr);
+        mikui_app_free(app);
+        json
+    };
+
+    assert_eq!(rust_json, c_json);
+    assert!(c_json.contains("hello@example.com"));
+}
+
+fn invalid_node_for_test() -> MikuiNodeId {
+    MikuiNodeId {
+        index: u32::MAX,
+        generation: u32::MAX,
+    }
+}
+
 #[test]
 fn snapshot_is_deterministic_across_repeated_construction() {
     // Sanity: building the same tree twice must produce the same JSON.

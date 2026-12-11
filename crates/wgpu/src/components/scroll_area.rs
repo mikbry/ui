@@ -139,25 +139,59 @@ pub fn scroll_area_regions(
     // here, since the real one (below) is computed *from* `track_rect`,
     // which this margin itself still has to produce — using it directly
     // would be circular. Two bounds break the cycle without iterating:
-    // `margin` can never exceed `corner_radius` or the `min_thumb_len`
-    // cap regardless of what radius assumption produced it (both are
-    // plain upper bounds on the `.min`/`.max` chain below, true for any
-    // input), so the smallest `track_rect.size.height` this call could
-    // possibly produce — pessimistic, but always at least as small as
-    // the real one — is `viewport_rect`'s height less twice that
-    // worst-case margin. `ScrollState::thumb_len` is non-decreasing in
-    // its `track_len` argument, so running that same pessimistic height
+    // `margin` can never exceed `corner_radius` or `margin_cap` (below)
+    // regardless of what radius assumption produced it (both are plain
+    // upper bounds on the `.min`/`.max` chain below, true for any input),
+    // so the smallest `track_rect.size.height` this call could possibly
+    // produce — pessimistic, but always at least as small as the real
+    // one — is `viewport_rect`'s height less twice that worst-case
+    // margin. `ScrollState::thumb_len` is non-decreasing in its
+    // `track_len` argument, so running that same pessimistic height
     // through it yields a `thumb_len` that's likewise never larger than
     // the real, final one — safe to clamp the radius against.
-    let margin_upper_bound = corner_radius
-        .max(0.0)
-        .min(((viewport_rect.size.height - min_thumb_len).max(0.0) * 0.5).max(0.0));
+    //
+    // #536 finding 1: `margin_cap` used to be the same `min_thumb_len`-
+    // derived term in both uses below regardless of viewport height — it
+    // protects a full, un-shrunk `min_thumb_len` thumb from ever having
+    // to compete with the margin for space. But a viewport shorter than
+    // `min_thumb_len` can never draw that thumb size anyway
+    // (`ScrollState::thumb_len` floors it at `min(min_thumb_len,
+    // track_len * 0.75)`, never the untouched `min_thumb_len` itself once
+    // `track_len < min_thumb_len`), so that cap forced `margin` to `0` —
+    // giving away *all* corner clearance to protect a thumb size that
+    // was never going to exist (reproduced: a `w-80 h-6` `ScrollArea`'s
+    // 22px viewport against a 24px `min_thumb_len` zeroed the margin
+    // outright, letting the compact thumb cover (315.5, 1.5), inside the
+    // container's own 8px-radius border band).
+    //
+    // The fix shrinks the thumb instead, but only where a straight
+    // (non-curved) band actually exists to shrink *into* — a viewport at
+    // most `2 * corner_radius` tall is curved corner-to-corner with no
+    // straight run at all (#513 round 8's own short-viewport/large-radius
+    // regression test: 12px tall against an 8px radius), so no margin,
+    // however small the thumb, could produce genuine clearance there;
+    // keeping round 8's original cap in that regime sacrifices the
+    // (unreachable) clearance for drag travel instead, exactly as before.
+    // Once the viewport *is* taller than `2 * corner_radius`, the only
+    // real constraint left is geometric (`margin` can't exceed half the
+    // viewport, or the track would go negative) — not `min_thumb_len`,
+    // which the thumb-shrinking path below already handles on its own.
+    let margin_cap = if viewport_rect.size.height > corner_radius.max(0.0) * 2.0 {
+        corner_radius
+            .max(0.0)
+            .min((viewport_rect.size.height * 0.5).max(0.0))
+    } else {
+        corner_radius
+            .max(0.0)
+            .min(((viewport_rect.size.height - min_thumb_len).max(0.0) * 0.5).max(0.0))
+    };
+    let margin_upper_bound = margin_cap;
     let track_len_lower_bound = (viewport_rect.size.height - margin_upper_bound * 2.0).max(0.0);
     let thumb_len_lower_bound = state.thumb_len(track_len_lower_bound, min_thumb_len);
     let pill_radius_lower_bound = track_width.min(thumb_len_lower_bound) * 0.5;
     let margin = (corner_radius - pill_radius_lower_bound)
         .max(0.0)
-        .min(((viewport_rect.size.height - min_thumb_len).max(0.0) * 0.5).max(0.0));
+        .min(margin_cap);
     let margined_viewport = viewport_rect.inset(Insets::symmetric(0.0, margin));
     let track_rect = Rect::new(
         Point::new(
@@ -462,5 +496,181 @@ mod tests {
             regions.thumb_rect,
             regions.track_rect
         );
+    }
+
+    /// Ground-truth corner-clearance check shared by the #536 regression
+    /// tests below: samples points all the way around the thumb's own
+    /// rendered rounded corner (not just its center-to-center distance —
+    /// a margin that overshoots the *exact* minimal value moves the
+    /// thumb's corner center past the container's own corner center,
+    /// which `assert_corner_circle_contained` above would wrongly flag
+    /// even though every point on that corner is still provably inside;
+    /// `rect_contains_rounded` is the same point-in-rounded-rect test the
+    /// real renderer's hit-testing uses) and checks each is actually
+    /// inside the container's rounded box via [`crate::types::
+    /// rect_contains_rounded`] — the same test real hit-testing and
+    /// painting correctness rest on, not a simplified circle-in-circle
+    /// approximation that only holds when the margin happens to be
+    /// *exactly* the minimal value.
+    fn assert_thumb_corner_clears_container(
+        viewport_rect: Rect,
+        corner_radius: f32,
+        thumb_rect: Rect,
+        thumb_radius: f32,
+        at_top: bool,
+        label: &str,
+    ) {
+        use crate::types::{rect_contains_rounded, CornerRadii};
+        let corner_center = if at_top {
+            Point::new(
+                thumb_rect.width_end() - thumb_radius,
+                thumb_rect.origin.y + thumb_radius,
+            )
+        } else {
+            Point::new(
+                thumb_rect.width_end() - thumb_radius,
+                thumb_rect.height_end() - thumb_radius,
+            )
+        };
+        let samples = 400;
+        for i in 0..samples {
+            let theta = i as f32 / samples as f32 * std::f32::consts::TAU;
+            let point = Point::new(
+                corner_center.x + thumb_radius * theta.cos(),
+                corner_center.y + thumb_radius * theta.sin(),
+            );
+            assert!(
+                rect_contains_rounded(viewport_rect, CornerRadii::all(corner_radius), point),
+                "{label}: the thumb's own rounded corner pokes outside the \
+                 container's rounded corner at sampled point {point:?} \
+                 (corner circle center {corner_center:?}, thumb radius \
+                 {thumb_radius}, container radius {corner_radius}, \
+                 viewport {viewport_rect:?})"
+            );
+        }
+    }
+
+    /// #536 finding 1: a `w-80 h-6` `ScrollArea`'s 22px content viewport
+    /// (24px minus the 1px hairline border on each side) is shorter than
+    /// this crate's own 24px `min_thumb_len` default — the bug this round
+    /// found zeroed the corner-clearance margin outright whenever that
+    /// happened, regardless of `corner_radius`, even though 22px
+    /// comfortably clears `2 * corner_radius` (14px here) and so has a
+    /// genuine straight band to clear into. The fix shrinks the thumb
+    /// below `min_thumb_len` instead, preserving corner clearance and
+    /// leaving real drag travel.
+    #[test]
+    fn compact_viewport_shorter_than_min_thumb_len_still_clears_rounded_corners() {
+        let track_width = 8.0;
+        let corner_radius = 7.0;
+        let min_thumb_len = 24.0;
+        let viewport_rect = Rect::new(Point::new(0.0, 0.0), Size::new(320.0, 22.0));
+
+        let mut state = ScrollState::new(100_000.0, viewport_rect.size.height);
+        let regions_top = scroll_area_regions(
+            viewport_rect,
+            track_width,
+            corner_radius,
+            &state,
+            min_thumb_len,
+        );
+        assert!(
+            regions_top.thumb_rect.size.height < regions_top.track_rect.size.height - 0.01,
+            "the compact thumb must still leave genuine drag travel: thumb {:?}, track {:?}",
+            regions_top.thumb_rect,
+            regions_top.track_rect
+        );
+        let thumb_radius_top = track_width.min(regions_top.thumb_rect.size.height) * 0.5;
+        assert_thumb_corner_clears_container(
+            viewport_rect,
+            corner_radius,
+            regions_top.thumb_rect,
+            thumb_radius_top,
+            true,
+            "top scroll extreme",
+        );
+
+        state.scroll_to_end();
+        let regions_bottom = scroll_area_regions(
+            viewport_rect,
+            track_width,
+            corner_radius,
+            &state,
+            min_thumb_len,
+        );
+        let thumb_radius_bottom = track_width.min(regions_bottom.thumb_rect.size.height) * 0.5;
+        assert_thumb_corner_clears_container(
+            viewport_rect,
+            corner_radius,
+            regions_bottom.thumb_rect,
+            thumb_radius_bottom,
+            false,
+            "bottom scroll extreme",
+        );
+    }
+
+    /// #536 finding 1 regression sweep: every viewport height in the
+    /// feasible band (`> 2 * corner_radius`, where a genuine straight
+    /// segment exists to clear into) must get real corner clearance *and*
+    /// leave real drag travel — not just the single 22px height finding 1
+    /// originally reported.
+    #[test]
+    fn every_viewport_height_above_twice_the_corner_radius_clears_corners_with_travel() {
+        let track_width = 8.0;
+        let corner_radius = 7.0;
+        let min_thumb_len = 24.0;
+
+        // 2 * corner_radius = 14.0 — every height here is strictly above
+        // that feasibility threshold.
+        for height_px in [15, 16, 18, 20, 22, 30, 45, 60] {
+            let height = height_px as f32;
+            let viewport_rect = Rect::new(Point::new(0.0, 0.0), Size::new(320.0, height));
+            let mut state = ScrollState::new(100_000.0, height);
+
+            let regions_top = scroll_area_regions(
+                viewport_rect,
+                track_width,
+                corner_radius,
+                &state,
+                min_thumb_len,
+            );
+            assert!(
+                regions_top.track_rect.size.height > 0.0,
+                "height {height}: track must never collapse to zero"
+            );
+            assert!(
+                regions_top.thumb_rect.size.height < regions_top.track_rect.size.height - 0.01,
+                "height {height}: thumb must leave genuine drag travel: thumb {:?}, track {:?}",
+                regions_top.thumb_rect,
+                regions_top.track_rect
+            );
+            let thumb_radius_top = track_width.min(regions_top.thumb_rect.size.height) * 0.5;
+            assert_thumb_corner_clears_container(
+                viewport_rect,
+                corner_radius,
+                regions_top.thumb_rect,
+                thumb_radius_top,
+                true,
+                &format!("height {height}, top scroll extreme"),
+            );
+
+            state.scroll_to_end();
+            let regions_bottom = scroll_area_regions(
+                viewport_rect,
+                track_width,
+                corner_radius,
+                &state,
+                min_thumb_len,
+            );
+            let thumb_radius_bottom = track_width.min(regions_bottom.thumb_rect.size.height) * 0.5;
+            assert_thumb_corner_clears_container(
+                viewport_rect,
+                corner_radius,
+                regions_bottom.thumb_rect,
+                thumb_radius_bottom,
+                false,
+                &format!("height {height}, bottom scroll extreme"),
+            );
+        }
     }
 }

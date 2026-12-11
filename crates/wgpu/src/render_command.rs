@@ -72,6 +72,13 @@ pub enum RenderLane {
     /// stack from these instead of drawing anything, then scissors every
     /// later drawable lane's draw calls to the result.
     Clip,
+    /// `Primitive::PushTransform`/`Primitive::PopTransform` markers (#267).
+    /// Same "carries no geometry, forces a run boundary" shape as `Clip`:
+    /// the renderer updates its active rotation/scale/opacity stack from
+    /// these instead of drawing anything, then applies the result to every
+    /// later drawable lane's geometry/alpha until the matching
+    /// `PopTransform`.
+    Transform,
 }
 
 /// One ordered draw command: a lane plus the contiguous `Scene::primitives`
@@ -95,6 +102,8 @@ pub enum RenderCommand {
     Shadow(Range<usize>),
     /// Clip markers (#336) for `primitives[range]`.
     Clip(Range<usize>),
+    /// Transform markers (#267) for `primitives[range]`.
+    Transform(Range<usize>),
 }
 
 impl RenderCommand {
@@ -109,6 +118,7 @@ impl RenderCommand {
             RenderCommand::Image(_) => RenderLane::Image,
             RenderCommand::Shadow(_) => RenderLane::Shadow,
             RenderCommand::Clip(_) => RenderLane::Clip,
+            RenderCommand::Transform(_) => RenderLane::Transform,
         }
     }
 
@@ -122,7 +132,8 @@ impl RenderCommand {
             | RenderCommand::Backdrop(r)
             | RenderCommand::Image(r)
             | RenderCommand::Shadow(r)
-            | RenderCommand::Clip(r) => r.clone(),
+            | RenderCommand::Clip(r)
+            | RenderCommand::Transform(r) => r.clone(),
         }
     }
 
@@ -136,6 +147,7 @@ impl RenderCommand {
             RenderLane::Image => RenderCommand::Image(range),
             RenderLane::Shadow => RenderCommand::Shadow(range),
             RenderLane::Clip => RenderCommand::Clip(range),
+            RenderLane::Transform => RenderCommand::Transform(range),
         }
     }
 }
@@ -182,6 +194,12 @@ pub fn classify_primitive(primitive: &Primitive) -> RenderLane {
         Primitive::PushClip(_) | Primitive::PushSelectionPass(_, _) | Primitive::PopClip => {
             RenderLane::Clip
         }
+        // Transform markers (#267) get their own lane for the same reason
+        // Clip markers do: they carry no geometry of their own, and giving
+        // them a dedicated lane forces a run boundary at every transform
+        // change, so a drawable lane's coalesced primitive range is never
+        // pushed/popped mid-range — see `RenderLane::Transform`'s own doc.
+        Primitive::PushTransform(_) | Primitive::PopTransform => RenderLane::Transform,
     }
 }
 
@@ -480,6 +498,7 @@ mod tests {
                 scale_px_per_unit: 1.0,
                 color: [1.0, 1.0, 1.0, 1.0],
                 cap_height_px: f32::INFINITY,
+                rotation: 0.0,
             })
         };
 
@@ -571,6 +590,7 @@ mod tests {
             scale_px_per_unit: 1.0,
             color: [1.0, 1.0, 1.0, 1.0],
             cap_height_px: f32::INFINITY,
+            rotation: 0.0,
         });
 
         // UI, VectorPath, SlugGlyph, VectorPath, UI — five ordered commands on

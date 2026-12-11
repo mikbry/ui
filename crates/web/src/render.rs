@@ -180,6 +180,21 @@ pub fn render_tree(
     // doc), so this happens here — after every `render_node` call above
     // has returned — rather than inline in `apply_aria_attributes`.
     resolve_native_label_associations(document, &wrapper)?;
+    // #267 review follow-up: the root's own `transform` was accepted by
+    // `set_rotation`/`set_scale`/`set_opacity` but never rendered — this
+    // wrapper is the one DOM element that owns *every* one of the root's
+    // children, so it is this backend's own equivalent of `render_node`'s
+    // per-node `transform_css` application, below. Always a freshly
+    // created element with only `wrapper_class` set so far, so
+    // `merge_style`'s "append, don't replace" rule never actually has
+    // anything to merge with here — called anyway, for the same reason
+    // `render_node` always does: a caller that one day passes an
+    // already-styled wrapper must not get silently clobbered.
+    if let Some(css) = transform_css(&root.transform) {
+        let style = merge_style(wrapper.get_attribute("style").as_deref(), css);
+        wrapper.set_attribute("style", &style)?;
+        ensure_transformable_box(document, &wrapper, &root.transform)?;
+    }
     Ok(wrapper)
 }
 
@@ -259,6 +274,36 @@ fn render_node(
         NodeKind::Button(b) => render_button(tree, node, b, document, owner)?,
         NodeKind::TextField(f) => render_text_field(node, f, document, owner)?,
         NodeKind::Image(img) => render_image(node, img, document)?,
+        // `"badge"` (#580) is special-cased here, before the registry
+        // dispatch below, for the same reason `render_button`/`render_image`
+        // are hard-wired rather than going through `WebRendererRegistry`:
+        // this closure needs `node` itself (to merge the author's own
+        // `class`, matching `.card`/`.scroll-area`'s "preserve user classes"
+        // treatment above) which `CustomWebRenderable::render_custom`'s
+        // public signature does not carry. It is still a plain
+        // `NodeKind::Custom` node on the wire — `mikui_core::components::
+        // Badge` lowers to the exact same `"badge"` schema
+        // `mikui_wgpu::bridge::builtins::BadgeRenderer` already parses
+        // (#192), so this is `mikui-web`'s half of #580, not a new schema.
+        NodeKind::Custom { type_name, props } if type_name == "badge" => {
+            render_badge(node, props, document)?
+        }
+        // `"toggle"` (#580) is special-cased for the same reason `"badge"`
+        // above is, plus one more: unlike `Badge`, it needs `id` and
+        // `owner` to install an `onchange` handler that writes back to
+        // *this exact* tree (the same `'static` closure-capture story
+        // `render_button`'s own `onclick` doc comment explains in full).
+        NodeKind::Custom { type_name, props } if type_name == "toggle" => {
+            render_toggle(node, id, props, document, owner)?
+        }
+        // `"slider"`/`"segmented_select"` (#580/#598) are special-cased for
+        // the same `id`/`owner` reason `"toggle"` above is.
+        NodeKind::Custom { type_name, props } if type_name == "slider" => {
+            render_slider(node, id, props, document, owner)?
+        }
+        NodeKind::Custom { type_name, props } if type_name == "segmented_select" => {
+            render_segmented_select(node, id, props, document, owner)?
+        }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
             // do not recurse automatically because a Custom may want to
@@ -280,6 +325,28 @@ fn render_node(
     };
     if apply_generic_aria {
         apply_aria_attributes(&element, node)?;
+    }
+    // #267: applied uniformly after the `NodeKind` match (every arm's own
+    // element, not re-derived per kind) rather than threaded into each arm
+    // above — a node's rotation/scale/opacity is independent of what kind
+    // of node it is, so there is exactly one place to apply it. `None` for
+    // the identity transform every node starts with, so an untransformed
+    // node gets no `style` attribute at all — zero behavior change for
+    // every tree that never calls `set_rotation`/`set_scale`/`set_opacity`.
+    //
+    // Review follow-up: appended to, never *replacing*, any `style` the
+    // element already carries. Every built-in arm above starts from a
+    // freshly created element with no inline style of its own, but
+    // `NodeKind::Custom` hands back whatever element a downstream
+    // `CustomWebRenderable` built — which may already have its own
+    // `style` (e.g. an explicit width/position/background a custom
+    // widget needs). Overwriting the whole attribute would silently wipe
+    // those declarations out the moment the node's transform went
+    // non-identity.
+    if let Some(css) = transform_css(&node.transform) {
+        let style = merge_style(element.get_attribute("style").as_deref(), css);
+        element.set_attribute("style", &style)?;
+        ensure_transformable_box(document, &element, &node.transform)?;
     }
     Ok(element)
 }
@@ -436,6 +503,832 @@ fn has_wrapping_label_ancestor(input: &Element) -> bool {
         current = el.parent_element();
     }
     false
+}
+
+/// Append `css` to `existing`'s own `style` attribute value rather than
+/// replacing it outright (#267 review follow-up) — both `render_node`
+/// (above) and `render_tree`'s own root-transform application share this,
+/// since each can hand back an element that already carries a `style`
+/// attribute the new declaration must not clobber. Extracted as pure Rust,
+/// with no `Document`/`Element` of its own, specifically so this merge rule
+/// can be unit tested natively — unlike the DOM-touching call sites around
+/// it (see `tests::` module doc for why those need `tests/web_smoke.rs`'s
+/// `wasm_bindgen_test` harness instead).
+fn merge_style(existing: Option<&str>, css: String) -> String {
+    match existing {
+        Some(existing) if !existing.is_empty() => {
+            let separator = if existing.trim_end().ends_with(';') {
+                " "
+            } else {
+                "; "
+            };
+            format!("{existing}{separator}{css}")
+        }
+        _ => css,
+    }
+}
+
+/// The `data-*` attribute [`ensure_transformable_box`] stamps on an element
+/// that needs the CSS fallback [`ensure_transform_fallback_stylesheet`]
+/// injects — kept as a `const` so the Rust-side marking and the CSS
+/// attribute-selector that reads it back can never drift apart.
+const TRANSFORM_MARKER_ATTR: &str = "data-mikui-transform";
+
+/// `id` of the single `<style>` [`ensure_transform_fallback_stylesheet`]
+/// injects into `<head>` — used only to make that injection idempotent.
+const TRANSFORM_FALLBACK_STYLE_ID: &str = "mikui-transform-fallback-style";
+
+/// Review follow-up (#267): CSS `transform` (`rotate()`/`scale()`) is a
+/// documented no-op on a non-replaced *inline* box — the spec's own
+/// wording, not a browser quirk — so a `rotation`/`scale` applied to an
+/// element whose resolved `display` is plain `inline` (the built-in
+/// `"badge"` `<span>`'s own browser default, since neither this crate's
+/// opt-in `DEFAULT_COMPONENT_CSS` nor the UA stylesheet gives it one) was
+/// silently swallowed: `set_scale(badge, 0.0)` left it fully visible.
+/// `opacity` has no such restriction (it applies to inline boxes fine), so
+/// this only triggers for an active rotation/scale.
+///
+/// **Round 2 of this fix (review follow-up):** round 1 checked the
+/// element's resolved `display` via `getComputedStyle` right here, inline.
+/// That check could never fire — `render_node`/`render_tree` build every
+/// element bottom-up while fully detached from `document` (the caller only
+/// attaches the finished subtree *after* `render_tree` returns, e.g.
+/// `high_level::Mikui::run`'s own `renderer().append_child(&wrapper)`), and
+/// per the CSSOM spec `getComputedStyle` on an element that "is not being
+/// rendered" returns an empty `CSSStyleDeclaration` — every property,
+/// `display` included, reads back `""`, never `"inline"`. The round-1 fix
+/// shipped untested against a real browser and silently never applied.
+///
+/// Fixed by moving the decision to pure, connection-independent
+/// information — the element's own tag name, checked via
+/// [`is_naturally_inline_tag`] — and the actual *application* to a single
+/// CSS rule ([`ensure_transform_fallback_stylesheet`]) built to lose to
+/// *any* other author rule touching `display`, regardless of load order.
+///
+/// Two attempts at that rule failed empirically against
+/// `transformed_toggle_keeps_its_own_inline_flex_display`
+/// (`tests/transform_attrs.rs`, run for real in headless Chrome each time,
+/// not just compiled) before landing on the one below:
+///
+/// 1. **Wrapped in `@layer mikui-transform-fallback { ... }`, appended to
+///    `<head>`.** Lost: `styles.css` wraps `DEFAULT_COMPONENT_CSS` *itself*
+///    in `@layer mikui-defaults { ... }`, so `.toggle`'s own
+///    `:where(.toggle) { display: inline-flex; }` is a named-layer rule
+///    too — and for two named layers, cross-layer priority for
+///    normal-weight declarations goes to whichever layer's name was
+///    declared **later** in the document. Appending means ours loads
+///    after `DEFAULT_COMPONENT_CSS` has typically already loaded, so ours
+///    was the later-declared layer, and ours won.
+/// 2. **Unwrapped `:where([data-mikui-transform]) { ... }`, prepended as
+///    `<head>`'s first child.** Lost the same way, for the opposite
+///    reason: an element with no `@layer` at all is unconditionally
+///    treated as being in the cascade's implicit *final* layer, which
+///    always outranks every named layer regardless of specificity or
+///    source order — so being unlayered alone made ours win over
+///    `.toggle`'s layered rule, no matter where in `<head>` it sat.
+///
+/// The fix needs *both* properties attempt 1 and attempt 2 each got half
+/// right: it must be inside a **named layer** (unlike attempt 2), so an
+/// unlayered host rule — no `@layer` at all, e.g. a plain example
+/// stylesheet's `.badge.parity-badge { display: inline-flex; }` — always
+/// outranks it regardless of order; and that layer's name must be
+/// **prepended**, not appended (unlike attempt 1), so it is always the
+/// *first*-declared layer in the document. Layer order is fixed by each
+/// name's first appearance, not by when its content happens to run or
+/// load, so forcing our own layer's declaration to the very front of
+/// `<head>` — regardless of whether this function runs before or after a
+/// host loads its own CSS — guarantees `mikui-transform-fallback` is
+/// always the earliest-declared (hence lowest-priority) layer, and
+/// `mikui-defaults`, or any other named layer a host later declares,
+/// always outranks it. A plain `<span>` with no competing rule at all
+/// still beats the UA stylesheet's own `display: inline` default, since
+/// any author-origin rule, layered or not, outranks the separate,
+/// lower-priority UA origin.
+fn ensure_transformable_box(
+    document: &Document,
+    element: &Element,
+    transform: &mikui_runtime::Transform,
+) -> Result<(), JsValue> {
+    if transform.rotation == 0.0 && transform.scale == 1.0 {
+        return Ok(());
+    }
+    if !is_naturally_inline_tag(&element.tag_name()) {
+        return Ok(());
+    }
+    ensure_transform_fallback_stylesheet(document)?;
+    element.set_attribute(TRANSFORM_MARKER_ATTR, "")?;
+    Ok(())
+}
+
+/// HTML tags whose UA-default `display` is a non-replaced *inline* box —
+/// exactly the box CSS `transform` is a documented no-op on (see
+/// [`ensure_transformable_box`]'s own doc). Checked by tag name rather than
+/// `getComputedStyle`, which needs a connected element to resolve anything
+/// at all. Not exhaustive over every inline HTML element, just the ones a
+/// built-in renderer in this module — `"badge"`'s `<span>`, `"toggle"`'s
+/// `<label>` wrapper — or a plausible downstream `NodeKind::Custom` one
+/// actually produces; `Element::tag_name()` is always upper-case for an
+/// HTML-namespace element, so the comparison is too.
+fn is_naturally_inline_tag(tag_name: &str) -> bool {
+    matches!(
+        tag_name,
+        "SPAN"
+            | "A"
+            | "LABEL"
+            | "B"
+            | "I"
+            | "EM"
+            | "STRONG"
+            | "SMALL"
+            | "U"
+            | "SUB"
+            | "SUP"
+            | "ABBR"
+            | "CITE"
+            | "CODE"
+            | "MARK"
+            | "Q"
+            | "TIME"
+            | "VAR"
+            | "KBD"
+            | "SAMP"
+    )
+}
+
+/// Idempotently injects the one CSS rule [`ensure_transformable_box`]'s
+/// `data-mikui-transform` marker needs to actually take effect — see that
+/// function's own doc for why a runtime `getComputedStyle` check can't do
+/// this job instead, and for why the rule is unlayered, zero-specificity,
+/// and *prepended* rather than appended. Guarded by
+/// [`TRANSFORM_FALLBACK_STYLE_ID`] so calling this once per transformed
+/// node (the common case) only ever creates and inserts the `<style>`
+/// element the first time, regardless of how many times
+/// `render_node`/`render_tree` call it across however many trees share one
+/// `document`.
+fn ensure_transform_fallback_stylesheet(document: &Document) -> Result<(), JsValue> {
+    if document
+        .get_element_by_id(TRANSFORM_FALLBACK_STYLE_ID)
+        .is_some()
+    {
+        return Ok(());
+    }
+    let style = document.create_element("style")?;
+    style.set_id(TRANSFORM_FALLBACK_STYLE_ID);
+    style.set_text_content(Some(&format!(
+        "@layer mikui-transform-fallback {{ :where([{TRANSFORM_MARKER_ATTR}]) {{ display: inline-block; }} }}"
+    )));
+    let head = document.head().ok_or_else(|| {
+        JsValue::from_str("document has no <head> to inject the transform fallback stylesheet into")
+    })?;
+    head.insert_before(&style, head.first_child().as_ref())?;
+    Ok(())
+}
+
+/// Build `id`'s inline `style` attribute value for its `#267`
+/// rotation/scale/opacity (`None` for the identity transform every node
+/// starts with) — the one deliberate exception to this module's "styling
+/// flows through CSS classes, not inline `style`" convention (ADR 0015).
+/// That convention holds for `padding`/`color`/etc., which are each a
+/// finite, themeable set of utility classes (`p-4`, `bg-primary`, …); a
+/// rotation/scale/opacity set from live host state every frame (a
+/// needle-style indicator with no animation curve, just a value) has no
+/// such finite set to route through — a `rotate-23deg` class generated on
+/// the fly for every distinct angle a host ever sets would just be a less
+/// direct way of writing the same inline style this function builds.
+///
+/// CSS's `rotate()`/`scale()` both default `transform-origin` to the
+/// element's own box center (`50% 50%`), which is exactly the "node's own
+/// laid-out rect center" pivot [`mikui_runtime::Transform`]'s own doc
+/// comment specifies — so this never sets `transform-origin` explicitly;
+/// the browser's default already matches the contract. `rotation` is
+/// already radians (same unit the contract stores), and CSS's `rad` angle
+/// unit takes that value verbatim — no degree conversion needed.
+///
+/// `opacity` is emitted as `calc(var(--mikui-disabled-opacity, 1) * …)`,
+/// not a plain number (#267 review follow-up): an inline `style` always
+/// outranks a class/pseudo-class rule in specificity, so a disabled
+/// `Button`/`TextField`'s own CSS dim (`styles.css`'s `button.btn:disabled`/
+/// `.text-field:disabled`, which set that same custom property rather than
+/// `opacity` directly for exactly this reason) would otherwise be replaced
+/// outright by this inline value instead of multiplying with it — e.g.
+/// nudging a disabled control's `set_opacity` from `1.0` to `0.99` would
+/// make it read back *more* opaque than its disabled dim alone, not
+/// slightly less. `var(..., 1)`'s fallback keeps this a no-op multiply on
+/// every element that carries no such custom property.
+fn transform_css(transform: &mikui_runtime::Transform) -> Option<String> {
+    if transform.is_identity() {
+        return None;
+    }
+    let mut css = String::new();
+    if transform.rotation != 0.0 || transform.scale != 1.0 {
+        css.push_str("transform:");
+        if transform.rotation != 0.0 {
+            css.push_str(&format!(" rotate({}rad)", transform.rotation));
+        }
+        if transform.scale != 1.0 {
+            css.push_str(&format!(" scale({})", transform.scale));
+        }
+        css.push(';');
+    }
+    if transform.opacity != 1.0 {
+        if !css.is_empty() {
+            css.push(' ');
+        }
+        css.push_str(&format!(
+            "opacity:calc(var(--mikui-disabled-opacity, 1) * {});",
+            transform.opacity
+        ));
+    }
+    // `is_identity()` already returned early unless at least one field
+    // differs from the default, so one of the two blocks above always ran.
+    debug_assert!(!css.is_empty());
+    Some(css)
+}
+
+#[cfg(test)]
+mod transform_css_tests {
+    use super::transform_css;
+    use mikui_runtime::Transform;
+
+    #[test]
+    fn identity_produces_no_style() {
+        assert_eq!(transform_css(&Transform::default()), None);
+    }
+
+    #[test]
+    fn rotation_only() {
+        let t = Transform {
+            rotation: 1.5,
+            ..Transform::default()
+        };
+        assert_eq!(
+            transform_css(&t),
+            Some("transform: rotate(1.5rad);".to_string())
+        );
+    }
+
+    #[test]
+    fn scale_only() {
+        let t = Transform {
+            scale: 2.0,
+            ..Transform::default()
+        };
+        assert_eq!(transform_css(&t), Some("transform: scale(2);".to_string()));
+    }
+
+    #[test]
+    fn opacity_only() {
+        let t = Transform {
+            opacity: 0.5,
+            ..Transform::default()
+        };
+        assert_eq!(
+            transform_css(&t),
+            Some("opacity:calc(var(--mikui-disabled-opacity, 1) * 0.5);".to_string())
+        );
+    }
+
+    #[test]
+    fn rotation_and_scale_combine_in_one_transform_declaration() {
+        let t = Transform {
+            rotation: 1.0,
+            scale: 0.5,
+            ..Transform::default()
+        };
+        assert_eq!(
+            transform_css(&t),
+            Some("transform: rotate(1rad) scale(0.5);".to_string())
+        );
+    }
+
+    #[test]
+    fn rotation_scale_and_opacity_all_combine() {
+        let t = Transform {
+            rotation: 1.0,
+            scale: 2.0,
+            opacity: 0.25,
+        };
+        assert_eq!(
+            transform_css(&t),
+            Some(
+                "transform: rotate(1rad) scale(2); opacity:calc(var(--mikui-disabled-opacity, 1) * 0.25);"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn negative_rotation_is_preserved() {
+        let t = Transform {
+            rotation: -0.5,
+            ..Transform::default()
+        };
+        assert_eq!(
+            transform_css(&t),
+            Some("transform: rotate(-0.5rad);".to_string())
+        );
+    }
+}
+
+#[cfg(test)]
+mod merge_style_tests {
+    use super::merge_style;
+
+    #[test]
+    fn no_existing_style_returns_the_new_css_verbatim() {
+        assert_eq!(
+            merge_style(None, "opacity:0.5;".to_string()),
+            "opacity:0.5;"
+        );
+    }
+
+    #[test]
+    fn empty_existing_style_returns_the_new_css_verbatim() {
+        assert_eq!(
+            merge_style(Some(""), "opacity:0.5;".to_string()),
+            "opacity:0.5;"
+        );
+    }
+
+    #[test]
+    fn existing_style_without_a_trailing_semicolon_gets_a_separating_semicolon() {
+        assert_eq!(
+            merge_style(Some("color: red"), "opacity:0.5;".to_string()),
+            "color: red; opacity:0.5;"
+        );
+    }
+
+    #[test]
+    fn existing_style_with_a_trailing_semicolon_gets_only_a_space() {
+        assert_eq!(
+            merge_style(Some("color: red;"), "opacity:0.5;".to_string()),
+            "color: red; opacity:0.5;"
+        );
+    }
+
+    #[test]
+    fn existing_style_with_trailing_whitespace_after_the_semicolon_is_still_detected() {
+        assert_eq!(
+            merge_style(Some("color: red;  "), "opacity:0.5;".to_string()),
+            "color: red;   opacity:0.5;"
+        );
+    }
+}
+
+/// Render a `"badge"` `NodeKind::Custom` node (#580) as a `<span>` carrying
+/// semantic class names — `badge badge-{variant}[ badge-sm]`, mirroring the
+/// `.btn`/`.btn-{variant}` convention [`render_button`] already
+/// establishes. Like `Button`'s own variant colors, the actual chrome is an
+/// application-level CSS concern (see `examples/shadcn-parity/mikui.css`'s
+/// `.btn-primary` etc.) rather than something `DEFAULT_COMPONENT_CSS`
+/// ships — `crates/web/styles.css` only carries *structural* opt-in
+/// defaults (`.card`, `.text-field`, …), never per-variant color recipes.
+/// A badge has no children (same leaf shape as `mikui_wgpu::components::
+/// badge`), so this never recurses.
+fn render_badge(
+    node: &mikui_runtime::Node,
+    props: &serde_json::Value,
+    document: &Document,
+) -> Result<Element, JsValue> {
+    let label = props
+        .get("label")
+        .and_then(|v| v.as_str())
+        .unwrap_or("badge");
+    let variant = props
+        .get("variant")
+        .and_then(|v| v.as_str())
+        .unwrap_or("default");
+    let size = props
+        .get("size")
+        .and_then(|v| v.as_str())
+        .unwrap_or("default");
+
+    let variant_class = match variant {
+        "destructive" => "badge-destructive",
+        "outline" => "badge-outline",
+        "secondary" => "badge-secondary",
+        "ghost" => "badge-ghost",
+        "link" => "badge-link",
+        // Unknown variant strings fall back to "default", mirroring
+        // `mikui_wgpu::bridge::builtins::badge_variant`'s own fallback.
+        _ => "badge-default",
+    };
+
+    let mut class = format!("badge {variant_class}");
+    if size == "sm" {
+        class.push_str(" badge-sm");
+    }
+    if !node.class.raw().is_empty() {
+        class.push(' ');
+        class.push_str(node.class.raw());
+    }
+
+    let el = document.create_element("span")?;
+    el.set_class_name(&class);
+    el.set_text_content(Some(label));
+    Ok(el)
+}
+
+/// Render a `"toggle"` `NodeKind::Custom` node (#580) as a real
+/// `<input type="checkbox" role="switch">`, labeled `<label>` wrapper.
+///
+/// Unlike every other backend's activation path (console Space/Enter,
+/// `mikui-wgpu`'s click dispatch), this one leans on the *browser's own*
+/// native checkbox click-to-flip semantics — the same choice this crate
+/// already makes for `TextField`'s typing and `ScrollArea`'s scrolling —
+/// rather than replaying the click through `mikui_core::headless::Toggle`
+/// by hand. The `onchange` handler still calls `mikui_core::components::
+/// toggle::activate` (via [`sync_toggle`]) so the tree's own `checked` prop
+/// and `on_change` firing go through the *same* single write-back path
+/// every other backend uses — it's how the native click gets reflected
+/// back into the tree, not a second implementation of the flip itself
+/// (`activate`'s flip and the browser's native toggle agree by
+/// construction: both start from the same `checked` value).
+fn render_toggle(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+    let checked = props
+        .get("checked")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let wrapper = document.create_element("label")?;
+    let class = if node.class.raw().is_empty() {
+        "toggle".to_string()
+    } else {
+        format!("toggle {}", node.class.raw())
+    };
+    wrapper.set_class_name(&class);
+
+    let input = document
+        .create_element("input")?
+        .dyn_into::<web_sys::HtmlInputElement>()?;
+    input.set_type("checkbox");
+    input.set_class_name("toggle-input");
+    input.set_checked(checked);
+    input.set_disabled(disabled);
+    // shadcn's `Switch` is semantically a switch, not a plain checkbox.
+    input.set_attribute("role", "switch")?;
+
+    // Same "no handler installed on a disabled control" choice
+    // `render_button` makes — native `disabled` already suppresses the
+    // click/change event entirely.
+    if !disabled {
+        let owner = Rc::clone(owner);
+        let node_index = id.index();
+        let node_generation = id.generation();
+        let onchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_toggle(&owner, node_index, node_generation);
+        }) as Box<dyn FnMut(_)>);
+        input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
+        onchange.forget();
+    }
+
+    wrapper.append_child(&input)?;
+    if !label.is_empty() {
+        let text = document.create_element("span")?;
+        text.set_class_name("toggle-label");
+        text.set_text_content(Some(label));
+        wrapper.append_child(&text)?;
+    }
+    Ok(wrapper)
+}
+
+/// Drive `mikui_core::components::toggle::activate` for the `"toggle"`
+/// node at `(index, generation)` in `owner`, then fire whichever action it
+/// returns — the `onchange` half of [`render_toggle`]'s write-back,
+/// mirroring [`fire_action`]'s own per-mount `owner` clone and the same
+/// `'static` closure-capture reason (#305) [`sync_text_field`] documents.
+fn sync_toggle(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) {
+    let id = NodeId::from_raw(index, generation);
+    let action = mikui_core::components::toggle::activate(&mut owner.borrow_mut(), id);
+    let Some(action_id) = action else {
+        return;
+    };
+    let mut ctx = owner.borrow().actions().fire(action_id);
+    if ctx.is_dirty() {
+        owner.borrow_mut().mark_dirty();
+    }
+    ctx.drain_emitted();
+}
+
+/// Render a `"slider"` `NodeKind::Custom` node (#580/#598) as a real
+/// `<input type="range">`.
+///
+/// Leans on the browser's own native range-slider click/drag pointer
+/// handling — the same "native primitive" choice [`render_toggle`] makes
+/// for `checkbox`/`switch` — rather than replaying pointer events through
+/// `mikui_core::headless::Slider` by hand. Listens on `oninput` (fires on
+/// every drag tick), not `onchange` (fires once on release): `Slider` has
+/// no `on_change`/action to fire at all (see `mikui_core::components::
+/// Slider`'s own doc), so there is nothing a release-only listener would
+/// buy over a live one — a live `oninput` keeps the tree's own `value`
+/// prop (what a sibling reading the `NodeId` back would see) from lagging
+/// a whole drag behind what the user is already looking at on screen.
+/// Keyboard handling is *not* left to the browser (see the `onkeydown`
+/// listener below) — `step="any"` always being in effect leaves the
+/// browser with no real grid to step by on its own, so every keypress is
+/// replayed through core's own entry points instead.
+fn render_slider(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    // `mikui_core::headless::Slider` stores everything as `f32` — read
+    // back and cast to `f32` *before* formatting for the native element,
+    // not just `.as_f64()`: `serde_json::json!(f32_value)` widens to
+    // `f64` with that `f32`'s own binary noise along for the ride (e.g.
+    // `0.1_f32` widens to `0.10000000149011612_f64`), and formatting that
+    // noisy `f64` directly into `min`/`max`/`value` would carry it into
+    // the DOM. `f32`'s `Display` always produces the shortest decimal that
+    // round-trips back to the same `f32` (`0.1_f32.to_string()` is exactly
+    // `"0.1"`), which is what the native element needs to agree with
+    // core's. `step` itself is never read here any more — see the
+    // `input.set_step("any")` call below for why.
+    let min = props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    let max = props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+    let value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let input = document
+        .create_element("input")?
+        .dyn_into::<web_sys::HtmlInputElement>()?;
+    input.set_type("range");
+    let class = if node.class.raw().is_empty() {
+        "slider".to_string()
+    } else {
+        format!("slider {}", node.class.raw())
+    };
+    input.set_class_name(&class);
+    input.set_min(&min.to_string());
+    input.set_max(&max.to_string());
+    // Always `"any"`, never the real `step` — see this function's own doc
+    // above the (now unconditional) `onkeydown` handler below for why: the
+    // alternative (classifying a grid as "even" and trusting the native
+    // `step` only then) was a tolerance heuristic over `f32` arithmetic,
+    // and #598 review round 2 found a real `min`/`max`/`step` triple it
+    // misclassified (min=0, max=10.0005, step=1 — gap 0.0005 under the
+    // 1e-3 tolerance, so wrongly "aligned"). Driving every interaction
+    // through `mikui_core::headless::Slider`'s own snapping unconditionally
+    // (this input's `step` never constrains anything; `oninput`/
+    // `onkeydown` below do all the real discretization) has no
+    // classification to get wrong.
+    input.set_step("any");
+    input.set_value(&value.to_string());
+    input.set_disabled(disabled);
+
+    // Same "no handler installed on a disabled control" choice
+    // `render_toggle` makes.
+    if !disabled {
+        let node_index = id.index();
+        let node_generation = id.generation();
+        let owner_for_input = Rc::clone(owner);
+        let oninput = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let Some(target) = event.target() else {
+                return;
+            };
+            let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() else {
+                return;
+            };
+            let Ok(dragged_value) = input.value().parse::<f64>() else {
+                return;
+            };
+            sync_slider(
+                &owner_for_input,
+                node_index,
+                node_generation,
+                &input,
+                dragged_value,
+            );
+        }) as Box<dyn FnMut(_)>);
+        input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
+        oninput.forget();
+
+        // With `step="any"` always in effect now (see above), the
+        // browser's own arrow/Home/End/PageUp/PageDown handling no longer
+        // agrees with `mikui_core::headless::Slider`'s real step — its
+        // fallback granularity for an unstepped range is an
+        // implementation-defined guess, not `step`, so left alone it can
+        // get keyboard users stuck re-landing on the same snapped value
+        // every press. Replay the same keys through core's own entry
+        // points instead, exactly as every other backend's keyboard path
+        // already does, and reflect the result back into the control
+        // ourselves — installed unconditionally (not gated on whether the
+        // grid happens to already line up evenly), the same reasoning
+        // `step="any"` above is now set unconditionally for.
+        let owner = Rc::clone(owner);
+        let onkeydown = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
+            let id = NodeId::from_raw(node_index, node_generation);
+            let mut tree = owner.borrow_mut();
+            match event.key().as_str() {
+                "ArrowRight" | "ArrowUp" => {
+                    mikui_core::components::slider::increment(&mut tree, id)
+                }
+                "ArrowLeft" | "ArrowDown" => {
+                    mikui_core::components::slider::decrement(&mut tree, id)
+                }
+                "PageUp" => mikui_core::components::slider::page_increment(&mut tree, id),
+                "PageDown" => mikui_core::components::slider::page_decrement(&mut tree, id),
+                "Home" => mikui_core::components::slider::jump_to_min(&mut tree, id),
+                "End" => mikui_core::components::slider::jump_to_max(&mut tree, id),
+                _ => return,
+            }
+            event.prevent_default();
+            let Some(node) = tree.get(id) else {
+                return;
+            };
+            let mikui_runtime::NodeKind::Custom { props, .. } = &node.kind else {
+                return;
+            };
+            let Some(new_value) = props
+                .get("value")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+            else {
+                return;
+            };
+            let Some(target) = event.target() else {
+                return;
+            };
+            let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() else {
+                return;
+            };
+            input.set_value(&new_value.to_string());
+        }) as Box<dyn FnMut(_)>);
+        input.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
+        onkeydown.forget();
+    }
+
+    Ok(input.into())
+}
+
+/// Drive `mikui_core::components::slider::set_value` for the `"slider"`
+/// node at `(index, generation)` in `owner` — the `oninput` half of
+/// [`render_slider`]'s write-back. No action to fire (unlike
+/// [`sync_toggle`]/[`sync_segmented_select`]): `Slider` has no
+/// `on_change` at all.
+fn sync_slider(
+    owner: &Rc<RefCell<AppTree>>,
+    index: u32,
+    generation: u32,
+    input: &web_sys::HtmlInputElement,
+    dragged_value: f64,
+) {
+    let id = NodeId::from_raw(index, generation);
+    mikui_core::components::slider::set_value(&mut owner.borrow_mut(), id, dragged_value as f32);
+
+    // `set_value` just snapped `dragged_value` through `mikui_core::
+    // headless::Slider::snap` and wrote the *authoritative* result back
+    // into the tree's own `value` prop — not necessarily `dragged_value`
+    // itself (every value this headless type ever stores is already
+    // grid-aligned except possibly `min`/`max`, by that function's own
+    // design). Read it back and reflect it into the native control: with
+    // `step="any"` always in effect now (see `render_slider`'s own doc),
+    // `input.value()` is otherwise the *raw*, continuous position the
+    // pointer landed on, not the discretized one the rest of the
+    // application now considers this slider's value — e.g. one real-world
+    // drag tick can land between two step points, which `oninput` must
+    // still visibly snap to one of them, the same as a native
+    // step-constrained input would (just computed by us, not the browser,
+    // now that the native `step` never does any grid-snapping at all).
+    let tree = owner.borrow();
+    let Some(node) = tree.get(id) else {
+        return;
+    };
+    let mikui_runtime::NodeKind::Custom { props, .. } = &node.kind else {
+        return;
+    };
+    let authoritative_value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    input.set_value(&authoritative_value.to_string());
+}
+
+/// Render a `"segmented_select"` `NodeKind::Custom` node (#580/#598) as a
+/// `role="radiogroup"` of `role="radio"` buttons — one per option,
+/// `aria-checked` on the selected one — the W3C APG single-select
+/// "radio group" pattern, matching the exactly-one-selected semantics
+/// `mikui_core::headless::SegmentedSelect` already enforces (unlike a
+/// multi-select `aria-pressed` toggle-button group). Click-driven only
+/// (no arrow-key roving tabindex yet), same scope `render_toggle`'s
+/// click-only web wiring keeps.
+///
+/// `mikui-web`'s DOM mode has no tree-driven re-render yet (`Mikui::run`'s
+/// own module doc: "full re-render is a Sprint 5+ follow-up") — unlike
+/// `render_toggle`'s native checkbox, which flips its own `checked` state
+/// without any help, a `role="radio"` button has no native checked state
+/// of its own. So each option's `onclick` updates every sibling's
+/// `aria-checked` directly (via the shared `buttons` list below) rather
+/// than relying on a redraw that doesn't happen yet — the new value is
+/// always just the clicked option's own index, since `segmented_select::
+/// select` always writes the exact index it's given (clamped, but every
+/// index here is already in range).
+fn render_segmented_select(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let options: Vec<String> = props
+        .get("options")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let group = document.create_element("div")?;
+    let class = if node.class.raw().is_empty() {
+        "segmented-select".to_string()
+    } else {
+        format!("segmented-select {}", node.class.raw())
+    };
+    group.set_class_name(&class);
+    group.set_attribute("role", "radiogroup")?;
+
+    let mut buttons = Vec::with_capacity(options.len());
+    for (option_index, option) in options.iter().enumerate() {
+        let button = document
+            .create_element("button")?
+            .dyn_into::<web_sys::HtmlButtonElement>()?;
+        button.set_type("button");
+        button.set_class_name("segmented-select-option");
+        button.set_text_content(Some(option));
+        button.set_attribute("role", "radio")?;
+        button.set_attribute(
+            "aria-checked",
+            if option_index == selected {
+                "true"
+            } else {
+                "false"
+            },
+        )?;
+        button.set_disabled(disabled);
+        group.append_child(&button)?;
+        buttons.push(button);
+    }
+
+    if !disabled {
+        let buttons = Rc::new(buttons);
+        for (option_index, button) in buttons.iter().enumerate() {
+            let owner = Rc::clone(owner);
+            let buttons = Rc::clone(&buttons);
+            let node_index = id.index();
+            let node_generation = id.generation();
+            let onclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                sync_segmented_select(&owner, node_index, node_generation, option_index);
+                for (i, sibling) in buttons.iter().enumerate() {
+                    let checked = if i == option_index { "true" } else { "false" };
+                    let _ = sibling.set_attribute("aria-checked", checked);
+                }
+            }) as Box<dyn FnMut(_)>);
+            button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
+            onclick.forget();
+        }
+    }
+
+    Ok(group)
+}
+
+/// Drive `mikui_core::components::segmented_select::select` for the
+/// `"segmented_select"` node at `(index, generation)` in `owner`, then
+/// fire whichever action it returns — the `onclick` half of
+/// [`render_segmented_select`]'s write-back, mirroring [`sync_toggle`].
+/// The visual `aria-checked` update is the caller's own responsibility
+/// (see [`render_segmented_select`]'s doc for why) — this only drives the
+/// tree write-back and action firing.
+fn sync_segmented_select(
+    owner: &Rc<RefCell<AppTree>>,
+    index: u32,
+    generation: u32,
+    option_index: usize,
+) {
+    let id = NodeId::from_raw(index, generation);
+    let action =
+        mikui_core::components::segmented_select::select(&mut owner.borrow_mut(), id, option_index);
+    let Some(action_id) = action else {
+        return;
+    };
+    let mut ctx = owner.borrow().actions().fire(action_id);
+    if ctx.is_dirty() {
+        owner.borrow_mut().mark_dirty();
+    }
+    ctx.drain_emitted();
 }
 
 fn render_button(

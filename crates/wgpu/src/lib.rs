@@ -78,12 +78,25 @@ pub mod app;
 pub mod bridge;
 pub mod builder;
 pub mod components;
+// A real, hand-rolled caller of `input_router::InputRouter`'s modal-stack
+// contract (#385 PR review, expanding scope rather than deferring to a new
+// issue — see that module's own doc comment for why) — unlike every other
+// field in this crate, `InputRouter` itself had no production caller
+// anywhere in the workspace before this. Backend-neutral like
+// `input_router` itself, so `mikui-web`'s wasm32 canvas path can own one
+// directly.
+pub mod confirm_dialog;
 // Headless parity/conformance snapshot builder (#577): attaches computed
 // layout boxes + idle-state theme values to a `mikui_runtime` tree
 // snapshot. See this module's own doc comment for the exact scope.
 pub mod conformance;
 pub mod high_level;
-#[cfg(not(target_arch = "wasm32"))]
+// Backend-neutral on every target as of #385 (the winit-specific half of
+// its own contract — `WindowEvent`, `PhysicalKey`, … — is gated inside the
+// module itself, mirroring `pointer.rs`'s `update_cursor`/`update_cursor_raw`
+// split), so a wasm32 host (`mikui-web`'s webgpu canvas path) can depend on
+// `InputRouter` directly rather than re-deriving its modal-stack/Tab-trap
+// contract from scratch.
 pub mod input_router;
 pub mod pointer;
 pub mod prelude;
@@ -120,7 +133,8 @@ pub use app::WgpuApp;
 pub use bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererRegistry};
 pub use high_level::Mikui;
 pub use pointer::{
-    cursor_for_hit, hit_test, text_field_caret_hit, ClickHit, PointerCursor, PointerState,
+    cursor_for_hit, dispatch_custom_click, hit_test, text_field_caret_hit,
+    text_field_word_click_hit, ClickHit, PointerCursor, PointerState,
 };
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::capture::{capture_scene_rgba, capture_scene_rgba_with_slug_weights};

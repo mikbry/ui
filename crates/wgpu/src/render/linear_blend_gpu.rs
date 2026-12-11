@@ -70,7 +70,7 @@ fn render_center_pixel(clear: wgpu::Color, fill: Color) -> [u8; 4] {
             fill,
         ),
     ];
-    let vertices = gui_vertices(&quad, W as f32, H as f32);
+    let vertices = gui_vertices(&quad, W as f32, H as f32, None);
     let buffer = renderer
         .device()
         .create_buffer_init(&wgpu::util::BufferInitDescriptor {

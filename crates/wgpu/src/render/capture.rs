@@ -226,6 +226,12 @@ fn draw_images(
     let commands = build_render_commands(&scene.primitives, classify_primitive);
     let mut clip_stack: Vec<super::PhysEdges> = Vec::new();
     let mut clip_logical_stack: Vec<super::LogicalEdges> = Vec::new();
+    // #267: mirrors `Renderer::render`'s own `transform_stack` — this pass
+    // derives it independently from the same deterministic primitive
+    // stream the triangle lane's own (already transform-aware)
+    // `EmbeddedRenderer::render_into` pass already consumed, same as
+    // `clip_stack` just above.
+    let mut transform_stack: Vec<crate::types::ActiveTransform> = Vec::new();
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("mikui-wgpu Offscreen Capture Image Pass"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -255,7 +261,13 @@ fn draw_images(
                         device_pixel_ratio_y,
                         target_width,
                         target_height,
+                        transform_stack.last(),
                     );
+                }
+            }
+            RenderCommand::Transform(_) => {
+                for primitive in &scene.primitives[range] {
+                    super::apply_transform_primitive(primitive, &mut transform_stack);
                 }
             }
             RenderCommand::Image(_) => {
@@ -279,6 +291,7 @@ fn draw_images(
                         placed,
                         scene.viewport.width,
                         scene.viewport.height,
+                        transform_stack.last(),
                     );
                     pass.set_scissor_rect(x, y, w, h);
                     pass.set_pipeline(&pipeline);

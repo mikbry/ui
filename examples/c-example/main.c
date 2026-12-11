@@ -63,6 +63,20 @@ int main(void) {
     mikui_app_button_child(app, button_row, "Ghost", MIKUI_BUTTON_GHOST, "", NO_CALLBACK);
     mikui_app_button_child_with_disabled(app, button_row, "Disabled", MIKUI_BUTTON_SECONDARY, "", NO_CALLBACK, 1);
 
+    /* Text field */
+    MikuiNodeId field = mikui_app_text_field_child(app, content, "", "you@example.com", "", 0, 0, NULL);
+    (void)field; /* found below by selector, not by this handle */
+
+    /* Selector-based interaction driver (#592): find and drive nodes by
+     * label/placeholder instead of the MikuiNodeId handle this file already
+     * has in scope — the same API a CI harness without that handle uses. */
+    MikuiSelector primary_by_label = { .kind = MIKUI_SELECTOR_LABEL, .text = "Primary" };
+    check_result(mikui_app_press(app, primary_by_label), "mikui_app_press(\"Primary\")");
+
+    MikuiSelector email_field = { .kind = MIKUI_SELECTOR_PLACEHOLDER, .text = "you@example.com" };
+    check_result(mikui_app_set_value(app, email_field, "demo@mikui.dev"), "mikui_app_set_value");
+    check_result(mikui_app_set_focus(app, email_field), "mikui_app_set_focus");
+
     /* Run */
     printf("Starting mikui application...\n");
     MikuiResult result = mikui_app_run_console(app);
@@ -78,6 +92,3 @@ int main(void) {
     printf("mikui C Example completed successfully!\n");
     return 0;
 }
-
-/* Silence unused-helper warning */
-static void __mikui_unused_check_result_anchor(void) { (void)check_result; }

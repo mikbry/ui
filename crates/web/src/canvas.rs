@@ -30,14 +30,36 @@
 //!   rebuild_and_render`] writes a taller one whenever the mounted tree's
 //!   natural content height exceeds it, so the element grows to fit its
 //!   content the same way ordinary page-flow content does, needing no
-//!   scroll chrome of its own. It does **not** reuse `InputRouter`
-//!   directly: that type's modal-stack/Tab-focus-trap contract is
-//!   winit-`WindowEvent`-shaped and this path has no dialog/modal surface
-//!   to trap focus inside. Tab-focus traversal (#391) instead ports
-//!   `mikui_wgpu::app::WgpuApp`'s own hand-rolled `focus_order`/
-//!   `apply_tab_press` approach (#388) directly onto [`CanvasApp`]'s
-//!   `layouts`/`focused_node` state — see [`focus_order`]/
-//!   [`next_tab_focus`]/[`CanvasApp::apply_tab_press`]'s own doc comments.
+//!   scroll chrome of its own. Its own main-tree Tab-focus traversal
+//!   (#391) still ports `mikui_wgpu::app::WgpuApp`'s own hand-rolled
+//!   `focus_order`/`apply_tab_press` approach (#388) directly onto
+//!   [`CanvasApp`]'s `layouts`/`focused_node` state, rather than through
+//!   `InputRouter` — see [`focus_order`]/[`next_tab_focus`]/
+//!   [`CanvasApp::apply_tab_press`]'s own doc comments — because that
+//!   traversal has no modal/dialog concept to begin with, not because
+//!   `InputRouter` itself was unusable here.
+//!
+//!   As of #385, `CanvasApp::confirm_dialog` *is* a real
+//!   `mikui_wgpu::input_router::InputRouter` caller: a
+//!   `mikui_wgpu::confirm_dialog::ConfirmDialogController` this module
+//!   feeds every DOM pointer/keyboard press *and* release (from the top of
+//!   [`CanvasApp::on_pointer_down`]/[`CanvasApp::on_pointer_up`]/
+//!   [`CanvasApp::on_pointer_move`]/[`CanvasApp::on_key_down`]/
+//!   `CanvasApp::on_key_up`), the same modal-stack/Escape/Tab-trap
+//!   contract the native `InputRouter` (#176/#188) exercises. This
+//!   module's own body only runs when a dialog was *not* already open
+//!   before the event and the dialog's own outcome doesn't report it
+//!   consumed either (review round 2: a press/release or a held key's OS
+//!   repeat can straddle the dialog's own close, and still be its to
+//!   swallow — see [`CanvasApp::on_pointer_down`]/[`CanvasApp::on_key_down`]'s
+//!   own doc comments for why) — nothing here opens a dialog on its own
+//!   behalf, so this addition is a no-op for every pre-#385 caller.
+//!   `CanvasHandle::debug_open_confirm_dialog` and the `shadcn-parity`
+//!   fixture's `?testConfirmDialog=1` scenario (`webgpu-smoke.mjs`) are
+//!   this PR's own proof that the wiring fires for real, not dead code:
+//!   open → Tab/Shift+Tab cycles OK/Cancel → Enter/Space or a click fires
+//!   the trapped control → a backdrop click or Escape cancels → a held
+//!   key's trailing repeat/release after any of those stays swallowed.
 //! - **The caller** (e.g. `examples/shadcn-parity`'s canvas pane): the
 //!   component tree's content, the `<canvas>` element's existence and its
 //!   own CSS otherwise, and whatever light/dark [`mikui_wgpu::WgpuTheme`]
@@ -128,12 +150,13 @@ use mikui_core::headless::TextEditState;
 use mikui_core::input::Key;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
-use mikui_wgpu::components::ScrollAreaViewport;
+use mikui_wgpu::components::{word_range_at, ScrollAreaViewport};
+use mikui_wgpu::confirm_dialog::ConfirmDialogController;
 use mikui_wgpu::{
-    clamped_physical_size, growth_target, rect_contains, text_field_caret_hit, walk_app_tree,
-    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor,
-    PointerState, Rect, Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme,
-    WheelDelta,
+    clamped_physical_size, dispatch_custom_click, growth_target, rect_contains,
+    text_field_caret_hit, text_field_word_click_hit, walk_app_tree, ClickHit, EmbeddedColorSpace,
+    EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor, PointerState, Rect, Scene,
+    ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -280,16 +303,66 @@ struct CanvasApp {
     /// repeat. Deliberately **not** cleared by [`CanvasApp::on_pointer_leave`]
     /// (codex review follow-up) — see that method's own doc.
     text_field_drag: Option<(NodeId, usize)>,
+    /// `(node, cursor, now_ms, click_count)` from the most recent
+    /// `pointerdown` that resolved to a live, enabled `TextField` (#574,
+    /// porting the native `WgpuApp::last_text_field_press` onto this
+    /// backend's own `now_ms()`-based clock rather than `std::time::
+    /// Instant`, which isn't available on `wasm32-unknown-unknown`).
+    /// `click_count` is `1`/`2`/`3`, capped at `3` — a single-line
+    /// `TextField` has nothing further to extend to past "select
+    /// everything". Compared against the *next* press by
+    /// [`CanvasApp::text_field_click_count`] to decide whether that press
+    /// continues this same click chain: same node, within
+    /// [`CanvasApp::DOUBLE_CLICK_INTERVAL_MS`]/
+    /// [`CanvasApp::DOUBLE_CLICK_RADIUS`] of this one. `None` whenever the
+    /// most recent press missed every `TextField` (or hit a disabled
+    /// one) — a miss must not let some unrelated later click on the same
+    /// field be treated as a continuation of this chain.
+    last_text_field_press: Option<(NodeId, Point, f64, u8)>,
+    /// The `TextField` that owns the in-progress press/release gesture
+    /// (#574, porting the native `WgpuApp::text_field_click_gesture`),
+    /// independent of [`CanvasApp::text_field_drag`] — `Some(node)` for
+    /// every press that resolves to a live, enabled `TextField` (a plain
+    /// single click *and* a double-/triple-click alike), until the
+    /// matching [`CanvasApp::on_pointer_up`]. `text_field_drag` is only
+    /// ever `Some` for a plain single click — a word-/select-all-click
+    /// deliberately never begins a drag (see
+    /// [`CanvasApp::select_word_at_text_field_click`]/
+    /// [`CanvasApp::select_all_at_text_field_click`]'s own docs) — so
+    /// [`CanvasApp::on_pointer_up`]'s focus-retention decision (a release
+    /// landing outside the field's own hit-test rect must still keep it
+    /// focused, not blur it — #446's own fix) can't derive that decision
+    /// from `text_field_drag` alone: doing so drops focus, and the
+    /// selection a double-/triple-click had just made, whenever such a
+    /// release lands outside the field. Cleared alongside
+    /// `text_field_drag` on `Escape`.
+    text_field_click_gesture: Option<NodeId>,
+    /// #580/#598: press-and-hold drag counterpart to `text_field_drag`,
+    /// for an enabled `"slider"` node — `Some(node)` from
+    /// [`CanvasApp::begin_slider_drag`] (which, on press, also jumps the
+    /// value to the press position immediately, matching a native
+    /// `<input type="range">`) until the matching [`CanvasApp::
+    /// on_pointer_up`], an Escape press, or a lost/interrupted capture.
+    /// Every `pointermove` while this is `Some`
+    /// ([`CanvasApp::update_slider_drag`]) re-reads the node's *current*
+    /// `HitTestEntry` rect from `self.hit_tests` (not a rect cached at
+    /// drag start) and calls `dispatch_custom_click` again — the same
+    /// click-to-position math a plain click already gets, just repeated
+    /// on every move instead of only at release. Mutually exclusive with
+    /// `text_field_drag` by construction: `on_pointer_down` only tries to
+    /// begin a slider drag when the press did *not* land on a `TextField`.
+    slider_drag: Option<NodeId>,
     /// The `pointer_id` [`CanvasApp::on_pointer_down`] captured (via
     /// `web_sys::Element::set_pointer_capture`) for the duration of
-    /// [`CanvasApp::text_field_drag`], or `None` whenever that is `None`
-    /// (codex review follow-up to #446). A `pointerup`/`pointermove` fires
-    /// on whatever element is actually under the cursor — without capture,
-    /// dragging a selection out past the canvas's own bounds and releasing
-    /// there sends this canvas no `pointerup` at all, leaving
-    /// `text_field_drag` set indefinitely. Capturing the pointer keeps both
-    /// events routed here regardless of where on the page the cursor
-    /// physically is, so the drag still completes correctly.
+    /// [`CanvasApp::text_field_drag`] or [`CanvasApp::slider_drag`],
+    /// whichever (if either) is active, or `None` whenever both are
+    /// `None` (codex review follow-up to #446). A `pointerup`/`pointermove`
+    /// fires on whatever element is actually under the cursor — without
+    /// capture, dragging past the canvas's own bounds and releasing there
+    /// sends this canvas no `pointerup` at all, leaving the drag set
+    /// indefinitely. Capturing the pointer keeps both events routed here
+    /// regardless of where on the page the cursor physically is, so the
+    /// drag still completes correctly.
     drag_pointer_id: Option<i32>,
     /// Logical (CSS) pixel size of the canvas's last known layout box.
     logical_size: (f32, f32),
@@ -323,7 +396,10 @@ struct CanvasApp {
     /// native `WgpuApp::caret_blink_anchor`'s own role and its *always-
     /// valid-from-construction* shape exactly: a plain `f64`, never
     /// `Option`, set to [`mount`]'s own `now_ms()` up front and only ever
-    /// overwritten again by [`CanvasApp::restart_caret_blink_if_newly_focused`].
+    /// overwritten again by [`CanvasApp::restart_caret_blink`] — see that
+    /// method's own doc for the full list of call sites (focus
+    /// transitions, applied edits, click-driven caret moves, and a
+    /// successful clipboard cut/paste, #459).
     ///
     /// Deliberately **not** `Option<f64>` defaulting to "always visible"
     /// (a prior version of this field was, and regressed: a tree handed to
@@ -394,6 +470,74 @@ struct CanvasApp {
     /// through all three would touch far more of this module than owning
     /// a weak self-reference does.
     self_weak: Weak<RefCell<CanvasApp>>,
+    /// A real `mikui_wgpu::input_router::InputRouter` caller (#385 PR
+    /// review: expanding this PR's scope to a genuine wiring rather than
+    /// deferring it — see the module doc's "#385" section). Every DOM
+    /// pointer/keyboard press *and* release this type's own
+    /// `on_pointer_*`/`on_key_down`/`on_key_up` handlers see is fed into
+    /// this controller first; each handler's own body below only runs
+    /// when a dialog wasn't already open before that event *and* this
+    /// controller's own outcome doesn't report it consumed either (review
+    /// round 2: a gesture or a held key can straddle the dialog's own
+    /// close and still be its to swallow — see
+    /// [`CanvasApp::on_pointer_down`]/[`CanvasApp::on_key_down`]'s own doc
+    /// comments), so this addition is a provable no-op for every pre-#385
+    /// caller — nothing in this module calls
+    /// [`ConfirmDialogController::open`] on its own behalf.
+    /// `debug_open_confirm_dialog` ([`CanvasHandle`]'s own new method) and
+    /// the `shadcn-parity` fixture's `?testConfirmDialog=1` scenario are
+    /// this PR's own proof of use.
+    confirm_dialog: ConfirmDialogController,
+    /// The `pointer_id` that owns `confirm_dialog`'s current in-flight
+    /// gesture — `Some` from a press it's consumed while the dialog was
+    /// open until the matching release, mirroring
+    /// [`CanvasApp::drag_pointer_id`]'s own shape (review round 6, #385).
+    /// `ConfirmDialogController`'s own private `InputRouter` has no
+    /// pointer-identity concept at all (its `PointerState` tracks one
+    /// armed node, full stop) — with two simultaneous touches, one
+    /// pressing OK and a second then moving onto OK and releasing would
+    /// otherwise fire OK's click for the *second* touch's release, before
+    /// the first touch (the one that actually armed it) has released at
+    /// all. A press from any pointer other than the one already recorded
+    /// here is rejected outright before it ever reaches `confirm_dialog`
+    /// — see [`CanvasApp::on_pointer_down`]'s own doc. Cleared on the
+    /// owning pointer's own release ([`CanvasApp::on_pointer_up`]), on
+    /// the round-3 orphaned-gesture recovery in
+    /// [`CanvasApp::on_pointer_move`], on [`CanvasApp::on_canvas_blur`],
+    /// on a `pointercancel` for the owning pointer (review round 7,
+    /// [`CanvasApp::on_pointer_cancel`]), and — review round 8 — on the
+    /// owning pointer's own return with no buttons held, checked in
+    /// [`CanvasApp::on_pointer_move`] *before* its open-dialog early
+    /// return (a press directly on OK/Cancel, unlike a backdrop press,
+    /// leaves the dialog open rather than closing it immediately, so
+    /// the round-3 recovery just mentioned — which only ever runs once
+    /// already closed — would otherwise never get a chance to run for
+    /// this pointer at all). A `pointerleave` from some *other* pointer
+    /// must not touch it at all (review round 7, see
+    /// [`CanvasApp::on_pointer_leave`]'s own doc).
+    ///
+    /// Review round 9: this pointer is also now captured
+    /// (`set_pointer_capture`/`release_pointer_capture` in
+    /// [`CanvasApp::on_pointer_down`]/[`CanvasApp::on_pointer_up`]) —
+    /// the actual root fix for the whole class of bug rounds 3, 7, and
+    /// 8 each found a different trigger for ("the release/cancel ends
+    /// up somewhere this canvas never hears about at all"). Every
+    /// clearing site above stays in place as defense in depth regardless
+    /// (capture can silently fail, same as
+    /// [`CanvasApp::drag_pointer_id`]'s own).
+    ///
+    /// Review round 10: also cleared, for the owning pointer, on
+    /// [`CanvasApp::on_lost_pointer_capture`] — a chorded-button release
+    /// (press left, press middle, release left then middle) ends the
+    /// pointer via the *middle* button per the Pointer Events spec, and
+    /// `wire_listeners`' own `pointerup` listener filters out anything
+    /// but the primary button before `on_pointer_up` ever runs, so
+    /// `lostpointercapture` is the only reliable signal left for that
+    /// case. The round-3 recovery's own `pointer_owns_the_drag` gate
+    /// (see that branch's own doc) was also tightened this round — it
+    /// previously cleared this for *any* pointer's own buttons-released
+    /// move, not just the owning one.
+    confirm_dialog_pointer_id: Option<i32>,
 }
 
 /// A focused `TextField`'s `(value, caret, anchor)` at some prior point in
@@ -456,8 +600,28 @@ impl CanvasApp {
         caret_blink_phase_at(self.caret_blink_anchor_ms, now_ms())
     }
 
+    /// Restarts the caret blink phase (#425/#459): resets
+    /// [`CanvasApp::caret_blink_anchor_ms`] to "now" and clears
+    /// [`CanvasApp::caret_blink_last_visible`] so the next
+    /// [`CanvasApp::tick_caret_blink`] comparison starts fresh rather than
+    /// comparing against a phase anchored before this call. Mirrors native
+    /// `WgpuApp::restart_caret_blink` exactly — shared by every site that
+    /// needs the caret to read as visible right now: a focus transition
+    /// (via [`CanvasApp::restart_caret_blink_if_newly_focused`] below), an
+    /// applied edit (`on_key_down`), a click-driven caret move within an
+    /// already-focused field that doesn't itself change focus
+    /// (`begin_text_field_drag`, `extend_text_field_drag_selection`,
+    /// `select_word_at_text_field_click`,
+    /// `select_all_at_text_field_click`), and a clipboard cut/paste that
+    /// actually mutates the field (#459, `spawn_clipboard_cut`/
+    /// `spawn_clipboard_paste`) — the two gaps #459 itself was filed for.
+    fn restart_caret_blink(&mut self) {
+        self.caret_blink_anchor_ms = now_ms();
+        self.caret_blink_last_visible = None;
+    }
+
     /// Restarts the caret blink phase (#425, mirrors native `WgpuApp`'s
-    /// three identical call sites — `handle_text_field_focus_click`,
+    /// identical focus-transition call sites — `handle_text_field_focus_click`,
     /// `apply_tab_press`'s own inline check) when `focus_changed` just made
     /// a `TextField` the tree's text-editing focus: a newly-focused field's
     /// caret must start visible instead of silently joining whatever phase
@@ -467,14 +631,19 @@ impl CanvasApp {
     /// text-editing focus change in both call sites this is used from).
     fn restart_caret_blink_if_newly_focused(&mut self, focus_changed: bool) {
         if focus_changed && self.core.tree().focused_text_field().is_some() {
-            self.caret_blink_anchor_ms = now_ms();
-            self.caret_blink_last_visible = None;
+            self.restart_caret_blink();
         }
     }
 
     /// Starts or clears the text-field focus-ring color fade's anchor
-    /// (#457) at the same three call sites that restart the caret blink
-    /// above — `focus_changed` is that same decision. `Some(now_ms())`
+    /// (#457) at the same focus-transition call sites that restart the
+    /// caret blink via [`CanvasApp::restart_caret_blink_if_newly_focused`]
+    /// above — `focus_changed` is that same decision. Unlike the blink,
+    /// this is *not* also restarted by [`CanvasApp::restart_caret_blink`]'s
+    /// other call sites (an applied edit, a click-driven caret move that
+    /// doesn't change focus, a clipboard cut/paste, #459) — re-fading the
+    /// ring on every one of those isn't the behavior being ported here,
+    /// only an actual focus transition does. `Some(now_ms())`
     /// when the tree's own text-editing focus landed on a field (fade in
     /// from idle chrome, same as a fresh click/Tab focus natively); `None`
     /// when `focus_changed` moved it to anything else — a miss, a
@@ -868,7 +1037,17 @@ impl CanvasApp {
                 .set_property("height", &format!("{target_height}px"));
         }
 
-        self.draw(&output.scene);
+        // #385: drawn after the main tree's own scene content (never
+        // before it), so a dialog's backdrop/panel composite on top — the
+        // same stacking contract `mikui_wgpu::components::titled_dialog`'s
+        // own doc documents. A no-op when `confirm_dialog` is closed,
+        // which — absent any real caller of `ConfirmDialogController::
+        // open` other than `CanvasHandle::debug_open_confirm_dialog` and
+        // the `shadcn-parity` fixture's own `?testConfirmDialog=1`
+        // scenario — is every pre-#385 frame.
+        let mut scene = output.scene;
+        self.confirm_dialog.render(&mut scene, &self.theme);
+        self.draw(&scene);
     }
 
     /// Writes the CSS `cursor` [`mikui_wgpu::PointerState::cursor_icon`]
@@ -977,6 +1156,20 @@ impl CanvasApp {
     fn resize(&mut self, css_width: f64, css_height: f64, device_pixel_ratio: f64) {
         self.device_pixel_ratio = device_pixel_ratio.max(0.0001);
         self.logical_size = (css_width.max(0.0) as f32, css_height.max(0.0) as f32);
+        // #385 review round 5: `confirm_dialog`'s own geometry is computed
+        // once, at `open` time, against whatever `logical_size` was then —
+        // nothing revisited it on a later resize, so a shrinking canvas
+        // could leave `panel_rect`/`ok_rect`/`cancel_rect` sitting off the
+        // now-smaller viewport entirely. A no-op while closed; see
+        // `ConfirmDialogController::resize`'s own doc.
+        //
+        // Review round 11, #385: passes `self.visible_viewport()`, not
+        // the full `logical_size` — see that method's own doc for why
+        // (a canvas taller than the browser window centering the dialog
+        // against its full height can place it below the fold, with no
+        // way to scroll down to it since the open modal itself blocks
+        // wheel/keyboard scrolling).
+        self.confirm_dialog.resize(self.visible_viewport());
         let max_dim = self.device.limits().max_texture_dimension_2d;
         let (physical_width, physical_height) =
             clamped_physical_size(css_width, css_height, self.device_pixel_ratio, max_dim);
@@ -988,27 +1181,153 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
+    /// Review round 11, #385: the portion of this canvas's own
+    /// coordinate space that's actually visible within the browser
+    /// window right now — distinct from `self.logical_size`, which is
+    /// the canvas element's own full layout-box size and can be far
+    /// taller/wider than the window (`rebuild_and_render`'s own
+    /// content-driven growth, review round 5's own doc, is exactly how:
+    /// an 800x3000 canvas on a 600px-tall window). `confirm_dialog`
+    /// centers itself within whatever `Rect` it's given
+    /// ([`mikui_wgpu::confirm_dialog::ConfirmDialogController::open`]/
+    /// `resize`'s own doc) — against the full `logical_size` that can
+    /// land it below the fold, and since the open modal itself blocks
+    /// wheel/keyboard scrolling (review round 5's own `on_wheel` gate;
+    /// [`CanvasApp::on_key_down`]'s own modal-first dispatch), there
+    /// would be no way to scroll down and reach it at all.
+    ///
+    /// Intersects the canvas's own on-screen box
+    /// (`get_bounding_client_rect`) against the window's own
+    /// `inner_width`/`inner_height`, then translates back into
+    /// canvas-local coordinates — the same relationship
+    /// [`canvas_origin`]'s own callers already use for a single point
+    /// (pointer events' `clientX`/`clientY`), applied here to a region
+    /// instead. Falls back to the full `logical_size` at `(0, 0)` if no
+    /// `window` is reachable (never expected in a real browser; see
+    /// [`now_ms`]'s own doc for the same fallback shape elsewhere in
+    /// this module).
+    fn visible_viewport(&self) -> Rect {
+        let rect = self.canvas.get_bounding_client_rect();
+        let (window_w, window_h) = web_sys::window()
+            .map(|window| {
+                let w = window.inner_width().ok().and_then(|v| v.as_f64());
+                let h = window.inner_height().ok().and_then(|v| v.as_f64());
+                (w.unwrap_or(f64::MAX), h.unwrap_or(f64::MAX))
+            })
+            .unwrap_or((f64::MAX, f64::MAX));
+
+        let max_x = self.logical_size.0 as f64;
+        let max_y = self.logical_size.1 as f64;
+        let left = (-rect.left()).clamp(0.0, max_x);
+        let top = (-rect.top()).clamp(0.0, max_y);
+        let right = (window_w - rect.left()).max(left).min(max_x);
+        let bottom = (window_h - rect.top()).max(top).min(max_y);
+
+        Rect::new(
+            Point::new(left as f32, top as f32),
+            Size::new((right - left) as f32, (bottom - top) as f32),
+        )
+    }
+
     /// #446: besides the ordinary hover-rebuild, extends whichever
     /// `TextField` drag-selection [`CanvasApp::on_pointer_down`] may have
-    /// started — see [`CanvasApp::text_field_drag`]'s own doc. `pointer_id`
+    /// started — see [`CanvasApp::text_field_drag`]'s own doc — or, if a
+    /// `Slider` drag is active instead (#580/#598, see
+    /// [`CanvasApp::slider_drag`]'s own doc), keeps its value tracking the
+    /// cursor via [`CanvasApp::update_slider_drag`]. `pointer_id`
     /// gates that extension to the pointer that actually owns the drag
     /// (#446 follow-up, codex review: multi-pointer isolation) — a second
     /// simultaneous pointer (multi-touch, pen+touch) moving must not steer
-    /// a selection some other pointer is dragging. `buttons` is the DOM
-    /// `PointerEvent`'s own `buttons` bitmask: a drag-owning pointer
-    /// reporting none held is a defensive signal that capture was lost
-    /// without a `lostpointercapture` event ever arriving (codex review
-    /// follow-up — [`CanvasApp::on_pointer_down`]'s own `set_pointer_capture`
-    /// call discards its `Result`, so a silent failure there is exactly
-    /// this shape), so the drag is settled right here instead of left
-    /// dangling.
+    /// a selection (or a slider) some other pointer is dragging. `buttons`
+    /// is the DOM `PointerEvent`'s own `buttons` bitmask: a drag-owning
+    /// pointer reporting none held is a defensive signal that capture was
+    /// lost without a `lostpointercapture` event ever arriving (codex
+    /// review follow-up — [`CanvasApp::on_pointer_down`]'s own
+    /// `set_pointer_capture` call discards its `Result`, so a silent
+    /// failure there is exactly this shape), so the drag is settled right
+    /// here instead of left dangling.
     fn on_pointer_move(&mut self, x: f64, y: f64, pointer_id: i32, buttons: u16) {
+        // #385: fed unconditionally so its own latched cursor position is
+        // never stale the instant a dialog opens. The gate below also
+        // honors the outcome itself, not just `is_open()` (review round 2)
+        // — see [`CanvasApp::on_pointer_down`]'s own doc for why.
+        let dialog_outcome = self.confirm_dialog.route_cursor_moved(x, y);
+        // Review round 8, #385: recover the *owning* pointer's own
+        // abandoned press before the open-dialog early return just below
+        // ever sees it. Pressing directly on OK/Cancel (unlike a
+        // backdrop press, which pops the modal synchronously) only arms
+        // it — the actual decision waits for a matching release. Press
+        // OK with the mouse, drag outside the canvas, and release
+        // outside: the press was never captured (`confirm_dialog`'s own
+        // press doesn't call `set_pointer_capture`, same reason
+        // `on_pointer_cancel` exists), so no `pointerup` ever reaches
+        // this canvas, and the dialog is still `is_open()` the whole
+        // time. The round-3 recovery below never gets a chance to run —
+        // it only ever fires once already closed — so without this, the
+        // mouse coming back with no buttons held left
+        // `confirm_dialog_pointer_id` wedged on the abandoned mouse
+        // forever, rejecting every subsequent touch/pen press (a
+        // different `pointer_id`) outright.
+        if buttons == 0 && pointer_owns_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            self.confirm_dialog.route_focus_lost();
+            self.confirm_dialog_pointer_id = None;
+        }
+        if self.confirm_dialog.is_open() {
+            self.rebuild_and_render();
+            return;
+        }
+        if dialog_outcome.routed.is_consumed() {
+            if buttons != 0 {
+                self.rebuild_and_render();
+                return;
+            }
+            // #385 review round 3: a backdrop press that dismissed the
+            // dialog right inside `route_pointer_input` itself (see
+            // `InputRouter::route_pointer_input`'s own "nothing behind an
+            // open modal may react" branch) leaves `gesture_owned` set so
+            // the eventual release still reports `Consumed` — but
+            // `CanvasApp::on_pointer_down`'s own dialog branch returns
+            // before ever reaching its `set_pointer_capture` call, so if
+            // that release lands outside the canvas, no `pointerup` ever
+            // arrives here to clear it, and every move after would stay
+            // swallowed forever (blocking ordinary hover updates). This
+            // move reporting no buttons held is the same "a release
+            // happened that we never saw" signal
+            // `pointer_owns_the_drag`/`settle_interrupted_drag` below
+            // already uses for an interrupted text-field drag — settle
+            // `confirm_dialog`'s own stale gesture the same way, via
+            // `route_focus_lost` (clears `gesture_owned` without touching
+            // anything else), and let this move fall through normally
+            // rather than swallowing it too. Settling it here is the
+            // same "a release happened that we never saw" signal for
+            // `confirm_dialog_pointer_id` too (review round 6) — nothing
+            // else will ever clear it for this orphaned gesture
+            // otherwise.
+            //
+            // Review round 10, #385: gated to the *owning* pointer, same
+            // check as the round-8 recovery just above — this branch
+            // predates that one and was never updated to match. Without
+            // the gate, an unrelated pointer's own ordinary hover (e.g.
+            // an idle mouse moving while a touch's own backdrop press is
+            // still settling) incorrectly cleared the touch's own
+            // ownership before its real release ever arrived, letting
+            // that release fall through to whatever is underneath the
+            // dialog instead of being swallowed.
+            if pointer_owns_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+                self.confirm_dialog.route_focus_lost();
+                self.confirm_dialog_pointer_id = None;
+            }
+        }
         self.pointer.update_cursor_raw(x, y);
         if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
             if buttons == 0 {
                 self.settle_interrupted_drag();
             } else if let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) {
-                self.extend_text_field_drag_selection(cursor.x);
+                if self.slider_drag.is_some() {
+                    self.update_slider_drag(cursor);
+                } else {
+                    self.extend_text_field_drag_selection(cursor.x);
+                }
             }
         }
         self.rebuild_and_render();
@@ -1030,28 +1349,128 @@ impl CanvasApp {
         // concurrent gestures, so the simplest correct behavior is to
         // ignore this press outright while that's the case, leaving the
         // existing drag completely undisturbed.
+        // #385: `confirm_dialog` must see every press unconditionally —
+        // `ConfirmDialogController::route_pointer_input`'s own doc covers
+        // why that's safe even while it's closed (empty hit targets, not
+        // stale ones). This module's own existing body below yields to it
+        // either when a dialog was already open *before* this press, or
+        // when the outcome itself reports consumed (review round 2): a
+        // press/release pair can straddle a dialog's close — e.g. press on
+        // OK, Escape while still held, then release — and
+        // `InputRouter::pop_modal`'s own doc says a gesture it already
+        // owns at press time stays `Consumed` on release regardless, so
+        // that release must still be swallowed here even though
+        // `dialog_was_open` is already `false` by then.
+        let dialog_was_open = self.confirm_dialog.is_open();
+        self.confirm_dialog.route_cursor_moved(x, y);
+        // #385 review round 6: a press from a pointer other than the one
+        // that already owns `confirm_dialog`'s in-flight gesture must
+        // never reach it at all — forwarding it would re-arm/re-decide
+        // the dialog's own single-pointer state machine against the
+        // *wrong* touch's position, corrupting whatever the owning
+        // pointer already armed (e.g. a second touch pressing OK while a
+        // first touch's own press against OK is still held). Swallowed
+        // the same as any other dialog-owned event — a modal still
+        // blocks everything underneath — just without ever calling
+        // `route_pointer_input` for it. See
+        // [`CanvasApp::confirm_dialog_pointer_id`]'s own doc.
+        if !pointer_may_drive_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            if dialog_was_open {
+                self.rebuild_and_render();
+            }
+            return;
+        }
+        let dialog_outcome = self
+            .confirm_dialog
+            .route_pointer_input(true, self.device_pixel_ratio);
+        if dialog_was_open {
+            self.confirm_dialog_pointer_id = Some(pointer_id);
+            // Review round 9, #385: the actual root cause behind three
+            // separate review rounds (3, 7, 8) of "the release/cancel
+            // ends up somewhere this canvas never hears about" is that
+            // `confirm_dialog`'s own press was never captured at all —
+            // unlike a text-field drag (see that branch's own
+            // `set_pointer_capture` call below), nothing told the
+            // browser this pointer's *entire* remaining gesture belongs
+            // to this canvas. Capturing it here is the standard fix for
+            // this whole class of bug: the browser now guarantees
+            // `on_pointer_up`/`on_pointer_cancel` fire on this element
+            // for this `pointer_id` no matter where it ends up on
+            // screen — dragged outside, released outside with no
+            // `pointerleave`/blur ever following, cancelled by a
+            // right-click or OS gesture — rather than this app having
+            // to reconstruct that fact after it already happened from
+            // whatever indirect signal (a stray move, a blur) happens to
+            // arrive next, if one ever does. The round-3/7/8 recovery
+            // paths stay in place regardless, same as
+            // [`CanvasApp::drag_pointer_id`]'s own `buttons == 0`
+            // fallback stays alongside *its* capture call — capture can
+            // silently fail (`set_pointer_capture`'s `Result` is
+            // discarded, same as that one), so they're defense in depth,
+            // not dead code.
+            let _ = self.canvas.set_pointer_capture(pointer_id);
+        }
+        if dialog_was_open || dialog_outcome.routed.is_consumed() {
+            self.rebuild_and_render();
+            return;
+        }
         if !pointer_may_drive_the_drag(self.drag_pointer_id, pointer_id) {
             return;
         }
         self.pointer_press_active = true;
         self.pointer.update_cursor_raw(x, y);
         self.text_field_drag = None;
+        self.text_field_click_gesture = None;
+        self.slider_drag = None;
         self.drag_pointer_id = None;
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
         let armed = self.pointer.on_press(&self.hit_tests, cursor);
-        // #446: a press landing on an enabled `TextField` positions its
-        // caret under the pointer immediately — not just once
-        // `on_pointer_up`'s own click-to-focus decision runs — and seeds
-        // `text_field_drag` so a drag before release extends a selection
-        // from this same point.
-        self.text_field_drag = self.begin_text_field_drag(armed, cursor.x);
-        if self.text_field_drag.is_some() {
+        let now = now_ms();
+        let click_count = self.text_field_click_count(armed, cursor, now);
+        // #574: a 2nd/3rd press within the double-click interval/radius of
+        // the last one that landed on this same `TextField` selects the
+        // whole word/entire value under the pointer instead of just moving
+        // the caret there (the #446 behavior below) — and, mirroring the
+        // native `WgpuApp`'s own #571 fix, never seeds `text_field_drag`
+        // the way a plain single-click press does.
+        let text_field_hit = match click_count {
+            1 => {
+                // #446: a press landing on an enabled `TextField` positions
+                // its caret under the pointer immediately — not just once
+                // `on_pointer_up`'s own click-to-focus decision runs — and
+                // seeds `text_field_drag` so a drag before release extends
+                // a selection from this same point.
+                self.text_field_drag = self.begin_text_field_drag(armed, cursor.x);
+                self.text_field_drag.map(|(node, _)| node)
+            }
+            2 => self.select_word_at_text_field_click(armed, cursor.x),
+            _ => self.select_all_at_text_field_click(armed),
+        };
+        self.last_text_field_press = text_field_hit.map(|node| (node, cursor, now, click_count));
+        // #574, mirroring the native `WgpuApp`'s own #571 follow-up:
+        // record this press's field, independent of whether it began a
+        // drag, so a release landing outside the field still knows which
+        // one to keep focused — see `text_field_click_gesture`'s own doc.
+        self.text_field_click_gesture = text_field_hit;
+        if text_field_hit.is_some() {
             // #446 follow-up (codex review): see `drag_pointer_id`'s own
-            // doc for why this drag needs the pointer captured.
+            // doc for why this gesture needs the pointer captured — #574
+            // extends that same need to a double-/triple-click, whose
+            // release must reach this canvas's `on_pointer_up` even when
+            // it lands outside the canvas element entirely.
             let _ = self.canvas.set_pointer_capture(pointer_id);
             self.drag_pointer_id = Some(pointer_id);
+        } else {
+            // #580/#598: same immediate-capture rationale, for a press
+            // landing on an enabled `Slider` instead of a `TextField` —
+            // mutually exclusive with the branch above by construction.
+            self.slider_drag = self.begin_slider_drag(armed, cursor);
+            if self.slider_drag.is_some() {
+                let _ = self.canvas.set_pointer_capture(pointer_id);
+                self.drag_pointer_id = Some(pointer_id);
+            }
         }
         self.rebuild_and_render();
     }
@@ -1074,6 +1493,43 @@ impl CanvasApp {
     /// the drag-owning pointer armed and could blur its field — the
     /// exact failure this guard prevents.
     fn on_pointer_up(&mut self, x: f64, y: f64, pointer_id: i32) {
+        // #385: same gate as `on_pointer_down`'s own — see that call
+        // site's comment.
+        let dialog_was_open = self.confirm_dialog.is_open();
+        self.confirm_dialog.route_cursor_moved(x, y);
+        // #385 review round 6: same reasoning as `on_pointer_down`'s own
+        // — a release from a pointer other than the one that owns
+        // `confirm_dialog`'s in-flight gesture must never reach it
+        // either, or a second touch releasing over OK/Cancel could fire
+        // its click before the pointer that actually pressed it has
+        // released at all.
+        if !pointer_may_drive_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            if dialog_was_open {
+                self.rebuild_and_render();
+            }
+            return;
+        }
+        let dialog_outcome = self
+            .confirm_dialog
+            .route_pointer_input(false, self.device_pixel_ratio);
+        // A release always ends this pointer's ownership of the
+        // gesture, win or lose — same as `InputRouter::route_pointer_
+        // input`'s own release branch terminates `gesture_owned`
+        // unconditionally.
+        self.confirm_dialog_pointer_id = None;
+        // Review round 9, #385: release the capture `on_pointer_down`'s
+        // own dialog branch set, for the same reason
+        // [`CanvasApp::on_pointer_up`]'s text-field-drag branch below
+        // already releases its own — the browser already does this
+        // automatically once the pointer itself ends, but releasing
+        // explicitly ties its lifetime obviously to
+        // `confirm_dialog_pointer_id`'s own rather than relying on that
+        // implicit behavior.
+        let _ = self.canvas.release_pointer_capture(pointer_id);
+        if dialog_was_open || dialog_outcome.routed.is_consumed() {
+            self.rebuild_and_render();
+            return;
+        }
         if !pointer_may_drive_the_drag(self.drag_pointer_id, pointer_id) {
             return;
         }
@@ -1083,10 +1539,25 @@ impl CanvasApp {
         // capture which field (if any) was mid-drag BEFORE clearing, so
         // that case is handled as completing the drag rather than
         // falling through to the ordinary click-miss path below, which
-        // would otherwise blur it.
-        let drag_node = if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
+        // would otherwise blur it. #574 follow-up (mirrors the native
+        // `WgpuApp`'s own #571 follow-up fix): also capture
+        // `text_field_click_gesture` the same way — a word-/select-all-
+        // click never sets `text_field_drag` (see
+        // `CanvasApp::select_word_at_text_field_click`'s own doc), so
+        // without this separate token a release landing outside the
+        // field after one of those gestures had no way to know which
+        // field to keep focused, and fell through to the click-miss path
+        // below, wrongly blurring the field and dropping the selection
+        // the double-/triple-click had just made.
+        let (drag_node, gesture_node) = if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
             self.drag_pointer_id = None;
             let node = self.text_field_drag.take().map(|(node, _)| node);
+            let gesture_node = self.text_field_click_gesture.take();
+            // #580/#598: clear a `Slider` drag the same way — it has no
+            // `drag_node`-style focus consequence of its own (unlike
+            // `text_field_drag`, which `text_field_release_focus_target`
+            // below still needs), so just drop it here.
+            self.slider_drag = None;
             // #446 follow-up (codex review): release the capture
             // `on_pointer_down` set for this drag — the browser already
             // does this automatically on `pointerup`, but releasing
@@ -1095,9 +1566,9 @@ impl CanvasApp {
             // implicit behavior. Done before the early-return below so
             // it still runs even if `cursor_logical` comes back `None`.
             let _ = self.canvas.release_pointer_capture(pointer_id);
-            node
+            (node, gesture_node)
         } else {
-            None
+            (None, None)
         };
         self.pointer.update_cursor_raw(x, y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
@@ -1109,7 +1580,13 @@ impl CanvasApp {
         // miss, or a hit on some other node — blurs whichever field was
         // focused. Decided regardless of whether `click` also fires an
         // action, same as the native `WgpuApp`'s own `MouseInput` handling.
-        let focus_target = text_field_release_focus_target(drag_node, click.map(|c| c.node));
+        // #574: `gesture_node` (falling back to `drag_node` for a caller
+        // that pokes `text_field_drag` directly without going through
+        // `on_pointer_down`, as this module's own tests do) always
+        // resolves to the same field `drag_node` would when both are
+        // `Some` — see `text_field_click_gesture`'s own doc.
+        let focus_target =
+            text_field_release_focus_target(gesture_node.or(drag_node), click.map(|c| c.node));
         self.handle_text_field_focus_click(focus_target);
         // #391: a click's keyboard-focus consequence, independent of the
         // text-editing one above — see `clicked_keyboard_focus`'s own doc
@@ -1118,7 +1595,7 @@ impl CanvasApp {
         // about, same as the native `WgpuApp::sync_focused_node_on_click`.
         self.focused_node = clicked_keyboard_focus(self.core.tree(), focus_target);
         if let Some(click) = click {
-            self.fire_action(click);
+            self.fire_action(click, cursor);
         }
         self.rebuild_and_render();
     }
@@ -1309,6 +1786,16 @@ impl CanvasApp {
     /// caret under the click point. Returns `Some((armed, caret))` to seed
     /// [`CanvasApp::text_field_drag`]'s anchor, or `None` when `armed`
     /// missed every `TextField` (nothing to drag-select).
+    ///
+    /// #459: restarts the caret blink whenever this actually moves the
+    /// caret (`set_text_field_value`'s own `bool` return — the "did the
+    /// caret's position actually change" signal, independent of whether
+    /// focus itself changed). A click within a field that's *already*
+    /// focused reaches this same path but never touches
+    /// `handle_text_field_focus_click`'s own focus-transition gate (focus
+    /// itself didn't change), so without this the caret could land
+    /// mid-click on the hidden half of the blink cycle and stay invisible
+    /// — mirrors native `WgpuApp::begin_text_field_drag`'s identical fix.
     fn begin_text_field_drag(&mut self, armed: Option<NodeId>, x: f32) -> Option<(NodeId, usize)> {
         let (node_id, value, caret) = text_field_caret_hit(
             self.core.tree(),
@@ -1320,9 +1807,13 @@ impl CanvasApp {
             armed,
             x,
         )?;
-        self.core
+        let changed = self
+            .core
             .tree_mut()
             .set_text_field_value(node_id, &value, caret, None);
+        if changed {
+            self.restart_caret_blink();
+        }
         Some((node_id, caret))
     }
 
@@ -1334,6 +1825,12 @@ impl CanvasApp {
     /// `TextEditState`, just driven by mouse position instead of a key
     /// repeat. `x` is the logical cursor x [`CanvasApp::on_pointer_move`]
     /// already resolved via `PointerState::cursor_logical`.
+    ///
+    /// #459: restarts the caret blink whenever the drag actually moves the
+    /// caret, same signal/reasoning as [`CanvasApp::begin_text_field_drag`]
+    /// — a drag never changes focus itself, so without this a selection
+    /// dragged to a stop could leave the caret stuck on the hidden half of
+    /// the blink cycle right where the user's attention is.
     fn extend_text_field_drag_selection(&mut self, x: f32) {
         let Some((node_id, anchor)) = self.text_field_drag else {
             return;
@@ -1350,9 +1847,184 @@ impl CanvasApp {
         ) else {
             return;
         };
-        self.core
+        let changed =
+            self.core
+                .tree_mut()
+                .set_text_field_value(node_id, &value, caret, Some(anchor));
+        if changed {
+            self.restart_caret_blink();
+        }
+    }
+
+    /// Standard double-click interval in milliseconds (#574, mirrors the
+    /// native `WgpuApp::DOUBLE_CLICK_INTERVAL`) — the browser doesn't
+    /// expose its own double-click timing/distance thresholds to a
+    /// `pointerdown` listener, so this mirrors the same common default
+    /// (Windows' own default is 500ms) the native backend already uses,
+    /// rather than inventing a second, unrelated value for this backend.
+    const DOUBLE_CLICK_INTERVAL_MS: f64 = 500.0;
+
+    /// Standard double-click radius in logical pixels (#574, mirrors the
+    /// native `WgpuApp::DOUBLE_CLICK_RADIUS`) — a second click has to land
+    /// close to the first to count, or an unrelated click/drag elsewhere
+    /// in the same field right after a first click would wrongly select a
+    /// word under the second click.
+    const DOUBLE_CLICK_RADIUS: f32 = 4.0;
+
+    /// #574: how many consecutive clicks the press landing on `armed` at
+    /// `cursor` continues — `1` for a plain click, `2` when it lands on
+    /// the same node as [`CanvasApp::last_text_field_press`] within
+    /// [`CanvasApp::DOUBLE_CLICK_INTERVAL_MS`]/
+    /// [`CanvasApp::DOUBLE_CLICK_RADIUS`] of it (a double-click), `3` when
+    /// it does the same again right after that (a triple-click) — capped
+    /// at `3`, since a single-line `TextField` has nothing further to
+    /// extend to past "select everything". Resets to `1` whenever `armed`
+    /// is `None` (missed everything), the node differs from the last
+    /// press, or no prior press resolved to a `TextField` at all. Thin
+    /// `&self`-reading wrapper around [`text_field_click_count_at`], same
+    /// split-for-testability rationale as [`CanvasApp::caret_blink_phase`]
+    /// — this module's own test suite can construct no real `CanvasApp`
+    /// (see this module's header comment), so the pure decision is what's
+    /// actually covered.
+    fn text_field_click_count(&self, armed: Option<NodeId>, cursor: Point, now_ms: f64) -> u8 {
+        text_field_click_count_at(
+            armed,
+            cursor,
+            now_ms,
+            self.last_text_field_press,
+            Self::DOUBLE_CLICK_INTERVAL_MS,
+            Self::DOUBLE_CLICK_RADIUS,
+        )
+    }
+
+    /// #574: a detected double-click's own effect — select the whole word
+    /// (or, symmetrically, the whole run of non-word characters, e.g.
+    /// whitespace) at the clicked byte offset, rather than placing a bare
+    /// caret there the way a plain single click
+    /// ([`CanvasApp::begin_text_field_drag`]) does. Resolves the click via
+    /// [`text_field_word_click_hit`] — the clicked glyph's own byte
+    /// offset, not `begin_text_field_drag`'s nearest-boundary one, since a
+    /// double-click must select the word under the glyph the user actually
+    /// clicked even when that lands past the glyph's own midpoint — then
+    /// expands it with [`word_range_at`] and writes the resulting
+    /// `anchor`/`caret` span straight into the tree. Returns `Some(node)`
+    /// when the click landed on a live, enabled `TextField` — same "did
+    /// this resolve at all" contract `begin_text_field_drag` has — and
+    /// deliberately leaves `text_field_drag` untouched: unlike a plain
+    /// click, a word-select never begins a drag (the issue's own fix
+    /// bullet — "rather than starting a drag from a single caret
+    /// position").
+    ///
+    /// #459: restarts the caret blink whenever this actually changes the
+    /// selection — same "did the caret move" signal
+    /// [`CanvasApp::begin_text_field_drag`] uses, for the identical reason:
+    /// a double-click within an already-focused field never changes
+    /// focus either.
+    fn select_word_at_text_field_click(&mut self, armed: Option<NodeId>, x: f32) -> Option<NodeId> {
+        let (node_id, value, at) = text_field_word_click_hit(
+            self.core.tree(),
+            &self.hit_tests,
+            self.text_system.as_ref(),
+            self.slug_font_id.unwrap_or(FontId::BITMAP),
+            &self.theme,
+            self.logical_size.0,
+            armed,
+            x,
+        )?;
+        let (start, end) = word_range_at(&value, at);
+        let anchor = (start != end).then_some(start);
+        let changed = self
+            .core
             .tree_mut()
-            .set_text_field_value(node_id, &value, caret, Some(anchor));
+            .set_text_field_value(node_id, &value, end, anchor);
+        if changed {
+            self.restart_caret_blink();
+        }
+        Some(node_id)
+    }
+
+    /// #574: a detected triple-click's own effect — select the field's
+    /// entire value, mirroring the native `WgpuApp::
+    /// select_all_at_text_field_click`'s own "consider triple-click... if
+    /// cheap" bullet. A single-line `TextField` has no separate "select
+    /// line"/"select paragraph" tier the way a multi-line editor does, so
+    /// triple-click and select-all collapse to the same gesture here.
+    /// Unlike [`CanvasApp::select_word_at_text_field_click`]/
+    /// [`CanvasApp::begin_text_field_drag`], this needs no x-position hit
+    /// test at all — selecting everything doesn't depend on where in the
+    /// field the third click landed, only that it landed on a live,
+    /// enabled `TextField` at all (`armed` itself, re-checked directly
+    /// against the tree). Returns `Some(node)` on success, `None` on a
+    /// miss or a disabled field, same contract as its sibling.
+    ///
+    /// #459: restarts the caret blink whenever this actually changes the
+    /// selection, same reason and same signal as
+    /// [`CanvasApp::select_word_at_text_field_click`].
+    fn select_all_at_text_field_click(&mut self, armed: Option<NodeId>) -> Option<NodeId> {
+        let node_id = armed?;
+        let value = match self.core.tree().get(node_id).map(|node| &node.kind) {
+            Some(NodeKind::TextField(field)) if !field.disabled => field.value.clone(),
+            _ => return None,
+        };
+        let anchor = (!value.is_empty()).then_some(0);
+        let changed =
+            self.core
+                .tree_mut()
+                .set_text_field_value(node_id, &value, value.len(), anchor);
+        if changed {
+            self.restart_caret_blink();
+        }
+        Some(node_id)
+    }
+
+    /// #580/#598: press counterpart to `begin_text_field_drag`, for a
+    /// press landing on an enabled `"slider"` node — `armed`, already
+    /// resolved by `PointerState::on_press`, is already disabled-filtered
+    /// and topmost-wins, so no re-hit-test is needed here, only a
+    /// `NodeKind` check. Jumps the value to the press position
+    /// immediately via `dispatch_custom_click`, matching a native
+    /// `<input type="range">`'s own click-to-jump behavior, then returns
+    /// the node so `on_pointer_move` can keep updating it for the rest of
+    /// the drag. `None` when `armed` isn't a `"slider"` node (including
+    /// `None` itself) — nothing to drag.
+    fn begin_slider_drag(&mut self, armed: Option<NodeId>, cursor: Point) -> Option<NodeId> {
+        let node_id = armed?;
+        match self.core.tree().get(node_id).map(|n| &n.kind) {
+            Some(NodeKind::Custom { type_name, .. }) if type_name == "slider" => {}
+            _ => return None,
+        }
+        let entry = self.hit_tests.iter().find(|e| e.node == node_id)?;
+        let rect = entry.value_rect.unwrap_or(entry.rect);
+        dispatch_custom_click(self.core.tree_mut(), node_id, rect, cursor);
+        Some(node_id)
+    }
+
+    /// #580/#598: move counterpart to [`CanvasApp::begin_slider_drag`] —
+    /// re-reads [`CanvasApp::slider_drag`]'s node's *current*
+    /// `HitTestEntry` rect from `self.hit_tests` (not a rect cached at
+    /// drag start), the same "fresh geometry on every move" contract the
+    /// native `WgpuApp::update_slider_drag` uses, so a resize mid-drag
+    /// re-targets against up-to-date geometry instead of a stale
+    /// snapshot. Clears `slider_drag` and returns `false` if the node
+    /// dropped out of `self.hit_tests` since the press (mirrors
+    /// `update_scroll_thumb_drag`'s identical stale-node guard on the
+    /// native side); otherwise always returns `true`, since the
+    /// write-back inside `dispatch_custom_click` is itself unconditional.
+    fn update_slider_drag(&mut self, cursor: Point) -> bool {
+        let Some(node_id) = self.slider_drag else {
+            return false;
+        };
+        let Some(rect) = self
+            .hit_tests
+            .iter()
+            .find(|e| e.node == node_id)
+            .map(|e| e.value_rect.unwrap_or(e.rect))
+        else {
+            self.slider_drag = None;
+            return false;
+        };
+        dispatch_custom_click(self.core.tree_mut(), node_id, rect, cursor);
+        true
     }
 
     /// DOM `keydown` entry point for canvas keyboard text editing (#372),
@@ -1391,6 +2063,54 @@ impl CanvasApp {
     /// `self.core` can happen from inside this `&mut self` call without
     /// first returning from it. Every other path returns `false`.
     fn on_key_down(&mut self, event: &web_sys::KeyboardEvent) -> bool {
+        // #385: fed unconditionally — `shift_held`/`key_ownership` must
+        // already be current the instant a dialog opens, not just once
+        // one already has — see `route_confirm_dialog_pointer`'s doc
+        // comment (above `on_pointer_down`) for why this split (feed
+        // always, act only when already open) is the right one.
+        //
+        // The swallow gate below is deliberately `dialog_was_open ||
+        // dialog_outcome...is_consumed()`, not `dialog_was_open` alone
+        // (review round 2, #385): an OS key-repeat for a still-held key
+        // can arrive *after* the very press that closed the dialog (e.g.
+        // holding Escape, or holding Space through a button activation),
+        // at which point `dialog_was_open` is already `false` even though
+        // this repeat is still that same physical press's to own —
+        // `ConfirmDialogController::route_keyboard` reports it `Consumed`
+        // regardless of whether its own modal is still open (see that
+        // method's own doc), so checking its outcome here, not just
+        // `dialog_was_open`, is what stops that repeat from leaking
+        // through to whatever the dialog had been covering (e.g.
+        // re-blurring a field Escape already blurred, or inserting a
+        // stray space into a now-exposed `TextField`). `on_key_up`
+        // (`wire_listeners`'s `keyup` closure) feeds the matching release
+        // through the same controller for the same reason.
+        let dialog_was_open = self.confirm_dialog.is_open();
+        self.confirm_dialog
+            .route_modifiers_changed(event.shift_key());
+        let dialog_outcome =
+            self.confirm_dialog
+                .route_keyboard(&event.code(), true, event.repeat());
+        if dialog_was_open || dialog_outcome.routed.is_consumed() {
+            // #385 review round 5: `prevent_default` must fire whenever
+            // this branch is taken at all, not only when `routed.
+            // is_consumed()` says so — a key already held *before* the
+            // dialog opened has a stale `Ignored` verdict latched into
+            // `InputRouter::key_ownership` from before any modal existed
+            // (see `ConfirmDialogController::route_keyboard`'s own repeat
+            // handling; it has nothing of its own to correct this, since
+            // the key's fresh press was never its to see), so its OS
+            // repeat while the modal is open replays that stale verdict
+            // and reports `Ignored` — correctly skipping this handler's
+            // own key logic (`dialog_was_open` alone already does that),
+            // but leaving the browser's native default (e.g. Tab
+            // navigating focus out of the page entirely) unprevented,
+            // which is exactly the leak a modal is supposed to close off.
+            event.prevent_default();
+            self.rebuild_and_render();
+            return false;
+        }
+
         let key = key_from_dom_key_string(&event.key());
 
         if key == Key::Escape {
@@ -1403,7 +2123,19 @@ impl CanvasApp {
             // drag-takes-priority rule).
             let was_armed = self.pointer.armed().is_some();
             self.pointer.cancel();
-            let drag_cancelled = self.text_field_drag.take().is_some();
+            let text_drag_cancelled = self.text_field_drag.take().is_some();
+            // #574 follow-up (mirrors the native `WgpuApp`'s own #571
+            // follow-up): also clear an in-progress word-/select-all-
+            // click gesture — `blur_focused_text_field` below already
+            // blurs the field itself, but without also clearing this, the
+            // *next* `pointerup` would still see `text_field_click_gesture`
+            // pointing at it and wrongly re-focus the field Escape just
+            // blurred.
+            let gesture_cancelled = self.text_field_click_gesture.take().is_some();
+            // #580/#598: Escape also cancels an in-progress `Slider`
+            // drag, same rationale as the text-field case above.
+            let slider_drag_cancelled = self.slider_drag.take().is_some();
+            let drag_cancelled = text_drag_cancelled || gesture_cancelled || slider_drag_cancelled;
             if let Some(pointer_id) = self.drag_pointer_id.take() {
                 // #446 follow-up (codex review): release the capture
                 // `on_pointer_down` set for this drag — Escape cancels
@@ -1494,8 +2226,7 @@ impl CanvasApp {
             // only has `&mut AppTree`, not `&mut CanvasApp`, so this can't
             // live there the way native's does — it has to happen here,
             // its sole caller.
-            self.caret_blink_anchor_ms = now_ms();
-            self.caret_blink_last_visible = None;
+            self.restart_caret_blink();
             self.rebuild_and_render();
             return false;
         }
@@ -1520,6 +2251,44 @@ impl CanvasApp {
         false
     }
 
+    /// DOM `keyup` entry point (review round 2, #385) — `confirm_dialog`
+    /// alone; `CanvasApp`'s own key handling has no release-side logic of
+    /// its own to run here (text entry, Tab, Escape, and the clipboard
+    /// shortcuts in [`Self::on_key_down`] all act on the press). Without
+    /// this, `confirm_dialog` would never see the matching release for an
+    /// Enter/Space activation, which is exactly what
+    /// `ConfirmDialogController::route_keyboard`'s own `activated_keys`
+    /// doc warns a stale `InputRouter::key_ownership` entry would
+    /// otherwise replay wrong on a release that never arrives.
+    fn on_key_up(&mut self, event: &web_sys::KeyboardEvent) {
+        // Review round 13, #385: only redraws when the release actually
+        // changed something visible — `is_open()` toggling is the only
+        // way one could (`route_modifiers_changed` just latches
+        // `shift_held`, a field `render()` never reads; neither of
+        // `route_keyboard`'s own two reachable release branches —
+        // `swallowed_keys.remove`'s own bookkeeping, or `InputRouter`'s
+        // release-side `outcome` — ever returns a `click`, since every
+        // `click`-producing branch in that function requires `pressed`).
+        // Every mounted `CanvasApp` runs this on every `keyup` the
+        // canvas receives, including releasing a modifier key mid-type
+        // — unconditionally rebuilding and submitting a GPU frame here
+        // cost ordinary typing an extra full render per keystroke
+        // release, same waste class as review round 12's own scroll
+        // listener.
+        let was_open = self.confirm_dialog.is_open();
+        self.confirm_dialog
+            .route_modifiers_changed(event.shift_key());
+        let dialog_outcome = self
+            .confirm_dialog
+            .route_keyboard(&event.code(), false, false);
+        if dialog_outcome.routed.is_consumed() {
+            event.prevent_default();
+        }
+        if self.confirm_dialog.is_open() != was_open {
+            self.rebuild_and_render();
+        }
+    }
+
     /// DOM `blur` entry point (#372): the canvas itself losing real DOM
     /// keyboard focus — Tab away, or a click landing on some other real DOM
     /// element outside the canvas — must blur whichever `TextField` is
@@ -1540,6 +2309,15 @@ impl CanvasApp {
     /// Tab action move DOM focus off the canvas) must not leave that
     /// `Button`'s ring stuck on screen.
     fn on_canvas_blur(&mut self) {
+        // #385: mirrors `InputRouter::route`'s own `WindowEvent::Focused(false)`
+        // arm — cancels any gesture `confirm_dialog` has armed against its
+        // own OK/Cancel, same reasoning `route_focus_lost`'s own doc gives
+        // (a still-held mouse button's eventual release may never reach
+        // this host once focus is gone).
+        self.confirm_dialog.route_focus_lost();
+        // Review round 6, #385: same reasoning — whichever pointer (if
+        // any) owned the gesture this just cancelled no longer does.
+        self.confirm_dialog_pointer_id = None;
         if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node) {
             // #457: no fade to animate into idle chrome on a canvas blur.
             self.focus_ring_fade_anchor_ms = None;
@@ -1618,7 +2396,33 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
-    fn on_pointer_leave(&mut self) {
+    /// `pointer_id` gates the `confirm_dialog` half below (review round
+    /// 7, #385) — see that call site's own comment. The rest of this
+    /// method (`self.pointer`, `pointer_press_active`) stays
+    /// pointer-agnostic, same as it was before this review round; this
+    /// is pre-existing canvas-path behavior outside the dialog's own
+    /// scope, not something this round touches.
+    fn on_pointer_leave(&mut self, pointer_id: i32) {
+        // #385: mirrors `InputRouter::route`'s own `WindowEvent::CursorLeft`
+        // arm on `self.pointer` just below — stops a dialog-armed click
+        // from firing on a stray re-entry/release, without disturbing
+        // `gesture_owned` (the physical button may still be held; see
+        // `InputRouter::route_cursor_left`'s own doc).
+        //
+        // Review round 7, #385: per the Pointer Events spec, a
+        // `pointerleave` fires after a non-hovering pointer's own
+        // release too — with two simultaneous touches, A held on OK and
+        // B pressing/releasing elsewhere, B's own `pointerleave` must
+        // not clear A's still-armed OK just because *some* pointer left
+        // the canvas. `pointer_may_drive_the_drag` (not
+        // `pointer_owns_the_drag`) is the right gate here, not just
+        // `on_pointer_down`/`on_pointer_up`'s exact-match one — an
+        // ordinary mouse leave with no dialog gesture in flight at all
+        // (`confirm_dialog_pointer_id` is `None`) must still clear
+        // `confirm_dialog`'s own hover/cursor-absent state normally.
+        if pointer_may_drive_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            self.confirm_dialog.route_cursor_left();
+        }
         self.pointer_press_active = false;
         // #446 follow-up (codex review): deliberately does NOT clear
         // `text_field_drag` — a real text-selection drag (as in a
@@ -1643,21 +2447,33 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
-    /// Ends an in-progress text-field drag with no release position to
-    /// hit-test against — settles its focus consequence exactly like
-    /// [`CanvasApp::on_pointer_up`] does when a drag was in progress:
-    /// completes it in place (keeps the field focused) rather than
-    /// blurring it. Shared by [`CanvasApp::on_lost_pointer_capture`] and
-    /// `on_pointer_move`'s `buttons() == 0` guard (#446 follow-up, codex
-    /// review) — both detect the same underlying "this drag isn't really
-    /// happening anymore" condition through different signals. Callers
-    /// are responsible for the ownership check ([`pointer_owns_the_drag`])
-    /// first; this unconditionally clears whatever drag is set.
+    /// Ends an in-progress text-field drag (or #574 word-/select-all-
+    /// click gesture) with no release position to hit-test against —
+    /// settles its focus consequence exactly like [`CanvasApp::
+    /// on_pointer_up`] does when one was in progress: completes it in
+    /// place (keeps the field focused) rather than blurring it. Shared by
+    /// [`CanvasApp::on_lost_pointer_capture`] and `on_pointer_move`'s
+    /// `buttons() == 0` guard (#446 follow-up, codex review) — both
+    /// detect the same underlying "this drag isn't really happening
+    /// anymore" condition through different signals. Callers are
+    /// responsible for the ownership check ([`pointer_owns_the_drag`])
+    /// first; this unconditionally clears whatever drag/gesture is set.
     fn settle_interrupted_drag(&mut self) {
         self.pointer_press_active = false;
         self.drag_pointer_id = None;
+        // #580/#598: no focus consequence to settle for a `Slider` drag
+        // (unlike `text_field_drag` below) — just drop it.
+        self.slider_drag = None;
         let drag_node = self.text_field_drag.take().map(|(node, _)| node);
-        let focus_target = text_field_release_focus_target(drag_node, None);
+        // #574: a word-/select-all-click never sets `text_field_drag` —
+        // without also taking this, an interrupted double-/triple-click
+        // (e.g. the capture it set in `on_pointer_down` lost to a
+        // browser-initiated `pointercancel`) would fall through to the
+        // `None` miss case below and blur the field, dropping the
+        // selection it had just made — the same regression #571's native
+        // follow-up fixed for the ordinary release path.
+        let gesture_node = self.text_field_click_gesture.take();
+        let focus_target = text_field_release_focus_target(gesture_node.or(drag_node), None);
         self.handle_text_field_focus_click(focus_target);
         self.focused_node = clicked_keyboard_focus(self.core.tree(), focus_target);
         self.rebuild_and_render();
@@ -1683,11 +2499,63 @@ impl CanvasApp {
     /// (same multi-pointer isolation as `on_pointer_up`) — a second
     /// pointer losing capture must not disturb a drag some other pointer
     /// owns.
+    ///
+    /// Review round 10, #385: this also clears `confirm_dialog_pointer_
+    /// id` now, for the pointer that actually owns it — round 9's own
+    /// doc here claimed `on_pointer_up`'s explicit release or
+    /// `on_pointer_cancel` always already clear it before this runs,
+    /// but that assumed every release actually *reaches*
+    /// `on_pointer_up` at all. A chorded-button release doesn't: press
+    /// left on OK (arms it, captures the pointer), press middle while
+    /// still holding left, release left then middle — per the Pointer
+    /// Events spec the final `pointerup` (the one that actually ends
+    /// the pointer and releases capture) belongs to the *middle*
+    /// button, and `wire_listeners`' own `pointerup` listener filters
+    /// out anything but the primary button before ever calling
+    /// `on_pointer_up` at all. `lostpointercapture` is the one event
+    /// that still fires unconditionally once capture is genuinely lost,
+    /// regardless of which button's release triggered it — the
+    /// authoritative backstop for exactly this gap, same role
+    /// `on_pointer_cancel` already plays for cancellation.
     fn on_lost_pointer_capture(&mut self, pointer_id: i32) {
+        if pointer_owns_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            self.confirm_dialog.route_focus_lost();
+            self.confirm_dialog_pointer_id = None;
+            self.rebuild_and_render();
+        }
         if !pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
             return;
         }
         self.settle_interrupted_drag();
+    }
+
+    /// `pointercancel` entry point (review round 7, #385). Fires
+    /// regardless of whether the cancelled pointer ever held capture, so
+    /// it fires reliably even for the ordinary (non-captured)
+    /// case this handler was originally written for (review round 7);
+    /// since review round 9 it also fires *before*
+    /// [`CanvasApp::on_lost_pointer_capture`]'s own implicit capture
+    /// loss for the exact same event, making this the authoritative
+    /// handler either way. Signals that `confirm_dialog`'s own owning
+    /// pointer (a right-click/context-menu mid-press, a
+    /// gesture-recognition takeover, an OS-level interruption) is gone
+    /// for good with no `pointerup` ever coming. Without this, a
+    /// cancelled touch left `confirm_dialog_pointer_id` permanently set
+    /// to a pointer that will never release, rejecting every subsequent
+    /// touch's own press against the dialog forever (review round 7's
+    /// own repro).
+    ///
+    /// `pointer_id` gates this to the pointer that actually owns
+    /// `confirm_dialog`'s in-flight gesture (exact match, same as
+    /// `on_pointer_down`/`on_pointer_up`) — a second pointer's own
+    /// cancellation must not disturb a gesture some other pointer owns.
+    fn on_pointer_cancel(&mut self, pointer_id: i32) {
+        if !pointer_owns_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            return;
+        }
+        self.confirm_dialog.route_focus_lost();
+        self.confirm_dialog_pointer_id = None;
+        self.rebuild_and_render();
     }
 
     /// `delta_mode` is `WheelEvent.deltaMode` (`DOM_DELTA_PIXEL` = 0,
@@ -1714,6 +2582,19 @@ impl CanvasApp {
     /// that's what can legitimately stay pinned at an already-reached
     /// limit even though the raw wheel delta was nonzero.
     fn on_wheel(&mut self, cursor_x: f64, cursor_y: f64, delta_y: f64, delta_mode: u32) -> bool {
+        // #385 review round 5: a dialog has no scroll concept of its own
+        // to feed this through (unlike pointer/keyboard, which always
+        // route through `confirm_dialog` first) — nothing stops this from
+        // reaching whatever `ScrollArea` the dialog is covering, or
+        // falling through to the browser's own native page scroll,
+        // unless it's gated here explicitly. `true` (rather than `false`)
+        // keeps the wheel event fully inert while open: the caller only
+        // calls `WheelEvent::prevent_default` when this returns `true`,
+        // and letting it fall through to a native page scroll would be
+        // just as much a modal leak as moving a covered `ScrollArea`.
+        if self.confirm_dialog.is_open() {
+            return true;
+        }
         self.pointer.update_cursor_raw(cursor_x, cursor_y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return false;
@@ -1794,8 +2675,28 @@ impl CanvasApp {
         }
     }
 
-    fn fire_action(&mut self, click: ClickHit) {
-        let Some(action_id) = click.action else {
+    fn fire_action(&mut self, click: ClickHit, cursor: Point) {
+        // #580/#597/#598: mirrors the native `WgpuApp::fire_action`'s own
+        // special case (same `WgpuRendererRegistry`, so the same gap
+        // applies here) — a dynamically-activated Custom node's
+        // `HitTestEntry` always carries `action: None`, since the real
+        // action depends on where/how the click landed.
+        // `dispatch_custom_click` resolves it through the node's own core
+        // write-back helper instead of `click.action` directly; `None`
+        // means `click.node` isn't one of those. No explicit
+        // `mark_dirty`/redraw bookkeeping needed here (unlike the native
+        // version): the caller always calls `rebuild_and_render` after a
+        // release regardless of whether an action fired.
+        let action_id = match dispatch_custom_click(
+            self.core.tree_mut(),
+            click.node,
+            click.value_rect.unwrap_or(click.rect),
+            cursor,
+        ) {
+            Some(action_id) => action_id,
+            None => click.action,
+        };
+        let Some(action_id) = action_id else {
             return;
         };
         let mut ctx = self.core.tree().actions().fire(action_id);
@@ -2294,22 +3195,67 @@ fn focus_or_blur_text_field(tree: &mut AppTree, clicked: Option<NodeId>) -> bool
     }
 }
 
+/// #574: the pure half of [`CanvasApp::text_field_click_count`] — split
+/// out, same rationale as [`caret_blink_phase_at`]'s own doc, so the
+/// click-count decision is testable without a real `CanvasApp` (needs a
+/// live `wgpu::Device`/`HtmlCanvasElement`, unavailable in this module's
+/// own test suite — see its header comment). `last_press` is
+/// [`CanvasApp::last_text_field_press`]'s own value at call time;
+/// `interval_ms`/`radius` are [`CanvasApp::DOUBLE_CLICK_INTERVAL_MS`]/
+/// [`CanvasApp::DOUBLE_CLICK_RADIUS`], threaded through as plain
+/// parameters rather than read as associated consts so a test can vary
+/// them independently of the method's own hard-coded values. `now_ms <
+/// last_time_ms` (clock skew, or a caller passing a stale press) clamps
+/// elapsed time to `0.0` rather than going negative — same `max(0.0)`
+/// clamp [`caret_blink_phase_at`] already uses, standing in for
+/// `std::time::Instant::saturating_duration_since`'s own non-negative
+/// guarantee, which `now_ms`'s plain `f64` milliseconds has no built-in
+/// equivalent of.
+fn text_field_click_count_at(
+    armed: Option<NodeId>,
+    cursor: Point,
+    now_ms: f64,
+    last_press: Option<(NodeId, Point, f64, u8)>,
+    interval_ms: f64,
+    radius: f32,
+) -> u8 {
+    let Some(node) = armed else {
+        return 1;
+    };
+    let Some((last_node, last_cursor, last_time_ms, last_count)) = last_press else {
+        return 1;
+    };
+    let elapsed_ms = (now_ms - last_time_ms).max(0.0);
+    let continues = node == last_node
+        && elapsed_ms <= interval_ms
+        && (cursor.x - last_cursor.x).abs() <= radius
+        && (cursor.y - last_cursor.y).abs() <= radius;
+    if continues {
+        last_count.saturating_add(1).min(3)
+    } else {
+        1
+    }
+}
+
 /// Resolve what [`CanvasApp::on_pointer_up`] should feed into both of its
 /// focus decisions ([`focus_or_blur_text_field`] / [`clicked_keyboard_focus`])
 /// for this release — `drag_node` is whichever `TextField` (if any) was
-/// mid-drag-selection before this release, `click` is whatever node the
-/// pointer's own hit-test resolved the release to (`None` on a miss).
-/// Split out, same rationale as [`focus_or_blur_text_field`] itself, so
-/// the #446 follow-up regression below is testable without a
-/// `CanvasApp`/`HtmlCanvasElement`: a release that completes a
-/// text-field drag can land outside that field's own rect (dragging
-/// past its edge), where `click` is `None` — exactly the shape of a
-/// miss on empty space — so always preferring `drag_node` is what keeps
-/// that release from blurring the field it was still mid-drag inside.
-/// `click` can never name a *different* `TextField` than `drag_node`
-/// when both are `Some`: the underlying `PointerState::on_release` only
-/// ever produces a hit when the release lands back on the same node the
-/// press armed, which is the same node `drag_node` was seeded from.
+/// mid-drag-selection, or mid-word-/select-all-click (#574's
+/// `text_field_click_gesture`, folded in by the caller before this is
+/// called — see [`CanvasApp::on_pointer_up`]'s own call site), before this
+/// release; `click` is whatever node the pointer's own hit-test resolved
+/// the release to (`None` on a miss). Split out, same rationale as
+/// [`focus_or_blur_text_field`] itself, so the #446 follow-up regression
+/// below is testable without a `CanvasApp`/`HtmlCanvasElement`: a release
+/// that completes a text-field drag can land outside that field's own
+/// rect (dragging past its edge), where `click` is `None` — exactly the
+/// shape of a miss on empty space — so always preferring `drag_node` is
+/// what keeps that release from blurring the field it was still mid-drag
+/// (or mid-word-/select-all-click) inside. `click` can never name a
+/// *different* `TextField` than `drag_node` when both are `Some`: the
+/// underlying `PointerState::on_release` only ever produces a hit when
+/// the release lands back on the same node the press armed, which is the
+/// same node `drag_node` was seeded from.
 fn text_field_release_focus_target(
     drag_node: Option<NodeId>,
     click: Option<NodeId>,
@@ -2325,7 +3271,12 @@ fn text_field_release_focus_target(
 /// pointer (multi-touch, pen+touch) trying to interact with a drag some
 /// other pointer owns — split out, same rationale as
 /// [`text_field_release_focus_target`], so this decision is testable
-/// without a `CanvasApp`.
+/// without a `CanvasApp`. Generic in its own two plain arguments despite
+/// the name — [`CanvasApp::on_pointer_down`] reuses it unchanged for
+/// [`CanvasApp::confirm_dialog_pointer_id`]'s own single-owner gating
+/// too (review round 6, #385): "may this pointer drive the thing this
+/// `Option<i32>` already tracks ownership of" is the same question
+/// either way.
 fn pointer_may_drive_the_drag(drag_pointer_id: Option<i32>, pointer_id: i32) -> bool {
     drag_pointer_id.is_none_or(|owner| owner == pointer_id)
 }
@@ -2836,6 +3787,13 @@ fn spawn_clipboard_paste(app: Rc<RefCell<CanvasApp>>, snapshot: FocusedTextField
         Ok(text) => {
             let mut app = app.borrow_mut();
             if paste_into_focused_text_field_if_unchanged(app.core.tree_mut(), &snapshot, &text) {
+                // #459: this is the real "after the async callback
+                // confirms" case the native backend's own #459 fix can
+                // only approximate (every native `PlatformHost` this
+                // crate ships fires synchronously) — the paste only
+                // actually applies once `navigator.clipboard.readText()`'s
+                // `Promise` resolves, which is exactly when this runs.
+                app.restart_caret_blink();
                 app.rebuild_and_render();
             }
         }
@@ -2882,6 +3840,11 @@ fn spawn_clipboard_cut(
             }
             let mut app = app.borrow_mut();
             if delete_focused_text_field_selection_if_unchanged(app.core.tree_mut(), &snapshot) {
+                // #459: same reasoning as `spawn_clipboard_paste` above —
+                // the delete only actually applies once
+                // `copy_to_clipboard_then`'s callback confirms the write,
+                // which is exactly when this runs.
+                app.restart_caret_blink();
                 app.rebuild_and_render();
             }
         }),
@@ -2977,6 +3940,100 @@ impl CanvasHandle {
     pub fn debug_background_color(&self) -> String {
         let c = self.inner.borrow().theme.tokens.surface;
         format!("{},{},{},{}", c.r, c.g, c.b, c.a)
+    }
+
+    /// Test/debug + fixture trigger (#385) — opens
+    /// `CanvasApp::confirm_dialog` with `message`, centered in this
+    /// canvas's currently *visible* region (review round 11: not the
+    /// full logical size — see `CanvasApp::visible_viewport`'s own
+    /// doc for why). Not part of this module's own production input
+    /// contract (nothing else in this crate ever calls
+    /// [`mikui_wgpu::confirm_dialog::ConfirmDialogController::open`] on
+    /// its own behalf — see that field's own doc) — this, and the
+    /// `shadcn-parity` fixture's `?testConfirmDialog=1` scenario that
+    /// calls it, are this PR's own proof that the wiring underneath
+    /// actually fires for real DOM events once a dialog is open.
+    ///
+    /// Review round 14, #385: also moves real DOM keyboard focus onto the
+    /// canvas, same as `CanvasApp::handle_text_field_focus_click`'s own
+    /// `.focus()` call. A browser never routes `keydown`/`keyup` to a
+    /// `<canvas>` that isn't the active element — whatever else on the
+    /// page happened to be focused when this opened would otherwise go on
+    /// receiving them instead, with the now-visible modal unable to react
+    /// to Escape/Tab/Enter at all. `.focus()` runs *after* `app`'s own
+    /// borrow is dropped, not inside the block above: it fires the
+    /// canvas's own DOM `focus` event (so `CanvasApp::on_canvas_focus`)
+    /// synchronously, and that listener's own closure re-borrows this same
+    /// `Rc<RefCell<CanvasApp>>` — calling it while still holding `app`
+    /// here would be the exact reentrant-double-borrow hazard
+    /// `handle_text_field_focus_click`'s own doc describes, just with no
+    /// matching guard on this call path to decline it.
+    pub fn debug_open_confirm_dialog(&self, message: &str) {
+        let canvas = {
+            let mut app = self.inner.borrow_mut();
+            let viewport = app.visible_viewport();
+            app.confirm_dialog.open(message, viewport);
+            app.rebuild_and_render();
+            app.canvas.clone()
+        };
+        let _ = canvas.focus();
+    }
+
+    /// Test/debug introspection only — mirrors [`Self::debug_is_armed`]'s
+    /// own rationale: whether `CanvasApp::confirm_dialog` is currently
+    /// open, readable synchronously instead of off a WebGPU canvas's own
+    /// unreliable pixels.
+    pub fn debug_confirm_dialog_is_open(&self) -> bool {
+        self.inner.borrow().confirm_dialog.is_open()
+    }
+
+    /// Test/debug introspection only — `"ok"`/`"cancel"`/`""` for
+    /// whichever control `CanvasApp::confirm_dialog`'s own Tab-focus
+    /// trap currently sits on (or no dialog open / nothing focused yet).
+    /// A JSON/boolean-only return would need a second call to tell
+    /// "closed" apart from "open but unfocused" — a single sentinel
+    /// string keeps a smoke test's `webgpu-smoke.mjs` assertion to one
+    /// read.
+    pub fn debug_confirm_dialog_trapped_focus(&self) -> String {
+        self.inner
+            .borrow()
+            .confirm_dialog
+            .debug_trapped_focus_label()
+    }
+
+    /// Test/debug introspection only — `"ok"`/`"cancel"`/`""` for
+    /// `CanvasApp::confirm_dialog`'s own
+    /// [`mikui_wgpu::confirm_dialog::ConfirmDialogController::
+    /// debug_result_label`]; see that method's own doc for why this
+    /// reads rather than drains.
+    pub fn debug_confirm_dialog_result(&self) -> String {
+        self.inner.borrow().confirm_dialog.debug_result_label()
+    }
+
+    /// Test/debug introspection only (#385 review round 3) — whether
+    /// `confirm_dialog` is stuck believing it still owns an in-flight
+    /// pointer gesture even though it's already closed; see
+    /// `mikui_wgpu::confirm_dialog::ConfirmDialogController::
+    /// debug_gesture_owned_after_close`'s own doc. `on_pointer_move`'s own
+    /// recovery (a move reporting no buttons held) is what's supposed to
+    /// clear this back to `false` without this method's help — it exists
+    /// purely so a test can observe the stuck state directly rather than
+    /// inferring it indirectly from whether some *other* input got
+    /// swallowed.
+    pub fn debug_confirm_dialog_gesture_owned_after_close(&self) -> bool {
+        self.inner
+            .borrow()
+            .confirm_dialog
+            .debug_gesture_owned_after_close()
+    }
+
+    /// Test/debug introspection only (#385 review round 6) — see
+    /// `mikui_wgpu::confirm_dialog::ConfirmDialogController::
+    /// debug_ok_rect_csv`'s own doc. Empty string (rather than a panic)
+    /// before `canvas_start` has mounted, same convention as
+    /// `debug_is_armed`.
+    pub fn debug_confirm_dialog_ok_rect(&self) -> String {
+        self.inner.borrow().confirm_dialog.debug_ok_rect_csv()
     }
 }
 
@@ -3154,6 +4211,9 @@ pub async fn mount(
         focused_node: None,
         pointer_press_active: false,
         text_field_drag: None,
+        last_text_field_press: None,
+        text_field_click_gesture: None,
+        slider_drag: None,
         drag_pointer_id: None,
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
@@ -3181,6 +4241,8 @@ pub async fn mount(
         // anywhere it's read — real below, once this `CanvasApp` actually
         // has an `Rc<RefCell<_>>` of its own to point back to.
         self_weak: Weak::new(),
+        confirm_dialog: ConfirmDialogController::new(),
+        confirm_dialog_pointer_id: None,
     };
     let app = Rc::new(RefCell::new(app));
     app.borrow_mut().self_weak = Rc::downgrade(&app);
@@ -3338,8 +4400,8 @@ fn wire_listeners(
 
     {
         let app = Rc::clone(app);
-        let closure = Closure::wrap(Box::new(move |_event: web_sys::PointerEvent| {
-            app.borrow_mut().on_pointer_leave();
+        let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
+            app.borrow_mut().on_pointer_leave(event.pointer_id());
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointerleave", closure.as_ref().unchecked_ref());
@@ -3360,6 +4422,21 @@ fn wire_listeners(
             "lostpointercapture",
             closure.as_ref().unchecked_ref(),
         );
+        closure.forget();
+    }
+
+    // Review round 7, #385: `pointercancel` fires regardless of capture
+    // — `confirm_dialog`'s own press never captures its pointer at all
+    // (unlike a text-field drag), so `lostpointercapture` above never
+    // observes its cancellation; see `CanvasApp::on_pointer_cancel`'s
+    // own doc.
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
+            app.borrow_mut().on_pointer_cancel(event.pointer_id());
+        }) as Box<dyn FnMut(web_sys::PointerEvent)>);
+        let _ = canvas
+            .add_event_listener_with_callback("pointercancel", closure.as_ref().unchecked_ref());
         closure.forget();
     }
 
@@ -3398,6 +4475,17 @@ fn wire_listeners(
         }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
         let _ =
             canvas.add_event_listener_with_callback("keydown", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    // Review round 2, #385: `confirm_dialog`'s own Enter/Space activation
+    // needs the matching release — see `CanvasApp::on_key_up`'s own doc.
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
+            app.borrow_mut().on_key_up(&event);
+        }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
+        let _ = canvas.add_event_listener_with_callback("keyup", closure.as_ref().unchecked_ref());
         closure.forget();
     }
 
@@ -3470,6 +4558,25 @@ fn wire_listeners(
             resize_from_current_layout(&app);
         }) as Box<dyn FnMut(web_sys::Event)>);
         let _ = window.add_event_listener_with_callback("resize", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    // Review round 11, #385: the page scrolling moves which part of this
+    // canvas's own coordinate space is actually visible without the
+    // canvas's own layout box changing size at all — `window`'s own
+    // `resize` event above (and the `ResizeObserver` below) wouldn't
+    // fire for this. Deliberately *not* routed through
+    // `resize_from_current_layout`: that also reconfigures the WebGPU
+    // surface and clamps/re-sets the canvas's own physical pixel
+    // dimensions, none of which changed here and none of which this
+    // crate wants redone on every scroll tick — only
+    // `confirm_dialog`'s own visible-region tracking needs revisiting.
+    if let Some(window) = web_sys::window() {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            recenter_confirm_dialog_on_scroll(&app);
+        }) as Box<dyn FnMut(web_sys::Event)>);
+        let _ = window.add_event_listener_with_callback("scroll", closure.as_ref().unchecked_ref());
         closure.forget();
     }
 
@@ -3587,6 +4694,34 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
         .max(0.0001);
     app.borrow_mut()
         .resize(rect.width().max(1.0), rect.height().max(1.0), dpr);
+}
+
+/// `window`'s own `scroll` listener (review round 11, #385) — revisits
+/// `confirm_dialog`'s own geometry against [`CanvasApp::visible_viewport`]'s
+/// current value without touching anything else `resize_from_current_layout`
+/// above also does (surface reconfigure, canvas pixel dimensions); see that
+/// listener's own doc for why this stays a separate, lighter path.
+///
+/// Review round 12, #385: returns immediately while the dialog is
+/// closed, *before* calling `rebuild_and_render` at all — every mounted
+/// `CanvasApp` installs this listener (one per canvas on the page), and
+/// `window`'s own `scroll` event fires for *any* page scroll, not just
+/// one that happens to matter to this particular canvas. Without this
+/// guard, ordinary page scrolling re-walked and re-rendered every
+/// mounted canvas on every scroll tick regardless of whether any of
+/// them had a dialog open at all — including canvases scrolled
+/// off-screen, wasted layout/GPU work with no observable effect
+/// (`ConfirmDialogController::resize`'s own no-op-while-closed doc only
+/// covers the geometry math, not this function's own unconditional
+/// re-render that used to follow it).
+fn recenter_confirm_dialog_on_scroll(app: &Rc<RefCell<CanvasApp>>) {
+    let mut app = app.borrow_mut();
+    if !app.confirm_dialog.is_open() {
+        return;
+    }
+    let viewport = app.visible_viewport();
+    app.confirm_dialog.resize(viewport);
+    app.rebuild_and_render();
 }
 
 /// Current time in milliseconds from the browser's monotonic clock (#425)
@@ -4315,6 +5450,7 @@ mod tests {
             disabled: false,
             corner_radii: mikui_wgpu::CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = WgpuTheme::default();
@@ -4360,6 +5496,7 @@ mod tests {
             disabled: false,
             corner_radii: mikui_wgpu::CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = WgpuTheme::default();
@@ -4408,6 +5545,191 @@ mod tests {
         assert_eq!(f.value, "hello world");
         assert_eq!(f.caret, "hello world".len());
         assert_eq!(f.anchor, Some(0));
+    }
+
+    // ---- #574: double-click to select word / triple-click to select all ----
+    //
+    // `text_field_click_count_at` is the pure half of `CanvasApp::
+    // text_field_click_count` (same split-for-testability rationale as
+    // `caret_blink_phase_at`), so the click-count decision itself is
+    // covered directly, without a real `CanvasApp`. The shared
+    // `text_field_word_click_hit`/`word_range_at` hit-test's own
+    // exhaustive coverage (clamping, disabled fields, the glyph-midpoint
+    // regression, …) lives in `mikui-wgpu`'s own test suite — this
+    // crate's own regression (mirroring the #446 `text_field_caret_hit`
+    // test above) is just that the import wires up correctly end-to-end
+    // against this crate's actual `AppTree`/`HitTestEntry` values, the
+    // way [`CanvasApp::select_word_at_text_field_click`] calls it for
+    // real.
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_click_count_at_continues_within_the_interval_and_radius() {
+        let (_app, field) = text_field_app();
+        let press = mikui_wgpu::Point::new(10.0, 10.0);
+        let last_press = Some((field, press, 0.0, 1));
+        assert_eq!(
+            text_field_click_count_at(Some(field), press, 50.0, last_press, 500.0, 4.0),
+            2,
+            "a second click on the same spot within the interval/radius advances the count"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_click_count_at_resets_outside_the_interval() {
+        let (_app, field) = text_field_app();
+        let press = mikui_wgpu::Point::new(10.0, 10.0);
+        let last_press = Some((field, press, 0.0, 1));
+        assert_eq!(
+            text_field_click_count_at(Some(field), press, 500.1, last_press, 500.0, 4.0),
+            1,
+            "a second click just past the double-click interval resets to a plain click"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_click_count_at_resets_outside_the_radius() {
+        let (_app, field) = text_field_app();
+        let first_press = mikui_wgpu::Point::new(10.0, 10.0);
+        let last_press = Some((field, first_press, 0.0, 1));
+        let far_press = mikui_wgpu::Point::new(first_press.x + 4.1, first_press.y);
+        assert_eq!(
+            text_field_click_count_at(Some(field), far_press, 0.0, last_press, 500.0, 4.0),
+            1,
+            "a second click just past the double-click radius resets to a plain click"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_click_count_at_resets_on_a_different_field() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello"))
+            .child(mikui_core::components::TextField::new("world"));
+        let root = core.tree().get(core.tree().root()).unwrap();
+        let field = root.children[0];
+        let other_field = root.children[1];
+        let press = mikui_wgpu::Point::new(0.0, 0.0);
+        let last_press = Some((field, press, 0.0, 1));
+        assert_eq!(
+            text_field_click_count_at(Some(other_field), press, 0.0, last_press, 500.0, 4.0),
+            1,
+            "a click on a different field never continues the other field's click chain"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_click_count_at_misses_reset_to_a_plain_click() {
+        let (_app, field) = text_field_app();
+        let press = mikui_wgpu::Point::new(0.0, 0.0);
+        let last_press = Some((field, press, 0.0, 1));
+        assert_eq!(
+            text_field_click_count_at(None, press, 0.0, last_press, 500.0, 4.0),
+            1,
+            "a press missing every TextField can't continue any click chain"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_click_count_at_caps_at_three_rather_than_cycling_back() {
+        let (_app, field) = text_field_app();
+        let press = mikui_wgpu::Point::new(0.0, 0.0);
+        let last_press = Some((field, press, 0.0, 3));
+        assert_eq!(
+            text_field_click_count_at(Some(field), press, 0.0, last_press, 500.0, 4.0),
+            3,
+            "a fourth click stays at select-all rather than cycling back to a plain click"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_word_click_hit_resolves_a_click_through_the_canvas_crates_own_types() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("not-an-email"));
+        let field = core.tree().get(core.tree().root()).unwrap().children[0];
+        let rect = Rect::new(mikui_wgpu::Point::new(10.0, 10.0), Size::new(200.0, 20.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: mikui_wgpu::CornerRadii::all(0.0),
+            clip_rect: None,
+            value_rect: None,
+        }];
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let text_rect = rect.inset(theme.input(true).padding);
+        // Comfortably inside "email" (bytes 7..12 of "not-an-email") —
+        // same spot the native `WgpuApp`'s own #571 test suite uses.
+        let advance = mikui_text::GLYPH_ADVANCE_PX
+            * mikui_text::bitmap_scale(theme.input(true).text_style.font_size_px);
+        let x = text_rect.origin.x + 9.5 * advance;
+
+        let (hit_node, value, at) = text_field_word_click_hit(
+            core.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            800.0,
+            Some(field),
+            x,
+        )
+        .expect("a double-click on an enabled TextField resolves");
+        assert_eq!(hit_node, field);
+        let (start, end) = word_range_at(&value, at);
+        assert_eq!(&value[start..end], "email");
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn select_all_at_text_field_click_selects_the_entire_value() {
+        // Drives the same `AppTree::get`/`set_text_field_value` pair
+        // [`CanvasApp::select_all_at_text_field_click`] calls for real,
+        // against this crate's own `AppTree` (same rationale as the
+        // #446 drag tests above) — a triple-click needs no hit-test at
+        // all, only the armed node and the tree itself.
+        let mut core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("not-an-email"));
+        let field = core.tree().get(core.tree().root()).unwrap().children[0];
+
+        let value = match core.tree().get(field).map(|node| &node.kind) {
+            Some(NodeKind::TextField(f)) if !f.disabled => f.value.clone(),
+            _ => unreachable!(),
+        };
+        core.tree_mut()
+            .set_text_field_value(field, &value, value.len(), Some(0));
+
+        let NodeKind::TextField(f) = &core.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(f.anchor, Some(0));
+        assert_eq!(f.caret, "not-an-email".len());
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_word_select_release_outside_the_field_still_keeps_it_focused() {
+        // #574 follow-up regression (mirrors the native `WgpuApp`'s own
+        // #571 follow-up): a word-/select-all-click never sets
+        // `text_field_drag`, so `on_pointer_up` must fall back to
+        // `text_field_click_gesture` (captured by the press, taken by the
+        // release) to decide the release's focus target — otherwise a
+        // release landing outside the field (a miss, or a hit on some
+        // other node) wrongly blurs the field and drops the selection the
+        // double-/triple-click had just made. Exercises
+        // `text_field_release_focus_target` directly with the same
+        // `gesture_node.or(drag_node)` combination
+        // [`CanvasApp::on_pointer_up`] feeds it.
+        let (_app, field) = text_field_app();
+        let gesture_node = Some(field);
+        let drag_node = None; // a word-/select-all-click never sets this.
+        let click_on_a_miss = None; // the release landed on empty space.
+
+        let focus_target =
+            text_field_release_focus_target(gesture_node.or(drag_node), click_on_a_miss);
+        assert_eq!(
+            focus_target,
+            Some(field),
+            "the gesture token must keep the field as the release's focus target"
+        );
     }
 
     // ---- #372: canvas `TextField` keyboard editing ----

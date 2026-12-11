@@ -926,23 +926,32 @@ try {
     console.log(`PASS: #result (top: ${resultTop}px, below the 500px viewport) scrolls into view when the document scrolls to its own bottom, instead of staying fixed in place`);
   }
 
-  // 24. `#result` must land at the ScrollArea's own bottom edge, not
+  // 24. `#result` must land right at the *last row's* own bottom edge, not
   // `canvas_root()`'s wrapper's (#518 review round 2): `data-content-
   // height` is that wrapper's own bottom edge, which includes its `p-6`
-  // bottom padding (24px, #483) past the ScrollArea -- positioning
-  // `#result` straight from it (no correction) leaves it 24px too low.
-  // Checking that against `data-content-height` itself (as check 22
-  // does) can't catch this: it's the same padded value on both sides of
-  // the comparison, so a consistently-wrong offset still "matches".
-  // Instead, compare a genuinely independent measurement from each
-  // page: shadcn.html's own self-check (`data-result-gap-from-scroll-
-  // area`) reads the REAL gap between `[data-slot="scroll-area"]`'s
-  // bottom border and `#result`'s top edge via `getBoundingClientRect()`
-  // -- the two panes' cards aren't offset-aligned to begin with (a
-  // pre-existing ~5px baseline difference unrelated to this issue), so
-  // this compares that RELATIVE gap against the canvas pane's own
-  // (`resultTop` minus the wrapper's bottom edge with its `p-6` padding
-  // subtracted back out), not an absolute y-coordinate.
+  // bottom padding (24px, #483) past the last row -- positioning `#result`
+  // straight from it (no correction) leaves it 24px too low. Checking
+  // that against `data-content-height` itself (as check 22 does) can't
+  // catch this: it's the same padded value on both sides of the
+  // comparison, so a consistently-wrong offset still "matches". Instead,
+  // compare a genuinely independent measurement from each page:
+  // shadcn.html's own self-check (`data-result-gap-from-last-row`) reads
+  // the REAL gap between `#result`'s own previous sibling's bottom border
+  // and `#result`'s top edge via `getBoundingClientRect()` -- the two
+  // panes' cards aren't offset-aligned to begin with (a pre-existing ~5px
+  // baseline difference unrelated to this issue), so this compares that
+  // RELATIVE gap against the canvas pane's own (`resultTop` minus the
+  // wrapper's bottom edge with its `p-6` padding subtracted back out), not
+  // an absolute y-coordinate.
+  //
+  // "Last row" rather than "the ScrollArea" (#580/#598 review round 3):
+  // this check predates Badge/Toggle/Slider/SegmentedSelect rendering
+  // after the ScrollArea in both `canvas_root()` and `shadcn.html` — back
+  // when the ScrollArea genuinely was the last row, "gap from the
+  // ScrollArea" and "gap from the last row" were the same measurement.
+  // They aren't any more, so both sides of this comparison were updated to
+  // the more general one, which (unlike a ScrollArea-specific measurement)
+  // also needs no change the next time a row is appended after this one.
   {
     const dom = await dumpDom(chrome, base, { windowSize: '900,1000' });
     if (smokeState(dom) !== 'pass') {
@@ -960,15 +969,321 @@ try {
     if (smokeState(shadcnDom) !== 'pass') {
       throw new Error(`shadcn.html reference run did not mount cleanly\n${shadcnDom}`);
     }
-    const domGap = Number(dataAttr(shadcnDom, 'result-gap-from-scroll-area'));
+    const domGap = Number(dataAttr(shadcnDom, 'result-gap-from-last-row'));
     if (!Number.isFinite(domGap)) {
-      throw new Error(`expected shadcn.html's own self-check to have written a numeric data-result-gap-from-scroll-area\n${shadcnDom}`);
+      throw new Error(`expected shadcn.html's own self-check to have written a numeric data-result-gap-from-last-row\n${shadcnDom}`);
     }
 
     if (Math.abs(canvasGap - domGap) > 1) {
-      throw new Error(`expected the canvas pane's #result-to-ScrollArea gap (${canvasGap}px) to match shadcn.html's own reference gap (${domGap}px) within a px, got a ${Math.abs(canvasGap - domGap)}px difference -- #result is landing at the wrong distance from the ScrollArea's own bottom edge\n${dom}`);
+      throw new Error(`expected the canvas pane's #result-to-last-row gap (${canvasGap}px) to match shadcn.html's own reference gap (${domGap}px) within a px, got a ${Math.abs(canvasGap - domGap)}px difference -- #result is landing at the wrong distance from the last row's own bottom edge\n${dom}`);
     }
-    console.log(`PASS: #result sits ${canvasGap}px from the ScrollArea's own bottom edge in the canvas pane, matching shadcn.html's reference gap (${domGap}px)`);
+    console.log(`PASS: #result sits ${canvasGap}px from the last row's own bottom edge in the canvas pane, matching shadcn.html's reference gap (${domGap}px)`);
+  }
+
+  // 25. `CanvasApp::confirm_dialog` is a real, DOM-event-driven
+  // `InputRouter` caller (`?testConfirmDialog=1`, #385 PR review): opens
+  // a confirm dialog via `debug_open_confirm_dialog`, then drives its
+  // modal-stack/Tab-trap/Escape contract with real `canvas.dispatchEvent`
+  // `KeyboardEvent`s the same way check 7/10 above drive the main tree's
+  // own Tab-focus traversal -- proof this wiring isn't dead code, not
+  // just that it compiles. See `webgpu.html`'s own comment for why
+  // backdrop-click/pointer-click-on-OK aren't re-driven here (covered
+  // instead by `mikui-wgpu`'s native `confirm_dialog` test suite).
+  {
+    const dom = await dumpDom(chrome, `${base}?testConfirmDialog=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testConfirmDialog=1 run did not mount cleanly\n${dom}`);
+    }
+    const openedIsOpen = dataAttr(dom, 'confirm-dialog-opened-is-open');
+    if (openedIsOpen !== 'true') {
+      throw new Error(`expected debug_open_confirm_dialog to open a real dialog, got data-confirm-dialog-opened-is-open="${openedIsOpen}"\n${dom}`);
+    }
+    const firstTab = dataAttr(dom, 'confirm-dialog-first-tab-focus');
+    if (firstTab !== 'ok') {
+      throw new Error(`expected the first Tab inside an open dialog to land on OK, got data-confirm-dialog-first-tab-focus="${firstTab}"\n${dom}`);
+    }
+    const secondTab = dataAttr(dom, 'confirm-dialog-second-tab-focus');
+    if (secondTab !== 'cancel') {
+      throw new Error(`expected the second Tab to land on Cancel, got data-confirm-dialog-second-tab-focus="${secondTab}"\n${dom}`);
+    }
+    const shiftTab = dataAttr(dom, 'confirm-dialog-shift-tab-focus');
+    if (shiftTab !== 'ok') {
+      throw new Error(`expected Shift+Tab to cycle back to OK, got data-confirm-dialog-shift-tab-focus="${shiftTab}"\n${dom}`);
+    }
+    const enterClosedIsOpen = dataAttr(dom, 'confirm-dialog-enter-closed-is-open');
+    if (enterClosedIsOpen !== 'false') {
+      throw new Error(`expected Enter on the Tab-trapped OK control to close the dialog, got data-confirm-dialog-enter-closed-is-open="${enterClosedIsOpen}"\n${dom}`);
+    }
+    const enterResult = dataAttr(dom, 'confirm-dialog-enter-result');
+    if (enterResult !== 'ok') {
+      throw new Error(`expected Enter on OK to fire an "ok" result, got data-confirm-dialog-enter-result="${enterResult}"\n${dom}`);
+    }
+    const escapeClosedIsOpen = dataAttr(dom, 'confirm-dialog-escape-closed-is-open');
+    if (escapeClosedIsOpen !== 'false') {
+      throw new Error(`expected Escape to close a reopened dialog, got data-confirm-dialog-escape-closed-is-open="${escapeClosedIsOpen}"\n${dom}`);
+    }
+    const escapeResult = dataAttr(dom, 'confirm-dialog-escape-result');
+    if (escapeResult !== 'cancel') {
+      throw new Error(`expected Escape to fire a "cancel" result, got data-confirm-dialog-escape-result="${escapeResult}"\n${dom}`);
+    }
+    console.log('PASS: CanvasApp::confirm_dialog opens for real and its Tab-trap/Enter/Escape all fire through real DOM keydown events, end to end');
+
+    // Review round 2 (#385 PR review): a held key's trailing OS repeat,
+    // or its eventual key-up, must stay swallowed even after the very
+    // press that closed the dialog -- `dispatchEvent` returns `false`
+    // exactly when `preventDefault()` ran.
+    const escapeRepeat = dataAttr(dom, 'confirm-dialog-escape-repeat-after-close-dispatch-return');
+    if (escapeRepeat !== 'false') {
+      throw new Error(`expected a held Escape's repeat after the dialog it closed to still be prevented, got data-confirm-dialog-escape-repeat-after-close-dispatch-return="${escapeRepeat}"\n${dom}`);
+    }
+    const spaceActivation = dataAttr(dom, 'confirm-dialog-space-activation-dispatch-return');
+    if (spaceActivation !== 'false') {
+      throw new Error(`expected Space to activate the Tab-trapped control (and be prevented), got data-confirm-dialog-space-activation-dispatch-return="${spaceActivation}"\n${dom}`);
+    }
+    const spaceRepeat = dataAttr(dom, 'confirm-dialog-space-repeat-after-activation-dispatch-return');
+    if (spaceRepeat !== 'false') {
+      throw new Error(`expected a held Space's repeat after it activated OK to still be prevented, got data-confirm-dialog-space-repeat-after-activation-dispatch-return="${spaceRepeat}"\n${dom}`);
+    }
+    const spaceKeyup = dataAttr(dom, 'confirm-dialog-space-keyup-after-activation-dispatch-return');
+    if (spaceKeyup !== 'false') {
+      throw new Error(`expected the key-up of the Space that activated OK to still be prevented, got data-confirm-dialog-space-keyup-after-activation-dispatch-return="${spaceKeyup}"\n${dom}`);
+    }
+    console.log('PASS: a held key\'s trailing repeat/key-up after CanvasApp::confirm_dialog already closed stays swallowed, not leaked to whatever it had been covering');
+
+    // Review round 3 (#385 PR review): a backdrop press dismisses the
+    // dialog from inside `on_pointer_down` itself, before any pointer
+    // capture is set -- if the matching release lands outside the
+    // canvas (simulated by never dispatching one at all), gesture
+    // ownership must not stay stuck once a move reports no buttons held.
+    const backdropDismissedIsOpen = dataAttr(dom, 'confirm-dialog-backdrop-dismissed-is-open');
+    if (backdropDismissedIsOpen !== 'false') {
+      throw new Error(`expected a backdrop press to close the dialog, got data-confirm-dialog-backdrop-dismissed-is-open="${backdropDismissedIsOpen}"\n${dom}`);
+    }
+    const stuckBeforeMove = dataAttr(dom, 'confirm-dialog-gesture-stuck-before-move');
+    if (stuckBeforeMove !== 'true') {
+      throw new Error(`expected the gesture to still be latched right after a backdrop dismiss with no matching release, got data-confirm-dialog-gesture-stuck-before-move="${stuckBeforeMove}"\n${dom}`);
+    }
+    const stuckAfterMove = dataAttr(dom, 'confirm-dialog-gesture-stuck-after-move');
+    if (stuckAfterMove !== 'false') {
+      throw new Error(`expected a pointermove reporting no buttons held to clear the stuck gesture, got data-confirm-dialog-gesture-stuck-after-move="${stuckAfterMove}"\n${dom}`);
+    }
+    console.log('PASS: a backdrop dismiss whose release never reaches the canvas does not leave gesture ownership stuck forever');
+
+    // Review round 5 (#385 PR review): a key held before the dialog
+    // opens must still have its browser default prevented once the
+    // modal is open, even though the repeat replays a stale, pre-dialog
+    // `Ignored` verdict that `ConfirmDialogController` has no override
+    // for on a repeat (only on a fresh press or a release).
+    const tabRepeatAfterOpen = dataAttr(dom, 'confirm-dialog-tab-repeat-after-open-dispatch-return');
+    if (tabRepeatAfterOpen !== 'false') {
+      throw new Error(`expected a Tab repeat delivered after the dialog opened to be prevented even though it was first pressed before the dialog opened, got data-confirm-dialog-tab-repeat-after-open-dispatch-return="${tabRepeatAfterOpen}"\n${dom}`);
+    }
+    console.log('PASS: a key already held before the dialog opens still gets its browser default prevented on repeat once the modal is open');
+
+    // Review round 5 (#385 PR review): wheel input had no dialog gate of
+    // its own -- a covered ScrollArea must not move, and the event must
+    // not fall through to native page scroll either, while a dialog is
+    // open.
+    const wheelPrevented = dataAttr(dom, 'confirm-dialog-wheel-prevented');
+    if (wheelPrevented !== 'true') {
+      throw new Error(`expected a wheel event over the covered ScrollArea to be prevented while the dialog is open, got data-confirm-dialog-wheel-prevented="${wheelPrevented}"\n${dom}`);
+    }
+    const wheelOffsetUnchanged = dataAttr(dom, 'confirm-dialog-wheel-offset-unchanged');
+    if (wheelOffsetUnchanged !== 'true') {
+      throw new Error(`expected the covered ScrollArea's own offset to stay put while the dialog is open, got data-confirm-dialog-wheel-offset-unchanged="${wheelOffsetUnchanged}"\n${dom}`);
+    }
+    console.log('PASS: wheel input over a dialog-covered ScrollArea stays fully inert while the dialog is open');
+
+    // Review round 6 (#385 PR review): a second, unrelated touch
+    // releasing over OK must not confirm the dialog before the pointer
+    // that actually pressed OK has released.
+    const foreignReleaseIsOpen = dataAttr(dom, 'confirm-dialog-foreign-release-is-open');
+    if (foreignReleaseIsOpen !== 'true') {
+      throw new Error(`expected an unrelated pointer's release over OK to leave the dialog open, got data-confirm-dialog-foreign-release-is-open="${foreignReleaseIsOpen}"\n${dom}`);
+    }
+    const foreignReleaseResult = dataAttr(dom, 'confirm-dialog-foreign-release-result');
+    if (foreignReleaseResult !== '') {
+      throw new Error(`expected an unrelated pointer's release over OK to fire no result, got data-confirm-dialog-foreign-release-result="${foreignReleaseResult}"\n${dom}`);
+    }
+    const owningReleaseResult = dataAttr(dom, 'confirm-dialog-owning-release-result');
+    if (owningReleaseResult !== 'ok') {
+      throw new Error(`expected the pointer that actually pressed OK to fire the "ok" result on its own release, got data-confirm-dialog-owning-release-result="${owningReleaseResult}"\n${dom}`);
+    }
+    console.log('PASS: an unrelated pointer releasing over OK does not confirm the dialog before the pressing pointer releases');
+
+    // Review round 7 (#385 PR review): a `pointerleave` from a pointer
+    // other than the one that owns the dialog's in-flight gesture must
+    // not clear it either -- per the Pointer Events spec, browsers fire
+    // `pointerleave` after a non-hovering pointer's own release too.
+    const foreignLeaveIsOpen = dataAttr(dom, 'confirm-dialog-foreign-leave-is-open');
+    if (foreignLeaveIsOpen !== 'true') {
+      throw new Error(`expected an unrelated pointer's own pointerleave to leave the dialog open and still armed, got data-confirm-dialog-foreign-leave-is-open="${foreignLeaveIsOpen}"\n${dom}`);
+    }
+    const foreignLeaveResult = dataAttr(dom, 'confirm-dialog-foreign-leave-result');
+    if (foreignLeaveResult !== '') {
+      throw new Error(`expected an unrelated pointer's own pointerleave to fire no result, got data-confirm-dialog-foreign-leave-result="${foreignLeaveResult}"\n${dom}`);
+    }
+    const afterForeignLeaveResult = dataAttr(dom, 'confirm-dialog-after-foreign-leave-result');
+    if (afterForeignLeaveResult !== 'ok') {
+      throw new Error(`expected the pointer that actually pressed OK to still fire the "ok" result on its own release after an unrelated pointerleave, got data-confirm-dialog-after-foreign-leave-result="${afterForeignLeaveResult}"\n${dom}`);
+    }
+    console.log('PASS: an unrelated pointer\'s own pointerleave does not clear the dialog\'s armed state');
+
+    // Review round 7 (#385 PR review): a cancelled touch must not leave
+    // the dialog permanently "owned" by a pointer that will never
+    // release -- a later touch's own press/release must still work.
+    const afterCancelResult = dataAttr(dom, 'confirm-dialog-after-cancel-result');
+    if (afterCancelResult !== 'ok') {
+      throw new Error(`expected a fresh pointer's press/release on OK to still fire "ok" after the first pointer's own press was cancelled, got data-confirm-dialog-after-cancel-result="${afterCancelResult}"\n${dom}`);
+    }
+    console.log('PASS: a cancelled pointer does not permanently block the dialog for later pointers');
+
+    // Review round 8 (#385 PR review): press OK with the mouse, drag
+    // outside the canvas, and release outside -- the dialog must
+    // recover that abandoned gesture (without closing or confirming
+    // itself) as soon as the mouse returns with no buttons held, even
+    // though it's still open the whole time (unlike a backdrop press,
+    // which closes immediately).
+    const abandonedMouseIsOpen = dataAttr(dom, 'confirm-dialog-abandoned-mouse-is-open');
+    if (abandonedMouseIsOpen !== 'true') {
+      throw new Error(`expected the dialog to stay open after recovering an abandoned mouse gesture, got data-confirm-dialog-abandoned-mouse-is-open="${abandonedMouseIsOpen}"\n${dom}`);
+    }
+    const abandonedMouseResult = dataAttr(dom, 'confirm-dialog-abandoned-mouse-result');
+    if (abandonedMouseResult !== '') {
+      throw new Error(`expected recovering an abandoned mouse gesture to fire no result, got data-confirm-dialog-abandoned-mouse-result="${abandonedMouseResult}"\n${dom}`);
+    }
+    const afterAbandonedMouseResult = dataAttr(dom, 'confirm-dialog-after-abandoned-mouse-result');
+    if (afterAbandonedMouseResult !== 'ok') {
+      throw new Error(`expected a fresh pointer's press/release on OK to still fire "ok" after an abandoned mouse gesture was recovered, got data-confirm-dialog-after-abandoned-mouse-result="${afterAbandonedMouseResult}"\n${dom}`);
+    }
+    console.log('PASS: an abandoned mouse gesture (pressed, dragged outside, released outside) does not permanently block the dialog for later pointers');
+
+    // Review round 9 (#385 PR review): real pointer capture is the
+    // root fix for rounds 3/7/8's own separate trigger-specific
+    // patches. These checks are regression coverage of
+    // on_pointer_up/on_pointer_cancel's own ownership-clearing logic
+    // for the three sequences the review named -- not a verification
+    // of DOM-level capture retargeting itself, which a synthetic
+    // dispatchEvent cannot exercise (setPointerCapture on such a
+    // pointer id throws "No active pointer with the given id is
+    // found" in this environment, confirmed directly).
+    const mouseDragReleaseOutsideResult = dataAttr(dom, 'confirm-dialog-mouse-drag-release-outside-result');
+    if (mouseDragReleaseOutsideResult !== '') {
+      throw new Error(`expected a release far outside the canvas, away from the armed button, to fire no result (same as a native <button>), got data-confirm-dialog-mouse-drag-release-outside-result="${mouseDragReleaseOutsideResult}"\n${dom}`);
+    }
+    const afterMouseDragReleaseOutsideResult = dataAttr(dom, 'confirm-dialog-after-mouse-drag-release-outside-result');
+    if (afterMouseDragReleaseOutsideResult !== 'ok') {
+      throw new Error(`expected a fresh pointer's press/release on OK to still fire "ok" after a mouse drag-release-outside with no intervening move or blur, got data-confirm-dialog-after-mouse-drag-release-outside-result="${afterMouseDragReleaseOutsideResult}"\n${dom}`);
+    }
+    const touchCancelResult = dataAttr(dom, 'confirm-dialog-touch-cancel-result');
+    if (touchCancelResult !== 'ok') {
+      throw new Error(`expected a fresh pointer's press/release on OK to still fire "ok" after a touch press on OK was cancelled, got data-confirm-dialog-touch-cancel-result="${touchCancelResult}"\n${dom}`);
+    }
+    const penCancelResult = dataAttr(dom, 'confirm-dialog-pen-cancel-result');
+    if (penCancelResult !== 'ok') {
+      throw new Error(`expected a fresh pointer's press/release on OK to still fire "ok" after a pen press on OK was cancelled, got data-confirm-dialog-pen-cancel-result="${penCancelResult}"\n${dom}`);
+    }
+    console.log('PASS: mouse drag-release-outside, touch-cancel, and pen-cancel sequences all recover the dialog for later pointers');
+
+    // Review round 10 (#385 PR review): two more edge cases in the
+    // same area.
+    //
+    // (1) The round-3 recovery branch must only clear ownership for
+    // the pointer that actually owns it -- an unrelated pointer's own
+    // idle hover must not clear a different pointer's own still-pending
+    // backdrop-dismiss gesture early.
+    const foreignMoveGestureStillOwned = dataAttr(dom, 'confirm-dialog-foreign-move-gesture-still-owned');
+    if (foreignMoveGestureStillOwned !== 'true') {
+      throw new Error(`expected an unrelated pointer's own idle move to leave a different pointer's own pending gesture latched, got data-confirm-dialog-foreign-move-gesture-still-owned="${foreignMoveGestureStillOwned}"\n${dom}`);
+    }
+    const owningMoveGestureCleared = dataAttr(dom, 'confirm-dialog-owning-move-gesture-cleared');
+    if (owningMoveGestureCleared !== 'true') {
+      throw new Error(`expected the owning pointer's own move to still clear its own pending gesture, got data-confirm-dialog-owning-move-gesture-cleared="${owningMoveGestureCleared}"\n${dom}`);
+    }
+    console.log('PASS: the round-3 recovery branch only clears the owning pointer\'s own gesture, not an unrelated pointer\'s');
+
+    // (2) A chorded-button release (press left on OK, press middle
+    // while still held, release left then middle) ends the pointer via
+    // the middle button per the Pointer Events spec -- the primary-
+    // button-only pointerup listener filters that release out before
+    // on_pointer_up ever runs, so ownership must still clear once
+    // lostpointercapture fires (the one event that fires unconditionally
+    // once capture is genuinely lost, regardless of which button
+    // triggered it).
+    const chordedBeforeLostCapture = dataAttr(dom, 'confirm-dialog-chorded-release-before-lost-capture-result');
+    if (chordedBeforeLostCapture !== '') {
+      throw new Error(`expected ownership to still be held right after the filtered-out middle-button release, got data-confirm-dialog-chorded-release-before-lost-capture-result="${chordedBeforeLostCapture}"\n${dom}`);
+    }
+    const chordedAfterLostCapture = dataAttr(dom, 'confirm-dialog-chorded-release-after-lost-capture-result');
+    if (chordedAfterLostCapture !== 'ok') {
+      throw new Error(`expected a fresh pointer's press/release on OK to fire "ok" once lostpointercapture clears the chorded release's own stuck ownership, got data-confirm-dialog-chorded-release-after-lost-capture-result="${chordedAfterLostCapture}"\n${dom}`);
+    }
+    console.log('PASS: lostpointercapture recovers dialog ownership after a chorded-button release the pointerup listener filters out');
+  }
+
+  // 26. Review round 11, #385 PR review: `debug_open_confirm_dialog`
+  // must center the dialog within the browser window's own currently
+  // *visible* region, not this fixture's full (content-driven, taller
+  // than the window) canvas height -- a dialog centered against the
+  // full canvas can land below the fold with no way to scroll down to
+  // it, since the open modal itself blocks wheel/keyboard scrolling. A
+  // short `windowSize` (`?testConfirmDialog=1` above uses the default
+  // 1280x800, comfortably taller than this fixture's own content) so
+  // the canvas actually grows past the window, the real repro shape.
+  {
+    const dom = await dumpDom(chrome, `${base}?testConfirmDialogViewport=1`, { windowSize: '1280,400' });
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testConfirmDialogViewport=1 run did not mount cleanly\n${dom}`);
+    }
+    const tallerThanWindow = dataAttr(dom, 'confirm-dialog-viewport-canvas-taller-than-window');
+    if (tallerThanWindow !== 'true') {
+      throw new Error(`expected this fixture's own content to grow the canvas past a 400px-tall window, got data-confirm-dialog-viewport-canvas-taller-than-window="${tallerThanWindow}"\n${dom}`);
+    }
+    const beforeScroll = dataAttr(dom, 'confirm-dialog-viewport-ok-within-window-before-scroll');
+    if (beforeScroll !== 'true') {
+      throw new Error(`expected OK to open within the visible window, not centered against the full (taller) canvas, got data-confirm-dialog-viewport-ok-within-window-before-scroll="${beforeScroll}"\n${dom}`);
+    }
+    const scrolledBy = dataAttr(dom, 'confirm-dialog-viewport-scrolled-by');
+    if (scrolledBy !== '200') {
+      throw new Error(`expected window.scrollTo(0, 200) to actually scroll the page, got data-confirm-dialog-viewport-scrolled-by="${scrolledBy}"\n${dom}`);
+    }
+    const afterScroll = dataAttr(dom, 'confirm-dialog-viewport-ok-within-window-after-scroll');
+    if (afterScroll !== 'true') {
+      throw new Error(`expected OK to still be within the window after scrolling -- the window's own "scroll" listener (recenter_confirm_dialog_on_scroll) must re-center the dialog against the new visible region, got data-confirm-dialog-viewport-ok-within-window-after-scroll="${afterScroll}"\n${dom}`);
+    }
+    const canvasLocalYAdvanced = dataAttr(dom, 'confirm-dialog-viewport-ok-canvas-local-y-advanced');
+    if (canvasLocalYAdvanced !== 'true') {
+      throw new Error(`expected ok_rect's own canvas-local y to have actually moved with the scroll (not just coincidentally still read as visible), got data-confirm-dialog-viewport-ok-canvas-local-y-advanced="${canvasLocalYAdvanced}"\n${dom}`);
+    }
+    console.log('PASS: confirm_dialog centers within the visible window, not the full (taller) canvas, and re-centers there on scroll');
+  }
+
+  // 27. Review round 14, #385 PR review: debug_open_confirm_dialog must
+  // move real DOM keyboard focus onto the canvas itself, not just render
+  // the dialog -- every other ?test*=1 scenario calls canvas.focus()
+  // itself before opening a dialog, which would have hidden a missing
+  // focus transfer just as well as a working one. This scenario starts
+  // with an unrelated <input> focused and never calls canvas.focus() at
+  // all, so it can only pass if debug_open_confirm_dialog's own focus
+  // transfer is what moved document.activeElement.
+  {
+    const dom = await dumpDom(chrome, `${base}?testConfirmDialogFocus=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testConfirmDialogFocus=1 run did not mount cleanly\n${dom}`);
+    }
+    const beforeOpen = dataAttr(dom, 'confirm-dialog-focus-active-before-open-was-elsewhere');
+    if (beforeOpen !== 'true') {
+      throw new Error(`expected the unrelated <input> to genuinely hold focus before the dialog opened, got data-confirm-dialog-focus-active-before-open-was-elsewhere="${beforeOpen}"\n${dom}`);
+    }
+    const afterOpen = dataAttr(dom, 'confirm-dialog-focus-active-after-open-is-canvas');
+    if (afterOpen !== 'true') {
+      throw new Error(`expected debug_open_confirm_dialog to move document.activeElement onto the canvas itself, got data-confirm-dialog-focus-active-after-open-is-canvas="${afterOpen}"\n${dom}`);
+    }
+    const escapeClosed = dataAttr(dom, 'confirm-dialog-focus-escape-closed-is-open');
+    if (escapeClosed !== 'false') {
+      throw new Error(`expected an Escape dispatched on whichever element is actually focused to reach the canvas and close the dialog, got data-confirm-dialog-focus-escape-closed-is-open="${escapeClosed}"\n${dom}`);
+    }
+    console.log('PASS: opening the confirm dialog moves real DOM keyboard focus onto the canvas, even when something else was focused first');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');
