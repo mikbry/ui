@@ -2903,9 +2903,10 @@ mod tests {
     /// base rule for every variant — only `.btn-outline.parity-btn` adds
     /// `border: 1px solid var(--border)`. `Default` and `Link` already got
     /// this right (`Color::TRANSPARENT`, #506 round 7); `Destructive`/
-    /// `Secondary`/`Ghost` each painted a visible `idle_stroke`/
-    /// `active_stroke` anyway, relying on the color's own alpha to make it
-    /// invisible instead of being an actual sentinel.
+    /// `Secondary`/`Ghost` each painted a visible, non-transparent
+    /// `idle_stroke`/`active_stroke` anyway — `render_button`/`button_with`
+    /// draw `style.*_stroke` unconditionally for every variant, so there was
+    /// no sentinel making the stroke invisible, only an actual border.
     #[test]
     fn button_style_borderless_variants_have_transparent_strokes() {
         let theme = WgpuTheme::default();
