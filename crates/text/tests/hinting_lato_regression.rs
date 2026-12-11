@@ -120,12 +120,14 @@ fn touched_points(
 
 /// Mirrors `hinting_abel_regression.rs`'s own `SIZES_PX` — fractional
 /// sizes interleaved with integer ones, including `9.0` (the review's own
-/// Lato 'Z' repro size) and `11.5`/`48.2` (its own Abel fractional repro
-/// sizes, swept here too so a font-specific coincidence at one of them
-/// doesn't hide behind the other font's geometry).
-const SIZES_PX: [f32; 20] = [
-    8.0, 8.3, 9.0, 10.0, 11.0, 11.5, 12.0, 13.0, 13.7, 16.0, 20.0, 20.6, 24.0, 28.0, 32.0, 40.0,
-    48.0, 48.2, 64.0, 96.0,
+/// Lato 'Z' repro size), `8.125`/`8.578125` (a second review's own
+/// Lato '*'/'#' collapse-not-inversion repro sizes), and `11.5`/`48.2`
+/// (Abel's own fractional repro sizes, swept here too so a font-specific
+/// coincidence at one of them doesn't hide behind the other font's
+/// geometry).
+const SIZES_PX: [f32; 22] = [
+    8.0, 8.125, 8.3, 8.578125, 9.0, 10.0, 11.0, 11.5, 12.0, 13.0, 13.7, 16.0, 20.0, 20.6, 24.0,
+    28.0, 32.0, 40.0, 48.0, 48.2, 64.0, 96.0,
 ];
 
 const HINTED_MODES: [HintingMode; 4] = [
@@ -152,7 +154,11 @@ fn hinting_never_collapses_or_inverts_two_touched_heights() {
     let zones = face.blue_zones();
 
     for mode in HINTED_MODES {
-        for ch in ('A'..='Z').chain('a'..='z').chain('0'..='9') {
+        for ch in ('A'..='Z')
+            .chain('a'..='z')
+            .chain('0'..='9')
+            .chain(['*', '#'])
+        {
             let Some(glyph_id) = face.glyph_index(ch) else {
                 continue;
             };
@@ -216,7 +222,11 @@ fn full_mode_never_collapses_or_inverts_two_touched_x_extrema() {
     let face = face();
     let units_per_em = face.units_per_em() as f32;
 
-    for ch in ('A'..='Z').chain('a'..='z').chain('0'..='9') {
+    for ch in ('A'..='Z')
+        .chain('a'..='z')
+        .chain('0'..='9')
+        .chain(['*', '#'])
+    {
         let Some(glyph_id) = face.glyph_index(ch) else {
             continue;
         };

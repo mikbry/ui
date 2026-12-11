@@ -48,10 +48,15 @@ fn on_curve_ys(outline: &GlyphOutline) -> Vec<f32> {
 /// (the `snap_levels` give-up-fallback inversion a 2026-12 review caught at
 /// Abel 'e' 11.5px, invisible at every integer size in this same list) must
 /// be caught by every test below that sweeps `SIZES_PX`, not just a
-/// dedicated fractional-only test that could itself go stale.
-const SIZES_PX: [f32; 20] = [
-    8.0, 8.3, 9.0, 10.0, 11.0, 11.5, 12.0, 13.0, 13.7, 16.0, 20.0, 20.6, 24.0, 28.0, 32.0, 40.0,
-    48.0, 48.2, 64.0, 96.0,
+/// dedicated fractional-only test that could itself go stale. `8.125` and
+/// `8.578125` are a second 2026-12 review's own exact repro sizes for a
+/// *separate* failure mode at the same `snap_levels` give-up fallback — not
+/// an inversion this time, but a collapse of two genuinely distinct touched
+/// levels onto the same row (Lato Regular `'*'`/`'#'`) — caught by the same
+/// sweep once punctuation joins the swept glyph set below.
+const SIZES_PX: [f32; 22] = [
+    8.0, 8.125, 8.3, 8.578125, 9.0, 10.0, 11.0, 11.5, 12.0, 13.0, 13.7, 16.0, 20.0, 20.6, 24.0,
+    28.0, 32.0, 40.0, 48.0, 48.2, 64.0, 96.0,
 ];
 
 /// Every non-[`HintingMode::None`] mode — every one of them must keep the
@@ -195,7 +200,11 @@ fn hinting_never_collapses_or_inverts_two_touched_heights() {
     let zones = face.blue_zones();
 
     for mode in HINTED_MODES {
-        for ch in ('A'..='Z').chain('a'..='z').chain('0'..='9') {
+        for ch in ('A'..='Z')
+            .chain('a'..='z')
+            .chain('0'..='9')
+            .chain(['*', '#'])
+        {
             let Some(glyph_id) = face.glyph_index(ch) else {
                 continue;
             };
@@ -533,7 +542,11 @@ fn full_mode_never_collapses_or_inverts_two_touched_x_extrema() {
     let face = face();
     let units_per_em = face.units_per_em() as f32;
 
-    for ch in ('A'..='Z').chain('a'..='z').chain('0'..='9') {
+    for ch in ('A'..='Z')
+        .chain('a'..='z')
+        .chain('0'..='9')
+        .chain(['*', '#'])
+    {
         let Some(glyph_id) = face.glyph_index(ch) else {
             continue;
         };

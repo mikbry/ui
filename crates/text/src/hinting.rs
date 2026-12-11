@@ -1035,13 +1035,14 @@ struct SnappedLevel {
 ///   ~5.6px total span, too many to each get a full pixel row without
 ///   inflating the glyph's rendered height well past 'H'’s own,
 ///   pinned-consistent height).
-/// - Every still-unresolved give-up is then revisited: if its own raw
-///   position already fits, it's left there. Otherwise, a candidate
-///   reanchored near one of its neighbours — that neighbour's own
-///   resolved row, offset by the pair's original, unsnapped gap, so the
-///   two keep the same relative distance they had before hinting — is
-///   tried instead, and committed only if *it* fits. When neither raw nor
-///   a reanchor fits, whichever neighbour is actually standing in the way
+/// - Every still-unresolved give-up is then revisited: its *feasible
+///   interval* — the whole range of positions that would `fit` it against
+///   everyone else's current effective position, not just one or two
+///   sampled candidates — is computed directly, and the point in it
+///   closest to this cluster's own raw position is committed. A give-up
+///   whose own raw already fits keeps it unchanged (raw is always inside
+///   its own feasible interval in that case). When no feasible interval
+///   exists at all, whichever neighbour is actually standing in the way
 ///   gets demoted back to its own give-up state, so either side can find a
 ///   fit once the conflict is gone; this revisit repeats until a full pass
 ///   makes no further change, bounded the same way the local collision
@@ -1053,19 +1054,35 @@ struct SnappedLevel {
 ///   original, pre-hint gap by up to the pinned side's own rounding error
 ///   (at most half a device pixel), thinning or thickening that one
 ///   feature slightly rather than reproducing it exactly.
-/// - As a final backstop, every cluster (resolved or still a bare
-///   give-up) is then pulled up to at least its predecessor's own final
-///   position, in ascending original-height order, before this function
-///   returns — covers the rare case the bounded revisit above didn't
-///   fully settle. A plain tie, not a forced minimum separation: forcing
-///   every pair apart by a full device pixel regardless of how much room
-///   is actually available would cascade into far more collisions than
-///   this backstop exists to fix, in a detail-heavy glyph with no room to
-///   spare. Pinned clusters are never demoted and never tied away from
-///   their own independently-rounded row, so this backstop can still
-///   leave a residual violation against a pin — the one case neither the
-///   `fits` check nor the demote-and-retry loop can resolve, since moving
-///   a pin at all is the one thing this function never does.
+/// - A give-up can still come up empty above not because the glyph has no
+///   room anywhere, but because a whole *run* of several consecutive
+///   give-ups is squeezed between two fixed anchors (a pin, or a cluster
+///   the step above did resolve) that between them hold enough combined
+///   room for the run, just not for any one give-up checked against the
+///   others one at a time (a pin's own independent rounding can undercut
+///   its very next, otherwise-unrelated neighbour's raw position badly
+///   enough to crowd out several levels behind it at once). Any such
+///   maximal run gets spread evenly across the room between its bounding
+///   anchors when that combined room is enough for the whole run with
+///   margin to spare — trading exact shape for guaranteed separation,
+///   rather than leaving every member of the run to fail individually and
+///   fall through to the plain-tie backstop below.
+/// - As a final safety net, the whole axis is validated at once —
+///   against every pair, not just adjacent ones — before this function
+///   trusts any of what the passes above produced: every pair with a
+///   genuine (above-[`MERGE_DISTANCE_PX`]) original gap must still have
+///   the right sign and more than 0.1 device pixels between them. When
+///   that holds, the result stands. When it doesn't — typically only a
+///   detail-heavy glyph with nowhere left to put a whole chain of
+///   features even after run-spreading, or a pin whose own rounding
+///   leaves genuinely no room — *every* cluster on this axis falls back
+///   to its own raw, unsnapped position instead of patching just the bad
+///   pair: raw-vs-raw always satisfies this same rule (distinct cluster
+///   anchors are always more than `MERGE_DISTANCE_PX` apart to begin
+///   with, and scaling preserves order), so this is the one fallback that
+///   can never collapse or invert, at the cost of giving up every
+///   integer-row snap this glyph earned at this size instead of just the
+///   one pair that didn't fit.
 ///
 /// Every [`HintingMode`] that isn't `None` resolves every touched edge
 /// through this function first, pins included — [`HintingMode::Light`]
@@ -1238,23 +1255,61 @@ fn snap_levels(ys_touched: &[f32], scale_px_per_unit: f32) -> Vec<SnappedLevel> 
     // can collide with, or land on the wrong side of, some other cluster
     // entirely (a coordinate that happens to be an exact multiple of the
     // device-pixel grid at this particular size, or simply too close to a
-    // cluster its own resolution never considered). Three things can
-    // happen to a still-unresolved give-up, tried in order: its own raw
-    // position already `fits` (nothing to do); a position reanchored near
-    // one of its neighbours — that neighbour's own resolved row, offset by
-    // the pair's original, unsnapped gap, so the two keep the same
-    // relative distance they had before hinting — `fits` instead (commit
-    // it); or neither does, in which case whichever neighbour is actually
-    // in the way gets demoted back to its own give-up state, so it (or
-    // this cluster) can find a fit on a later pass once the conflict is
-    // gone. Not guaranteed to fully settle in general — a reanchor can turn
-    // a give-up back into resolved on the very pass that demoted it,
-    // and a pinned cluster is never demoted at all, so a conflict against
-    // a pin specifically can persist — but bounded at `n` passes regardless,
-    // the same budget every other re-scanning loop in this function uses;
-    // the plain-tie backstop right after this loop is what actually
-    // guarantees the ordering half of `fits` holds by the time this
-    // function returns, even on whatever this loop didn't fully resolve.
+    // cluster its own resolution never considered). Rather than test a
+    // couple of fixed candidate positions (this function's own design
+    // before a second 2026-12 review — reanchoring next to one neighbour's
+    // *resolved* row, trying only that one point, could still miss a
+    // perfectly good position in between two neighbours that neither
+    // candidate landed on, falling through to the collapse-prone backstop
+    // below even though room existed; bundled Lato '*' at 8.125px has
+    // exactly such a gap, only ~0.1px wide, between its pinned baseline and
+    // its very next cluster), compute the whole range of positions that
+    // would `fit` cluster `k` against everyone else's *current* effective
+    // position directly: for every other cluster `j` with a genuine
+    // (above-`MERGE_DISTANCE_PX`) gap to preserve, `j`'s effective position
+    // plus or minus the `fits`-required 0.1px (whichever side `k` must land
+    // on) bounds the feasible range from that side; the tightest bound from
+    // each side is this cluster's actual feasible interval, not just a
+    // couple of points sampled from it.
+    // A strict safety margin beyond the 0.1px `fits` itself requires, so a
+    // point placed exactly at one of these bounds doesn't sit exactly on a
+    // boundary `fits` would reject due to float rounding.
+    const MARGIN_PX: f32 = 0.1 + 1e-3;
+    let feasible_interval = |assigned: &[Option<f32>], k: usize| -> Option<(f32, f32)> {
+        let mut lo = f32::NEG_INFINITY;
+        let mut hi = f32::INFINITY;
+        for (j, cluster_j) in clusters.iter().enumerate() {
+            if j == k {
+                continue;
+            }
+            let orig_gap_px = (clusters[k][0] - cluster_j[0]) * scale_px_per_unit;
+            if orig_gap_px.abs() <= MERGE_DISTANCE_PX {
+                continue;
+            }
+            let effective_j_px = assigned[j].unwrap_or_else(|| cluster_j[0] * scale_px_per_unit);
+            if orig_gap_px > 0.0 {
+                lo = lo.max(effective_j_px + MARGIN_PX);
+            } else {
+                hi = hi.min(effective_j_px - MARGIN_PX);
+            }
+        }
+        (lo < hi).then_some((lo, hi))
+    };
+
+    // Every still-unresolved give-up is revisited: when a feasible
+    // interval exists right now, commit the point in it closest to this
+    // cluster's own raw position (minimizing distortion from where it
+    // would've landed on its own); when none does, whichever neighbour is
+    // actually standing in the way gets demoted back to its own give-up
+    // state, so either side can find a fit once the conflict is gone. Not
+    // guaranteed to fully settle in general — a resolved give-up can be
+    // demoted again by a *different* neighbour's own conflict on a later
+    // pass, and a pinned cluster is never demoted at all, so a conflict
+    // against a pin specifically can persist — but bounded at `n` passes
+    // regardless, the same budget every other re-scanning loop in this
+    // function uses; the plain-tie backstop right after this loop is what
+    // actually guarantees the ordering half of `fits` holds by the time
+    // this function returns, even on whatever this loop didn't settle.
     for _ in 0..n {
         let mut changed = false;
         for k in 0..n {
@@ -1262,38 +1317,21 @@ fn snap_levels(ys_touched: &[f32], scale_px_per_unit: f32) -> Vec<SnappedLevel> 
                 continue;
             }
             let raw_px = clusters[k][0] * scale_px_per_unit;
-            if fits(&assigned, k, raw_px) {
-                continue;
-            }
-
-            let mut resolved = false;
-            for neighbor in [k.checked_sub(1), (k + 1 < n).then_some(k + 1)]
-                .into_iter()
-                .flatten()
-            {
-                let Some(neighbor_px) = assigned[neighbor] else {
-                    continue;
-                };
-                let original_gap_px = (clusters[k][0] - clusters[neighbor][0]) * scale_px_per_unit;
-                let candidate_px = neighbor_px + original_gap_px;
-                if fits(&assigned, k, candidate_px) {
-                    assigned[k] = Some(candidate_px);
-                    resolved = true;
-                    break;
-                }
-            }
-            if resolved {
-                changed = true;
-                continue;
-            }
-
-            for neighbor in [k.checked_sub(1), (k + 1 < n).then_some(k + 1)]
-                .into_iter()
-                .flatten()
-            {
-                if !pinned(neighbor) && assigned[neighbor].is_some() {
-                    assigned[neighbor] = None;
+            match feasible_interval(&assigned, k) {
+                Some((lo, hi)) => {
+                    assigned[k] = Some(raw_px.clamp(lo, hi));
                     changed = true;
+                }
+                None => {
+                    for neighbor in [k.checked_sub(1), (k + 1 < n).then_some(k + 1)]
+                        .into_iter()
+                        .flatten()
+                    {
+                        if !pinned(neighbor) && assigned[neighbor].is_some() {
+                            assigned[neighbor] = None;
+                            changed = true;
+                        }
+                    }
                 }
             }
         }
@@ -1302,21 +1340,82 @@ fn snap_levels(ys_touched: &[f32], scale_px_per_unit: f32) -> Vec<SnappedLevel> 
         }
     }
 
-    // Final safety net: in the rare case the bounded re-scan above didn't
-    // fully settle, every cluster is pulled up to at least its
-    // predecessor's own final position (ascending original-height order)
-    // before this function returns — the one invariant this function
-    // never gives up on, even when it can no longer also guarantee the
-    // no-collapse half of `fits`. Clusters are processed in ascending
-    // order, so a single forward running-max pass is both necessary and
-    // sufficient to make the whole sequence non-decreasing.
+    // A give-up can still be individually infeasible even after the loop
+    // above — not because the glyph has no room *anywhere*, but because a
+    // run of several consecutive give-ups is squeezed between two fixed
+    // anchors (a pin, or a cluster the loop above did resolve) that
+    // between them hold enough combined room for the whole run, just not
+    // for any one of them checked against the others' current positions
+    // one at a time (bundled Lato '#' at 8.578125px, x-axis: a pin whose
+    // own rounding already undercuts its very next neighbour's raw
+    // position crowds out that neighbour and the one before it, even
+    // though the pin and the next *resolved* cluster back are themselves
+    // far enough apart to fit both). Spread any such maximal run evenly
+    // across the room between its bounding anchors when that combined
+    // room is enough, trading exact shape for guaranteed separation —
+    // consistent with this function's own preference for a controlled
+    // compromise over a silent collapse. A run that still doesn't fit
+    // even spread evenly is genuinely out of room (a detail-heavy glyph
+    // with nowhere left to put a whole chain of features) and falls
+    // through to the plain-tie backstop below unchanged.
+    let mut run_start = 0;
+    while run_start < n {
+        if assigned[run_start].is_some() {
+            run_start += 1;
+            continue;
+        }
+        let mut run_end = run_start;
+        while run_end + 1 < n && assigned[run_end + 1].is_none() {
+            run_end += 1;
+        }
+        // Index 0 and n - 1 are always `Some` (pinned, never cleared), so
+        // a maximal run of `None`s can never reach either array edge.
+        let anchor_lo =
+            assigned[run_start - 1].expect("run is bounded below by a resolved cluster");
+        let anchor_hi = assigned[run_end + 1].expect("run is bounded above by a resolved cluster");
+        let count = run_end - run_start + 1;
+        let gap = (anchor_hi - anchor_lo) / (count + 1) as f32;
+        if gap > MARGIN_PX {
+            for (offset, k) in (run_start..=run_end).enumerate() {
+                assigned[k] = Some(anchor_lo + gap * (offset + 1) as f32);
+            }
+        }
+        run_start = run_end + 1;
+    }
+
+    // Final safety net: everything above is best-effort — the bounded
+    // re-scans can still leave this glyph's resolution genuinely
+    // unsettled (a pin that can never move, with no room left even after
+    // run-spreading), and run-spreading itself only checked its own two
+    // bounding anchors, not every other cluster `fits` would check
+    // against. Validate the whole axis at once, with the identical
+    // order-and-separation rule `fits` uses pairwise, before trusting any
+    // of it: if every pair with a genuine (above-`MERGE_DISTANCE_PX`) gap
+    // still has the right sign and more than 0.1px between them, keep it.
+    // If even one pair fails, this glyph's resolution attempt as a whole
+    // is unsound — fall back to *every* cluster's own raw, unsnapped
+    // position instead of patching the one bad pair (an earlier version
+    // of this function tried exactly that, with a plain running-max tie:
+    // it silently collapsed a still-valid pair to fix an invalid one, and
+    // could move a *pinned* cluster off its own independently-rounded
+    // row in the process — the exact bug a third 2026-12 review caught).
+    // Raw is always a safe fallback here: distinct cluster anchors are, by
+    // construction, always more than `MERGE_DISTANCE_PX` apart in their
+    // original positions, and scaling preserves order, so every pair of
+    // raw positions already satisfies this same rule on its own — the
+    // cost is giving up every integer-row snap this glyph earned at this
+    // size, not any further collapse or inversion.
     let mut final_px: Vec<f32> = (0..n)
         .map(|k| assigned[k].unwrap_or_else(|| clusters[k][0] * scale_px_per_unit))
         .collect();
-    for k in 1..n {
-        if final_px[k] < final_px[k - 1] {
-            final_px[k] = final_px[k - 1];
-        }
+    let axis_is_sound = (0..n).all(|i| {
+        ((i + 1)..n).all(|j| {
+            let orig_gap_px = (clusters[j][0] - clusters[i][0]) * scale_px_per_unit;
+            orig_gap_px <= MERGE_DISTANCE_PX || final_px[j] - final_px[i] > 0.1
+        })
+    });
+    if !axis_is_sound {
+        final_px = (0..n).map(|k| clusters[k][0] * scale_px_per_unit).collect();
     }
 
     let mut snapped = Vec::with_capacity(ys_touched.len());
