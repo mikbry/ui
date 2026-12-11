@@ -89,7 +89,7 @@ use mikui_layout::Size as LayoutSize;
 use mikui_runtime::snapshot::{KindSnapshot, Rgba};
 use mikui_text::BitmapTextSystem;
 use mikui_wgpu::conformance::{conformance_snapshot, ConformanceInteractionState};
-use mikui_wgpu::theme::WgpuTheme;
+use mikui_wgpu::theme::{BadgeSize, BadgeVariant, WgpuTheme};
 use mikui_wgpu::walker::WgpuLeafMeasure;
 
 use crate::{buttons, card, dark_theme, inputs, light_theme};
@@ -893,6 +893,31 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
         ));
     }
 
+    // #407: a Badge has no `conformance_snapshot` node kind (it's a `Custom`
+    // node with no theme resolver), so its fill is compared straight off
+    // `WgpuTheme::badge_style` — the same resolver `components::badge`
+    // paints from — against the fixture's already-captured badge
+    // backgrounds (previously only the web backend compared them).
+    for (target, variant) in [
+        ("badge-default", BadgeVariant::Default),
+        ("badge-secondary", BadgeVariant::Secondary),
+        ("badge-destructive", BadgeVariant::Destructive),
+        ("badge-outline", BadgeVariant::Outline),
+    ] {
+        let fill = theme.badge_style(variant, BadgeSize::Default).fill;
+        let actual = Rgba {
+            r: (fill.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+            g: (fill.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+            b: (fill.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+            a: (fill.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+        };
+        cases.push(color_case(
+            id(&format!("{target}/fill")),
+            actual,
+            shadcn_rgba_button(target, "backgroundColor"),
+        ));
+    }
+
     cases
 }
 
@@ -915,6 +940,17 @@ fn wgpu_report() -> Report {
 /// never treats an `Unsupported` case as an unexpected failure (see its
 /// own doc comment), so it needs no manifest entry at all.
 const WGPU_KNOWN_GAPS: &[(&str, &str)] = &[
+    (
+        "wgpu/dark/badge-secondary/fill",
+        "#407: WgpuTheme::dark's `secondary` token carries alpha 245/255 (RGB matches \
+         shadcn's dark --secondary exactly); shadcn's dark Badge paints it opaque",
+    ),
+    (
+        "wgpu/dark/badge-destructive/fill",
+        "#407: shadcn's dark Badge is `dark:bg-destructive/60` (alpha 153/255); \
+         WgpuTheme::dark's `destructive` token is alpha 235/255 (RGB matches) — the \
+         badge reuses the token verbatim instead of applying the /60 recipe",
+    ),
     (
         "wgpu/dark/card/fill",
         "card_fill's dark-mode alpha (0.92) is WgpuTheme::dark's own HUD-panel \
@@ -1037,6 +1073,10 @@ const TARGET_ROWS: &[&str] = &[
     "input-disabled",
     "input-invalid",
     "input-focus-target",
+    "badge-default",
+    "badge-secondary",
+    "badge-destructive",
+    "badge-outline",
     "scroll-area",
     "scroll-item (representative)",
 ];

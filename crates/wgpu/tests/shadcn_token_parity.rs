@@ -40,6 +40,12 @@ const RADIUS_EFFECTIVE: &str = "@radius-effective";
 
 /// A radius clamped to half the shorter side, as both CSS and wgpu paint it.
 fn effective_radius(radius: f32, shorter_side: f32) -> f32 {
+    // `f32::min` returns the non-NaN operand and clamps +inf to the bound, so
+    // an invalid radius would otherwise masquerade as a valid pill. Propagate
+    // NaN instead; `close` then rejects it.
+    if !radius.is_finite() || !shorter_side.is_finite() {
+        return f32::NAN;
+    }
     radius.min(shorter_side / 2.0)
 }
 
@@ -415,4 +421,15 @@ fn pill_radius_compares_by_effective_value() {
     assert!(close(effective_radius(11.0, 22.0), want));
     assert!(close(effective_radius(1000.0, 22.0), want));
     assert!(!close(effective_radius(6.0, 22.0), want));
+}
+
+// Regression: `f32::min` turned NaN/inf radii into a valid-looking 11px pill.
+#[test]
+fn invalid_radius_never_becomes_a_pill() {
+    for bad in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+        assert!(effective_radius(bad, 22.0).is_nan());
+        assert!(effective_radius(11.0, bad).is_nan());
+        assert!(!close(effective_radius(bad, 22.0), 11.0));
+    }
+    assert_eq!(effective_radius(1000.0, 22.0), 11.0);
 }
