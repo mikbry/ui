@@ -117,7 +117,9 @@ const MAPPING: &[Row] = &[
         prop: INSET_Y,
         // Text is vertically centered in the fixed-height box, so the
         // effective inset is (height - line height) / 2, not `padding.top`.
-        theme: |t| (t.tokens.spacing.input_height - t.input(false).text_style.line_height_px) / 2.0,
+        // The renderer positions text/caret with `rect.inset(style.padding)`
+        // (text_field.rs), so the resolved `padding.top` is the real inset.
+        theme: |t| t.input(false).padding.top,
     },
     // Card.
     Row {
@@ -148,7 +150,9 @@ const MAPPING: &[Row] = &[
         prop: INSET_X,
         theme: |t| {
             let b = t.badge_style(BadgeVariant::Default, BadgeSize::Default);
-            b.padding.left + b.stroke_width
+            // badge.rs offsets the label by `padding.left`; stroke width is
+            // not layout space there.
+            b.padding.left
         },
     },
     Row {
@@ -157,7 +161,10 @@ const MAPPING: &[Row] = &[
         prop: INSET_Y,
         theme: |t| {
             let b = t.badge_style(BadgeVariant::Default, BadgeSize::Default);
-            b.padding.top + b.stroke_width
+            // walker.rs lays a badge out at ceil(line_height + padding.top +
+            // padding.bottom); badge.rs centers the label in that rect.
+            let lh = b.label_style.line_height_px;
+            ((lh + b.padding.top + b.padding.bottom).ceil() - lh) / 2.0
         },
     },
     Row {
@@ -191,9 +198,9 @@ const KNOWN_GAPS: &[Gap] = &[
     Gap { id: "badge-default.radius", theme_px: 6.0, shadcn_px: 33554400.0,
         reason: "BadgeStyle uses radius_compact (6px); shadcn's Badge is rounded-full (a pill, computed as 3.35544e+07px)." },
     Gap { id: "badge-default.inset-x", theme_px: 8.0, shadcn_px: 9.0,
-        reason: "shadcn's badge has a 1px (transparent) border inside its 8px padding; BadgeStyle paints no stroke on Default, so its inset is 8px." },
+        reason: "shadcn badge has a 1px (transparent) border inside its 8px padding; badge.rs offsets the label by padding.left alone (8px), stroke is not layout space." },
     Gap { id: "badge-default.inset-y", theme_px: 2.0, shadcn_px: 3.0,
-        reason: "Same as inset-x: shadcn's 1px transparent border + 2px padding vs BadgeStyle's bare 2px." },
+        reason: "Same as inset-x: shadcn centers the label in a 22px box with 1px border + 2px padding (3px); the theme lays out ceil(line + 2*padding) and centers (2px)." },
 ];
 
 /// One measured (theme, row) pair.
@@ -350,20 +357,17 @@ fn unlisted_mismatch_and_exact_gap() {
     assert!(problems(&ok, &[OUTLINE]).is_empty());
 }
 
-// Regression: padding rows compared a border-box inset (13 = 12 + 1 border)
-// against a bare padding (12). Both sides are now outer-edge insets, so a
-// 12px theme inset is a real mismatch rather than a "match".
+// Regression: padding rows compared a border-box inset against a bare
+// padding. Synthetic computed styles (not the live oracle) so a fixture
+// refresh can't break the arithmetic check: x = padding + border, y =
+// (height - line height) / 2.
 #[test]
-fn input_inset_uses_border_box_on_both_sides() {
-    let report: Value = serde_json::from_str(REPORT).unwrap();
-    let props = &report["shadcn_raw"]["light-desktop-input"]["input-default"];
-    assert_eq!(shadcn_px(props, INSET_X, "t"), 13.0);
-    assert_eq!(shadcn_px(props, INSET_Y, "t"), 8.0);
-    let ms = measure();
-    let x = ms
-        .iter()
-        .find(|m| m.id == "input-default.inset-x" && m.scheme == "light")
-        .unwrap();
-    assert!(close(x.theme_px, x.shadcn_px), "{x:?}");
-    assert!(!close(12.0, x.shadcn_px));
+fn inset_pseudo_props_use_border_box_arithmetic() {
+    let props = serde_json::json!({
+        "paddingLeft": "7px", "borderLeftWidth": "2px",
+        "height": "30px", "lineHeight": "10px",
+    });
+    assert_eq!(shadcn_px(&props, INSET_X, "t"), 9.0);
+    assert_eq!(shadcn_px(&props, INSET_Y, "t"), 10.0);
+    assert!(!close(7.0, shadcn_px(&props, INSET_X, "t")));
 }
