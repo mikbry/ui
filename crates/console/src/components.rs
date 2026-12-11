@@ -49,6 +49,20 @@ pub struct ConsoleButton {
     /// content`) but [`Selectable::on_activate`] refuses to hand back its
     /// action, the terminal's equivalent of "no hit rect"/"no onclick".
     pub disabled: bool,
+    /// Review follow-up (#267): this node's own cascaded opacity (composed
+    /// with every ancestor's, same as `walk_children`'s own
+    /// `ancestor_opacity`) was below `1.0` at walk time. Unlike `Text`/
+    /// `Image`, a `Button` is `Selectable`-indexed and read back by `render`
+    /// through the live cursor, not re-flattened fresh every walk purely as
+    /// a `Line` — so it can't be wrapped in `Line::Dimmed` the way those two
+    /// are (see that variant's own doc for why): `render()` would have to
+    /// unwrap it to find the index underneath, defeating the whole point of
+    /// a flat `Vec<Line>`. Carrying the flag directly on this struct instead
+    /// means `high_level::button_styled_content`'s own `(is_selected,
+    /// disabled)`-driven styling is untouched; `render()` just chains
+    /// `.dim()` onto whatever it returns, same mechanism `Line::Dimmed`
+    /// itself uses.
+    pub dimmed: bool,
 }
 
 /// Console-side projection of a runtime `TextField` node (#312).
@@ -70,6 +84,8 @@ pub struct ConsoleTextField {
     pub placeholder: String,
     pub disabled: bool,
     pub invalid: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
 }
 
 /// Console-side projection of a `"toggle"` `NodeKind::Custom` node (#580).
@@ -87,6 +103,8 @@ pub struct ConsoleToggle {
     pub label: String,
     pub checked: bool,
     pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
 }
 
 /// Console-side projection of a `"slider"` `NodeKind::Custom` node
@@ -117,6 +135,8 @@ pub struct ConsoleSlider {
     pub step: f32,
     pub value: f32,
     pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
 }
 
 /// Console-side projection of a `"segmented_select"` `NodeKind::Custom`
@@ -128,6 +148,8 @@ pub struct ConsoleSegmentedSelect {
     pub options: Vec<String>,
     pub selected: usize,
     pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
 }
 
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
@@ -144,6 +166,8 @@ pub struct ConsoleMenuItem {
     /// loop reads this exactly once, to seed its live cursor before the
     /// first render — it is not consulted again afterwards.
     pub initial: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
 }
 
 /// One interactive control, in tree-walk order. [`crate::high_level::Mikui`]
@@ -294,8 +318,14 @@ pub enum Line {
     /// [`mikui_runtime::Transform::opacity`] was set below `1.0` (via
     /// `AppTree::set_opacity`) — the console's only representable piece of
     /// the per-node rotation/scale/opacity primitive. `walk_children` wraps
-    /// `Line::Text`'s/`Line::Image`'s own push in this when the source
-    /// node's opacity is less than `1.0`; `high_level::Mikui::render`
+    /// any *simple* line's own push in this when the source node's opacity
+    /// is less than `1.0` — `Text`/`Image`/`CardTop`/`CardBottom`/`Badge`/
+    /// `ScrollIndicator` (review follow-up: originally only `Text`/`Image`
+    /// did, the rest stayed fully bright under a faded ancestor; see
+    /// `dim_if_transparent`'s own doc for the full list and for why the
+    /// `Selectable`-indexed rows — `Button`/`TextField`/`Toggle`/`Slider`/
+    /// `SegmentedSelect`/`MenuListItem` — dim through their own struct
+    /// field instead of this variant); `high_level::Mikui::render`
     /// unwraps it and chains crossterm's `Attribute::Dim` onto whatever
     /// styling the inner line would otherwise get.
     ///
@@ -466,12 +496,21 @@ pub fn walk_tree(
 /// doc for why double-windowing an already-windowed stream is wrong rather
 /// than just a rarer case to also paginate.
 /// Wrap `line` in [`Line::Dimmed`] when `opacity` is below identity
-/// (`1.0`) — the one call `walk_children` needs at each content-bearing
-/// `Line` push to apply a node's own `#267` opacity. A plain pass-through
-/// at `opacity == 1.0` (the default for every node that never calls
-/// `AppTree::set_opacity`) keeps every pre-#267 tree producing the exact
-/// same `Vec<Line>` it always did — no `Line::Dimmed` ever appears unless a
-/// host actually set a non-default opacity.
+/// (`1.0`) — the call every *simple* (non-`Selectable`-indexed)
+/// content-bearing `Line` push goes through to apply a node's own `#267`
+/// opacity: `Text`/`Image`/`CardTop`/`CardBottom`/`Badge`/`ScrollIndicator`.
+/// A plain pass-through at `opacity == 1.0` (the default for every node
+/// that never calls `AppTree::set_opacity`) keeps every pre-#267 tree
+/// producing the exact same `Vec<Line>` it always did — no `Line::Dimmed`
+/// ever appears unless a host actually set a non-default opacity.
+///
+/// Review follow-up: `Button`/`TextField`/`Toggle`/`Slider`/
+/// `SegmentedSelect`/`MenuListItem` never go through this — they're
+/// `Selectable`-indexed, read back by `render()` through the live cursor
+/// rather than re-flattened fresh, so wrapping them here would hide the
+/// index `render()` (and `push_scroll_area_lines`'s own remap) needs to
+/// find them. Each one's own `ConsoleButton`/etc. struct carries a
+/// `dimmed: bool` field instead — see [`ConsoleButton::dimmed`]'s doc.
 fn dim_if_transparent(line: Line, opacity: f32) -> Line {
     if opacity < 1.0 {
         Line::Dimmed(Box::new(line))
@@ -549,7 +588,12 @@ fn walk_children(
                 }
             },
             NodeKind::Card(_) => {
-                layout.push(Line::CardTop);
+                // Review follow-up (#267): the card's own border chrome
+                // dims along with everything else under it, not just its
+                // children — a faded `Card` used to keep its border at
+                // full brightness while every child inside it correctly
+                // dimmed.
+                layout.push(dim_if_transparent(Line::CardTop, opacity));
                 walk_children(
                     tree,
                     &node.children,
@@ -559,7 +603,7 @@ fn walk_children(
                     stats,
                     opacity,
                 );
-                layout.push(Line::CardBottom);
+                layout.push(dim_if_transparent(Line::CardBottom, opacity));
             }
             NodeKind::Text(t) => {
                 let content = t.content.clone();
@@ -587,6 +631,7 @@ fn walk_children(
                     on_press: b.on_press,
                     style: node.resolved.clone(),
                     disabled: b.disabled,
+                    dimmed: opacity < 1.0,
                 }));
                 layout.push(Line::Button(index));
             }
@@ -599,6 +644,7 @@ fn walk_children(
                     placeholder: f.placeholder.clone(),
                     disabled: f.disabled,
                     invalid: f.invalid,
+                    dimmed: opacity < 1.0,
                 }));
                 layout.push(Line::TextField(index));
             }
@@ -611,10 +657,10 @@ fn walk_children(
                 layout.push(Line::Spacer);
             }
             NodeKind::Custom { type_name, props } if type_name == "menu_list" => {
-                push_menu_list_lines(props, layout, selectables);
+                push_menu_list_lines(props, layout, selectables, opacity);
             }
             NodeKind::Custom { type_name, props } if type_name == "badge" => {
-                push_badge_line(props, layout);
+                push_badge_line(props, layout, opacity);
             }
             NodeKind::Custom { type_name, props } if type_name == "toggle" => {
                 let index = selectables.len();
@@ -633,6 +679,7 @@ fn walk_children(
                         .get("disabled")
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false),
+                    dimmed: opacity < 1.0,
                 }));
                 layout.push(Line::Toggle(index));
             }
@@ -648,6 +695,7 @@ fn walk_children(
                         .get("disabled")
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false),
+                    dimmed: opacity < 1.0,
                 }));
                 layout.push(Line::Slider(index));
             }
@@ -664,6 +712,7 @@ fn walk_children(
                         .get("disabled")
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false),
+                    dimmed: opacity < 1.0,
                 }));
                 layout.push(Line::SegmentedSelect(index));
             }
@@ -762,10 +811,13 @@ fn push_scroll_area_lines(
         };
         layout.push(remapped);
     }
-    layout.push(Line::ScrollIndicator {
-        page: page + 1,
-        total_pages,
-    });
+    layout.push(dim_if_transparent(
+        Line::ScrollIndicator {
+            page: page + 1,
+            total_pages,
+        },
+        ancestor_opacity,
+    ));
 }
 
 /// Copy `scoped[local_index]` into the caller's real `selectables`,
@@ -790,6 +842,7 @@ fn push_menu_list_lines(
     props: &serde_json::Value,
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
+    opacity: f32,
 ) {
     let selected_index = props.get("selected_index").and_then(|v| v.as_u64());
     let items = props
@@ -815,6 +868,7 @@ fn push_menu_list_lines(
             label,
             on_select,
             initial,
+            dimmed: opacity < 1.0,
         }));
         layout.push(Line::MenuListItem(global_index));
     }
@@ -824,14 +878,14 @@ fn push_menu_list_lines(
 /// Push one [`Line::Badge`] row for a `"badge"` `NodeKind::Custom` node
 /// (#580). Non-interactive — unlike [`push_menu_list_lines`], this never
 /// touches `selectables`.
-fn push_badge_line(props: &serde_json::Value, layout: &mut Vec<Line>) {
+fn push_badge_line(props: &serde_json::Value, layout: &mut Vec<Line>, opacity: f32) {
     let label = props
         .get("label")
         .and_then(|v| v.as_str())
         .unwrap_or("badge")
         .to_string();
     let variant = console_badge_variant(props.get("variant").and_then(|v| v.as_str()));
-    layout.push(Line::Badge { label, variant });
+    layout.push(dim_if_transparent(Line::Badge { label, variant }, opacity));
 }
 
 #[cfg(test)]
@@ -981,6 +1035,104 @@ mod tests {
                 Line::Spacer,
             ]
         );
+    }
+
+    #[test]
+    fn walk_tree_dims_every_supported_node_kind_under_a_faded_root() {
+        // #267 review follow-up: the test above this one only ever
+        // exercised a `Text` child, so its name claimed more than it
+        // actually checked — `Button`/`TextField`/`Toggle`/`Slider`/
+        // `SegmentedSelect`/`Badge`/a `Card`'s own border chrome/`MenuList`
+        // items all stayed fully bright under a faded root until this fix,
+        // even though a faded `Text`/`Image` already dimmed correctly. One
+        // of every affected kind, nested inside a `Card` inside the faded
+        // root, proves the opacity cascade now actually reaches every
+        // render path this backend has, not just the two it always had.
+        use mikui_core::components::{Card, MenuList, SegmentedSelect, Slider, Toggle};
+
+        let mut app = Mikui::new().child(
+            Card::new()
+                .child(Text::new("hp: 100"))
+                .child(Button::new("ok"))
+                .child(TextField::new("hi"))
+                .child(Toggle::new().label("flag"))
+                .child(Slider::new().min(0.0).max(1.0).value(0.5))
+                .child(SegmentedSelect::new().option("A").option("B"))
+                .child(Badge::new("v1.0"))
+                .child(MenuList::new().item("one")),
+        );
+        let root_id = app.tree().root();
+        assert!(app.tree_mut().set_opacity(root_id, 0.25));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        let mut saw = std::collections::HashSet::new();
+        for line in &layout {
+            match line {
+                Line::Spacer => {}
+                Line::Dimmed(inner) => {
+                    let key = match inner.as_ref() {
+                        Line::CardTop => "card_top",
+                        Line::CardBottom => "card_bottom",
+                        Line::Badge { .. } => "badge",
+                        Line::Body(_) | Line::Heading(_) | Line::Muted(_) => "text",
+                        other => panic!("unexpected simple line wrapped in Dimmed: {other:?}"),
+                    };
+                    saw.insert(key);
+                }
+                Line::Button(i) => {
+                    assert!(matches!(&selectables[*i], Selectable::Button(b) if b.dimmed));
+                    saw.insert("button");
+                }
+                Line::TextField(i) => {
+                    assert!(matches!(&selectables[*i], Selectable::TextField(f) if f.dimmed));
+                    saw.insert("text_field");
+                }
+                Line::Toggle(i) => {
+                    assert!(matches!(&selectables[*i], Selectable::Toggle(t) if t.dimmed));
+                    saw.insert("toggle");
+                }
+                Line::Slider(i) => {
+                    assert!(matches!(&selectables[*i], Selectable::Slider(s) if s.dimmed));
+                    saw.insert("slider");
+                }
+                Line::SegmentedSelect(i) => {
+                    assert!(matches!(&selectables[*i], Selectable::SegmentedSelect(s) if s.dimmed));
+                    saw.insert("segmented_select");
+                }
+                Line::MenuListItem(i) => {
+                    assert!(matches!(&selectables[*i], Selectable::MenuItem(m) if m.dimmed));
+                    saw.insert("menu_item");
+                }
+                other => panic!(
+                    "expected every content-bearing line to be dimmed or Selectable-indexed, got {other:?}"
+                ),
+            }
+        }
+        for expected in [
+            "card_top",
+            "card_bottom",
+            "badge",
+            "text",
+            "button",
+            "text_field",
+            "toggle",
+            "slider",
+            "segmented_select",
+            "menu_item",
+        ] {
+            assert!(
+                saw.contains(expected),
+                "expected to see a dimmed {expected} line in the flattened layout"
+            );
+        }
     }
 
     #[test]
@@ -1155,6 +1307,7 @@ mod tests {
         push_badge_line(
             &serde_json::json!({"label": "x", "variant": "nonsense"}),
             &mut layout,
+            1.0,
         );
         assert_eq!(
             layout,
@@ -1715,6 +1868,58 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    /// Regression for a remap-safety concern the review's own "dim every
+    /// node type" fix could have introduced: `dimmed` lives on each
+    /// `Console*` struct rather than a `Line::Dimmed` wrapper specifically
+    /// because `push_scroll_area_lines`'s remap `match` only knows how to
+    /// re-home a bare `Line::Button(i)`/etc., not one nested inside a
+    /// `Dimmed` (see [`ConsoleButton::dimmed`]'s own doc) — so it must
+    /// survive `remap_selectable`'s `scoped[local_index].clone()`
+    /// unchanged, on whichever page the button actually lands on.
+    #[test]
+    fn scroll_area_button_pagination_keeps_dimmed_state_and_remaps_the_right_selectable() {
+        let build = || {
+            Mikui::new().child(
+                View::new().child(
+                    mikui_core::components::ScrollArea::new()
+                        .child(Button::new("A"))
+                        .child(Button::new("B"))
+                        .child(Button::new("C"))
+                        .child(Button::new("D")),
+                ),
+            )
+        };
+        let scroll_of = |page: usize| ScrollWindow {
+            page,
+            page_lines: 2,
+        };
+
+        let mut app = build();
+        let view_id = app.tree().get(app.tree().root()).unwrap().children[0];
+        assert!(app.tree_mut().set_opacity(view_id, 0.5));
+
+        for (page, expected_labels) in [(0, ["A", "B"]), (1, ["C", "D"])] {
+            let mut layout = Vec::new();
+            let mut selectables = Vec::new();
+            walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(page));
+
+            let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
+            assert_eq!(
+                labels, expected_labels,
+                "page {page} must show the right rows"
+            );
+            for selectable in &selectables {
+                let Selectable::Button(button) = selectable else {
+                    panic!("expected a Button selectable")
+                };
+                assert!(
+                    button.dimmed,
+                    "page {page}'s button must stay dimmed after the scroll remap"
+                );
+            }
+        }
     }
 
     /// `push_scroll_area_lines`'s remap `match` must handle `Line::Toggle`

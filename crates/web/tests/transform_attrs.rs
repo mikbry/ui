@@ -12,7 +12,7 @@
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
 
-use mikui_core::components::{Button, Mikui as CoreMikui, Text, TextField};
+use mikui_core::components::{Badge, Button, Mikui as CoreMikui, Text, TextField, Toggle, View};
 use mikui_runtime::{AppTree, NodeKind};
 use mikui_web::render::{render_tree, CustomWebRenderable, WebRendererRegistry};
 use mikui_web::utils::{document, window};
@@ -171,6 +171,203 @@ fn transform_preserves_a_custom_renderers_own_inline_style() {
     assert!(
         style.contains("opacity:calc(var(--mikui-disabled-opacity, 1) * 0.5)"),
         "the transform's own style was never applied: {style:?}"
+    );
+}
+
+/// #267 review follow-up: CSS `transform` (`rotate()`/`scale()`) is a
+/// documented no-op on a plain `inline` box, and the built-in `"badge"`
+/// `<span>` has no `display` rule of its own in `DEFAULT_COMPONENT_CSS` —
+/// `set_scale(badge, 0.0)` used to leave it rendering at full, unscaled
+/// size regardless of what the `style` attribute string said.
+/// `get_bounding_client_rect()` reflects the transform the browser
+/// *actually* applied, unlike a plain string check on the attribute
+/// value, which can't tell a no-op `transform:` from one that took
+/// effect — this is the review's own "test actual rendered bounds, not
+/// just the style attribute string."
+#[wasm_bindgen_test]
+fn badge_at_scale_zero_collapses_to_zero_rendered_bounds() {
+    let core = CoreMikui::new().child(Badge::new("v1.0"));
+    let (mut tree, _unused_registry) = core.into_parts();
+    let root = tree.root();
+    let badge_id = tree.get(root).expect("root").children[0];
+    tree.set_scale(badge_id, 0.0);
+
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    doc.body()
+        .expect("document body")
+        .append_child(&wrapper)
+        .expect("append wrapper");
+
+    let el = wrapper
+        .query_selector("span")
+        .expect("query_selector")
+        .expect("a span element")
+        .dyn_into::<web_sys::HtmlElement>()
+        .expect("span is an HtmlElement");
+
+    let rect = el.get_bounding_client_rect();
+    assert!(
+        rect.width() < 0.5 && rect.height() < 0.5,
+        "a scale(0) badge must render with ~zero bounds, got {}x{}",
+        rect.width(),
+        rect.height()
+    );
+}
+
+/// Companion regression for a 45° rotation, where `get_bounding_client_
+/// rect()`'s own axis-aligned box is strictly larger than the unrotated
+/// element's — if `transform` were still silently a no-op (the bug this
+/// guards against), the two widths would come back identical instead.
+#[wasm_bindgen_test]
+fn rotated_badge_bounding_box_differs_from_the_untransformed_one() {
+    fn badge_width(rotation: f32) -> f64 {
+        let core = CoreMikui::new().child(Badge::new("v1.0"));
+        let (mut tree, _unused_registry) = core.into_parts();
+        let root = tree.root();
+        let badge_id = tree.get(root).expect("root").children[0];
+        if rotation != 0.0 {
+            tree.set_rotation(badge_id, rotation);
+        }
+
+        let tree_rc = Rc::new(RefCell::new(tree));
+        let doc = document();
+        let registry = WebRendererRegistry::with_defaults();
+        let wrapper = {
+            let tree_ref = tree_rc.borrow();
+            render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+        };
+        doc.body()
+            .expect("document body")
+            .append_child(&wrapper)
+            .expect("append wrapper");
+
+        let el = wrapper
+            .query_selector("span")
+            .expect("query_selector")
+            .expect("a span element")
+            .dyn_into::<web_sys::HtmlElement>()
+            .expect("span is an HtmlElement");
+        let width = el.get_bounding_client_rect().width();
+
+        doc.body()
+            .expect("document body")
+            .remove_child(&wrapper)
+            .expect("remove wrapper");
+        width
+    }
+
+    let plain_width = badge_width(0.0);
+    let rotated_width = badge_width(std::f32::consts::FRAC_PI_4);
+    assert!(
+        (rotated_width - plain_width).abs() > 1.0,
+        "a 45\u{b0} rotation's bounding box must differ from the unrotated \
+         one (plain {plain_width}, rotated {rotated_width}) — equal widths \
+         mean the rotation never actually applied"
+    );
+}
+
+/// Regression for `ensure_transformable_box` itself: a `.toggle`'s own
+/// `display: inline-flex` (`DEFAULT_COMPONENT_CSS`'s `:where(.toggle)`
+/// rule) is already transformable, so a rotated `Toggle` must keep that
+/// exact display, not get silently forced to `inline-block` the way the
+/// `<span>` tests above do — the fix only patches a resolved `display` of
+/// literally `inline`, never one that's already a transformable box.
+#[wasm_bindgen_test]
+fn transformed_toggle_keeps_its_own_inline_flex_display() {
+    let doc = document();
+    inject_default_css(&doc);
+
+    let core = CoreMikui::new().child(Toggle::new().label("flag"));
+    let (mut tree, _unused_registry) = core.into_parts();
+    let root = tree.root();
+    let toggle_id = tree.get(root).expect("root").children[0];
+    tree.set_rotation(toggle_id, 0.3);
+
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    doc.body()
+        .expect("document body")
+        .append_child(&wrapper)
+        .expect("append wrapper");
+
+    let el = wrapper
+        .query_selector("label")
+        .expect("query_selector")
+        .expect("a label element")
+        .dyn_into::<web_sys::HtmlElement>()
+        .expect("label is an HtmlElement");
+
+    let computed = window()
+        .get_computed_style(&el)
+        .expect("get_computed_style")
+        .expect("computed style present");
+    let display = computed
+        .get_property_value("display")
+        .expect("display property");
+    assert_eq!(
+        display, "inline-flex",
+        "the fix must not override .toggle's own transformable display"
+    );
+}
+
+/// Same regression as the `Toggle` test above, for an author-driven flex
+/// `View` — the fix must never touch a `display` it didn't itself need to
+/// fall back from, regardless of which CSS actually set it (an author's
+/// own utility class here, rather than `DEFAULT_COMPONENT_CSS`).
+#[wasm_bindgen_test]
+fn transformed_flex_view_keeps_its_own_flex_display() {
+    let doc = document();
+    let style = doc.create_element("style").expect("create style element");
+    style.set_text_content(Some(".flex { display: flex; }"));
+    doc.head()
+        .expect("document head")
+        .append_child(&style)
+        .expect("append style");
+
+    let core = CoreMikui::new().child(View::new().class("flex"));
+    let (mut tree, _unused_registry) = core.into_parts();
+    let root = tree.root();
+    let view_id = tree.get(root).expect("root").children[0];
+    tree.set_scale(view_id, 1.5);
+
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    doc.body()
+        .expect("document body")
+        .append_child(&wrapper)
+        .expect("append wrapper");
+
+    let el = wrapper
+        .query_selector("div.flex")
+        .expect("query_selector")
+        .expect("a div.flex element")
+        .dyn_into::<web_sys::HtmlElement>()
+        .expect("div is an HtmlElement");
+
+    let computed = window()
+        .get_computed_style(&el)
+        .expect("get_computed_style")
+        .expect("computed style present");
+    let display = computed
+        .get_property_value("display")
+        .expect("display property");
+    assert_eq!(
+        display, "flex",
+        "the fix must not override the author's own transformable display"
     );
 }
 

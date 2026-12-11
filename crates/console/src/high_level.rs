@@ -434,8 +434,9 @@ impl Mikui {
                 // `Line::Dimmed`'s own doc comment for why it's a binary
                 // dim-or-not cue, and `simple_line_styled_content`'s doc
                 // for why only the simple, position-independent variants
-                // can ever appear wrapped here (`walk_children` never
-                // wraps a `Button`/`MenuListItem`/`TextField` row).
+                // can ever appear wrapped here — the `Selectable`-indexed
+                // interactive rows dim through `dim_if` instead (see each
+                // one's own `Line::*` match arm above).
                 Line::Dimmed(inner) => {
                     if let Some(styled) = simple_line_styled_content(inner) {
                         renderer.print_styled(2, current_row, styled.dim())?;
@@ -453,7 +454,7 @@ impl Mikui {
                         renderer.print_styled(
                             4,
                             current_row,
-                            button_styled_content(button, is_selected),
+                            dim_if(button_styled_content(button, is_selected), button.dimmed),
                         )?;
                         current_row += 1;
                     }
@@ -476,11 +477,15 @@ impl Mikui {
                             renderer.print_styled(
                                 4,
                                 current_row,
-                                text.black().on_white().bold(),
+                                dim_if(text.black().on_white().bold(), item.dimmed),
                             )?;
                         } else {
                             let text = format!("  {}", item.label);
-                            renderer.print_styled(4, current_row, text.dark_grey())?;
+                            renderer.print_styled(
+                                4,
+                                current_row,
+                                dim_if(text.dark_grey(), item.dimmed),
+                            )?;
                         }
                         current_row += 1;
                     }
@@ -492,7 +497,10 @@ impl Mikui {
                         renderer.print_styled(
                             4,
                             current_row,
-                            text_field_styled_content(field, is_selected, is_editing),
+                            dim_if(
+                                text_field_styled_content(field, is_selected, is_editing),
+                                field.dimmed,
+                            ),
                         )?;
                         current_row += 1;
                     }
@@ -503,7 +511,7 @@ impl Mikui {
                         renderer.print_styled(
                             4,
                             current_row,
-                            toggle_styled_content(toggle, is_selected),
+                            dim_if(toggle_styled_content(toggle, is_selected), toggle.dimmed),
                         )?;
                         current_row += 1;
                     }
@@ -514,7 +522,7 @@ impl Mikui {
                         renderer.print_styled(
                             4,
                             current_row,
-                            slider_styled_content(slider, is_selected),
+                            dim_if(slider_styled_content(slider, is_selected), slider.dimmed),
                         )?;
                         current_row += 1;
                     }
@@ -526,7 +534,10 @@ impl Mikui {
                         renderer.print_styled(
                             4,
                             current_row,
-                            segmented_select_styled_content(select, is_selected),
+                            dim_if(
+                                segmented_select_styled_content(select, is_selected),
+                                select.dimmed,
+                            ),
                         )?;
                         current_row += 1;
                     }
@@ -665,12 +676,15 @@ fn build_layout_for_height(
 /// duplicating each variant's text/color decision a second time.
 ///
 /// `None` for `Line::Spacer` (prints nothing, just advances the row) and
-/// for the three `Selectable`-indexed, interactive variants
-/// (`Line::Button`/`Line::MenuListItem`/`Line::TextField`) — those read live
-/// cursor/edit-mode state this helper has no access to, and
-/// `walk_children` never wraps one in `Line::Dimmed` in the first place
-/// (see that variant's own doc comment), so `render()`'s `Line::Dimmed`
-/// arm never actually calls this with one of those three nested inside.
+/// for the six `Selectable`-indexed, interactive variants (`Line::Button`/
+/// `Line::MenuListItem`/`Line::TextField`/`Line::Toggle`/`Line::Slider`/
+/// `Line::SegmentedSelect`) — those read live cursor/edit-mode state this
+/// helper has no access to, and `walk_children` never wraps one in
+/// `Line::Dimmed` in the first place (see that variant's own doc comment),
+/// so `render()`'s `Line::Dimmed` arm never actually calls this with one of
+/// those six nested inside. Each of those six dims through its own
+/// `ConsoleButton`/etc. struct's `dimmed` field and [`dim_if`] instead — see
+/// [`crate::components::ConsoleButton::dimmed`]'s doc.
 fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
     match line {
         Line::Heading(text) => Some(text.clone().white().bold()),
@@ -696,6 +710,19 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::Slider(_)
         | Line::SegmentedSelect(_)
         | Line::Dimmed(_) => None,
+    }
+}
+
+/// Chain `.dim()` onto `content` when `dimmed` is set — the `Selectable`-
+/// indexed rows' own counterpart to [`Line::Dimmed`]'s wrapping (see that
+/// variant's doc, and [`crate::components::ConsoleButton::dimmed`]'s, for
+/// why these rows carry the flag on their own struct instead of being
+/// wrapped the same way the simple variants are).
+fn dim_if(content: StyledContent<String>, dimmed: bool) -> StyledContent<String> {
+    if dimmed {
+        content.dim()
+    } else {
+        content
     }
 }
 
@@ -1363,6 +1390,51 @@ mod tests {
         );
     }
 
+    /// #267 review follow-up: a `Button` whose node opacity composed below
+    /// `1.0` must render dimmed through its own `ConsoleButton::dimmed`
+    /// field and `dim_if`, same visible cue a faded `Text`/`Image` already
+    /// got via `Line::Dimmed` — regardless of selection state, and without
+    /// dropping the selected-row cue (bold/inverse-video) underneath it.
+    #[test]
+    fn dim_if_adds_the_dim_attribute_to_a_selected_buttons_styled_content_without_dropping_its_other_styling(
+    ) {
+        use crossterm::style::Attribute;
+
+        let button = crate::components::ConsoleButton {
+            label: "Save".to_string(),
+            variant: ButtonVariant::Primary,
+            on_press: None,
+            style: mikui_runtime::ResolvedStyle::default(),
+            disabled: false,
+            dimmed: true,
+        };
+
+        let plain = button_styled_content(&button, true);
+        assert!(!plain.style().attributes.has(Attribute::Dim));
+
+        let content = dim_if(plain, button.dimmed);
+        assert!(content.style().attributes.has(Attribute::Dim));
+        assert!(
+            content.style().attributes.has(Attribute::Bold),
+            "dim_if must not drop the selected row's own styling"
+        );
+    }
+
+    #[test]
+    fn dim_if_is_a_no_op_when_not_dimmed() {
+        let button = crate::components::ConsoleButton {
+            label: "Save".to_string(),
+            variant: ButtonVariant::Primary,
+            on_press: None,
+            style: mikui_runtime::ResolvedStyle::default(),
+            disabled: false,
+            dimmed: false,
+        };
+        let plain = button_styled_content(&button, false);
+        let content = dim_if(plain.clone(), button.dimmed);
+        assert_eq!(content.style().attributes, plain.style().attributes);
+    }
+
     /// #294 acceptance criterion: `disabled:` is the state variant that
     /// gets a real backend consumer (mirroring #269's `hover:` console
     /// treatment) — a `disabled:*` class override wins over the flat grey
@@ -1721,6 +1793,7 @@ mod tests {
             placeholder: String::new(),
             disabled: true,
             invalid: false,
+            dimmed: false,
         };
         for selected in [true, false] {
             let styled = text_field_styled_content(&field, selected, false);
@@ -1738,6 +1811,7 @@ mod tests {
             placeholder: String::new(),
             disabled: false,
             invalid: true,
+            dimmed: false,
         };
         let styled = text_field_styled_content(&field, false, false);
         assert!(
@@ -1756,6 +1830,7 @@ mod tests {
             placeholder: "Email".to_string(),
             disabled: false,
             invalid: false,
+            dimmed: false,
         };
         let styled = text_field_styled_content(&field, false, false);
         assert!(styled.content().contains("Email"));
@@ -1770,6 +1845,7 @@ mod tests {
             placeholder: String::new(),
             disabled: false,
             invalid: false,
+            dimmed: false,
         };
         let editing = text_field_styled_content(&field, true, true);
         let not_editing = text_field_styled_content(&field, true, false);
@@ -1788,6 +1864,7 @@ mod tests {
             placeholder: String::new(),
             disabled: false,
             invalid: false,
+            dimmed: false,
         };
         let editing = text_field_styled_content(&field, true, true);
         assert_eq!(editing.content(), "[a\u{2588}c]");
@@ -2019,17 +2096,22 @@ mod tests {
         );
     }
 
-    /// The three interactive, `Selectable`-indexed variants have no
+    /// The six interactive, `Selectable`-indexed variants have no
     /// position-independent styled content to hand back — `render()`'s own
     /// `Line::Dimmed` arm relies on exactly this to know it can never
-    /// receive one of these nested inside a `Line::Dimmed` in practice (see
-    /// `Line::Dimmed`'s doc comment: `walk_children` never wraps one).
+    /// receive one of these nested inside a `Line::Dimmed` in practice
+    /// (`walk_children` never wraps one; each dims through its own struct's
+    /// `dimmed` field and `dim_if` instead — see
+    /// [`crate::components::ConsoleButton::dimmed`]'s doc).
     #[test]
     fn simple_line_styled_content_has_no_answer_for_interactive_or_spacer_lines() {
         assert!(simple_line_styled_content(&Line::Spacer).is_none());
         assert!(simple_line_styled_content(&Line::Button(0)).is_none());
         assert!(simple_line_styled_content(&Line::MenuListItem(0)).is_none());
         assert!(simple_line_styled_content(&Line::TextField(0)).is_none());
+        assert!(simple_line_styled_content(&Line::Toggle(0)).is_none());
+        assert!(simple_line_styled_content(&Line::Slider(0)).is_none());
+        assert!(simple_line_styled_content(&Line::SegmentedSelect(0)).is_none());
         assert!(simple_line_styled_content(&Line::Dimmed(Box::new(Line::Spacer))).is_none());
     }
 }

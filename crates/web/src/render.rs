@@ -189,6 +189,7 @@ pub fn render_tree(
     if let Some(css) = transform_css(&root.transform) {
         let style = merge_style(wrapper.get_attribute("style").as_deref(), css);
         wrapper.set_attribute("style", &style)?;
+        ensure_transformable_box(&wrapper, &root.transform)?;
     }
     Ok(wrapper)
 }
@@ -326,8 +327,269 @@ fn render_node(
     if let Some(css) = transform_css(&node.transform) {
         let style = merge_style(element.get_attribute("style").as_deref(), css);
         element.set_attribute("style", &style)?;
+        ensure_transformable_box(&element, &node.transform)?;
     }
     Ok(element)
+}
+
+/// Append `css` to `existing`'s own `style` attribute value rather than
+/// replacing it outright (#267 review follow-up) — both `render_node`
+/// (above) and `render_tree`'s own root-transform application share this,
+/// since each can hand back an element that already carries a `style`
+/// attribute the new declaration must not clobber. Extracted as pure Rust,
+/// with no `Document`/`Element` of its own, specifically so this merge rule
+/// can be unit tested natively — unlike the DOM-touching call sites around
+/// it (see `tests::` module doc for why those need `tests/web_smoke.rs`'s
+/// `wasm_bindgen_test` harness instead).
+fn merge_style(existing: Option<&str>, css: String) -> String {
+    match existing {
+        Some(existing) if !existing.is_empty() => {
+            let separator = if existing.trim_end().ends_with(';') {
+                " "
+            } else {
+                "; "
+            };
+            format!("{existing}{separator}{css}")
+        }
+        _ => css,
+    }
+}
+
+/// Review follow-up (#267): CSS `transform` (`rotate()`/`scale()`) is a
+/// documented no-op on a non-replaced *inline* box — the spec's own
+/// wording, not a browser quirk — so a `rotation`/`scale` applied to an
+/// element whose resolved `display` is plain `inline` (the built-in
+/// `"badge"` `<span>`'s own browser default, since neither this crate's
+/// opt-in `DEFAULT_COMPONENT_CSS` nor the UA stylesheet gives it one) was
+/// silently swallowed: `set_scale(badge, 0.0)` left it fully visible.
+/// `opacity` has no such restriction (it applies to inline boxes fine), so
+/// this only triggers for an active rotation/scale.
+///
+/// Checks the element's *actual resolved* `display` via
+/// `getComputedStyle` rather than guessing from the Rust-side `NodeKind` —
+/// a `NodeKind::Custom` renderer is an opaque downstream `Element` this
+/// module never inspects structurally, and even a built-in kind's own
+/// `display` can be overridden by whatever CSS a host loaded (the
+/// `examples/shadcn-parity` badge's own `.badge.parity-badge` rule already
+/// sets `display: inline-flex`, which is already transformable and must be
+/// left alone). Only the literal `"inline"` case gets patched, forcing
+/// `display: inline-block` — any other resolved value (`inline-flex`,
+/// `flex`, `grid`, `block`, …) already has a transformable box and is
+/// never touched, so a transformed flex `View` or `.toggle` label can't
+/// lose its own layout mode. `getComputedStyle` resolves a keyword
+/// property like `display` from the cascade + UA stylesheet without
+/// needing the element to be connected to the visible document yet, so
+/// this is safe to call while `render_node`/`render_tree` are still
+/// building a detached subtree.
+fn ensure_transformable_box(
+    element: &Element,
+    transform: &mikui_runtime::Transform,
+) -> Result<(), JsValue> {
+    if transform.rotation == 0.0 && transform.scale == 1.0 {
+        return Ok(());
+    }
+    let Some(computed) = crate::utils::window().get_computed_style(element)? else {
+        return Ok(());
+    };
+    if computed.get_property_value("display")? == "inline" {
+        let style = merge_style(
+            element.get_attribute("style").as_deref(),
+            "display: inline-block;".to_string(),
+        );
+        element.set_attribute("style", &style)?;
+    }
+    Ok(())
+}
+
+/// Build `id`'s inline `style` attribute value for its `#267`
+/// rotation/scale/opacity (`None` for the identity transform every node
+/// starts with) — the one deliberate exception to this module's "styling
+/// flows through CSS classes, not inline `style`" convention (ADR 0015).
+/// That convention holds for `padding`/`color`/etc., which are each a
+/// finite, themeable set of utility classes (`p-4`, `bg-primary`, …); a
+/// rotation/scale/opacity set from live host state every frame (a
+/// needle-style indicator with no animation curve, just a value) has no
+/// such finite set to route through — a `rotate-23deg` class generated on
+/// the fly for every distinct angle a host ever sets would just be a less
+/// direct way of writing the same inline style this function builds.
+///
+/// CSS's `rotate()`/`scale()` both default `transform-origin` to the
+/// element's own box center (`50% 50%`), which is exactly the "node's own
+/// laid-out rect center" pivot [`mikui_runtime::Transform`]'s own doc
+/// comment specifies — so this never sets `transform-origin` explicitly;
+/// the browser's default already matches the contract. `rotation` is
+/// already radians (same unit the contract stores), and CSS's `rad` angle
+/// unit takes that value verbatim — no degree conversion needed.
+///
+/// `opacity` is emitted as `calc(var(--mikui-disabled-opacity, 1) * …)`,
+/// not a plain number (#267 review follow-up): an inline `style` always
+/// outranks a class/pseudo-class rule in specificity, so a disabled
+/// `Button`/`TextField`'s own CSS dim (`styles.css`'s `button.btn:disabled`/
+/// `.text-field:disabled`, which set that same custom property rather than
+/// `opacity` directly for exactly this reason) would otherwise be replaced
+/// outright by this inline value instead of multiplying with it — e.g.
+/// nudging a disabled control's `set_opacity` from `1.0` to `0.99` would
+/// make it read back *more* opaque than its disabled dim alone, not
+/// slightly less. `var(..., 1)`'s fallback keeps this a no-op multiply on
+/// every element that carries no such custom property.
+fn transform_css(transform: &mikui_runtime::Transform) -> Option<String> {
+    if transform.is_identity() {
+        return None;
+    }
+    let mut css = String::new();
+    if transform.rotation != 0.0 || transform.scale != 1.0 {
+        css.push_str("transform:");
+        if transform.rotation != 0.0 {
+            css.push_str(&format!(" rotate({}rad)", transform.rotation));
+        }
+        if transform.scale != 1.0 {
+            css.push_str(&format!(" scale({})", transform.scale));
+        }
+        css.push(';');
+    }
+    if transform.opacity != 1.0 {
+        if !css.is_empty() {
+            css.push(' ');
+        }
+        css.push_str(&format!(
+            "opacity:calc(var(--mikui-disabled-opacity, 1) * {});",
+            transform.opacity
+        ));
+    }
+    // `is_identity()` already returned early unless at least one field
+    // differs from the default, so one of the two blocks above always ran.
+    debug_assert!(!css.is_empty());
+    Some(css)
+}
+
+#[cfg(test)]
+mod transform_css_tests {
+    use super::transform_css;
+    use mikui_runtime::Transform;
+
+    #[test]
+    fn identity_produces_no_style() {
+        assert_eq!(transform_css(&Transform::default()), None);
+    }
+
+    #[test]
+    fn rotation_only() {
+        let t = Transform {
+            rotation: 1.5,
+            ..Transform::default()
+        };
+        assert_eq!(
+            transform_css(&t),
+            Some("transform: rotate(1.5rad);".to_string())
+        );
+    }
+
+    #[test]
+    fn scale_only() {
+        let t = Transform {
+            scale: 2.0,
+            ..Transform::default()
+        };
+        assert_eq!(transform_css(&t), Some("transform: scale(2);".to_string()));
+    }
+
+    #[test]
+    fn opacity_only() {
+        let t = Transform {
+            opacity: 0.5,
+            ..Transform::default()
+        };
+        assert_eq!(
+            transform_css(&t),
+            Some("opacity:calc(var(--mikui-disabled-opacity, 1) * 0.5);".to_string())
+        );
+    }
+
+    #[test]
+    fn rotation_and_scale_combine_in_one_transform_declaration() {
+        let t = Transform {
+            rotation: 1.0,
+            scale: 0.5,
+            ..Transform::default()
+        };
+        assert_eq!(
+            transform_css(&t),
+            Some("transform: rotate(1rad) scale(0.5);".to_string())
+        );
+    }
+
+    #[test]
+    fn rotation_scale_and_opacity_all_combine() {
+        let t = Transform {
+            rotation: 1.0,
+            scale: 2.0,
+            opacity: 0.25,
+        };
+        assert_eq!(
+            transform_css(&t),
+            Some(
+                "transform: rotate(1rad) scale(2); opacity:calc(var(--mikui-disabled-opacity, 1) * 0.25);"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn negative_rotation_is_preserved() {
+        let t = Transform {
+            rotation: -0.5,
+            ..Transform::default()
+        };
+        assert_eq!(
+            transform_css(&t),
+            Some("transform: rotate(-0.5rad);".to_string())
+        );
+    }
+}
+
+#[cfg(test)]
+mod merge_style_tests {
+    use super::merge_style;
+
+    #[test]
+    fn no_existing_style_returns_the_new_css_verbatim() {
+        assert_eq!(
+            merge_style(None, "opacity:0.5;".to_string()),
+            "opacity:0.5;"
+        );
+    }
+
+    #[test]
+    fn empty_existing_style_returns_the_new_css_verbatim() {
+        assert_eq!(
+            merge_style(Some(""), "opacity:0.5;".to_string()),
+            "opacity:0.5;"
+        );
+    }
+
+    #[test]
+    fn existing_style_without_a_trailing_semicolon_gets_a_separating_semicolon() {
+        assert_eq!(
+            merge_style(Some("color: red"), "opacity:0.5;".to_string()),
+            "color: red; opacity:0.5;"
+        );
+    }
+
+    #[test]
+    fn existing_style_with_a_trailing_semicolon_gets_only_a_space() {
+        assert_eq!(
+            merge_style(Some("color: red;"), "opacity:0.5;".to_string()),
+            "color: red; opacity:0.5;"
+        );
+    }
+
+    #[test]
+    fn existing_style_with_trailing_whitespace_after_the_semicolon_is_still_detected() {
+        assert_eq!(
+            merge_style(Some("color: red;  "), "opacity:0.5;".to_string()),
+            "color: red;   opacity:0.5;"
+        );
+    }
 }
 
 /// Render a `"badge"` `NodeKind::Custom` node (#580) as a `<span>` carrying
@@ -784,220 +1046,6 @@ fn sync_segmented_select(
         owner.borrow_mut().mark_dirty();
     }
     ctx.drain_emitted();
-}
-
-/// Append `css` to `existing`'s own `style` attribute value rather than
-/// replacing it outright (#267 review follow-up) — both `render_node`
-/// (above) and `render_tree`'s own root-transform application share this,
-/// since each can hand back an element that already carries a `style`
-/// attribute the new declaration must not clobber. Extracted as pure Rust,
-/// with no `Document`/`Element` of its own, specifically so this merge rule
-/// can be unit tested natively — unlike the DOM-touching call sites around
-/// it (see `tests::` module doc for why those need `tests/web_smoke.rs`'s
-/// `wasm_bindgen_test` harness instead).
-fn merge_style(existing: Option<&str>, css: String) -> String {
-    match existing {
-        Some(existing) if !existing.is_empty() => {
-            let separator = if existing.trim_end().ends_with(';') {
-                " "
-            } else {
-                "; "
-            };
-            format!("{existing}{separator}{css}")
-        }
-        _ => css,
-    }
-}
-
-/// Build `id`'s inline `style` attribute value for its `#267`
-/// rotation/scale/opacity (`None` for the identity transform every node
-/// starts with) — the one deliberate exception to this module's "styling
-/// flows through CSS classes, not inline `style`" convention (ADR 0015).
-/// That convention holds for `padding`/`color`/etc., which are each a
-/// finite, themeable set of utility classes (`p-4`, `bg-primary`, …); a
-/// rotation/scale/opacity set from live host state every frame (a
-/// needle-style indicator with no animation curve, just a value) has no
-/// such finite set to route through — a `rotate-23deg` class generated on
-/// the fly for every distinct angle a host ever sets would just be a less
-/// direct way of writing the same inline style this function builds.
-///
-/// CSS's `rotate()`/`scale()` both default `transform-origin` to the
-/// element's own box center (`50% 50%`), which is exactly the "node's own
-/// laid-out rect center" pivot [`mikui_runtime::Transform`]'s own doc
-/// comment specifies — so this never sets `transform-origin` explicitly;
-/// the browser's default already matches the contract. `rotation` is
-/// already radians (same unit the contract stores), and CSS's `rad` angle
-/// unit takes that value verbatim — no degree conversion needed.
-///
-/// `opacity` is emitted as `calc(var(--mikui-disabled-opacity, 1) * …)`,
-/// not a plain number (#267 review follow-up): an inline `style` always
-/// outranks a class/pseudo-class rule in specificity, so a disabled
-/// `Button`/`TextField`'s own CSS dim (`styles.css`'s `button.btn:disabled`/
-/// `.text-field:disabled`, which set that same custom property rather than
-/// `opacity` directly for exactly this reason) would otherwise be replaced
-/// outright by this inline value instead of multiplying with it — e.g.
-/// nudging a disabled control's `set_opacity` from `1.0` to `0.99` would
-/// make it read back *more* opaque than its disabled dim alone, not
-/// slightly less. `var(..., 1)`'s fallback keeps this a no-op multiply on
-/// every element that carries no such custom property.
-fn transform_css(transform: &mikui_runtime::Transform) -> Option<String> {
-    if transform.is_identity() {
-        return None;
-    }
-    let mut css = String::new();
-    if transform.rotation != 0.0 || transform.scale != 1.0 {
-        css.push_str("transform:");
-        if transform.rotation != 0.0 {
-            css.push_str(&format!(" rotate({}rad)", transform.rotation));
-        }
-        if transform.scale != 1.0 {
-            css.push_str(&format!(" scale({})", transform.scale));
-        }
-        css.push(';');
-    }
-    if transform.opacity != 1.0 {
-        if !css.is_empty() {
-            css.push(' ');
-        }
-        css.push_str(&format!(
-            "opacity:calc(var(--mikui-disabled-opacity, 1) * {});",
-            transform.opacity
-        ));
-    }
-    // `is_identity()` already returned early unless at least one field
-    // differs from the default, so one of the two blocks above always ran.
-    debug_assert!(!css.is_empty());
-    Some(css)
-}
-
-#[cfg(test)]
-mod transform_css_tests {
-    use super::transform_css;
-    use mikui_runtime::Transform;
-
-    #[test]
-    fn identity_produces_no_style() {
-        assert_eq!(transform_css(&Transform::default()), None);
-    }
-
-    #[test]
-    fn rotation_only() {
-        let t = Transform {
-            rotation: 1.5,
-            ..Transform::default()
-        };
-        assert_eq!(
-            transform_css(&t),
-            Some("transform: rotate(1.5rad);".to_string())
-        );
-    }
-
-    #[test]
-    fn scale_only() {
-        let t = Transform {
-            scale: 2.0,
-            ..Transform::default()
-        };
-        assert_eq!(transform_css(&t), Some("transform: scale(2);".to_string()));
-    }
-
-    #[test]
-    fn opacity_only() {
-        let t = Transform {
-            opacity: 0.5,
-            ..Transform::default()
-        };
-        assert_eq!(
-            transform_css(&t),
-            Some("opacity:calc(var(--mikui-disabled-opacity, 1) * 0.5);".to_string())
-        );
-    }
-
-    #[test]
-    fn rotation_and_scale_combine_in_one_transform_declaration() {
-        let t = Transform {
-            rotation: 1.0,
-            scale: 0.5,
-            ..Transform::default()
-        };
-        assert_eq!(
-            transform_css(&t),
-            Some("transform: rotate(1rad) scale(0.5);".to_string())
-        );
-    }
-
-    #[test]
-    fn rotation_scale_and_opacity_all_combine() {
-        let t = Transform {
-            rotation: 1.0,
-            scale: 2.0,
-            opacity: 0.25,
-        };
-        assert_eq!(
-            transform_css(&t),
-            Some(
-                "transform: rotate(1rad) scale(2); opacity:calc(var(--mikui-disabled-opacity, 1) * 0.25);"
-                    .to_string()
-            )
-        );
-    }
-
-    #[test]
-    fn negative_rotation_is_preserved() {
-        let t = Transform {
-            rotation: -0.5,
-            ..Transform::default()
-        };
-        assert_eq!(
-            transform_css(&t),
-            Some("transform: rotate(-0.5rad);".to_string())
-        );
-    }
-}
-
-#[cfg(test)]
-mod merge_style_tests {
-    use super::merge_style;
-
-    #[test]
-    fn no_existing_style_returns_the_new_css_verbatim() {
-        assert_eq!(
-            merge_style(None, "opacity:0.5;".to_string()),
-            "opacity:0.5;"
-        );
-    }
-
-    #[test]
-    fn empty_existing_style_returns_the_new_css_verbatim() {
-        assert_eq!(
-            merge_style(Some(""), "opacity:0.5;".to_string()),
-            "opacity:0.5;"
-        );
-    }
-
-    #[test]
-    fn existing_style_without_a_trailing_semicolon_gets_a_separating_semicolon() {
-        assert_eq!(
-            merge_style(Some("color: red"), "opacity:0.5;".to_string()),
-            "color: red; opacity:0.5;"
-        );
-    }
-
-    #[test]
-    fn existing_style_with_a_trailing_semicolon_gets_only_a_space() {
-        assert_eq!(
-            merge_style(Some("color: red;"), "opacity:0.5;".to_string()),
-            "color: red; opacity:0.5;"
-        );
-    }
-
-    #[test]
-    fn existing_style_with_trailing_whitespace_after_the_semicolon_is_still_detected() {
-        assert_eq!(
-            merge_style(Some("color: red;  "), "opacity:0.5;".to_string()),
-            "color: red;   opacity:0.5;"
-        );
-    }
 }
 
 fn render_button(
