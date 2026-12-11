@@ -608,8 +608,12 @@ fn walk_shapes(
         None => state.stroke_width,
     };
     let fill_rule = match node.attribute("fill-rule") {
-        Some("nonzero") => FillRule::NonZero,
-        Some("evenodd") => FillRule::EvenOdd,
+        // SVG presentation attributes use CSS value syntax, which permits
+        // surrounding whitespace (https://www.w3.org/TR/SVG/styling.html#PresentationAttributes)
+        // — trim before matching the keyword, same as `crate::number`'s own
+        // parsers already do for every other presentation attribute here.
+        Some(v) if v.trim() == "nonzero" => FillRule::NonZero,
+        Some(v) if v.trim() == "evenodd" => FillRule::EvenOdd,
         Some(v) => {
             return Err(SvgError::InvalidValue {
                 element: name.to_string(),
@@ -1773,6 +1777,25 @@ mod tests {
         let xml = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="#000" fill-rule="nonzero"/></svg>"##;
         let doc = parse_svg(xml).unwrap();
         assert_eq!(doc.shapes[0].path.fill, FillRule::NonZero);
+    }
+
+    #[test]
+    fn fill_rule_tolerates_surrounding_whitespace() {
+        // SVG presentation attributes use CSS value syntax, which permits
+        // surrounding whitespace
+        // (https://www.w3.org/TR/SVG/styling.html#PresentationAttributes) —
+        // ` evenodd `/` nonzero ` must parse identically to their unpadded
+        // equivalents, not be rejected as an unrecognized keyword.
+        let evenodd = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="#000" fill-rule=" evenodd "/></svg>"##;
+        let nonzero = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="#000" fill-rule=" nonzero "/></svg>"##;
+        assert_eq!(
+            parse_svg(evenodd).unwrap().shapes[0].path.fill,
+            FillRule::EvenOdd
+        );
+        assert_eq!(
+            parse_svg(nonzero).unwrap().shapes[0].path.fill,
+            FillRule::NonZero
+        );
     }
 
     #[test]
