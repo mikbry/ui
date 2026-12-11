@@ -114,10 +114,12 @@ pub enum HintingMode {
     /// grid-fit is only meaningful relative to a pen x that itself lands
     /// on the physical pixel grid, so `Full` also makes `mikui-vector2d-
     /// wgpu`'s own `pack` snap this glyph's pen x there (see
-    /// `PlacedSlugGlyph::snap_pen_x`), the same way `#157` Phase 3
-    /// optionally snaps y for small text — except this snap isn't gated
-    /// on text size, since `Full`'s own x-axis widths matter at every
-    /// size `Normal`'s y-axis widths already matter at.
+    /// `PlacedSlugGlyph::snap_pen_x`) — unconditional on text size, since
+    /// `Full`'s own x-axis widths matter at every size `Normal`'s y-axis
+    /// widths already matter at. Every hinted mode, not only `Full`, gets
+    /// the same unconditional treatment on the y-axis baseline instead
+    /// (`PlacedSlugGlyph::snap_baseline`), on top of `#157` Phase 3's own
+    /// small-text-only baseline snap.
     Full,
     /// `Normal`'s own y-axis pass, plus font-wide cross-glyph alignment:
     /// every capital's cap-height, every x-height letter's top, and a

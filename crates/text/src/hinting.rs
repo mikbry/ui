@@ -1010,61 +1010,62 @@ struct SnappedLevel {
 ///   exists to prevent: it makes a whole line of hinted text look uneven
 ///   rather than crisper.
 /// - Every other (non-pinned) height starts at its own independently
-///   rounded row too. Two adjacent heights that land on the very same row
-///   get resolved **locally**: move whichever side of the pair isn't
-///   pinned one row away from the collision, but only if that row isn't
-///   already *another* height's own effective row (checked against that
-///   side's own next-but-one neighbour, using its resolved row if it has
-///   one or its own raw position if it doesn't — comparing against a
-///   gave-up neighbour's resolved slot, which no longer exists, would let
-///   this move sail straight past it and invert the two) — otherwise the
-///   move would just relocate the collision instead of resolving it. If
-///   neither direction has a free row, this function gives up on
-///   separating this one pair: the non-pinned side(s) fall back to their
-///   own original, unsnapped position instead of forcing a row that isn't
-///   actually available — never ripples into pushing every other level in
-///   the glyph off its own independently-correct position, unlike forcing
-///   it onto *some* row would. This only ever triggers for a detail-heavy
-///   glyph with a long run of touched heights each closer together than
-///   one device pixel (common at very small sizes — e.g. Abel-Regular's
-///   'B' at 8px has 9 touched levels inside a ~5.6px total span, too many
-///   to each get a full pixel row without inflating the glyph's rendered
-///   height well past 'H'’s own, pinned-consistent height). One known
-///   imprecision this leaves: when the non-pinned side of a give-up pair
-///   sits next to a *pinned* height instead of another non-pinned one, the
-///   pinned side has already moved by its own independent rounding but the
-///   give-up side hasn't moved at all — so the pair's rendered gap can
-///   differ from its original, pre-hint gap by up to the pinned side's own
-///   rounding error (at most half a device pixel), thinning or thickening
-///   that one feature slightly rather than reproducing it exactly. A
-///   sharper edge of the same imprecision — not just "up to half a pixel
-///   off", but the give-up side's *raw* position landing back on the exact
-///   row it gave up to avoid — is corrected separately, right before this
-///   function returns: raw is only off-grid by coincidence, and a
-///   coordinate that happens to be an exact multiple of the device-pixel
-///   grid at a given size can collide right back with the row its give-up
-///   was meant to avoid. When a give-up's raw position lands within 0.1px
-///   of a neighbour it just gave up resolving against, it is re-expressed
-///   relative to that neighbour's own resolved row instead — offset by the
-///   pair's original, unsnapped gap, so the two keep the same relative
-///   distance they had before hinting, just anchored to where the
-///   neighbour actually ended up rather than to raw zero. The candidate is
-///   only actually committed once it's checked against *both* of the
-///   give-up's own neighbours, not just the one it nearly collided with —
-///   reanchoring away from one neighbour's row can otherwise land on the
-///   wrong side of the *other* one, an inversion rather than a collision
-///   (the real bug a 2026-12 review caught: Lato-Regular 'Z' at 9px
-///   reanchors correctly against its far neighbour while inverting
-///   against its immediate one). As a final safety net, every cluster
-///   (resolved, reanchored, or still a bare give-up) is then pulled up to
-///   at least its predecessor's own final position, in ascending
-///   original-height order, before this function returns — covers a
-///   longer chain of consecutive give-ups the one-step neighbour check
-///   above can't see on its own. A plain tie, not a forced minimum
-///   separation: forcing every pair apart by a full device pixel
-///   regardless of how much room is actually available would cascade
-///   into far more collisions than this net exists to fix, in a detail-
-///   heavy glyph with no room to spare.
+///   rounded row too. A placement for cluster `i` **fits** when, against
+///   every *other* cluster `j`'s own effective position (its resolved row
+///   if it has one, or its own raw, unsnapped position otherwise), it
+///   keeps the glyph's original ascending order and stays more than 0.1
+///   device pixels away — checked against the whole glyph, not just an
+///   immediate neighbour: a check that only looks one neighbour at a time
+///   can still let a move land on the wrong side of, or collapse against,
+///   a cluster two or more steps away (the real bug a 2026-12 review
+///   caught: Lato-Regular 'Z' at 9px correctly avoided colliding with its
+///   far neighbour while inverting against its immediate one).
+/// - Two adjacent heights that land on the very same row get resolved
+///   **locally** first: move whichever side of the pair isn't pinned one
+///   row away from the collision, committing the move only if it still
+///   fits. If neither direction fits, this function gives up on
+///   separating this one pair for now: the non-pinned side(s) become
+///   unresolved, falling back to their own raw position unless a later
+///   step below finds them a home — never ripples into pushing every
+///   other level in the glyph off its own independently-correct position,
+///   unlike forcing either side onto *some* row would. This only ever
+///   triggers for a detail-heavy glyph with a long run of touched heights
+///   each closer together than one device pixel (common at very small
+///   sizes — e.g. Abel-Regular's 'B' at 8px has 9 touched levels inside a
+///   ~5.6px total span, too many to each get a full pixel row without
+///   inflating the glyph's rendered height well past 'H'’s own,
+///   pinned-consistent height).
+/// - Every still-unresolved give-up is then revisited: if its own raw
+///   position already fits, it's left there. Otherwise, a candidate
+///   reanchored near one of its neighbours — that neighbour's own
+///   resolved row, offset by the pair's original, unsnapped gap, so the
+///   two keep the same relative distance they had before hinting — is
+///   tried instead, and committed only if *it* fits. When neither raw nor
+///   a reanchor fits, whichever neighbour is actually standing in the way
+///   gets demoted back to its own give-up state, so either side can find a
+///   fit once the conflict is gone; this revisit repeats until a full pass
+///   makes no further change, bounded the same way the local collision
+///   pass above is. One known imprecision this leaves: when the
+///   non-pinned side of a give-up pair sits next to a *pinned* height
+///   instead of another non-pinned one, the pinned side has already moved
+///   by its own independent rounding but the give-up side may not have
+///   moved at all — so the pair's rendered gap can differ from its
+///   original, pre-hint gap by up to the pinned side's own rounding error
+///   (at most half a device pixel), thinning or thickening that one
+///   feature slightly rather than reproducing it exactly.
+/// - As a final backstop, every cluster (resolved or still a bare
+///   give-up) is then pulled up to at least its predecessor's own final
+///   position, in ascending original-height order, before this function
+///   returns — covers the rare case the bounded revisit above didn't
+///   fully settle. A plain tie, not a forced minimum separation: forcing
+///   every pair apart by a full device pixel regardless of how much room
+///   is actually available would cascade into far more collisions than
+///   this backstop exists to fix, in a detail-heavy glyph with no room to
+///   spare. Pinned clusters are never demoted and never tied away from
+///   their own independently-rounded row, so this backstop can still
+///   leave a residual violation against a pin — the one case neither the
+///   `fits` check nor the demote-and-retry loop can resolve, since moving
+///   a pin at all is the one thing this function never does.
 ///
 /// Every [`HintingMode`] that isn't `None` resolves every touched edge
 /// through this function first, pins included — [`HintingMode::Light`]
@@ -1246,12 +1247,14 @@ fn snap_levels(ys_touched: &[f32], scale_px_per_unit: f32) -> Vec<SnappedLevel> 
     // it); or neither does, in which case whichever neighbour is actually
     // in the way gets demoted back to its own give-up state, so it (or
     // this cluster) can find a fit on a later pass once the conflict is
-    // gone. Demotion only ever turns a resolved cluster into a give-up,
-    // never the reverse in the same step, and two give-ups' own raw
-    // positions always `fit` each other (distinct cluster anchors are
-    // always more than `MERGE_DISTANCE_PX` apart by construction), so this
-    // always settles — bounded at `n` passes, the same budget every other
-    // re-scanning loop in this function uses.
+    // gone. Not guaranteed to fully settle in general — a reanchor can turn
+    // a give-up back into resolved on the very pass that demoted it,
+    // and a pinned cluster is never demoted at all, so a conflict against
+    // a pin specifically can persist — but bounded at `n` passes regardless,
+    // the same budget every other re-scanning loop in this function uses;
+    // the plain-tie backstop right after this loop is what actually
+    // guarantees the ordering half of `fits` holds by the time this
+    // function returns, even on whatever this loop didn't fully resolve.
     for _ in 0..n {
         let mut changed = false;
         for k in 0..n {
