@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::renderer::{RenderContext, RenderQueue, ViewQuery};
-use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::render::view::ViewTarget;
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
 use bevy::window::{ExitCondition, PrimaryWindow};
@@ -16,7 +16,10 @@ use bevy::winit::WinitPlugin;
 use mikui_text::CompositeTextSystem;
 use mikui_wgpu::{EmbeddedColorSpace, EmbeddedRenderer, Point, Size, WgpuTheme};
 
+use std::sync::{Arc, Mutex};
+
 use crate::hud::{build_scene, resolve_viewport, HudKey, HudState};
+use crate::smoke::{verify_artifact, CaptureOutcome, Smoke, SmokeAction};
 
 /// HUD state plus the logical viewport it is laid out for; extracted to the
 /// render world every frame.
@@ -44,7 +47,7 @@ fn extract_hud(mut commands: Commands, hud: Extract<Res<Hud>>) {
 #[derive(Component)]
 struct Spinner;
 
-pub fn run() {
+pub fn run() -> std::process::ExitCode {
     let mut app = App::new();
     if smoke_path().is_some() {
         // Headless: no window, no winit event loop (works without a display
@@ -71,6 +74,7 @@ pub fn run() {
         }));
     }
     app.init_resource::<Hud>()
+        .init_resource::<CaptureResult>()
         .add_systems(Startup, setup_scene)
         .add_systems(Update, (hud_input, animate_scene).chain())
         .add_systems(Update, screenshot_smoke);
@@ -83,7 +87,10 @@ pub fn run() {
         // overlay must follow it directly (not join the `PostProcess` set).
         mikui_overlay.after(upscaling),
     );
-    app.run();
+    match app.run() {
+        AppExit::Success => std::process::ExitCode::SUCCESS,
+        AppExit::Error(code) => std::process::ExitCode::from(code.get()),
+    }
 }
 
 /// `MIKUI_BEVY_SCREENSHOT=<file.png>` selects headless smoke mode.
@@ -281,25 +288,49 @@ fn mikui_overlay(
     );
 }
 
-/// Smoke hook: with `MIKUI_BEVY_SCREENSHOT=<file.png>` set, save the primary
-/// window after a few warm-up frames and exit. Lets the overlay be checked
-/// without a human watching the window.
+/// Shared slot the capture observer fills once the screenshot is saved (or
+/// failed to save).
+#[derive(Resource, Default, Clone)]
+struct CaptureResult(Arc<Mutex<Option<CaptureOutcome>>>);
+
+/// Smoke hook: with `MIKUI_BEVY_SCREENSHOT=<file.png>` set, capture the
+/// offscreen target after warm-up and exit. Success is reported only after
+/// the file is confirmed written; a failed save or a timeout exits non-zero.
 fn screenshot_smoke(
     mut commands: Commands,
-    mut frames: Local<u32>,
+    mut smoke: Local<Smoke>,
     target: Option<Res<SmokeTarget>>,
+    result: Res<CaptureResult>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = smoke_path() else {
         return;
     };
-    *frames += 1;
-    if *frames == 30 {
-        let Some(target) = target else { return };
-        commands
-            .spawn(Screenshot::image(target.0.clone()))
-            .observe(save_to_disk(path));
-    } else if *frames == 90 {
-        exit.write(AppExit::Success);
+    let Some(target) = target else { return };
+    let outcome = result.0.lock().expect("capture slot").clone();
+    match smoke.step(outcome.as_ref()) {
+        SmokeAction::Wait => {}
+        SmokeAction::RequestCapture => {
+            let slot = result.0.clone();
+            commands.spawn(Screenshot::image(target.0.clone())).observe(
+                move |captured: On<ScreenshotCaptured>| {
+                    let outcome = captured
+                        .image
+                        .clone()
+                        .try_into_dynamic()
+                        .map_err(|e| format!("convert screenshot: {e}"))
+                        .and_then(|img| img.save(&path).map_err(|e| format!("save {path}: {e}")))
+                        .and_then(|()| verify_artifact(std::path::Path::new(&path)));
+                    *slot.lock().expect("capture slot") = Some(outcome);
+                },
+            );
+        }
+        SmokeAction::Exit(Ok(())) => {
+            exit.write(AppExit::Success);
+        }
+        SmokeAction::Exit(Err(msg)) => {
+            eprintln!("host-embed-bevy smoke failed: {msg}");
+            exit.write(AppExit::error());
+        }
     }
 }

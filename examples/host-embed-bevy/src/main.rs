@@ -30,13 +30,14 @@
 //! hides/shows it.
 
 pub mod hud;
+pub mod smoke;
 
 #[cfg(feature = "bevy")]
 mod app;
 
 #[cfg(feature = "bevy")]
-fn main() {
-    app::run();
+fn main() -> std::process::ExitCode {
+    app::run()
 }
 
 #[cfg(not(feature = "bevy"))]
