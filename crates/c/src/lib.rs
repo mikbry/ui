@@ -1079,40 +1079,44 @@ pub unsafe extern "C" fn mikui_app_resolve_checked(
     out_node: *mut MikuiNodeId,
 ) -> MikuiResult {
     ffi_guard(panic_result(), || {
-        if app.is_null() {
-            return MikuiResult::error(
-                MikuiErrorCode::MikuiInvalidParameter,
-                "App pointer is null",
-            );
-        }
         if out_node.is_null() {
             return MikuiResult::error(
                 MikuiErrorCode::MikuiInvalidParameter,
                 "out_node pointer is null",
             );
         }
+        // SAFETY: checked non-NULL above; caller guarantees it is writable
+        // for the duration of this call. Written unconditionally, before
+        // any other early return below, so every failure path — including
+        // ones added later — invalidates the handle by construction rather
+        // than by each call site remembering to (the bug a prior review
+        // caught: the `app.is_null()` branch used to return early without
+        // touching `*out_node` at all, leaving a caller's reused output
+        // variable at its previous, valid-looking value). Any `Ok` path
+        // below overwrites this with the real resolved id.
+        unsafe { *out_node = invalid_node() };
+
+        if app.is_null() {
+            return MikuiResult::error(
+                MikuiErrorCode::MikuiInvalidParameter,
+                "App pointer is null",
+            );
+        }
         // SAFETY: see `mikui_app_view_child`.
         let app_ref = unsafe { &*app };
         let owned = match unsafe { read_selector(selector) } {
             Ok(o) => o,
-            Err(e) => {
-                // SAFETY: checked non-NULL above; caller guarantees it is
-                // writable for the duration of this call.
-                unsafe { *out_node = invalid_node() };
-                return e;
-            }
+            Err(e) => return e,
         };
         let tree = app_ref.tree.borrow();
-        let result = match interact::resolve(&tree, owned.as_selector()) {
-            Ok(id) => (id.into(), MikuiResult::success()),
-            Err(e) => (
-                invalid_node(),
-                MikuiResult::error(resolve_error_code(&e), &e.to_string()),
-            ),
-        };
-        // SAFETY: see above.
-        unsafe { *out_node = result.0 };
-        result.1
+        match interact::resolve(&tree, owned.as_selector()) {
+            Ok(id) => {
+                // SAFETY: see above.
+                unsafe { *out_node = id.into() };
+                MikuiResult::success()
+            }
+            Err(e) => MikuiResult::error(resolve_error_code(&e), &e.to_string()),
+        }
     })
 }
 
@@ -2431,6 +2435,35 @@ mod tests {
                 mikui_app_resolve(app, label_selector(&nope)),
                 invalid_node()
             );
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn resolve_checked_invalidates_out_node_on_a_null_app() {
+        // Regression: the `app.is_null()` early return used to bail out
+        // before `*out_node` was ever touched, leaving a caller's reused
+        // output variable at whatever it held before the call — a stale,
+        // valid-looking handle rather than the documented invalid
+        // sentinel. Seed `out` with a real id first so a no-op write
+        // would leave it looking valid, exactly how a reused output
+        // variable would in real use.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let mut out = root;
+            assert_ne!(out, invalid_node());
+
+            let selector = label_selector(&CString::new("whatever").unwrap());
+            let result = mikui_app_resolve_checked(std::ptr::null(), selector, &mut out);
+            assert!(matches!(result.code, MikuiErrorCode::MikuiInvalidParameter));
+            assert_eq!(
+                out,
+                invalid_node(),
+                "a null app must still invalidate *out_node, not leave it unchanged"
+            );
+            mikui_free_error_message(result.message as *mut c_char);
+
             mikui_app_free(app);
         }
     }
