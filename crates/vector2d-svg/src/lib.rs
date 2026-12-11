@@ -3,11 +3,14 @@
 //!
 //! Renders host-supplied vector art (icons, portraits, ...) through
 //! [`mikui_vector2d`], limited to a deliberately small, explicit SVG subset
-//! (#201): shapes (`path circle ellipse rect line polyline polygon g defs`),
-//! linear/radial gradients with stops, and the presentation attributes
-//! `fill stroke opacity transform`. Parsing is restricted to *exactly* that
-//! subset — an element or attribute outside it is a typed [`SvgError`], never
-//! a best-effort guess or a silent pass-through.
+//! (#201, extended by #326): shapes (`path circle ellipse rect line polyline
+//! polygon g defs`), linear/radial gradients with stops (now with
+//! `stop-opacity`), and the presentation attributes `fill stroke
+//! stroke-width fill-rule opacity transform`. `fill`/`stroke` accept a
+//! hex/`rgb()`/`rgba()` color or the full standard CSS named-color keyword
+//! table (see [`color`]). Parsing is restricted to *exactly* that subset —
+//! an element or attribute outside it is a typed [`SvgError`], never a
+//! best-effort guess or a silent pass-through.
 //!
 //! This builds on the Slug/vector substrate (`mikui-vector2d`, #137-#143,
 //! #157) already in flight for component rendering; this crate is
