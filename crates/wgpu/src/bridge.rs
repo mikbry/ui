@@ -299,6 +299,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::BreadcrumbRenderer);
         registry.register(builtins::InputOtpRenderer);
         registry.register(builtins::CommandQueryRenderer);
+        registry.register(builtins::ContextMenuTriggerRenderer);
         registry
     }
 
@@ -395,8 +396,10 @@ pub mod builtins {
     use crate::theme::{
         BadgeSize, BadgeVariant, DotSize, DotVariant, SegmentedStyle, SliderStyle, ToggleStyle,
     };
-    use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Rect, Size};
+    use crate::theme::ButtonSize;
+    use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Quad, Rect, Size, Stroke};
     use crate::walker::HitTestEntry;
+    use mikui_runtime::ButtonVariant;
 
     /// Built-in `Badge` renderer. Props:
     ///
@@ -760,6 +763,114 @@ pub mod builtins {
                 clip_rect: None,
                 value_rect: None,
                 rounded_clip: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `ContextMenu`'s trigger renderer (#582, `type_name =
+    /// "context_menu_trigger"`). Painted exactly like a `Ghost`-variant
+    /// `Button` (same `resolve_button_colors` call `render_button` makes,
+    /// just fed this node's own `highlighted`/`disabled` props instead of
+    /// a `ButtonProps`) — it needs to look clickable the same way a real
+    /// `Button` does, even though it's a `Custom` leaf underneath (see
+    /// [`mikui_core::components::ContextMenu`]'s own doc for why: a
+    /// plain `View`/`Text` can't register a hit entry, so hit-testing an
+    /// arbitrary-content trigger isn't an option here). `action: None`
+    /// on its own `HitTestEntry` — same convention `CommandQueryRenderer`
+    /// uses above: a click/right-click resolves to this `node.id` and the
+    /// *caller* (`WgpuApp`'s own press/release handling) decides whether
+    /// that means focus, open, or close, never a fired action by itself.
+    /// Props:
+    ///
+    /// - `label` (string)
+    /// - `open` (bool)
+    /// - `highlighted` (number) — only meaningful while `open`
+    /// - `disabled` (bool, optional)
+    pub struct ContextMenuTriggerRenderer;
+
+    impl WgpuRenderable for ContextMenuTriggerRenderer {
+        fn type_name(&self) -> &str {
+            "context_menu_trigger"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let width = ctx.resolved_size.map(|s| s.width).unwrap_or(64.0);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .unwrap_or(ctx.theme.tokens.spacing.button_height);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let (style, fill, stroke_color, label_color) = crate::walker::resolve_button_colors(
+                ctx.theme,
+                crate::walker::map_button_variant(ButtonVariant::Ghost),
+                ButtonSize::Default,
+                crate::walker::ButtonColorInput {
+                    resolved: &node.resolved,
+                    disabled,
+                    hovered: !disabled && ctx.hovered_node == Some(node.id),
+                    armed: !disabled && ctx.armed_node == Some(node.id),
+                    highlighted: false,
+                    backdrop: ctx.current_background,
+                    blend_space: ctx.blend_space,
+                },
+            );
+            let corner_radii = CornerRadii::all(style.corner_radius);
+            ctx.scene.quad(Quad {
+                rect,
+                fill,
+                corner_radii,
+                stroke: Some(Stroke {
+                    color: stroke_color,
+                    width: style.stroke_width.max(1.0),
+                }),
+            });
+            let label_style = crate::types::TextStyle {
+                color: label_color,
+                align: crate::types::TextAlign::Center,
+                ..style.label_style
+            };
+            let label_height = label_style.line_height_px;
+            crate::components::label(
+                ctx.scene,
+                Rect::new(
+                    Point::new(rect.origin.x, rect.origin.y + (height - label_height) * 0.5),
+                    Size::new(width, label_height),
+                ),
+                label,
+                label_style,
+            );
+
+            ctx.hits.push(HitTestEntry {
+                node: node.id,
+                rect,
+                action: None,
+                disabled,
+                corner_radii,
+                clip_rect: None,
+                value_rect: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)

@@ -442,26 +442,36 @@ pub fn confirm_highlighted(tree: &AppTree, id: NodeId) -> Option<Option<ActionId
     Some(b.on_press)
 }
 
-/// The `NodeId` of the `Button` a `Command`'s own `highlighted` index
-/// currently names, if any — the read-only counterpart to
-/// [`move_highlight`]/[`confirm_highlighted`], for a renderer that needs
-/// to paint the highlight itself (rather than just act on it) without
-/// re-deriving `visible_button_ids`'s own filtering on its own. `None`
-/// for anything that isn't a `command_query` node, or one with nothing
-/// currently visible to highlight.
+/// The `NodeId` of the `Button` a `Command`'s or a [`super::ContextMenu`]'s
+/// own `highlighted` index currently names, if any — the read-only
+/// counterpart to each component's own `move_highlight`/
+/// `confirm_highlighted`, for a renderer that needs to paint the
+/// highlight itself (rather than just act on it) without re-deriving
+/// either component's own item-resolution logic on its own. One function
+/// dispatching on `type_name` rather than two near-identical copies, so
+/// `mikui-wgpu`'s `update_highlighted_node`/`WalkCache` flush, `mikui-
+/// console`'s `is_command_highlighted`-style check, and `mikui-web`'s
+/// highlight-class sync each have exactly one call site to make per
+/// backend, not one per component. `None` for anything that isn't a
+/// `"command_query"` or `"context_menu_trigger"` node, for a `Command`
+/// with nothing currently visible to highlight, or for a `ContextMenu`
+/// that's closed or empty.
 pub fn highlighted_button_id(tree: &AppTree, id: NodeId) -> Option<NodeId> {
     let node = tree.get(id)?;
     let NodeKind::Custom { type_name, props } = &node.kind else {
         return None;
     };
-    if type_name != "command_query" {
-        return None;
+    match type_name.as_str() {
+        "command_query" => {
+            let highlighted = props
+                .get("highlighted")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as usize;
+            visible_button_ids(tree, id).get(highlighted).copied()
+        }
+        "context_menu_trigger" => super::context_menu::highlighted_item_id(tree, id),
+        _ => None,
     }
-    let highlighted = props
-        .get("highlighted")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0) as usize;
-    visible_button_ids(tree, id).get(highlighted).copied()
 }
 
 #[cfg(test)]

@@ -1204,6 +1204,14 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 height,
             );
         }
+        if type_name == "context_menu_trigger" {
+            // `ContextMenuTriggerRenderer::render` paints this exactly
+            // like a `Ghost`-variant `Button` (see its own doc) — reuse
+            // `measure_button` itself rather than a second copy of its
+            // padding/min-width math that could drift from it.
+            let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            return self.measure_button(label, ButtonVariant::Ghost, style, _max_width_px);
+        }
         let (default_width, default_height) = match type_name {
             "badge" => (80.0, 22.0),
             "alert" => (320.0, 60.0),
@@ -1279,7 +1287,10 @@ fn custom_is_overlay(type_name: &str, props: &serde_json::Value) -> bool {
 /// (`WgpuApp::focus_order`'s own `walked` set is built from this list),
 /// every other `Custom` type still gets none.
 fn custom_needs_node_layout(type_name: &str) -> bool {
-    matches!(type_name, "input_otp" | "command_query")
+    matches!(
+        type_name,
+        "input_otp" | "command_query" | "context_menu_trigger"
+    )
 }
 
 /// Converts a backend-neutral [`mikui_layout::Rect`] into this crate's own

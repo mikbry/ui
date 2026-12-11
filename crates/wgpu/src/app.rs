@@ -51,6 +51,8 @@ use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event::ElementState;
 #[cfg(not(target_arch = "wasm32"))]
+use winit::event::MouseButton;
+#[cfg(not(target_arch = "wasm32"))]
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
 /// Application shell. Owns the active scene + text system (for the
@@ -695,7 +697,10 @@ const RESIZE_ACTIVE_WINDOW_FRAMES: u32 = 60;
 /// allow-list a focusable `Custom` type also needs to be in).
 #[cfg(not(target_arch = "wasm32"))]
 fn custom_is_focus_targetable(type_name: &str) -> bool {
-    matches!(type_name, "input_otp" | "command_query")
+    matches!(
+        type_name,
+        "input_otp" | "command_query" | "context_menu_trigger"
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2705,7 +2710,35 @@ impl WgpuApp {
         // #580/#598: Escape also cancels an in-progress `Slider` drag,
         // same as the scrollbar-thumb drag just above.
         let slider_drag_ended = self.end_slider_drag();
-        self.blur_focused_text_field() || drag_ended || slider_drag_ended || armed_changed
+        // #582: and closes every open `ContextMenu` — the one Escape-
+        // driven cancel here that *isn't* undone by the fallthrough
+        // `is_none()` guard a plain field/drag clear would need, since
+        // `close_context_menu` already no-ops on an already-closed menu.
+        let context_menu_closed = self.close_all_open_context_menus();
+        self.blur_focused_text_field()
+            || drag_ended
+            || slider_drag_ended
+            || armed_changed
+            || context_menu_closed
+    }
+
+    /// Closes every currently-open `ContextMenu`, unconditionally — the
+    /// shared half [`Self::apply_escape_press`] and
+    /// [`Self::close_open_context_menus_elsewhere`] both reduce to (that
+    /// one additionally exempts whichever trigger a click just landed
+    /// on; Escape has no such exemption to make).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn close_all_open_context_menus(&mut self) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let mut core_mut = core.borrow_mut();
+        let tree = core_mut.tree_mut();
+        let mut changed = false;
+        for trigger_id in mikui_core::components::open_trigger_ids(tree) {
+            changed |= mikui_core::components::close_context_menu(tree, trigger_id);
+        }
+        changed
     }
 
     /// Cancel an in-progress keyboard Enter/Space activation press, if
@@ -3822,6 +3855,45 @@ impl WgpuApp {
         self.update_armed_node() || text_field_hit.is_some()
     }
 
+    /// `WindowEvent::MouseInput`'s `MouseButton::Right` branch (#582) —
+    /// right-clicking anything that isn't a `ContextMenu` trigger does
+    /// nothing at all (additive: right-clicks were dropped entirely
+    /// before this existed, see [`left_button_state`]'s own doc, so a
+    /// plain `Button` keeps ignoring them). Deliberately not routed
+    /// through [`crate::pointer::PointerState::on_press`]/`on_release` —
+    /// a right-click opens immediately on press, with no arm-then-
+    /// release gesture a `Button` needs (there's no "right-click and
+    /// drag off before releasing to cancel" affordance to preserve).
+    /// Also focuses the trigger, matching a left click
+    /// (`sync_focused_node_on_click`'s own `custom_is_focus_targetable`
+    /// gate already admits `"context_menu_trigger"`) — without this,
+    /// `update_highlighted_node`'s read of `self.focused_node` right
+    /// after would still point at whatever was focused before, and the
+    /// just-opened menu would paint with no highlight at all.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn handle_secondary_press(&mut self, cursor: crate::types::Point) -> bool {
+        let Some(hit) = crate::pointer::hit_test(&self.hit_tests, cursor) else {
+            return false;
+        };
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let is_trigger = core
+            .borrow()
+            .tree()
+            .get(hit.node)
+            .is_some_and(|node| {
+                matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "context_menu_trigger")
+            });
+        if !is_trigger {
+            return false;
+        }
+        let opened =
+            mikui_core::components::open_context_menu(core.borrow_mut().tree_mut(), hit.node);
+        let focus_changed = self.sync_focused_node_on_click(Some(hit.node));
+        opened || focus_changed
+    }
+
     /// #446: while [`WgpuApp::text_field_drag`] holds a `(node, anchor)`
     /// from the matching `MouseInput::Pressed`, every subsequent
     /// `CursorMoved` before release extends the field's selection from
@@ -3928,6 +4000,15 @@ impl WgpuApp {
             return focus_changed || keyboard_focus_changed;
         }
         let click = self.pointer.on_release(&self.hit_tests, cursor);
+        // #582: any `ContextMenu` whose trigger isn't where this release
+        // landed closes — covers both "clicked an item" (select, then
+        // close, since an item `Button`'s own `on_press` has no tree
+        // access to call `close_context_menu` itself — see
+        // `mikui_core::components::ContextMenu`'s own doc) and "clicked
+        // elsewhere entirely" (the `None`-click miss case just below).
+        // Runs before `fire_action` so closing never undoes whatever
+        // dirty/redraw state an item's own action just set.
+        let context_menu_closed = self.close_open_context_menus_elsewhere(click.map(|c| c.node));
         // #366: `on_release` clears the armed slot unconditionally (win
         // or lose) — fold that into this release's own rebuild decision
         // below.
@@ -3961,9 +4042,43 @@ impl WgpuApp {
                 || keyboard_focus_changed
                 || armed_changed
                 || drag_node.is_some()
-                || gesture_node.is_some();
+                || gesture_node.is_some()
+                || context_menu_closed;
         };
-        self.fire_action(click, cursor) || focus_changed || keyboard_focus_changed || armed_changed
+        self.fire_action(click, cursor)
+            || focus_changed
+            || keyboard_focus_changed
+            || armed_changed
+            || context_menu_closed
+    }
+
+    /// Closes every open `ContextMenu` whose trigger `clicked` isn't —
+    /// deliberately comparing against the trigger's own `NodeId`
+    /// directly, not [`mikui_core::components::trigger_for`]'s resolved
+    /// one: a click on an *item* must still close its menu (right after
+    /// firing that item's own action — see `ContextMenu`'s own doc for
+    /// why that can't happen inside the item's `on_press` itself), so
+    /// `trigger_for`'s "resolve up to the owning trigger" would wrongly
+    /// exempt it here. `clicked` being `None` (an outside-click miss)
+    /// closes every open menu, with nothing to exempt. A full-tree scan
+    /// via [`mikui_core::components::open_trigger_ids`] rather than a
+    /// dedicated `WgpuApp` field: see that function's own doc for why
+    /// there's no `WalkCache` reason to track it that way, unlike
+    /// [`WgpuApp::highlighted_node`].
+    #[cfg(not(target_arch = "wasm32"))]
+    fn close_open_context_menus_elsewhere(&mut self, clicked: Option<NodeId>) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let mut core_mut = core.borrow_mut();
+        let tree = core_mut.tree_mut();
+        let mut changed = false;
+        for trigger_id in mikui_core::components::open_trigger_ids(tree) {
+            if clicked != Some(trigger_id) {
+                changed |= mikui_core::components::close_context_menu(tree, trigger_id);
+            }
+        }
+        changed
     }
 
     /// `WindowEvent::CursorLeft`'s full decision, factored out so it's
@@ -4259,6 +4374,74 @@ impl WgpuApp {
         if changed == Some(true) {
             self.restart_caret_blink();
         }
+        changed.unwrap_or(false)
+    }
+
+    /// Keyboard dispatch for a focused `"context_menu_trigger"` node
+    /// (#582). `Enter` opens a closed menu, or confirms the highlighted
+    /// item and closes an open one (mirrors a mouse click's own "select,
+    /// then close" shape — see [`mikui_core::components::ContextMenu`]'s
+    /// own doc for why closing can't happen inside the item's `on_press`
+    /// itself). `ArrowDown`/`Shift+F10`/the dedicated `ContextMenu` key
+    /// both open a closed menu and move the highlight down on an open
+    /// one ([`mikui_core::components::ContextMenuKey::Open`]'s own doc);
+    /// `ArrowUp` only moves — a closed menu ignores it, matching a real
+    /// keyboard user reaching for `ArrowDown`/`Enter` to open instead.
+    /// No `Escape` arm here: [`Self::apply_escape_press`] already closes
+    /// every open menu unconditionally, the same centralized place every
+    /// other Escape-driven cancel in this file lives, checked *before*
+    /// this function is ever reached — see `window_event`'s own
+    /// `KeyCode::Escape` branch. Reads `self.focused_node`, same
+    /// convention [`Self::apply_focused_command_key`] uses for its own
+    /// `Custom` leaf.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_context_menu_key(&mut self, physical_key: PhysicalKey) -> bool {
+        use mikui_core::components::ContextMenuKey;
+
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let Some(id) = self.focused_node else {
+            return false;
+        };
+        let is_trigger = {
+            let core_ref = core.borrow();
+            matches!(
+                core_ref.tree().get(id).map(|n| &n.kind),
+                Some(NodeKind::Custom { type_name, .. }) if type_name == "context_menu_trigger"
+            )
+        };
+        if !is_trigger {
+            return false;
+        }
+
+        if physical_key == PhysicalKey::Code(KeyCode::Enter) {
+            let core = Rc::clone(core);
+            if !mikui_core::components::is_context_menu_open(core.borrow().tree(), id) {
+                return mikui_core::components::open_context_menu(core.borrow_mut().tree_mut(), id);
+            }
+            let outcome =
+                mikui_core::components::context_menu::confirm_highlighted(core.borrow().tree(), id);
+            let Some(action) = outcome else {
+                return false;
+            };
+            if let Some(action) = action {
+                self.fire_action_id(action);
+            }
+            mikui_core::components::close_context_menu(core.borrow_mut().tree_mut(), id);
+            return true;
+        }
+
+        let key = match physical_key {
+            PhysicalKey::Code(KeyCode::ArrowDown) => ContextMenuKey::Open,
+            PhysicalKey::Code(KeyCode::ArrowUp) => ContextMenuKey::Up,
+            PhysicalKey::Code(KeyCode::F10) if self.shift_held => ContextMenuKey::Open,
+            PhysicalKey::Code(KeyCode::ContextMenu) => ContextMenuKey::Open,
+            _ => return false,
+        };
+        let core = Rc::clone(core);
+        let changed =
+            mikui_core::components::apply_trigger_key(core.borrow_mut().tree_mut(), id, key);
         changed.unwrap_or(false)
     }
 
@@ -5128,6 +5311,7 @@ impl ApplicationHandler for WgpuApp {
                         .apply_focused_input_otp_key(event.physical_key, event.text.as_deref())
                         || self
                             .apply_focused_command_key(event.physical_key, event.text.as_deref())
+                        || self.apply_focused_context_menu_key(event.physical_key)
                         || self.apply_focused_text_field_key(
                             event.physical_key,
                             event.text.as_deref(),
@@ -5142,10 +5326,25 @@ impl ApplicationHandler for WgpuApp {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                let Some(state) = left_button_state(button, state) else {
+                let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) else {
                     return;
                 };
-                let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) else {
+                // #582: a right-press opens a `ContextMenu` trigger under
+                // the cursor (see `handle_secondary_press`'s own doc for
+                // why it's a dedicated branch, not routed through the
+                // left-button arm/release state machine below).
+                // Right-release is deliberately a no-op: opening already
+                // happened on press, matching a real OS context menu.
+                if button == MouseButton::Right {
+                    if state == ElementState::Pressed && self.handle_secondary_press(cursor) {
+                        self.rebuild_scene_from_tree();
+                        if let Some(state) = self.state.as_ref() {
+                            state.window.request_redraw();
+                        }
+                    }
+                    return;
+                }
+                let Some(state) = left_button_state(button, state) else {
                     return;
                 };
                 match state {
@@ -12121,6 +12320,196 @@ mod tests {
         assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Enter), None));
 
         assert_eq!(picked.get(), Some(0));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn context_menu_trigger_node(app: &WgpuApp) -> NodeId {
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let id = core_ref
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "context_menu_trigger"))
+            .expect("fixture must contain the context_menu_trigger node")
+            .id;
+        id
+    }
+
+    /// #582: a right-click on the trigger opens the menu and fires no
+    /// action of its own — unlike a `Button`, which `handle_mouse_press`/
+    /// `handle_mouse_release`'s own left-button state machine would fire
+    /// on release; `handle_secondary_press` never arms anything, so
+    /// there's nothing for a (nonexistent) right-release to fire either.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn right_click_on_the_trigger_opens_the_menu() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::ContextMenu::new("Open menu").item("Copy"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let id = context_menu_trigger_node(&app);
+        let rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == id)
+            .expect("trigger must have a hit entry")
+            .rect;
+
+        assert!(app.handle_secondary_press(rect.center()));
+        assert!(mikui_core::components::is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            id
+        ));
+        assert_eq!(app.focused_node, Some(id));
+    }
+
+    /// #582: a right-click on a plain `Button` elsewhere does nothing —
+    /// additive over the pre-#582 "right-clicks are dropped" behavior
+    /// (see [`left_button_state`]'s own doc), not a new way to activate
+    /// an ordinary button.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn right_click_on_an_ordinary_button_fires_nothing() {
+        let picked = Rc::new(Cell::new(false));
+        let picked_in = Rc::clone(&picked);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Button::new("Click me").on_press(move || picked_in.set(true)),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let rect = app.hit_tests[0].rect;
+
+        assert!(!app.handle_secondary_press(rect.center()));
+        assert!(!picked.get());
+    }
+
+    /// #582: selecting an item fires `on_select` and closes the menu —
+    /// the "select, then close" shape [`close_open_context_menus_elsewhere`]'s
+    /// own doc describes, exercised end to end through a real
+    /// `handle_mouse_release` rather than calling the core functions
+    /// directly.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_an_item_fires_on_select_and_closes_the_menu() {
+        let picked = Rc::new(Cell::new(None));
+        let picked_in = Rc::clone(&picked);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::ContextMenu::new("Open menu")
+                .item("Copy")
+                .item("Paste")
+                .on_select(move |index| picked_in.set(Some(index))),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let trigger_id = context_menu_trigger_node(&app);
+        mikui_core::components::open_context_menu(
+            app.core.as_ref().unwrap().borrow_mut().tree_mut(),
+            trigger_id,
+        );
+        assert!(app.update_frame());
+
+        let paste_id = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let wrapper = core_ref.tree().get(trigger_id).unwrap().parent.unwrap();
+            let content = core_ref.tree().get(wrapper).unwrap().children[1];
+            core_ref.tree().get(content).unwrap().children[1]
+        };
+        let rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == paste_id)
+            .expect("Paste must have a hit entry while the menu is open")
+            .rect;
+
+        app.pointer.on_press(&app.hit_tests, rect.center());
+        assert!(app.handle_mouse_release(rect.center()));
+
+        assert_eq!(picked.get(), Some(1));
+        assert!(!mikui_core::components::is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    /// #582: a release outside the trigger and the content closes an
+    /// open menu without firing anything.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_outside_an_open_menu_closes_it() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::ContextMenu::new("Open menu").item("Copy"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let trigger_id = context_menu_trigger_node(&app);
+        mikui_core::components::open_context_menu(
+            app.core.as_ref().unwrap().borrow_mut().tree_mut(),
+            trigger_id,
+        );
+        assert!(app.update_frame());
+
+        let far_away = crate::types::Point::new(100_000.0, 100_000.0);
+        app.pointer.on_press(&app.hit_tests, far_away);
+        assert!(app.handle_mouse_release(far_away));
+
+        assert!(!mikui_core::components::is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    /// #582: Escape closes an open menu, alongside everything else it
+    /// already cancels.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn escape_closes_an_open_context_menu() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::ContextMenu::new("Open menu").item("Copy"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let trigger_id = context_menu_trigger_node(&app);
+        mikui_core::components::open_context_menu(
+            app.core.as_ref().unwrap().borrow_mut().tree_mut(),
+            trigger_id,
+        );
+
+        assert!(app.apply_escape_press());
+
+        assert!(!mikui_core::components::is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    /// #582: focused keyboard dispatch — `ArrowDown` opens, `ArrowDown`
+    /// again moves to the second item, `Enter` confirms it and closes.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn arrow_down_twice_then_enter_activates_the_second_item_and_closes() {
+        let picked = Rc::new(Cell::new(None));
+        let picked_in = Rc::clone(&picked);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::ContextMenu::new("Open menu")
+                .item("Copy")
+                .item("Paste")
+                .on_select(move |index| picked_in.set(Some(index))),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = context_menu_trigger_node(&app);
+        app.focused_node = Some(id);
+
+        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::ArrowDown)));
+        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::ArrowDown)));
+        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::Enter)));
+
+        assert_eq!(picked.get(), Some(1));
+        assert!(!mikui_core::components::is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            id
+        ));
     }
 
     /// #582: the real end-to-end wiring behind

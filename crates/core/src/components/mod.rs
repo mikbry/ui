@@ -47,6 +47,7 @@ pub mod button;
 pub mod card;
 pub mod collapsible;
 pub mod command;
+pub mod context_menu;
 pub mod image;
 pub mod input_otp;
 pub mod menu_list;
@@ -69,6 +70,17 @@ pub use button::*;
 pub use card::*;
 pub use collapsible::*;
 pub use command::*;
+// Not a glob re-export: `context_menu::move_highlight`/`confirm_highlighted`
+// share their names with `command`'s own (by design — both are the
+// backend-facing half of the shared `highlighted_button_id` dispatcher,
+// see command.rs's own doc on that function) and every backend already
+// calls both through the fully-qualified `mikui_core::components::
+// command::`/`context_menu::` path, never through this crate's flat
+// `components::` glob.
+pub use context_menu::{
+    ContextMenu, ContextMenuItem, ContextMenuKey, apply_trigger_key, close_context_menu,
+    is_context_menu_open, open_context_menu, open_trigger_ids, trigger_for,
+};
 pub use image::*;
 pub use input_otp::*;
 pub use menu_list::*;
@@ -166,6 +178,7 @@ impl LoweringRegistry {
         reg.register::<Pagination>();
         reg.register::<InputOtp>();
         reg.register::<Command>();
+        reg.register::<ContextMenu>();
         reg
     }
 
