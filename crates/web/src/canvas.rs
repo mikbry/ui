@@ -150,13 +150,13 @@ use mikui_core::headless::TextEditState;
 use mikui_core::input::Key;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
-use mikui_wgpu::components::ScrollAreaViewport;
+use mikui_wgpu::components::{word_range_at, ScrollAreaViewport};
 use mikui_wgpu::confirm_dialog::ConfirmDialogController;
 use mikui_wgpu::{
     clamped_physical_size, dispatch_custom_click, growth_target, rect_contains,
-    text_field_caret_hit, walk_app_tree, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
-    HitTestEntry, NodeLayout, Point, PointerCursor, PointerState, Rect, Scene, ScrollState, Size,
-    WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
+    text_field_caret_hit, text_field_word_click_hit, walk_app_tree, ClickHit, EmbeddedColorSpace,
+    EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor, PointerState, Rect, Scene,
+    ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -303,6 +303,40 @@ struct CanvasApp {
     /// repeat. Deliberately **not** cleared by [`CanvasApp::on_pointer_leave`]
     /// (codex review follow-up) — see that method's own doc.
     text_field_drag: Option<(NodeId, usize)>,
+    /// `(node, cursor, now_ms, click_count)` from the most recent
+    /// `pointerdown` that resolved to a live, enabled `TextField` (#574,
+    /// porting the native `WgpuApp::last_text_field_press` onto this
+    /// backend's own `now_ms()`-based clock rather than `std::time::
+    /// Instant`, which isn't available on `wasm32-unknown-unknown`).
+    /// `click_count` is `1`/`2`/`3`, capped at `3` — a single-line
+    /// `TextField` has nothing further to extend to past "select
+    /// everything". Compared against the *next* press by
+    /// [`CanvasApp::text_field_click_count`] to decide whether that press
+    /// continues this same click chain: same node, within
+    /// [`CanvasApp::DOUBLE_CLICK_INTERVAL_MS`]/
+    /// [`CanvasApp::DOUBLE_CLICK_RADIUS`] of this one. `None` whenever the
+    /// most recent press missed every `TextField` (or hit a disabled
+    /// one) — a miss must not let some unrelated later click on the same
+    /// field be treated as a continuation of this chain.
+    last_text_field_press: Option<(NodeId, Point, f64, u8)>,
+    /// The `TextField` that owns the in-progress press/release gesture
+    /// (#574, porting the native `WgpuApp::text_field_click_gesture`),
+    /// independent of [`CanvasApp::text_field_drag`] — `Some(node)` for
+    /// every press that resolves to a live, enabled `TextField` (a plain
+    /// single click *and* a double-/triple-click alike), until the
+    /// matching [`CanvasApp::on_pointer_up`]. `text_field_drag` is only
+    /// ever `Some` for a plain single click — a word-/select-all-click
+    /// deliberately never begins a drag (see
+    /// [`CanvasApp::select_word_at_text_field_click`]/
+    /// [`CanvasApp::select_all_at_text_field_click`]'s own docs) — so
+    /// [`CanvasApp::on_pointer_up`]'s focus-retention decision (a release
+    /// landing outside the field's own hit-test rect must still keep it
+    /// focused, not blur it — #446's own fix) can't derive that decision
+    /// from `text_field_drag` alone: doing so drops focus, and the
+    /// selection a double-/triple-click had just made, whenever such a
+    /// release lands outside the field. Cleared alongside
+    /// `text_field_drag` on `Escape`.
+    text_field_click_gesture: Option<NodeId>,
     /// #580/#598: press-and-hold drag counterpart to `text_field_drag`,
     /// for an enabled `"slider"` node — `Some(node)` from
     /// [`CanvasApp::begin_slider_drag`] (which, on press, also jumps the
@@ -362,7 +396,10 @@ struct CanvasApp {
     /// native `WgpuApp::caret_blink_anchor`'s own role and its *always-
     /// valid-from-construction* shape exactly: a plain `f64`, never
     /// `Option`, set to [`mount`]'s own `now_ms()` up front and only ever
-    /// overwritten again by [`CanvasApp::restart_caret_blink_if_newly_focused`].
+    /// overwritten again by [`CanvasApp::restart_caret_blink`] — see that
+    /// method's own doc for the full list of call sites (focus
+    /// transitions, applied edits, click-driven caret moves, and a
+    /// successful clipboard cut/paste, #459).
     ///
     /// Deliberately **not** `Option<f64>` defaulting to "always visible"
     /// (a prior version of this field was, and regressed: a tree handed to
@@ -563,8 +600,28 @@ impl CanvasApp {
         caret_blink_phase_at(self.caret_blink_anchor_ms, now_ms())
     }
 
+    /// Restarts the caret blink phase (#425/#459): resets
+    /// [`CanvasApp::caret_blink_anchor_ms`] to "now" and clears
+    /// [`CanvasApp::caret_blink_last_visible`] so the next
+    /// [`CanvasApp::tick_caret_blink`] comparison starts fresh rather than
+    /// comparing against a phase anchored before this call. Mirrors native
+    /// `WgpuApp::restart_caret_blink` exactly — shared by every site that
+    /// needs the caret to read as visible right now: a focus transition
+    /// (via [`CanvasApp::restart_caret_blink_if_newly_focused`] below), an
+    /// applied edit (`on_key_down`), a click-driven caret move within an
+    /// already-focused field that doesn't itself change focus
+    /// (`begin_text_field_drag`, `extend_text_field_drag_selection`,
+    /// `select_word_at_text_field_click`,
+    /// `select_all_at_text_field_click`), and a clipboard cut/paste that
+    /// actually mutates the field (#459, `spawn_clipboard_cut`/
+    /// `spawn_clipboard_paste`) — the two gaps #459 itself was filed for.
+    fn restart_caret_blink(&mut self) {
+        self.caret_blink_anchor_ms = now_ms();
+        self.caret_blink_last_visible = None;
+    }
+
     /// Restarts the caret blink phase (#425, mirrors native `WgpuApp`'s
-    /// three identical call sites — `handle_text_field_focus_click`,
+    /// identical focus-transition call sites — `handle_text_field_focus_click`,
     /// `apply_tab_press`'s own inline check) when `focus_changed` just made
     /// a `TextField` the tree's text-editing focus: a newly-focused field's
     /// caret must start visible instead of silently joining whatever phase
@@ -574,14 +631,19 @@ impl CanvasApp {
     /// text-editing focus change in both call sites this is used from).
     fn restart_caret_blink_if_newly_focused(&mut self, focus_changed: bool) {
         if focus_changed && self.core.tree().focused_text_field().is_some() {
-            self.caret_blink_anchor_ms = now_ms();
-            self.caret_blink_last_visible = None;
+            self.restart_caret_blink();
         }
     }
 
     /// Starts or clears the text-field focus-ring color fade's anchor
-    /// (#457) at the same three call sites that restart the caret blink
-    /// above — `focus_changed` is that same decision. `Some(now_ms())`
+    /// (#457) at the same focus-transition call sites that restart the
+    /// caret blink via [`CanvasApp::restart_caret_blink_if_newly_focused`]
+    /// above — `focus_changed` is that same decision. Unlike the blink,
+    /// this is *not* also restarted by [`CanvasApp::restart_caret_blink`]'s
+    /// other call sites (an applied edit, a click-driven caret move that
+    /// doesn't change focus, a clipboard cut/paste, #459) — re-fading the
+    /// ring on every one of those isn't the behavior being ported here,
+    /// only an actual focus transition does. `Some(now_ms())`
     /// when the tree's own text-editing focus landed on a field (fade in
     /// from idle chrome, same as a fresh click/Tab focus natively); `None`
     /// when `focus_changed` moved it to anything else — a miss, a
@@ -1358,21 +1420,46 @@ impl CanvasApp {
         self.pointer_press_active = true;
         self.pointer.update_cursor_raw(x, y);
         self.text_field_drag = None;
+        self.text_field_click_gesture = None;
         self.slider_drag = None;
         self.drag_pointer_id = None;
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
         let armed = self.pointer.on_press(&self.hit_tests, cursor);
-        // #446: a press landing on an enabled `TextField` positions its
-        // caret under the pointer immediately — not just once
-        // `on_pointer_up`'s own click-to-focus decision runs — and seeds
-        // `text_field_drag` so a drag before release extends a selection
-        // from this same point.
-        self.text_field_drag = self.begin_text_field_drag(armed, cursor.x);
-        if self.text_field_drag.is_some() {
+        let now = now_ms();
+        let click_count = self.text_field_click_count(armed, cursor, now);
+        // #574: a 2nd/3rd press within the double-click interval/radius of
+        // the last one that landed on this same `TextField` selects the
+        // whole word/entire value under the pointer instead of just moving
+        // the caret there (the #446 behavior below) — and, mirroring the
+        // native `WgpuApp`'s own #571 fix, never seeds `text_field_drag`
+        // the way a plain single-click press does.
+        let text_field_hit = match click_count {
+            1 => {
+                // #446: a press landing on an enabled `TextField` positions
+                // its caret under the pointer immediately — not just once
+                // `on_pointer_up`'s own click-to-focus decision runs — and
+                // seeds `text_field_drag` so a drag before release extends
+                // a selection from this same point.
+                self.text_field_drag = self.begin_text_field_drag(armed, cursor.x);
+                self.text_field_drag.map(|(node, _)| node)
+            }
+            2 => self.select_word_at_text_field_click(armed, cursor.x),
+            _ => self.select_all_at_text_field_click(armed),
+        };
+        self.last_text_field_press = text_field_hit.map(|node| (node, cursor, now, click_count));
+        // #574, mirroring the native `WgpuApp`'s own #571 follow-up:
+        // record this press's field, independent of whether it began a
+        // drag, so a release landing outside the field still knows which
+        // one to keep focused — see `text_field_click_gesture`'s own doc.
+        self.text_field_click_gesture = text_field_hit;
+        if text_field_hit.is_some() {
             // #446 follow-up (codex review): see `drag_pointer_id`'s own
-            // doc for why this drag needs the pointer captured.
+            // doc for why this gesture needs the pointer captured — #574
+            // extends that same need to a double-/triple-click, whose
+            // release must reach this canvas's `on_pointer_up` even when
+            // it lands outside the canvas element entirely.
             let _ = self.canvas.set_pointer_capture(pointer_id);
             self.drag_pointer_id = Some(pointer_id);
         } else {
@@ -1452,10 +1539,20 @@ impl CanvasApp {
         // capture which field (if any) was mid-drag BEFORE clearing, so
         // that case is handled as completing the drag rather than
         // falling through to the ordinary click-miss path below, which
-        // would otherwise blur it.
-        let drag_node = if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
+        // would otherwise blur it. #574 follow-up (mirrors the native
+        // `WgpuApp`'s own #571 follow-up fix): also capture
+        // `text_field_click_gesture` the same way — a word-/select-all-
+        // click never sets `text_field_drag` (see
+        // `CanvasApp::select_word_at_text_field_click`'s own doc), so
+        // without this separate token a release landing outside the
+        // field after one of those gestures had no way to know which
+        // field to keep focused, and fell through to the click-miss path
+        // below, wrongly blurring the field and dropping the selection
+        // the double-/triple-click had just made.
+        let (drag_node, gesture_node) = if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
             self.drag_pointer_id = None;
             let node = self.text_field_drag.take().map(|(node, _)| node);
+            let gesture_node = self.text_field_click_gesture.take();
             // #580/#598: clear a `Slider` drag the same way — it has no
             // `drag_node`-style focus consequence of its own (unlike
             // `text_field_drag`, which `text_field_release_focus_target`
@@ -1469,9 +1566,9 @@ impl CanvasApp {
             // implicit behavior. Done before the early-return below so
             // it still runs even if `cursor_logical` comes back `None`.
             let _ = self.canvas.release_pointer_capture(pointer_id);
-            node
+            (node, gesture_node)
         } else {
-            None
+            (None, None)
         };
         self.pointer.update_cursor_raw(x, y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
@@ -1483,7 +1580,13 @@ impl CanvasApp {
         // miss, or a hit on some other node — blurs whichever field was
         // focused. Decided regardless of whether `click` also fires an
         // action, same as the native `WgpuApp`'s own `MouseInput` handling.
-        let focus_target = text_field_release_focus_target(drag_node, click.map(|c| c.node));
+        // #574: `gesture_node` (falling back to `drag_node` for a caller
+        // that pokes `text_field_drag` directly without going through
+        // `on_pointer_down`, as this module's own tests do) always
+        // resolves to the same field `drag_node` would when both are
+        // `Some` — see `text_field_click_gesture`'s own doc.
+        let focus_target =
+            text_field_release_focus_target(gesture_node.or(drag_node), click.map(|c| c.node));
         self.handle_text_field_focus_click(focus_target);
         // #391: a click's keyboard-focus consequence, independent of the
         // text-editing one above — see `clicked_keyboard_focus`'s own doc
@@ -1683,6 +1786,16 @@ impl CanvasApp {
     /// caret under the click point. Returns `Some((armed, caret))` to seed
     /// [`CanvasApp::text_field_drag`]'s anchor, or `None` when `armed`
     /// missed every `TextField` (nothing to drag-select).
+    ///
+    /// #459: restarts the caret blink whenever this actually moves the
+    /// caret (`set_text_field_value`'s own `bool` return — the "did the
+    /// caret's position actually change" signal, independent of whether
+    /// focus itself changed). A click within a field that's *already*
+    /// focused reaches this same path but never touches
+    /// `handle_text_field_focus_click`'s own focus-transition gate (focus
+    /// itself didn't change), so without this the caret could land
+    /// mid-click on the hidden half of the blink cycle and stay invisible
+    /// — mirrors native `WgpuApp::begin_text_field_drag`'s identical fix.
     fn begin_text_field_drag(&mut self, armed: Option<NodeId>, x: f32) -> Option<(NodeId, usize)> {
         let (node_id, value, caret) = text_field_caret_hit(
             self.core.tree(),
@@ -1694,9 +1807,13 @@ impl CanvasApp {
             armed,
             x,
         )?;
-        self.core
+        let changed = self
+            .core
             .tree_mut()
             .set_text_field_value(node_id, &value, caret, None);
+        if changed {
+            self.restart_caret_blink();
+        }
         Some((node_id, caret))
     }
 
@@ -1708,6 +1825,12 @@ impl CanvasApp {
     /// `TextEditState`, just driven by mouse position instead of a key
     /// repeat. `x` is the logical cursor x [`CanvasApp::on_pointer_move`]
     /// already resolved via `PointerState::cursor_logical`.
+    ///
+    /// #459: restarts the caret blink whenever the drag actually moves the
+    /// caret, same signal/reasoning as [`CanvasApp::begin_text_field_drag`]
+    /// — a drag never changes focus itself, so without this a selection
+    /// dragged to a stop could leave the caret stuck on the hidden half of
+    /// the blink cycle right where the user's attention is.
     fn extend_text_field_drag_selection(&mut self, x: f32) {
         let Some((node_id, anchor)) = self.text_field_drag else {
             return;
@@ -1724,9 +1847,134 @@ impl CanvasApp {
         ) else {
             return;
         };
-        self.core
+        let changed =
+            self.core
+                .tree_mut()
+                .set_text_field_value(node_id, &value, caret, Some(anchor));
+        if changed {
+            self.restart_caret_blink();
+        }
+    }
+
+    /// Standard double-click interval in milliseconds (#574, mirrors the
+    /// native `WgpuApp::DOUBLE_CLICK_INTERVAL`) — the browser doesn't
+    /// expose its own double-click timing/distance thresholds to a
+    /// `pointerdown` listener, so this mirrors the same common default
+    /// (Windows' own default is 500ms) the native backend already uses,
+    /// rather than inventing a second, unrelated value for this backend.
+    const DOUBLE_CLICK_INTERVAL_MS: f64 = 500.0;
+
+    /// Standard double-click radius in logical pixels (#574, mirrors the
+    /// native `WgpuApp::DOUBLE_CLICK_RADIUS`) — a second click has to land
+    /// close to the first to count, or an unrelated click/drag elsewhere
+    /// in the same field right after a first click would wrongly select a
+    /// word under the second click.
+    const DOUBLE_CLICK_RADIUS: f32 = 4.0;
+
+    /// #574: how many consecutive clicks the press landing on `armed` at
+    /// `cursor` continues — `1` for a plain click, `2` when it lands on
+    /// the same node as [`CanvasApp::last_text_field_press`] within
+    /// [`CanvasApp::DOUBLE_CLICK_INTERVAL_MS`]/
+    /// [`CanvasApp::DOUBLE_CLICK_RADIUS`] of it (a double-click), `3` when
+    /// it does the same again right after that (a triple-click) — capped
+    /// at `3`, since a single-line `TextField` has nothing further to
+    /// extend to past "select everything". Resets to `1` whenever `armed`
+    /// is `None` (missed everything), the node differs from the last
+    /// press, or no prior press resolved to a `TextField` at all. Thin
+    /// `&self`-reading wrapper around [`text_field_click_count_at`], same
+    /// split-for-testability rationale as [`CanvasApp::caret_blink_phase`]
+    /// — this module's own test suite can construct no real `CanvasApp`
+    /// (see this module's header comment), so the pure decision is what's
+    /// actually covered.
+    fn text_field_click_count(&self, armed: Option<NodeId>, cursor: Point, now_ms: f64) -> u8 {
+        text_field_click_count_at(
+            armed,
+            cursor,
+            now_ms,
+            self.last_text_field_press,
+            Self::DOUBLE_CLICK_INTERVAL_MS,
+            Self::DOUBLE_CLICK_RADIUS,
+        )
+    }
+
+    /// #574: a detected double-click's own effect — select the whole word
+    /// (or, symmetrically, the whole run of non-word characters, e.g.
+    /// whitespace) at the clicked byte offset, rather than placing a bare
+    /// caret there the way a plain single click
+    /// ([`CanvasApp::begin_text_field_drag`]) does. Resolves the click via
+    /// [`text_field_word_click_hit`] — the clicked glyph's own byte
+    /// offset, not `begin_text_field_drag`'s nearest-boundary one, since a
+    /// double-click must select the word under the glyph the user actually
+    /// clicked even when that lands past the glyph's own midpoint — then
+    /// expands it with [`word_range_at`] and writes the resulting
+    /// `anchor`/`caret` span straight into the tree. Returns `Some(node)`
+    /// when the click landed on a live, enabled `TextField` — same "did
+    /// this resolve at all" contract `begin_text_field_drag` has — and
+    /// deliberately leaves `text_field_drag` untouched: unlike a plain
+    /// click, a word-select never begins a drag (the issue's own fix
+    /// bullet — "rather than starting a drag from a single caret
+    /// position").
+    ///
+    /// #459: restarts the caret blink whenever this actually changes the
+    /// selection — same "did the caret move" signal
+    /// [`CanvasApp::begin_text_field_drag`] uses, for the identical reason:
+    /// a double-click within an already-focused field never changes
+    /// focus either.
+    fn select_word_at_text_field_click(&mut self, armed: Option<NodeId>, x: f32) -> Option<NodeId> {
+        let (node_id, value, at) = text_field_word_click_hit(
+            self.core.tree(),
+            &self.hit_tests,
+            self.text_system.as_ref(),
+            self.slug_font_id.unwrap_or(FontId::BITMAP),
+            &self.theme,
+            self.logical_size.0,
+            armed,
+            x,
+        )?;
+        let (start, end) = word_range_at(&value, at);
+        let anchor = (start != end).then_some(start);
+        let changed = self
+            .core
             .tree_mut()
-            .set_text_field_value(node_id, &value, caret, Some(anchor));
+            .set_text_field_value(node_id, &value, end, anchor);
+        if changed {
+            self.restart_caret_blink();
+        }
+        Some(node_id)
+    }
+
+    /// #574: a detected triple-click's own effect — select the field's
+    /// entire value, mirroring the native `WgpuApp::
+    /// select_all_at_text_field_click`'s own "consider triple-click... if
+    /// cheap" bullet. A single-line `TextField` has no separate "select
+    /// line"/"select paragraph" tier the way a multi-line editor does, so
+    /// triple-click and select-all collapse to the same gesture here.
+    /// Unlike [`CanvasApp::select_word_at_text_field_click`]/
+    /// [`CanvasApp::begin_text_field_drag`], this needs no x-position hit
+    /// test at all — selecting everything doesn't depend on where in the
+    /// field the third click landed, only that it landed on a live,
+    /// enabled `TextField` at all (`armed` itself, re-checked directly
+    /// against the tree). Returns `Some(node)` on success, `None` on a
+    /// miss or a disabled field, same contract as its sibling.
+    ///
+    /// #459: restarts the caret blink whenever this actually changes the
+    /// selection, same reason and same signal as
+    /// [`CanvasApp::select_word_at_text_field_click`].
+    fn select_all_at_text_field_click(&mut self, armed: Option<NodeId>) -> Option<NodeId> {
+        let node_id = armed?;
+        let value = match self.core.tree().get(node_id).map(|node| &node.kind) {
+            Some(NodeKind::TextField(field)) if !field.disabled => field.value.clone(),
+            _ => return None,
+        };
+        let anchor = (!value.is_empty()).then_some(0);
+        let changed =
+            self.core
+                .tree_mut()
+                .set_text_field_value(node_id, &value, value.len(), anchor);
+        if changed {
+            self.restart_caret_blink();
+        }
+        Some(node_id)
     }
 
     /// #580/#598: press counterpart to `begin_text_field_drag`, for a
@@ -1876,10 +2124,18 @@ impl CanvasApp {
             let was_armed = self.pointer.armed().is_some();
             self.pointer.cancel();
             let text_drag_cancelled = self.text_field_drag.take().is_some();
+            // #574 follow-up (mirrors the native `WgpuApp`'s own #571
+            // follow-up): also clear an in-progress word-/select-all-
+            // click gesture — `blur_focused_text_field` below already
+            // blurs the field itself, but without also clearing this, the
+            // *next* `pointerup` would still see `text_field_click_gesture`
+            // pointing at it and wrongly re-focus the field Escape just
+            // blurred.
+            let gesture_cancelled = self.text_field_click_gesture.take().is_some();
             // #580/#598: Escape also cancels an in-progress `Slider`
             // drag, same rationale as the text-field case above.
             let slider_drag_cancelled = self.slider_drag.take().is_some();
-            let drag_cancelled = text_drag_cancelled || slider_drag_cancelled;
+            let drag_cancelled = text_drag_cancelled || gesture_cancelled || slider_drag_cancelled;
             if let Some(pointer_id) = self.drag_pointer_id.take() {
                 // #446 follow-up (codex review): release the capture
                 // `on_pointer_down` set for this drag — Escape cancels
@@ -1970,8 +2226,7 @@ impl CanvasApp {
             // only has `&mut AppTree`, not `&mut CanvasApp`, so this can't
             // live there the way native's does — it has to happen here,
             // its sole caller.
-            self.caret_blink_anchor_ms = now_ms();
-            self.caret_blink_last_visible = None;
+            self.restart_caret_blink();
             self.rebuild_and_render();
             return false;
         }
@@ -2192,16 +2447,17 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
-    /// Ends an in-progress text-field drag with no release position to
-    /// hit-test against — settles its focus consequence exactly like
-    /// [`CanvasApp::on_pointer_up`] does when a drag was in progress:
-    /// completes it in place (keeps the field focused) rather than
-    /// blurring it. Shared by [`CanvasApp::on_lost_pointer_capture`] and
-    /// `on_pointer_move`'s `buttons() == 0` guard (#446 follow-up, codex
-    /// review) — both detect the same underlying "this drag isn't really
-    /// happening anymore" condition through different signals. Callers
-    /// are responsible for the ownership check ([`pointer_owns_the_drag`])
-    /// first; this unconditionally clears whatever drag is set.
+    /// Ends an in-progress text-field drag (or #574 word-/select-all-
+    /// click gesture) with no release position to hit-test against —
+    /// settles its focus consequence exactly like [`CanvasApp::
+    /// on_pointer_up`] does when one was in progress: completes it in
+    /// place (keeps the field focused) rather than blurring it. Shared by
+    /// [`CanvasApp::on_lost_pointer_capture`] and `on_pointer_move`'s
+    /// `buttons() == 0` guard (#446 follow-up, codex review) — both
+    /// detect the same underlying "this drag isn't really happening
+    /// anymore" condition through different signals. Callers are
+    /// responsible for the ownership check ([`pointer_owns_the_drag`])
+    /// first; this unconditionally clears whatever drag/gesture is set.
     fn settle_interrupted_drag(&mut self) {
         self.pointer_press_active = false;
         self.drag_pointer_id = None;
@@ -2209,7 +2465,15 @@ impl CanvasApp {
         // (unlike `text_field_drag` below) — just drop it.
         self.slider_drag = None;
         let drag_node = self.text_field_drag.take().map(|(node, _)| node);
-        let focus_target = text_field_release_focus_target(drag_node, None);
+        // #574: a word-/select-all-click never sets `text_field_drag` —
+        // without also taking this, an interrupted double-/triple-click
+        // (e.g. the capture it set in `on_pointer_down` lost to a
+        // browser-initiated `pointercancel`) would fall through to the
+        // `None` miss case below and blur the field, dropping the
+        // selection it had just made — the same regression #571's native
+        // follow-up fixed for the ordinary release path.
+        let gesture_node = self.text_field_click_gesture.take();
+        let focus_target = text_field_release_focus_target(gesture_node.or(drag_node), None);
         self.handle_text_field_focus_click(focus_target);
         self.focused_node = clicked_keyboard_focus(self.core.tree(), focus_target);
         self.rebuild_and_render();
@@ -2931,22 +3195,67 @@ fn focus_or_blur_text_field(tree: &mut AppTree, clicked: Option<NodeId>) -> bool
     }
 }
 
+/// #574: the pure half of [`CanvasApp::text_field_click_count`] — split
+/// out, same rationale as [`caret_blink_phase_at`]'s own doc, so the
+/// click-count decision is testable without a real `CanvasApp` (needs a
+/// live `wgpu::Device`/`HtmlCanvasElement`, unavailable in this module's
+/// own test suite — see its header comment). `last_press` is
+/// [`CanvasApp::last_text_field_press`]'s own value at call time;
+/// `interval_ms`/`radius` are [`CanvasApp::DOUBLE_CLICK_INTERVAL_MS`]/
+/// [`CanvasApp::DOUBLE_CLICK_RADIUS`], threaded through as plain
+/// parameters rather than read as associated consts so a test can vary
+/// them independently of the method's own hard-coded values. `now_ms <
+/// last_time_ms` (clock skew, or a caller passing a stale press) clamps
+/// elapsed time to `0.0` rather than going negative — same `max(0.0)`
+/// clamp [`caret_blink_phase_at`] already uses, standing in for
+/// `std::time::Instant::saturating_duration_since`'s own non-negative
+/// guarantee, which `now_ms`'s plain `f64` milliseconds has no built-in
+/// equivalent of.
+fn text_field_click_count_at(
+    armed: Option<NodeId>,
+    cursor: Point,
+    now_ms: f64,
+    last_press: Option<(NodeId, Point, f64, u8)>,
+    interval_ms: f64,
+    radius: f32,
+) -> u8 {
+    let Some(node) = armed else {
+        return 1;
+    };
+    let Some((last_node, last_cursor, last_time_ms, last_count)) = last_press else {
+        return 1;
+    };
+    let elapsed_ms = (now_ms - last_time_ms).max(0.0);
+    let continues = node == last_node
+        && elapsed_ms <= interval_ms
+        && (cursor.x - last_cursor.x).abs() <= radius
+        && (cursor.y - last_cursor.y).abs() <= radius;
+    if continues {
+        last_count.saturating_add(1).min(3)
+    } else {
+        1
+    }
+}
+
 /// Resolve what [`CanvasApp::on_pointer_up`] should feed into both of its
 /// focus decisions ([`focus_or_blur_text_field`] / [`clicked_keyboard_focus`])
 /// for this release — `drag_node` is whichever `TextField` (if any) was
-/// mid-drag-selection before this release, `click` is whatever node the
-/// pointer's own hit-test resolved the release to (`None` on a miss).
-/// Split out, same rationale as [`focus_or_blur_text_field`] itself, so
-/// the #446 follow-up regression below is testable without a
-/// `CanvasApp`/`HtmlCanvasElement`: a release that completes a
-/// text-field drag can land outside that field's own rect (dragging
-/// past its edge), where `click` is `None` — exactly the shape of a
-/// miss on empty space — so always preferring `drag_node` is what keeps
-/// that release from blurring the field it was still mid-drag inside.
-/// `click` can never name a *different* `TextField` than `drag_node`
-/// when both are `Some`: the underlying `PointerState::on_release` only
-/// ever produces a hit when the release lands back on the same node the
-/// press armed, which is the same node `drag_node` was seeded from.
+/// mid-drag-selection, or mid-word-/select-all-click (#574's
+/// `text_field_click_gesture`, folded in by the caller before this is
+/// called — see [`CanvasApp::on_pointer_up`]'s own call site), before this
+/// release; `click` is whatever node the pointer's own hit-test resolved
+/// the release to (`None` on a miss). Split out, same rationale as
+/// [`focus_or_blur_text_field`] itself, so the #446 follow-up regression
+/// below is testable without a `CanvasApp`/`HtmlCanvasElement`: a release
+/// that completes a text-field drag can land outside that field's own
+/// rect (dragging past its edge), where `click` is `None` — exactly the
+/// shape of a miss on empty space — so always preferring `drag_node` is
+/// what keeps that release from blurring the field it was still mid-drag
+/// (or mid-word-/select-all-click) inside. `click` can never name a
+/// *different* `TextField` than `drag_node` when both are `Some`: the
+/// underlying `PointerState::on_release` only ever produces a hit when
+/// the release lands back on the same node the press armed, which is the
+/// same node `drag_node` was seeded from.
 fn text_field_release_focus_target(
     drag_node: Option<NodeId>,
     click: Option<NodeId>,
@@ -3478,6 +3787,13 @@ fn spawn_clipboard_paste(app: Rc<RefCell<CanvasApp>>, snapshot: FocusedTextField
         Ok(text) => {
             let mut app = app.borrow_mut();
             if paste_into_focused_text_field_if_unchanged(app.core.tree_mut(), &snapshot, &text) {
+                // #459: this is the real "after the async callback
+                // confirms" case the native backend's own #459 fix can
+                // only approximate (every native `PlatformHost` this
+                // crate ships fires synchronously) — the paste only
+                // actually applies once `navigator.clipboard.readText()`'s
+                // `Promise` resolves, which is exactly when this runs.
+                app.restart_caret_blink();
                 app.rebuild_and_render();
             }
         }
@@ -3524,6 +3840,11 @@ fn spawn_clipboard_cut(
             }
             let mut app = app.borrow_mut();
             if delete_focused_text_field_selection_if_unchanged(app.core.tree_mut(), &snapshot) {
+                // #459: same reasoning as `spawn_clipboard_paste` above —
+                // the delete only actually applies once
+                // `copy_to_clipboard_then`'s callback confirms the write,
+                // which is exactly when this runs.
+                app.restart_caret_blink();
                 app.rebuild_and_render();
             }
         }),
@@ -3890,6 +4211,8 @@ pub async fn mount(
         focused_node: None,
         pointer_press_active: false,
         text_field_drag: None,
+        last_text_field_press: None,
+        text_field_click_gesture: None,
         slider_drag: None,
         drag_pointer_id: None,
         logical_size: (css_width as f32, css_height as f32),
@@ -5222,6 +5545,191 @@ mod tests {
         assert_eq!(f.value, "hello world");
         assert_eq!(f.caret, "hello world".len());
         assert_eq!(f.anchor, Some(0));
+    }
+
+    // ---- #574: double-click to select word / triple-click to select all ----
+    //
+    // `text_field_click_count_at` is the pure half of `CanvasApp::
+    // text_field_click_count` (same split-for-testability rationale as
+    // `caret_blink_phase_at`), so the click-count decision itself is
+    // covered directly, without a real `CanvasApp`. The shared
+    // `text_field_word_click_hit`/`word_range_at` hit-test's own
+    // exhaustive coverage (clamping, disabled fields, the glyph-midpoint
+    // regression, …) lives in `mikui-wgpu`'s own test suite — this
+    // crate's own regression (mirroring the #446 `text_field_caret_hit`
+    // test above) is just that the import wires up correctly end-to-end
+    // against this crate's actual `AppTree`/`HitTestEntry` values, the
+    // way [`CanvasApp::select_word_at_text_field_click`] calls it for
+    // real.
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_click_count_at_continues_within_the_interval_and_radius() {
+        let (_app, field) = text_field_app();
+        let press = mikui_wgpu::Point::new(10.0, 10.0);
+        let last_press = Some((field, press, 0.0, 1));
+        assert_eq!(
+            text_field_click_count_at(Some(field), press, 50.0, last_press, 500.0, 4.0),
+            2,
+            "a second click on the same spot within the interval/radius advances the count"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_click_count_at_resets_outside_the_interval() {
+        let (_app, field) = text_field_app();
+        let press = mikui_wgpu::Point::new(10.0, 10.0);
+        let last_press = Some((field, press, 0.0, 1));
+        assert_eq!(
+            text_field_click_count_at(Some(field), press, 500.1, last_press, 500.0, 4.0),
+            1,
+            "a second click just past the double-click interval resets to a plain click"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_click_count_at_resets_outside_the_radius() {
+        let (_app, field) = text_field_app();
+        let first_press = mikui_wgpu::Point::new(10.0, 10.0);
+        let last_press = Some((field, first_press, 0.0, 1));
+        let far_press = mikui_wgpu::Point::new(first_press.x + 4.1, first_press.y);
+        assert_eq!(
+            text_field_click_count_at(Some(field), far_press, 0.0, last_press, 500.0, 4.0),
+            1,
+            "a second click just past the double-click radius resets to a plain click"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_click_count_at_resets_on_a_different_field() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello"))
+            .child(mikui_core::components::TextField::new("world"));
+        let root = core.tree().get(core.tree().root()).unwrap();
+        let field = root.children[0];
+        let other_field = root.children[1];
+        let press = mikui_wgpu::Point::new(0.0, 0.0);
+        let last_press = Some((field, press, 0.0, 1));
+        assert_eq!(
+            text_field_click_count_at(Some(other_field), press, 0.0, last_press, 500.0, 4.0),
+            1,
+            "a click on a different field never continues the other field's click chain"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_click_count_at_misses_reset_to_a_plain_click() {
+        let (_app, field) = text_field_app();
+        let press = mikui_wgpu::Point::new(0.0, 0.0);
+        let last_press = Some((field, press, 0.0, 1));
+        assert_eq!(
+            text_field_click_count_at(None, press, 0.0, last_press, 500.0, 4.0),
+            1,
+            "a press missing every TextField can't continue any click chain"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_click_count_at_caps_at_three_rather_than_cycling_back() {
+        let (_app, field) = text_field_app();
+        let press = mikui_wgpu::Point::new(0.0, 0.0);
+        let last_press = Some((field, press, 0.0, 3));
+        assert_eq!(
+            text_field_click_count_at(Some(field), press, 0.0, last_press, 500.0, 4.0),
+            3,
+            "a fourth click stays at select-all rather than cycling back to a plain click"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_word_click_hit_resolves_a_click_through_the_canvas_crates_own_types() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("not-an-email"));
+        let field = core.tree().get(core.tree().root()).unwrap().children[0];
+        let rect = Rect::new(mikui_wgpu::Point::new(10.0, 10.0), Size::new(200.0, 20.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: mikui_wgpu::CornerRadii::all(0.0),
+            clip_rect: None,
+            value_rect: None,
+        }];
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let text_rect = rect.inset(theme.input(true).padding);
+        // Comfortably inside "email" (bytes 7..12 of "not-an-email") —
+        // same spot the native `WgpuApp`'s own #571 test suite uses.
+        let advance = mikui_text::GLYPH_ADVANCE_PX
+            * mikui_text::bitmap_scale(theme.input(true).text_style.font_size_px);
+        let x = text_rect.origin.x + 9.5 * advance;
+
+        let (hit_node, value, at) = text_field_word_click_hit(
+            core.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            800.0,
+            Some(field),
+            x,
+        )
+        .expect("a double-click on an enabled TextField resolves");
+        assert_eq!(hit_node, field);
+        let (start, end) = word_range_at(&value, at);
+        assert_eq!(&value[start..end], "email");
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn select_all_at_text_field_click_selects_the_entire_value() {
+        // Drives the same `AppTree::get`/`set_text_field_value` pair
+        // [`CanvasApp::select_all_at_text_field_click`] calls for real,
+        // against this crate's own `AppTree` (same rationale as the
+        // #446 drag tests above) — a triple-click needs no hit-test at
+        // all, only the armed node and the tree itself.
+        let mut core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("not-an-email"));
+        let field = core.tree().get(core.tree().root()).unwrap().children[0];
+
+        let value = match core.tree().get(field).map(|node| &node.kind) {
+            Some(NodeKind::TextField(f)) if !f.disabled => f.value.clone(),
+            _ => unreachable!(),
+        };
+        core.tree_mut()
+            .set_text_field_value(field, &value, value.len(), Some(0));
+
+        let NodeKind::TextField(f) = &core.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(f.anchor, Some(0));
+        assert_eq!(f.caret, "not-an-email".len());
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_word_select_release_outside_the_field_still_keeps_it_focused() {
+        // #574 follow-up regression (mirrors the native `WgpuApp`'s own
+        // #571 follow-up): a word-/select-all-click never sets
+        // `text_field_drag`, so `on_pointer_up` must fall back to
+        // `text_field_click_gesture` (captured by the press, taken by the
+        // release) to decide the release's focus target — otherwise a
+        // release landing outside the field (a miss, or a hit on some
+        // other node) wrongly blurs the field and drops the selection the
+        // double-/triple-click had just made. Exercises
+        // `text_field_release_focus_target` directly with the same
+        // `gesture_node.or(drag_node)` combination
+        // [`CanvasApp::on_pointer_up`] feeds it.
+        let (_app, field) = text_field_app();
+        let gesture_node = Some(field);
+        let drag_node = None; // a word-/select-all-click never sets this.
+        let click_on_a_miss = None; // the release landed on empty space.
+
+        let focus_target =
+            text_field_release_focus_target(gesture_node.or(drag_node), click_on_a_miss);
+        assert_eq!(
+            focus_target,
+            Some(field),
+            "the gesture token must keep the field as the release's focus target"
+        );
     }
 
     // ---- #372: canvas `TextField` keyboard editing ----

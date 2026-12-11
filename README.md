@@ -300,33 +300,55 @@ real multithreaded runtime exists.
 
 ## 📊 Comparison
 
-Operative lines only for each side — `#include`s and the `main()`/error-handling
-wrapper are assumed around both:
+Both sides are complete, compilable programs — real `#include`s and a real
+`main()`, nothing assumed or trimmed:
 
 ### Qt
 
 ```cpp
-QApplication app(argc, argv);
-QWidget window;
-QPushButton *button = new QPushButton("Click me", &window);
-QObject::connect(button, &QPushButton::clicked, []() { qDebug() << "Clicked!"; });
-window.show();
-app.exec();
+#include <QApplication>
+#include <QWidget>
+#include <QPushButton>
+#include <QDebug>
+
+int main(int argc, char *argv[]) {
+    QApplication app(argc, argv);
+    QWidget window;
+    QPushButton *button = new QPushButton("Click me", &window);
+    QObject::connect(button, &QPushButton::clicked, []() { qDebug() << "Clicked!"; });
+    window.show();
+    return app.exec();
+}
 ```
 
 ### Mik/ui
 
 ```cpp
-auto app = mikui::createApp();
-auto on_click = app->registerCallback([]() { std::cout << "Clicked!\n"; });
-app->buttonChild(app->root(), "Click me",
-                 mikui::ButtonVariant::Primary, "px-4 py-2 rounded-lg",
-                 on_click);
-app->runConsole();
+#include "mikui.hpp"
+#include <iostream>
+
+int main() {
+    try {
+        auto app = mikui::createApp();
+        auto on_click = app->registerCallback([]() { std::cout << "Clicked!\n"; });
+        app->buttonChild(app->root(), "Click me",
+                         mikui::ButtonVariant::Primary, "px-4 py-2 rounded-lg",
+                         on_click);
+        app->runConsole();
+    } catch (const mikui::MikuiException& e) {
+        std::cerr << "Error: " << e.what() << std::endl;
+        return 1;
+    }
+    return 0;
+}
 ```
 
 ✅ Declarative parent-child wiring and utility-class styling (`px-4 py-2 rounded-lg`)
-in one call — no separate widget-reparenting or `show()` step.
+in one call — no separate widget-reparenting or `show()` step. Qt keeps this
+particular example lean since `connect()` accepts a plain lambda; the
+QObject-derived-class + moc boilerplate only shows up once you need a
+*custom* signal, not for consuming existing ones. This snapshot isn't
+claiming fewer lines, just an honest side-by-side.
 
 ---
 

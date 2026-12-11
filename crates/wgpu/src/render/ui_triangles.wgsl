@@ -27,6 +27,18 @@ struct VertexInput {
     @location(5) stroke_width: f32,
     @location(6) stroke_color: vec4<f32>,
     @location(7) aa_mode: f32,
+    // #267 review follow-up: the active transform's opacity (`1.0` for an
+    // untransformed draw), applied to `quad_color`'s *final* output alpha
+    // by both fragment entry points below — never pre-multiplied into
+    // `color`/`stroke_color` here. `aa_mode == 2.0`'s fill+stroke combine
+    // is non-linear in its two input alphas (`quad_color`'s own doc:
+    // "stroke-over-fill, in premultiplied space"), so scaling `color.a`
+    // and `stroke_color.a` independently before compositing does not
+    // scale the composited result by the same factor — e.g. opacity 0.5
+    // over an originally-opaque stroke yields a *0.75* final alpha, not
+    // 0.5, if scaled this way. Scaling the already-composited alpha
+    // afterward is exact for every `aa_mode`, including this one.
+    @location(8) opacity: f32,
 };
 
 struct VertexOutput {
@@ -38,6 +50,7 @@ struct VertexOutput {
     @location(4) stroke_width: f32,
     @location(5) stroke_color: vec4<f32>,
     @location(6) aa_mode: f32,
+    @location(7) opacity: f32,
 };
 
 @vertex
@@ -51,6 +64,7 @@ fn vs_ui_triangles(input: VertexInput) -> VertexOutput {
     output.stroke_width = input.stroke_width;
     output.stroke_color = input.stroke_color;
     output.aa_mode = input.aa_mode;
+    output.opacity = input.opacity;
     return output;
 }
 
@@ -155,7 +169,8 @@ fn fs_ui_triangles(input: VertexOutput) -> @location(0) vec4<f32> {
     // every invocation's control-flow path.
     let fw = fwidth(input.local_pos);
     let px = max(0.5 * (fw.x + fw.y), 1e-4);
-    return quad_color(input, px);
+    let c = quad_color(input, px);
+    return vec4<f32>(c.rgb, c.a * input.opacity);
 }
 
 // linear -> sRGB OETF, matching `present.wgsl`'s `linear_to_srgb` and
@@ -182,5 +197,5 @@ fn fs_ui_triangles_encode_srgb(input: VertexOutput) -> @location(0) vec4<f32> {
     let fw = fwidth(input.local_pos);
     let px = max(0.5 * (fw.x + fw.y), 1e-4);
     let c = quad_color(input, px);
-    return vec4<f32>(linear_to_srgb(c.rgb), c.a);
+    return vec4<f32>(linear_to_srgb(c.rgb), c.a * input.opacity);
 }

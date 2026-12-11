@@ -266,6 +266,178 @@ pub enum Primitive {
     /// End the most recently opened [`Primitive::PushClip`]/
     /// [`Primitive::PushSelectionPass`] scope.
     PopClip,
+    /// Open a per-node transform scope (#267): every primitive pushed after
+    /// this one, up to the matching [`Primitive::PopTransform`], is rotated
+    /// and uniformly scaled around `pivot` and alpha-multiplied by
+    /// `opacity` — *composed* with whatever transform scope is already
+    /// active, so a nested scope (a child of an already-rotated container)
+    /// cascades on top of its ancestor's, the same CSS `transform`
+    /// semantics `mikui-web`'s DOM backend gets for free. `pivot` is the
+    /// pushing node's own laid-out rect center, in the same flat,
+    /// pre-transform logical-pixel space every other geometry value here
+    /// uses — layout has no notion of rotation, so every node's rect is
+    /// computed as if nothing were rotated, and the composition below is
+    /// what actually places it. Carries no geometry to tessellate on its
+    /// own, same shape as [`Primitive::PushClip`] — see
+    /// [`crate::render_command::RenderLane::Transform`] and
+    /// `render::apply_transform_primitive` for how the ordered render path
+    /// turns this into the active [`ActiveTransform`] a drawable lane reads.
+    ///
+    /// Emitted only when a node's own [`mikui_runtime::Transform`] is not
+    /// [`mikui_runtime::Transform::is_identity`] — an untransformed tree
+    /// pushes none of these, so it costs nothing beyond the identity check
+    /// `walker::walk_node` already has to do.
+    PushTransform(NodeTransform),
+    /// End the most recently opened [`Primitive::PushTransform`] scope.
+    PopTransform,
+}
+
+/// The local (not yet composed with an ancestor's) rotation/scale/opacity a
+/// single [`Primitive::PushTransform`] carries — straight off a node's own
+/// [`mikui_runtime::Transform`], plus the pivot point to rotate/scale
+/// around. `Copy`: pushing one of these costs no allocation, unlike a
+/// primitive-wrapping design would (see #267's PR description for why that
+/// alternative was rejected).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NodeTransform {
+    /// The node's own laid-out rect center, logical pixels.
+    pub pivot: Point,
+    /// Radians, clockwise-positive — see [`mikui_runtime::Transform`].
+    pub rotation: f32,
+    /// Uniform scale factor around `pivot`.
+    pub scale: f32,
+    /// Alpha multiplier, expected in `[0.0, 1.0]` (the
+    /// [`mikui_runtime::AppTree`] setters already clamp it there).
+    pub opacity: f32,
+}
+
+/// A 2D affine map in logical-pixel space: `x' = a*x + c*y + tx`,
+/// `y' = b*x + d*y + ty` — the rotation/scale half of [`ActiveTransform`].
+/// Composing two of these (via [`Affine2::compose`]) is how nested
+/// `Primitive::PushTransform` scopes cascade (#267): a child's own rotation
+/// is defined in its parent's *already-transformed* space, the same way a
+/// nested CSS `transform` composes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Affine2 {
+    pub a: f32,
+    pub b: f32,
+    pub c: f32,
+    pub d: f32,
+    pub tx: f32,
+    pub ty: f32,
+}
+
+impl Affine2 {
+    pub const IDENTITY: Self = Self {
+        a: 1.0,
+        b: 0.0,
+        c: 0.0,
+        d: 1.0,
+        tx: 0.0,
+        ty: 0.0,
+    };
+
+    /// Rotate by `rotation` radians (clockwise-positive) and uniformly
+    /// scale by `scale`, anchored at `pivot` rather than the origin — a
+    /// point exactly at `pivot` maps to itself.
+    pub fn around_pivot(pivot: Point, rotation: f32, scale: f32) -> Self {
+        let (sin, cos) = rotation.sin_cos();
+        let a = cos * scale;
+        let b = sin * scale;
+        let c = -sin * scale;
+        let d = cos * scale;
+        // p' = R*S*(p - pivot) + pivot = R*S*p + (pivot - R*S*pivot).
+        let tx = pivot.x - (a * pivot.x + c * pivot.y);
+        let ty = pivot.y - (b * pivot.x + d * pivot.y);
+        Self { a, b, c, d, tx, ty }
+    }
+
+    /// Compose `self` *after* `inner`: a point transformed by `inner`
+    /// first, then by `self` — i.e. `self.compose(inner).apply(p) ==
+    /// self.apply(inner.apply(p))`. This is the order a child's local
+    /// transform (`inner`) composes under an already-active ancestor
+    /// transform (`self`): the child's own rotation happens in the
+    /// ancestor's space, then the ancestor's own transform carries the
+    /// result the rest of the way.
+    pub fn compose(&self, inner: &Self) -> Self {
+        Self {
+            a: self.a * inner.a + self.c * inner.b,
+            b: self.b * inner.a + self.d * inner.b,
+            c: self.a * inner.c + self.c * inner.d,
+            d: self.b * inner.c + self.d * inner.d,
+            tx: self.a * inner.tx + self.c * inner.ty + self.tx,
+            ty: self.b * inner.tx + self.d * inner.ty + self.ty,
+        }
+    }
+
+    pub fn apply(&self, p: Point) -> Point {
+        Point::new(
+            self.a * p.x + self.c * p.y + self.tx,
+            self.b * p.x + self.d * p.y + self.ty,
+        )
+    }
+
+    /// The axis-aligned bounding box of `rect`'s four corners after
+    /// `apply`. A GPU scissor rect can only ever be axis-aligned, so a
+    /// `Primitive::PushClip` under an active rotation cannot clip to the
+    /// exact rotated parallelogram — this is the documented, disclosed
+    /// fallback: the tightest axis-aligned box that still contains it.
+    /// Under a pure scale (the common case — no rotation), this is exact,
+    /// not an approximation: a scaled rect's own corners are already
+    /// axis-aligned.
+    pub fn transform_rect_bounds(&self, rect: Rect) -> Rect {
+        let corners = [
+            self.apply(rect.origin),
+            self.apply(Point::new(rect.width_end(), rect.origin.y)),
+            self.apply(Point::new(rect.origin.x, rect.height_end())),
+            self.apply(Point::new(rect.width_end(), rect.height_end())),
+        ];
+        let x0 = corners.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
+        let x1 = corners
+            .iter()
+            .map(|p| p.x)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let y0 = corners.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+        let y1 = corners
+            .iter()
+            .map(|p| p.y)
+            .fold(f32::NEG_INFINITY, f32::max);
+        Rect::new(Point::new(x0, y0), Size::new(x1 - x0, y1 - y0))
+    }
+}
+
+/// The fully-composed transform in effect for whatever primitive range is
+/// being drawn (#267) — the per-node-local [`NodeTransform`] a
+/// [`Primitive::PushTransform`] carries, composed with every ancestor scope
+/// still open, the same role `crate::render::ActiveClip` plays for
+/// nested clip scopes. `render::apply_transform_primitive` pushes/pops a
+/// stack of these as the ordered render path visits
+/// [`Primitive::PushTransform`]/[`Primitive::PopTransform`] markers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ActiveTransform {
+    pub affine: Affine2,
+    pub opacity: f32,
+}
+
+impl ActiveTransform {
+    pub const IDENTITY: Self = Self {
+        affine: Affine2::IDENTITY,
+        opacity: 1.0,
+    };
+
+    /// Compose this (already-active, possibly-ancestor-composed) transform
+    /// with `local`'s own rotation/scale/opacity, in that nesting order —
+    /// see [`Affine2::compose`].
+    pub fn compose_local(&self, local: NodeTransform) -> Self {
+        Self {
+            affine: self.affine.compose(&Affine2::around_pivot(
+                local.pivot,
+                local.rotation,
+                local.scale,
+            )),
+            opacity: self.opacity * local.opacity,
+        }
+    }
 }
 
 /// Which of a `TextField`'s five selection-highlight passes a
@@ -371,7 +543,30 @@ pub struct Scene {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GuiTriangle {
+    /// The position a renderer actually rasterizes — screen/scene pixel
+    /// space, with any active [`ActiveTransform`] already baked in. Equal
+    /// to `local_points` for every pre-#267 triangle and every triangle
+    /// either real GPU dispatcher (`render::mod.rs::Renderer::render`/
+    /// `render::embedded::EmbeddedRenderer::render_into`) produces, since
+    /// their own active transform is applied later, externally, by
+    /// `render::gui_vertices`'s own `transform` parameter — this field and
+    /// `local_points` only diverge for a triangle the ADR-0006 escape
+    /// hatch (`tessellate_scene`/`tessellate_scene_with_text`/
+    /// `tessellate_primitives`, or `tessellate_primitives_with_scale`
+    /// directly) tessellated from a scene with an active
+    /// `Primitive::PushTransform` scope (#267 review follow-up): that
+    /// path's own internal transform stack bakes the transform in here
+    /// directly, so a host reading `points` with no further transform
+    /// step sees exactly what the real GPU dispatchers would draw for the
+    /// same scene.
     pub points: [Point; 3],
+    /// This triangle's pre-transform coordinates — the same frame `aa`'s
+    /// `rect`/`radii` (when present) are in, and the frame `gui_vertices`
+    /// derives the SDF's `local_pos` from. Exact under rotation: baking
+    /// `points` above never touches this field, so a rotated rounded
+    /// corner's SDF test always compares against its own true local
+    /// coordinates, never a rotated approximation of them.
+    pub local_points: [Point; 3],
     pub color: Color,
     /// Analytic coverage-based anti-aliasing this triangle's fragments are
     /// tested against (#496) — `None` for every triangle that isn't a
@@ -379,17 +574,33 @@ pub struct GuiTriangle {
     /// straight/zero-radius quad edges), which already render crisp
     /// axis-aligned edges with no curve to alias.
     pub aa: QuadAA,
+    /// This triangle's own opacity multiplier, `1.0` unless the ADR-0006
+    /// escape hatch tessellated it inside an active transform scope with
+    /// `opacity < 1.0` (#267 review follow-up). Deliberately carried
+    /// separately from `color`/`aa`'s own `stroke_color`, never folded
+    /// into either one's alpha: that would be exact for `QuadAA::None`/
+    /// `Fill`, but wrong for `FillStroke`, whose fill-over-stroke
+    /// compositing is non-linear in its two input alphas (see
+    /// `ui_triangles.wgsl`'s own `VertexInput::opacity` doc for the exact
+    /// repro this would reintroduce — the same Round 6 rule `render::
+    /// gui_vertices`'s own `opacity` parameter already follows for the
+    /// real GPU dispatchers' case).
+    pub opacity: f32,
 }
 
 impl GuiTriangle {
-    /// A plain flat-color triangle with no SDF coverage test — the common
-    /// case every call site outside `tessellation::push_rounded_rect_fill`/
-    /// `push_rounded_rect_fill_and_stroke` wants.
+    /// A plain flat-color triangle with no SDF coverage test and no active
+    /// transform — the common case every call site outside
+    /// `tessellation::push_rounded_rect_fill`/
+    /// `push_rounded_rect_fill_and_stroke`/`tessellate_primitives_with_scale`
+    /// itself wants.
     pub fn solid(points: [Point; 3], color: Color) -> Self {
         Self {
             points,
+            local_points: points,
             color,
             aa: QuadAA::None,
+            opacity: 1.0,
         }
     }
 }
@@ -822,6 +1033,16 @@ impl Rect {
         Self { origin, size }
     }
 
+    /// The rect's own center point — the pivot every backend's `#267`
+    /// per-node rotation/scale anchors to (there is no separate pivot
+    /// field on [`mikui_runtime::Transform`]; every renderer uses this).
+    pub fn center(self) -> Point {
+        Point::new(
+            self.origin.x + self.size.width * 0.5,
+            self.origin.y + self.size.height * 0.5,
+        )
+    }
+
     pub fn expand(self, amount: f32) -> Self {
         Self {
             origin: Point::new(self.origin.x - amount, self.origin.y - amount),
@@ -1019,6 +1240,17 @@ impl Scene {
     /// [`Scene::push_selection_pass`] scope.
     pub fn pop_clip(&mut self) {
         self.push(Primitive::PopClip);
+    }
+
+    /// Open a per-node transform scope (#267): see
+    /// [`Primitive::PushTransform`].
+    pub fn push_transform(&mut self, transform: NodeTransform) {
+        self.push(Primitive::PushTransform(transform));
+    }
+
+    /// Close the most recently opened [`Scene::push_transform`] scope.
+    pub fn pop_transform(&mut self) {
+        self.push(Primitive::PopTransform);
     }
 
     pub fn shadow(&mut self, shadow: Shadow) {
@@ -1552,5 +1784,134 @@ mod tests {
             radii,
             Point::new(100.0, 100.0)
         ));
+    }
+
+    // ---- #267: Rect::center / Affine2 / ActiveTransform ----
+
+    fn assert_point_approx(actual: Point, expected: Point) {
+        assert!(
+            (actual.x - expected.x).abs() < 1e-4 && (actual.y - expected.y).abs() < 1e-4,
+            "expected ~{expected:?}, got {actual:?}"
+        );
+    }
+
+    #[test]
+    fn rect_center_is_the_midpoint() {
+        let rect = Rect::new(Point::new(10.0, 20.0), Size::new(40.0, 10.0));
+        assert_point_approx(rect.center(), Point::new(30.0, 25.0));
+    }
+
+    #[test]
+    fn affine_identity_leaves_points_unchanged() {
+        let p = Point::new(12.0, -7.0);
+        assert_point_approx(Affine2::IDENTITY.apply(p), p);
+    }
+
+    #[test]
+    fn affine_around_pivot_leaves_the_pivot_fixed() {
+        let pivot = Point::new(50.0, 50.0);
+        let affine = Affine2::around_pivot(pivot, std::f32::consts::FRAC_PI_2, 2.0);
+        assert_point_approx(affine.apply(pivot), pivot);
+    }
+
+    #[test]
+    fn affine_around_pivot_rotates_90_degrees_clockwise() {
+        // Clockwise-positive in a y-down pixel space: a point directly
+        // "above" the pivot (smaller y) rotates to directly "right" of it
+        // (larger x) under +90°.
+        let pivot = Point::new(0.0, 0.0);
+        let affine = Affine2::around_pivot(pivot, std::f32::consts::FRAC_PI_2, 1.0);
+        assert_point_approx(affine.apply(Point::new(0.0, -10.0)), Point::new(10.0, 0.0));
+    }
+
+    #[test]
+    fn affine_around_pivot_scales_about_the_pivot() {
+        let pivot = Point::new(10.0, 10.0);
+        let affine = Affine2::around_pivot(pivot, 0.0, 2.0);
+        // A point 5 units right of the pivot ends up 10 units right of it;
+        // the pivot itself stays fixed (checked by the dedicated test
+        // above).
+        assert_point_approx(affine.apply(Point::new(15.0, 10.0)), Point::new(20.0, 10.0));
+    }
+
+    #[test]
+    fn affine_compose_matches_applying_inner_then_self() {
+        let pivot_a = Point::new(0.0, 0.0);
+        let inner = Affine2::around_pivot(pivot_a, std::f32::consts::FRAC_PI_2, 1.0);
+        let pivot_b = Point::new(5.0, 5.0);
+        let outer = Affine2::around_pivot(pivot_b, 0.0, 2.0);
+
+        let p = Point::new(3.0, -4.0);
+        let composed = outer.compose(&inner).apply(p);
+        let sequential = outer.apply(inner.apply(p));
+        assert_point_approx(composed, sequential);
+    }
+
+    #[test]
+    fn transform_rect_bounds_under_pure_scale_is_exact() {
+        let pivot = Point::new(10.0, 10.0);
+        let affine = Affine2::around_pivot(pivot, 0.0, 2.0);
+        let rect = Rect::new(Point::new(5.0, 5.0), Size::new(10.0, 10.0));
+        // A pure scale maps an axis-aligned rect to another axis-aligned
+        // rect exactly — no rotation to approximate away.
+        let bounds = affine.transform_rect_bounds(rect);
+        assert_point_approx(bounds.origin, Point::new(0.0, 0.0));
+        assert!((bounds.size.width - 20.0).abs() < 1e-4);
+        assert!((bounds.size.height - 20.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn transform_rect_bounds_under_rotation_contains_every_corner() {
+        let pivot = Point::new(0.0, 0.0);
+        let affine = Affine2::around_pivot(pivot, std::f32::consts::FRAC_PI_4, 1.0);
+        let rect = Rect::new(Point::new(-5.0, -5.0), Size::new(10.0, 10.0));
+        let bounds = affine.transform_rect_bounds(rect);
+        let corners = [
+            Point::new(rect.origin.x, rect.origin.y),
+            Point::new(rect.width_end(), rect.origin.y),
+            Point::new(rect.origin.x, rect.height_end()),
+            Point::new(rect.width_end(), rect.height_end()),
+        ];
+        for corner in corners {
+            let transformed = affine.apply(corner);
+            assert!(
+                transformed.x >= bounds.origin.x - 1e-4
+                    && transformed.x <= bounds.width_end() + 1e-4
+                    && transformed.y >= bounds.origin.y - 1e-4
+                    && transformed.y <= bounds.height_end() + 1e-4,
+                "rotated corner {transformed:?} escaped bounding box {bounds:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn active_transform_identity_compose_local_matches_around_pivot() {
+        let local = NodeTransform {
+            pivot: Point::new(20.0, 20.0),
+            rotation: 0.3,
+            scale: 1.5,
+            opacity: 0.5,
+        };
+        let composed = ActiveTransform::IDENTITY.compose_local(local);
+        assert_eq!(
+            composed.affine,
+            Affine2::around_pivot(local.pivot, local.rotation, local.scale)
+        );
+        assert_eq!(composed.opacity, 0.5);
+    }
+
+    #[test]
+    fn active_transform_compose_local_multiplies_opacity() {
+        let ancestor = ActiveTransform {
+            affine: Affine2::IDENTITY,
+            opacity: 0.5,
+        };
+        let local = NodeTransform {
+            pivot: Point::new(0.0, 0.0),
+            rotation: 0.0,
+            scale: 1.0,
+            opacity: 0.5,
+        };
+        assert_eq!(ancestor.compose_local(local).opacity, 0.25);
     }
 }

@@ -153,6 +153,7 @@ fn render_mikui(glyph: &SlugGlyph, dpi: f32) -> (u32, Vec<u8>) {
         cap_height_px: f32::INFINITY,
         snap_pen_x: false,
         snap_baseline: false,
+        rotation: 0.0,
     };
     let prepared = adapter.prepare(
         renderer.device(),

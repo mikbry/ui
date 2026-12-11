@@ -112,6 +112,7 @@ fn placed_square(color: [f32; 4]) -> PlacedSlugGlyph {
         cap_height_px: f32::INFINITY,
         snap_pen_x: false,
         snap_baseline: false,
+        rotation: 0.0,
     }
 }
 
@@ -431,7 +432,7 @@ fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
             let range = command.primitives();
             match command {
                 RenderCommand::SlugGlyphs(_) => {
-                    let glyphs = super::scene_slug_glyphs(&scene.primitives[range]);
+                    let glyphs = super::scene_slug_glyphs(&scene.primitives[range], None);
                     if let Some(prepared) = adapter.prepare(
                         renderer.device(),
                         renderer.queue(),
@@ -444,7 +445,7 @@ fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
                 }
                 RenderCommand::VectorPath(_) => {
                     let paths = super::scene_vector_paths(&scene.primitives[range]);
-                    let paints = super::vector_path_paints(&paths);
+                    let paints = super::vector_path_paints(&paths, None);
                     if let Some(prepared) = adapter.prepare_path_paints(
                         renderer.device(),
                         renderer.queue(),
@@ -460,7 +461,8 @@ fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
                 | RenderCommand::Backdrop(_)
                 | RenderCommand::Image(_)
                 | RenderCommand::Shadow(_)
-                | RenderCommand::Clip(_) => {
+                | RenderCommand::Clip(_)
+                | RenderCommand::Transform(_) => {
                     panic!("test scene carries only Slug-pipeline primitives");
                 }
             }
@@ -553,6 +555,7 @@ fn render_small_text_at(
         cap_height_px: 12.0,
         snap_pen_x: false,
         snap_baseline: false,
+        rotation: 0.0,
     };
     let prepared = adapter.prepare(
         renderer.device(),

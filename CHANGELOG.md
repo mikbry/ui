@@ -8,6 +8,8 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Added
+- **Double/triple-click word/whole-value selection in `mikui-web`'s canvas `TextField` (#574), the follow-up #571 itself deferred.** Ports `mikui-wgpu::WgpuApp`'s #571 click-count tracking onto `canvas::CanvasApp::on_pointer_down` — `last_text_field_press` (now keyed on this backend's `now_ms()` milliseconds rather than `std::time::Instant`, unavailable on `wasm32-unknown-unknown`) advances a capped-at-3 click count for a press within the same 500ms/4-logical-px double-click interval/radius on the same field. A 2nd click selects the word (or non-word run) under the pointer via the shared, backend-neutral `text_field_word_click_hit` + `word_range_at` pair #571 added; a 3rd selects the field's entire value. Neither begins a drag the way a plain click's `begin_text_field_drag` does. Also ports #571's own follow-up fix: a new `text_field_click_gesture` token, independent of `text_field_drag`, keeps a double-/triple-click's field focused (and its selection intact) when the release lands outside the field — now also pointer-captured on press so that release reaches `on_pointer_up` even when it lands outside the `<canvas>` element entirely.
+
 - **Selector-based interaction driver exposed over C/Python FFI (#592,
   FFI exposure of #577).** `mikui_runtime::interact`'s `Selector`/
   `resolve`/`press`/`set_value`/`set_focus` shipped Rust-only in #577;
@@ -39,6 +41,294 @@ breaking changes can land on minor bumps).
   to both bindings — the load-bearing minimum needed to construct a
   `TextField` node at all through either FFI surface, so
   `set_value`/`set_focus` have something to test against.
+
+### Added
+- **A node can now carry a static per-node transform — rotation, uniform
+  scale, and opacity — independent of any animation system (#267).**
+  `Node` gains a `transform: Transform` field; `AppTree::set_rotation`/
+  `set_scale`/`set_opacity` follow #177's no-op-on-equal, no-per-frame-
+  allocation setter contract, so a host can drive a rotation from live
+  state every frame (e.g. a needle-style indicator) with no interpolation
+  and no allocation. `mikui-wgpu` applies rotation/scale/opacity on the
+  CPU side for the triangle (`Quad`/`Text`/`Icon`), `Image`, and `Shadow`
+  render lanes — no shader change for rotation/scale on the triangle/Image
+  lanes, a one-line `image.wgsl` fragment multiply for `Image`'s opacity.
+  A `Quad`'s opacity is applied to the fragment shader's own *final*
+  composited alpha (both the plain-fill and the combined fill+stroke
+  case), not pre-multiplied into `color`/`stroke_color`'s own alpha —
+  pre-multiplying is only exact for a plain fill; a combined fill+stroke
+  quad's "stroke over fill" compositing is non-linear in its two input
+  alphas, so scaling them independently before compositing does not scale
+  the result by the same factor. **Review follow-up, eight more bugs:**
+  (1) a sharp-cornered (zero-radius) `Quad`'s fill and stroke used to draw
+  as separate hard-edged geometry sharing the fill's own outer boundary —
+  two independently alpha-blended draws of that shared border compounded a
+  node's opacity instead of applying it once (opaque fill+stroke at
+  opacity `0.5` read border alpha `0.75`, not `0.5`, while the fill-only
+  interior stayed correct). Fixed by routing the zero-radius-*with-stroke*
+  case through the same combined fill+stroke SDF shape the rounded case
+  already used (the SDF math degenerates exactly to a sharp box at radius
+  `0`, so no shader change is needed) — a zero-radius *fill-only* `Quad`
+  has no second draw to overlap it, so it keeps the cheap hard-edged path.
+  (2) a rounded `Quad`'s (or now, a stroked sharp-cornered one's) AA
+  feather needs real geometry past its true edge to shade — a fixed
+  1-logical-pixel margin baked in *before* the active transform's own
+  scale (and device pixel ratio) is applied to the vertex position. A
+  scaled-down node (or a sub-`1.0` device pixel ratio, e.g. a zoomed-out
+  browser tab) shrinks that already-fixed margin right along with the
+  shape, so a pixel just past the true edge that should still get real
+  partial coverage can end up with no rasterized geometry at all — not a
+  quantization error, a hard, silent clip of real coverage (at scale
+  `0.25`, a pixel that should read ~15–20% coverage was fully omitted).
+  Fixed by sizing the margin as `1.0 / (device_pixel_ratio * node_scale)`
+  (floored at the original `1.0`, so nothing shrinks below what every
+  pre-#267 caller already shipped), threaded into tessellation alongside
+  the `transform` that already reaches `gui_vertices`. `render::shadow`'s
+  own analogous device-pixel-ratio-only margin had the identical gap for
+  the same reason and gets the same fix. (3) `image.wgsl`'s per-fragment
+  rounded-corner AA had the same fixed-local-unit problem as (2), but in
+  its coverage ramp's *width* rather than its geometry padding — `Image`'s
+  SDF clip has no separate padded geometry at all (the textured quad
+  already covers its own bounding box), so the symptom was different: a
+  scaled-up node blurred its rounded corners outward (a pixel a couple of
+  screen pixels past the true scaled edge still read partial coverage,
+  visibly blurry on an enlarged image) and a scaled-down one narrowed the
+  ramp down into a near-hard alias (a sub-screen-pixel-wide transition,
+  visibly jagged) instead of a smooth ~1px fringe either way. Fixed the
+  same way `ui_triangles.wgsl`'s `quad_color` already measures its own
+  feather (#496): `fwidth(local_pos)` gives the real local-units-per-
+  screen-pixel ratio at each fragment, so dividing the signed distance by
+  it before the ramp keeps the transition pinned to ~1 screen pixel
+  regardless of scale or device pixel ratio — no CPU-side change, since
+  `local_pos`/`rect_size` already stay in the box's own unscaled local
+  space for the SDF's sign test to stay correct under rotation.
+  (4) `tessellation.rs`'s public, documented ADR-0006 "escape hatch"
+  (`tessellate_scene`/`tessellate_scene_with_text`/`tessellate_primitives`/
+  `WgpuRenderer::tessellate`) used to skip `Primitive::PushTransform`/
+  `PopTransform` outright, so a host calling it directly on a transformed
+  scene always got back full-size, untransformed geometry — a real
+  divergence from what the real GPU dispatchers draw for the identical
+  scene (a quad inside a `set_scale(node, 0.0)` scope rendered at its full
+  original size instead of collapsing). Fixed by giving this entry point
+  its own internal transform stack, driven through the same
+  `render::apply_transform_primitive`/`apply_clip_primitive` the real
+  dispatchers already use, so composition order can't drift between the
+  two paths. `GuiTriangle` gains `local_points` (the pre-transform
+  coordinates `QuadAA`'s SDF test reads — kept exact under rotation,
+  since baking the transform into `points` never touches this field) and
+  `opacity` (carried separately from `color`/`stroke_color`, for the same
+  non-linear-FillStroke-compositing reason as the base feature's own
+  opacity field, above); `points` itself becomes the final, already-
+  transformed position a host can rasterize directly, with no further
+  transform step of its own needed. A `PushClip`/`PushSelectionPass`
+  pushed inside this entry point's own active transform scope now maps
+  its rect through that transform before narrowing, matching
+  `apply_clip_primitive`'s own axis-aligned-bounding-box precision under
+  rotation, and exact under a pure scale — clipping against the stale,
+  untransformed rect (an earlier cut of this fix) narrowed correctly only
+  for a clip pushed *inside* the same scope it bounds, and silently wrong
+  for the common "ancestor `ScrollArea` clip around a scaled child"
+  shape. (5) A tree's root node accepted `set_rotation`/`set_scale`/
+  `set_opacity` (they operate on any `NodeId`, root included — no
+  special-case excluded it) but the root's own transform was never
+  actually applied on any of the three backends: `mikui-wgpu`'s walker
+  started painting from `root.children` directly, bypassing the
+  push/pop transform bracket every other node goes through;
+  `mikui-web`'s `render_tree` built its top-level wrapper `<div>` with no
+  transform applied to it at all; `mikui-console`'s cascade always seeded
+  at opacity `1.0` regardless of what the root itself carried. Fixed on
+  all three: the wgpu walker now brackets the root's own `walk_children`
+  call exactly like `walk_node` does for any other node, pivoting on the
+  viewport's own center (the root never has a laid-out rect of its own to
+  center on instead — same CSS `transform-origin: 50% 50%` default the
+  web backend already assumes); the web backend applies `transform_css`
+  to the wrapper itself, through the same merge-not-replace helper
+  (`merge_style`, newly extracted from `render_node`'s own inline logic so
+  the merge rule itself can be unit tested natively) that already protects
+  a `NodeKind::Custom` element's own inline style; the console backend
+  seeds its cascade with the root's own `transform.opacity` instead of a
+  hardcoded `1.0` (rotation/scale stay the documented no-ops they always
+  were there).
+  (6) On `mikui-web`, CSS `transform` (`rotate()`/`scale()`) is a
+  documented no-op on a non-replaced *inline* box — the built-in `"badge"`
+  `<span>` has no `display` rule of its own in either `DEFAULT_COMPONENT_
+  CSS` or the browser's UA stylesheet, so `set_scale(badge, 0.0)` left it
+  rendering at full size regardless of what the inline `style` string said
+  (`opacity` has no such restriction, so it was unaffected). The first fix
+  shipped for this (reading the element's resolved `display` via
+  `getComputedStyle` and patching it when literally `"inline"`) was never
+  actually exercised in a browser and turned out to be dead code:
+  `render_node`/`render_tree` build every element while it is still fully
+  detached from `document`, and per the CSSOM spec `getComputedStyle` on a
+  detached element returns an empty declaration, so the `"inline"` check
+  could never fire. Replaced with a connection-independent check — the
+  element's own tag name (`is_naturally_inline_tag`, checked against the
+  HTML tags whose UA-default `display` is non-replaced inline: `span`,
+  `a`, `label`, …) — paired with a single idempotent CSS rule
+  (`ensure_transform_fallback_stylesheet`) that forces
+  `display: inline-block` only through the cascade, never by touching the
+  element directly. That rule is wrapped in a named layer
+  (`@layer mikui-transform-fallback`) and always *prepended* as `<head>`'s
+  first child, so its layer is always the earliest-declared one regardless
+  of whether this runs before or after a host's own CSS loads — losing to
+  any other named layer a host declares later (including
+  `DEFAULT_COMPONENT_CSS`'s own `@layer mikui-defaults { :where(.toggle) {
+  display: inline-flex; } }`) and to any unlayered host rule (e.g. a plain
+  `.badge.parity-badge { display: inline-flex; }`), while still beating
+  the browser's own UA stylesheet default when nothing else targets the
+  element. Verified for real in headless Chrome
+  (`wasm-pack test --headless --chrome`), not just compiled: the badge
+  rotation/scale bounding-box tests and the `.toggle`/flex-`View`
+  non-regression tests in `crates/web/tests/transform_attrs.rs` all pass
+  against a live DOM, and a negative control (the marker attribute
+  temporarily disabled) confirmed both badge tests genuinely fail without
+  the fix, rather than passing on some coincidental `.badge` rule
+  elsewhere — `styles.css` has no `.badge` selector at all. (7) On `mikui-
+  console`, the cascaded opacity `walk_children` already computed correctly
+  for every node was only ever consumed by `Text`/`Image`'s own `Line::
+  Dimmed` wrapping — a `Button`, `TextField`, `Toggle`, `Slider`,
+  `SegmentedSelect`, `MenuList` item, `Badge`, and a `Card`'s own border
+  chrome all stayed fully bright under a faded ancestor. `CardTop`/
+  `CardBottom`/`Badge`/`ScrollIndicator` now go through the same `Line::
+  Dimmed` wrapping `Text`/`Image` always did. The `Selectable`-indexed,
+  interactive rows (`Button`/`TextField`/`Toggle`/`Slider`/
+  `SegmentedSelect`/`MenuList` items) can't be wrapped the same way —
+  `render()` reads them back through the live cursor by index, and
+  `push_scroll_area_lines`'s own pagination remap only knows how to re-home
+  a bare `Line::Button(i)`/etc., not one nested inside a `Dimmed` — so each
+  one's own `Console*` struct gained a `dimmed: bool` field instead,
+  composed into the final styled content via a new `dim_if` helper at each
+  `render()` call site, the same way `Line::Dimmed`'s own unwrap chains
+  `.dim()` onto a simple line's styling. **Review follow-up, bug 7 round
+  2:** wrapping `Badge` in `Line::Dimmed` was itself a regression, not a
+  fix — `render()`'s `Line::Dimmed` arm styles its inner line through
+  `simple_line_styled_content`, which returned `None` for `Line::Badge`
+  (every other interactive/structural variant's answer, since those are
+  never actually wrapped), so a faded badge didn't just render undimmed,
+  it vanished outright, and `render()`'s `if let Some(styled)` skipped the
+  `current_row` advance along with it, shifting every line below it
+  upward. Before this bug (7) round even existed, an undimmed `Badge`
+  always rendered fine through `render()`'s own direct call to
+  `badge_styled_content`, so this was strictly worse than doing nothing.
+  Fixed by routing `Line::Badge` through `simple_line_styled_content` too
+  (calling the same `badge_styled_content` that direct call used), so it
+  renders — dimmed or not — exactly like `Text`/`Image` already did.
+  **Review follow-up, bug 7 round 3:** wrapping `ScrollIndicator` in
+  `Line::Dimmed` turned out to be the same regression a second time, on a
+  different consumer — `Mikui::has_scroll_area()` detected a `ScrollArea`
+  by scanning the console's flattened layout for a bare
+  `Line::ScrollIndicator`, a shape that never occurs once the indicator is
+  wrapped in `Line::Dimmed`. A text-only `ScrollArea` faded to, say, `0.5`
+  (on itself or an ancestor) made `run()` think there was no scroll area
+  at all, take the "nothing to page through" early return, render only
+  the first page, and exit — every later page became completely
+  unreachable. Fixed by having `has_scroll_area()` read
+  `ScrollStats::scroll_area_count` straight from `walk_tree`'s own return
+  value (now cached on `Mikui` by `build_layout`) instead of pattern-
+  matching a `Line` variant at all — immune to however many layers of
+  wrapping get added on top of `Line::ScrollIndicator` in the future.
+  **Review follow-up, bug (8) (`mikui-wgpu`, a #513/#267 interaction, not
+  another bug-7 round):** `render_scroll_area`'s own
+  `reinset_hairline_dividers_to_rounded_corners` (#513) re-insets a
+  full-width hairline divider that lands inside the container's rounded-
+  corner band — but it measured that proximity against the divider's
+  pre-transform `Primitive::Quad.rect` alone, never the real on-screen
+  position a `Primitive::PushTransform`/`PopTransform` scope (#267) around
+  it actually renders at. A `ScrollArea.h-48.w-80` with one
+  `Text.text-sm.py-2.border-t` row — its own top-flush `border-t` divider
+  lands inside the top corner band even with no scroll offset at all, so
+  #513's mechanism trims it either way — scaled to `0.5` moves that
+  divider's real, transformed position well clear of the corners, but the
+  stored `rect` still got clipped by ~14px (reproduced exactly: trimmed
+  from `318` to `304` local pixels) as if nothing had moved. Fixed by
+  tracking an `ActiveTransform` across the `PushTransform`/`PopTransform`
+  markers in the same primitive slice this function already scans,
+  testing proximity against `Affine2::transform_rect_bounds` of the
+  transformed footprint instead of the raw local `rect`, and — when a
+  genuine trim is still needed under an active *pure scale* — mapping the
+  trimmed edges back into local space by dividing back out the uniform
+  scale factor, so whatever reads `rect` later (vertex generation, which
+  re-applies the same transform on top) lands in the right place. Gated to
+  skip (leave untouched) a divider under any active *rotation* instead of
+  approximating it: an advisor review caught that naively dividing back
+  out `a`/`d` either divides by zero at a clean 90° rotation or silently
+  drops the real trim amount at another angle, since a rotation mixes the
+  x/y axes and the whole "distance from a straight edge" premise this
+  function is built on stops describing the divider's real shape once
+  rotated. **Disclosed, not fixed:** a rotated divider is simply left
+  untouched rather than corner-inset at all — the same documented
+  rotated-clip gap above (a GPU scissor can't itself rotate) already
+  means a `ScrollArea`'s rounded-corner clip is only exact under a pure
+  scale, so a rotated divider bleeding past the (already-approximate)
+  rounded chamfer is a narrower instance of a gap this PR discloses
+  elsewhere, not a new one.
+  **Disclosed, not fixed (unrelated to any of the eight bugs above,
+  pre-existing, out of this round's scope):** a
+  default-themed `Card`'s `slug`-feature chrome (#141) pushes its fill and
+  border as two separate `PlacedVectorPath`s whose outer contours
+  coincide exactly — if that lane's own coverage test applies independent
+  per-path AA at that shared boundary, the same double-composite class of
+  bug could apply there too, just on the Slug/vector2d-wgpu lane instead
+  of `ui_triangles.wgsl`; `tessellation::push_text_cell`'s bitmap-text glow
+  halo likewise draws fully underneath its own opaque core, which can
+  read a few percent brighter than intended for a semi-transparent glyph
+  edge pixel. Neither was named by this round's review, both predate
+  #267, and neither is a `Quad`-lane bug. The opt-in `VectorPath`/Slug-glyph lanes
+  (used by `slug`-feature text and a default-themed `Card`'s own
+  fill/border) now apply rotation and uniform scale too, not just opacity
+  — review follow-up: since `slug` is a default feature, the earlier cut of
+  this PR left rotation/scale broken for mikui's *own default
+  configuration* (`set_scale(card, 0.0)` left a Card's fill/border fully
+  visible while only its shadow/bitmap children collapsed; rotation
+  likewise separated a Card's chrome from its contents and left Slug text
+  fixed in place). `VectorPath`/`PlacedStroke` fold the active rotation
+  straight into the path's own local `VectorPath::transform` (re-encoded
+  fresh every frame, so this needs no new adapter capability); a
+  pre-encoded Slug glyph blob has no such per-frame hook, so it instead
+  gained a new `rotation` field threaded through to a small `slug.wgsl`
+  vertex-shader change (`GpuGlyph`'s previously-always-`0.0` pad float).
+  Both lanes also now skip a primitive/glyph outright once the active
+  transform's own scale factor collapses toward zero, rather than feeding
+  a near-zero divisor into the shader — gated on the transform's own
+  factor, not the combined placement scale, so an untransformed call site
+  can't change behavior for a pre-existing glyph/path whose own placement
+  scale happened to already be tiny. A Slug glyph's small-text
+  baseline-snap threshold now scales with the active transform too, so a
+  node-scaled-up small font stops snapping and a scaled-down large one
+  starts. A clip (`ScrollArea`/`TextField`) pushed inside
+  an active rotation/scale scope now narrows against the *transformed*
+  box, not a stale untransformed one — exact under a pure scale; under
+  rotation, the tightest axis-aligned bounding box, since a GPU scissor
+  can't itself rotate (so a rotated clip's content can still paint into
+  the bounding box's corners, and a `TextField`'s selection passes split
+  along that same looser bound). `mikui-web` sets rotation/scale/opacity
+  as an inline CSS `transform`/`opacity` style, merged into (never
+  replacing) whatever inline style a `NodeKind::Custom` renderer's own
+  element already carries — note the CSS path also composites a
+  transformed subtree's opacity as one group (CSS semantics), while
+  `mikui-wgpu` multiplies each primitive's own alpha independently, so
+  overlapping children under partial opacity can render differently
+  between the two backends. The inline opacity is a `calc(var(--mikui-
+  disabled-opacity, 1) * …)` expression, not a plain number (review
+  follow-up): an inline `style` always outranks a class/pseudo-class rule
+  in CSS specificity, so a disabled `Button`/`TextField`'s own CSS dim
+  (`styles.css`'s `button.btn:disabled`/`.text-field:disabled`, which now
+  set that same custom property rather than `opacity` directly) would
+  otherwise be replaced outright by `set_opacity` instead of composing
+  with it — nudging a disabled control's opacity from `1.0` to `0.99` used
+  to render it *more* opaque than its disabled dim alone, and restoring
+  `1.0` made the dim vanish entirely. `mikui-console` dims a `Text`/`Image` row
+  (`crossterm::Attribute::Dim`) when the *cascaded* opacity of a node and
+  all of its ancestors drops below `1.0` — its only representable piece of
+  the primitive; rotation/scale have no terminal-native equivalent. Nested
+  transforms cascade the same way nested CSS `transform`s do, on every
+  backend. Scope not built in this PR (documented, not hidden):
+  `transform-origin`/pivot customization, hit-testing under transform,
+  rotation/scale for the opt-in `Backdrop` lane, `Backdrop`'s opacity (its
+  pipeline draws with blending disabled entirely, a real pipeline change
+  unlike the other lanes' plain color multiply), and per-field mutation
+  setters in the C/Python bindings (which expose no per-field setters for
+  any property today, not just this one).
 - **`Badge` finished to 3/3 backends (#580, P0 of the shadcn/ui coverage
   review, #276/#577).** `mikui-wgpu`'s `"badge"` `NodeKind::Custom` node
   (`bridge::builtins::BadgeRenderer`, #192) had no `mikui-web`/
@@ -339,10 +629,190 @@ breaking changes can land on minor bumps).
   a drift test regenerating and asserting it matches, plus an explicit
   N/A column for the `console` backend (no DOM/CSS or GPU scene to extract
   comparable structured data from) rather than a silent omission.
+
+### Added
+- **A node can now carry a static per-node transform — rotation, uniform
+  scale, and opacity — independent of any animation system (#267).**
+  `Node` gains a `transform: Transform` field; `AppTree::set_rotation`/
+  `set_scale`/`set_opacity` follow #177's no-op-on-equal, no-per-frame-
+  allocation setter contract, so a host can drive a rotation from live
+  state every frame (e.g. a needle-style indicator) with no interpolation
+  and no allocation. `mikui-wgpu` applies rotation/scale/opacity on the
+  CPU side for the triangle (`Quad`/`Text`/`Icon`), `Image`, and `Shadow`
+  render lanes — no shader change for rotation/scale on the triangle/Image
+  lanes, a one-line `image.wgsl` fragment multiply for `Image`'s opacity.
+  A `Quad`'s opacity is applied to the fragment shader's own *final*
+  composited alpha (both the plain-fill and the combined fill+stroke
+  case), not pre-multiplied into `color`/`stroke_color`'s own alpha —
+  pre-multiplying is only exact for a plain fill; a combined fill+stroke
+  quad's "stroke over fill" compositing is non-linear in its two input
+  alphas, so scaling them independently before compositing does not scale
+  the result by the same factor. **Review follow-up, five more bugs:**
+  (1) a sharp-cornered (zero-radius) `Quad`'s fill and stroke used to draw
+  as separate hard-edged geometry sharing the fill's own outer boundary —
+  two independently alpha-blended draws of that shared border compounded a
+  node's opacity instead of applying it once (opaque fill+stroke at
+  opacity `0.5` read border alpha `0.75`, not `0.5`, while the fill-only
+  interior stayed correct). Fixed by routing the zero-radius-*with-stroke*
+  case through the same combined fill+stroke SDF shape the rounded case
+  already used (the SDF math degenerates exactly to a sharp box at radius
+  `0`, so no shader change is needed) — a zero-radius *fill-only* `Quad`
+  has no second draw to overlap it, so it keeps the cheap hard-edged path.
+  (2) a rounded `Quad`'s (or now, a stroked sharp-cornered one's) AA
+  feather needs real geometry past its true edge to shade — a fixed
+  1-logical-pixel margin baked in *before* the active transform's own
+  scale (and device pixel ratio) is applied to the vertex position. A
+  scaled-down node (or a sub-`1.0` device pixel ratio, e.g. a zoomed-out
+  browser tab) shrinks that already-fixed margin right along with the
+  shape, so a pixel just past the true edge that should still get real
+  partial coverage can end up with no rasterized geometry at all — not a
+  quantization error, a hard, silent clip of real coverage (at scale
+  `0.25`, a pixel that should read ~15–20% coverage was fully omitted).
+  Fixed by sizing the margin as `1.0 / (device_pixel_ratio * node_scale)`
+  (floored at the original `1.0`, so nothing shrinks below what every
+  pre-#267 caller already shipped), threaded into tessellation alongside
+  the `transform` that already reaches `gui_vertices`. `render::shadow`'s
+  own analogous device-pixel-ratio-only margin had the identical gap for
+  the same reason and gets the same fix. (3) `image.wgsl`'s per-fragment
+  rounded-corner AA had the same fixed-local-unit problem as (2), but in
+  its coverage ramp's *width* rather than its geometry padding — `Image`'s
+  SDF clip has no separate padded geometry at all (the textured quad
+  already covers its own bounding box), so the symptom was different: a
+  scaled-up node blurred its rounded corners outward (a pixel a couple of
+  screen pixels past the true scaled edge still read partial coverage,
+  visibly blurry on an enlarged image) and a scaled-down one narrowed the
+  ramp down into a near-hard alias (a sub-screen-pixel-wide transition,
+  visibly jagged) instead of a smooth ~1px fringe either way. Fixed the
+  same way `ui_triangles.wgsl`'s `quad_color` already measures its own
+  feather (#496): `fwidth(local_pos)` gives the real local-units-per-
+  screen-pixel ratio at each fragment, so dividing the signed distance by
+  it before the ramp keeps the transition pinned to ~1 screen pixel
+  regardless of scale or device pixel ratio — no CPU-side change, since
+  `local_pos`/`rect_size` already stay in the box's own unscaled local
+  space for the SDF's sign test to stay correct under rotation.
+  (4) `tessellation.rs`'s public, documented ADR-0006 "escape hatch"
+  (`tessellate_scene`/`tessellate_scene_with_text`/`tessellate_primitives`/
+  `WgpuRenderer::tessellate`) used to skip `Primitive::PushTransform`/
+  `PopTransform` outright, so a host calling it directly on a transformed
+  scene always got back full-size, untransformed geometry — a real
+  divergence from what the real GPU dispatchers draw for the identical
+  scene (a quad inside a `set_scale(node, 0.0)` scope rendered at its full
+  original size instead of collapsing). Fixed by giving this entry point
+  its own internal transform stack, driven through the same
+  `render::apply_transform_primitive`/`apply_clip_primitive` the real
+  dispatchers already use, so composition order can't drift between the
+  two paths. `GuiTriangle` gains `local_points` (the pre-transform
+  coordinates `QuadAA`'s SDF test reads — kept exact under rotation,
+  since baking the transform into `points` never touches this field) and
+  `opacity` (carried separately from `color`/`stroke_color`, for the same
+  non-linear-FillStroke-compositing reason as the base feature's own
+  opacity field, above); `points` itself becomes the final, already-
+  transformed position a host can rasterize directly, with no further
+  transform step of its own needed. A `PushClip`/`PushSelectionPass`
+  pushed inside this entry point's own active transform scope now maps
+  its rect through that transform before narrowing, matching
+  `apply_clip_primitive`'s own axis-aligned-bounding-box precision under
+  rotation, and exact under a pure scale — clipping against the stale,
+  untransformed rect (an earlier cut of this fix) narrowed correctly only
+  for a clip pushed *inside* the same scope it bounds, and silently wrong
+  for the common "ancestor `ScrollArea` clip around a scaled child"
+  shape. (5) A tree's root node accepted `set_rotation`/`set_scale`/
+  `set_opacity` (they operate on any `NodeId`, root included — no
+  special-case excluded it) but the root's own transform was never
+  actually applied on any of the three backends: `mikui-wgpu`'s walker
+  started painting from `root.children` directly, bypassing the
+  push/pop transform bracket every other node goes through;
+  `mikui-web`'s `render_tree` built its top-level wrapper `<div>` with no
+  transform applied to it at all; `mikui-console`'s cascade always seeded
+  at opacity `1.0` regardless of what the root itself carried. Fixed on
+  all three: the wgpu walker now brackets the root's own `walk_children`
+  call exactly like `walk_node` does for any other node, pivoting on the
+  viewport's own center (the root never has a laid-out rect of its own to
+  center on instead — same CSS `transform-origin: 50% 50%` default the
+  web backend already assumes); the web backend applies `transform_css`
+  to the wrapper itself, through the same merge-not-replace helper
+  (`merge_style`, newly extracted from `render_node`'s own inline logic so
+  the merge rule itself can be unit tested natively) that already protects
+  a `NodeKind::Custom` element's own inline style; the console backend
+  seeds its cascade with the root's own `transform.opacity` instead of a
+  hardcoded `1.0` (rotation/scale stay the documented no-ops they always
+  were there).
+  **Disclosed, not fixed (unrelated to any of the five bugs above,
+  pre-existing, out of this round's scope):** a
+  default-themed `Card`'s `slug`-feature chrome (#141) pushes its fill and
+  border as two separate `PlacedVectorPath`s whose outer contours
+  coincide exactly — if that lane's own coverage test applies independent
+  per-path AA at that shared boundary, the same double-composite class of
+  bug could apply there too, just on the Slug/vector2d-wgpu lane instead
+  of `ui_triangles.wgsl`; `tessellation::push_text_cell`'s bitmap-text glow
+  halo likewise draws fully underneath its own opaque core, which can
+  read a few percent brighter than intended for a semi-transparent glyph
+  edge pixel. Neither was named by this round's review, both predate
+  #267, and neither is a `Quad`-lane bug. The opt-in `VectorPath`/Slug-glyph lanes
+  (used by `slug`-feature text and a default-themed `Card`'s own
+  fill/border) now apply rotation and uniform scale too, not just opacity
+  — review follow-up: since `slug` is a default feature, the earlier cut of
+  this PR left rotation/scale broken for mikui's *own default
+  configuration* (`set_scale(card, 0.0)` left a Card's fill/border fully
+  visible while only its shadow/bitmap children collapsed; rotation
+  likewise separated a Card's chrome from its contents and left Slug text
+  fixed in place). `VectorPath`/`PlacedStroke` fold the active rotation
+  straight into the path's own local `VectorPath::transform` (re-encoded
+  fresh every frame, so this needs no new adapter capability); a
+  pre-encoded Slug glyph blob has no such per-frame hook, so it instead
+  gained a new `rotation` field threaded through to a small `slug.wgsl`
+  vertex-shader change (`GpuGlyph`'s previously-always-`0.0` pad float).
+  Both lanes also now skip a primitive/glyph outright once the active
+  transform's own scale factor collapses toward zero, rather than feeding
+  a near-zero divisor into the shader — gated on the transform's own
+  factor, not the combined placement scale, so an untransformed call site
+  can't change behavior for a pre-existing glyph/path whose own placement
+  scale happened to already be tiny. A Slug glyph's small-text
+  baseline-snap threshold now scales with the active transform too, so a
+  node-scaled-up small font stops snapping and a scaled-down large one
+  starts. A clip (`ScrollArea`/`TextField`) pushed inside
+  an active rotation/scale scope now narrows against the *transformed*
+  box, not a stale untransformed one — exact under a pure scale; under
+  rotation, the tightest axis-aligned bounding box, since a GPU scissor
+  can't itself rotate (so a rotated clip's content can still paint into
+  the bounding box's corners, and a `TextField`'s selection passes split
+  along that same looser bound). `mikui-web` sets rotation/scale/opacity
+  as an inline CSS `transform`/`opacity` style, merged into (never
+  replacing) whatever inline style a `NodeKind::Custom` renderer's own
+  element already carries — note the CSS path also composites a
+  transformed subtree's opacity as one group (CSS semantics), while
+  `mikui-wgpu` multiplies each primitive's own alpha independently, so
+  overlapping children under partial opacity can render differently
+  between the two backends. The inline opacity is a `calc(var(--mikui-
+  disabled-opacity, 1) * …)` expression, not a plain number (review
+  follow-up): an inline `style` always outranks a class/pseudo-class rule
+  in CSS specificity, so a disabled `Button`/`TextField`'s own CSS dim
+  (`styles.css`'s `button.btn:disabled`/`.text-field:disabled`, which now
+  set that same custom property rather than `opacity` directly) would
+  otherwise be replaced outright by `set_opacity` instead of composing
+  with it — nudging a disabled control's opacity from `1.0` to `0.99` used
+  to render it *more* opaque than its disabled dim alone, and restoring
+  `1.0` made the dim vanish entirely. `mikui-console` dims a `Text`/`Image` row
+  (`crossterm::Attribute::Dim`) when the *cascaded* opacity of a node and
+  all of its ancestors drops below `1.0` — its only representable piece of
+  the primitive; rotation/scale have no terminal-native equivalent. Nested
+  transforms cascade the same way nested CSS `transform`s do, on every
+  backend. Scope not built in this PR (documented, not hidden):
+  `transform-origin`/pivot customization, hit-testing under transform,
+  rotation/scale for the opt-in `Backdrop` lane, `Backdrop`'s opacity (its
+  pipeline draws with blending disabled entirely, a real pipeline change
+  unlike the other lanes' plain color multiply), and per-field mutation
+  setters in the C/Python bindings (which expose no per-field setters for
+  any property today, not just this one).
 - **New `WebPlatformHost`: a real `mikui_core::platform::PlatformHost` implementation for `mikui-web` (#220), closing the gap #206 deliberately left open (see ADR 0009 — `mikui-core` ships only the trait + `NoopPlatformHost`).** Backed by `navigator.clipboard` (`writeText`/`readText`) for `copy_to_clipboard`/`copy_to_clipboard_then`/`paste_from_clipboard`, and `navigator.share` for `share`. Lives in a new `mikui_web::platform` module, exported as `mikui_web::WebPlatformHost`, and is not gated behind the `webgpu` feature — applications using the default DOM backend can wire it into `Button::on_press` the same way `PlatformHost`'s own module doc shows. Distinct from `crate::canvas`'s private, `webgpu`-feature-only `WebClipboardHost` (#447), which stays scoped to routing the WebGPU `<canvas>` path's own hand-rolled `TextField` Ctrl/Cmd+C/X/V and is left untouched. `wasm-bindgen-futures` moves from an optional, `webgpu`-only dependency to an unconditional one, since the new host awaits `Promise`s the same way; `web-sys` gains the `ShareData` feature for `Navigator::share_with_data`. `paste_from_clipboard` checks `Clipboard::readText` is actually present before calling it — Firefox has long shipped `navigator.clipboard`/`writeText` without `readText` for ordinary web content, and the unconditional call used to throw a JS `TypeError` there instead of reporting it through the callback as documented.
 - **`Badge`, `Toggle`, `Slider`, and `SegmentedSelect` added to `examples/shadcn-parity`'s fixture and `examples/native-showcase`'s pinned-shape test (#580/#598 review follow-up).** Four new row-builders in `examples/shadcn-parity/src/lib.rs` (`badges`/`toggles`/`sliders`/`toggle_groups`) follow the existing `card`/`buttons`/`inputs` pattern, appended after `scroll_area` in `canvas_root`, so all four now render in both the `mikui.html` DOM pane and the `webgpu.html` canvas pane of the parity fixture, and in `examples/native-showcase`; `native-showcase`'s own pinned-shape test grew matching `NodeKind::Custom` assertions for each new row. `shadcn.html` also gained real, hand-vendored shadcn/Radix reference markup for all four (verified against the pinned `badge.tsx`/`toggle-group.tsx`/`switch.tsx`/`slider.tsx` sources and `cn()`/`tailwind-merge`'s own real output, not hand-concatenated classes), and `parity-targets.mjs` gained matching `TARGETS` entries for Badge (6 variants) and ToggleGroup (4 items) — both now show zero computed-style mismatches under `compare-computed-styles.mjs` across all 8 theme/width/focus combinations. Switch and Slider are listed in `NOT_COMPARABLE` instead: both swap a native interactive primitive (`<input type="checkbox">`/`<input type="range">`) for Radix's own custom-primitive DOM shape, the same native-vs-custom divergence already documented for ScrollArea's scrollbar/thumb. Reaching zero mismatches also required two library-level `crates/web/styles.css` fixes, not just fixture-local CSS: new `.toggle`/`.toggle-input`/`.slider` rules give the native checkbox/range controls a themed `accent-color` instead of the browser's default blue, and `.segmented-select-option`'s box model was rewritten (explicit `height`/`font-size`/`line-height` matching real `toggleVariants`' `size="default"`, instead of unwanted vertical padding plus an inherited font-size) — both affect every `mikui-web` consumer, not just this fixture.
 
 ### Fixed
+- **`mikui-wgpu`'s `Outline` button hover/active fill always applied the light-theme `accent` recipe, never real shadcn's dark-mode `dark:hover:bg-input/50` tint, regardless of which theme instance was actually active — and, review round 2, resolved that tint for the wrong `BlendSpace`/backdrop too (#492).** `WgpuTheme::button_style`'s `ButtonVariant::Outline` arm hardcoded `active_fill: self.tokens.accent` unconditionally — the original bug this issue was filed against (an inverted, near-solid `primary`-filled pill) was already fixed by #509, but #509's own fix left the *light-only* half of shadcn's hover recipe applied in every theme, the mirror image of `idle_fill`'s pre-existing `dark`-only gap (`theme.rs`'s own adjacent comment). `active_fill` now `lerp`s between `accent` (the light endpoint) and an `input`-tinted `/50` fill (the dark endpoint, same `linear_alpha_for_srgb_blend` derivation `idle_fill` already uses for its own `/30` tint) using `input_idle_fill_opacity` — the same 0.0-light/1.0-dark scalar `idle_fill` reads — as the blend factor, so a dark theme now gets the real `dark:hover:bg-input/50` recipe instead of `accent`. Also fixes `active_stroke`, previously a stray `tokens.surface` literal with no shadcn class backing it: shadcn's hover classes never touch border color, so it now tracks `idle_stroke` unchanged through the hover state.
+  **Review round 2** caught that the first round's fix hardcoded `linear_alpha_for_srgb_blend`'s correction against a fixed `BlendSpace::Linear`/`tokens.card_fill` assumption for *both* `idle_fill` and `active_fill` — correct for this renderer's native GPU blend over a `Card`-nested button, but wrong for `mikui-web`'s `BlendSpace::SrgbDirect` canvas path (that correction under-corrected the alpha there, rendering the dark-theme hover tint as ~`rgb(26,26,26)` instead of the correct ~`rgb(40,40,40)`, confirmed by a new rendered-pixel test) and wrong for any button that isn't actually sitting on a `Card`. `WgpuTheme::button_style` is now a thin wrapper around a new, public `button_style_for_blend_space(variant, size, blend_space, backdrop)`, mirroring the existing `input`/`input_and_blend_space` split for `InputStyle`'s own analogous `input`-tinted fill — `walker::resolve_button_colors` (the real tree-walk paint path, shared by `render_button` and `conformance.rs`'s snapshot builder) now calls the new method with its own already-live `blend_space`/`backdrop`, while every other `button_style` call site (`components::button`/`button_with`, `chip_group`, `UiBuilder::number_row`'s stepper buttons) stays on the context-free default, since each either has no real backdrop/blend_space to offer or resolves a variant (`Default`/`Ghost`) whose fill doesn't depend on either. Regenerates `examples/shadcn-parity/oracle/COVERAGE.md`'s one affected cell (`wgpu/dark/button-outline/fill`, a pre-existing known `FAIL` against the oracle, alpha byte `2` → `1`) — direct evidence the real backdrop now reaches the parity fixture's own bare-page `Outline` button, previously miscomputed against a `Card` backdrop it isn't actually nested in.
+  Real shadcn's `shadow-xs` idle elevation (also part of this variant's recipe) is deliberately left unimplemented — the issue's own scope note explicitly frames this as "evaluate ... or whether that's acceptable to drop," and dropping it here isn't a faithfulness call (adding it genuinely would be more faithful: `Outline` really is the one Button variant shadcn gives a shadow, and this crate already has the `Shadow`/`ShadowStyle` rendering infrastructure `Card`'s own elevation uses) but a scope one — wiring a new `shadow` field through both real paint paths for a barely-visible 1px/5%-alpha effect is disproportionate to this fix's actual bug, a hover-fill color token.
+- **`mikui-wgpu`'s `Destructive`/`Secondary`/`Ghost` button variants painted a visible border shadcn's reference never has (#529).** `WgpuTheme::button_style` set each variant's `idle_stroke`/`active_stroke` to a non-transparent, border-colored token (`destructive`/`destructive_foreground` for `Destructive`, `border.with_alpha(0.24)` for `Secondary`, `border.with_alpha(0.22)`/`primary_ring` for `Ghost`), relying on the color's own alpha to make the stroke read as invisible rather than being an actual "no paint" sentinel — `render_button`/`button_with` draw `style.*_stroke` unconditionally for every variant. `Default` had the exact same bug, fixed in #506 round 7 by setting both fields to `Color::TRANSPARENT` (`examples/shadcn-parity/mikui.css`'s `.btn.parity-btn { border: none; ... }` is the base rule for every variant; only `.btn-outline.parity-btn` adds a real border). This applies the same `Color::TRANSPARENT` fix to the other three variants' `idle_stroke` and `active_stroke`, matching `Default`'s/`Link`'s own borderless convention; `Outline`'s own visible border, and every variant's `focus_ring_color` (a separate field), are both untouched. Not ground-truth-verified against a live-rendered `examples/shadcn-parity` screenshot this round — the fix matches `mikui.css`'s base rule and `Default`'s own prior fix, not a new real-Chrome pixel sample.
+- **Caret blink didn't restart on a successful clipboard cut/paste, or on a click-driven caret reposition within an already-focused field, on either backend (#459, independent review of #458/#425/#444).** Two gaps, fixed identically on both `mikui-wgpu::WgpuApp` and `mikui-web::canvas::CanvasApp`, both pre-existing on native since before #425/#444 ported the blink to web (clipboard since #451, click-reposition since #446) — web now matches native's own gaps exactly, so closing them here is parity, not a regression from the port. (1) `apply_clipboard_paste_to_core`/`delete_focused_text_field_selection_if_unchanged` (native) and their web `paste_into_focused_text_field_if_unchanged`/`delete_focused_text_field_selection_if_unchanged` equivalents never reset the blink anchor once their mutation actually applied — a cut/paste landing on the blink's hidden half left the caret invisible right where the user's attention is. Native's `try_clipboard_shortcut` callback closures can only close over a cloned `Rc<RefCell<Mikui>>`, never `&mut WgpuApp`, so they can't call `self.restart_caret_blink()` directly; the first pass instead checked a local `dirty` flag once, immediately after dispatch, which only restarted the blink for a host whose callback already happened to fire synchronously (true of every native host this crate ships, but `PlatformHost`'s own doc explicitly permits a host to defer completion arbitrarily) — a follow-up review reproduced the deferred-completion miss for both cut and paste, including a callback firing a full tick later, and rejected documenting it as an accepted limitation. Fixed with a new shared `Rc<Cell<bool>>` field, `caret_blink_restart_pending`: the callback sets it on a successful mutation, and a new `drain_pending_caret_blink_restart` helper reads-and-clears it, both right after dispatch (the synchronous case) and again on every subsequent `on_about_to_wait_tick` (the deferred case) — so the restart (and an accompanying redraw request) fires exactly once whenever the callback actually resolves, not only when it resolves before the dispatching call returns. New native tests cover this with a `DeferredPlatformHost` test double that captures its callback instead of invoking it, for both Ctrl/Cmd+X and Ctrl/Cmd+V. Web resets inside `spawn_clipboard_cut`/`spawn_clipboard_paste`'s own async callback directly — it closes over `Rc<RefCell<CanvasApp>>`, not just the tree, so it can call `app.restart_caret_blink()` itself whenever it fires, sync or deferred, with no equivalent gap to begin with. Ctrl/Cmd+C, which never mutates, is untouched. (2) `begin_text_field_drag`'s click-to-caret, `extend_text_field_drag_selection`'s drag-extend, and `select_word_at_text_field_click`/`select_all_at_text_field_click`'s double-/triple-click selection all move the caret within an already-focused field without changing focus itself — so `handle_text_field_focus_click`'s own `changed && newly_focused` blink-restart gate never fired for any of them. All four now restart the blink keyed on `AppTree::set_text_field_value`'s own `bool` return (did the caret/value/anchor actually change), not a blanket reset on every click — a click that lands exactly where the caret already is leaves a still-running blink phase alone. Both backends gain a shared `restart_caret_blink` helper (`WgpuApp`/`CanvasApp` respectively) consolidating what were previously duplicated inline resets at each call site; the text-field focus-ring fade (#457) is deliberately *not* wired through it — only an actual focus transition still restarts that fade, same as before. Native coverage: new unit tests drive the real `handle_mouse_press`/`handle_mouse_release`/`try_clipboard_shortcut` entry points for the clipboard, single-click-reposition, and double-/triple-click cases; the drag-extend case calls `begin_text_field_drag`/`extend_text_field_drag_selection` directly, mirroring the existing #446 drag test's own established pattern. Covers both gaps plus the no-op case (a click/drag that doesn't actually move the caret, and a copy/rejected cut/empty paste that doesn't mutate). Web: `canvas::CanvasApp` has no test-constructible instance (the module compiles only under `cfg(target_arch = "wasm32", feature = "webgpu")`, and CI's own wasm32 `mikui-web` test-compile step never passes `--features webgpu` at all, so it never touches this module either — see that module's own header comment), so this fix is verified only by a local `cargo clippy -p mikui-web --target wasm32-unknown-unknown --features webgpu --lib` pass, a local `cargo test -p mikui-web --target wasm32-unknown-unknown --features webgpu --no-run` compile check, and exact structural mirroring of native's now test-covered logic — no test or browser run exercises the web click/clipboard blink restart itself; a manual click/cut/paste smoke against `examples/shadcn-parity/webgpu.html` would close that gap but is left as a known one here, same as the #580/#598 Slider fix below already documents for a different browser-only gap.
 - **DOM `Slider` could never actually reach an off-grid `min`/`max` endpoint through drag or keyboard, silently diverging from the rest of the application's own state (#580/#598 review follow-up, `crates/web/src/render.rs`).** A native `<input type="range">`'s own value-sanitization algorithm snaps an assigned value to the nearest point on the step grid measured from `min` — including `max` itself, when `max - min` isn't an exact multiple of `step` (e.g. `min=0, max=10, step=3`: grid points are `0, 3, 6, 9`, so the browser silently rewrote an assigned `10` down to `9`). `mikui_core::headless::Slider::snap` deliberately never snaps `min`/`max` so `End`/`jump_to_max`/a full-width drag can always reach the real endpoints on every backend — `render_slider` now sets `step="any"` unconditionally (not just on grids a tolerance heuristic classified as "uneven": that heuristic itself was a second review-round bug, see below) and replays `ArrowLeft`/`ArrowRight`/`ArrowUp`/`ArrowDown`/`PageUp`/`PageDown`/`Home`/`End` through `mikui_core::components::slider`'s own entry points unconditionally too, writing the result straight back into the control. A new browser test (`crates/web/tests/slider_off_grid_endpoint.rs`) covers initial render, drag, and keyboard reachability — CI currently only compiles `mikui-web`'s wasm-bindgen-test suites (`--no-run`), it does not execute them in a real browser yet, so this one still needs a local `wasm-pack test --headless --firefox crates/web` (or `--chrome`) run to verify.
 - **The grid-alignment classifier the previous fix used to decide `step="any"` had its own false negative (#580/#598 review round 2, `crates/web/src/render.rs`).** For `min=0, max=10.0005, step=1`, the endpoint gap (`0.0005`) fell below the classifier's `1e-3`-scaled tolerance, so it called the grid "aligned" and trusted the native `step="1"` — which then silently capped the control at `10.0`, short of the tree's real `10.0005` max. Fixed not by tuning the tolerance but by removing the classifier entirely: `render_slider` sets `step="any"` and installs the keyboard replay on every slider now, aligned or not, so there is no "is this grid even?" question left to get wrong. A new regression test (`a_max_a_hair_past_the_last_even_step_still_reaches_its_real_value`) covers the exact reported `min`/`max`/`step` triple.
 - **An explicit `width` on a labeled `Toggle` dropped its label's layout reservation on wgpu instead of adding to it (#580/#598 review follow-up, `crates/wgpu/src/walker.rs`).** `measure_custom`'s `"toggle"` case computed `track_width + label_width` as the default reservation, but then an explicit `width` prop unconditionally replaced that *entire* sum rather than composing with it — `ToggleRenderer`/`toggle_with_label` always paint the label starting right after the track rect regardless of what `width` is, so a labeled toggle with an explicit width overlapped its own label with whatever sat after it. `measure_custom` now always adds the label width on top of the (possibly explicit) track width.
@@ -462,6 +932,54 @@ breaking changes can land on minor bumps).
   placeholder once the hook returns — confirming the swap-back, not just the swap-in. Both tests were
   confirmed to fail without the fix; the reentrant test was additionally confirmed to fail with only the
   swap-back half of the fix removed, isolating that it exercises more than the swap-in alone.
+
+### Added
+- **A node can now carry a static per-node transform — rotation, uniform
+  scale, and opacity — independent of any animation system (#267).**
+  `Node` gains a `transform: Transform` field; `AppTree::set_rotation`/
+  `set_scale`/`set_opacity` follow #177's no-op-on-equal, no-per-frame-
+  allocation setter contract, so a host can drive a rotation from live
+  state every frame (e.g. a needle-style indicator) with no interpolation
+  and no allocation. `mikui-wgpu` applies rotation/scale/opacity on the
+  CPU side for the triangle (`Quad`/`Text`/`Icon`), `Image`, and `Shadow`
+  render lanes — no shader change for rotation/scale on the triangle/Image
+  lanes, a one-line `image.wgsl` fragment multiply for `Image`'s opacity.
+  A `Quad`'s opacity is applied to the fragment shader's own *final*
+  composited alpha (both the plain-fill and the combined fill+stroke
+  case), not pre-multiplied into `color`/`stroke_color`'s own alpha —
+  pre-multiplying is only exact for a plain fill; a combined fill+stroke
+  quad's "stroke over fill" compositing is non-linear in its two input
+  alphas, so scaling them independently before compositing does not scale
+  the result by the same factor. The opt-in `VectorPath`/Slug-glyph lanes
+  (used by `slug`-feature text and a default-themed `Card`'s own
+  fill/border) also multiply their own opacity in — a plain CPU-side alpha
+  multiply on a color each lane already computes, unlike rotation/scale
+  there, which would need a real `mikui-vector2d-wgpu` adapter pipeline
+  change. A clip (`ScrollArea`/`TextField`) pushed inside an active
+  rotation/scale scope now narrows against the *transformed* box, not a
+  stale untransformed one — exact under a pure scale; under rotation, the
+  tightest axis-aligned bounding box, since a GPU scissor can't itself
+  rotate (so a rotated clip's content can still paint into the bounding
+  box's corners, and a `TextField`'s selection passes split along that
+  same looser bound). `mikui-web` sets rotation/scale/opacity as an inline
+  CSS `transform`/`opacity` style — note this composites a transformed
+  subtree's opacity as one group (CSS semantics), while `mikui-wgpu`
+  multiplies each primitive's own alpha independently, so overlapping
+  children under partial opacity can render differently between the two
+  backends. `mikui-console` dims a `Text`/`Image` row
+  (`crossterm::Attribute::Dim`) when opacity drops below `1.0` — its only
+  representable piece of the primitive; rotation/scale have no
+  terminal-native equivalent. Nested transforms cascade the same way
+  nested CSS `transform`s do. Scope not built in this PR (documented, not
+  hidden): `transform-origin`/pivot customization, hit-testing under
+  transform, rotation/scale for the opt-in `VectorPath`/Slug-glyph/
+  `Backdrop` lanes (so a default-themed `Card`'s now-transform-aware
+  `Shadow` can visually detach from its still-axis-aligned `VectorPath`
+  fill/border under rotation), `Backdrop`'s opacity (its pipeline draws
+  with blending disabled entirely, a real pipeline change unlike the
+  other lanes' plain color multiply), and per-field mutation setters in
+  the C/Python bindings (which expose no per-field setters for any
+  property today, not just this one).
 
 ### Changed
 - **`TextField`'s builder-level `.html_id(...)` is renamed to `.id(...)`,
@@ -3886,6 +4404,49 @@ breaking changes can land on minor bumps).
   lint-clean one. Documentation-only; no behavioral impact, no code change.
 
 ### Tooling
+- **Label-gate the macOS `fmt`/`clippy`/`test` legs #608 added for #23
+  (#609).** #608 extended `fmt`, `clippy`, and the 18-leg `test` matrix to
+  `macos-latest` as well as `ubuntu-latest`, as #23's acceptance criteria
+  required — but those three jobs are not path-gated by the `changes` job
+  (only `build-release`, `msrv`, and the other expensive jobs are), so every
+  PR, including docs-only ones, started also running ~20 new macOS jobs on
+  top of the existing ~20 Linux ones. macOS runner-minutes bill at a higher
+  multiplier than Linux, and the new macOS `target/` caches compete with the
+  existing Linux caches for the repo's 10 GB cache limit. The repo's
+  `ci:full-matrix` label ("Run full OS matrix (macOS + Windows)") already
+  existed — `.agent-instructions.md` already has every agent-opened PR carry
+  it — but nothing in `ci.yml` read it; it was inert.
+  - `.github/workflows/ci.yml`'s `changes` job gains a second output,
+    `full-matrix`, computed the same fail-closed way as its existing `code`
+    path filter: `push` (main) always reports `true` (the post-merge
+    push-to-main full run is the backstop and must never be gate-skipped);
+    for `pull_request`, it mirrors whether `ci:full-matrix` is applied.
+  - `fmt`, `clippy`, and `test` each compute their `strategy.matrix.os` list
+    from that output — `["ubuntu-latest"]` when the gate is off, `
+    ["ubuntu-latest","macos-latest"]` when it's on — the dynamic-matrix
+    pattern, not a per-instance `if:`. GitHub Actions does not expose the
+    `matrix` context to a job-level `if:` at all (confirmed via
+    `actionlint`, which rejects it outright), so the gate has to live in
+    which values the matrix is given, not in a condition evaluated after
+    the fact. When the gate is off, the `macos-latest` job instance is
+    never created — it does not run and get skipped, it does not exist.
+  - `on.pull_request.types` gains `labeled`/`unlabeled` alongside the
+    implicit default (`opened`/`synchronize`/`reopened`): applying the
+    label on an already-open PR, per the `.agent-instructions.md`
+    convention of opening the PR first and then running
+    `gh pr edit --add-label ci:full-matrix`, now itself triggers a run that
+    picks the label up immediately instead of waiting for the next push.
+  - Linux legs are unaffected either way: the `ubuntu-latest` matrix entry
+    is present in both branches of the computed list.
+  - **Before/after (per PR):** a docs-only PR without `ci:full-matrix`
+    applied: 45 → 25 jobs (the 20 macOS `fmt`/`clippy`/`test` legs no longer
+    run). A code PR without the label: 55 → 35 jobs, same 20-job saving. Any
+    PR that carries `ci:full-matrix` — every agent-opened PR, per
+    `.agent-instructions.md` — is unchanged at 45 or 55 jobs: full
+    cross-platform coverage is preserved exactly as #608 landed it. No
+    change to required-status-check names (`fmt (macos-latest)` etc. are
+    unchanged strings — see #608's mapping table — they simply don't appear
+    on an unlabeled PR's check list rather than appearing and being skipped).
 - **`cargo doc -D warnings` CI gate closes the rustdoc-link drift gap (#127).**
   The existing `test-doc` job runs `cargo test --workspace --doc --locked` but
   never builds docs with `-D warnings`, so broken intra-doc links (links to

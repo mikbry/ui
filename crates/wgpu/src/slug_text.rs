@@ -208,6 +208,10 @@ pub fn place_slug_run(
                     // grid regardless of this run's font size — see
                     // `PlacedSlugGlyph::snap_baseline`'s own doc.
                     snap_baseline: run.hinting != HintingMode::None,
+                    // #267: scene-build time has no active-transform
+                    // knowledge yet — the render-time `scene_slug_glyphs`
+                    // seam is where a non-zero value gets set.
+                    rotation: 0.0,
                 });
             }
             // `sfnt_face` was `Some` but extraction failed with a typed
