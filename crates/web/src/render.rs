@@ -1626,14 +1626,24 @@ fn render_tabs(
     // #581 review round 6: "DOM Tabs expose `tab`/`tablist` roles, but
     // their panels are plain `div`s with no accessible relationship to
     // the triggers." Each trigger/panel pair gets a stable, unique `id`
-    // pair derived from this `"tabs"` node's own `NodeId` (unique within
-    // one mounted tree, the same scoping `sync_tabs`'s own
-    // `node_index`/`node_generation` already relies on) plus its tab
+    // pair derived from this `"tabs"` node's own `NodeId` plus its tab
     // index — set here on the trigger (`id` + `aria-controls`), and read
     // back from the trigger by [`wire_tabs_panel_aria`] once the panel
     // siblings exist to apply the matching half (`id` + `role="tabpanel"`
     // + `aria-labelledby`) — see that function's own doc for why it has
     // to run as a separate, later pass.
+    //
+    // Review round 7: a `NodeId` alone is only unique *within* one
+    // mounted `AppTree` — two independent `Mikui`/`WebApp` mounts on the
+    // same page can and do allocate the same `(index, generation)` for
+    // their own first `Tabs`, exactly the same collision
+    // `render_radio_group`'s own `mount_id` fix already documents for
+    // `name`. A second mount's `aria-controls`/`aria-labelledby` would
+    // then resolve into the *first* mount's DOM subtree. Folding in
+    // `owner`'s own heap address, stable for this mount's whole lifetime
+    // and never shared with another live mount, makes the id unique per
+    // mount, not just per node — see [`tabs_trigger_id`]'s own doc.
+    let mount_id = Rc::as_ptr(owner) as usize;
     let node_index = id.index();
     let node_generation = id.generation();
 
@@ -1654,10 +1664,15 @@ fn render_tabs(
                 "false"
             },
         )?;
-        button.set_id(&tabs_trigger_id(node_index, node_generation, tab_index));
+        button.set_id(&tabs_trigger_id(
+            mount_id,
+            node_index,
+            node_generation,
+            tab_index,
+        ));
         button.set_attribute(
             "aria-controls",
-            &tabs_panel_id(node_index, node_generation, tab_index),
+            &tabs_panel_id(mount_id, node_index, node_generation, tab_index),
         )?;
         // Review follow-up: roving `tabindex` (W3C APG "Tabs" pattern)
         // — only the active trigger is reachable via a plain Tab
@@ -1733,25 +1748,36 @@ fn tabs_trigger_class(active: bool) -> &'static str {
 }
 
 /// Stable DOM `id` for a `"tabs"` node's trigger at `tab_index` (#581
-/// review round 6) — derived from the node's own `(index, generation)`,
-/// the same scoping [`sync_tabs`]'s own `node_index`/`node_generation`
-/// parameters already use, so it's unique across every `Tabs` instance
-/// in one mounted tree. [`render_tabs`] sets this directly; it's also
-/// embedded (indirectly, via [`tabs_panel_id`]) in that same trigger's
-/// own `aria-controls`, read back from the live DOM by
-/// [`wire_tabs_panel_aria`]. Not unique across *two separately mounted*
-/// `Mikui` trees on the same page — same boundary `render_text_field`'s
-/// own caller-supplied `field.id` already has, since nothing in this
-/// crate currently scopes DOM ids per app instance.
-fn tabs_trigger_id(node_index: u32, node_generation: u32, tab_index: usize) -> String {
-    format!("mikui-tabs-{node_index}-{node_generation}-trigger-{tab_index}")
+/// review round 6; mount-scoped in round 7) — derived from `mount_id`
+/// (the owning `AppTree`'s own heap address, [`render_radio_group`]'s
+/// own `mount_id` fix) plus the node's own `(index, generation)`, the
+/// same scoping [`sync_tabs`]'s own `node_index`/`node_generation`
+/// parameters already use. Unique across every `Tabs` instance in every
+/// currently-mounted tree on the page, not just within one tree — round
+/// 6 originally scoped this to `(index, generation)` alone, which two
+/// independent mounts can and do collide on for their own first `Tabs`.
+/// [`render_tabs`] sets this directly; it's also embedded (indirectly,
+/// via [`tabs_panel_id`]) in that same trigger's own `aria-controls`,
+/// read back from the live DOM by [`wire_tabs_panel_aria`].
+fn tabs_trigger_id(
+    mount_id: usize,
+    node_index: u32,
+    node_generation: u32,
+    tab_index: usize,
+) -> String {
+    format!("mikui-tabs-{mount_id}-{node_index}-{node_generation}-trigger-{tab_index}")
 }
 
 /// Stable DOM `id` for a `"tabs"` node's panel at `tab_index` (#581
-/// review round 6) — see [`tabs_trigger_id`]'s own doc for the scoping
-/// this mirrors.
-fn tabs_panel_id(node_index: u32, node_generation: u32, tab_index: usize) -> String {
-    format!("mikui-tabs-{node_index}-{node_generation}-panel-{tab_index}")
+/// review round 6; mount-scoped in round 7) — see [`tabs_trigger_id`]'s
+/// own doc for the scoping this mirrors.
+fn tabs_panel_id(
+    mount_id: usize,
+    node_index: u32,
+    node_generation: u32,
+    tab_index: usize,
+) -> String {
+    format!("mikui-tabs-{mount_id}-{node_index}-{node_generation}-panel-{tab_index}")
 }
 
 /// Applies `role="tabpanel"` + `id` + `aria-labelledby` to every panel
@@ -1796,7 +1822,44 @@ fn wire_tabs_panel_aria(wrapper: &Element) {
         if let Some(trigger_id) = trigger.get_attribute("id") {
             let _ = panel.set_attribute("aria-labelledby", &trigger_id);
         }
+        // #581 review round 7: "Pressing Tab from a DOM tab trigger
+        // skips panels whose content is plain text." A `role="tabpanel"`
+        // this function just applied is still invisible to sequential
+        // Tab navigation unless *something* inside it (or the panel
+        // itself) is in the tab order — a panel whose content is e.g. a
+        // bare `Text` (no button/field/link of its own) left a keyboard
+        // user with no way to ever read it after landing on its trigger.
+        // W3C APG's own "Tabs" pattern: give the tabpanel itself
+        // `tabindex="0"` whenever it has no focusable content of its
+        // own. A panel that *does* contain a focusable control (a
+        // `TextField`, `Button`, etc.) is left alone — that control is
+        // already the panel's own Tab stop.
+        if !panel_has_focusable_content(&panel) {
+            let _ = panel.set_attribute("tabindex", "0");
+        }
     }
+}
+
+/// Whether `panel` contains at least one element a plain Tab keystroke
+/// can land on — used by [`wire_tabs_panel_aria`] (#581 review round 7)
+/// to decide whether the panel itself needs `tabindex="0"`. Mirrors the
+/// standard native-focusable-element list (anchors with an `href`,
+/// un-disabled form controls) plus anything this crate itself ever puts
+/// a non-negative `tabindex` on (e.g. a `Tabs` bar's own active
+/// trigger, nested inside a panel) — `[tabindex]:not([tabindex="-1"])`
+/// alone would also match `tabindex="0"`, so it's written as `:not`
+/// rather than `[tabindex="0"]` to still catch any explicit non-`-1`,
+/// non-`0` value.
+fn panel_has_focusable_content(panel: &Element) -> bool {
+    panel
+        .query_selector(
+            "a[href], button:not([disabled]), input:not([disabled]), \
+             select:not([disabled]), textarea:not([disabled]), \
+             [tabindex]:not([tabindex=\"-1\"])",
+        )
+        .ok()
+        .flatten()
+        .is_some()
 }
 
 /// What a `Tabs` trigger's `onclick`/`onkeydown` handler asks

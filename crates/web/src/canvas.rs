@@ -1654,11 +1654,26 @@ impl CanvasApp {
         // for why a `Button` click still clears a stale Tab-focus ring even
         // though it changes nothing `handle_text_field_focus_click` cares
         // about, same as the native `WgpuApp::sync_focused_node_on_click`.
-        self.focused_node = clicked_keyboard_focus(self.core.tree(), focus_target);
+        self.set_focused_node(clicked_keyboard_focus(self.core.tree(), focus_target));
         if let Some(click) = click {
             self.fire_action(click, cursor);
         }
         self.rebuild_and_render();
+    }
+
+    /// The one place `self.focused_node` is ever assigned a *different*
+    /// value — every other write site in this file now goes through
+    /// this setter (#581 review round 7: "WebGPU Select stays expanded
+    /// when focus moves away" — canvas's own half of native's identical
+    /// `WgpuApp::set_focused_node`). Thin wrapper around the pure
+    /// [`set_focused_node`] free function below, split out the same way
+    /// [`close_focused_open_select`] already is, so round 7's own
+    /// regression test can exercise the real logic directly without
+    /// having to spin up a full `CanvasApp` (which needs a live WebGPU
+    /// device/surface this crate's plain `#[wasm_bindgen_test]`s, run via
+    /// `wasm-pack test --node`, don't have).
+    fn set_focused_node(&mut self, new_focus: Option<NodeId>) {
+        set_focused_node(self.core.tree_mut(), &mut self.focused_node, new_focus);
     }
 
     /// Move [`CanvasApp::focused_node`] to the next (`shift == false`) or
@@ -1721,7 +1736,7 @@ impl CanvasApp {
         if Some(new_focus) == self.focused_node {
             return self.scroll_into_view(new_focus);
         }
-        self.focused_node = Some(new_focus);
+        self.set_focused_node(Some(new_focus));
         // #416: `new_focus` may be a real, focusable node `focus_order`
         // found in `self.layouts`, but which currently sits scrolled out
         // of its ancestor `ScrollArea`'s own viewport — bring it on
@@ -2514,7 +2529,7 @@ impl CanvasApp {
         let Some(entry) = tab_in_entry(&order, arrived_from_after) else {
             return;
         };
-        self.focused_node = Some(entry);
+        self.set_focused_node(Some(entry));
         // #416 review follow-up: `entry` may sit scrolled out of its
         // ancestor `ScrollArea`'s own viewport — bring it on screen the
         // same way [`CanvasApp::apply_tab_press`]'s own within-canvas Tab
@@ -2609,7 +2624,7 @@ impl CanvasApp {
         let gesture_node = self.text_field_click_gesture.take();
         let focus_target = text_field_release_focus_target(gesture_node.or(drag_node), None);
         self.handle_text_field_focus_click(focus_target);
-        self.focused_node = clicked_keyboard_focus(self.core.tree(), focus_target);
+        self.set_focused_node(clicked_keyboard_focus(self.core.tree(), focus_target));
         self.rebuild_and_render();
     }
 
@@ -3313,10 +3328,17 @@ fn blur_focused_text_field(tree: &mut AppTree, focused_node: &mut Option<NodeId>
 /// `Button` has no tree-level text-editing focus to blur at all, so without
 /// this its ring would otherwise outlive the canvas losing real DOM focus
 /// entirely (e.g. the user Tabs or clicks away to another element on the
-/// page). Returns whether either changed — the caller's redraw signal.
+/// page). Also closes the node being cleared if it's an open `"select"`
+/// (#581 review round 7: "WebGPU Select stays expanded when focus moves
+/// away"), via the same [`set_focused_node`] every other write site in
+/// this file now goes through — without this, Tabbing all the way out
+/// of the canvas while a `Select` was open left it expanded with
+/// nothing left focused at all to ever reach it with Escape again.
+/// Returns whether either changed — the caller's redraw signal.
 fn clear_focus_on_canvas_blur(tree: &mut AppTree, focused_node: &mut Option<NodeId>) -> bool {
     let blurred_text_field = tree.blur_text_field();
-    let cleared_focus_ring = focused_node.take().is_some();
+    let cleared_focus_ring = focused_node.is_some();
+    set_focused_node(tree, focused_node, None);
     blurred_text_field || cleared_focus_ring
 }
 
@@ -3787,6 +3809,29 @@ fn close_focused_open_select(tree: &mut AppTree, focused: Option<NodeId>) -> boo
         let _ = ctx.drain_emitted();
     }
     true
+}
+
+/// Pure logic behind [`CanvasApp::set_focused_node`] (#581 review round
+/// 7: "WebGPU Select stays expanded when focus moves away"), extracted
+/// as a free function so it's directly testable without a full
+/// `CanvasApp` — same split [`close_focused_open_select`] above already
+/// uses. Before overwriting `*focused_node`, closes the node focus is
+/// leaving if it's an open `"select"`, via `close_focused_open_select`
+/// — otherwise a second `Select`, opened and Tab-focused while a first
+/// one was still open from an earlier Tab-away, left *both* expanded:
+/// Escape only ever reaches whichever one `*focused_node` currently
+/// points at, so the first one had no way to close at all. A no-op (no
+/// close attempted) when `new_focus` is the same node already focused
+/// — nothing actually left it.
+fn set_focused_node(
+    tree: &mut AppTree,
+    focused_node: &mut Option<NodeId>,
+    new_focus: Option<NodeId>,
+) {
+    if new_focus != *focused_node {
+        close_focused_open_select(tree, *focused_node);
+        *focused_node = new_focus;
+    }
 }
 
 /// Routes a real keyboard key to the keyboard-focused `checkbox`/
@@ -6402,6 +6447,98 @@ mod tests {
         assert!(
             !close_focused_open_select(app.tree_mut(), None),
             "no focused node at all"
+        );
+    }
+
+    /// #581 review round 7: "WebGPU Select stays expanded when focus
+    /// moves away. Open the first of two Selects, press Tab, then open
+    /// the second. Both lists remain expanded, and Escape closes only
+    /// the second because dismissal uses the current focus." Exercises
+    /// the free [`set_focused_node`] function directly — the same way
+    /// the round 6 test just above exercises `close_focused_open_select`
+    /// directly — rather than through a full `CanvasApp`, which needs a
+    /// live WebGPU device/surface this plain `#[wasm_bindgen_test]`
+    /// (run via `wasm-pack test --node`) doesn't have. Mirrors native's
+    /// own `tabbing_away_from_an_open_select_closes_it_without_
+    /// committing_its_highlight` test.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn set_focused_node_closes_the_select_focus_is_leaving_without_committing_its_highlight() {
+        use mikui_core::components::{Mikui as CoreMikui, Select};
+
+        let mut app = CoreMikui::new()
+            .child(Select::new().option("x").option("y").option("z"))
+            .child(Select::new().option("p").option("q").option("r"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let (first_id, second_id) = (root.children[0], root.children[1]);
+
+        let props_of = |app: &mikui_core::components::Mikui, id: NodeId| -> serde_json::Value {
+            match &app.tree().get(id).unwrap().kind {
+                NodeKind::Custom { props, .. } => props.clone(),
+                _ => panic!("expected a Custom select node"),
+            }
+        };
+        let is_open =
+            |p: &serde_json::Value| p.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+
+        let mut focused_node = None;
+        set_focused_node(app.tree_mut(), &mut focused_node, Some(first_id));
+        assert!(apply_focused_custom_control_key(
+            app.tree_mut(),
+            first_id,
+            &Key::Down,
+            false
+        ));
+        assert!(
+            is_open(&props_of(&app, first_id)),
+            "fixture precondition: the first select is open"
+        );
+        // A second ArrowDown actually moves the highlight away from the
+        // selection, same reason the round 6 test above needs one too.
+        assert!(apply_focused_custom_control_key(
+            app.tree_mut(),
+            first_id,
+            &Key::Down,
+            false
+        ));
+        let first_selected_before = props_of(&app, first_id)
+            .get("selected")
+            .and_then(|v| v.as_u64());
+        let first_highlighted_before = props_of(&app, first_id)
+            .get("highlighted")
+            .and_then(|v| v.as_u64());
+        assert_ne!(
+            first_highlighted_before, first_selected_before,
+            "sanity: the second ArrowDown must have moved the highlight"
+        );
+
+        set_focused_node(app.tree_mut(), &mut focused_node, Some(second_id));
+        assert_eq!(focused_node, Some(second_id));
+        assert!(
+            !is_open(&props_of(&app, first_id)),
+            "leaving the first select via set_focused_node must close it, \
+             the same way Escape would"
+        );
+        assert_eq!(
+            props_of(&app, first_id)
+                .get("selected")
+                .and_then(|v| v.as_u64()),
+            first_selected_before,
+            "closing it on focus-away must not commit its live highlight"
+        );
+
+        assert!(apply_focused_custom_control_key(
+            app.tree_mut(),
+            second_id,
+            &Key::Down,
+            false
+        ));
+        assert!(
+            is_open(&props_of(&app, second_id)),
+            "the second select must still open normally once focused"
+        );
+        assert!(
+            !is_open(&props_of(&app, first_id)),
+            "opening the second select must not reopen the first"
         );
     }
 

@@ -22,6 +22,20 @@
 //!    — which in turn gets a unique `id` and an `aria-controls` pointing
 //!    back at the panel, mirroring the W3C APG "Tabs" pattern.
 //!
+//! Plus two round 7 findings on the same two files:
+//!
+//! 3. **"DOM Tabs generate duplicate IDs when two independently mounted
+//!    apps allocate the same tab node ID."** `tabs_trigger_id`/
+//!    `tabs_panel_id` now fold in the owning `AppTree`'s own heap
+//!    address (`render_radio_group`'s own `mount_id` fix), so two
+//!    separate mounts' ids never collide and never resolve into each
+//!    other's DOM subtree.
+//! 4. **"Pressing Tab from a DOM tab trigger skips panels whose content
+//!    is plain text."** `wire_tabs_panel_aria` now also gives the panel
+//!    itself `tabindex="0"` whenever it has no focusable content of its
+//!    own (W3C APG "Tabs" pattern), via the new
+//!    `panel_has_focusable_content` helper.
+//!
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
 
@@ -29,7 +43,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use mikui_core::components::{Mikui as CoreMikui, Tabs};
-use mikui_core::prelude::{Text, View};
+use mikui_core::prelude::{Button, Text, View};
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
 use wasm_bindgen::JsCast;
@@ -37,11 +51,13 @@ use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
 
-/// Build a tree with one three-tab `Tabs` (A/B/C, A selected), render it
-/// into a wrapper appended to `<body>` — **without** `DEFAULT_COMPONENT_CSS`
-/// injected at all, so only the real `hidden` attribute (not the opt-in
-/// stylesheet's `.hidden` class rule) can be doing any hiding — and return
-/// `(triggers, panels)` in tab order.
+/// Build a tree with one three-tab `Tabs` (A/B plain text, C a `Button`
+/// -- round 7's "panel has focusable content" case, see
+/// [`a_panel_with_no_focusable_content_gets_tabindex_zero_but_one_with_a_button_does_not`]
+/// -- A selected), render it into a wrapper appended to `<body>` — **without**
+/// `DEFAULT_COMPONENT_CSS` injected at all, so only the real `hidden`
+/// attribute (not the opt-in stylesheet's `.hidden` class rule) can be
+/// doing any hiding — and return `(triggers, panels)` in tab order.
 fn mount_tabs_tree() -> (
     Vec<web_sys::HtmlButtonElement>,
     Vec<web_sys::HtmlDivElement>,
@@ -50,7 +66,7 @@ fn mount_tabs_tree() -> (
         Tabs::new()
             .tab("A", View::new().child(Text::new("a")))
             .tab("B", View::new().child(Text::new("b")))
-            .tab("C", View::new().child(Text::new("c"))),
+            .tab("C", View::new().child(Button::new("click me"))),
     );
     let (tree, _unused_registry) = core.into_parts();
     let tree_rc = Rc::new(RefCell::new(tree));
@@ -193,4 +209,101 @@ fn each_panel_gets_tabpanel_role_and_is_labelled_by_its_own_trigger() {
         trigger_ids.len(),
         "trigger ids must all be distinct"
     );
+}
+
+/// #581 review round 7: "Pressing Tab from a DOM tab trigger skips
+/// panels whose content is plain text, including the Account and
+/// Password panels in the showcase." A and B's panels hold only plain
+/// `Text` -- nothing inside them a Tab keystroke can ever land on -- so
+/// `wire_tabs_panel_aria`'s own `panel_has_focusable_content` check must
+/// give *them* `tabindex="0"`. C's panel holds a real `Button`, which is
+/// already its own Tab stop (W3C APG: don't double up a panel that
+/// already has focusable content).
+#[wasm_bindgen_test]
+fn a_panel_with_no_focusable_content_gets_tabindex_zero_but_one_with_a_button_does_not() {
+    let (_triggers, panels) = mount_tabs_tree();
+
+    assert_eq!(
+        panels[0].get_attribute("tabindex"),
+        Some("0".to_string()),
+        "A's panel has only plain text -- it must become its own Tab stop"
+    );
+    assert_eq!(
+        panels[1].get_attribute("tabindex"),
+        Some("0".to_string()),
+        "B's panel has only plain text -- it must become its own Tab stop too"
+    );
+    // C's panel already has a focusable Button inside it, so
+    // `panel_has_focusable_content` must leave its baseline `tabindex`
+    // (every plain `View` gets "-1" from `aria_attributes`'s own
+    // `focusable: false` default -- see `mikui_a11y::aria_attributes`,
+    // not something this test's own fix sets) untouched rather than
+    // promoting it to "0" and making the panel a *second*, redundant
+    // Tab stop alongside its own Button.
+    assert_eq!(
+        panels[2].get_attribute("tabindex"),
+        Some("-1".to_string()),
+        "C's panel must not become its own Tab stop (tabindex=\"0\") when \
+         it already has a focusable Button inside it"
+    );
+}
+
+/// #581 review round 7: "DOM Tabs generate duplicate IDs when two
+/// independently mounted apps allocate the same tab node ID. The second
+/// app's aria-controls and aria-labelledby can then resolve to elements
+/// in the first app." Mounts two entirely separate `Mikui` trees (same
+/// as [`mount_tabs_tree`] does once, just twice, each with its own
+/// `Rc<RefCell<AppTree>>`) and confirms every id either mount generates
+/// is globally unique, and that each mount's own `aria-controls`/
+/// `aria-labelledby` resolve only within its own subtree.
+#[wasm_bindgen_test]
+fn two_independently_mounted_tabs_trees_never_collide_on_ids() {
+    let (triggers_a, panels_a) = mount_tabs_tree();
+    let (triggers_b, panels_b) = mount_tabs_tree();
+
+    let mut all_ids: Vec<String> = Vec::new();
+    for t in triggers_a.iter().chain(triggers_b.iter()) {
+        all_ids.push(t.id());
+    }
+    for p in panels_a.iter().chain(panels_b.iter()) {
+        all_ids.push(p.id());
+    }
+    assert_eq!(
+        all_ids.len(),
+        12,
+        "fixture precondition: two 3-tab mounts, 6 triggers + 6 panels"
+    );
+    assert_eq!(
+        all_ids
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        all_ids.len(),
+        "every id generated by either mount must be globally unique -- a \
+         second mount must never reallocate the first mount's own ids"
+    );
+
+    let doc = document();
+    for (triggers, panels) in [(&triggers_a, &panels_a), (&triggers_b, &panels_b)] {
+        for (trigger, panel) in triggers.iter().zip(panels.iter()) {
+            let panel_id = panel.id();
+            let resolved = doc
+                .get_element_by_id(&panel_id)
+                .expect("aria-controls id must resolve to a real element");
+            assert!(
+                resolved.is_same_node(Some(panel.as_ref())),
+                "a mount's trigger's aria-controls must resolve to *its own* \
+                 panel, never the other mount's same-indexed panel"
+            );
+            let trigger_id = trigger.id();
+            let resolved_trigger = doc
+                .get_element_by_id(&trigger_id)
+                .expect("aria-labelledby id must resolve to a real element");
+            assert!(
+                resolved_trigger.is_same_node(Some(trigger.as_ref())),
+                "a mount's panel's aria-labelledby must resolve to *its own* \
+                 trigger, never the other mount's same-indexed trigger"
+            );
+        }
+    }
 }

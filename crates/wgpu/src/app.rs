@@ -1403,7 +1403,7 @@ impl WgpuApp {
             _ => false,
         };
         if hidden_node_focus {
-            self.focused_node = None;
+            self.set_focused_node(None);
             self.focus_ring_fade_anchor = None;
             self.cancel_pending_activation_key();
         }
@@ -2588,29 +2588,32 @@ impl WgpuApp {
             || armed_changed
     }
 
-    /// Close a focused `"select"` `Custom` node if it's currently open,
+    /// Close `node` if it's a `"select"` `Custom` node currently open,
     /// via [`mikui_core::components::select::close`] — the Escape half
     /// of [`WgpuApp::apply_custom_control_key_down`]'s own select
     /// handling, split out so [`WgpuApp::apply_escape_press`] (which
     /// already has its own unconditional, no-focused-node-required
     /// shape) can call it without duplicating the "is this node a
     /// focused, open select" check. Returns `false` (not just "no
-    /// change") when there's no focused node, it isn't a `"select"`, or
-    /// it isn't open — `close`'s own unconditional dirty-marking (see
+    /// change") when `node` isn't a `"select"` or it isn't open —
+    /// `close`'s own unconditional dirty-marking (see
     /// `select::activate_with`'s doc) only actually matters once this
     /// confirms there's a real open select to close.
+    ///
+    /// Takes an explicit `node` rather than reading `self.focused_node`
+    /// (#581 review round 7: "WebGPU Select stays expanded when focus
+    /// moves away") — [`WgpuApp::set_focused_node`] needs to close the
+    /// node focus is *leaving*, which by the time it runs is no longer
+    /// `self.focused_node` (that already holds the new target).
     #[cfg(not(target_arch = "wasm32"))]
-    fn close_focused_open_select(&mut self) -> bool {
-        let Some(focused) = self.focused_node else {
-            return false;
-        };
+    fn close_select_if_open(&mut self, node: NodeId) -> bool {
         let Some(core) = self.core.as_ref() else {
             return false;
         };
         let core = Rc::clone(core);
         let is_open_select = {
             let core_ref = core.borrow();
-            match core_ref.tree().get(focused).map(|node| &node.kind) {
+            match core_ref.tree().get(node).map(|n| &n.kind) {
                 Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
                     props.get("open").and_then(|v| v.as_bool()).unwrap_or(false)
                 }
@@ -2620,12 +2623,44 @@ impl WgpuApp {
         if !is_open_select {
             return false;
         }
-        let action_id =
-            mikui_core::components::select::close(core.borrow_mut().tree_mut(), focused);
+        let action_id = mikui_core::components::select::close(core.borrow_mut().tree_mut(), node);
         if let Some(action_id) = action_id {
             self.fire_action_id(action_id);
         }
         true
+    }
+
+    /// Close a focused, open `"select"` via [`WgpuApp::close_select_if_
+    /// open`] — thin wrapper for [`WgpuApp::apply_escape_press`], the
+    /// one caller that still wants the old no-focused-node-required,
+    /// reads-`self.focused_node`-itself shape.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn close_focused_open_select(&mut self) -> bool {
+        match self.focused_node {
+            Some(focused) => self.close_select_if_open(focused),
+            None => false,
+        }
+    }
+
+    /// The one place `self.focused_node` is ever assigned a *different*
+    /// value — every other write site in this file now goes through
+    /// this setter (#581 review round 7: "WebGPU Select stays expanded
+    /// when focus moves away"). Before overwriting, closes the
+    /// node focus is leaving if it's an open `"select"` — otherwise
+    /// a second `Select`, opened and Tab-focused while a first one was
+    /// still open from an earlier Tab-away, left *both* expanded: Escape
+    /// only ever reaches whichever one `self.focused_node` currently
+    /// points at, so the first one had no way to close at all. A no-op
+    /// (no close attempted) when `new_focus` is the same node already
+    /// focused — nothing actually left it.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_focused_node(&mut self, new_focus: Option<NodeId>) {
+        if new_focus != self.focused_node {
+            if let Some(leaving) = self.focused_node {
+                self.close_select_if_open(leaving);
+            }
+            self.focused_node = new_focus;
+        }
     }
 
     /// Cancel an in-progress keyboard Enter/Space activation press, if
@@ -2710,7 +2745,7 @@ impl WgpuApp {
             // the scroll.
             return self.scroll_into_view(new_focus) || armed_changed;
         }
-        self.focused_node = Some(new_focus);
+        self.set_focused_node(Some(new_focus));
         // #388 review follow-up: `new_focus` may be a real, focusable node
         // that `focus_order` found in `self.layouts`, but which currently
         // sits scrolled out of its ancestor `ScrollArea`'s own viewport —
@@ -3154,7 +3189,7 @@ impl WgpuApp {
         if new_focus == self.focused_node {
             return false;
         }
-        self.focused_node = new_focus;
+        self.set_focused_node(new_focus);
         if let Some(core) = self.core.as_ref() {
             core.borrow_mut().tree_mut().mark_dirty();
         }
@@ -4171,7 +4206,7 @@ impl WgpuApp {
         };
         let changed = core.borrow_mut().tree_mut().blur_text_field();
         if changed {
-            self.focused_node = None;
+            self.set_focused_node(None);
             // #457: no fade to animate into idle chrome on an Escape blur.
             self.focus_ring_fade_anchor = None;
         }
@@ -7136,6 +7171,93 @@ mod tests {
             props_of(&app).get("selected").and_then(|v| v.as_u64()),
             committed_selected,
             "Escape must not commit the highlight — selection stays whatever Enter last committed"
+        );
+    }
+
+    /// #581 review round 7: "WebGPU Select stays expanded when focus
+    /// moves away. Open the first of two Selects, press Tab, then open
+    /// the second. Both lists remain expanded, and Escape closes only
+    /// the second because dismissal uses the current focus." Opens the
+    /// first of two `Select`s, Tabs to the second without ever pressing
+    /// Escape, and opens the second too — [`WgpuApp::set_focused_node`]
+    /// (which [`WgpuApp::apply_tab_press`] now goes through) must have
+    /// closed the first one the moment focus left it, without
+    /// committing its live highlight, exactly as Escape itself would
+    /// have.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn tabbing_away_from_an_open_select_closes_it_without_committing_its_highlight() {
+        use mikui_core::components::{Mikui as CoreMikui, Select};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let core = CoreMikui::new()
+            .child(Select::new().option("x").option("y").option("z"))
+            .child(Select::new().option("p").option("q").option("r"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        let first_id = order[0];
+        let second_id = order[1];
+
+        let props_of = |app: &WgpuApp, id: NodeId| -> serde_json::Value {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            match &core_ref.tree().get(id).unwrap().kind {
+                NodeKind::Custom { props, .. } => props.clone(),
+                _ => panic!("expected a Custom select node"),
+            }
+        };
+        let is_open =
+            |p: &serde_json::Value| p.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(first_id));
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowDown), false));
+        assert!(
+            is_open(&props_of(&app, first_id)),
+            "fixture precondition: the first select is open"
+        );
+        // A second ArrowDown actually moves the highlight away from the
+        // selection -- same reason the round 6 canvas test needs one too
+        // (opening only sets `highlighted == selected`).
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowDown), false));
+        let first_selected_before = props_of(&app, first_id)
+            .get("selected")
+            .and_then(|v| v.as_u64());
+        let first_highlighted_before = props_of(&app, first_id)
+            .get("highlighted")
+            .and_then(|v| v.as_u64());
+        assert_ne!(
+            first_highlighted_before, first_selected_before,
+            "sanity: the second ArrowDown must have moved the highlight"
+        );
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(
+            app.focused_node,
+            Some(second_id),
+            "fixture precondition: Tab moved focus to the second select"
+        );
+        assert!(
+            !is_open(&props_of(&app, first_id)),
+            "leaving the first select via Tab must close it, the same way Escape would"
+        );
+        assert_eq!(
+            props_of(&app, first_id)
+                .get("selected")
+                .and_then(|v| v.as_u64()),
+            first_selected_before,
+            "closing it on focus-away must not commit its live highlight"
+        );
+
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowDown), false));
+        assert!(
+            is_open(&props_of(&app, second_id)),
+            "the second select must still open normally once focused"
+        );
+        assert!(
+            !is_open(&props_of(&app, first_id)),
+            "opening the second select must not reopen the first"
         );
     }
 
