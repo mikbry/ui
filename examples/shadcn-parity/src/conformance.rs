@@ -319,7 +319,12 @@ fn oklab_to_rgba(l: f64, oklab_a: f64, oklab_b: f64, a: f64) -> Rgba {
 /// parsers above, this needs no color-space conversion), and `a` is the
 /// same `0.0..=1.0` fraction [`parse_alpha_part`] already understands.
 fn parse_rgba_to_rgba(raw: &str) -> Option<Rgba> {
-    let inner = raw.strip_prefix("rgba(")?.strip_suffix(')')?;
+    // Also accepts the opaque `rgb(r, g, b)` form (#407: the destructive
+    // badge's `color` serializes this way; alpha defaults to 1).
+    let inner = raw
+        .strip_prefix("rgba(")
+        .or_else(|| raw.strip_prefix("rgb("))?
+        .strip_suffix(')')?;
     let mut parts = inner.split(',').map(str::trim);
     let r: u8 = parts.next()?.parse().ok()?;
     let g: u8 = parts.next()?.parse().ok()?;
@@ -898,23 +903,39 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
     // `WgpuTheme::badge_style` — the same resolver `components::badge`
     // paints from — against the fixture's already-captured badge
     // backgrounds (previously only the web backend compared them).
+    let to_rgba = |c: mikui_wgpu::Color| Rgba {
+        r: (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        g: (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        b: (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        a: (c.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+    };
+    // Every badge variant the fixture captures (#407 review: ghost/link
+    // included): fill, label color, and border color each get a case, so a
+    // transparent-fill variant (outline/ghost/link) still has its visible
+    // parts checked.
     for (target, variant) in [
         ("badge-default", BadgeVariant::Default),
         ("badge-secondary", BadgeVariant::Secondary),
         ("badge-destructive", BadgeVariant::Destructive),
         ("badge-outline", BadgeVariant::Outline),
+        ("badge-ghost", BadgeVariant::Ghost),
+        ("badge-link", BadgeVariant::Link),
     ] {
-        let fill = theme.badge_style(variant, BadgeSize::Default).fill;
-        let actual = Rgba {
-            r: (fill.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-            g: (fill.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-            b: (fill.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-            a: (fill.a.clamp(0.0, 1.0) * 255.0).round() as u8,
-        };
+        let style = theme.badge_style(variant, BadgeSize::Default);
         cases.push(color_case(
             id(&format!("{target}/fill")),
-            actual,
+            to_rgba(style.fill),
             shadcn_rgba_button(target, "backgroundColor"),
+        ));
+        cases.push(color_case(
+            id(&format!("{target}/label")),
+            to_rgba(style.label_color),
+            shadcn_rgba_button(target, "color"),
+        ));
+        cases.push(color_case(
+            id(&format!("{target}/border")),
+            to_rgba(style.stroke),
+            shadcn_rgba_button(target, "borderTopColor"),
         ));
     }
 
@@ -940,6 +961,30 @@ fn wgpu_report() -> Report {
 /// never treats an `Unsupported` case as an unexpected failure (see its
 /// own doc comment), so it needs no manifest entry at all.
 const WGPU_KNOWN_GAPS: &[(&str, &str)] = &[
+    (
+        "wgpu/light/badge-outline/label",
+        "#407: badge_style's Outline label uses muted_foreground (115,115,115); shadcn's outline badge text is the foreground token (10,10,10)",
+    ),
+    (
+        "wgpu/light/badge-ghost/label",
+        "#407: badge_style's Ghost label uses muted_foreground (115,115,115); shadcn's ghost badge text is the foreground token (10,10,10)",
+    ),
+    (
+        "wgpu/dark/badge-secondary/label",
+        "#407: WgpuTheme::dark's secondary_foreground carries alpha 245/255 (RGB matches); shadcn paints it opaque",
+    ),
+    (
+        "wgpu/dark/badge-outline/label",
+        "#407: badge_style's Outline label uses muted_foreground (161,161,161); shadcn's dark outline badge text is the foreground token (250,250,250)",
+    ),
+    (
+        "wgpu/dark/badge-outline/border",
+        "#407: WgpuTheme::dark's `border` token is white at alpha 41/255; shadcn's dark Badge outline border (--border) is alpha 26/255 (10%)",
+    ),
+    (
+        "wgpu/dark/badge-ghost/label",
+        "#407: badge_style's Ghost label uses muted_foreground (161,161,161); shadcn's dark ghost badge text is the foreground token (250,250,250)",
+    ),
     (
         "wgpu/dark/badge-secondary/fill",
         "#407: WgpuTheme::dark's `secondary` token carries alpha 245/255 (RGB matches \
@@ -1077,6 +1122,8 @@ const TARGET_ROWS: &[&str] = &[
     "badge-secondary",
     "badge-destructive",
     "badge-outline",
+    "badge-ghost",
+    "badge-link",
     "scroll-area",
     "scroll-item (representative)",
 ];
@@ -1243,6 +1290,20 @@ fn coverage_table_matches_the_committed_artifact() {
 #[cfg(test)]
 mod oklch_conversion_tests {
     use super::*;
+
+    #[test]
+    fn rgb_without_alpha_is_opaque() {
+        assert_eq!(
+            parse_rgba_to_rgba("rgb(255, 255, 255)"),
+            Some(Rgba {
+                r: 255,
+                g: 255,
+                b: 255,
+                a: 255
+            })
+        );
+        assert_eq!(parse_rgba_to_rgba("rgb(1, 2)"), None);
+    }
 
     #[test]
     fn white_converts_exactly() {

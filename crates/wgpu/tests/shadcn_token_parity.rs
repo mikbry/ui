@@ -61,6 +61,12 @@ struct Row {
     theme: fn(&WgpuTheme) -> f32,
 }
 
+/// The badge's laid-out height (`walker.rs`'s default-height formula).
+fn badge_layout_height(t: &WgpuTheme) -> f32 {
+    let b = t.badge_style(BadgeVariant::Default, BadgeSize::Default);
+    (b.label_style.line_height_px + b.padding.top + b.padding.bottom).ceil()
+}
+
 const MAPPING: &[Row] = &[
     // Button (default size): `radius_card` answers shadcn's `rounded-md`
     // (= --radius-md, 8px), `button_height`/`button_padding_x` answer h-9/px-4.
@@ -158,10 +164,17 @@ const MAPPING: &[Row] = &[
         prop: RADIUS_EFFECTIVE,
         theme: |t| {
             let b = t.badge_style(BadgeVariant::Default, BadgeSize::Default);
-            let lh = b.label_style.line_height_px;
-            let height = (lh + b.padding.top + b.padding.bottom).ceil();
-            effective_radius(b.corner_radius, height)
+            effective_radius(b.corner_radius, badge_layout_height(t))
         },
+    },
+    Row {
+        id: "badge-default.height",
+        target: "badge-default",
+        prop: "height",
+        // walker.rs: ceil(line_height + padding.top + padding.bottom). Checked
+        // directly — a taller label line grows the badge while leaving the
+        // centered inset and the effective radius unchanged.
+        theme: |t| badge_layout_height(t),
     },
     Row {
         id: "badge-default.inset-x",
@@ -432,4 +445,19 @@ fn invalid_radius_never_becomes_a_pill() {
         assert!(!close(effective_radius(bad, 22.0), 11.0));
     }
     assert_eq!(effective_radius(1000.0, 22.0), 11.0);
+}
+
+// Regression: a taller label line grows the badge by the same amount, leaving
+// the centered inset and effective radius unchanged — only a direct height
+// comparison catches it.
+#[test]
+fn badge_height_growth_is_caught_directly() {
+    let p = problems(&[m("light", "badge-default.height", 23.0, 22.0)], &[]);
+    assert_eq!(p.len(), 1, "{p:?}");
+    let t = WgpuTheme::light();
+    let b = t.badge_style(BadgeVariant::Default, BadgeSize::Default);
+    assert_eq!(
+        badge_layout_height(&t),
+        (b.label_style.line_height_px + b.padding.top + b.padding.bottom).ceil()
+    );
 }
