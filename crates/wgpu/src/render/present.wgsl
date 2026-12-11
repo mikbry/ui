@@ -9,6 +9,22 @@
 // the fragment returns the linear value unchanged and the swapchain's own
 // view performs the single encode — never a double encode (which was the
 // Sprint 6 v0.9.1 macOS-Metal symptom this architecture closes by construction).
+//
+// #558 vibrancy review round 4: the intermediate is **premultiplied** alpha
+// whenever the renderer is transparent (`Renderer::set_clear_color`'s own
+// doc) — a transparent clear is real `(0,0,0,0)`, and `wgpu::BlendState::
+// ALPHA_BLENDING` keeps that premultiplied-consistent through every later
+// draw. The `encode_srgb == 1u` branch below un-premultiplies before the
+// OETF and re-premultiplies the *encoded* result, because gamma and
+// "multiply by alpha" don't commute — applying `linear_to_srgb` straight to
+// a premultiplied `c.rgb` would be `encode(linear_rgb * alpha)`, not the
+// `encode(linear_rgb) * alpha` Core Animation's own premultiplied-surface
+// contract expects (CAMetalLayer, the only consumer of this branch when
+// transparent — see `pick_surface_format`'s own doc, which keeps the
+// `encode_srgb == 0u` branch below reachable only for the opaque path,
+// where alpha is always `1.0` and this whole un/re-premultiply round trip
+// is an exact no-op). The opaque path is unaffected either way: dividing
+// and re-multiplying by an alpha of exactly `1.0` changes nothing.
 
 struct PresentFlags {
     // 1 = apply the sRGB OETF here (surface is UNORM); 0 = pass linear through
@@ -63,7 +79,9 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 fn fs_present(in: VsOut) -> @location(0) vec4<f32> {
     let c = textureSample(src_tex, src_sampler, in.uv);
     if (flags.encode_srgb == 1u) {
-        return vec4<f32>(linear_to_srgb(c.rgb), c.a);
+        let straight_rgb = select(vec3<f32>(0.0), c.rgb / c.a, c.a > 0.0);
+        let encoded_rgb = linear_to_srgb(straight_rgb);
+        return vec4<f32>(encoded_rgb * c.a, c.a);
     }
     return c;
 }

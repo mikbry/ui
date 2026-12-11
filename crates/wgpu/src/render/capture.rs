@@ -142,10 +142,23 @@ pub fn capture_scene_rgba_with_slug_weights(
     let (width, height) = offscreen.size();
     let clear = clear_color.unwrap_or_else(super::default_theme_surface);
     let [r, g, b, a] = clear.to_linear_rgba();
+    // #558 vibrancy review round 4's clear-path audit: `EmbeddedRenderer`
+    // (below) draws into this same offscreen target via the same
+    // `wgpu::BlendState::ALPHA_BLENDING` the windowed path uses, so this
+    // clear is subject to the exact same contamination risk round 2's
+    // Finding 1 fixed for `Renderer::set_clear_color` — a non-opaque
+    // clear whose RGB isn't scaled by its own alpha leaks into any later
+    // translucent draw. No current caller ever passes `clear_color` with
+    // `a < 1.0` (every real caller wants an opaque page background), so
+    // this premultiply is a no-op today; it closes the gap for a future
+    // caller who captures onto a transparent background without
+    // depending on this function's own encode step (`encode_srgb_in_
+    // place`, which stays a separate, deliberately out-of-scope concern
+    // — see its own doc) to have been fixed first.
     offscreen.clear(wgpu::Color {
-        r: r as f64,
-        g: g as f64,
-        b: b as f64,
+        r: (r * a) as f64,
+        g: (g * a) as f64,
+        b: (b * a) as f64,
         a: a as f64,
     });
 
@@ -338,10 +351,23 @@ fn draw_images(
 }
 
 /// Apply the sRGB OETF ([`linear_to_srgb`]) to the RGB channels of `rgba`'s
-/// pixels in place; alpha is left untouched (straight, not gamma-encoded —
-/// the same convention `present.wgsl`'s `fs_present` follows). The CPU-side
-/// counterpart to the windowed path's present-pass encode, since
-/// [`capture_scene_rgba`] has no present pass of its own.
+/// pixels in place; alpha is left untouched. The CPU-side counterpart to
+/// the windowed path's present-pass encode, since [`capture_scene_rgba`]
+/// has no present pass of its own.
+///
+/// **Deliberately does not un-premultiply before encoding** the way
+/// `present.wgsl`'s `fs_present` now does (#558 vibrancy review round 4)
+/// — no caller of [`capture_scene_rgba_with_slug_weights`] ever passes a
+/// `clear_color` with `a < 1.0` (every real one wants an opaque page
+/// background, `Cargo.toml`/`examples/wgpu-screenshot` included), so
+/// alpha is always `1.0` in practice and un-premultiplying would be a
+/// no-op anyway. A PNG's own standard convention is straight alpha, not
+/// Core Animation's premultiplied-in-gamma-space one, so a correct fix
+/// for a future transparent-capture caller would un-premultiply before
+/// the OETF and leave the result straight (NOT re-premultiply the way
+/// `fs_present` does) — a different, not-yet-needed change left as a
+/// documented gap rather than implemented against zero real test
+/// coverage.
 fn encode_srgb_in_place(rgba: &mut [u8]) {
     for pixel in rgba.chunks_exact_mut(4) {
         for channel in &mut pixel[..3] {

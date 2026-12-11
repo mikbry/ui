@@ -626,6 +626,15 @@ mod vvl_regression;
 #[cfg(all(test, feature = "gpu-tests"))]
 mod linear_blend_gpu;
 
+/// Present-pass premultiplied-alpha GPU acceptance tests (#558 vibrancy
+/// review round 4). Feeds a known premultiplied pixel directly into a
+/// source texture and runs it through the real present pipeline
+/// ([`build_present_pipeline`]), proving `fs_present`'s unpremultiply ->
+/// encode -> re-premultiply round trip on real hardware. Gated on
+/// `gpu-tests` only, same reasoning as [`linear_blend_gpu`].
+#[cfg(all(test, feature = "gpu-tests"))]
+mod present_premultiply_gpu;
+
 /// Cross-consumer GPU acceptance test for `Image` (#196): renders the real
 /// textured-quad pipeline on #106's Lavapipe harness and reads back pixels,
 /// proving both source paths render, both fit modes behave correctly, and
@@ -903,12 +912,8 @@ impl Renderer {
             capabilities.formats.first().copied().ok_or_else(|| {
                 MikuiError::initialization("surface advertised no supported formats")
             })?;
-        let format = capabilities
-            .formats
-            .iter()
-            .copied()
-            .find(wgpu::TextureFormat::is_srgb)
-            .unwrap_or(default_format);
+        let format =
+            pick_surface_format(&capabilities.formats, transparent).unwrap_or(default_format);
         let present_mode = capabilities
             .present_modes
             .iter()
@@ -2764,6 +2769,44 @@ fn pick_alpha_mode(
         .or(first)
 }
 
+/// Picks this surface's `wgpu::TextureFormat` (#558 vibrancy review round
+/// 4). Pure over the advertised `formats` slice, mirroring
+/// [`pick_alpha_mode`]'s own shape so it's unit-testable without a real
+/// GPU.
+///
+/// `transparent = false` is the pre-existing behavior exactly: prefer an
+/// sRGB-*view* format (the GPU applies the linear → sRGB OETF
+/// automatically on write to such a view), falling back to `formats[0]`.
+///
+/// `transparent = true` must avoid every sRGB-view format instead:
+/// `present.wgsl`'s `fs_present` needs to un-premultiply the shared
+/// intermediate's premultiplied alpha, apply the OETF to the recovered
+/// straight color, and re-premultiply the *encoded* result (gamma and
+/// "multiply by alpha" don't commute — see that shader's own doc), which
+/// only a shader with full control over every step of the encode can do.
+/// A surface whose own view format triggers the GPU's automatic sRGB
+/// encode denies that control: the hardware encodes whatever linear
+/// value the shader wrote with no way to intervene before or after, so
+/// the premultiplied-alpha contract can never be made to hold in
+/// storage on such a surface. This picks the first *non*-sRGB format
+/// instead, falling back to `formats[0]` only if every advertised format
+/// happens to be sRGB (degenerate — on Metal in practice `Bgra8Unorm`
+/// and `Bgra8UnormSrgb` are both always advertised together, so this
+/// fallback is never actually exercised on the one platform vibrancy
+/// targets).
+#[cfg(not(target_arch = "wasm32"))]
+fn pick_surface_format(
+    formats: &[wgpu::TextureFormat],
+    transparent: bool,
+) -> Option<wgpu::TextureFormat> {
+    let first = formats.first().copied();
+    if transparent {
+        formats.iter().copied().find(|f| !f.is_srgb()).or(first)
+    } else {
+        formats.iter().copied().find(|f| f.is_srgb()).or(first)
+    }
+}
+
 /// Premultiply a clear color's linear RGB by its own alpha when
 /// `transparent` (#558 vibrancy review round 2, Finding 1) — a pure
 /// function so [`Renderer::set_clear_color`]'s invariant is unit-testable
@@ -3531,6 +3574,56 @@ mod tests {
     fn pick_alpha_mode_empty_capabilities_is_none() {
         assert_eq!(pick_alpha_mode(&[], false), None);
         assert_eq!(pick_alpha_mode(&[], true), None);
+    }
+
+    // #558 vibrancy review round 4: `pick_surface_format`'s own doc.
+    #[test]
+    fn pick_surface_format_opaque_request_prefers_srgb_view() {
+        let formats = [
+            wgpu::TextureFormat::Bgra8Unorm,
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+        ];
+        assert_eq!(
+            pick_surface_format(&formats, false),
+            Some(wgpu::TextureFormat::Bgra8UnormSrgb)
+        );
+    }
+
+    #[test]
+    fn pick_surface_format_transparent_request_avoids_srgb_view() {
+        let formats = [
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+            wgpu::TextureFormat::Bgra8Unorm,
+        ];
+        assert_eq!(
+            pick_surface_format(&formats, true),
+            Some(wgpu::TextureFormat::Bgra8Unorm)
+        );
+    }
+
+    #[test]
+    fn pick_surface_format_falls_back_to_first_when_nothing_else_matches() {
+        // Transparent request, every advertised format is sRGB: no format
+        // can give the shader the control it needs, but this must still
+        // return *something* rather than erroring the renderer out.
+        let formats = [wgpu::TextureFormat::Bgra8UnormSrgb];
+        assert_eq!(
+            pick_surface_format(&formats, true),
+            Some(wgpu::TextureFormat::Bgra8UnormSrgb)
+        );
+        // Opaque request, every advertised format is non-sRGB: symmetric
+        // fallback.
+        let formats = [wgpu::TextureFormat::Bgra8Unorm];
+        assert_eq!(
+            pick_surface_format(&formats, false),
+            Some(wgpu::TextureFormat::Bgra8Unorm)
+        );
+    }
+
+    #[test]
+    fn pick_surface_format_empty_capabilities_is_none() {
+        assert_eq!(pick_surface_format(&[], false), None);
+        assert_eq!(pick_surface_format(&[], true), None);
     }
 
     // #558 vibrancy review round 2, Finding 1: `premultiply_clear`'s own
