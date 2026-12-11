@@ -111,7 +111,7 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize, virtualTimeBu
     if (result.status !== 0) {
       throw new Error(`chrome exited ${result.status}\n${result.stderr}`);
     }
-    return result.stdout;
+    return result;
   } finally {
     rmSync(userDataDir, { recursive: true, force: true });
   }
@@ -131,11 +131,19 @@ async function dumpDom(chrome, url, { scaleFactor = 1, windowSize = '1280,800' }
   let last;
   for (const virtualTimeBudget of budgets) {
     last = await dumpDomOnce(chrome, url, { scaleFactor, windowSize, virtualTimeBudget });
-    if (smokeState(last) !== null) {
-      return last;
+    if (smokeState(last.stdout) !== null) {
+      return last.stdout;
     }
   }
-  return last;
+  // Every budget was exhausted without the page ever reaching a terminal
+  // `data-smoke` state — print Chrome's own stderr (silent on a normal
+  // pass, since this only runs after all retries already failed) so a
+  // real GPU-process/Vulkan-adapter problem shows its own diagnostic
+  // instead of just "(none)" from the DOM dump's missing attribute.
+  if (last.stderr) {
+    console.error(`--- chrome stderr (all ${budgets.length} retries exhausted) ---\n${last.stderr}`);
+  }
+  return last.stdout;
 }
 
 function smokeState(dom) {
