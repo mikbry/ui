@@ -1105,11 +1105,12 @@ fn build_console_core(app: *mut MikuiApp) -> mikui_core::components::Mikui {
     // unless a hook is installed; install one *before* the tree below
     // moves into the console, so it travels with it and real Enter/Space
     // activation reaches `invoke_foreign_callback` the same way an
-    // explicit `mikui_app_fire_action` call already does. Installed before
-    // taking the `&mut *app` borrow just below, not alongside it.
+    // explicit `mikui_app_fire_action` call already does.
     install_remote_console_hook(app);
     // SAFETY: caller guarantees `app` was produced by `mikui_app_new`.
-    let app_ref = unsafe { &mut *app };
+    // Shared ref only: every field is a `RefCell`, and the hook above keeps
+    // its own `&MikuiApp` (#299).
+    let app_ref = unsafe { &*app };
     // Move the tree out of the MikuiApp; the binding cannot be reused
     // after a successful `run_console`, mirroring the v0.4.x semantics
     // where `app.run()` consumed the Rust `Mikui`. The C host calls
