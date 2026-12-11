@@ -18,7 +18,7 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use crate::tessellation::clamp_corner_radii;
-use crate::types::{Point, Primitive, Rect, Shadow};
+use crate::types::{ActiveTransform, Point, Primitive, Rect, Shadow};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -84,11 +84,19 @@ impl ShadowVertex {
 /// its paint position). `0.0, 0.0` (every pre-#507 call site) makes
 /// `origin == shadow.rect.origin` exactly, reproducing the old
 /// symmetric-expansion-only behavior bit-for-bit.
+/// `transform` (#267) is applied the same way `render::gui_vertices`/
+/// `render::image::image_vertices` apply theirs: only to the final
+/// NDC-feeding `px` corners, strictly after `local_pos`/`rect_size` are
+/// derived from the untransformed `quad`/`shadow.rect`, so the SDF the
+/// fragment shader evaluates stays in the shadow's own unrotated local
+/// space; opacity multiplies only `color`'s alpha channel, matching this
+/// lane's own straight (non-premultiplied) `ALPHA_BLENDING`.
 pub(crate) fn shadow_vertices(
     shadow: &Shadow,
     width: f32,
     height: f32,
     device_pixel_ratio: f32,
+    transform: Option<&ActiveTransform>,
 ) -> [ShadowVertex; 6] {
     let width = width.max(1.0);
     let height = height.max(1.0);
@@ -143,10 +151,22 @@ pub(crate) fn shadow_vertices(
     // for headroom), `.max(1.0)` keeps every ratio >= 1.0 at exactly the
     // original fixed margin this crate has always shipped and tested
     // against.
-    let margin = (1.0 / device_pixel_ratio.max(0.0001)).max(1.0);
+    //
+    // #267 review follow-up: `node_scale` folds the active transform's own
+    // uniform scale factor into the same divisor, for the identical reason
+    // `device_pixel_ratio` is already there — `px`/`py` below apply
+    // `transform.affine` to this quad's corners *after* `margin` is baked
+    // into its size, so a scaled-down node shrinks the margin right along
+    // with the rest of the quad. Without this, a transformed shadow's
+    // falloff fringe can fall outside the drawn quad entirely at a small
+    // enough scale, the same hard-cutoff bug the device-pixel-ratio case
+    // above already fixed once. `1.0` for every untransformed caller
+    // (`transform: None`), leaving this margin exactly as before #267.
+    let node_scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
+    let margin = (1.0 / (device_pixel_ratio * node_scale).max(0.0001)).max(1.0);
     let quad = Rect::new(origin, shadow.rect.size).expand(hard_amount + blur_extent + margin);
 
-    let px = [
+    let corners = [
         (quad.origin.x, quad.origin.y),
         (quad.origin.x + quad.size.width, quad.origin.y),
         (quad.origin.x, quad.origin.y + quad.size.height),
@@ -155,6 +175,13 @@ pub(crate) fn shadow_vertices(
             quad.origin.y + quad.size.height,
         ),
     ];
+    let px = corners.map(|(x, y)| match transform {
+        Some(transform) => {
+            let p = transform.affine.apply(Point::new(x, y));
+            (p.x, p.y)
+        }
+        None => (x, y),
+    });
     let rect_size = [shadow.rect.size.width, shadow.rect.size.height];
     // Clamped the same way every other rounded-rect caller in this crate
     // clamps against its own *un-expanded* rect (`components::card`'s
@@ -175,7 +202,10 @@ pub(crate) fn shadow_vertices(
     // `* 0.6`: `tessellate_shadow`'s own blur-opacity fudge, preserved
     // verbatim (`components::shadow::emit_shadow`'s own doc) — not
     // retuned by this round's rewrite.
-    let effective_alpha = shadow.color.a * 0.6;
+    let mut effective_alpha = shadow.color.a * 0.6;
+    if let Some(transform) = transform {
+        effective_alpha *= transform.opacity;
+    }
     let color = [r, g, b, effective_alpha];
 
     let vertex = |i: usize| ShadowVertex {
@@ -184,7 +214,12 @@ pub(crate) fn shadow_vertices(
             1.0 - (px[i].1 / height) * 2.0,
             0.0,
         ],
-        local_pos: [px[i].0 - origin.x, px[i].1 - origin.y],
+        // Relative to the *untransformed* `corners`/`origin` — not the
+        // possibly-rotated `px` — so the SDF the fragment shader evaluates
+        // stays in the shadow's own unrotated local space (same contract
+        // `render::gui_vertices`/`render::image::image_vertices` keep for
+        // their own `local_pos`).
+        local_pos: [corners[i].0 - origin.x, corners[i].1 - origin.y],
         rect_size,
         corner_radii,
         hard_amount,
@@ -214,11 +249,18 @@ pub(crate) fn shadow_vertices_for_range(
     width: f32,
     height: f32,
     device_pixel_ratio: f32,
+    transform: Option<&ActiveTransform>,
 ) -> Vec<ShadowVertex> {
     let mut vertices = Vec::with_capacity(primitives.len() * 6);
     for primitive in primitives {
         if let Primitive::Shadow(shadow) = primitive {
-            vertices.extend(shadow_vertices(shadow, width, height, device_pixel_ratio));
+            vertices.extend(shadow_vertices(
+                shadow,
+                width,
+                height,
+                device_pixel_ratio,
+                transform,
+            ));
         }
     }
     vertices
@@ -323,13 +365,40 @@ mod tests {
     fn shadow_vertices_cover_rect_expanded_by_hard_amount_plus_blur_extent_plus_margin() {
         let rect = Rect::new(Point::new(50.0, 50.0), Size::new(100.0, 100.0));
         let s = shadow(rect, 2.0, 10.0, CornerRadii::all(0.0));
-        let verts = shadow_vertices(&s, 400.0, 400.0, 1.0);
+        let verts = shadow_vertices(&s, 400.0, 400.0, 1.0, None);
         // expand = spread (2.0) + blur_radius * 0.7 (7.0) + margin (1.0) = 10.0
         let expand = 10.0_f32;
         let expected_origin = rect.origin.x - expand;
         // local_pos at vertex 0 (quad's own top-left) is relative to
         // `rect.origin`, so it must read exactly `-expand` on both axes.
         assert!((verts[0].local_pos[0] - (expected_origin - rect.origin.x)).abs() < 1e-4);
+        assert!((verts[0].local_pos[0] + expand).abs() < 1e-4);
+        assert!((verts[0].local_pos[1] + expand).abs() < 1e-4);
+    }
+
+    /// #267 review follow-up (bug 2, the shadow-side half): `margin` only
+    /// ever accounted for `device_pixel_ratio`, not the active transform's
+    /// own scale — which is applied to this quad's corners *after* `margin`
+    /// is baked into its (pre-transform) size, so a scaled-down node
+    /// shrinks the margin right along with the quad, the same clipped-AA-
+    /// fringe bug the triangle lane's `QUAD_AA_FEATHER_PX` padding had.
+    /// `local_pos` is built from the *untransformed* quad corners (see this
+    /// function's own doc), so it directly reflects `margin`'s pre-
+    /// transform size, same as the test above.
+    #[test]
+    fn shadow_vertices_grows_the_margin_as_the_active_transforms_scale_shrinks() {
+        let rect = Rect::new(Point::new(50.0, 50.0), Size::new(100.0, 100.0));
+        let s = shadow(rect, 2.0, 10.0, CornerRadii::all(0.0));
+        let transform = ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(Point::new(100.0, 100.0), 0.0, 0.25),
+            opacity: 1.0,
+        };
+        let verts = shadow_vertices(&s, 400.0, 400.0, 1.0, Some(&transform));
+        // margin grows from 1.0 (node_scale 1.0, device_pixel_ratio 1.0) to
+        // 1.0 / 0.25 = 4.0 at scale 0.25, so expand = spread (2.0) +
+        // blur_radius * 0.7 (7.0) + margin (4.0) = 13.0 — vs. 10.0 at
+        // scale 1.0 (the test above).
+        let expand = 13.0_f32;
         assert!((verts[0].local_pos[0] + expand).abs() < 1e-4);
         assert!((verts[0].local_pos[1] + expand).abs() < 1e-4);
     }
@@ -345,7 +414,7 @@ mod tests {
             bottom_left: 3.0,
         };
         let s = shadow(rect, 0.0, 0.0, radii);
-        let verts = shadow_vertices(&s, 200.0, 200.0, 1.0);
+        let verts = shadow_vertices(&s, 200.0, 200.0, 1.0, None);
         for v in &verts {
             assert_eq!(v.rect_size, [20.0, 8.0]);
             assert_eq!(v.corner_radii, [4.0, 1.0, 2.0, 3.0]);
@@ -356,7 +425,7 @@ mod tests {
     fn shadow_vertices_carry_hard_amount_and_blur_extent() {
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(40.0, 40.0));
         let s = shadow(rect, 3.0, 20.0, CornerRadii::all(0.0));
-        let verts = shadow_vertices(&s, 200.0, 200.0, 1.0);
+        let verts = shadow_vertices(&s, 200.0, 200.0, 1.0, None);
         for v in &verts {
             assert_eq!(v.hard_amount, 3.0);
             assert!((v.blur_extent - 14.0).abs() < 1e-5); // 20.0 * 0.7
@@ -371,7 +440,7 @@ mod tests {
     fn shadow_vertices_carry_negative_hard_amount_unclamped() {
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(40.0, 40.0));
         let s = shadow(rect, -1.0, 2.0, CornerRadii::all(0.0));
-        let verts = shadow_vertices(&s, 200.0, 200.0, 1.0);
+        let verts = shadow_vertices(&s, 200.0, 200.0, 1.0, None);
         for v in &verts {
             assert_eq!(
                 v.hard_amount, -1.0,
@@ -387,7 +456,7 @@ mod tests {
     fn shadow_vertices_with_extreme_negative_spread_never_produce_a_negative_size_quad() {
         let rect = Rect::new(Point::new(50.0, 50.0), Size::new(10.0, 10.0));
         let s = shadow(rect, -1000.0, 0.0, CornerRadii::all(0.0));
-        let verts = shadow_vertices(&s, 400.0, 400.0, 1.0);
+        let verts = shadow_vertices(&s, 400.0, 400.0, 1.0, None);
         for v in &verts {
             assert!(
                 v.position[0].is_finite() && v.position[1].is_finite(),
@@ -401,7 +470,7 @@ mod tests {
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(40.0, 40.0));
         let mut s = shadow(rect, 0.0, 0.0, CornerRadii::all(0.0));
         s.color = Color::rgba(0.0, 0.0, 0.0, 0.3);
-        let verts = shadow_vertices(&s, 200.0, 200.0, 1.0);
+        let verts = shadow_vertices(&s, 200.0, 200.0, 1.0, None);
         let expected = s.color.to_linear_rgba();
         for v in &verts {
             assert_eq!(v.color[0], expected[0]);
@@ -439,8 +508,8 @@ mod tests {
 
         let width = 400.0;
         let height = 400.0;
-        let plain_verts = shadow_vertices(&plain, width, height, 1.0);
-        let offset_verts = shadow_vertices(&offset, width, height, 1.0);
+        let plain_verts = shadow_vertices(&plain, width, height, 1.0, None);
+        let offset_verts = shadow_vertices(&offset, width, height, 1.0, None);
 
         for (p, o) in plain_verts.iter().zip(offset_verts.iter()) {
             assert_eq!(o.rect_size, p.rect_size, "offset must not resize the shape");
@@ -483,7 +552,7 @@ mod tests {
             }),
             Primitive::Shadow(s),
         ];
-        let verts = shadow_vertices_for_range(&primitives, 100.0, 100.0, 1.0);
+        let verts = shadow_vertices_for_range(&primitives, 100.0, 100.0, 1.0, None);
         assert_eq!(verts.len(), 12, "two Shadow primitives, 6 vertices each");
     }
 
@@ -518,7 +587,7 @@ mod tests {
             let renderer = harness();
             let pipeline =
                 build_shadow_pipeline(renderer.device(), renderer.format(), 1, "fs_shadow");
-            let vertices = shadow_vertices(&shadow, W as f32, H as f32, 1.0);
+            let vertices = shadow_vertices(&shadow, W as f32, H as f32, 1.0, None);
             let buffer = shadow_vertex_buffer(renderer.device(), &vertices)
                 .expect("a shadow always produces 6 vertices");
             let mut encoder =

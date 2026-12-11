@@ -101,10 +101,19 @@ fn vs_slug(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let unit = corners[vi];
     let px = mix(g.quad_min, g.quad_max, unit);
     let scale = max(g.params.x, 1e-6);
+    // #267: clockwise-positive rotation (radians) about `origin_px`, applied
+    // on top of the uniform placement scale — `0.0` for the glyph lane's
+    // overwhelming common case, in which this collapses to exactly the
+    // pre-#267 axis-aligned inverse below (`cos = 1`, `sin = 0`).
+    let theta = g.params.y;
+    let ct = cos(theta);
+    let st = sin(theta);
+    let rel = px - g.origin_px;
     // Screen-pixel → font-unit (y-up). Inverse of the CPU placement that put
-    // the dilated quad on screen.
-    let font_x = (px.x - g.origin_px.x) / scale;
-    let font_y = (g.origin_px.y - px.y) / scale;
+    // the (possibly rotated) dilated quad on screen — see `pack`'s own
+    // forward corner formula, which this undoes exactly.
+    let font_x = (ct * rel.x + st * rel.y) / scale;
+    let font_y = (st * rel.x - ct * rel.y) / scale;
     let ndc = vec2<f32>(
         px.x / max(viewport.size.x, 1.0) * 2.0 - 1.0,
         1.0 - px.y / max(viewport.size.y, 1.0) * 2.0,

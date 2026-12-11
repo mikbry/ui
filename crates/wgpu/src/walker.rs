@@ -148,8 +148,8 @@ use crate::theme::{
     TextVariant as ThemeTextVariant, WgpuTheme,
 };
 use crate::types::{
-    Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Point, Primitive, Quad, Rect,
-    Scene, Size, Stroke, Text, TextAlign, TextStyle,
+    ActiveTransform, Affine2, Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Point,
+    Primitive, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
 /// One interactive region or inert blocker collected during the walk. The
@@ -1410,7 +1410,32 @@ fn walk_app_tree_inner(
         };
 
         if let Some(root) = tree.get(tree.root()) {
-            walk_children(
+            // #267 review follow-up: `walk_node` applies this same
+            // push/pop bracket for *every other* node in the tree, reading
+            // `node.transform` — but the root is never itself passed to
+            // `walk_node` (this is the one spot that starts painting from
+            // `root.children` directly, same as `mikui_layout::
+            // compute_layout`'s own `flatten` — see that function's doc:
+            // "the synthetic Root never gets a rect of its own"), so a
+            // transform mutator (`set_rotation`/`set_scale`/`set_opacity`)
+            // called on `tree.root()` was silently never rendered. The
+            // root never has a laid-out rect to center on (confirmed by
+            // the same `compute_layout` doc above), so its pivot is the
+            // viewport's own center — the same default `transform-origin:
+            // 50% 50%` a CSS `transform` uses with no explicit origin,
+            // matching `mikui-web`'s own default for the same mutator.
+            let root_transform = root.transform;
+            let has_root_transform = !root_transform.is_identity();
+            if has_root_transform {
+                let pivot = Rect::new(Point::new(0.0, 0.0), options.viewport).center();
+                ctx.scene.push_transform(crate::types::NodeTransform {
+                    pivot,
+                    rotation: root_transform.rotation,
+                    scale: root_transform.scale,
+                    opacity: root_transform.opacity,
+                });
+            }
+            let result = walk_children(
                 tree,
                 &root.children,
                 &mut ctx,
@@ -1419,7 +1444,11 @@ fn walk_app_tree_inner(
                 &mut layouts,
                 cache,
                 &mut stats,
-            )?;
+            );
+            if has_root_transform {
+                ctx.scene.pop_transform();
+            }
+            result?;
         }
     }
 
@@ -1609,8 +1638,54 @@ fn walk_node_or_cached(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
+/// Dispatch `node` to its own renderer, bracketed by a [`Primitive::PushTransform`]/
+/// [`Primitive::PopTransform`] pair when `node.transform` (#267) is not
+/// [`mikui_runtime::Transform::is_identity`] — an untransformed node (the
+/// overwhelming majority of any real tree) pushes neither marker, so this
+/// costs nothing beyond the identity check itself. The pivot is `node`'s own
+/// laid-out rect center (or the same `fallback_rect` the dispatch below
+/// falls back to, for the documented `RecurseChildren` gap where no rect
+/// was computed at all) — see [`mikui_runtime::Transform`]'s own doc for why
+/// there is no separate pivot field. Bracketing the *whole* dispatch (not
+/// just this node's own chrome) means a container's children, pushed by its
+/// own recursive `walk_children` call inside [`walk_node_dispatch`], land
+/// between the two markers too — the transform cascades onto them exactly
+/// the way a nested CSS `transform` does on `mikui-web`'s DOM backend (see
+/// [`crate::types::ActiveTransform::compose_local`] for how nested scopes
+/// compose).
+#[allow(clippy::too_many_arguments)] // Same escape hatch as `walk_node_dispatch` below.
 fn walk_node(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    ctx: &mut WgpuRenderCtx<'_>,
+    layout: &mikui_layout::LayoutResult,
+    rect: Option<Rect>,
+    layouts: &mut Vec<NodeLayout>,
+    cache: Option<&mut WalkCache>,
+    stats: &mut WalkStats,
+) -> Result<(), MikuiError> {
+    let transform = node.transform;
+    let has_transform = !transform.is_identity();
+    if has_transform {
+        let fallback_rect =
+            || Rect::new(Point::new(ctx.content_x, ctx.cursor_y), Size::new(0.0, 0.0));
+        let pivot = rect.unwrap_or_else(fallback_rect).center();
+        ctx.scene.push_transform(crate::types::NodeTransform {
+            pivot,
+            rotation: transform.rotation,
+            scale: transform.scale,
+            opacity: transform.opacity,
+        });
+    }
+    let result = walk_node_dispatch(tree, node, ctx, layout, rect, layouts, cache, stats);
+    if has_transform {
+        ctx.scene.pop_transform();
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
+fn walk_node_dispatch(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
@@ -2363,7 +2438,42 @@ fn reinset_hairline_dividers_to_rounded_corners(
     let max_radius = inner_radius
         .min(inner_rect.size.width * 0.5)
         .min(inner_rect.size.height * 0.5);
+
+    // #267 review follow-up: a divider nested inside an active
+    // `Primitive::PushTransform`/`PopTransform` scope (e.g. a row scaled
+    // down via `set_scale`) must be tested against its real, transformed
+    // footprint — not its pre-transform layout `rect` — or a divider
+    // whose transformed position has moved well clear of the corners
+    // still gets trimmed as if it never moved (reproduced: a `ScrollArea`
+    // row's `border-t` divider, flush with the untransformed top edge,
+    // scaled to `0.5` around its own row's center moves well clear of the
+    // top corner band, but the old code trimmed it anyway since it only
+    // ever read `quad.rect` directly). `inner_rect`/`inner_radius` and
+    // every *untransformed* quad already share one flat, pre-transform
+    // layout space — this stack starts fresh at identity and only
+    // accumulates the transform scopes opened *within* this slice
+    // (`walk_children`'s own descendants, from `render_scroll_area`'s own
+    // call site), so it stays in that same shared space rather than
+    // composing in whatever ambient transform this `ScrollArea` itself
+    // might also be under (that ambient scope, if any, brackets this
+    // entire call from the *outside* and never appears in this slice).
+    let mut transform_stack = vec![ActiveTransform::IDENTITY];
     for primitive in primitives.iter_mut() {
+        match primitive {
+            Primitive::PushTransform(local) => {
+                let active = transform_stack
+                    .last()
+                    .copied()
+                    .unwrap_or(ActiveTransform::IDENTITY);
+                transform_stack.push(active.compose_local(*local));
+                continue;
+            }
+            Primitive::PopTransform => {
+                transform_stack.pop();
+                continue;
+            }
+            _ => {}
+        }
         let Primitive::Quad(quad) = primitive else {
             continue;
         };
@@ -2395,13 +2505,52 @@ fn reinset_hairline_dividers_to_rounded_corners(
             continue;
         }
 
+        let active = transform_stack
+            .last()
+            .copied()
+            .unwrap_or(ActiveTransform::IDENTITY);
+        // A rotation mixes the x/y axes, so a divider's own local y no
+        // longer lines up with "vertical distance from a straight edge"
+        // at all once rotated — the whole corner-inset premise (a
+        // horizontal band hugging a straight top/bottom edge) stops
+        // applying, and the AABB-based approximation below would corrupt
+        // an untransformed-safe divider instead of merely under- or
+        // over-trimming one (advisor review: a divider whose local rect
+        // sits nowhere near either edge can still produce a y-spanning
+        // AABB under a 90° rotation, mapping its *far* corners back to a
+        // near-zero local width — collapsing a divider the pre-#267 code
+        // never touched at all). Composing any number of *pure-scale*
+        // `PushTransform` scopes keeps `b`/`c` at exactly `0.0` (`sin(0)
+        // == 0` exactly, and `Affine2::compose` only ever sums products
+        // that include one of them), so this check is exact, not a
+        // tolerance guess — leave a rotated divider untouched rather
+        // than approximate it (disclosed in "Not built in this PR").
+        if active.affine.b != 0.0 || active.affine.c != 0.0 {
+            continue;
+        }
+        // Exact float equality against the untouched `IDENTITY` constant
+        // is safe here: the stack only ever holds anything else once a
+        // real `PushTransform` composed onto it, so the vast majority of
+        // dividers (no active transform at all) take this branch with no
+        // arithmetic — and so no floating-point drift — on top of the
+        // pre-#267 behavior below.
+        let transformed_rect = if active.affine == Affine2::IDENTITY {
+            quad.rect
+        } else {
+            active.affine.transform_rect_bounds(quad.rect)
+        };
+
         // The divider's own edge closer to the nearer straight edge sets
         // the conservative (largest) inset its full thin height needs —
         // `rounded_corner_inset` only shrinks as the distance from the
         // straight edge grows, so the closer edge always needs at least
-        // as much inset as the farther one.
-        let dist_from_top = quad.rect.origin.y - inner_rect.origin.y;
-        let dist_from_bottom = inner_rect.height_end() - quad.rect.height_end();
+        // as much inset as the farther one. Measured against the
+        // *transformed* footprint (identical to `quad.rect` when
+        // `active` is identity) — a scaled-down divider's real on-screen
+        // position can clear the corner band even though its
+        // pre-transform `rect` alone never moved.
+        let dist_from_top = transformed_rect.origin.y - inner_rect.origin.y;
+        let dist_from_bottom = inner_rect.height_end() - transformed_rect.height_end();
         let inset = if dist_from_top < max_radius {
             rounded_corner_inset(dist_from_top.max(0.0), max_radius)
         } else if dist_from_bottom < max_radius {
@@ -2414,10 +2563,51 @@ fn reinset_hairline_dividers_to_rounded_corners(
         }
         let safe_left = inner_rect.origin.x + inset;
         let safe_right = inner_rect.width_end() - inset;
-        let new_left = quad.rect.origin.x.max(safe_left);
-        let new_right = quad.rect.width_end().min(safe_right);
-        quad.rect.origin.x = new_left;
-        quad.rect.size.width = (new_right - new_left).max(0.0);
+        let new_left = transformed_rect.origin.x.max(safe_left);
+        let new_right = transformed_rect.width_end().min(safe_right);
+
+        if active.affine == Affine2::IDENTITY {
+            quad.rect.origin.x = new_left;
+            quad.rect.size.width = (new_right - new_left).max(0.0);
+            continue;
+        }
+
+        if new_right <= new_left {
+            // Trimmed away entirely — the exact local position no longer
+            // matters once nothing of it is left to paint.
+            quad.rect.size.width = 0.0;
+            continue;
+        }
+        if new_left == transformed_rect.origin.x && new_right == transformed_rect.width_end() {
+            // The transformed footprint already sat entirely inside the
+            // safe interior — nothing to trim. `continue` rather than
+            // fall through into the inverse mapping below, which would
+            // otherwise round-trip `quad.rect` through a divide for no
+            // reason and risk introducing float noise into an otherwise
+            // byte-for-byte-unchanged quad.
+            continue;
+        }
+        // Map the trimmed edges back out of transformed space into the
+        // quad's own local (pre-transform) space — whatever reads
+        // `quad.rect` later (vertex generation) re-applies `active` on
+        // top of it again, so the trim has to be undone here first or it
+        // would land at the wrong place, and by the wrong amount under a
+        // non-`1.0` scale, once actually rendered. Gated to a
+        // rotation-free (pure-scale) affine above, so undoing it is just
+        // dividing back out the uniform scale factor (`a`, equal to `d`
+        // for any such affine) and subtracting the translation — no need
+        // for a full affine inverse.
+        if active.affine.a == 0.0 {
+            // A collapsed (zero-area) transform already renders this quad
+            // at zero size regardless of its own `rect` — leave it as-is
+            // rather than divide by zero.
+            continue;
+        }
+        let local_left = (new_left - active.affine.tx) / active.affine.a;
+        let local_right = (new_right - active.affine.tx) / active.affine.a;
+        let (local_left, local_right) = (local_left.min(local_right), local_left.max(local_right));
+        quad.rect.origin.x = local_left;
+        quad.rect.size.width = (local_right - local_left).max(0.0);
     }
 }
 
@@ -3475,7 +3665,7 @@ mod tests {
     use crate::bridge::WgpuRendererRegistry;
     use crate::pointer;
     use crate::types::Insets;
-    use crate::types::{Primitive, Size, Text as PrimitiveText};
+    use crate::types::{NodeTransform, Primitive, Size, Text as PrimitiveText};
     use mikui_core::components::{
         Button, Card, Mikui as CoreMikui, ScrollArea, Text as CoreText, View,
     };
@@ -5468,6 +5658,285 @@ mod tests {
             unchanged.rect, interior_before,
             "a divider entirely inside the safe interior must come back \
              byte-for-byte unchanged"
+        );
+    }
+
+    /// #267 review follow-up, direct unit coverage: a divider nested
+    /// inside an active `PushTransform`/`PopTransform` scope (e.g. a row
+    /// scaled down via `set_scale`) must be tested against its real,
+    /// transformed footprint, not its pre-transform `rect` alone — or a
+    /// divider whose transformed position has moved well clear of the
+    /// corners still gets trimmed as if it never moved. Mirrors the
+    /// bare #513 fixture above (flush with the top edge, full width) but
+    /// wraps it in a transform scope that scales it by `0.5` around a
+    /// pivot `20px` below it — halving that distance moves its real top
+    /// edge to `y = 10.0`, clear of the `8px` `max_radius` band — so,
+    /// unlike the untransformed case, it must come back untouched.
+    #[test]
+    fn reinset_hairline_dividers_leaves_a_transformed_divider_alone_once_its_real_position_clears_the_corner_band(
+    ) {
+        let inner_rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 50.0));
+        let inner_radius = 8.0;
+        let hairline = 1.0;
+
+        let divider = Quad {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(100.0, hairline)),
+            fill: Color::TRANSPARENT,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        };
+        let divider_before = divider.rect;
+        let mut primitives = vec![
+            Primitive::PushTransform(NodeTransform {
+                pivot: Point::new(50.0, 20.0),
+                rotation: 0.0,
+                scale: 0.5,
+                opacity: 1.0,
+            }),
+            Primitive::Quad(divider),
+            Primitive::PopTransform,
+        ];
+
+        reinset_hairline_dividers_to_rounded_corners(
+            &mut primitives,
+            inner_rect,
+            inner_radius,
+            hairline,
+        );
+
+        let Primitive::Quad(unchanged) = &primitives[1] else {
+            panic!("expected a Quad primitive");
+        };
+        assert_eq!(
+            unchanged.rect, divider_before,
+            "a divider whose transformed position clears the corner band \
+             entirely must come back byte-for-byte unchanged, not trimmed \
+             as if it were still flush with the untransformed edge: \
+             {unchanged:?}"
+        );
+    }
+
+    /// #267 review follow-up, direct unit coverage: the fix above isn't
+    /// just "skip trimming under any active transform" — a divider whose
+    /// transformed position *does* still land inside the unsafe band
+    /// must still be trimmed, by the amount its real (transformed)
+    /// geometry needs, mapped back into its own local (pre-transform)
+    /// space. A divider flush with both of `inner_rect`'s edges (like
+    /// the bare #513 fixture) is scaled by `0.9` around a pivot pinned to
+    /// its own right edge and top edge (`(100.0, 0.0)`) — the right edge
+    /// never moves (it's the pivot), the left edge moves in by a tenth of
+    /// the divider's own width (`0.0` to `10.0`), and the whole thing
+    /// stays flush with the top edge (`y` unchanged), so
+    /// only the left-safe/right-overlapping half of the usual trim
+    /// applies, hand-verified against the exact `Affine2`/
+    /// `rounded_corner_inset` math below.
+    #[test]
+    fn reinset_hairline_dividers_trims_a_transformed_divider_by_the_right_amount_in_local_space() {
+        let inner_rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 50.0));
+        let inner_radius = 8.0;
+        let hairline = 1.0;
+
+        // Transformed footprint: x in [10.0, 100.0], y in [0.0, 0.9] (hand-
+        // derived from `Affine2::around_pivot((100,0), 0.0, 0.9)`: a=d=0.9,
+        // tx=10.0, ty=0.0). `dist_from_top == 0.0` (flush with the top
+        // edge) needs the full `inner_radius` (`8.0`) of inset, so the
+        // safe interior is `[8.0, 92.0]` — clear of the transformed left
+        // edge (`10.0`, already safe) but cutting into the transformed
+        // right edge (`100.0` trims to `92.0`).
+        let divider = Quad {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(100.0, hairline)),
+            fill: Color::TRANSPARENT,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        };
+        let mut primitives = vec![
+            Primitive::PushTransform(NodeTransform {
+                pivot: Point::new(100.0, 0.0),
+                rotation: 0.0,
+                scale: 0.9,
+                opacity: 1.0,
+            }),
+            Primitive::Quad(divider),
+            Primitive::PopTransform,
+        ];
+
+        reinset_hairline_dividers_to_rounded_corners(
+            &mut primitives,
+            inner_rect,
+            inner_radius,
+            hairline,
+        );
+
+        let Primitive::Quad(trimmed) = &primitives[1] else {
+            panic!("expected a Quad primitive");
+        };
+        // Mapped back through the inverse of the same `Affine2` (`a' = d'
+        // = 1/0.9`, `tx' = -100/9`): the untouched transformed left edge
+        // (`10.0`, already safe) maps back to exactly local `x = 0.0`
+        // (the divider's own original left edge, confirming the
+        // left-safe side is left alone, not re-derived), and the
+        // trimmed transformed right edge (`92.0`) maps back to local
+        // `x = 820.0 / 9.0 ≈ 91.111` — not `92.0`, the *transformed*
+        // value, which would be the bug this test guards against (the
+        // fix must undo the scale, not just copy the transformed number
+        // straight into local space).
+        assert!(
+            trimmed.rect.origin.x.abs() < 0.01,
+            "the already-safe left edge must map back to exactly its own \
+             original local x = 0.0, not move at all: {trimmed:?}"
+        );
+        assert!(
+            (trimmed.rect.width_end() - 820.0 / 9.0).abs() < 0.01,
+            "the trimmed right edge must map back through the inverse \
+             transform to local x = 820/9 ≈ 91.111, not the untransformed \
+             92.0 the bug would have produced: {trimmed:?}"
+        );
+    }
+
+    /// #267 review follow-up, direct unit coverage: an active *rotation*
+    /// must leave a divider untouched entirely, not attempt the
+    /// pure-scale-only inverse math an earlier draft of this fix used
+    /// unconditionally. A rotation mixes the x/y axes, so "distance from
+    /// a straight top/bottom edge" no longer describes the divider's own
+    /// local `y` at all once rotated — the corner-inset premise doesn't
+    /// apply, and (an advisor review caught this before it shipped)
+    /// naively dividing the trimmed transformed-space edges back out by
+    /// the affine's own `a`/`d` either divides by zero (`a == 0` at a
+    /// clean 90° rotation, exactly this fixture) or, at another angle,
+    /// silently drops the real trim amount. A 100-wide, 1-tall divider
+    /// flush with the top edge (would ordinarily take the full `8.0`
+    /// corner inset) is rotated 90° around `pivot (1.5, 1.5)` — hand-
+    /// derived to put its 1px-wide transformed footprint at `x ∈ [2.0,
+    /// 3.0]`, `y ∈ [0.0, 100.0]`: squarely inside the unsafe band
+    /// vertically (`dist_from_top == 0.0`) *and* needing a genuine
+    /// horizontal clip (the safe interior starts at `x = 8.0`, well past
+    /// the sliver's own `[2.0, 3.0]`) — so unlike the two tests above,
+    /// skipping only when nothing needs trimming wouldn't save this one;
+    /// only the rotation gate itself does.
+    #[test]
+    fn reinset_hairline_dividers_leaves_a_rotated_divider_untouched_even_when_an_unrotated_one_would_need_trimming(
+    ) {
+        let inner_rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 50.0));
+        let inner_radius = 8.0;
+        let hairline = 1.0;
+
+        let divider = Quad {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(100.0, hairline)),
+            fill: Color::TRANSPARENT,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        };
+        let divider_before = divider.rect;
+        let mut primitives = vec![
+            Primitive::PushTransform(NodeTransform {
+                pivot: Point::new(1.5, 1.5),
+                rotation: std::f32::consts::FRAC_PI_2,
+                scale: 1.0,
+                opacity: 1.0,
+            }),
+            Primitive::Quad(divider),
+            Primitive::PopTransform,
+        ];
+
+        reinset_hairline_dividers_to_rounded_corners(
+            &mut primitives,
+            inner_rect,
+            inner_radius,
+            hairline,
+        );
+
+        let Primitive::Quad(unchanged) = &primitives[1] else {
+            panic!("expected a Quad primitive");
+        };
+        assert_eq!(
+            unchanged.rect, divider_before,
+            "a divider under an active rotation must come back \
+             byte-for-byte unchanged, even though its untransformed \
+             local rect alone would ordinarily need the full corner \
+             inset: {unchanged:?}"
+        );
+    }
+
+    /// #267 review follow-up, end-to-end repro: a `ScrollArea.h-48.w-80`
+    /// containing one `Text.text-sm.py-2.border-t` row — the row's own
+    /// top-flush divider lands inside the top corner band even with no
+    /// scroll offset at all (it's the very first/only row) — scaled to
+    /// `0.5` must no longer trim that divider, since its real,
+    /// transformed position moves well clear of the corners. A matching
+    /// unscaled control proves this geometry really does trigger the
+    /// #513 trim mechanism in the first place, or this test would prove
+    /// nothing either way.
+    #[test]
+    fn scroll_area_divider_on_a_scaled_down_row_is_not_trimmed_once_its_transformed_position_clears_the_corner(
+    ) {
+        fn build(scale: Option<f32>) -> (CoreMikui, NodeId) {
+            let mut core = CoreMikui::new().child(
+                ScrollArea::new()
+                    .class("h-48 w-80")
+                    .child(CoreText::new("Row").class("text-sm py-2 border-t")),
+            );
+            let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
+            if let Some(scale) = scale {
+                let text_id = core.tree().get(scroll_id).unwrap().children[0];
+                assert!(core.tree_mut().set_scale(text_id, scale));
+            }
+            (core, scroll_id)
+        }
+
+        fn divider_and_scroll_rect(core: &CoreMikui, scroll_id: NodeId) -> (Quad, Rect) {
+            let out = walk(core);
+            let scroll_rect = out
+                .layouts
+                .iter()
+                .find(|l| l.node == scroll_id)
+                .expect("ScrollArea has a layout rect")
+                .rect;
+            let theme = WgpuTheme::default();
+            let border_color = theme.tokens.border;
+            let divider = out
+                .scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) if q.fill == border_color && q.stroke.is_none() => Some(*q),
+                    _ => None,
+                })
+                .expect("the row's own border-t must produce a hairline divider quad");
+            (divider, scroll_rect)
+        }
+
+        let (control_core, control_scroll_id) = build(None);
+        let (control_divider, control_scroll_rect) =
+            divider_and_scroll_rect(&control_core, control_scroll_id);
+        assert!(
+            control_divider.rect.origin.y - control_scroll_rect.origin.y < 8.0,
+            "precondition: the row's own top-flush border-t divider must \
+             land inside the top corner band even unscaled, or this test \
+             isn't exercising the #513 trim mechanism at all: \
+             {control_divider:?} vs box {control_scroll_rect:?}"
+        );
+        assert!(
+            control_divider.rect.origin.x > control_scroll_rect.origin.x + 0.01,
+            "precondition: the unscaled control's divider must actually \
+             be trimmed inward, or this test can't tell a trimmed divider \
+             from an untrimmed one: {control_divider:?}"
+        );
+
+        let (scaled_core, scaled_scroll_id) = build(Some(0.5));
+        let (scaled_divider, scaled_scroll_rect) =
+            divider_and_scroll_rect(&scaled_core, scaled_scroll_id);
+        assert!(
+            (scaled_divider.rect.origin.x - scaled_scroll_rect.origin.x).abs() < 1.5,
+            "a divider whose real, transformed position has moved clear \
+             of the corner band must be left flush with the box's own \
+             left edge, not trimmed inward as if it were still touching \
+             the corner: {scaled_divider:?} vs box {scaled_scroll_rect:?}"
+        );
+        assert!(
+            (scaled_divider.rect.width_end() - scaled_scroll_rect.width_end()).abs() < 1.5,
+            "a divider whose real, transformed position has moved clear \
+             of the corner band must be left flush with the box's own \
+             right edge too: {scaled_divider:?} vs box {scaled_scroll_rect:?}"
         );
     }
 
@@ -11659,6 +12128,301 @@ mod tests {
             second_y > first_y,
             "set_class(\"p-4\") must grow the sibling's box and push \"after\" down: \
              before={first_y}, after={second_y}"
+        );
+    }
+
+    // ---- #267: per-node transform ----
+
+    /// Index of the first/last `Transform` marker in `primitives`, if any.
+    fn transform_marker_bounds(primitives: &[Primitive]) -> Option<(usize, usize)> {
+        let first = primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushTransform(_)))?;
+        let last = primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopTransform))?;
+        Some((first, last))
+    }
+
+    #[test]
+    fn identity_transform_emits_no_markers_at_all() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        tree.push_view(root, "bg-card").unwrap();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = hud_options(&text_system, Size::new(800.0, 600.0));
+        let out = walk_app_tree(&tree, &registry, &options).expect("walk");
+        assert!(
+            transform_marker_bounds(&out.scene.primitives).is_none(),
+            "a node with the default (identity) transform must emit no \
+             PushTransform/PopTransform at all"
+        );
+    }
+
+    #[test]
+    fn set_rotation_brackets_the_nodes_own_primitives_with_push_pop_transform() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let view = tree.push_view(root, "bg-card").unwrap();
+        assert!(tree.set_rotation(view, 0.5));
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = hud_options(&text_system, Size::new(800.0, 600.0));
+        let out = walk_app_tree(&tree, &registry, &options).expect("walk");
+
+        let (first, last) = transform_marker_bounds(&out.scene.primitives)
+            .expect("a rotated node must emit a PushTransform/PopTransform pair");
+        assert!(
+            first < last,
+            "PushTransform must precede its matching PopTransform"
+        );
+
+        let Primitive::PushTransform(local) = &out.scene.primitives[first] else {
+            unreachable!("transform_marker_bounds already located a PushTransform here");
+        };
+        assert_eq!(local.rotation, 0.5);
+        assert_eq!(local.scale, 1.0);
+        assert_eq!(local.opacity, 1.0);
+
+        // The view's own Quad must land strictly between the two markers.
+        let quad_index = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::Quad(_)))
+            .expect("bg-card view must paint a Quad");
+        assert!(
+            first < quad_index && quad_index < last,
+            "the rotated node's own Quad must be bracketed by its PushTransform/PopTransform"
+        );
+    }
+
+    #[test]
+    fn a_rotated_containers_child_primitives_land_inside_its_transform_scope() {
+        // Cascading (#267): wrapping the *entire* dispatch (container +
+        // recursive child walk) in one Push/Pop pair is what makes a
+        // child's geometry inherit its ancestor's transform, composed at
+        // consumption time by `render::apply_transform_primitive` — this
+        // test pins the *primitive-stream* half of that (the child's own
+        // primitives sit inside the parent's bracket); `render/mod.rs`'s
+        // own `gui_vertices` tests already pin the actual pixel math.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let container = tree.push_view(root, "").unwrap();
+        tree.push_button(container, "Save", ButtonVariant::Primary, "", None)
+            .unwrap();
+        assert!(tree.set_rotation(container, 0.25));
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = hud_options(&text_system, Size::new(800.0, 600.0));
+        let out = walk_app_tree(&tree, &registry, &options).expect("walk");
+
+        let (first, last) = transform_marker_bounds(&out.scene.primitives)
+            .expect("the rotated container must emit a PushTransform/PopTransform pair");
+        let button_quad_index = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::Quad(_)))
+            .expect("the button must paint a Quad");
+        assert!(
+            first < button_quad_index && button_quad_index < last,
+            "the child button's Quad must land inside its rotated ancestor's transform scope"
+        );
+    }
+
+    #[test]
+    fn cached_walk_matches_fresh_walk_after_a_siblings_rotation_change() {
+        // Mirrors `cached_walk_reuses_unchanged_sibling_subtrees_after_a_
+        // single_text_edit` above, for a rotation change instead of a
+        // text/class change: `set_rotation` calls `touch`, which already
+        // invalidates `subtree_revision` the same way every other setter
+        // does, so `WalkCache` needs no #267-specific change at all — this
+        // is the regression test for that claim, not just a design note.
+        //
+        // Walk 1 is cold (nothing cached yet). Walk 2 follows the rotation
+        // change itself, so `rotated`'s own `subtree_revision` moved and it
+        // is *re-walked*, not spliced — that walk alone cannot prove the
+        // cache-hit path is correct for a rotated node, only that a
+        // *re-walk* produces the right markers (already covered by
+        // `set_rotation_brackets_the_nodes_own_primitives_with_push_pop_
+        // transform` above). Walk 3 changes nothing at all, so `rotated`'s
+        // *own* now-stable entry — markers included — is what gets spliced
+        // back; `WalkStats::reused` pins that this is a real cache hit, not
+        // a re-walk that happens to produce the same output.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let rotated = tree.push_view(root, "bg-card").unwrap();
+        tree.push_view(root, "bg-card").unwrap();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = hud_options(&text_system, Size::new(800.0, 600.0));
+        let mut cache = WalkCache::new();
+
+        let (_first_out, _first_stats) =
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("first walk");
+
+        assert!(tree.set_rotation(rotated, 0.75));
+
+        let (_incremental_out, _stats) =
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("second walk");
+
+        let (stable_out, stable_stats) =
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("third walk");
+        let fresh = walk_app_tree(&tree, &registry, &options).expect("fresh reference walk");
+
+        assert_eq!(
+            stable_out, fresh,
+            "a cached walk, once the tree is stable again after a rotation change, must \
+             exactly match an uncached walk"
+        );
+        assert_eq!(
+            stable_stats.reused, 2,
+            "both the rotated node's own (now-stable) entry and its unrelated sibling's \
+             entry must be real cache hits on this third, change-free walk — not just a \
+             re-walk that happens to agree with a fresh one"
+        );
+        assert_eq!(stable_stats.walked, 0);
+        // Positive control: the rotation change must have actually
+        // produced a transform marker that survived the cache-hit splice —
+        // otherwise the equality assertion above would trivially pass even
+        // if `set_rotation` silently did nothing, or if the splice dropped
+        // the markers.
+        assert!(transform_marker_bounds(&stable_out.scene.primitives).is_some());
+    }
+
+    // #267 review follow-up: the root node's own `transform` field was
+    // accepted by `set_rotation`/`set_scale`/`set_opacity` (they operate on
+    // any `NodeId`, root included — `AppTree::set_opacity`'s own doc has no
+    // root special-case) but never actually rendered — traversal started at
+    // `root.children` directly, bypassing the push/pop bracket `walk_node`
+    // applies to every other node. These tests pin the fix: the walker now
+    // brackets `walk_children(&root.children, ...)` itself, reading
+    // `root.transform` the same way `walk_node` reads any other node's.
+
+    #[test]
+    fn root_opacity_brackets_the_entire_walk_in_push_pop_transform() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        assert!(tree.set_opacity(root, 0.0));
+        tree.push_view(root, "bg-card").unwrap();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = hud_options(&text_system, Size::new(800.0, 600.0));
+        let out = walk_app_tree(&tree, &registry, &options).expect("walk");
+
+        let (first, last) = transform_marker_bounds(&out.scene.primitives)
+            .expect("a zero-opacity root must emit a PushTransform/PopTransform pair");
+        assert_eq!(first, 0, "the root's own bracket must wrap the *entire* walk, so its PushTransform is the very first primitive");
+        assert_eq!(
+            last,
+            out.scene.primitives.len() - 1,
+            "the root's own PopTransform must be the very last primitive"
+        );
+
+        let Primitive::PushTransform(local) = &out.scene.primitives[first] else {
+            unreachable!("transform_marker_bounds already located a PushTransform here");
+        };
+        assert_eq!(local.opacity, 0.0);
+        assert_eq!(local.rotation, 0.0);
+        assert_eq!(local.scale, 1.0);
+        assert_eq!(
+            local.pivot,
+            Rect::new(Point::new(0.0, 0.0), options.viewport).center(),
+            "the root has no laid-out rect of its own (`mikui_layout::compute_layout`'s \
+             `flatten` never assigns it one) — its pivot must fall back to the viewport's \
+             own center, matching a CSS `transform` with no explicit `transform-origin`"
+        );
+    }
+
+    #[test]
+    fn root_scale_zero_collapses_every_triangle_through_the_public_tessellator() {
+        // End-to-end repro of the review's own literal example — chains
+        // this fix with the public-tessellator fix
+        // (`tessellation::tests::transform_scope_at_scale_zero_collapses_
+        // every_point_to_the_pivot`): `set_scale(tree.root(), 0.0)` must
+        // make every triangle this tree ever paints collapse to the
+        // viewport's own pivot once walked and tessellated, through the
+        // exact same public API (`tessellate_scene`) a host would call.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        assert!(tree.set_scale(root, 0.0));
+        let view = tree.push_view(root, "bg-card").unwrap();
+        tree.push_button(view, "Save", ButtonVariant::Primary, "", None)
+            .unwrap();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let viewport = Size::new(800.0, 600.0);
+        let options = hud_options(&text_system, viewport);
+        let out = walk_app_tree(&tree, &registry, &options).expect("walk");
+
+        let triangles = crate::tessellation::tessellate_scene(&out.scene);
+        assert!(
+            !triangles.is_empty(),
+            "a bg-card view + button must still paint real geometry under scale 0.0"
+        );
+        let pivot = Rect::new(Point::new(0.0, 0.0), viewport).center();
+        for t in &triangles {
+            for p in t.points {
+                assert_eq!(
+                    (p.x, p.y),
+                    (pivot.x, pivot.y),
+                    "every triangle in the whole tree must collapse to the viewport's \
+                     pivot under a zero-scale root transform"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn toggling_root_opacity_is_reflected_on_the_very_next_cached_walk() {
+        // The root's own bracket (above) sits *outside* `walk_children`'s
+        // cache-splice mechanism entirely — it reads `root.transform`
+        // fresh on every call to `walk_app_tree_cached`, never through a
+        // per-node `WalkCache` entry (those are keyed by child `NodeId`,
+        // never the root). So unlike a *child's* rotation/scale/opacity
+        // change (which only takes effect once that child's own
+        // `subtree_revision` invalidates its cache entry), a root-only
+        // change must be visible on the very next walk — cached or not —
+        // even if every child's own entry is still a clean cache hit.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        tree.push_view(root, "bg-card").unwrap();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = hud_options(&text_system, Size::new(800.0, 600.0));
+        let mut cache = WalkCache::new();
+
+        let (first_out, first_stats) =
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("first walk");
+        assert!(transform_marker_bounds(&first_out.scene.primitives).is_none());
+
+        assert!(tree.set_opacity(root, 0.25));
+        let (second_out, second_stats) =
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("second walk");
+
+        assert!(
+            transform_marker_bounds(&second_out.scene.primitives).is_some(),
+            "the opacity change on the root must be reflected on the very next walk"
+        );
+        assert_eq!(
+            second_stats.reused, first_stats.walked,
+            "the child view's own cache entry (unaffected by a root-only change) must \
+             still be a real cache hit — the root's own bracket is not part of that \
+             entry at all"
+        );
+        assert_eq!(
+            second_stats.walked, 0,
+            "no node needed a real re-walk — only the root's own, cache-exempt bracket \
+             changed"
         );
     }
 }

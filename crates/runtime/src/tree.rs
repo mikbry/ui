@@ -48,8 +48,71 @@ impl NodeId {
     }
 }
 
+/// Static per-node transform (#267) — rotation, scale, and opacity set
+/// directly on a node, independent of any animation system. The primitive
+/// `#202`'s tweens animate (once written) rather than a separate value: a
+/// host driving this every frame (a needle-style indicator with no
+/// animation curve, just a value set from live state) writes it directly
+/// through [`AppTree::set_rotation`] / [`AppTree::set_scale`] /
+/// [`AppTree::set_opacity`], the same no-op-on-equal, no-per-frame-
+/// allocation contract as every other `#177` setter.
+///
+/// `rotation` is radians, clockwise-positive (screen-space y-down, matching
+/// `mikui_layout`'s coordinate system) around the node's own laid-out rect
+/// center — there is no separate pivot field (CSS's `transform-origin`
+/// equivalent); every renderer anchors to the rect center. `scale` is a
+/// uniform factor around that same center (`1.0` is identity; `0.0` is a
+/// legitimate scale-to-nothing tween endpoint, not rejected). `opacity` is
+/// an alpha multiplier, clamped to `[0.0, 1.0]` by the setters.
+///
+/// Manual `PartialEq`/`Eq` (bitwise, via `f32::to_bits`) rather than derived
+/// — `f32` has no `Eq` impl, and [`Node`] needs to keep deriving it (every
+/// other runtime value type does, and dropping it would be a public-API
+/// break on the contract crate for a convenience most callers don't
+/// exercise). The setters normalize `-0.0` to `0.0` and reject non-finite
+/// input before this ever sees a value, so bitwise comparison never
+/// disagrees with the value-level equality a caller expects.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Transform {
+    pub rotation: f32,
+    pub scale: f32,
+    pub opacity: f32,
+}
+
+impl Transform {
+    /// `true` for the all-defaults value every node starts with — used by
+    /// the setters' no-op check and by [`crate::snapshot::NodeSnapshot`] to
+    /// skip serializing a node that never had a transform applied, so a
+    /// pre-#267 snapshot stays byte-identical to today's (the issue #51
+    /// cross-binding parity gate).
+    pub fn is_identity(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self {
+            rotation: 0.0,
+            scale: 1.0,
+            opacity: 1.0,
+        }
+    }
+}
+
+impl PartialEq for Transform {
+    fn eq(&self, other: &Self) -> bool {
+        self.rotation.to_bits() == other.rotation.to_bits()
+            && self.scale.to_bits() == other.scale.to_bits()
+            && self.opacity.to_bits() == other.opacity.to_bits()
+    }
+}
+
+impl Eq for Transform {}
+
 /// One node in the tree. `kind` carries variant-specific data; `class` +
-/// `resolved` carry the layout/style projection.
+/// `resolved` carry the layout/style projection; `transform` carries the
+/// `#267` rotation/scale/opacity primitive, independent of both.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Node {
     pub id: NodeId,
@@ -58,6 +121,8 @@ pub struct Node {
     pub kind: NodeKind,
     pub class: StyleClass,
     pub resolved: ResolvedStyle,
+    #[serde(default)]
+    pub transform: Transform,
 }
 
 /// The variant payload stored on a [`Node`].
@@ -1063,6 +1128,94 @@ impl AppTree {
         changed
     }
 
+    /// Set a node's rotation in place (#267), radians, independent of any
+    /// animation system — see [`Transform`]'s own doc comment for the unit
+    /// and pivot convention. Same no-op-on-equal, no-touch-on-unchanged
+    /// contract as [`AppTree::set_text`]: a host ticking this every frame
+    /// with the same value pays nothing beyond the comparison. Non-finite
+    /// input (`NaN`/`±inf`) is rejected as a no-op rather than stored — a
+    /// host computing a bad angle must not be able to dirty the tree every
+    /// frame with it. `-0.0` normalizes to `0.0` so it compares as identity
+    /// (see [`Transform`]'s bitwise `Eq`) and is omitted from the snapshot.
+    /// Returns `false` if `id` is stale/missing.
+    pub fn set_rotation(&mut self, id: NodeId, rotation: f32) -> bool {
+        if !rotation.is_finite() {
+            return false;
+        }
+        let rotation = if rotation == 0.0 { 0.0 } else { rotation };
+        let changed = {
+            let Some(node) = self.get_mut(id) else {
+                return false;
+            };
+            if node.transform.rotation.to_bits() == rotation.to_bits() {
+                false
+            } else {
+                node.transform.rotation = rotation;
+                true
+            }
+        };
+        if changed {
+            self.touch(id);
+        }
+        changed
+    }
+
+    /// Set a node's uniform scale in place (#267), around its own rect
+    /// center. Same no-op-on-equal, no-allocation, non-finite-rejected
+    /// contract as [`AppTree::set_rotation`]. `0.0` is accepted (a
+    /// legitimate scale-to-nothing tween endpoint); negative values are
+    /// accepted too — a renderer that cannot represent a flip documents
+    /// that gap rather than this setter silently clamping it away. Returns
+    /// `false` if `id` is stale/missing.
+    pub fn set_scale(&mut self, id: NodeId, scale: f32) -> bool {
+        if !scale.is_finite() {
+            return false;
+        }
+        let scale = if scale == 0.0 { 0.0 } else { scale };
+        let changed = {
+            let Some(node) = self.get_mut(id) else {
+                return false;
+            };
+            if node.transform.scale.to_bits() == scale.to_bits() {
+                false
+            } else {
+                node.transform.scale = scale;
+                true
+            }
+        };
+        if changed {
+            self.touch(id);
+        }
+        changed
+    }
+
+    /// Set a node's opacity in place (#267), clamped to `[0.0, 1.0]`. Same
+    /// no-op-on-equal, no-allocation contract as [`AppTree::set_rotation`];
+    /// non-finite input is rejected as a no-op (clamping `NaN` has no
+    /// sensible result). Returns `false` if `id` is stale/missing.
+    pub fn set_opacity(&mut self, id: NodeId, opacity: f32) -> bool {
+        if !opacity.is_finite() {
+            return false;
+        }
+        let opacity = opacity.clamp(0.0, 1.0);
+        let opacity = if opacity == 0.0 { 0.0 } else { opacity };
+        let changed = {
+            let Some(node) = self.get_mut(id) else {
+                return false;
+            };
+            if node.transform.opacity.to_bits() == opacity.to_bits() {
+                false
+            } else {
+                node.transform.opacity = opacity;
+                true
+            }
+        };
+        if changed {
+            self.touch(id);
+        }
+        changed
+    }
+
     /// Reorder `parent`'s children in place: `order` must be a
     /// permutation of `parent`'s current children (same `NodeId`s, any
     /// sequence) — every child keeps its identity, no node is removed or
@@ -1207,6 +1360,7 @@ impl AppTree {
                 kind,
                 class,
                 resolved,
+                transform: Transform::default(),
             });
             id
         } else {
@@ -1221,6 +1375,7 @@ impl AppTree {
                     kind,
                     class,
                     resolved,
+                    transform: Transform::default(),
                 }),
                 own_revision: 0,
                 subtree_revision: 0,
@@ -2257,5 +2412,163 @@ mod tests {
         tree.fire_action(action);
 
         assert_eq!(calls.get(), 2, "the hook must be restored after firing");
+    }
+
+    #[test]
+    fn a_fresh_node_has_an_identity_transform() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        let transform = tree.get(view).unwrap().transform;
+        assert!(transform.is_identity());
+        assert_eq!(transform.rotation, 0.0);
+        assert_eq!(transform.scale, 1.0);
+        assert_eq!(transform.opacity, 1.0);
+    }
+
+    #[test]
+    fn set_rotation_with_unchanged_value_is_a_no_op() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.clear_dirty();
+        assert!(!tree.set_rotation(view, 0.0));
+        assert!(!tree.is_dirty());
+    }
+
+    #[test]
+    fn set_rotation_with_new_value_marks_dirty_and_updates() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.clear_dirty();
+        assert!(tree.set_rotation(view, 1.5));
+        assert!(tree.is_dirty());
+        assert_eq!(tree.get(view).unwrap().transform.rotation, 1.5);
+
+        tree.clear_dirty();
+        assert!(!tree.set_rotation(view, 1.5), "same value is a no-op again");
+        assert!(!tree.is_dirty());
+    }
+
+    #[test]
+    fn set_rotation_rejects_non_finite_input() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.clear_dirty();
+        assert!(!tree.set_rotation(view, f32::NAN));
+        assert!(!tree.set_rotation(view, f32::INFINITY));
+        assert!(!tree.is_dirty());
+        assert_eq!(tree.get(view).unwrap().transform.rotation, 0.0);
+    }
+
+    #[test]
+    fn set_rotation_normalizes_negative_zero_to_identity() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.set_rotation(view, 2.0);
+        tree.clear_dirty();
+        assert!(tree.set_rotation(view, -0.0));
+        assert!(tree.get(view).unwrap().transform.is_identity());
+    }
+
+    #[test]
+    fn set_rotation_on_stale_node_returns_false() {
+        let mut tree = AppTree::new();
+        let stale = NodeId::from_raw(99, 0);
+        assert!(!tree.set_rotation(stale, 1.0));
+    }
+
+    #[test]
+    fn set_scale_with_unchanged_value_is_a_no_op() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.clear_dirty();
+        assert!(!tree.set_scale(view, 1.0));
+        assert!(!tree.is_dirty());
+    }
+
+    #[test]
+    fn set_scale_with_new_value_marks_dirty_and_updates() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.clear_dirty();
+        assert!(tree.set_scale(view, 2.0));
+        assert!(tree.is_dirty());
+        assert_eq!(tree.get(view).unwrap().transform.scale, 2.0);
+    }
+
+    #[test]
+    fn set_scale_accepts_zero_and_negative_values() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        assert!(tree.set_scale(view, 0.0));
+        assert_eq!(tree.get(view).unwrap().transform.scale, 0.0);
+        assert!(tree.set_scale(view, -1.0));
+        assert_eq!(tree.get(view).unwrap().transform.scale, -1.0);
+    }
+
+    #[test]
+    fn set_scale_rejects_non_finite_input() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.clear_dirty();
+        assert!(!tree.set_scale(view, f32::NAN));
+        assert!(!tree.is_dirty());
+    }
+
+    #[test]
+    fn set_opacity_with_unchanged_value_is_a_no_op() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.clear_dirty();
+        assert!(!tree.set_opacity(view, 1.0));
+        assert!(!tree.is_dirty());
+    }
+
+    #[test]
+    fn set_opacity_with_new_value_marks_dirty_and_updates() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.clear_dirty();
+        assert!(tree.set_opacity(view, 0.5));
+        assert!(tree.is_dirty());
+        assert_eq!(tree.get(view).unwrap().transform.opacity, 0.5);
+    }
+
+    #[test]
+    fn set_opacity_clamps_out_of_range_values() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        // Starting from a non-default opacity so the clamped `5.0` (-> `1.0`)
+        // and clamped `-5.0` (-> `0.0`) are each a real change to detect.
+        tree.set_opacity(view, 0.5);
+        assert!(tree.set_opacity(view, 5.0));
+        assert_eq!(tree.get(view).unwrap().transform.opacity, 1.0);
+        assert!(tree.set_opacity(view, -5.0));
+        assert_eq!(tree.get(view).unwrap().transform.opacity, 0.0);
+    }
+
+    #[test]
+    fn set_opacity_rejects_non_finite_input() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        tree.clear_dirty();
+        assert!(!tree.set_opacity(view, f32::NAN));
+        assert!(!tree.is_dirty());
+    }
+
+    #[test]
+    fn transform_eq_is_bitwise() {
+        assert_eq!(Transform::default(), Transform::default());
+        assert_ne!(
+            Transform {
+                rotation: 0.0,
+                scale: 1.0,
+                opacity: 1.0
+            },
+            Transform {
+                rotation: 0.1,
+                scale: 1.0,
+                opacity: 1.0
+            }
+        );
     }
 }

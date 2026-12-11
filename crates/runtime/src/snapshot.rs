@@ -22,7 +22,7 @@
 
 use serde::Serialize;
 
-use crate::tree::{AppTree, Node, NodeId};
+use crate::tree::{AppTree, Node, NodeId, Transform};
 
 /// Snapshot of an [`AppTree`] suitable for cross-binding diff. Ordered the
 /// same way every time so byte-identical comparisons work.
@@ -42,6 +42,13 @@ pub struct NodeSnapshot {
     pub kind: KindSnapshot,
     pub class: String,
     pub resolved: crate::style::ResolvedStyle,
+    /// Static rotation/scale/opacity (#267). Omitted when the node never
+    /// had one set — see [`Transform::is_identity`] — so a tree built
+    /// before #267 (or one that never calls `set_rotation`/`set_scale`/
+    /// `set_opacity`) keeps producing the exact pre-#267 byte-identical
+    /// JSON the issue #51 cross-binding parity gate checks.
+    #[serde(default, skip_serializing_if = "Transform::is_identity")]
+    pub transform: Transform,
     /// Computed post-layout border box (#577). `None` from [`TreeSnapshot::of`]
     /// itself — this crate has no layout engine (`mikui-layout` depends on
     /// *this* crate, not the other way around, so the dependency can't run
@@ -249,6 +256,7 @@ impl NodeSnapshot {
             kind,
             class: node.class.raw().to_string(),
             resolved: node.resolved.clone(),
+            transform: node.transform,
             layout: None,
             theme: None,
             children,
@@ -359,6 +367,27 @@ mod tests {
         let json = TreeSnapshot::of(&tree).to_json();
         assert!(!json.contains("\"layout\""));
         assert!(!json.contains("\"theme\""));
+    }
+
+    #[test]
+    fn identity_transform_is_omitted_from_json() {
+        // #267: a node that never had its transform set must keep producing
+        // the exact pre-#267 JSON shape — the issue #51 parity gate's
+        // byte-identity property.
+        let tree = build_sample_tree();
+        let json = TreeSnapshot::of(&tree).to_json();
+        assert!(!json.contains("\"transform\""));
+    }
+
+    #[test]
+    fn non_identity_transform_is_included_in_json() {
+        let mut tree = build_sample_tree();
+        let root = tree.root();
+        let container = tree.get(root).unwrap().children[0];
+        tree.set_rotation(container, 1.25);
+        let json = TreeSnapshot::of(&tree).to_json();
+        assert!(json.contains("\"transform\""));
+        assert!(json.contains("\"rotation\":1.25"));
     }
 
     #[test]

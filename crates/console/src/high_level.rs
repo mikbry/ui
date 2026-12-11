@@ -31,6 +31,12 @@ pub struct Mikui {
     /// `Vec`, so Up/Down/Enter navigate and activate whichever kind of
     /// control the cursor currently lands on (#189 round 3).
     selectables: Vec<Selectable>,
+    /// Whether the last `build_layout()` walked at least one top-level
+    /// `ScrollArea` — see `has_scroll_area()`'s own doc for why this is a
+    /// stored field read directly from `ScrollStats::scroll_area_count`
+    /// (#337 review follow-up) rather than re-derived from `self.layout`'s
+    /// `Line`s on demand.
+    has_scroll_area: bool,
     /// #312: whether the currently-selected row is in typed-input edit
     /// mode. A `TextField` can't just read arrow keys as "type into
     /// me" — Up/Down/Left/Right are this loop's existing navigation
@@ -62,6 +68,7 @@ impl Mikui {
             core: mikui_core::components::Mikui::new(),
             layout: Vec::new(),
             selectables: Vec::new(),
+            has_scroll_area: false,
             editing: false,
         })
     }
@@ -76,6 +83,7 @@ impl Mikui {
             core,
             layout: Vec::new(),
             selectables: Vec::new(),
+            has_scroll_area: false,
             editing: false,
         })
     }
@@ -357,13 +365,21 @@ impl Mikui {
         self.build_layout();
     }
 
-    /// Whether the current layout contains a `ScrollArea` (#337) — detected
-    /// via its `Line::ScrollIndicator`, the only trace a `ScrollArea`
-    /// leaves in the flattened layout once walked.
+    /// Whether the current layout contains a `ScrollArea` (#337). Review
+    /// follow-up: this used to re-derive the answer on demand by scanning
+    /// `self.layout` for a bare `Line::ScrollIndicator` — but `#267` can
+    /// wrap that same indicator in `Line::Dimmed` whenever the `ScrollArea`
+    /// (or an ancestor) has opacity below `1.0`, which that scan never
+    /// matched. A text-only scroll area faded to, say, `0.5` made `run()`
+    /// think there was no scroll area at all, render only the first page,
+    /// and exit — every later page became unreachable. Reading
+    /// [`crate::components::ScrollStats::scroll_area_count`] straight from
+    /// `walk_tree`'s own return value (stored here by `build_layout`,
+    /// below) instead of pattern-matching a `Line` variant is immune to
+    /// however many layers of wrapping a future review might add on top of
+    /// `Line::ScrollIndicator`.
     fn has_scroll_area(&self) -> bool {
-        self.layout
-            .iter()
-            .any(|line| matches!(line, Line::ScrollIndicator { .. }))
+        self.has_scroll_area
     }
 
     fn build_layout(&mut self) {
@@ -374,6 +390,7 @@ impl Mikui {
         self.app.clamp_selected_index(selectables.len());
         self.layout = layout;
         self.selectables = selectables;
+        self.has_scroll_area = stats.scroll_area_count > 0;
     }
 
     /// React to the terminal having resized since the last frame (#337
@@ -417,58 +434,41 @@ impl Mikui {
         let mut current_row: u16 = 2;
         for line in &self.layout {
             match line {
-                Line::Heading(text) => {
-                    renderer.print_styled(2, current_row, text.clone().white().bold())?;
-                    current_row += 1;
+                Line::Heading(_)
+                | Line::Body(_)
+                | Line::Muted(_)
+                | Line::CardTop
+                | Line::CardBottom
+                | Line::ScrollIndicator { .. }
+                | Line::Image { .. }
+                | Line::Badge { .. } => {
+                    if let Some(styled) = simple_line_styled_content(line) {
+                        renderer.print_styled(2, current_row, styled)?;
+                        current_row += 1;
+                    }
                 }
-                Line::Body(text) => {
-                    renderer.print_styled(2, current_row, text.clone().white())?;
-                    current_row += 1;
-                }
-                Line::Muted(text) => {
-                    renderer.print_styled(2, current_row, text.clone().dark_grey())?;
-                    current_row += 1;
+                // #267: the one representable piece of the per-node
+                // transform primitive this backend has — see
+                // `Line::Dimmed`'s own doc comment for why it's a binary
+                // dim-or-not cue, and `simple_line_styled_content`'s doc
+                // for why only the simple, position-independent variants
+                // can ever appear wrapped here — the `Selectable`-indexed
+                // interactive rows dim through `dim_if` instead (see each
+                // one's own `Line::*` match arm above).
+                Line::Dimmed(inner) => {
+                    if let Some(styled) = simple_line_styled_content(inner) {
+                        renderer.print_styled(2, current_row, styled.dim())?;
+                        current_row += 1;
+                    }
                 }
                 Line::Spacer => current_row += 1,
-                Line::CardTop => {
-                    renderer.print_styled(2, current_row, card_border_row(true).dark_grey())?;
-                    current_row += 1;
-                }
-                Line::CardBottom => {
-                    renderer.print_styled(2, current_row, card_border_row(false).dark_grey())?;
-                    current_row += 1;
-                }
-                Line::ScrollIndicator { page, total_pages } => {
-                    renderer.print_styled(
-                        2,
-                        current_row,
-                        format!("[{page}/{total_pages}]").dark_grey(),
-                    )?;
-                    current_row += 1;
-                }
-                Line::Badge { label, variant } => {
-                    renderer.print_styled(2, current_row, badge_styled_content(label, *variant))?;
-                    current_row += 1;
-                }
-                Line::Image { width, height } => {
-                    // Documented stub (#196): no sixel/kitty-graphics
-                    // support here, so an `Image` node's terminal-native
-                    // visual cue is a bracketed placeholder carrying its
-                    // dimensions, same bracketing idiom
-                    // `button_styled_content`'s `[ ]` and `Line::CardTop`/
-                    // `CardBottom`'s border rows already use for "this is
-                    // chrome, not real content."
-                    let text = format!("[image {width}x{height}]");
-                    renderer.print_styled(2, current_row, text.dark_grey())?;
-                    current_row += 1;
-                }
                 Line::Button(index) => {
                     if let Some(Selectable::Button(button)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
                         renderer.print_styled(
                             4,
                             current_row,
-                            button_styled_content(button, is_selected),
+                            dim_if(button_styled_content(button, is_selected), button.dimmed),
                         )?;
                         current_row += 1;
                     }
@@ -491,11 +491,15 @@ impl Mikui {
                             renderer.print_styled(
                                 4,
                                 current_row,
-                                text.black().on_white().bold(),
+                                dim_if(text.black().on_white().bold(), item.dimmed),
                             )?;
                         } else {
                             let text = format!("  {}", item.label);
-                            renderer.print_styled(4, current_row, text.dark_grey())?;
+                            renderer.print_styled(
+                                4,
+                                current_row,
+                                dim_if(text.dark_grey(), item.dimmed),
+                            )?;
                         }
                         current_row += 1;
                     }
@@ -507,7 +511,10 @@ impl Mikui {
                         renderer.print_styled(
                             4,
                             current_row,
-                            text_field_styled_content(field, is_selected, is_editing),
+                            dim_if(
+                                text_field_styled_content(field, is_selected, is_editing),
+                                field.dimmed,
+                            ),
                         )?;
                         current_row += 1;
                     }
@@ -518,7 +525,7 @@ impl Mikui {
                         renderer.print_styled(
                             4,
                             current_row,
-                            toggle_styled_content(toggle, is_selected),
+                            dim_if(toggle_styled_content(toggle, is_selected), toggle.dimmed),
                         )?;
                         current_row += 1;
                     }
@@ -529,7 +536,7 @@ impl Mikui {
                         renderer.print_styled(
                             4,
                             current_row,
-                            slider_styled_content(slider, is_selected),
+                            dim_if(slider_styled_content(slider, is_selected), slider.dimmed),
                         )?;
                         current_row += 1;
                     }
@@ -541,7 +548,10 @@ impl Mikui {
                         renderer.print_styled(
                             4,
                             current_row,
-                            segmented_select_styled_content(select, is_selected),
+                            dim_if(
+                                segmented_select_styled_content(select, is_selected),
+                                select.dimmed,
+                            ),
                         )?;
                         current_row += 1;
                     }
@@ -670,6 +680,76 @@ fn build_layout_for_height(
     };
     let stats = walk_tree(tree, &mut layout, &mut selectables, scroll);
     (layout, selectables, stats)
+}
+
+/// The plain (non-dimmed) styled content for one of the simple,
+/// position-independent `Line` variants — every one `render()` prints at a
+/// fixed column (`2`) with no live selection/edit state to read. Pulled out
+/// of `render()`'s own match so `#267`'s `Line::Dimmed` arm can reuse the
+/// exact same styling logic and chain `.dim()` onto the result, rather than
+/// duplicating each variant's text/color decision a second time.
+///
+/// `None` for `Line::Spacer` (prints nothing, just advances the row) and
+/// for the six `Selectable`-indexed, interactive variants (`Line::Button`/
+/// `Line::MenuListItem`/`Line::TextField`/`Line::Toggle`/`Line::Slider`/
+/// `Line::SegmentedSelect`) — those read live cursor/edit-mode state this
+/// helper has no access to, and `walk_children` never wraps one in
+/// `Line::Dimmed` in the first place (see that variant's own doc comment),
+/// so `render()`'s `Line::Dimmed` arm never actually calls this with one of
+/// those six nested inside. Each of those six dims through its own
+/// `ConsoleButton`/etc. struct's `dimmed` field and [`dim_if`] instead — see
+/// [`crate::components::ConsoleButton::dimmed`]'s doc.
+fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
+    match line {
+        Line::Heading(text) => Some(text.clone().white().bold()),
+        Line::Body(text) => Some(text.clone().white()),
+        Line::Muted(text) => Some(text.clone().dark_grey()),
+        Line::CardTop => Some(card_border_row(true).dark_grey()),
+        Line::CardBottom => Some(card_border_row(false).dark_grey()),
+        Line::ScrollIndicator { page, total_pages } => {
+            Some(format!("[{page}/{total_pages}]").dark_grey())
+        }
+        // Documented stub (#196): no sixel/kitty-graphics support here, so
+        // an `Image` node's terminal-native visual cue is a bracketed
+        // placeholder carrying its dimensions, same bracketing idiom
+        // `button_styled_content`'s `[ ]` and `Line::CardTop`/`CardBottom`'s
+        // border rows already use for "this is chrome, not real content."
+        Line::Image { width, height } => Some(format!("[image {width}x{height}]").dark_grey()),
+        // #267 review follow-up: `Line::Badge` must go through this helper
+        // (previously `render()` called `badge_styled_content` directly in
+        // its own dedicated match arm, bypassing this function entirely) —
+        // `walk_children` wraps a `Badge` in `Line::Dimmed` exactly like
+        // `Text`/`Image` whenever its own or an ancestor's opacity drops
+        // below `1.0`, and the `Line::Dimmed` arm in `render()` has no way
+        // to style a badge except through this function. Returning `None`
+        // here (as every other interactive/structural variant does) made
+        // a dimmed badge vanish *and* skip advancing `current_row` — not
+        // just render undimmed, but disappear entirely and shift every
+        // line below it upward, since `render()`'s `if let Some(styled)`
+        // guards both the print and the row-advance together.
+        Line::Badge { label, variant } => Some(badge_styled_content(label, *variant)),
+        Line::Spacer
+        | Line::Button(_)
+        | Line::MenuListItem(_)
+        | Line::TextField(_)
+        | Line::Toggle(_)
+        | Line::Slider(_)
+        | Line::SegmentedSelect(_)
+        | Line::Dimmed(_) => None,
+    }
+}
+
+/// Chain `.dim()` onto `content` when `dimmed` is set — the `Selectable`-
+/// indexed rows' own counterpart to [`Line::Dimmed`]'s wrapping (see that
+/// variant's doc, and [`crate::components::ConsoleButton::dimmed`]'s, for
+/// why these rows carry the flag on their own struct instead of being
+/// wrapped the same way the simple variants are).
+fn dim_if(content: StyledContent<String>, dimmed: bool) -> StyledContent<String> {
+    if dimmed {
+        content.dim()
+    } else {
+        content
+    }
 }
 
 /// One border row of a `Card`'s bordered box: `┌────┐` for the top,
@@ -1336,6 +1416,51 @@ mod tests {
         );
     }
 
+    /// #267 review follow-up: a `Button` whose node opacity composed below
+    /// `1.0` must render dimmed through its own `ConsoleButton::dimmed`
+    /// field and `dim_if`, same visible cue a faded `Text`/`Image` already
+    /// got via `Line::Dimmed` — regardless of selection state, and without
+    /// dropping the selected-row cue (bold/inverse-video) underneath it.
+    #[test]
+    fn dim_if_adds_the_dim_attribute_to_a_selected_buttons_styled_content_without_dropping_its_other_styling(
+    ) {
+        use crossterm::style::Attribute;
+
+        let button = crate::components::ConsoleButton {
+            label: "Save".to_string(),
+            variant: ButtonVariant::Primary,
+            on_press: None,
+            style: mikui_runtime::ResolvedStyle::default(),
+            disabled: false,
+            dimmed: true,
+        };
+
+        let plain = button_styled_content(&button, true);
+        assert!(!plain.style().attributes.has(Attribute::Dim));
+
+        let content = dim_if(plain, button.dimmed);
+        assert!(content.style().attributes.has(Attribute::Dim));
+        assert!(
+            content.style().attributes.has(Attribute::Bold),
+            "dim_if must not drop the selected row's own styling"
+        );
+    }
+
+    #[test]
+    fn dim_if_is_a_no_op_when_not_dimmed() {
+        let button = crate::components::ConsoleButton {
+            label: "Save".to_string(),
+            variant: ButtonVariant::Primary,
+            on_press: None,
+            style: mikui_runtime::ResolvedStyle::default(),
+            disabled: false,
+            dimmed: false,
+        };
+        let plain = button_styled_content(&button, false);
+        let content = dim_if(plain.clone(), button.dimmed);
+        assert_eq!(content.style().attributes, plain.style().attributes);
+    }
+
     /// #294 acceptance criterion: `disabled:` is the state variant that
     /// gets a real backend consumer (mirroring #269's `hover:` console
     /// treatment) — a `disabled:*` class override wins over the flat grey
@@ -1694,6 +1819,7 @@ mod tests {
             placeholder: String::new(),
             disabled: true,
             invalid: false,
+            dimmed: false,
         };
         for selected in [true, false] {
             let styled = text_field_styled_content(&field, selected, false);
@@ -1711,6 +1837,7 @@ mod tests {
             placeholder: String::new(),
             disabled: false,
             invalid: true,
+            dimmed: false,
         };
         let styled = text_field_styled_content(&field, false, false);
         assert!(
@@ -1729,6 +1856,7 @@ mod tests {
             placeholder: "Email".to_string(),
             disabled: false,
             invalid: false,
+            dimmed: false,
         };
         let styled = text_field_styled_content(&field, false, false);
         assert!(styled.content().contains("Email"));
@@ -1743,6 +1871,7 @@ mod tests {
             placeholder: String::new(),
             disabled: false,
             invalid: false,
+            dimmed: false,
         };
         let editing = text_field_styled_content(&field, true, true);
         let not_editing = text_field_styled_content(&field, true, false);
@@ -1761,6 +1890,7 @@ mod tests {
             placeholder: String::new(),
             disabled: false,
             invalid: false,
+            dimmed: false,
         };
         let editing = text_field_styled_content(&field, true, true);
         assert_eq!(editing.content(), "[a\u{2588}c]");
@@ -1771,9 +1901,18 @@ mod tests {
     fn scroll_indicator_total_pages(app: &Mikui) -> usize {
         app.layout
             .iter()
-            .find_map(|l| match l {
-                Line::ScrollIndicator { total_pages, .. } => Some(*total_pages),
-                _ => None,
+            .find_map(|l| {
+                // #267 review follow-up: a faded ScrollArea's indicator
+                // comes back wrapped in `Line::Dimmed` — see through it so
+                // this helper still works for the dimmed tests below.
+                let indicator = match l {
+                    Line::Dimmed(inner) => inner.as_ref(),
+                    other => other,
+                };
+                match indicator {
+                    Line::ScrollIndicator { total_pages, .. } => Some(*total_pages),
+                    _ => None,
+                }
             })
             .expect("a ScrollArea must produce a ScrollIndicator line")
     }
@@ -1847,6 +1986,52 @@ mod tests {
         app = app.child(CoreButton::new("Save"));
         app.build_layout();
         assert!(!app.has_scroll_area());
+    }
+
+    /// #267 review follow-up: `has_scroll_area` used to scan `self.layout`
+    /// for a bare `Line::ScrollIndicator`. `walk_children` wraps that same
+    /// indicator in `Line::Dimmed` whenever the `ScrollArea` (or an
+    /// ancestor) has opacity below `1.0` — a shape that scan never
+    /// matched. The literal repro the review reported: a text-only scroll
+    /// area faded to `0.5` made `run()` think there was no scroll area at
+    /// all, take the "nothing to page through" early return, render only
+    /// the first page, and exit — every later page became completely
+    /// unreachable. `Text` children (not `Button`) deliberately, so this
+    /// can't be confused with a case the selectables-aren't-empty branch
+    /// already covers.
+    #[test]
+    fn a_dimmed_scroll_indicator_is_still_detected_as_a_scroll_area() {
+        let mut app = Mikui::new().expect("init mikui-console");
+        let mut area = mikui_core::components::ScrollArea::new();
+        for i in 0..25 {
+            area = area.child(Text::new(format!("Row {i}")));
+        }
+        app = app.child(area);
+        app.build_layout();
+
+        let root_id = app.core.tree().root();
+        let area_id = app.core.tree().get(root_id).expect("root").children[0];
+        assert!(app.core.tree_mut().set_opacity(area_id, 0.5));
+        app.build_layout();
+
+        assert!(
+            app.layout.iter().any(|l| matches!(
+                l,
+                Line::Dimmed(inner) if matches!(inner.as_ref(), Line::ScrollIndicator { .. })
+            )),
+            "a faded ScrollArea's own indicator must come back wrapped in Line::Dimmed, \
+             or this test isn't exercising the bug at all"
+        );
+        assert!(
+            app.has_scroll_area(),
+            "a faded ScrollArea must still be detected as a scroll area, not silently \
+             dropped — or run() takes the no-scroll-area early return and later pages \
+             become unreachable"
+        );
+        assert!(
+            scroll_indicator_total_pages(&app) > 1,
+            "25 one-line rows must not fit on a single ~20-line page"
+        );
     }
 
     /// Round-2 review regression: `build_layout` used to clamp
@@ -1967,6 +2152,123 @@ mod tests {
              whether the field at the old index is still the same one — \
              otherwise a later keystroke could silently edit a different \
              field than the one being edited before the resize"
+        );
+    }
+
+    /// #267: `Line::Dimmed` must chain `Attribute::Dim` onto whatever
+    /// styling the wrapped line would otherwise get, on top of (not instead
+    /// of) that styling — a dimmed heading is still bold, just also dim.
+    #[test]
+    fn dimmed_line_adds_the_dim_attribute_on_top_of_the_inner_styling() {
+        use crossterm::style::Attribute;
+
+        let plain = simple_line_styled_content(&Line::Heading("hp: 100".into()))
+            .expect("Heading has styled content");
+        assert!(!plain.style().attributes.has(Attribute::Dim));
+        assert!(plain.style().attributes.has(Attribute::Bold));
+
+        let dimmed = simple_line_styled_content(&Line::Heading("hp: 100".into()))
+            .expect("Heading has styled content")
+            .dim();
+        assert!(dimmed.style().attributes.has(Attribute::Dim));
+        assert!(
+            dimmed.style().attributes.has(Attribute::Bold),
+            "dimming must not drop the inner line's own styling"
+        );
+    }
+
+    /// The six interactive, `Selectable`-indexed variants have no
+    /// position-independent styled content to hand back — `render()`'s own
+    /// `Line::Dimmed` arm relies on exactly this to know it can never
+    /// receive one of these nested inside a `Line::Dimmed` in practice
+    /// (`walk_children` never wraps one; each dims through its own struct's
+    /// `dimmed` field and `dim_if` instead — see
+    /// [`crate::components::ConsoleButton::dimmed`]'s doc).
+    #[test]
+    fn simple_line_styled_content_has_no_answer_for_interactive_or_spacer_lines() {
+        assert!(simple_line_styled_content(&Line::Spacer).is_none());
+        assert!(simple_line_styled_content(&Line::Button(0)).is_none());
+        assert!(simple_line_styled_content(&Line::MenuListItem(0)).is_none());
+        assert!(simple_line_styled_content(&Line::TextField(0)).is_none());
+        assert!(simple_line_styled_content(&Line::Toggle(0)).is_none());
+        assert!(simple_line_styled_content(&Line::Slider(0)).is_none());
+        assert!(simple_line_styled_content(&Line::SegmentedSelect(0)).is_none());
+        assert!(simple_line_styled_content(&Line::Dimmed(Box::new(Line::Spacer))).is_none());
+    }
+
+    /// #267 review follow-up: `render()`'s `Line::Dimmed(inner)` arm calls
+    /// `simple_line_styled_content(inner)` — passing the *unwrapped* inner
+    /// line, exactly like this test does — then chains `.dim()` onto
+    /// whatever comes back. For `inner = Line::Badge { .. }` that used to
+    /// return `None`, which made `render()`'s `if let Some(styled)` skip
+    /// *both* the print and the `current_row` advance for that line — the
+    /// badge didn't just render undimmed, it vanished entirely and shifted
+    /// every line below it up by one row. Checked at this level (not
+    /// `render()`'s own, which writes straight to `stdout` via
+    /// `ConsoleRenderer` with no capturing seam to test against) since
+    /// this is the exact call `render()`'s `Line::Dimmed` arm makes.
+    #[test]
+    fn a_dimmed_badge_still_has_styled_content_so_render_does_not_skip_its_row() {
+        use crossterm::style::Attribute;
+
+        let badge = Line::Badge {
+            label: "v1.0".to_string(),
+            variant: ConsoleBadgeVariant::Default,
+        };
+        let styled = simple_line_styled_content(&badge)
+            .expect("a badge must have styled content, or render()'s Line::Dimmed arm would skip both printing it and advancing current_row");
+        assert!(!styled.style().attributes.has(Attribute::Dim));
+
+        let dimmed = simple_line_styled_content(&badge)
+            .expect("same content, about to be dimmed")
+            .dim();
+        assert!(
+            dimmed.style().attributes.has(Attribute::Dim),
+            "render()'s Line::Dimmed arm chains .dim() onto this exact result"
+        );
+    }
+
+    /// End-to-end repro of the review's own report: a `Badge` nested under
+    /// a faded ancestor must come back from `walk_tree` as a
+    /// `Line::Dimmed(Line::Badge)` that `simple_line_styled_content` can
+    /// still style — proving the whole pipeline `render()` actually walks
+    /// (`walk_tree` wraps, then `render()` styles) works end to end, not
+    /// just the wrapping half `walk_tree_dims_every_supported_node_kind_
+    /// under_a_faded_root` above already covered.
+    #[test]
+    fn a_badge_under_a_faded_ancestor_renders_dimmed_instead_of_vanishing() {
+        use mikui_core::components::Badge;
+
+        let mut core =
+            mikui_core::components::Mikui::new().child(View::new().child(Badge::new("v1.0")));
+        let root_id = core.tree().root();
+        let view_id = core.tree().get(root_id).expect("root").children[0];
+        assert!(core.tree_mut().set_opacity(view_id, 0.25));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            core.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        let inner = layout
+            .iter()
+            .find_map(|line| match line {
+                Line::Dimmed(inner) if matches!(inner.as_ref(), Line::Badge { .. }) => {
+                    Some(inner.as_ref())
+                }
+                _ => None,
+            })
+            .expect("the badge under the faded View must be wrapped in Line::Dimmed");
+        assert!(
+            simple_line_styled_content(inner).is_some(),
+            "the dimmed badge's inner line must still have styled content — this is \
+             exactly what render()'s Line::Dimmed arm calls before chaining .dim() — \
+             or render() would skip both printing it and advancing current_row, \
+             making it vanish and shifting every subsequent line upward"
         );
     }
 }
