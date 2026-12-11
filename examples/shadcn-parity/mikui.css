@@ -300,3 +300,108 @@
   gap: 1rem;
   margin-top: 1.5rem;
 }
+
+/* #582: Alert/Skeleton/Breadcrumb/Avatar/Pagination's own chrome. These
+   are approximate (reasonably close, not a hand-matched-to-shadcn.css
+   formula like .badge.parity-badge's own comment above) since none of
+   these components are in parity-targets.mjs's TARGETS list — pixel
+   parity for this tier is tracked separately by #577, not required by
+   #582. Collapsible/Accordion need no rules here: both are pure
+   composition over View/Button (see mikui_core::components::
+   Collapsible's own doc), and Button is already styled above. */
+
+.alert.parity-alert,
+.alert.parity-alert-destructive {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  padding: 1rem;
+  font-size: var(--text-sm);
+}
+
+.alert-destructive.parity-alert-destructive {
+  border-color: color-mix(in oklab, var(--destructive) 40%, transparent);
+  color: var(--destructive);
+}
+
+.alert-title {
+  font-weight: 500;
+}
+
+.alert-description {
+  color: var(--muted-foreground);
+}
+
+.alert-destructive.parity-alert-destructive .alert-description {
+  color: color-mix(in oklab, var(--destructive) 80%, var(--foreground));
+}
+
+.skeleton.parity-skeleton {
+  display: block;
+  border-radius: var(--radius-md);
+  background-color: var(--muted);
+}
+
+.breadcrumb.parity-breadcrumb .breadcrumb-list {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-sm);
+}
+
+.breadcrumb.parity-breadcrumb .breadcrumb-item {
+  display: flex;
+  align-items: center;
+}
+
+.breadcrumb.parity-breadcrumb .breadcrumb-link {
+  color: var(--muted-foreground);
+  text-decoration: none;
+}
+
+.breadcrumb.parity-breadcrumb .breadcrumb-link:hover {
+  color: var(--foreground);
+}
+
+.breadcrumb.parity-breadcrumb .breadcrumb-page {
+  color: var(--foreground);
+}
+
+.breadcrumb.parity-breadcrumb .breadcrumb-separator {
+  color: var(--muted-foreground);
+}
+
+.parity-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.avatar.parity-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: calc(infinity * 1px);
+  background-color: var(--muted);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.avatar-fallback {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.pagination-ellipsis {
+  color: var(--muted-foreground);
+  padding-inline: 0.25rem;
+}

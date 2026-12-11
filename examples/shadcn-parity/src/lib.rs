@@ -628,10 +628,7 @@ pub fn accordions(harness: bool) -> View {
 pub fn paginations(harness: bool) -> View {
     View::new()
         .class(harness_class("parity-pagination-row mt-6", harness))
-        .child(Pagination::new(5, 20).class(harness_class(
-            "parity-pagination flex items-center gap-2",
-            harness,
-        )))
+        .child(Pagination::new(5, 20).class(harness_class("parity-pagination", harness)))
 }
 
 /// #483: the DOM pane (`mikui.html`/`shadcn.html`) gets its uniform page

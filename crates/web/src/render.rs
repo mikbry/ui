@@ -292,8 +292,16 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "skeleton" => {
             render_skeleton(node, props, document)?
         }
+        // "breadcrumb" also needs `owner` (not just `id`/`node`): its
+        // non-current items carry a *fixed* per-item `ActionId` in
+        // `item_actions` (Pattern B — see `mikui_core::components::
+        // Breadcrumb`'s own doc), fired directly through `fire_action`
+        // the same way `render_button`'s `onclick` already does, rather
+        // than `render_toggle`/`render_segmented_select`'s self-mutating
+        // `activate`-style write-back (there is no tree state for
+        // Breadcrumb's click to mutate).
         NodeKind::Custom { type_name, props } if type_name == "breadcrumb" => {
-            render_breadcrumb(node, props, document)?
+            render_breadcrumb(node, props, document, owner)?
         }
         // `"toggle"` (#580) is special-cased for the same reason `"badge"`
         // above is, plus one more: unlike `Badge`, it needs `id` and
@@ -958,6 +966,7 @@ fn render_breadcrumb(
     node: &mikui_runtime::Node,
     props: &serde_json::Value,
     document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
     let items: Vec<String> = props
         .get("items")
@@ -968,6 +977,10 @@ fn render_breadcrumb(
         .and_then(|v| v.as_u64())
         .map(|v| v as usize)
         .unwrap_or_else(|| items.len().saturating_sub(1));
+    let item_actions: Vec<Option<mikui_runtime::ActionId>> = props
+        .get("item_actions")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
 
     let mut class = "breadcrumb".to_string();
     if !node.class.raw().is_empty() {
@@ -995,6 +1008,18 @@ fn render_breadcrumb(
             let link = document.create_element("a")?;
             link.set_class_name("breadcrumb-link");
             link.set_text_content(Some(item));
+            if let Some(action_id) = item_actions.get(index).copied().flatten() {
+                let action_idx = action_id.index();
+                let action_gen = action_id.generation();
+                let owner = Rc::clone(owner);
+                let onclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                    fire_action(&owner, action_idx, action_gen);
+                }) as Box<dyn FnMut(_)>);
+                link.dyn_ref::<web_sys::HtmlElement>()
+                    .unwrap()
+                    .set_onclick(Some(onclick.as_ref().unchecked_ref()));
+                onclick.forget();
+            }
             li.append_child(&link)?;
         }
         list.append_child(&li)?;

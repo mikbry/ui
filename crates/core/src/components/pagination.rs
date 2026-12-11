@@ -68,7 +68,7 @@ impl LowerToTree for Pagination {
     ) -> Result<NodeId, ClassParseError> {
         let class = std::mem::take(&mut self.class);
         let on_select = self.on_select.take();
-        let style = StyleClass::from_str(class);
+        let style = StyleClass::from_str(format!("flex items-center gap-2 {class}"));
         let _ = style.parse()?;
         let wrapper_id = tree.push_view_unchecked(parent, style);
 

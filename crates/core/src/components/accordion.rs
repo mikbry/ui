@@ -46,7 +46,7 @@ pub struct Accordion {
     items: Vec<AccordionItem>,
     multiple: bool,
     class: String,
-    on_toggle: Option<std::rc::Rc<dyn Fn(usize)>>,
+    on_toggle: Option<std::rc::Rc<dyn Fn(Vec<bool>)>>,
 }
 
 impl Accordion {
@@ -74,11 +74,18 @@ impl Accordion {
         self
     }
 
-    /// Fires with the pressed item's index — same "host owns the state,
-    /// rebuilds from it" contract [`super::Collapsible::on_toggle`] has.
+    /// Fires with the *resulting* per-item `open` vec after applying the
+    /// press — not just the pressed index. In single mode, pressing a
+    /// closed item must close every other one; reporting only the index
+    /// would leave the host unable to tell "open index 1" from "the
+    /// result of toggling index 1 is index 1 open, everything else
+    /// closed" without re-deriving [`crate::headless::Accordion`]'s own
+    /// invariant itself. The host still owns the state and rebuilds from
+    /// it, same contract [`super::Collapsible::on_toggle`] has — this
+    /// vec is just the value to rebuild with.
     pub fn on_toggle<F>(mut self, handler: F) -> Self
     where
-        F: Fn(usize) + 'static,
+        F: Fn(Vec<bool>) + 'static,
     {
         self.on_toggle = Some(std::rc::Rc::new(handler));
         self
@@ -103,11 +110,14 @@ impl LowerToTree for Accordion {
         let class = std::mem::take(&mut self.class);
         let items = std::mem::take(&mut self.items);
         let on_toggle = self.on_toggle.take();
+        let multiple = self.multiple;
+        let item_count = items.len();
 
         let headless = HeadlessAccordion::builder()
-            .multiple(self.multiple)
+            .multiple(multiple)
             .items_from(items.iter().map(|item| item.open))
             .build();
+        let normalized_open: Vec<bool> = (0..item_count).map(|i| headless.is_open(i)).collect();
 
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
@@ -119,7 +129,15 @@ impl LowerToTree for Accordion {
             let mut trigger = Button::new(format!("{glyph} {}", item.trigger_label))
                 .variant(ButtonVariant::Ghost);
             if let Some(on_toggle) = on_toggle.clone() {
-                trigger = trigger.on_press(move || on_toggle(index));
+                let open_snapshot = normalized_open.clone();
+                trigger = trigger.on_press(move || {
+                    let mut next = HeadlessAccordion::builder()
+                        .multiple(multiple)
+                        .items_from(open_snapshot.clone())
+                        .build();
+                    next.toggle(index);
+                    on_toggle((0..item_count).map(|i| next.is_open(i)).collect());
+                });
             }
             registry.lower_boxed(Box::new(trigger), tree, wrapper_id)?;
 
@@ -209,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn on_toggle_fires_with_the_pressed_items_index() {
+    fn on_toggle_fires_with_the_resulting_open_vec_not_just_the_index() {
         use std::cell::RefCell;
         use std::rc::Rc;
 
@@ -219,7 +237,7 @@ mod tests {
             Accordion::new()
                 .item(AccordionItem::new("One"))
                 .item(AccordionItem::new("Two"))
-                .on_toggle(move |index| fired_in.borrow_mut().push(index)),
+                .on_toggle(move |open| *fired_in.borrow_mut() = open),
         );
 
         let root = app.tree().get(app.tree().root()).unwrap();
@@ -229,6 +247,67 @@ mod tests {
             panic!("expected a Button")
         };
         app.tree().actions().fire(b.on_press.unwrap());
-        assert_eq!(*fired.borrow(), vec![1]);
+        assert_eq!(*fired.borrow(), vec![false, true]);
+    }
+
+    /// Regression for the bug the index-only contract had: a host that
+    /// held `[true, false]` and flipped the pressed index on its own
+    /// would get `[true, true]`, which single mode then collapses back
+    /// to `[true, false]` on rebuild — item 1 could never open. The host
+    /// must use the vec `on_toggle` reports, not toggle the index itself.
+    #[test]
+    fn single_mode_round_trips_through_a_rebuild_using_the_reported_vec() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let host_open = Rc::new(RefCell::new(vec![true, false]));
+
+        let build = |open: &[bool]| {
+            let host_open = Rc::clone(&host_open);
+            Accordion::new()
+                .item(
+                    AccordionItem::new("One")
+                        .open(open[0])
+                        .child(Text::new("1")),
+                )
+                .item(
+                    AccordionItem::new("Two")
+                        .open(open[1])
+                        .child(Text::new("2")),
+                )
+                .on_toggle(move |next| *host_open.borrow_mut() = next)
+        };
+
+        let app = Mikui::new().child(build(&host_open.borrow().clone()));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let wrapper = app.tree().get(root.children[0]).unwrap();
+        let trigger_two = app.tree().get(wrapper.children[2]).unwrap();
+        let NodeKind::Button(b) = &trigger_two.kind else {
+            panic!("expected a Button")
+        };
+        app.tree().actions().fire(b.on_press.unwrap());
+        assert_eq!(
+            *host_open.borrow(),
+            vec![false, true],
+            "pressing item 1 must open it and close item 0"
+        );
+
+        // Rebuild from the reported state, as the real host would.
+        let next_open = host_open.borrow().clone();
+        let app = Mikui::new().child(build(&next_open));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let wrapper = app.tree().get(root.children[0]).unwrap();
+        // trigger "One" (closed) + trigger "Two" + its content.
+        assert_eq!(wrapper.children.len(), 3);
+        let trigger_one = app.tree().get(wrapper.children[0]).unwrap();
+        let NodeKind::Button(b) = &trigger_one.kind else {
+            panic!("expected a Button")
+        };
+        assert_eq!(b.label, "> One");
+        let trigger_two = app.tree().get(wrapper.children[1]).unwrap();
+        let NodeKind::Button(b) = &trigger_two.kind else {
+            panic!("expected a Button")
+        };
+        assert_eq!(b.label, "v Two");
     }
 }

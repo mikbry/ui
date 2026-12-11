@@ -626,7 +626,7 @@ pub mod builtins {
 
         fn render(
             &self,
-            _node: &Node,
+            node: &Node,
             props: &serde_json::Value,
             ctx: &mut WgpuRenderCtx<'_>,
         ) -> Result<WgpuRenderOutcome, MikuiError> {
@@ -639,6 +639,10 @@ pub mod builtins {
                 .and_then(|v| v.as_u64())
                 .map(|v| v as usize)
                 .unwrap_or_else(|| items.len().saturating_sub(1));
+            let item_actions: Vec<Option<mikui_runtime::ActionId>> = props
+                .get("item_actions")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
             let height = props
                 .get("height")
                 .and_then(|v| v.as_f64())
@@ -659,7 +663,7 @@ pub mod builtins {
             let line_height = body_style.line_height_px;
             let text_system = ctx.text_system;
             let font = ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP);
-            crate::components::breadcrumb(
+            let (_, item_rects) = crate::components::breadcrumb(
                 ctx.scene,
                 Point::new(x, y),
                 height,
@@ -676,6 +680,20 @@ pub mod builtins {
                     )
                 },
             );
+            for (index, rect) in item_rects.into_iter().enumerate() {
+                let Some(action) = item_actions.get(index).copied().flatten() else {
+                    continue;
+                };
+                ctx.hits.push(HitTestEntry {
+                    node: node.id,
+                    rect,
+                    action: Some(action),
+                    disabled: false,
+                    corner_radii: CornerRadii::all(0.0),
+                    clip_rect: None,
+                    value_rect: None,
+                });
+            }
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
@@ -1579,6 +1597,53 @@ mod tests {
         assert_eq!(
             ctx.cursor_y, 32.0,
             "default badge flow must push the cursor past itself"
+        );
+    }
+
+    #[test]
+    fn breadcrumb_pushes_one_hit_test_per_non_current_item_with_its_own_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "breadcrumb");
+        let home_action = tree.actions_mut().register_local(|_ctx| {});
+        let products_action = tree.actions_mut().register_local(|_ctx| {});
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({
+            "items": ["Home", "Products", "Widget"],
+            "current_index": 2,
+            "item_actions": [home_action, products_action, null],
+            "x": 0.0,
+            "y": 0.0,
+            "height": 20.0,
+        });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("breadcrumb", &node, &props, &mut ctx)
+            .expect("breadcrumb dispatch ok");
+
+        assert_eq!(
+            ctx.hits.len(),
+            2,
+            "a HitTestEntry for Home and Products, none for the current page"
+        );
+        assert_eq!(ctx.hits[0].node, node_id);
+        assert_eq!(ctx.hits[0].action, Some(home_action));
+        assert_eq!(ctx.hits[1].action, Some(products_action));
+        assert!(
+            ctx.hits[1].rect.origin.x > ctx.hits[0].rect.origin.x,
+            "Products must sit to the right of Home"
         );
     }
 

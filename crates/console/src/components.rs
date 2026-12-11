@@ -924,7 +924,7 @@ fn walk_children(
                 push_skeleton_line(props, layout, opacity);
             }
             NodeKind::Custom { type_name, props } if type_name == "breadcrumb" => {
-                push_breadcrumb_line(props, layout, opacity);
+                push_breadcrumb_line(props, layout, selectables, opacity);
             }
             NodeKind::Root | NodeKind::Custom { .. } => {
                 // Root is unreachable here (we started at its children). An
@@ -1168,12 +1168,56 @@ fn push_skeleton_line(_props: &serde_json::Value, layout: &mut Vec<Line>, opacit
 /// as `Line::ScrollIndicator`'s own flattening. Non-interactive: a real
 /// `on_select` navigation needs a pointer/focus model this backend's
 /// breadcrumb row doesn't have yet.
-fn push_breadcrumb_line(props: &serde_json::Value, layout: &mut Vec<Line>, opacity: f32) {
+/// Push breadcrumb rows for a `"breadcrumb"` `NodeKind::Custom` node
+/// (#582). Unlike [`push_badge_line`]/[`push_alert_lines`]/
+/// [`push_skeleton_line`], `Breadcrumb::on_select` carries real
+/// `item_actions` (same shape [`push_menu_list_lines`]'s own
+/// `item_actions` reads), so each non-current item becomes a real
+/// [`Selectable::MenuItem`] rather than being flattened into one inert
+/// `Line::Body` — a terminal has no mouse to click an `<a>` with, so the
+/// keyboard-driven `MenuItem` path `push_menu_list_lines` already
+/// established is how a non-current breadcrumb item's action can ever
+/// fire here. The current page renders as a plain, non-selectable
+/// `Line::Muted` row, same as `push_menu_list_lines` never selects
+/// the item it's already on.
+fn push_breadcrumb_line(
+    props: &serde_json::Value,
+    layout: &mut Vec<Line>,
+    selectables: &mut Vec<Selectable>,
+    opacity: f32,
+) {
     let items: Vec<String> = props
         .get("items")
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
-    layout.push(dim_if_transparent(Line::Body(items.join(" / ")), opacity));
+    let current_index = props
+        .get("current_index")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize)
+        .unwrap_or_else(|| items.len().saturating_sub(1));
+    let item_actions = props
+        .get("item_actions")
+        .and_then(|v| v.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    for (index, label) in items.iter().enumerate() {
+        if index == current_index {
+            layout.push(dim_if_transparent(Line::Muted(label.clone()), opacity));
+            continue;
+        }
+        let on_select = item_actions
+            .get(index)
+            .and_then(|v| serde_json::from_value::<ActionId>(v.clone()).ok());
+        let global_index = selectables.len();
+        selectables.push(Selectable::MenuItem(ConsoleMenuItem {
+            label: label.clone(),
+            on_select,
+            initial: false,
+            dimmed: opacity < 1.0,
+        }));
+        layout.push(Line::MenuListItem(global_index));
+    }
     layout.push(Line::Spacer);
 }
 
@@ -1645,7 +1689,7 @@ mod tests {
     }
 
     #[test]
-    fn walk_tree_flattens_a_breadcrumb_into_one_body_line() {
+    fn walk_tree_renders_non_current_breadcrumb_items_as_selectable_menu_items() {
         use mikui_core::components::Breadcrumb;
 
         let app = Mikui::new().child(
@@ -1664,14 +1708,56 @@ mod tests {
             ScrollWindow::default(),
         );
 
-        assert!(selectables.is_empty());
+        // Home + Products as selectable menu items, Widget (current page)
+        // as a plain muted row, then the trailing spacer.
         assert_eq!(
             layout,
             vec![
-                Line::Body("Home / Products / Widget".to_string()),
+                Line::MenuListItem(0),
+                Line::MenuListItem(1),
+                Line::Muted("Widget".to_string()),
                 Line::Spacer,
             ]
         );
+        assert_eq!(selectables.len(), 2);
+        let Selectable::MenuItem(home) = &selectables[0] else {
+            panic!("expected a MenuItem")
+        };
+        assert_eq!(home.label, "Home");
+        let Selectable::MenuItem(products) = &selectables[1] else {
+            panic!("expected a MenuItem")
+        };
+        assert_eq!(products.label, "Products");
+    }
+
+    #[test]
+    fn walk_tree_fires_a_breadcrumb_items_on_select_action() {
+        use mikui_core::components::Breadcrumb;
+        use std::cell::RefCell;
+
+        let selected = Rc::new(RefCell::new(Vec::new()));
+        let selected_in = Rc::clone(&selected);
+        let app = Mikui::new().child(
+            Breadcrumb::new()
+                .item("Home")
+                .item("Widget")
+                .on_select(move |index| selected_in.borrow_mut().push(index)),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        let Selectable::MenuItem(home) = &selectables[0] else {
+            panic!("expected a MenuItem")
+        };
+        app.tree().actions().fire(home.on_select.unwrap());
+        assert_eq!(*selected.borrow(), vec![0]);
     }
 
     #[test]
