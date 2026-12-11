@@ -1046,8 +1046,15 @@ mod tests {
         // items all stayed fully bright under a faded root until this fix,
         // even though a faded `Text`/`Image` already dimmed correctly. One
         // of every affected kind, nested inside a `Card` inside the faded
-        // root, proves the opacity cascade now actually reaches every
-        // render path this backend has, not just the two it always had.
+        // root, proves `walk_tree` now wraps/flags every affected kind —
+        // but wrapping alone isn't enough to prove `render()` actually
+        // renders a faded one correctly: `Line::Badge` wrapped in
+        // `Line::Dimmed` here still made a faded badge vanish outright,
+        // since `render()`'s `Line::Dimmed` arm had no styled content to
+        // hand back for it (see `simple_line_styled_content` in
+        // `high_level.rs`, and its own
+        // `a_badge_under_a_faded_ancestor_renders_dimmed_instead_of_vanishing`
+        // test for the actual render-level proof).
         use mikui_core::components::{Card, MenuList, SegmentedSelect, Slider, Toggle};
 
         let mut app = Mikui::new().child(

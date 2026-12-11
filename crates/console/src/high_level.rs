@@ -423,7 +423,8 @@ impl Mikui {
                 | Line::CardTop
                 | Line::CardBottom
                 | Line::ScrollIndicator { .. }
-                | Line::Image { .. } => {
+                | Line::Image { .. }
+                | Line::Badge { .. } => {
                     if let Some(styled) = simple_line_styled_content(line) {
                         renderer.print_styled(2, current_row, styled)?;
                         current_row += 1;
@@ -444,10 +445,6 @@ impl Mikui {
                     }
                 }
                 Line::Spacer => current_row += 1,
-                Line::Badge { label, variant } => {
-                    renderer.print_styled(2, current_row, badge_styled_content(label, *variant))?;
-                    current_row += 1;
-                }
                 Line::Button(index) => {
                     if let Some(Selectable::Button(button)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
@@ -701,8 +698,20 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         // `button_styled_content`'s `[ ]` and `Line::CardTop`/`CardBottom`'s
         // border rows already use for "this is chrome, not real content."
         Line::Image { width, height } => Some(format!("[image {width}x{height}]").dark_grey()),
+        // #267 review follow-up: `Line::Badge` must go through this helper
+        // (previously `render()` called `badge_styled_content` directly in
+        // its own dedicated match arm, bypassing this function entirely) —
+        // `walk_children` wraps a `Badge` in `Line::Dimmed` exactly like
+        // `Text`/`Image` whenever its own or an ancestor's opacity drops
+        // below `1.0`, and the `Line::Dimmed` arm in `render()` has no way
+        // to style a badge except through this function. Returning `None`
+        // here (as every other interactive/structural variant does) made
+        // a dimmed badge vanish *and* skip advancing `current_row` — not
+        // just render undimmed, but disappear entirely and shift every
+        // line below it upward, since `render()`'s `if let Some(styled)`
+        // guards both the print and the row-advance together.
+        Line::Badge { label, variant } => Some(badge_styled_content(label, *variant)),
         Line::Spacer
-        | Line::Badge { .. }
         | Line::Button(_)
         | Line::MenuListItem(_)
         | Line::TextField(_)
@@ -2113,5 +2122,81 @@ mod tests {
         assert!(simple_line_styled_content(&Line::Slider(0)).is_none());
         assert!(simple_line_styled_content(&Line::SegmentedSelect(0)).is_none());
         assert!(simple_line_styled_content(&Line::Dimmed(Box::new(Line::Spacer))).is_none());
+    }
+
+    /// #267 review follow-up: `render()`'s `Line::Dimmed(inner)` arm calls
+    /// `simple_line_styled_content(inner)` — passing the *unwrapped* inner
+    /// line, exactly like this test does — then chains `.dim()` onto
+    /// whatever comes back. For `inner = Line::Badge { .. }` that used to
+    /// return `None`, which made `render()`'s `if let Some(styled)` skip
+    /// *both* the print and the `current_row` advance for that line — the
+    /// badge didn't just render undimmed, it vanished entirely and shifted
+    /// every line below it up by one row. Checked at this level (not
+    /// `render()`'s own, which writes straight to `stdout` via
+    /// `ConsoleRenderer` with no capturing seam to test against) since
+    /// this is the exact call `render()`'s `Line::Dimmed` arm makes.
+    #[test]
+    fn a_dimmed_badge_still_has_styled_content_so_render_does_not_skip_its_row() {
+        use crossterm::style::Attribute;
+
+        let badge = Line::Badge {
+            label: "v1.0".to_string(),
+            variant: ConsoleBadgeVariant::Default,
+        };
+        let styled = simple_line_styled_content(&badge)
+            .expect("a badge must have styled content, or render()'s Line::Dimmed arm would skip both printing it and advancing current_row");
+        assert!(!styled.style().attributes.has(Attribute::Dim));
+
+        let dimmed = simple_line_styled_content(&badge)
+            .expect("same content, about to be dimmed")
+            .dim();
+        assert!(
+            dimmed.style().attributes.has(Attribute::Dim),
+            "render()'s Line::Dimmed arm chains .dim() onto this exact result"
+        );
+    }
+
+    /// End-to-end repro of the review's own report: a `Badge` nested under
+    /// a faded ancestor must come back from `walk_tree` as a
+    /// `Line::Dimmed(Line::Badge)` that `simple_line_styled_content` can
+    /// still style — proving the whole pipeline `render()` actually walks
+    /// (`walk_tree` wraps, then `render()` styles) works end to end, not
+    /// just the wrapping half `walk_tree_dims_every_supported_node_kind_
+    /// under_a_faded_root` above already covered.
+    #[test]
+    fn a_badge_under_a_faded_ancestor_renders_dimmed_instead_of_vanishing() {
+        use mikui_core::components::Badge;
+
+        let mut core =
+            mikui_core::components::Mikui::new().child(View::new().child(Badge::new("v1.0")));
+        let root_id = core.tree().root();
+        let view_id = core.tree().get(root_id).expect("root").children[0];
+        assert!(core.tree_mut().set_opacity(view_id, 0.25));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            core.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        let inner = layout
+            .iter()
+            .find_map(|line| match line {
+                Line::Dimmed(inner) if matches!(inner.as_ref(), Line::Badge { .. }) => {
+                    Some(inner.as_ref())
+                }
+                _ => None,
+            })
+            .expect("the badge under the faded View must be wrapped in Line::Dimmed");
+        assert!(
+            simple_line_styled_content(inner).is_some(),
+            "the dimmed badge's inner line must still have styled content — this is \
+             exactly what render()'s Line::Dimmed arm calls before chaining .dim() — \
+             or render() would skip both printing it and advancing current_row, \
+             making it vanish and shifting every subsequent line upward"
+        );
     }
 }

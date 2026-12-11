@@ -199,7 +199,20 @@ breaking changes can land on minor bumps).
   one's own `Console*` struct gained a `dimmed: bool` field instead,
   composed into the final styled content via a new `dim_if` helper at each
   `render()` call site, the same way `Line::Dimmed`'s own unwrap chains
-  `.dim()` onto a simple line's styling.
+  `.dim()` onto a simple line's styling. **Review follow-up, bug 7 round
+  2:** wrapping `Badge` in `Line::Dimmed` was itself a regression, not a
+  fix — `render()`'s `Line::Dimmed` arm styles its inner line through
+  `simple_line_styled_content`, which returned `None` for `Line::Badge`
+  (every other interactive/structural variant's answer, since those are
+  never actually wrapped), so a faded badge didn't just render undimmed,
+  it vanished outright, and `render()`'s `if let Some(styled)` skipped the
+  `current_row` advance along with it, shifting every line below it
+  upward. Before this bug (7) round even existed, an undimmed `Badge`
+  always rendered fine through `render()`'s own direct call to
+  `badge_styled_content`, so this was strictly worse than doing nothing.
+  Fixed by routing `Line::Badge` through `simple_line_styled_content` too
+  (calling the same `badge_styled_content` that direct call used), so it
+  renders — dimmed or not — exactly like `Text`/`Image` already did.
   **Disclosed, not fixed (unrelated to any of the seven bugs above,
   pre-existing, out of this round's scope):** a
   default-themed `Card`'s `slug`-feature chrome (#141) pushes its fill and
