@@ -335,6 +335,11 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "context_menu_trigger" => {
             render_context_menu_trigger(node, id, props, document, owner)?
         }
+        // `"hover_card_trigger"` (#582) is special-cased for the same
+        // `id`/`owner` reason `"context_menu_trigger"` above is.
+        NodeKind::Custom { type_name, props } if type_name == "hover_card_trigger" => {
+            render_hover_card_trigger(node, id, props, document, owner)?
+        }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
             // do not recurse automatically because a Custom may want to
@@ -1793,6 +1798,65 @@ fn sync_context_menu_visibility(tree: &AppTree, trigger_id: NodeId, trigger_elem
     }
 }
 
+/// Installs a document-level listener that silently detaches itself —
+/// dropping its own `Closure` and releasing whatever it captured, in
+/// particular the `Rc<RefCell<AppTree>>` every one of these listeners
+/// holds — the first time its event fires after `anchor` has left the
+/// document.
+///
+/// Review (#672): this backend renders a tree exactly once per
+/// `Mikui::run()` call and has no node-level unmount hook of its own
+/// (see that fn's own doc), but `render_context_menu_trigger`'s
+/// document-level `click` listener was a plain `add_event_listener_
+/// with_callback` + `.forget()`, never paired with a `remove_event_
+/// listener_with_callback` — fine for a page that mounts once and never
+/// unmounts, but a host that mounts a fresh `Mikui` repeatedly (a test
+/// harness cycling fixtures, or any SPA-style re-mount) leaked one
+/// forgotten `Closure`, and the whole `AppTree` it kept alive, per
+/// Context Menu/Hover Card trigger ever rendered, for the rest of the
+/// page's lifetime — `document` itself never goes away, so nothing
+/// else ever freed it either. `Element::is_connected()` is the
+/// standard self-cleaning signal for exactly this: once `anchor` is no
+/// longer in the document, the next time this event fires anywhere,
+/// the listener removes itself instead of running `handler`. (Plain
+/// button-local listeners elsewhere in this file don't need this: the
+/// browser's own GC reclaims a detached button's local listeners along
+/// with the button once nothing else references it — it's only a
+/// *document*-level listener, which outlives every button by
+/// definition, that needs to detach itself explicitly.)
+fn add_self_detaching_document_listener<E, F>(
+    document: &Document,
+    event_name: &'static str,
+    anchor: Element,
+    mut handler: F,
+) -> Result<(), JsValue>
+where
+    E: JsCast,
+    F: FnMut(&E) + 'static,
+{
+    type EventClosureSlot = Rc<RefCell<Option<Closure<dyn FnMut(web_sys::Event)>>>>;
+    let slot: EventClosureSlot = Rc::new(RefCell::new(None));
+    let slot_for_closure = Rc::clone(&slot);
+    let document_for_closure = document.clone();
+    let closure = Closure::wrap(Box::new(move |raw_event: web_sys::Event| {
+        if !anchor.is_connected() {
+            if let Some(closure) = slot_for_closure.borrow_mut().take() {
+                let _ = document_for_closure.remove_event_listener_with_callback(
+                    event_name,
+                    closure.as_ref().unchecked_ref(),
+                );
+            }
+            return;
+        }
+        if let Ok(typed_event) = raw_event.dyn_into::<E>() {
+            handler(&typed_event);
+        }
+    }) as Box<dyn FnMut(_)>);
+    document.add_event_listener_with_callback(event_name, closure.as_ref().unchecked_ref())?;
+    *slot.borrow_mut() = Some(closure);
+    Ok(())
+}
+
 /// Renders a `ContextMenu`'s trigger — the `"context_menu_trigger"`
 /// `NodeKind::Custom` node (#582) — as a plain `<button>`: a native
 /// focusable, keyboard-activatable element, the DOM's own equivalent of
@@ -1812,15 +1876,21 @@ fn sync_context_menu_visibility(tree: &AppTree, trigger_id: NodeId, trigger_elem
 /// already covers it for free.
 ///
 /// Closing has two parts, both attached once here (this function runs
-/// once per node's lifetime, same as `render_command_query`): a
-/// document-level `click` listener closes on *any* click once the menu
-/// is open — covers both "select an item, then close" (the item's own
-/// `onclick`, wired by the ordinary `render_button` path below this
-/// element in the DOM, fires first in the bubble order since it's closer
-/// to the actual target) and "click elsewhere entirely" in one rule, the
-/// same unification `WgpuApp::close_open_context_menus_elsewhere`'s own
-/// doc describes; `Escape` (via `onkeydown`) closes without needing a
-/// click at all.
+/// once per node's lifetime, same as `render_command_query`) through
+/// [`add_self_detaching_document_listener`]: a document-level `click`
+/// listener closes on *any* click once the menu is open — covers both
+/// "select an item, then close" (the item's own `onclick`, wired by the
+/// ordinary `render_button` path below this element in the DOM, fires
+/// first in the bubble order since it's closer to the actual target)
+/// and "click elsewhere entirely" in one rule, the same unification
+/// `WgpuApp::close_open_context_menus_elsewhere`'s own doc describes —
+/// and a document-level `keydown` listener closes on `Escape` from
+/// *anywhere* (review, #672: the trigger's own local `onkeydown` only
+/// ever saw it while the trigger itself was focused, so Escape pressed
+/// after Tab moved focus onto one of the menu's own items — a sibling
+/// element, outside the trigger's bubble path — left the menu stuck
+/// open), then returns focus to the trigger, matching Radix's own
+/// `ContextMenu` convention.
 fn render_context_menu_trigger(
     node: &mikui_runtime::Node,
     id: NodeId,
@@ -1917,19 +1987,12 @@ fn render_context_menu_trigger(
                     event.prevent_default();
                     return;
                 }
-                "Escape" => {
-                    mikui_core::components::close_context_menu(
-                        &mut owner_for_keydown.borrow_mut(),
-                        id,
-                    );
-                    sync_context_menu_visibility(
-                        &owner_for_keydown.borrow(),
-                        id,
-                        &button_for_keydown,
-                    );
-                    event.prevent_default();
-                    return;
-                }
+                // Escape is handled by the document-level listener
+                // below, not here — review (#672): a trigger-only
+                // `onkeydown` never fires once Tab has moved focus onto
+                // one of the menu's own item `<button>`s (a sibling
+                // element, outside this button's own bubble path), so
+                // Escape pressed there left the menu stuck open.
                 _ => return,
             };
             mikui_core::components::apply_trigger_key(&mut owner_for_keydown.borrow_mut(), id, key);
@@ -1941,16 +2004,546 @@ fn render_context_menu_trigger(
 
         let owner_for_doc_click = Rc::clone(owner);
         let button_for_doc_click = button.clone();
-        let ondocclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            let id = NodeId::from_raw(node_index, node_generation);
-            if !mikui_core::components::is_context_menu_open(&owner_for_doc_click.borrow(), id) {
-                return;
-            }
-            mikui_core::components::close_context_menu(&mut owner_for_doc_click.borrow_mut(), id);
-            sync_context_menu_visibility(&owner_for_doc_click.borrow(), id, &button_for_doc_click);
-        }) as Box<dyn FnMut(_)>);
-        document.add_event_listener_with_callback("click", ondocclick.as_ref().unchecked_ref())?;
-        ondocclick.forget();
+        add_self_detaching_document_listener::<web_sys::Event, _>(
+            document,
+            "click",
+            button.clone().into(),
+            move |_event| {
+                let id = NodeId::from_raw(node_index, node_generation);
+                if !mikui_core::components::is_context_menu_open(&owner_for_doc_click.borrow(), id)
+                {
+                    return;
+                }
+                mikui_core::components::close_context_menu(
+                    &mut owner_for_doc_click.borrow_mut(),
+                    id,
+                );
+                sync_context_menu_visibility(
+                    &owner_for_doc_click.borrow(),
+                    id,
+                    &button_for_doc_click,
+                );
+            },
+        )?;
+
+        // Escape closes from anywhere, not just while the trigger itself
+        // is focused (review, #672) — `confirm`/Enter already reads live
+        // tree state through `id`, same pattern here: this fires on
+        // every Escape keypress document-wide, so it must check
+        // `is_context_menu_open` itself rather than assume the caller
+        // already knows the menu is this one's.
+        let owner_for_doc_escape = Rc::clone(owner);
+        let button_for_doc_escape = button.clone();
+        add_self_detaching_document_listener::<web_sys::KeyboardEvent, _>(
+            document,
+            "keydown",
+            button.clone().into(),
+            move |event| {
+                if event.key() != "Escape" {
+                    return;
+                }
+                let id = NodeId::from_raw(node_index, node_generation);
+                if !mikui_core::components::is_context_menu_open(&owner_for_doc_escape.borrow(), id)
+                {
+                    return;
+                }
+                mikui_core::components::close_context_menu(
+                    &mut owner_for_doc_escape.borrow_mut(),
+                    id,
+                );
+                sync_context_menu_visibility(
+                    &owner_for_doc_escape.borrow(),
+                    id,
+                    &button_for_doc_escape,
+                );
+                let _ = button_for_doc_escape.focus();
+            },
+        )?;
+    }
+
+    Ok(button.into())
+}
+
+/// Toggles `trigger_element`'s next sibling (the content `View`
+/// `HoverCard::lower_to_tree` always pushes right after the trigger)
+/// between `display: none` and shown — the Hover Card equivalent of
+/// [`sync_context_menu_visibility`], minus the item-highlight sync that
+/// doesn't apply here (a Hover Card's content is a plain text block,
+/// not a menu list — see `HoverCard`'s own doc).
+fn sync_hover_card_visibility(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
+    let is_open = mikui_core::components::is_hover_card_open(tree, trigger_id);
+    if let Some(content_element) = trigger_element.next_element_sibling() {
+        if let Ok(content_element) = content_element.dyn_into::<web_sys::HtmlElement>() {
+            let _ = content_element
+                .style()
+                .set_property("display", if is_open { "" } else { "none" });
+        }
+    }
+}
+
+/// A pending `setTimeout` handle paired with the `Closure` it was
+/// armed with — see `HoverCardInteraction::open_timer`'s own doc for
+/// why both halves travel together.
+type HoverCardTimer = Option<(i32, Closure<dyn FnMut()>)>;
+
+/// Per-trigger state backing [`render_hover_card_trigger`]'s delayed
+/// open/close — the DOM backend's own equivalent of `WgpuApp`'s
+/// `hover_card_anchors` map (mirrors its "treat focus the same as
+/// hovering, and Escape must suppress a pending reopen until both are
+/// gone" design), but driven by real browser timers (`window.
+/// setTimeout`) rather than a frame-polled clock: only `mikui-wgpu`'s
+/// pure `should_be_open`/`pending_deadline` functions need a wasm-safe
+/// `Duration`-math clock abstraction at all, because only they get
+/// *polled* every frame — a browser timer callback already *is* the
+/// "deadline reached" event, with no polling loop in between (see
+/// `HoverCard`'s own doc for the full wasm32-`Instant` story this
+/// backend sidesteps entirely by never touching a clock of its own).
+struct HoverCardInteraction {
+    hovering_trigger: bool,
+    hovering_content: bool,
+    focused: bool,
+    /// Set when Escape closes the card; cleared once hovering/focus all
+    /// drop to `false`. Until then, a pointer still parked on the
+    /// trigger (or focus still sitting on it) must not reopen the card
+    /// on its own — the user has to move away and back first, same
+    /// reason `WgpuApp::close_all_open_hover_cards` resets each
+    /// trigger's own hover anchor rather than leaving it untouched.
+    suppressed: bool,
+    /// The pending `setTimeout` handle *and* the `Closure` it's armed
+    /// with, together — review (#672 round 2): an earlier version only
+    /// stored the handle and `.forget()`'d the `Closure`, which froze
+    /// its own captured `Rc<RefCell<AppTree>>` alive forever the moment
+    /// a timer was *canceled* before firing (hover then leave before
+    /// `open_delay` elapses, say) — `.forget()` is only safe for a
+    /// closure guaranteed to run at some point; `clear_timeout_with_
+    /// handle` means it may never run at all. Storing the `Closure`
+    /// itself here instead means canceling (`Option::take` + drop) is
+    /// what actually frees it, exactly the same leak class the review's
+    /// Context Menu finding was about.
+    open_timer: HoverCardTimer,
+    close_timer: HoverCardTimer,
+    /// `render_hover_card_trigger` can't reach the content element at
+    /// render time — it's a separate sibling node the generic `View`
+    /// recursion appends immediately *after* this fn returns, so it
+    /// doesn't exist as a DOM node yet. These two listeners are instead
+    /// attached lazily, the first time any trigger event fires; by then
+    /// mounting has long finished and `next_element_sibling()` resolves.
+    content_listeners_attached: bool,
+}
+
+impl HoverCardInteraction {
+    fn new() -> Self {
+        Self {
+            hovering_trigger: false,
+            hovering_content: false,
+            focused: false,
+            suppressed: false,
+            open_timer: None,
+            close_timer: None,
+            content_listeners_attached: false,
+        }
+    }
+
+    fn any_active(&self) -> bool {
+        self.hovering_trigger || self.hovering_content || self.focused
+    }
+}
+
+/// Clears a pending `HoverCardInteraction` timer, if any: cancels the
+/// real `setTimeout` *and* drops the `Closure` it was armed with —
+/// dropping is what actually frees the `Rc<RefCell<AppTree>>` (and
+/// everything else) that closure captured. See `HoverCardInteraction::
+/// open_timer`'s own doc for why both halves matter.
+fn cancel_hover_card_timer(timer: &mut HoverCardTimer, window: &web_sys::Window) {
+    if let Some((handle, _closure)) = timer.take() {
+        window.clear_timeout_with_handle(handle);
+    }
+}
+
+/// Arms a `HoverCardInteraction` timer with `closure`, storing both the
+/// returned handle and the `Closure` itself together (see
+/// `HoverCardInteraction::open_timer`'s own doc) so a later cancel can
+/// free it. On the rare case `set_timeout` itself fails, `closure` is
+/// simply dropped here — nothing was ever scheduled to run it.
+fn arm_hover_card_timer(
+    timer: &mut HoverCardTimer,
+    window: &web_sys::Window,
+    closure: Closure<dyn FnMut()>,
+    delay_ms: i32,
+) {
+    let handle = window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(
+            closure.as_ref().unchecked_ref(),
+            delay_ms,
+        )
+        .ok();
+    if let Some(handle) = handle {
+        *timer = Some((handle, closure));
+    }
+}
+
+/// Re-evaluates whether `trigger_id`'s card should be opening, staying
+/// open, or closing, given `state`'s current hover/focus flags — called
+/// after every mouseenter/mouseleave/focusin/focusout/Escape on either
+/// the trigger or its content. Mirrors `WgpuApp::update_hover_cards`'
+/// own per-tick decision, but event-driven instead of polled: each
+/// transition schedules or cancels a `window.setTimeout` directly,
+/// rather than comparing against a `pending_deadline`.
+#[allow(clippy::too_many_arguments)]
+fn update_hover_card_interaction(
+    state: &Rc<RefCell<HoverCardInteraction>>,
+    window: &web_sys::Window,
+    owner: &Rc<RefCell<AppTree>>,
+    trigger_id: NodeId,
+    button: &web_sys::HtmlButtonElement,
+    open_delay_ms: i32,
+    close_delay_ms: i32,
+) {
+    let active = state.borrow().any_active();
+    if active {
+        cancel_hover_card_timer(&mut state.borrow_mut().close_timer, window);
+        let (suppressed, already_open, pending_open) = {
+            let s = state.borrow();
+            (
+                s.suppressed,
+                mikui_core::components::is_hover_card_open(&owner.borrow(), trigger_id),
+                s.open_timer.is_some(),
+            )
+        };
+        if !suppressed && !already_open && !pending_open {
+            let state_for_timer = Rc::clone(state);
+            let owner_for_timer = Rc::clone(owner);
+            let button_for_timer = button.clone();
+            let closure = Closure::wrap(Box::new(move || {
+                // Drops this very `Closure` (see `open_timer`'s own
+                // doc) — safe once it's already running: the captured
+                // environment lives on the stack for this call
+                // regardless, same pattern `add_self_detaching_
+                // document_listener`'s own `.take()` already relies on.
+                state_for_timer.borrow_mut().open_timer = None;
+                mikui_core::components::open_hover_card(
+                    &mut owner_for_timer.borrow_mut(),
+                    trigger_id,
+                );
+                sync_hover_card_visibility(
+                    &owner_for_timer.borrow(),
+                    trigger_id,
+                    &button_for_timer,
+                );
+            }) as Box<dyn FnMut()>);
+            arm_hover_card_timer(
+                &mut state.borrow_mut().open_timer,
+                window,
+                closure,
+                open_delay_ms,
+            );
+        }
+    } else {
+        cancel_hover_card_timer(&mut state.borrow_mut().open_timer, window);
+        state.borrow_mut().suppressed = false;
+        let (already_closed, pending_close) = {
+            let s = state.borrow();
+            (
+                !mikui_core::components::is_hover_card_open(&owner.borrow(), trigger_id),
+                s.close_timer.is_some(),
+            )
+        };
+        if !already_closed && !pending_close {
+            let state_for_timer = Rc::clone(state);
+            let owner_for_timer = Rc::clone(owner);
+            let button_for_timer = button.clone();
+            let closure = Closure::wrap(Box::new(move || {
+                state_for_timer.borrow_mut().close_timer = None;
+                // Re-check: hovering/focus may have resumed between
+                // this timer being scheduled and it actually firing.
+                if state_for_timer.borrow().any_active() {
+                    return;
+                }
+                mikui_core::components::close_hover_card(
+                    &mut owner_for_timer.borrow_mut(),
+                    trigger_id,
+                );
+                sync_hover_card_visibility(
+                    &owner_for_timer.borrow(),
+                    trigger_id,
+                    &button_for_timer,
+                );
+            }) as Box<dyn FnMut()>);
+            arm_hover_card_timer(
+                &mut state.borrow_mut().close_timer,
+                window,
+                closure,
+                close_delay_ms,
+            );
+        }
+    }
+}
+
+/// Renders a `HoverCard`'s trigger — the `"hover_card_trigger"`
+/// `NodeKind::Custom` node (#582) — as a plain `<button>`, the same
+/// Ghost-button look [`render_context_menu_trigger`] uses (see that
+/// fn's own doc for why a label-only trigger).
+///
+/// Review (#672): this type had no DOM renderer at all — the generic
+/// `NodeKind::Custom` fallback in [`render_tree`] rejects any
+/// `type_name` the registry doesn't recognize, so a `HoverCard` failed
+/// to render on the default web backend entirely. Opening/closing is
+/// driven by real `window.setTimeout` timers through
+/// [`update_hover_card_interaction`] (not `mikui_core::components::
+/// hover_card`'s pure `should_be_open`/`pending_deadline` — those exist
+/// for `mikui-wgpu`'s own frame-polled model specifically; a timer
+/// callback already *is* the "deadline reached" event here): hovering
+/// *or* focusing the trigger schedules an open after `open_delay_ms`,
+/// leaving *and* blurring it schedules a close after `close_delay_ms`,
+/// and hovering the content (attached lazily — see
+/// [`HoverCardInteraction::content_listeners_attached`]'s own doc)
+/// counts as still-active the same way `WgpuApp::update_hover_cards`'
+/// own raw pointer-hover check does, so moving from the trigger onto
+/// the content it just revealed doesn't close it out from under the
+/// pointer. Escape closes immediately and suppresses a reopen until
+/// the pointer and focus have both left — see
+/// [`HoverCardInteraction::suppressed`]'s own doc.
+fn render_hover_card_trigger(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let open_delay_ms = props
+        .get("open_delay_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(700) as i32;
+    let close_delay_ms = props
+        .get("close_delay_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(300) as i32;
+
+    let button = document
+        .create_element("button")?
+        .dyn_into::<web_sys::HtmlButtonElement>()?;
+    button.set_type("button");
+    button.set_text_content(Some(label));
+    button.set_disabled(disabled);
+    let class = if node.class.raw().is_empty() {
+        "btn btn-ghost hover-card-trigger".to_string()
+    } else {
+        format!("btn btn-ghost hover-card-trigger {}", node.class.raw())
+    };
+    button.set_class_name(&class);
+
+    if !disabled {
+        if let Some(window) = web_sys::window() {
+            let node_index = id.index();
+            let node_generation = id.generation();
+            let state = Rc::new(RefCell::new(HoverCardInteraction::new()));
+
+            // Lazily attaches the content sibling's own mouseenter/
+            // mouseleave the first time any trigger event fires — see
+            // `HoverCardInteraction::content_listeners_attached`'s own
+            // doc for why this can't happen eagerly, at render time.
+            let attach_content_listeners = {
+                let state = Rc::clone(&state);
+                let window = window.clone();
+                let owner = Rc::clone(owner);
+                let button = button.clone();
+                move || {
+                    if state.borrow().content_listeners_attached {
+                        return;
+                    }
+                    state.borrow_mut().content_listeners_attached = true;
+                    let Some(content) = button.next_element_sibling() else {
+                        return;
+                    };
+
+                    let state_for_enter = Rc::clone(&state);
+                    let window_for_enter = window.clone();
+                    let owner_for_enter = Rc::clone(&owner);
+                    let button_for_enter = button.clone();
+                    let onenter = Closure::wrap(Box::new(move |_event: web_sys::MouseEvent| {
+                        let id = NodeId::from_raw(node_index, node_generation);
+                        state_for_enter.borrow_mut().hovering_content = true;
+                        update_hover_card_interaction(
+                            &state_for_enter,
+                            &window_for_enter,
+                            &owner_for_enter,
+                            id,
+                            &button_for_enter,
+                            open_delay_ms,
+                            close_delay_ms,
+                        );
+                    }) as Box<dyn FnMut(_)>);
+                    let _ = content.add_event_listener_with_callback(
+                        "mouseenter",
+                        onenter.as_ref().unchecked_ref(),
+                    );
+                    onenter.forget();
+
+                    let state_for_leave = Rc::clone(&state);
+                    let window_for_leave = window.clone();
+                    let owner_for_leave = Rc::clone(&owner);
+                    let button_for_leave = button.clone();
+                    let onleave = Closure::wrap(Box::new(move |_event: web_sys::MouseEvent| {
+                        let id = NodeId::from_raw(node_index, node_generation);
+                        state_for_leave.borrow_mut().hovering_content = false;
+                        update_hover_card_interaction(
+                            &state_for_leave,
+                            &window_for_leave,
+                            &owner_for_leave,
+                            id,
+                            &button_for_leave,
+                            open_delay_ms,
+                            close_delay_ms,
+                        );
+                    }) as Box<dyn FnMut(_)>);
+                    let _ = content.add_event_listener_with_callback(
+                        "mouseleave",
+                        onleave.as_ref().unchecked_ref(),
+                    );
+                    onleave.forget();
+                }
+            };
+
+            let state_for_trigger_enter = Rc::clone(&state);
+            let window_for_trigger_enter = window.clone();
+            let owner_for_trigger_enter = Rc::clone(owner);
+            let button_for_trigger_enter = button.clone();
+            let attach_for_trigger_enter = attach_content_listeners.clone();
+            let ontriggerenter = Closure::wrap(Box::new(move |_event: web_sys::MouseEvent| {
+                attach_for_trigger_enter();
+                let id = NodeId::from_raw(node_index, node_generation);
+                state_for_trigger_enter.borrow_mut().hovering_trigger = true;
+                update_hover_card_interaction(
+                    &state_for_trigger_enter,
+                    &window_for_trigger_enter,
+                    &owner_for_trigger_enter,
+                    id,
+                    &button_for_trigger_enter,
+                    open_delay_ms,
+                    close_delay_ms,
+                );
+            }) as Box<dyn FnMut(_)>);
+            button.add_event_listener_with_callback(
+                "mouseenter",
+                ontriggerenter.as_ref().unchecked_ref(),
+            )?;
+            ontriggerenter.forget();
+
+            let state_for_trigger_leave = Rc::clone(&state);
+            let window_for_trigger_leave = window.clone();
+            let owner_for_trigger_leave = Rc::clone(owner);
+            let button_for_trigger_leave = button.clone();
+            let ontriggerleave = Closure::wrap(Box::new(move |_event: web_sys::MouseEvent| {
+                let id = NodeId::from_raw(node_index, node_generation);
+                state_for_trigger_leave.borrow_mut().hovering_trigger = false;
+                update_hover_card_interaction(
+                    &state_for_trigger_leave,
+                    &window_for_trigger_leave,
+                    &owner_for_trigger_leave,
+                    id,
+                    &button_for_trigger_leave,
+                    open_delay_ms,
+                    close_delay_ms,
+                );
+            }) as Box<dyn FnMut(_)>);
+            button.add_event_listener_with_callback(
+                "mouseleave",
+                ontriggerleave.as_ref().unchecked_ref(),
+            )?;
+            ontriggerleave.forget();
+
+            let state_for_focusin = Rc::clone(&state);
+            let window_for_focusin = window.clone();
+            let owner_for_focusin = Rc::clone(owner);
+            let button_for_focusin = button.clone();
+            let attach_for_focusin = attach_content_listeners.clone();
+            let onfocusin = Closure::wrap(Box::new(move |_event: web_sys::FocusEvent| {
+                attach_for_focusin();
+                let id = NodeId::from_raw(node_index, node_generation);
+                state_for_focusin.borrow_mut().focused = true;
+                update_hover_card_interaction(
+                    &state_for_focusin,
+                    &window_for_focusin,
+                    &owner_for_focusin,
+                    id,
+                    &button_for_focusin,
+                    open_delay_ms,
+                    close_delay_ms,
+                );
+            }) as Box<dyn FnMut(_)>);
+            button
+                .add_event_listener_with_callback("focusin", onfocusin.as_ref().unchecked_ref())?;
+            onfocusin.forget();
+
+            let state_for_focusout = Rc::clone(&state);
+            let window_for_focusout = window.clone();
+            let owner_for_focusout = Rc::clone(owner);
+            let button_for_focusout = button.clone();
+            let onfocusout = Closure::wrap(Box::new(move |_event: web_sys::FocusEvent| {
+                let id = NodeId::from_raw(node_index, node_generation);
+                state_for_focusout.borrow_mut().focused = false;
+                update_hover_card_interaction(
+                    &state_for_focusout,
+                    &window_for_focusout,
+                    &owner_for_focusout,
+                    id,
+                    &button_for_focusout,
+                    open_delay_ms,
+                    close_delay_ms,
+                );
+            }) as Box<dyn FnMut(_)>);
+            button.add_event_listener_with_callback(
+                "focusout",
+                onfocusout.as_ref().unchecked_ref(),
+            )?;
+            onfocusout.forget();
+
+            // Review (#672 round 2): Escape must close the card even
+            // while focus sits elsewhere entirely (`document.body`,
+            // say) — a real Hover Card dismisses on Escape the moment
+            // the pointer is merely *hovering* it, the same way `mikui-
+            // wgpu`'s own `apply_escape_press` (a global key handler,
+            // not scoped to whichever node happens to be focused)
+            // already does. A trigger-local `onkeydown` only ever fires
+            // while the trigger itself has DOM focus — too narrow.
+            let state_for_escape = Rc::clone(&state);
+            let window_for_escape = window.clone();
+            let owner_for_escape = Rc::clone(owner);
+            let button_for_escape = button.clone();
+            add_self_detaching_document_listener::<web_sys::KeyboardEvent, _>(
+                document,
+                "keydown",
+                button.clone().into(),
+                move |event| {
+                    if event.key() != "Escape" {
+                        return;
+                    }
+                    let id = NodeId::from_raw(node_index, node_generation);
+                    if !mikui_core::components::is_hover_card_open(&owner_for_escape.borrow(), id) {
+                        return;
+                    }
+                    cancel_hover_card_timer(
+                        &mut state_for_escape.borrow_mut().open_timer,
+                        &window_for_escape,
+                    );
+                    cancel_hover_card_timer(
+                        &mut state_for_escape.borrow_mut().close_timer,
+                        &window_for_escape,
+                    );
+                    state_for_escape.borrow_mut().suppressed = true;
+                    mikui_core::components::close_hover_card(
+                        &mut owner_for_escape.borrow_mut(),
+                        id,
+                    );
+                    sync_hover_card_visibility(&owner_for_escape.borrow(), id, &button_for_escape);
+                },
+            )?;
+        }
     }
 
     Ok(button.into())

@@ -34,14 +34,21 @@ pub fn pagination_items(
 
     // #582: 5 pinned/visible slots (first, last, current, one sibling
     // each side) is the smallest range where ellipsis ever makes sense;
-    // below that, just list every page.
-    let total_visible = sibling_count * 2 + 5;
+    // below that, just list every page. Saturating: a caller-supplied
+    // `sibling_count` near `usize::MAX` must degrade (to "show every
+    // page", via the `total_pages <= total_visible` check below) rather
+    // than overflow-panic on the multiply/add.
+    let total_visible = sibling_count.saturating_mul(2).saturating_add(5);
     if total_pages <= total_visible {
         return (1..=total_pages).map(PaginationItem::Page).collect();
     }
 
     let left_sibling = current_page.saturating_sub(sibling_count).max(1);
-    let right_sibling = (current_page + sibling_count).min(total_pages);
+    // Saturating: `current_page`/`sibling_count` can each be up to
+    // `total_pages` (itself up to `usize::MAX`), so their sum can
+    // overflow before `.min(total_pages)` ever gets a chance to clamp
+    // it back down.
+    let right_sibling = current_page.saturating_add(sibling_count).min(total_pages);
 
     let show_left_ellipsis = left_sibling > 2;
     let show_right_ellipsis = right_sibling < total_pages.saturating_sub(1);
@@ -60,7 +67,10 @@ pub fn pagination_items(
     if show_right_ellipsis {
         items.push(PaginationItem::Ellipsis);
     } else {
-        for page in (right_sibling + 1)..total_pages {
+        // Saturating: `right_sibling` can equal `total_pages` itself
+        // (clamped above), so `+ 1` here can overflow too; saturating
+        // just yields the empty range that case already means.
+        for page in (right_sibling.saturating_add(1))..total_pages {
             items.push(PaginationItem::Page(page));
         }
     }
@@ -139,6 +149,31 @@ mod tests {
                 Ellipsis,
                 Page(10)
             ]
+        );
+    }
+
+    // Review (#672): `current_page + sibling_count`, `sibling_count * 2 +
+    // 5`, and `right_sibling + 1` all overflow-panicked on inputs this
+    // large, well before `.min(total_pages)`/the ellipsis checks ever got
+    // a chance to clamp them back into range. Every arithmetic op in
+    // `pagination_items` must saturate instead.
+    #[test]
+    fn extreme_current_page_and_total_pages_do_not_overflow() {
+        assert_eq!(
+            pagination_items(usize::MAX, usize::MAX, 1),
+            vec![Page(1), Ellipsis, Page(usize::MAX - 1), Page(usize::MAX)]
+        );
+    }
+
+    #[test]
+    fn extreme_sibling_count_does_not_overflow() {
+        // `sibling_count` alone near `usize::MAX` must degrade to "show
+        // every page" (`total_visible` saturates to `usize::MAX`, so
+        // `total_pages <= total_visible` is always true) rather than
+        // overflow computing `total_visible` itself.
+        assert_eq!(
+            pagination_items(3, 5, usize::MAX),
+            vec![Page(1), Page(2), Page(3), Page(4), Page(5)]
         );
     }
 }

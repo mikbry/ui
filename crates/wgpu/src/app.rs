@@ -55,6 +55,26 @@ use winit::event::MouseButton;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
+/// One `"hover_card_trigger"`'s open/close bookkeeping in [`WgpuApp::
+/// hover_card_anchors`] — see that field's own doc for the map.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+struct HoverCardAnchor {
+    hovering: bool,
+    since: std::time::Instant,
+    /// Set by [`WgpuApp::close_all_open_hover_cards`] (Escape); cleared
+    /// the next time `hovering` is observed `false`. Review (#672): an
+    /// earlier fix just reset `since` to `Instant::now()` on force-close,
+    /// meaning "still hovering" meant the open-delay clock simply
+    /// restarted from zero — the card reopened on its own the moment
+    /// that delay elapsed again, with the pointer never having moved.
+    /// `suppressed` instead blocks `should_be_open` from ever returning
+    /// `true` for this trigger — regardless of `elapsed` — until the
+    /// pointer *and* keyboard focus have genuinely left it, same as the
+    /// web backend's own `HoverCardInteraction::suppressed` flag.
+    suppressed: bool,
+}
+
 /// Application shell. Owns the active scene + text system (for the
 /// scene-only escape hatch path) and, when constructed via
 /// [`WgpuApp::with_app_tree`], the runtime [`mikui_core::components::Mikui`]
@@ -563,17 +583,15 @@ pub struct WgpuApp {
     caret_blink_redraw_pending: bool,
     /// Per-`"hover_card_trigger"` anchor (#582) for `mikui_core::
     /// components::hover_card::should_be_open`/`pending_deadline`'s own
-    /// `elapsed_since_hover_changed` parameter — `(hovering, since)`,
-    /// where `since` is reset to `Instant::now()` every time `hovering`
-    /// itself flips, *and* by [`WgpuApp::close_all_open_hover_cards`]
-    /// (Escape force-closes a card even while still hovering — without
-    /// also resetting the anchor there, the very next tick would see
-    /// `hovering` unchanged and immediately reopen it, defeating Escape
-    /// entirely). A trigger not yet in this map is treated as
-    /// `(false, now)` the first time `update_hover_cards` sees it — see
-    /// that method's own doc for the full tick.
+    /// `elapsed_since_hover_changed` parameter, plus a `suppressed` flag
+    /// Escape sets (review, #672 — see [`HoverCardAnchor::suppressed`]'s
+    /// own doc for why a plain timestamp reset isn't enough). `since` is
+    /// reset to `Instant::now()` every time `hovering` itself flips. A
+    /// trigger not yet in this map is treated as `hovering: false,
+    /// since: now, suppressed: false` the first time `update_hover_cards`
+    /// sees it — see that method's own doc for the full tick.
     #[cfg(not(target_arch = "wasm32"))]
-    hover_card_anchors: HashMap<NodeId, (bool, std::time::Instant)>,
+    hover_card_anchors: HashMap<NodeId, HoverCardAnchor>,
     /// Shared flag a clipboard cut/paste callback sets once its mutation
     /// actually applies (#459 review follow-up). `PlatformHost::
     /// copy_to_clipboard_then`/`paste_from_clipboard` are callback-based
@@ -2551,18 +2569,33 @@ impl WgpuApp {
                 == Some(trigger_id);
             let hovering = hovering_pointer || focused_node == Some(trigger_id);
 
-            let (last_hovering, since) = self
-                .hover_card_anchors
-                .get(&trigger_id)
-                .copied()
-                .unwrap_or((hovering, now));
-            let since = if last_hovering == hovering {
-                since
+            let anchor =
+                self.hover_card_anchors
+                    .get(&trigger_id)
+                    .copied()
+                    .unwrap_or(HoverCardAnchor {
+                        hovering,
+                        since: now,
+                        suppressed: false,
+                    });
+            let since = if anchor.hovering == hovering {
+                anchor.since
             } else {
                 now
             };
-            self.hover_card_anchors
-                .insert(trigger_id, (hovering, since));
+            // Escape's own suppression (`close_all_open_hover_cards`)
+            // only ever needs to survive while the pointer/focus never
+            // actually left — the moment `hovering` is seen `false`,
+            // there's nothing left to suppress a reopen *of*.
+            let suppressed = hovering && anchor.suppressed;
+            self.hover_card_anchors.insert(
+                trigger_id,
+                HoverCardAnchor {
+                    hovering,
+                    since,
+                    suppressed,
+                },
+            );
             let elapsed = now.saturating_duration_since(since);
 
             let currently_open = mikui_core::components::is_hover_card_open(tree, trigger_id);
@@ -2573,13 +2606,16 @@ impl WgpuApp {
                 continue;
             };
 
-            let should_open = mikui_core::components::hover_card::should_be_open(
-                currently_open,
-                hovering,
-                elapsed,
-                open_delay,
-                close_delay,
-            );
+            // Suppressed: never reopens on its own, no matter how much
+            // time passes — see `HoverCardAnchor::suppressed`'s own doc.
+            let should_open = !suppressed
+                && mikui_core::components::hover_card::should_be_open(
+                    currently_open,
+                    hovering,
+                    elapsed,
+                    open_delay,
+                    close_delay,
+                );
             if should_open != currently_open {
                 any_changed |= if should_open {
                     mikui_core::components::open_hover_card(tree, trigger_id)
@@ -2588,15 +2624,20 @@ impl WgpuApp {
                 };
             }
 
-            if let Some(remaining) = mikui_core::components::hover_card::pending_deadline(
-                currently_open,
-                hovering,
-                elapsed,
-                open_delay,
-                close_delay,
-            ) {
-                let candidate = now + remaining;
-                next_deadline = Some(next_deadline.map_or(candidate, |d| d.min(candidate)));
+            // No scheduled deadline while suppressed either: nothing
+            // timer-driven is pending here — only a real pointer/focus
+            // change (already event-driven, not polled) clears it.
+            if !suppressed {
+                if let Some(remaining) = mikui_core::components::hover_card::pending_deadline(
+                    currently_open,
+                    hovering,
+                    elapsed,
+                    open_delay,
+                    close_delay,
+                ) {
+                    let candidate = now + remaining;
+                    next_deadline = Some(next_deadline.map_or(candidate, |d| d.min(candidate)));
+                }
             }
         }
 
@@ -2867,13 +2908,14 @@ impl WgpuApp {
     /// Closes every currently-open `HoverCard`, unconditionally — Escape
     /// dismisses one even while the pointer/focus is still over it,
     /// unlike the hover/open-delay path `update_hover_cards` drives.
-    /// Also resets each closed trigger's own `hover_card_anchors` entry
-    /// to `(still hovering?, now)`: without that, the very next tick
-    /// would see `hovering` unchanged from before Escape and — since
-    /// `elapsed_since_hover_changed` would already exceed `open_delay`
-    /// — reopen it immediately, making Escape a no-op in practice. This
-    /// makes the card wait out a fresh `open_delay` before it can reopen,
-    /// which is the whole point of a dismiss gesture.
+    /// Also sets each closed trigger's own `hover_card_anchors` entry to
+    /// `suppressed: true` (review, #672 — see [`HoverCardAnchor::
+    /// suppressed`]'s own doc for why merely resetting the anchor's
+    /// timestamp here, an earlier fix's approach, wasn't enough: it only
+    /// restarted the open-delay clock, so the card reopened on its own
+    /// once that delay elapsed again, with the pointer never having
+    /// moved). `update_hover_cards`' own next tick is what actually
+    /// clears `suppressed`, once it observes `hovering` has gone `false`.
     #[cfg(not(target_arch = "wasm32"))]
     fn close_all_open_hover_cards(&mut self) -> bool {
         let Some(core) = self.core.as_ref() else {
@@ -2889,9 +2931,15 @@ impl WgpuApp {
                 let still_hovering = self
                     .hover_card_anchors
                     .get(&trigger_id)
-                    .is_some_and(|&(hovering, _)| hovering);
-                self.hover_card_anchors
-                    .insert(trigger_id, (still_hovering, now));
+                    .is_some_and(|anchor| anchor.hovering);
+                self.hover_card_anchors.insert(
+                    trigger_id,
+                    HoverCardAnchor {
+                        hovering: still_hovering,
+                        since: now,
+                        suppressed: true,
+                    },
+                );
             }
         }
         changed
@@ -13502,5 +13550,60 @@ mod tests {
         let (changed, _) = app.update_hover_cards(std::time::Instant::now());
         assert!(!changed);
         assert!(!hover_card_open(&app, id));
+
+        // Review (#672): the bug this whole test exists for only shows
+        // up *after* a full `open_delay` elapses again — an earlier fix
+        // merely reset the anchor's timestamp on Escape, which restarted
+        // the open-delay clock instead of truly suppressing a reopen,
+        // so the card reopened on its own once this much time passed,
+        // with the pointer never having moved at all. `suppressed` must
+        // hold for as long as the pointer never actually leaves.
+        std::thread::sleep(open_delay + std::time::Duration::from_millis(5));
+        let (changed, deadline) = app.update_hover_cards(std::time::Instant::now());
+        assert!(!changed);
+        assert!(!hover_card_open(&app, id));
+        // Suppressed: no timer-driven deadline is pending either — only
+        // the pointer actually leaving can ever change this, and that's
+        // event-driven, not polled.
+        assert!(deadline.is_none());
+    }
+
+    // Review (#672) companion to the test above: once the pointer
+    // actually leaves after Escape, suppression must lift — a later
+    // hover is a fresh interaction, not a continuation of the dismissed
+    // one, so it opens again on its own schedule.
+    #[test]
+    fn escape_suppression_lifts_once_the_pointer_actually_leaves() {
+        let open_delay = std::time::Duration::from_millis(30);
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::HoverCard::new("Hover me").open_delay(open_delay));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let id = hover_card_trigger_node(&app);
+        let rect = app.hit_tests.iter().find(|h| h.node == id).unwrap().rect;
+        move_cursor_onto(&mut app, rect);
+
+        app.update_hover_cards(std::time::Instant::now());
+        std::thread::sleep(open_delay + std::time::Duration::from_millis(5));
+        app.update_hover_cards(std::time::Instant::now());
+        assert!(hover_card_open(&app, id));
+
+        assert!(app.apply_escape_press());
+        assert!(!hover_card_open(&app, id));
+
+        // Pointer actually leaves the trigger.
+        app.pointer.update_cursor_raw(-1000.0, -1000.0);
+        app.update_hover_cards(std::time::Instant::now());
+        assert!(!hover_card_open(&app, id));
+
+        // A fresh hover, well past the original `open_delay`, opens it
+        // again — suppression doesn't linger once the pointer left.
+        move_cursor_onto(&mut app, rect);
+        app.update_hover_cards(std::time::Instant::now());
+        std::thread::sleep(open_delay + std::time::Duration::from_millis(5));
+        let (changed, _) = app.update_hover_cards(std::time::Instant::now());
+        assert!(changed);
+        assert!(hover_card_open(&app, id));
     }
 }
