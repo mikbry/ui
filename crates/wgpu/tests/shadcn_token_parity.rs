@@ -25,6 +25,13 @@ use serde_json::Value;
 
 const REPORT: &str = include_str!("../../../examples/shadcn-parity/oracle/web-report.json");
 
+/// Pseudo-properties: shadcn's outer-edge-to-content inset (padding + border,
+/// CSS border-box) / its effective vertical inset after centering the text in
+/// the fixed-height box. Theme closures for these rows must return the same
+/// quantity, not a raw padding field.
+const INSET_X: &str = "@inset-x";
+const INSET_Y: &str = "@inset-y";
+
 /// One checked (theme field ↔ shadcn target/property) pair.
 struct Row {
     /// Stable id: `<target>.<theme field>`.
@@ -56,9 +63,9 @@ const MAPPING: &[Row] = &[
         theme: |t| t.tokens.spacing.button_height,
     },
     Row {
-        id: "button-default.padding-x",
+        id: "button-default.inset-x",
         target: "button-default",
-        prop: "paddingLeft",
+        prop: INSET_X,
         theme: |t| t.tokens.spacing.button_padding_x,
     },
     Row {
@@ -99,16 +106,18 @@ const MAPPING: &[Row] = &[
         theme: |t| t.tokens.spacing.input_height,
     },
     Row {
-        id: "input-default.padding-x",
+        id: "input-default.inset-x",
         target: "input-default",
-        prop: "paddingLeft",
+        prop: INSET_X,
         theme: |t| t.input(false).padding.left,
     },
     Row {
-        id: "input-default.padding-y",
+        id: "input-default.inset-y",
         target: "input-default",
-        prop: "paddingTop",
-        theme: |t| t.input(false).padding.top,
+        prop: INSET_Y,
+        // Text is vertically centered in the fixed-height box, so the
+        // effective inset is (height - line height) / 2, not `padding.top`.
+        theme: |t| (t.tokens.spacing.input_height - t.input(false).text_style.line_height_px) / 2.0,
     },
     // Card.
     Row {
@@ -134,23 +143,21 @@ const MAPPING: &[Row] = &[
         },
     },
     Row {
-        id: "badge-default.padding-x",
+        id: "badge-default.inset-x",
         target: "badge-default",
-        prop: "paddingLeft",
+        prop: INSET_X,
         theme: |t| {
-            t.badge_style(BadgeVariant::Default, BadgeSize::Default)
-                .padding
-                .left
+            let b = t.badge_style(BadgeVariant::Default, BadgeSize::Default);
+            b.padding.left + b.stroke_width
         },
     },
     Row {
-        id: "badge-default.padding-y",
+        id: "badge-default.inset-y",
         target: "badge-default",
-        prop: "paddingTop",
+        prop: INSET_Y,
         theme: |t| {
-            t.badge_style(BadgeVariant::Default, BadgeSize::Default)
-                .padding
-                .top
+            let b = t.badge_style(BadgeVariant::Default, BadgeSize::Default);
+            b.padding.top + b.stroke_width
         },
     },
     Row {
@@ -164,33 +171,80 @@ const MAPPING: &[Row] = &[
     },
 ];
 
-/// Known theme-vs-shadcn geometry deviations, each with its reason.
-const KNOWN_GAPS: &[(&str, &str)] = &[
-    (
-        "button-outline.radius",
-        "button_style's Outline arm floors the radius at radius_relaxed (10px) via `.max(..)`; shadcn's outline button is rounded-md (8px).",
-    ),
-    (
-        "input-default.radius",
-        "InputStyle::corner_radius resolves radius_compact (6px); shadcn's Input is rounded-md (8px = radius_card).",
-    ),
-    (
-        "input-default.padding-x",
-        "InputStyle::padding.left is 13px; shadcn's px-3 is 12px (the extra 1px is the border folded into padding).",
-    ),
-    (
-        "input-default.padding-y",
-        "InputStyle::padding.top is 8px; shadcn's py-1 is 4px. Fixed input_height (36px) is what actually sizes the box.",
-    ),
-    (
-        "card.radius",
-        "CardStyle::corner_radius is radius_card (8px); shadcn's Card is rounded-xl (14px = radius_panel).",
-    ),
-    (
-        "badge-default.radius",
-        "BadgeStyle uses radius_compact (6px); shadcn's Badge is rounded-full (a pill, computed as 3.35544e+07px).",
-    ),
+/// One known deviation, pinned exactly: the row must mismatch in *each*
+/// theme with precisely these values, so growing, shrinking or partially
+/// fixing the gap fails the test instead of hiding behind the id.
+struct Gap {
+    id: &'static str,
+    theme_px: f32,
+    shadcn_px: f32,
+    reason: &'static str,
+}
+
+const KNOWN_GAPS: &[Gap] = &[
+    Gap { id: "button-outline.radius", theme_px: 10.0, shadcn_px: 8.0,
+        reason: "button_style's Outline arm floors the radius at radius_relaxed (10px) via `.max(..)`; shadcn's outline button is rounded-md (8px)." },
+    Gap { id: "input-default.radius", theme_px: 6.0, shadcn_px: 8.0,
+        reason: "InputStyle::corner_radius resolves radius_compact (6px); shadcn's Input is rounded-md (8px = radius_card)." },
+    Gap { id: "card.radius", theme_px: 8.0, shadcn_px: 14.0,
+        reason: "CardStyle::corner_radius is radius_card (8px); shadcn's Card is rounded-xl (14px = radius_panel)." },
+    Gap { id: "badge-default.radius", theme_px: 6.0, shadcn_px: 33554400.0,
+        reason: "BadgeStyle uses radius_compact (6px); shadcn's Badge is rounded-full (a pill, computed as 3.35544e+07px)." },
+    Gap { id: "badge-default.inset-x", theme_px: 8.0, shadcn_px: 9.0,
+        reason: "shadcn's badge has a 1px (transparent) border inside its 8px padding; BadgeStyle paints no stroke on Default, so its inset is 8px." },
+    Gap { id: "badge-default.inset-y", theme_px: 2.0, shadcn_px: 3.0,
+        reason: "Same as inset-x: shadcn's 1px transparent border + 2px padding vs BadgeStyle's bare 2px." },
 ];
+
+/// One measured (theme, row) pair.
+#[derive(Debug, Clone, PartialEq)]
+struct Measured {
+    scheme: &'static str,
+    id: &'static str,
+    theme_px: f32,
+    shadcn_px: f32,
+}
+
+const EPS: f32 = 0.01;
+
+fn close(a: f32, b: f32) -> bool {
+    // Relative for the pill radius (3.35544e+07), absolute otherwise.
+    (a - b).abs() <= EPS.max(a.abs().max(b.abs()) * 1e-6)
+}
+
+/// Problems with `measured` against `gaps`: a mismatch with no gap, a gap
+/// whose measured values differ from the pinned ones (either theme), or a
+/// gap that no longer mismatches (stale).
+fn problems(measured: &[Measured], gaps: &[Gap]) -> Vec<String> {
+    let mut out = Vec::new();
+    for m in measured {
+        let mismatch = !close(m.theme_px, m.shadcn_px);
+        match gaps.iter().find(|g| g.id == m.id) {
+            None if mismatch => out.push(format!(
+                "{}:{} theme={} shadcn={} (no known gap)",
+                m.scheme, m.id, m.theme_px, m.shadcn_px
+            )),
+            Some(_) if !mismatch => out.push(format!(
+                "{}:{} stale known gap: now matches shadcn ({}), remove it from KNOWN_GAPS",
+                m.scheme, m.id, m.theme_px
+            )),
+            Some(g) if !close(m.theme_px, g.theme_px) || !close(m.shadcn_px, g.shadcn_px) => out
+                .push(format!(
+                    "{}:{} gap changed: theme={} shadcn={}, pinned theme={} shadcn={} ({})",
+                    m.scheme, m.id, m.theme_px, m.shadcn_px, g.theme_px, g.shadcn_px, g.reason
+                )),
+            _ => {}
+        }
+    }
+    for g in gaps {
+        for scheme in ["light", "dark"] {
+            if !measured.iter().any(|m| m.id == g.id && m.scheme == scheme) {
+                out.push(format!("{scheme}:{} known gap has no mapping row", g.id));
+            }
+        }
+    }
+    out
+}
 
 fn px(v: &str) -> f32 {
     v.strip_suffix("px")
@@ -199,8 +253,22 @@ fn px(v: &str) -> f32 {
         .unwrap_or_else(|_| panic!("unparseable px value: {v:?}"))
 }
 
-/// Every mismatching row id across both themes at the desktop viewport.
-fn mismatches() -> Vec<String> {
+fn shadcn_px(props: &Value, prop: &str, ctx: &str) -> f32 {
+    let get = |k: &str| {
+        px(props
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("{ctx}: {k} missing")))
+    };
+    match prop {
+        INSET_X => get("paddingLeft") + get("borderLeftWidth"),
+        INSET_Y => (get("height") - get("lineHeight")) / 2.0,
+        _ => get(prop),
+    }
+}
+
+/// Every (theme, row) measurement at the desktop viewport.
+fn measure() -> Vec<Measured> {
     let report: Value = serde_json::from_str(REPORT).expect("web-report.json parses");
     let raw = &report["shadcn_raw"];
     let mut out = Vec::new();
@@ -208,18 +276,16 @@ fn mismatches() -> Vec<String> {
         let combo = &raw[format!("{scheme}-desktop-button")];
         let input_combo = &raw[format!("{scheme}-desktop-input")];
         for row in MAPPING {
-            let v = combo
+            let props = combo
                 .get(row.target)
                 .or_else(|| input_combo.get(row.target))
-                .unwrap_or_else(|| panic!("{scheme}: target {} missing from fixture", row.target))
-                .get(row.prop)
-                .and_then(Value::as_str)
-                .unwrap_or_else(|| panic!("{scheme}: {}.{} missing", row.target, row.prop));
-            let want = px(v);
-            let got = (row.theme)(&theme);
-            if (want - got).abs() > 0.01 {
-                out.push(format!("{scheme}:{} theme={got} shadcn={want}", row.id));
-            }
+                .unwrap_or_else(|| panic!("{scheme}: target {} missing from fixture", row.target));
+            out.push(Measured {
+                scheme,
+                id: row.id,
+                theme_px: (row.theme)(&theme),
+                shadcn_px: shadcn_px(props, row.prop, &format!("{scheme}:{}", row.target)),
+            });
         }
     }
     out
@@ -227,27 +293,8 @@ fn mismatches() -> Vec<String> {
 
 #[test]
 fn wgpu_theme_geometry_matches_shadcn_ground_truth() {
-    let found = mismatches();
-    let gap_ids: Vec<&str> = KNOWN_GAPS.iter().map(|(id, _)| *id).collect();
-    let is_gap = |m: &str| {
-        gap_ids
-            .iter()
-            .any(|g| m.split(':').nth(1).is_some_and(|r| r.starts_with(g)))
-    };
-    let unexpected: Vec<String> = found.iter().filter(|m| !is_gap(m)).cloned().collect();
-    assert!(
-        unexpected.is_empty(),
-        "WgpuTheme drifted from shadcn:\n{}",
-        unexpected.join("\n")
-    );
-    for g in &gap_ids {
-        assert!(
-            found
-                .iter()
-                .any(|m| m.split(':').nth(1).is_some_and(|r| r.starts_with(g))),
-            "stale known gap {g}: now matches shadcn, remove it from KNOWN_GAPS"
-        );
-    }
+    let p = problems(&measure(), KNOWN_GAPS);
+    assert!(p.is_empty(), "WgpuTheme vs shadcn:\n{}", p.join("\n"));
 }
 
 #[test]
@@ -257,4 +304,66 @@ fn mapping_ids_are_unique() {
     let n = ids.len();
     ids.dedup();
     assert_eq!(n, ids.len());
+}
+
+fn m(scheme: &'static str, id: &'static str, theme_px: f32, shadcn_px: f32) -> Measured {
+    Measured {
+        scheme,
+        id,
+        theme_px,
+        shadcn_px,
+    }
+}
+
+const OUTLINE: Gap = Gap {
+    id: "r",
+    theme_px: 10.0,
+    shadcn_px: 8.0,
+    reason: "test",
+};
+
+// Regression: a gap pinned by id alone let the deviation grow unboundedly.
+#[test]
+fn gap_growing_is_reported() {
+    let ms = [m("light", "r", 100.0, 8.0), m("dark", "r", 10.0, 8.0)];
+    let p = problems(&ms, &[OUTLINE]);
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].starts_with("light:r gap changed"), "{p:?}");
+}
+
+// Regression: fixing one theme only used to keep the gap "active" for both.
+#[test]
+fn gap_fixed_in_one_theme_is_reported_stale() {
+    let ms = [m("light", "r", 8.0, 8.0), m("dark", "r", 10.0, 8.0)];
+    let p = problems(&ms, &[OUTLINE]);
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].starts_with("light:r stale"), "{p:?}");
+}
+
+#[test]
+fn unlisted_mismatch_and_exact_gap() {
+    assert_eq!(
+        problems(&[m("light", "x", 1.0, 2.0), m("dark", "x", 1.0, 2.0)], &[]).len(),
+        2
+    );
+    let ok = [m("light", "r", 10.0, 8.0), m("dark", "r", 10.0, 8.0)];
+    assert!(problems(&ok, &[OUTLINE]).is_empty());
+}
+
+// Regression: padding rows compared a border-box inset (13 = 12 + 1 border)
+// against a bare padding (12). Both sides are now outer-edge insets, so a
+// 12px theme inset is a real mismatch rather than a "match".
+#[test]
+fn input_inset_uses_border_box_on_both_sides() {
+    let report: Value = serde_json::from_str(REPORT).unwrap();
+    let props = &report["shadcn_raw"]["light-desktop-input"]["input-default"];
+    assert_eq!(shadcn_px(props, INSET_X, "t"), 13.0);
+    assert_eq!(shadcn_px(props, INSET_Y, "t"), 8.0);
+    let ms = measure();
+    let x = ms
+        .iter()
+        .find(|m| m.id == "input-default.inset-x" && m.scheme == "light")
+        .unwrap();
+    assert!(close(x.theme_px, x.shadcn_px), "{x:?}");
+    assert!(!close(12.0, x.shadcn_px));
 }
