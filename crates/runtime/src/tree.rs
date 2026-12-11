@@ -17,7 +17,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{ActionId, ActionRegistry, RuntimeCtx};
-use crate::props::{ButtonVariant, ImageFit, ImageFormat, TableSectionKind, TextVariant};
+use crate::props::{
+    ButtonVariant, ImageFit, ImageFormat, TableCellKind, TableSectionKind, TextVariant,
+};
 use crate::style::{ClassParseError, ResolvedStyle, StyleClass};
 
 /// Opaque handle to a node in the [`AppTree`].
@@ -272,10 +274,21 @@ pub struct TableSectionProps {
 pub struct TableRowProps {}
 
 /// Payload for a `TableCell` node (#274) — see [`NodeKind::TableCell`].
+/// `kind` replaced a plain `header: bool` in review round 2: a bool could
+/// only ever say "column header or not", with no way to represent a row
+/// header (`<th scope="row">`) even though this module's own doc always
+/// documented that use case — see [`TableCellKind`]'s own doc.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableCellProps {
     #[serde(default)]
-    pub header: bool,
+    pub kind: TableCellKind,
+}
+
+impl TableCellProps {
+    /// `true` for either header kind — see [`TableCellKind::is_header`].
+    pub fn is_header(&self) -> bool {
+        self.kind.is_header()
+    }
 }
 
 /// Payload for a `TextField` node (#312): a single-line editable text
@@ -909,28 +922,29 @@ impl AppTree {
     }
 
     /// Append a `TableCell` under `parent` (#274) — see
-    /// [`NodeKind::TableCell`]. `header` distinguishes a shadcn `TableHead`
-    /// (`<th>`) from a `TableCell` (`<td>`), same explicit-bool shape
-    /// `push_button_with_disabled` already uses for a different axis.
+    /// [`NodeKind::TableCell`]. `kind` distinguishes a shadcn `TableHead`
+    /// column header (`<th scope="col">`), a row header (`<th
+    /// scope="row">`), and a plain `TableCell` (`<td>`) — see
+    /// [`TableCellKind`]'s own doc.
     pub fn push_table_cell(
         &mut self,
         parent: NodeId,
-        header: bool,
+        kind: TableCellKind,
         class: impl Into<String>,
     ) -> Result<NodeId, ClassParseError> {
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
-        Ok(self.push_table_cell_unchecked(parent, header, style))
+        Ok(self.push_table_cell_unchecked(parent, kind, style))
     }
 
     pub fn push_table_cell_unchecked(
         &mut self,
         parent: NodeId,
-        header: bool,
+        kind: TableCellKind,
         class: StyleClass,
     ) -> NodeId {
-        let kind = NodeKind::TableCell(TableCellProps { header });
-        self.alloc_and_attach(parent, kind, class)
+        let node_kind = NodeKind::TableCell(TableCellProps { kind });
+        self.alloc_and_attach(parent, node_kind, class)
     }
 
     /// Append a `TextField` under `parent` (#312): a single-line editable

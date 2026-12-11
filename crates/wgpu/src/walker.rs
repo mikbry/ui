@@ -13405,4 +13405,67 @@ mod tests {
              changed"
         );
     }
+
+    #[test]
+    fn table_columns_stay_aligned_across_rows_when_cells_share_a_width_class() {
+        // #274 review round 2: unlike a real `<table>` on `mikui-web`,
+        // `mikui-wgpu` has no native column-layout algorithm — each
+        // `TableRow`'s cells size independently (`Table`'s own doc
+        // comment: "two cells in different rows that should share a
+        // column width need the same width utility applied at
+        // construction"). A fixture that skips this discipline gets
+        // misaligned columns (reproduced directly in `shadcn-parity`'s own
+        // `table()` fixture: "Status" landed at a different x in every
+        // row). This pins the *mechanism* that fixes it: the same width
+        // class on the matching cell in every row.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let core = CoreMikui::new().child(
+            Table::new()
+                .header(
+                    CoreTableRow::new()
+                        .cell(TableCell::header_text("Name").class("w-40"))
+                        .cell(TableCell::header_text("Status").class("w-24")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Ada").class("w-40"))
+                        .cell(TableCell::text("Active").class("w-24")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Alexandria Hopkins").class("w-40"))
+                        .cell(TableCell::text("Invited").class("w-24")),
+                ),
+        );
+        let out = walk(&core);
+        let texts = text_primitives(&out.scene);
+
+        let x_of = |content: &str| -> f32 {
+            texts
+                .iter()
+                .find(|t| t.content == content)
+                .unwrap_or_else(|| panic!("no text primitive with content {content:?}"))
+                .rect
+                .origin
+                .x
+        };
+
+        let name_col_x = x_of("Name");
+        let status_col_x = x_of("Status");
+        for (name, status) in [("Ada", "Active"), ("Alexandria Hopkins", "Invited")] {
+            assert!(
+                (x_of(name) - name_col_x).abs() < 0.01,
+                "{name:?}'s column must align with the header's \"Name\" column"
+            );
+            assert!(
+                (x_of(status) - status_col_x).abs() < 0.01,
+                "{status:?}'s column must align with the header's \"Status\" column"
+            );
+        }
+        assert!(
+            status_col_x > name_col_x,
+            "the Status column must sit to the right of the Name column"
+        );
+    }
 }

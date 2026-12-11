@@ -205,6 +205,66 @@ impl std::fmt::Display for TableSectionKindParseError {
 
 impl std::error::Error for TableSectionKindParseError {}
 
+/// What a `TableCell` node represents (#274; review round 2 replaced the
+/// original plain `header: bool`) — mirrors HTML/ARIA's three-way split a
+/// single bool can't: a plain data cell (`<td>`, `role="cell"`), a column
+/// header (`<th scope="col">`, `role="columnheader"` — shadcn's
+/// `TableHead`), and a row header (`<th scope="row">`,
+/// `role="rowheader"`) — the leading, bolded label cell a body row can
+/// still want (e.g. "Total" in a footer row, or a row's own identifying
+/// name), documented on [`crate::tree::TableCellProps`] since #274 shipped
+/// but never actually representable: the original `bool` could only ever
+/// produce a column header, silently mislabeling every row-header use case
+/// as a column header instead.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+#[serde(rename_all = "snake_case")]
+pub enum TableCellKind {
+    #[default]
+    Data,
+    ColumnHeader,
+    RowHeader,
+}
+
+impl TableCellKind {
+    /// Stable integer code used by C / Python FFI to identify a cell kind.
+    /// Order is **load-bearing** — do not reorder.
+    pub fn from_ffi(code: i32) -> Result<Self, TableCellKindParseError> {
+        match code {
+            0 => Ok(Self::Data),
+            1 => Ok(Self::ColumnHeader),
+            2 => Ok(Self::RowHeader),
+            other => Err(TableCellKindParseError(other)),
+        }
+    }
+
+    pub fn to_ffi(self) -> i32 {
+        match self {
+            Self::Data => 0,
+            Self::ColumnHeader => 1,
+            Self::RowHeader => 2,
+        }
+    }
+
+    /// `true` for either header kind — the old `header: bool`'s own
+    /// question, kept as a convenience for a caller that only cares
+    /// "is this a `<th>` at all", not which scope.
+    pub fn is_header(self) -> bool {
+        !matches!(self, Self::Data)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableCellKindParseError(pub i32);
+
+impl std::fmt::Display for TableCellKindParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown table cell kind code: {}", self.0)
+    }
+}
+
+impl std::error::Error for TableCellKindParseError {}
+
 /// Encoding of an `Image` node's [`crate::tree::ImageSource::Encoded`]
 /// bytes (#196). Scoped to the two formats issue #196 asks for; a decoder
 /// routes on this tag instead of re-sniffing magic bytes at every
@@ -258,6 +318,31 @@ mod tests {
     fn table_section_kind_ffi_rejects_unknown_code() {
         assert!(TableSectionKind::from_ffi(99).is_err());
         assert!(TableSectionKind::from_ffi(-1).is_err());
+    }
+
+    #[test]
+    fn table_cell_kind_ffi_roundtrip() {
+        for kind in [
+            TableCellKind::Data,
+            TableCellKind::ColumnHeader,
+            TableCellKind::RowHeader,
+        ] {
+            let code = kind.to_ffi();
+            assert_eq!(TableCellKind::from_ffi(code).unwrap(), kind);
+        }
+    }
+
+    #[test]
+    fn table_cell_kind_ffi_rejects_unknown_code() {
+        assert!(TableCellKind::from_ffi(99).is_err());
+        assert!(TableCellKind::from_ffi(-1).is_err());
+    }
+
+    #[test]
+    fn table_cell_kind_is_header_is_true_for_either_header_kind_only() {
+        assert!(!TableCellKind::Data.is_header());
+        assert!(TableCellKind::ColumnHeader.is_header());
+        assert!(TableCellKind::RowHeader.is_header());
     }
 
     #[test]

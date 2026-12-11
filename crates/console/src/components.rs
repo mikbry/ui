@@ -948,8 +948,15 @@ fn walk_children(
             // so they fall through to the generic `Custom`-style "recurse
             // into children" arm below if that invariant is ever broken —
             // never silently dropped.
+            //
+            // Review round 2: `opacity` (this ancestor chain's accumulated
+            // `#267` opacity, same value every other arm here passes to
+            // `dim_if_transparent`) must reach `push_table_lines` too — an
+            // earlier cut dropped it on the floor, so a `Table` under a
+            // faded ancestor rendered at full brightness while every
+            // sibling around it dimmed.
             NodeKind::Table(_) => {
-                push_table_lines(tree, node, layout, stats.term_width);
+                push_table_lines(tree, node, layout, stats.term_width, opacity);
             }
             NodeKind::Root
             | NodeKind::Custom { .. }
@@ -1170,6 +1177,7 @@ fn push_table_lines(
     table_node: &mikui_runtime::Node,
     layout: &mut Vec<Line>,
     term_width: usize,
+    opacity: f32,
 ) {
     struct Section {
         kind: TableSectionKind,
@@ -1257,17 +1265,25 @@ fn push_table_lines(
     for section in &sections {
         for row in &section.rows {
             let formatted = clamp_line_width(format_table_row(row, &widths), term_width);
-            layout.push(match section.kind {
+            let line = match section.kind {
                 TableSectionKind::Header => Line::TableHeaderRow(formatted),
                 TableSectionKind::Footer => Line::TableFooterRow(formatted),
                 // `Body`, plus any future `#[non_exhaustive]` section kind
                 // (cross-crate) — degrades to a plain row, the least
                 // surprising default.
                 _ => Line::TableRow(formatted),
-            });
+            };
+            // Review round 2: every other content-bearing `Line` this
+            // module pushes goes through `dim_if_transparent` — a `Table`
+            // skipped it entirely, so it stayed fully bright under a faded
+            // ancestor while every sibling around it dimmed.
+            layout.push(dim_if_transparent(line, opacity));
         }
         if section.kind == TableSectionKind::Header && !section.rows.is_empty() {
-            layout.push(Line::TableRule("─".repeat(row_width)));
+            layout.push(dim_if_transparent(
+                Line::TableRule("─".repeat(row_width)),
+                opacity,
+            ));
         }
     }
     layout.push(Line::Spacer);
@@ -1331,6 +1347,20 @@ fn fit_to_width(s: &str, width: usize) -> String {
 /// region inside a single table cell, so a cell-level `Button` can't become
 /// its own navigable row without breaking "one row per `Line`". Issue
 /// #274's showcase/parity fixtures therefore use text-only cell content.
+///
+/// Review round 2: a `"badge"` `NodeKind::Custom` node (#580, e.g. a
+/// status pill — the natural thing to put in a table cell) stores its text
+/// in the `label` *prop*, not a `Text` child the generic fallback arm
+/// below can recurse into — `TableCell::new().child(Badge::new("Active"))`
+/// silently rendered an empty cell before this. Reuses the same
+/// `props.get("label")` extraction `push_badge_line` already does, so a
+/// badge inside a table cell reads the same text it would as a bare
+/// sibling. Only `"badge"` is special-cased: `Toggle`/`Slider`/
+/// `SegmentedSelect` have no single string that represents their
+/// interactive state any better than the generic fallback already does,
+/// so they're left to it, consistent with `Button`/`TextField` above
+/// documenting this as a known, deliberate degradation rather than trying
+/// to special-case every `Custom` type.
 fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
     let Some(node) = tree.get(node_id) else {
         return String::new();
@@ -1345,6 +1375,11 @@ fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
                 f.value.clone()
             }
         }
+        NodeKind::Custom { type_name, props } if type_name == "badge" => props
+            .get("label")
+            .and_then(|v| v.as_str())
+            .unwrap_or("badge")
+            .to_string(),
         _ => node
             .children
             .iter()
@@ -2584,6 +2619,155 @@ mod tests {
             layout.is_empty(),
             "a Table with no rows at all must not emit any lines, got {layout:?}"
         );
+    }
+
+    #[test]
+    fn a_table_cells_badge_child_flattens_to_its_label_not_an_empty_cell() {
+        // Review round 2: `cell_display_text`'s generic fallback only
+        // recurses into children — a `"badge"` `NodeKind::Custom` node
+        // (#580) stores its text in a `label` prop instead, so
+        // `TableCell::new().child(Badge::new("Active"))` rendered an empty
+        // cell before this fix (it has no `Text` child for the fallback to
+        // find).
+        use mikui_core::components::{Badge, Table, TableCell, TableRow as CoreTableRow};
+
+        let app = Mikui::new().child(
+            Table::new().row(
+                CoreTableRow::new()
+                    .cell(TableCell::text("Ada"))
+                    .cell(TableCell::new().child(Badge::new("Active"))),
+            ),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            80,
+        );
+
+        let expected = format_table_row(&["Ada".into(), "Active".into()], &[3, 6]);
+        assert!(
+            layout.contains(&Line::TableRow(expected)),
+            "expected the badge's own label to appear in its cell, got {layout:?}"
+        );
+    }
+
+    #[test]
+    fn a_dimmed_ancestors_table_rows_and_rule_come_back_wrapped_in_line_dimmed() {
+        // Review round 2: `push_table_lines` dropped the accumulated `#267`
+        // opacity on the floor — a `Table` under a faded ancestor rendered
+        // at full brightness while every sibling around it dimmed. Every
+        // other content-bearing `Line` this module pushes (`Text`/`Image`/
+        // `Badge`/etc.) already goes through `dim_if_transparent`; a
+        // `Table`'s header/body/footer rows and its header/body rule must
+        // too.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let mut app = Mikui::new().child(
+            Table::new()
+                .header(CoreTableRow::new().cell(TableCell::header_text("Name")))
+                .row(CoreTableRow::new().cell(TableCell::text("Ada"))),
+        );
+        let table_id = app.tree().get(app.tree().root()).unwrap().children[0];
+        app.tree_mut().set_opacity(table_id, 0.5);
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            80,
+        );
+
+        assert!(
+            layout
+                .iter()
+                .all(|line| matches!(line, Line::Dimmed(_) | Line::Spacer)),
+            "every table line under a faded ancestor must come back wrapped \
+             in Line::Dimmed, got {layout:?}"
+        );
+        assert!(layout
+            .iter()
+            .any(|line| matches!(line, Line::Dimmed(inner) if matches!(inner.as_ref(), Line::TableHeaderRow(_)))));
+        assert!(layout
+            .iter()
+            .any(|line| matches!(line, Line::Dimmed(inner) if matches!(inner.as_ref(), Line::TableRule(_)))));
+        assert!(layout
+            .iter()
+            .any(|line| matches!(line, Line::Dimmed(inner) if matches!(inner.as_ref(), Line::TableRow(_)))));
+    }
+
+    #[test]
+    fn cross_row_column_widths_are_negotiated_once_across_every_row_not_per_row() {
+        // The console's own "no mkui-layout to defer to" exception (#274's
+        // AC #2/#3): column *alignment* across header/body/footer rows
+        // comes from negotiating every row's widths together, before any
+        // row is formatted — not from each row sizing its own cells
+        // independently the way a bare `TableRow`'s cells do on
+        // wgpu/web/the layout crate (see `Table`'s own doc comment on that
+        // discipline). A short cell in one row and a long cell in the same
+        // column of another row must still both come back padded/
+        // truncated to the exact same negotiated width.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let app = Mikui::new().child(
+            Table::new()
+                .header(
+                    CoreTableRow::new()
+                        .cell(TableCell::header_text("Name"))
+                        .cell(TableCell::header_text("Status")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Al"))
+                        .cell(TableCell::text("Active")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Alexandria Hopkins"))
+                        .cell(TableCell::text("Invited")),
+                ),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            120,
+        );
+
+        let separator_at = |line: &str| line.find(TABLE_COLUMN_SEPARATOR).unwrap();
+        let rows: Vec<&str> = layout
+            .iter()
+            .filter_map(|line| match line {
+                Line::TableHeaderRow(s) | Line::TableRow(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows.len(), 3, "header + two body rows");
+
+        let first_column_width = separator_at(rows[0]);
+        for row in &rows[1..] {
+            assert_eq!(
+                separator_at(row),
+                first_column_width,
+                "every row's first column must share the one negotiated width, \
+                 not size itself independently: {rows:?}"
+            );
+        }
+        // The widest cell in column 0 is "Alexandria Hopkins" (18 columns)
+        // — every row's separator must land there, including the header's
+        // much shorter "Name".
+        assert_eq!(first_column_width, 18);
     }
 
     /// Regression for a remap-safety concern the review's own "dim every

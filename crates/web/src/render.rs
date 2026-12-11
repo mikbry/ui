@@ -39,7 +39,7 @@ use std::rc::Rc;
 
 use mikui_runtime::{
     AppTree, ButtonVariant, ImageFit, ImageFormat, ImageSource, NodeId, NodeKind, RuntimeSignal,
-    TableSectionKind,
+    TableCellKind, TableSectionKind,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -318,14 +318,24 @@ fn render_node(
             el
         }
         NodeKind::TableCell(c) => {
-            // shadcn's own `TableHead`/`TableCell` split: a header cell is
-            // a `<th>`, a body/footer cell a `<td>` — decided by the cell
-            // itself (see `NodeKind::TableCell`'s own doc comment), not by
-            // which section it happens to sit in.
-            let (tag, default_class) = if c.header {
-                ("th", "table-head")
-            } else {
-                ("td", "table-cell")
+            // shadcn's own `TableHead`/`TableCell` split, now three-way
+            // (review round 2 — `TableCellKind` replaced a plain `bool`
+            // that could only ever produce a column header): a data cell
+            // is a `<td>`; either header kind is a `<th>`, distinguished by
+            // its `scope` attribute — `"col"` for a column header sitting
+            // in the table's own header row, `"row"` for a row header like
+            // a leading identifying-label cell in a body/footer row.
+            // Decided by the cell itself (see `NodeKind::TableCell`'s own
+            // doc comment), not by which section it happens to sit in.
+            let (tag, default_class, scope) = match c.kind {
+                TableCellKind::Data => ("td", "table-cell", None),
+                TableCellKind::ColumnHeader => ("th", "table-head", Some("col")),
+                TableCellKind::RowHeader => ("th", "table-head", Some("row")),
+                // `TableCellKind` is `#[non_exhaustive]` (cross-crate) — a
+                // future kind degrades to a plain data cell, the least
+                // surprising default, same posture as `TableSectionKind`'s
+                // `_ => "tbody"` arm above.
+                _ => ("td", "table-cell", None),
             };
             let el = document.create_element(tag)?;
             let class = if node.class.raw().is_empty() {
@@ -334,8 +344,8 @@ fn render_node(
                 format!("{default_class} {}", node.class.raw())
             };
             el.set_class_name(&class);
-            if c.header {
-                el.set_attribute("scope", "col")?;
+            if let Some(scope) = scope {
+                el.set_attribute("scope", scope)?;
             }
             for child_id in &node.children {
                 let child = render_node(tree, *child_id, document, registry, owner)?;

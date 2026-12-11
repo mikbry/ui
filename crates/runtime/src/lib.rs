@@ -75,7 +75,8 @@ pub use animation::{
 pub use diff::{diff_keyed, DiffOp};
 pub use props::{
     ButtonVariant, ButtonVariantParseError, ImageFit, ImageFitParseError, ImageFormat,
-    TableSectionKind, TableSectionKindParseError, TextVariant, TextVariantParseError,
+    TableCellKind, TableCellKindParseError, TableSectionKind, TableSectionKindParseError,
+    TextVariant, TextVariantParseError,
 };
 pub use semantics::{
     access_semantics, custom_has_explicit_access_hint, AccessAction, AccessRole, AccessSemantics,

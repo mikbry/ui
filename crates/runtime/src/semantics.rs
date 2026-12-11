@@ -47,6 +47,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::props::TableCellKind;
 use crate::tree::{Node, NodeKind};
 
 /// Semantic role of an `AccessNode` (`mikui-a11y`'s own node type, which
@@ -88,12 +89,19 @@ pub enum AccessRole {
     /// One row within a `Table` — `TableRow` (#274). Mirrors ARIA's
     /// `role="row"`.
     Row,
-    /// A header cell within a `TableRow` — `TableCell { header: true }`
-    /// (#274), shadcn's `TableHead`/`<th>`. Mirrors ARIA's
+    /// A column-header cell within a `TableRow` —
+    /// `TableCell { kind: TableCellKind::ColumnHeader }` (#274), shadcn's
+    /// `TableHead`/`<th scope="col">`. Mirrors ARIA's
     /// `role="columnheader"`.
     ColumnHeader,
-    /// A data cell within a `TableRow` — `TableCell { header: false }`
-    /// (#274), shadcn's `TableCell`/`<td>`. Mirrors ARIA's `role="cell"`.
+    /// A row-header cell within a `TableRow` —
+    /// `TableCell { kind: TableCellKind::RowHeader }` (#274; review round
+    /// 2), a leading identifying-label cell like `<th scope="row">`.
+    /// Mirrors ARIA's `role="rowheader"`.
+    RowHeader,
+    /// A data cell within a `TableRow` —
+    /// `TableCell { kind: TableCellKind::Data }` (#274), shadcn's
+    /// `TableCell`/`<td>`. Mirrors ARIA's `role="cell"`.
     Cell,
 }
 
@@ -249,10 +257,10 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             ..Default::default()
         },
         NodeKind::TableCell(cell) => AccessSemantics {
-            role: if cell.header {
-                AccessRole::ColumnHeader
-            } else {
-                AccessRole::Cell
+            role: match cell.kind {
+                TableCellKind::Data => AccessRole::Cell,
+                TableCellKind::ColumnHeader => AccessRole::ColumnHeader,
+                TableCellKind::RowHeader => AccessRole::RowHeader,
             },
             ..Default::default()
         },
@@ -464,7 +472,7 @@ mod tests {
 
     #[test]
     fn table_structure_gets_table_semantic_roles() {
-        use crate::props::TableSectionKind;
+        use crate::props::{TableCellKind, TableSectionKind};
 
         let mut tree = AppTree::new();
         let root = tree.root();
@@ -473,8 +481,17 @@ mod tests {
             .push_table_section(table, TableSectionKind::Header, "")
             .unwrap();
         let row = tree.push_table_row(header, "").unwrap();
-        let header_cell = tree.push_table_cell(row, true, "").unwrap();
-        let data_cell = tree.push_table_cell(row, false, "").unwrap();
+        let header_cell = tree
+            .push_table_cell(row, TableCellKind::ColumnHeader, "")
+            .unwrap();
+        let data_cell = tree.push_table_cell(row, TableCellKind::Data, "").unwrap();
+        // Review round 2: a row header (`<th scope="row">`) is a real third
+        // case, not a `ColumnHeader` in disguise — the original `bool`
+        // could never represent it even though this cell's own doc comment
+        // always claimed the use case was supported.
+        let row_header_cell = tree
+            .push_table_cell(row, TableCellKind::RowHeader, "")
+            .unwrap();
 
         assert_eq!(
             access_semantics(tree.get(table).unwrap()).role,
@@ -495,6 +512,10 @@ mod tests {
         assert_eq!(
             access_semantics(tree.get(data_cell).unwrap()).role,
             AccessRole::Cell
+        );
+        assert_eq!(
+            access_semantics(tree.get(row_header_cell).unwrap()).role,
+            AccessRole::RowHeader
         );
     }
 

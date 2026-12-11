@@ -513,9 +513,26 @@ pub fn toggle_groups(harness: bool) -> View {
 /// recipe (`DEFAULT_COMPONENT_CSS`, applied per `NodeKind` by
 /// `crates/web/src/render.rs`) already reproduces every one of those
 /// classes' rules automatically, so this fixture needs no Tailwind utility
-/// classes of its own on the row/cell nodes — only the `parity-table*`
-/// marker classes `shadcn.html`'s CSS pairs against (same `harness_class`
-/// convention every other row above uses).
+/// classes of its own on the row/cell nodes for `mikui-web` (a real
+/// `<table>` auto-aligns columns from the browser's own table-layout
+/// algorithm) — only the `parity-table*` marker classes `shadcn.html`'s
+/// CSS pairs against (same `harness_class` convention every other row
+/// above uses).
+///
+/// Review round 2: `mikui-wgpu`/`mikui-console` have no such native table
+/// layout — each `TableRow`'s cells size independently (`Table`'s own doc
+/// comment: "two cells in different rows that should share a column width
+/// need the same width utility applied at construction"). An earlier cut
+/// of this fixture skipped that discipline entirely, so every row's
+/// "Status"/"Role" columns landed at a different x position on those two
+/// backends (reproduced directly: "Status" at x=32 in one row, x=96 in the
+/// next). `NAME_COL`/`STATUS_COL`/`ROLE_COL` are applied to the matching
+/// cell in **every** row below — header, every body row, and the footer —
+/// so every backend's layout agrees column-for-column, not just `mikui-web`.
+const NAME_COL: &str = "w-40";
+const STATUS_COL: &str = "w-24";
+const ROLE_COL: &str = "flex-1";
+
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn table(harness: bool) -> Table {
     // `mt-6` = `mikui.css`'s `.parity-table-row { margin-top: 1.5rem }`
@@ -524,42 +541,42 @@ pub fn table(harness: bool) -> Table {
         .class(harness_class("parity-table mt-6", harness))
         .header(
             TableRow::new()
-                .cell(
-                    TableCell::header_text("Name")
-                        .class(harness_class("parity-table-head", harness)),
-                )
-                .cell(
-                    TableCell::header_text("Status")
-                        .class(harness_class("parity-table-head", harness)),
-                )
-                .cell(
-                    TableCell::header_text("Role")
-                        .class(harness_class("parity-table-head", harness)),
-                ),
+                .cell(TableCell::header_text("Name").class(format!(
+                    "{NAME_COL} {}",
+                    harness_class("parity-table-head", harness)
+                )))
+                .cell(TableCell::header_text("Status").class(format!(
+                    "{STATUS_COL} {}",
+                    harness_class("parity-table-head", harness)
+                )))
+                .cell(TableCell::header_text("Role").class(format!(
+                    "{ROLE_COL} {}",
+                    harness_class("parity-table-head", harness)
+                ))),
         )
         .row(
             TableRow::new()
-                .cell(TableCell::text("Ada Lovelace"))
-                .cell(TableCell::text("Active"))
-                .cell(TableCell::text("Admin")),
+                .cell(TableCell::text("Ada Lovelace").class(NAME_COL))
+                .cell(TableCell::text("Active").class(STATUS_COL))
+                .cell(TableCell::text("Admin").class(ROLE_COL)),
         )
         .row(
             TableRow::new()
-                .cell(TableCell::text("Grace Hopper"))
-                .cell(TableCell::text("Invited"))
-                .cell(TableCell::text("Member")),
+                .cell(TableCell::text("Grace Hopper").class(NAME_COL))
+                .cell(TableCell::text("Invited").class(STATUS_COL))
+                .cell(TableCell::text("Member").class(ROLE_COL)),
         )
         .row(
             TableRow::new()
-                .cell(TableCell::text("Alan Turing"))
-                .cell(TableCell::text("Active"))
-                .cell(TableCell::text("Member")),
+                .cell(TableCell::text("Alan Turing").class(NAME_COL))
+                .cell(TableCell::text("Active").class(STATUS_COL))
+                .cell(TableCell::text("Member").class(ROLE_COL)),
         )
         .footer_row(
             TableRow::new()
-                .cell(TableCell::text("Total"))
-                .cell(TableCell::text(""))
-                .cell(TableCell::text("3 members")),
+                .cell(TableCell::text("Total").class(NAME_COL))
+                .cell(TableCell::text("").class(STATUS_COL))
+                .cell(TableCell::text("3 members").class(ROLE_COL)),
         )
 }
 

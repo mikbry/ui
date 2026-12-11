@@ -150,7 +150,7 @@ pub enum KindSnapshot {
     },
     TableRow,
     TableCell {
-        header: bool,
+        cell_kind: crate::props::TableCellKind,
     },
     TextField {
         value: String,
@@ -234,7 +234,7 @@ impl NodeSnapshot {
                 section_kind: s.kind,
             },
             crate::tree::NodeKind::TableRow(_) => KindSnapshot::TableRow,
-            crate::tree::NodeKind::TableCell(c) => KindSnapshot::TableCell { header: c.header },
+            crate::tree::NodeKind::TableCell(c) => KindSnapshot::TableCell { cell_kind: c.kind },
             crate::tree::NodeKind::TextField(f) => KindSnapshot::TextField {
                 value: f.value.clone(),
                 placeholder: f.placeholder.clone(),

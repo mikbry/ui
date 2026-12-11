@@ -444,8 +444,10 @@ mod tests {
             empty_class(),
         );
         let row = tree.push_table_row_unchecked(section, empty_class());
-        let first = tree.push_table_cell_unchecked(row, false, empty_class());
-        let second = tree.push_table_cell_unchecked(row, false, empty_class());
+        let first =
+            tree.push_table_cell_unchecked(row, mikui_runtime::TableCellKind::Data, empty_class());
+        let second =
+            tree.push_table_cell_unchecked(row, mikui_runtime::TableCellKind::Data, empty_class());
         let first_text = tree.push_text(first, "A", TextVariant::Body, "").unwrap();
         let second_text = tree.push_text(second, "B", TextVariant::Body, "").unwrap();
 

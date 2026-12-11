@@ -1,4 +1,6 @@
-use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass, TableSectionKind};
+use mikui_runtime::{
+    AppTree, ClassParseError, NodeId, StyleClass, TableCellKind, TableSectionKind,
+};
 
 use super::{Component, LowerToTree, LoweringRegistry, Text};
 
@@ -163,7 +165,7 @@ fn lower_section(
             let cell_class = std::mem::take(&mut cell.class);
             let cell_style = StyleClass::from_str(cell_class);
             let _ = cell_style.parse()?;
-            let cell_id = tree.push_table_cell_unchecked(row_id, cell.header, cell_style);
+            let cell_id = tree.push_table_cell_unchecked(row_id, cell.kind, cell_style);
             let children = std::mem::take(&mut cell.children);
             for child in children {
                 registry.lower_boxed(child, tree, cell_id)?;
@@ -216,16 +218,19 @@ impl Default for TableRow {
 /// One cell of a [`TableRow`]. Content is **arbitrary child nodes**
 /// ([`TableCell::child`]) — the issue's own framing, distinguishing this
 /// from a `MenuList` item's plain `String` label. [`TableCell::text`]/
-/// [`TableCell::header_text`] are convenience constructors for the common
-/// plain-string case, wrapping a single [`super::Text`] child — sugar, not
-/// a separate representation.
+/// [`TableCell::header_text`]/[`TableCell::row_header_text`] are
+/// convenience constructors for the common plain-string case, wrapping a
+/// single [`super::Text`] child — sugar, not a separate representation.
 ///
-/// `header` decides `<th>` vs `<td>` on `mkui-web` (shadcn's distinct
-/// `TableHead`/`TableCell` components) — set on the cell itself, not
-/// derived from which [`TableSectionKind`] it sits in, since a body row can
-/// still want a leading row-label `<th scope="row">` cell.
+/// `kind` (a [`TableCellKind`] — review round 2 replaced the original
+/// plain `bool`, which could only ever express a column header) decides
+/// `<td>` vs `<th scope="col">` vs `<th scope="row">` on `mkui-web`
+/// (shadcn's `TableCell` vs. two `TableHead` scopes) — set on the cell
+/// itself, not derived from which [`TableSectionKind`] it sits in, since a
+/// body row can still want a leading row-label `<th scope="row">` cell via
+/// [`TableCell::row_header`]/[`TableCell::row_header_text`].
 pub struct TableCell {
-    header: bool,
+    kind: TableCellKind,
     class: String,
     children: Vec<Box<dyn Component>>,
 }
@@ -234,16 +239,28 @@ impl TableCell {
     /// A plain body cell (`<td>` on `mkui-web`).
     pub fn new() -> Self {
         Self {
-            header: false,
+            kind: TableCellKind::Data,
             class: String::new(),
             children: Vec::new(),
         }
     }
 
-    /// A header cell (`<th>` on `mkui-web`) — shadcn's `TableHead`.
+    /// A column-header cell (`<th scope="col">` on `mkui-web`) — shadcn's
+    /// `TableHead`.
     pub fn header() -> Self {
         Self {
-            header: true,
+            kind: TableCellKind::ColumnHeader,
+            class: String::new(),
+            children: Vec::new(),
+        }
+    }
+
+    /// A row-header cell (`<th scope="row">` on `mkui-web`) — a body row's
+    /// own leading identifying-label cell (e.g. a footer's "Total"), as
+    /// distinct from a column header sitting in the table's header row.
+    pub fn row_header() -> Self {
+        Self {
+            kind: TableCellKind::RowHeader,
             class: String::new(),
             children: Vec::new(),
         }
@@ -254,9 +271,16 @@ impl TableCell {
         Self::new().child(Text::new(content))
     }
 
-    /// Convenience: a plain header cell wrapping a single [`Text`] child.
+    /// Convenience: a plain column-header cell wrapping a single [`Text`]
+    /// child.
     pub fn header_text(content: impl Into<String>) -> Self {
         Self::header().child(Text::new(content))
+    }
+
+    /// Convenience: a plain row-header cell wrapping a single [`Text`]
+    /// child.
+    pub fn row_header_text(content: impl Into<String>) -> Self {
+        Self::row_header().child(Text::new(content))
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
@@ -269,8 +293,17 @@ impl TableCell {
         self
     }
 
+    /// `true` for either header kind (column or row) — see
+    /// [`TableCellKind::is_header`].
     pub fn is_header(&self) -> bool {
-        self.header
+        self.kind.is_header()
+    }
+
+    /// `true` only for a row header specifically — distinguishes
+    /// [`TableCell::row_header`] from [`TableCell::header`], both of which
+    /// `is_header` reports `true` for.
+    pub fn is_row_header(&self) -> bool {
+        self.kind == TableCellKind::RowHeader
     }
 
     pub fn class_name(&self) -> &str {
@@ -385,7 +418,7 @@ mod tests {
         let NodeKind::TableCell(props) = &header_cell.kind else {
             panic!("expected a TableCell node");
         };
-        assert!(props.header);
+        assert_eq!(props.kind, mikui_runtime::TableCellKind::ColumnHeader);
         assert_eq!(header_cell.children.len(), 1, "wraps one Text child");
         let text_node = app.tree().get(header_cell.children[0]).unwrap();
         let NodeKind::Text(t) = &text_node.kind else {
@@ -399,7 +432,40 @@ mod tests {
         let NodeKind::TableCell(props) = &body_cell.kind else {
             panic!("expected a TableCell node");
         };
-        assert!(!props.header);
+        assert_eq!(props.kind, mikui_runtime::TableCellKind::Data);
+    }
+
+    #[test]
+    fn row_header_cells_are_distinct_from_column_header_cells() {
+        // Review round 2: a row header (`<th scope="row">`) is a real
+        // third case the original `header: bool` could never represent —
+        // `TableCell::row_header`/`is_row_header` is `true` where
+        // `TableCell::header` is `false`, even though both report `true`
+        // from the broader `is_header`.
+        let app = Mikui::new().child(
+            Table::new().footer_row(
+                TableRow::new()
+                    .cell(TableCell::row_header_text("Total"))
+                    .cell(TableCell::text("3 members")),
+            ),
+        );
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let table = app.tree().get(root.children[0]).unwrap();
+        let footer_section = app.tree().get(table.children[0]).unwrap();
+        let footer_row = app.tree().get(footer_section.children[0]).unwrap();
+        let row_header_cell = app.tree().get(footer_row.children[0]).unwrap();
+        let NodeKind::TableCell(props) = &row_header_cell.kind else {
+            panic!("expected a TableCell node");
+        };
+        assert_eq!(props.kind, mikui_runtime::TableCellKind::RowHeader);
+        assert!(props.is_header());
+
+        let data_cell = app.tree().get(footer_row.children[1]).unwrap();
+        let NodeKind::TableCell(data_props) = &data_cell.kind else {
+            panic!("expected a TableCell node");
+        };
+        assert_eq!(data_props.kind, mikui_runtime::TableCellKind::Data);
+        assert!(!data_props.is_header());
     }
 
     #[test]
