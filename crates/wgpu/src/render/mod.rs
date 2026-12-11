@@ -1215,9 +1215,17 @@ impl Renderer {
     /// after a theme change, this renderer's own `transparent` flag (not
     /// anything the caller has to re-pass here) is what keeps the clear
     /// alpha honest on every subsequent call, not just the first one.
+    ///
+    /// When transparent, the stored RGB is **premultiplied** by `color`'s
+    /// own alpha (see `premultiply_clear`'s own doc for why) — a caller
+    /// passing a theme's opaque surface color at `a: 0.0` gets a clear of
+    /// `(0,0,0,0)`, not `(theme_rgb, 0)`, which is what keeps every later
+    /// `wgpu::BlendState::ALPHA_BLENDING` draw into this clear from
+    /// bleeding a fraction of that theme color into otherwise-correct
+    /// translucent content (#558 vibrancy review round 2, Finding 1).
     pub fn set_clear_color(&mut self, color: crate::types::Color) {
         let [r, g, b, a] = color.to_linear_rgba();
-        let a = if self.transparent { a } else { 1.0 };
+        let [r, g, b, a] = premultiply_clear(r, g, b, a, self.transparent);
         self.clear_color = wgpu::Color {
             r: r as f64,
             g: g as f64,
@@ -2710,27 +2718,30 @@ fn pick_sample_count(color_flags: wgpu::TextureFormatFeatureFlags, preferred: u3
 /// initialization error — a real adapter always advertises at least one).
 ///
 /// `transparent = true` specifically looks for
-/// `wgpu::CompositeAlphaMode::PostMultiplied`, never `PreMultiplied`: the
-/// present pass (`present.wgsl`'s `fs_present`) writes straight (non-
-/// premultiplied) alpha to the surface — `return c;` / `vec4(
-/// linear_to_srgb(c.rgb), c.a)`, RGB never scaled by `c.a` — which is
-/// exactly what `PostMultiplied` means (the compositor multiplies RGB by
-/// alpha itself). Requesting `PreMultiplied` against that same straight-
-/// alpha output would have the compositor treat already-unmultiplied RGB
-/// as if it were pre-multiplied, which is a real color-correctness bug
-/// (visible darkening/halos wherever alpha < 1), not just "transparency
-/// doesn't work" — so unlike the plain `false` case, there is no "prefer
-/// X, else fall back to whatever's first" here: only `PostMultiplied`
-/// matches this renderer's own shader, so a surface that doesn't
-/// advertise it falls back to `wgpu::CompositeAlphaMode::Opaque`
+/// `wgpu::CompositeAlphaMode::PostMultiplied`, never `PreMultiplied`:
+/// vibrancy is macOS-only, and wgpu-hal's Metal backend (`wgpu-hal
+/// 30.0.1`'s `src/metal/adapter.rs:468-470`) only ever *advertises*
+/// `[Opaque, PostMultiplied]` — `PreMultiplied` is never even an option on
+/// this platform. `PostMultiplied` itself maps to nothing more than
+/// `CAMetalLayer.setOpaque(false)` (`src/metal/surface.rs:271`); no
+/// premultiply/unpremultiply conversion happens in wgpu-hal at all. Core
+/// Animation's own contract for a non-opaque layer's contents is
+/// premultiplied alpha, which is exactly what this renderer's intermediate
+/// already is once [`set_clear_color`](Renderer::set_clear_color) clears
+/// transparent pixels to `(0,0,0,0)` instead of `(theme_rgb,0)` — see that
+/// function's own doc — so `present.wgsl` passes `c.rgb`/`c.a` straight
+/// through unchanged (no unpremultiply) and `PostMultiplied` is the mode
+/// that matches it, not `PreMultiplied`. So unlike the plain `false` case,
+/// there is no "prefer X, else fall back to whatever's first" here: only
+/// `PostMultiplied` matches this renderer's own shader, so a surface that
+/// doesn't advertise it falls back to `wgpu::CompositeAlphaMode::Opaque`
 /// specifically — **never** `alpha_modes[0]` blindly, because `[0]` could
-/// just as easily be the one mode (`PreMultiplied`) this function must
-/// never pick for a transparent request; only if even `Opaque` isn't
-/// advertised (degenerate — would mean every real alpha mode is
-/// something this surface declined to offer) does this fall all the way
-/// back to whatever's first. The caller ([`Renderer::new`]) is
-/// responsible for warning when the `PostMultiplied` fallback actually
-/// fires.
+/// just as easily be some other mode this function must never pick for a
+/// transparent request; only if even `Opaque` isn't advertised
+/// (degenerate — would mean every real alpha mode is something this
+/// surface declined to offer) does this fall all the way back to
+/// whatever's first. The caller ([`Renderer::new`]) is responsible for
+/// warning when the `PostMultiplied` fallback actually fires.
 #[cfg(not(target_arch = "wasm32"))]
 fn pick_alpha_mode(
     alpha_modes: &[wgpu::CompositeAlphaMode],
@@ -2751,6 +2762,41 @@ fn pick_alpha_mode(
                 .find(|mode| *mode == wgpu::CompositeAlphaMode::Opaque)
         })
         .or(first)
+}
+
+/// Premultiply a clear color's linear RGB by its own alpha when
+/// `transparent` (#558 vibrancy review round 2, Finding 1) — a pure
+/// function so [`Renderer::set_clear_color`]'s invariant is unit-testable
+/// without a real GPU.
+///
+/// Every lane that draws into the shared UI intermediate
+/// ([`build_ui_pipeline`] and friends) uses `wgpu::BlendState::
+/// ALPHA_BLENDING`, whose color component computes
+/// `out.rgb = src.rgb*src.a + dst.rgb*(1-src.a)` against whatever `dst`
+/// (the clear, the first time) already holds. If `dst.rgb` is nonzero
+/// while `dst.a` is `0.0` — e.g. a theme's opaque `surface` color with
+/// alpha forced to `0.0` for vibrancy — that leftover RGB leaks into
+/// every later draw proportional to `1 - src.a`: a 50%-opacity black
+/// rect over a light theme's clear would blend to mid-gray instead of
+/// black at 50% coverage. Forcing `dst.rgb` to `0.0` whenever `dst.a` is
+/// `0.0` (and, more generally, scaling by whatever alpha is given) keeps
+/// the destination a valid premultiplied-alpha representation from the
+/// very first clear — and, by induction, `ALPHA_BLENDING`'s own formula
+/// keeps it premultiplied through any number of further draws, which is
+/// exactly the representation [`pick_alpha_mode`]'s `PostMultiplied`
+/// choice (see its own doc, citing wgpu-hal's Metal backend) and
+/// `present.wgsl`'s unchanged pass-through both already assume.
+///
+/// The opaque case (`transparent: false`) forces alpha to `1.0` exactly
+/// as `set_clear_color` always has — premultiplying by `1.0` is a no-op,
+/// so this never changes existing (non-vibrancy) rendering.
+#[cfg(not(target_arch = "wasm32"))]
+fn premultiply_clear(r: f32, g: f32, b: f32, a: f32, transparent: bool) -> [f32; 4] {
+    if transparent {
+        [r * a, g * a, b * a, a]
+    } else {
+        [r, g, b, 1.0]
+    }
 }
 
 /// Build the UI triangle pipeline against `format`, drawing through
@@ -3465,10 +3511,12 @@ mod tests {
 
     #[test]
     fn pick_alpha_mode_transparent_request_never_picks_pre_multiplied() {
-        // `PreMultiplied` would be a real color-correctness bug against
-        // this renderer's straight-alpha present pass — see
-        // `pick_alpha_mode`'s own doc. Only `Opaque` (no transparency,
-        // but also no wrong colors) is an acceptable fallback here.
+        // `PreMultiplied` is never even advertised by the Metal backend
+        // this matters for (see `pick_alpha_mode`'s own doc), but this
+        // function must still never pick it from a hypothetical
+        // capabilities list that happens to offer it ahead of `Opaque` —
+        // only `PostMultiplied` or (as a last resort) `Opaque` are valid
+        // choices for a transparent request.
         let modes = [
             wgpu::CompositeAlphaMode::PreMultiplied,
             wgpu::CompositeAlphaMode::Opaque,
@@ -3483,6 +3531,38 @@ mod tests {
     fn pick_alpha_mode_empty_capabilities_is_none() {
         assert_eq!(pick_alpha_mode(&[], false), None);
         assert_eq!(pick_alpha_mode(&[], true), None);
+    }
+
+    // #558 vibrancy review round 2, Finding 1: `premultiply_clear`'s own
+    // doc explains why a transparent clear's RGB must be scaled by its
+    // alpha, not just handed through with `a` overwritten.
+    #[test]
+    fn premultiply_clear_zeros_rgb_when_transparent_and_fully_clear() {
+        // Theme white, alpha forced to 0 for vibrancy: must become real
+        // (0,0,0,0), not "white that happens to say alpha 0" — the latter
+        // is exactly what contaminates later blends into this clear.
+        assert_eq!(
+            premultiply_clear(1.0, 1.0, 1.0, 0.0, true),
+            [0.0, 0.0, 0.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn premultiply_clear_scales_rgb_by_partial_alpha_when_transparent() {
+        assert_eq!(
+            premultiply_clear(1.0, 0.5, 0.0, 0.5, true),
+            [0.5, 0.25, 0.0, 0.5]
+        );
+    }
+
+    #[test]
+    fn premultiply_clear_is_unchanged_when_opaque() {
+        // Opaque case forces alpha to 1.0 exactly as `set_clear_color`
+        // always has — premultiplying by 1.0 is a no-op.
+        assert_eq!(
+            premultiply_clear(0.2, 0.4, 0.6, 0.0, false),
+            [0.2, 0.4, 0.6, 1.0]
+        );
     }
 
     #[cfg(feature = "slug")]

@@ -144,3 +144,61 @@ fn alpha_blend_composites_in_linear_light() {
         );
     }
 }
+
+/// #558 vibrancy review round 2, Finding 1: translucent content drawn over
+/// a *transparent* clear must not pick up any of the clear's own RGB, even
+/// when that RGB is a theme's ordinary opaque color (e.g. light-theme
+/// white) with its alpha forced to `0.0` for vibrancy. The two tests above
+/// only ever clear to `wgpu::Color::BLACK` — RGB `0` either way, so they
+/// can't tell a correctly premultiplied clear apart from the old, buggy
+/// "theme RGB, alpha 0" one (both give RGB `0`). This test clears to a
+/// *non-zero*-RGB color at alpha `0`, which only the fix
+/// ([`super::premultiply_clear`]) forces to real `(0,0,0,0)`.
+#[test]
+fn translucent_draw_over_transparent_clear_is_not_contaminated_by_clear_rgb() {
+    // `premultiply_clear`'s own contract: light-theme white, alpha forced
+    // to 0 for vibrancy, must premultiply down to a real (0,0,0,0) clear —
+    // exactly what `Renderer::set_clear_color` does before this ever
+    // reaches a real render pass.
+    let clear = {
+        let [r, g, b, a] = super::premultiply_clear(1.0, 1.0, 1.0, 0.0, true);
+        wgpu::Color {
+            r: r as f64,
+            g: g as f64,
+            b: b as f64,
+            a: a as f64,
+        }
+    };
+    assert_eq!(
+        clear,
+        wgpu::Color::TRANSPARENT,
+        "sanity: the clear itself must be real zero"
+    );
+
+    // 50%-opacity black over that clear: the *old* bug (clearing to
+    // "white, alpha 0" unpremultiplied) would blend this to mid-gray at
+    // ~50% coverage (`out.rgb = 0*0.5 + white*0.5 = 0.5`, byte ~188 once
+    // sRGB-encoded) instead of real black at 50% coverage.
+    let px = render_center_pixel(clear, Color::from_srgb_a(0.0, 0.0, 0.0, 0.5));
+    for &c in &px[..3] {
+        assert_eq!(c, 0, "black at 50% coverage over a transparent clear must read back RGB 0, not a fraction of the clear's un-premultiplied color");
+    }
+    assert!(
+        (123..=132).contains(&px[3]),
+        "50% coverage must read back alpha ~128, got {}",
+        px[3]
+    );
+
+    // The premultiplied-alpha invariant `premultiply_clear`'s doc relies
+    // on for its induction argument: every channel's RGB byte must never
+    // exceed the pixel's own alpha byte. A contaminated blend (RGB bleeding
+    // in from a nonzero-RGB/zero-alpha clear) is exactly the kind of bug
+    // that violates this on partially-covered pixels.
+    for &c in &px[..3] {
+        assert!(
+            c <= px[3],
+            "premultiplied invariant violated: channel {c} > alpha {}",
+            px[3]
+        );
+    }
+}
