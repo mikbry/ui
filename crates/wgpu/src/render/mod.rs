@@ -2731,6 +2731,7 @@ fn pick_sample_count(color_flags: wgpu::TextureFormatFeatureFlags, preferred: u3
 /// back to whatever's first. The caller ([`Renderer::new`]) is
 /// responsible for warning when the `PostMultiplied` fallback actually
 /// fires.
+#[cfg(not(target_arch = "wasm32"))]
 fn pick_alpha_mode(
     alpha_modes: &[wgpu::CompositeAlphaMode],
     transparent: bool,
