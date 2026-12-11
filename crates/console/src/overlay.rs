@@ -122,6 +122,11 @@ mod tests {
 
                 match scenario {
                     Scenario::PopoverInsideDialog => {
+                        // `Key` carries no Shift modifier of its own
+                        // (this scenario's own loop already covers
+                        // "both directions" the only way this layer
+                        // can: Tab and BackTab both mapping onto the
+                        // same `Key::Tab`).
                         let mut stack = OverlayStack::new();
                         stack.push(OverlayEntry {
                             node: NodeId::from_raw(1, 0),
@@ -138,13 +143,25 @@ mod tests {
                         let outcome = binding.handle_key(&mut stack, &mut menu, key);
                         assert!(!menu.is_open(), "{key_code:?}: popover must close");
                         assert!(
-                            !outcome.consumed,
-                            "{key_code:?}: Tab must not be consumed once it dismisses"
+                            outcome.consumed,
+                            "{key_code:?}: dismissing the popover exposes the dialog's own \
+                             modal — Tab must not leak past it, so it stays consumed even \
+                             though the popover closed"
                         );
-                        assert_eq!(outcome.refocus, Some(popover_trigger));
+                        assert_eq!(
+                            outcome.refocus,
+                            Some(popover_trigger),
+                            "{key_code:?}: still lands on the popover's own trigger, inside \
+                             the dialog — the same place Escape's own dismissal sends it"
+                        );
                         assert_eq!(stack.len(), 1, "the dialog's own entry must survive");
                     }
                     Scenario::NestedPopovers => {
+                        // Guard for the fix above: no modal anywhere in
+                        // this stack, so dismissing either popover must
+                        // still leave Tab unconsumed — the new
+                        // `has_modal()` check only changes anything when
+                        // one actually survives the pop.
                         let mut stack = OverlayStack::new();
                         let lower = OverlayBinding::new(NodeId::from_raw(1, 0), popover_trigger);
                         let upper = OverlayBinding::new(NodeId::from_raw(2, 0), popover2_trigger);

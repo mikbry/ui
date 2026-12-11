@@ -3118,7 +3118,9 @@ mod tests {
             for (binding, expected) in bindings.iter().zip(case.expect_refocus) {
                 assert_eq!(
                     binding.sync_after_route(&mut router),
-                    expected,
+                    expected.map(|refocus| crate::components::RouteDismissal {
+                        refocus: Some(refocus)
+                    }),
                     "{}: sync_after_route",
                     case.name
                 );
@@ -4192,15 +4194,19 @@ mod tests {
                 .router
                 .route_key(physical, ElementState::Pressed, false);
             self.consumed = outcome.routed.is_consumed();
-            if let Some(refocus) = self.binding.sync_after_route(&mut self.router) {
+            if let Some(dismissal) = self.binding.sync_after_route(&mut self.router) {
                 // This harness never pushes a dialog underneath, so
-                // `sync_after_route` always falls back to the trigger —
-                // there's nothing further for a Tab cascade to land on.
-                // A dialog-underneath case belongs to
-                // `components::overlay_binding`'s own dedicated test,
-                // not here.
+                // `sync_after_route` always finds its own trigger as the
+                // destination — there's nothing further for a Tab
+                // cascade to land on, and no parent entry a cascade
+                // could also remove out from under it. A
+                // dialog-underneath case, and the "dismissed, but
+                // nothing valid survived to refocus" case (review, this
+                // round), belong to `components::overlay_binding`'s own
+                // dedicated tests, not here.
                 assert_eq!(
-                    refocus, self.expected_trigger,
+                    dismissal.refocus,
+                    Some(self.expected_trigger),
                     "sync_after_route returned the wrong node to refocus"
                 );
                 self.menu.close();

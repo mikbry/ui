@@ -460,16 +460,21 @@ pub struct KeyOutcome {
     /// but it wasn't actually this entry's turn" — every other key this
     /// method sees is already known to belong to an open menu. Tab is
     /// the one key where `false` can also mean the key *did* belong to
-    /// this entry: either it dismissed on focus loss (reports `false`
-    /// anyway, so the caller's own native Tab-focus-traversal still runs
-    /// immediately afterward instead of being swallowed), or it opted
-    /// out of dismissal and isn't modal, with no modal entry anywhere
-    /// else in the stack either ([`OverlayStack::has_modal`]) — stays
-    /// open, but doesn't trap Tab, so native traversal runs just the
-    /// same even though nothing closed. A modal (this entry, or one
-    /// stacked beneath an opted-out one) always reports `true` instead,
-    /// regardless of dismissal (see [`OverlayBinding::handle_key`]'s own
-    /// Tab branch).
+    /// this entry: it dismissed on focus loss with no modal surviving
+    /// the pop (reports `false` so the caller's own native
+    /// Tab-focus-traversal runs immediately afterward instead of being
+    /// swallowed), or it opted out of dismissal and isn't modal, with no
+    /// modal entry anywhere else in the stack either
+    /// ([`OverlayStack::has_modal`]) — stays open, but doesn't trap Tab,
+    /// so native traversal runs just the same even though nothing
+    /// closed. Dismissing on focus loss is unconsumed *only* when that
+    /// leaves no modal behind, though: popping this entry can expose a
+    /// modal it was stacked on top of, and the #188 invariant (Tab never
+    /// leaks past an open modal) still applies to that modal even though
+    /// this entry — not the modal itself — is the one deciding it here;
+    /// a modal (this entry, or one exposed by dismissing it, or one
+    /// stacked beneath an opted-out entry) always reports `true` instead
+    /// (see [`OverlayBinding::handle_key`]'s own Tab branch).
     pub consumed: bool,
     /// `Some(index)` the one time this key caused the menu to confirm and
     /// close on its own (an activation key — see
@@ -481,12 +486,20 @@ pub struct KeyOutcome {
     /// (Escape, Tab, or a confirm); `None` on every key that leaves it
     /// open. A caller refocuses this node itself — moving the host's own
     /// keyboard focus there — rather than relying on the key that closed
-    /// the overlay to land it there on its own; on Tab specifically,
-    /// that refocus must land *before* the key is allowed to reach the
-    /// host's native focus traversal (`consumed: false` above), so that
-    /// traversal's own "next focusable after the current one" starts
-    /// counting from the trigger, not from wherever focus was inside the
-    /// now-closed menu.
+    /// the overlay to land it there on its own.
+    ///
+    /// Usually paired with `consumed: false`: on Tab specifically, that
+    /// refocus must land *before* the key is allowed to reach the host's
+    /// own native focus traversal, so that traversal's own "next
+    /// focusable after the current one" starts counting from the
+    /// trigger, not from wherever focus was inside the now-closed menu.
+    /// The one exception is Tab dismissing this entry and exposing a
+    /// modal it was stacked on top of (`consumed: true` above, in that
+    /// case): the trigger is still the right place to land focus — it
+    /// can only ever sit inside a still-standing entry, since this call
+    /// pops just the one — but the key itself stays trapped for that
+    /// modal rather than ever reaching native traversal, so the caller
+    /// moves focus there without expecting Tab to continue past it.
     pub refocus: Option<NodeId>,
 }
 
@@ -622,13 +635,29 @@ impl OverlayBinding {
             if !modal && stack.focus_loss_dismisses(None) {
                 let refocus = stack.pop().and_then(|entry| entry.trigger);
                 menu.close();
-                // Deliberately NOT consumed, unlike every other key this
+                // Usually NOT consumed, unlike every other key this
                 // method handles: the whole point is to let the host's
                 // own native Tab-focus-traversal continue immediately
                 // after this entry closes, rather than swallowing the
-                // key and leaving focus nowhere.
+                // key and leaving focus nowhere. "Usually" because
+                // popping *this* entry can expose a modal — this one
+                // call only ever pops one entry, so that modal (and
+                // this entry's own `refocus` destination, which can
+                // only ever sit *inside* a still-standing entry, never
+                // inside the one just popped) is unaffected by the pop
+                // itself; checked fresh, after popping, not cached from
+                // before it. When it's there, the #188 invariant (Tab
+                // never leaks past an open modal) still applies even
+                // though this entry — not the modal — is the one
+                // deciding it, same as the opted-out case below; `refocus`
+                // still lands on this entry's own trigger regardless,
+                // the same place Escape's own dismissal (above) already
+                // sends it; core has no Tab-cycling state of its own to
+                // land anywhere more specific *inside* that modal, so the
+                // very next Tab is simply that modal's own trap to
+                // decide, same as if it had been topmost from the start.
                 return KeyOutcome {
-                    consumed: false,
+                    consumed: stack.has_modal(),
                     confirmed: None,
                     refocus: refocus.or(Some(self.trigger)),
                 };
@@ -1150,6 +1179,36 @@ mod tests {
         );
         assert!(menu.is_open(), "the entry itself still doesn't dismiss");
         assert_eq!(stack.len(), 2, "nothing was popped");
+    }
+
+    #[test]
+    fn handle_key_tab_dismisses_a_popover_stacked_over_a_modal_but_stays_consumed() {
+        // Review, this round: dismissing a popover stacked on top of a
+        // modal must not let Tab leak past the modal it exposes. Unlike
+        // the opted-out case above (nothing closes, so `has_modal`
+        // alone decides), this entry *does* dismiss — `consumed` is
+        // computed from `stack.has_modal()` only *after* the pop, and
+        // `refocus` still lands on this entry's own trigger: this call
+        // only ever pops the one entry, so that trigger (recorded by
+        // `Self::open`) can't itself have just been removed.
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        stack.push(modal_entry(node(1), rect(0.0, 0.0, 300.0, 200.0), vec![]));
+        let binding = OverlayBinding::new(node(2), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Tab);
+        assert!(!menu.is_open(), "the popover itself still closes");
+        assert!(
+            outcome.consumed,
+            "the modal beneath survives the pop — Tab must not leak past it"
+        );
+        assert_eq!(
+            outcome.refocus,
+            Some(node(5)),
+            "still lands on the popover's own trigger, inside the modal"
+        );
+        assert_eq!(stack.len(), 1, "the modal's own entry must survive");
     }
 
     #[test]

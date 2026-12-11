@@ -35,6 +35,28 @@ pub struct OverlayBinding {
     trigger: NodeId,
 }
 
+/// What [`OverlayBinding::sync_after_route`] found when this binding's
+/// own entry was dismissed by the router on its own — the dismissal
+/// itself, reported separately from where (if anywhere) focus should
+/// land, so a caller can't conflate "nothing of mine was dismissed"
+/// (the outer `Option`, [`OverlayBinding::sync_after_route`]'s own
+/// `None`) with "dismissed, but there's genuinely nowhere valid to
+/// refocus" (`refocus: None` here).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouteDismissal {
+    /// Where to move focus, if anywhere identifiable. `None` when a
+    /// cascade dismissed this entry and every entry above it that
+    /// recorded a trigger, all the way down to one pushed without one
+    /// ([`InputRouter::push_overlay`], not
+    /// [`InputRouter::push_overlay_with_trigger`]) — there is nowhere
+    /// valid left to land focus, not even this binding's own original
+    /// trigger: that control can itself belong to an entry the very
+    /// same cascade also just removed, so it's just as gone. The caller
+    /// closes its headless state either way; it refocuses only when
+    /// this is `Some`.
+    pub refocus: Option<NodeId>,
+}
+
 impl OverlayBinding {
     pub fn new(node: NodeId, trigger: NodeId) -> Self {
         Self { node, trigger }
@@ -58,16 +80,26 @@ impl OverlayBinding {
     /// Call once after every [`InputRouter::route`]/`route_key_with_hits`
     /// call — syncs a dismissal the router decided on its own (Escape, an
     /// outside press, a non-modal Tab boundary) back onto the headless
-    /// state. `Some(node)` when this binding's own entry was the one
-    /// dismissed: the caller must close its headless state and restore
-    /// focus/cursor to the returned node — *not necessarily this
-    /// binding's own trigger*: a Tab press that dismisses this entry can,
-    /// in that same event, go on to land the router's own Tab-trap
+    /// state. `Some(_)` when this binding's own entry was the one
+    /// dismissed: the caller must close its headless state; `None`
+    /// otherwise, nothing of this binding's was dismissed this event.
+    ///
+    /// The returned [`RouteDismissal::refocus`] is *not necessarily this
+    /// binding's own trigger* — a Tab press that dismisses this entry
+    /// can, in that same event, go on to land the router's own Tab-trap
     /// further along (a dialog's own next control, once the popover
     /// opened from its previous one is dismissed and that same Tab press
-    /// keeps cycling the now-topmost dialog forward); `node` is
-    /// whichever of the two is actually current. `None` otherwise:
-    /// nothing of this binding's was dismissed this event.
+    /// keeps cycling the now-topmost dialog forward), or find nowhere
+    /// valid at all (review, this round: a parent pushed via
+    /// [`InputRouter::push_overlay`], with no recorded trigger of its
+    /// own, dismissed in the same cascade as a child opened from inside
+    /// it — the child's own trigger sits inside that now-also-closed
+    /// parent, so it's just as gone; falling back to it anyway, as this
+    /// used to, hands the host a removed control to refocus). Reporting
+    /// the dismissal itself (the outer `Option`) separately from the
+    /// optional destination ([`RouteDismissal::refocus`]) lets the
+    /// caller close the headless state in that case without refocusing
+    /// anything.
     ///
     /// Claims only this binding's own node via
     /// [`InputRouter::take_dismissed_for`] — a cascading Tab press (two
@@ -77,10 +109,10 @@ impl OverlayBinding {
     /// some other binding's own queued entry, or that binding's own later
     /// call here would wrongly see nothing even though its own entry
     /// really was dismissed. When a cascade like that dismisses more than
-    /// one entry, every one of them reports the *same* returned node
-    /// regardless of which binding's own call claims it first — the
-    /// router already resolved this to one shared destination before any
-    /// binding gets to ask
+    /// one entry, every one of them reports the *same* returned
+    /// `refocus` regardless of which binding's own call claims it first
+    /// — the router already resolved this to one shared destination
+    /// before any binding gets to ask
     /// (`InputRouter::canonicalize_cascade_dismissal_triggers`), since an
     /// inner entry's own naive trigger can itself be a control that only
     /// existed inside an outer entry dismissed in the very same cascade,
@@ -88,7 +120,7 @@ impl OverlayBinding {
     /// [`InputRouter`]'s own queue still bounds staleness (cleared every
     /// event a caller doesn't claim from), so a skipped sync still can't
     /// resurface several events later.
-    pub fn sync_after_route(&self, router: &mut InputRouter) -> Option<NodeId> {
+    pub fn sync_after_route(&self, router: &mut InputRouter) -> Option<RouteDismissal> {
         let trigger = router.take_dismissed_for(self.node)?;
         // A Tab press that dismisses this entry can, in the very same
         // event, go on to land the router's own Tab-trap on a real
@@ -98,17 +130,19 @@ impl OverlayBinding {
         // dialog forward (`InputRouter::decide_tab_press`'s own cascade
         // loop keeps going, it doesn't stop at the pop). That later
         // landing is Tab's actual, completed destination for this
-        // event; the trigger this entry was opened from (captured at
-        // the moment it was popped, before the cascade had a chance to
-        // move further) is only the right answer when nothing further
-        // got focused at all — Escape, an outside press, or a Tab
-        // cascade that empties the whole stack, every one of which
-        // leaves `trapped_focus_node()` at `None`.
-        Some(
-            router
-                .trapped_focus_node()
-                .unwrap_or_else(|| trigger.unwrap_or(self.trigger)),
-        )
+        // event; `trigger` — already canonicalized to the whole
+        // cascade's own shared answer, not just this entry's naive one
+        // — is only the right answer when nothing further got focused
+        // at all: Escape, an outside press, or a Tab cascade that
+        // empties the whole stack, every one of which leaves
+        // `trapped_focus_node()` at `None`. Deliberately no fallback to
+        // `self.trigger` beyond that: a `None` from the router at this
+        // point is its own considered answer ("nothing valid survived
+        // the cascade"), not a gap to paper over with whatever this one
+        // binding happened to be constructed with.
+        Some(RouteDismissal {
+            refocus: router.trapped_focus_node().or(trigger),
+        })
     }
 
     /// Call after forwarding a key into the headless state closed it on
@@ -217,7 +251,9 @@ mod tests {
         );
         assert_eq!(
             binding.sync_after_route(&mut router),
-            Some(NodeId::from_raw(5, 0))
+            Some(RouteDismissal {
+                refocus: Some(NodeId::from_raw(5, 0))
+            })
         );
     }
 
@@ -265,7 +301,9 @@ mod tests {
         );
         assert_eq!(
             upper.sync_after_route(&mut router),
-            Some(NodeId::from_raw(6, 0)),
+            Some(RouteDismissal {
+                refocus: Some(NodeId::from_raw(6, 0))
+            }),
             "upper's dismissal must still be there after lower's own \
              (non-matching) sync call"
         );
@@ -305,13 +343,17 @@ mod tests {
 
         assert_eq!(
             upper.sync_after_route(&mut router),
-            Some(NodeId::from_raw(5, 0)),
+            Some(RouteDismissal {
+                refocus: Some(NodeId::from_raw(5, 0))
+            }),
             "upper was dismissed first in the cascade, but lower's trigger \
              survives the whole thing closing, not upper's own"
         );
         assert_eq!(
             lower.sync_after_route(&mut router),
-            Some(NodeId::from_raw(5, 0)),
+            Some(RouteDismissal {
+                refocus: Some(NodeId::from_raw(5, 0))
+            }),
             "lower's own hop must survive upper's own sync call"
         );
         assert!(router.top_modal().is_none());
@@ -351,7 +393,7 @@ mod tests {
         );
         assert_eq!(
             popover.sync_after_route(&mut router),
-            Some(b),
+            Some(RouteDismissal { refocus: Some(b) }),
             "sync_after_route must report the Tab cascade's own \
              completed landing (B), not the stale trigger (T) the \
              popover was opened from"
@@ -395,12 +437,12 @@ mod tests {
             };
             assert_eq!(
                 first.sync_after_route(&mut router),
-                Some(a),
+                Some(RouteDismissal { refocus: Some(a) }),
                 "parent_synced_first={parent_synced_first}: first sync_after_route call"
             );
             assert_eq!(
                 second.sync_after_route(&mut router),
-                Some(a),
+                Some(RouteDismissal { refocus: Some(a) }),
                 "parent_synced_first={parent_synced_first}: second sync_after_route call \
                  must agree with the first, not fall back to its own now-dead trigger"
             );
@@ -434,16 +476,56 @@ mod tests {
             };
             assert_eq!(
                 first.sync_after_route(&mut router),
-                Some(a),
+                Some(RouteDismissal { refocus: Some(a) }),
                 "parent_synced_first={parent_synced_first}: first sync_after_route call"
             );
             assert_eq!(
                 second.sync_after_route(&mut router),
-                Some(a),
+                Some(RouteDismissal { refocus: Some(a) }),
                 "parent_synced_first={parent_synced_first}: second sync_after_route call \
                  must agree with the first, not fall back to its own now-dead trigger"
             );
         }
+    }
+
+    #[test]
+    fn sync_after_route_reports_no_destination_when_a_cascade_removes_a_childs_trigger_along_with_its_triggerless_parent(
+    ) {
+        // Review, this round: a parent pushed via
+        // `InputRouter::push_overlay` — not `..._with_trigger` — records
+        // no trigger of its own, with its own `owned` set including `t`,
+        // the control a child popover was opened from. Window focus
+        // loss dismisses the child first (topmost), then the parent
+        // (now topmost), in the very same cascade:
+        // `canonicalize_cascade_dismissal_triggers` rewrites both
+        // entries' queued triggers to the *last*-dismissed (outermost)
+        // one, the parent's own `None` — the right call, since `t` lived
+        // inside that parent and is just as gone the instant it closes
+        // too. `sync_after_route` must report that `None` as the
+        // dismissal's own considered answer, not paper over it with
+        // this binding's own `self.trigger` (`t`, captured once at
+        // construction, pointing at the very control the cascade just
+        // removed).
+        let t = NodeId::from_raw(10, 0);
+        let mut router = InputRouter::new();
+        router.push_overlay(
+            NodeId::from_raw(1, 0),
+            rect(),
+            vec![t],
+            DismissOn::popover(),
+        );
+        let child = OverlayBinding::new(NodeId::from_raw(2, 0), t);
+        child.open(&mut router, rect(), vec![]);
+
+        router.route_focus_lost();
+        assert!(router.top_modal().is_none(), "the whole stack must empty");
+
+        assert_eq!(
+            child.sync_after_route(&mut router),
+            Some(RouteDismissal { refocus: None }),
+            "dismissed, but nothing valid survived the cascade to refocus — \
+             not Some(t), t belonged to the now-also-closed parent"
+        );
     }
 
     #[test]
@@ -491,12 +573,12 @@ mod tests {
             };
             assert_eq!(
                 first.sync_after_route(&mut router),
-                Some(x),
+                Some(RouteDismissal { refocus: Some(x) }),
                 "p1_synced_first={p1_synced_first}: first sync_after_route call"
             );
             assert_eq!(
                 second.sync_after_route(&mut router),
-                Some(x),
+                Some(RouteDismissal { refocus: Some(x) }),
                 "p1_synced_first={p1_synced_first}: second sync_after_route call must agree"
             );
         }

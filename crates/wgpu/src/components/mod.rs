@@ -137,7 +137,7 @@ pub use image::{fit_uv, image};
 pub use info_list::info_list;
 pub use menu::{menu_rows, MenuRow};
 #[cfg(not(target_arch = "wasm32"))]
-pub use overlay_binding::OverlayBinding;
+pub use overlay_binding::{OverlayBinding, RouteDismissal};
 pub use panel::{glass_panel, panel, titled_panel};
 pub use popover::{popover, popover_rect};
 pub use progress_bar::progress_bar;
