@@ -364,6 +364,33 @@ struct CanvasApp {
     /// regardless of where on the page the cursor physically is, so the
     /// drag still completes correctly.
     drag_pointer_id: Option<i32>,
+    /// The `pointer_id` [`CanvasApp::on_pointer_down`] most recently
+    /// admitted through its multi-pointer gate (#454) — set the moment a
+    /// press passes [`pointer_may_drive_the_drag`] there (the same
+    /// instant `pointer_press_active` flips to `true`), **regardless of
+    /// whether that press goes on to begin a `text_field_drag`/
+    /// `slider_drag` at all**. Unlike [`CanvasApp::drag_pointer_id`],
+    /// never reset to `None` once set — only ever overwritten by the next
+    /// pointer whose own press is admitted.
+    ///
+    /// Exists because `drag_pointer_id` answers a different, narrower
+    /// question ("is a drag *currently* active, and if so, whose") that
+    /// stops being true the instant the owning pointer's own
+    /// [`CanvasApp::on_pointer_up`] completes that drag — but a *second*
+    /// pointer whose press was ignored while that drag was active (e.g.
+    /// pointer A dragging a `TextField`'s selection, pointer B pressing
+    /// elsewhere and being correctly ignored by the same gate) can still
+    /// have its own release arrive *after* A's release already cleared
+    /// `drag_pointer_id` back to `None`. Gating `on_pointer_up` on
+    /// `drag_pointer_id` alone made that stale `None` read as "no drag to
+    /// protect, B's release may proceed" — letting B's release fall
+    /// through to the ordinary click path and blur the field A's drag had
+    /// just (correctly) focused. Gating on this field instead — which
+    /// still holds `Some(A)` at that point, since B's own ignored press
+    /// never overwrote it — keeps `on_pointer_up`'s guard correct
+    /// regardless of release ordering/interleaving. See
+    /// [`CanvasApp::on_pointer_up`]'s own doc for the actual gate.
+    armed_pointer_id: Option<i32>,
     /// Logical (CSS) pixel size of the canvas's last known layout box.
     logical_size: (f32, f32),
     device_pixel_ratio: f64,
@@ -1414,7 +1441,12 @@ impl CanvasApp {
             self.rebuild_and_render();
             return;
         }
-        if !pointer_may_drive_the_drag(self.drag_pointer_id, pointer_id) {
+        // #454: gates on `drag_pointer_id` (same check as before) and, if
+        // admitted, records it into `armed_pointer_id` independent of
+        // whether this press goes on to begin a drag at all — see that
+        // field's own doc for why `on_pointer_up` needs it instead of
+        // re-checking `drag_pointer_id`.
+        if !admit_press(self.drag_pointer_id, &mut self.armed_pointer_id, pointer_id) {
             return;
         }
         self.pointer_press_active = true;
@@ -1492,6 +1524,21 @@ impl CanvasApp {
     /// pointer that never got to run `on_press` would consume whatever
     /// the drag-owning pointer armed and could blur its field — the
     /// exact failure this guard prevents.
+    ///
+    /// #454: that guard checks [`CanvasApp::armed_pointer_id`], not
+    /// [`CanvasApp::drag_pointer_id`] — interleaved multi-pointer
+    /// ordering (pointer A dragging a `TextField`, pointer B's press
+    /// ignored by the gate above, A releasing and completing its drag,
+    /// *then* B releasing) means `drag_pointer_id` can already be back
+    /// to `None` by the time B's own release arrives here, which a
+    /// `drag_pointer_id`-based check would misread as "no drag to
+    /// protect, let B's release through" — exactly the stale-release
+    /// path that let B's release fall through to the ordinary click path
+    /// and blur the field A's drag had just (correctly) focused.
+    /// `armed_pointer_id` still holds `Some(A)` at that point (B's own
+    /// ignored press never touched it), so the guard correctly rejects
+    /// B's release regardless of how the two pointers' releases
+    /// interleave.
     fn on_pointer_up(&mut self, x: f64, y: f64, pointer_id: i32) {
         // #385: same gate as `on_pointer_down`'s own — see that call
         // site's comment.
@@ -1530,7 +1577,9 @@ impl CanvasApp {
             self.rebuild_and_render();
             return;
         }
-        if !pointer_may_drive_the_drag(self.drag_pointer_id, pointer_id) {
+        // #454: `armed_pointer_id`, not `drag_pointer_id` — see this
+        // method's own doc for why.
+        if !admit_release(self.armed_pointer_id, pointer_id) {
             return;
         }
         self.pointer_press_active = false;
@@ -3276,7 +3325,8 @@ fn text_field_release_focus_target(
 /// [`CanvasApp::confirm_dialog_pointer_id`]'s own single-owner gating
 /// too (review round 6, #385): "may this pointer drive the thing this
 /// `Option<i32>` already tracks ownership of" is the same question
-/// either way.
+/// either way. [`admit_press`]/[`admit_release`] below (#454) reuse it a
+/// third time for [`CanvasApp::armed_pointer_id`].
 fn pointer_may_drive_the_drag(drag_pointer_id: Option<i32>, pointer_id: i32) -> bool {
     drag_pointer_id.is_none_or(|owner| owner == pointer_id)
 }
@@ -3289,6 +3339,38 @@ fn pointer_may_drive_the_drag(drag_pointer_id: Option<i32>, pointer_id: i32) -> 
 /// resolve its own gesture without touching one it never owned.
 fn pointer_owns_the_drag(drag_pointer_id: Option<i32>, pointer_id: i32) -> bool {
     drag_pointer_id == Some(pointer_id)
+}
+
+/// #454: [`CanvasApp::on_pointer_down`]'s own admission decision for
+/// [`CanvasApp::armed_pointer_id`] — reuses [`pointer_may_drive_the_drag`]
+/// for the gate (unchanged: still keyed on `drag_pointer_id`, "is a drag
+/// currently active, and if so, whose") and, only when that gate passes,
+/// writes `pointer_id` into `armed` and returns `true`. Split out, same
+/// testability rationale as [`pointer_may_drive_the_drag`] itself — see
+/// [`CanvasApp::armed_pointer_id`]'s own doc for why `armed` must be
+/// written here regardless of whether this press goes on to begin a
+/// drag at all, and this suite's own
+/// `interleaved_release_ordering_still_rejects_the_foreign_pointers_delayed_release`
+/// test below for the regression this closes.
+fn admit_press(drag_pointer_id: Option<i32>, armed: &mut Option<i32>, pointer_id: i32) -> bool {
+    if !pointer_may_drive_the_drag(drag_pointer_id, pointer_id) {
+        return false;
+    }
+    *armed = Some(pointer_id);
+    true
+}
+
+/// #454: [`CanvasApp::on_pointer_up`]'s own admission decision, the
+/// [`admit_press`] counterpart — `armed` is
+/// [`CanvasApp::armed_pointer_id`], never reset by a release (unlike
+/// `drag_pointer_id`), so this still correctly rejects a foreign
+/// pointer's delayed release even once the drag it was ignored for has
+/// already ended. A thin, explicitly-named wrapper around
+/// [`pointer_may_drive_the_drag`] rather than that function reused
+/// directly at the call site, so `on_pointer_up`'s own gate reads as its
+/// own decision rather than an unexplained reuse of `on_pointer_down`'s.
+fn admit_release(armed: Option<i32>, pointer_id: i32) -> bool {
+    pointer_may_drive_the_drag(armed, pointer_id)
 }
 
 /// The CSS `cursor` value [`CanvasApp::update_cursor_icon`] should write
@@ -4215,6 +4297,7 @@ pub async fn mount(
         text_field_click_gesture: None,
         slider_drag: None,
         drag_pointer_id: None,
+        armed_pointer_id: None,
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
         platform_host: Rc::new(WebClipboardHost),
@@ -5361,13 +5444,15 @@ mod tests {
         // whatever A's own press had armed and potentially blurring A's
         // actively-dragged field. The fix mirrors `on_pointer_down`'s
         // own early-return shape: B's release must be a complete no-op,
-        // gated by the exact same `pointer_may_drive_the_drag` check
+        // gated (#454 update: via `admit_release`/`armed_pointer_id` now,
+        // not `drag_pointer_id` directly — see that function's own doc)
+        // by the exact same `pointer_may_drive_the_drag` decision
         // `on_pointer_down` already uses and this suite already proves
         // correct above. A true press(A)/press-ignored(B)/release(B)
         // sequence needs a live `CanvasApp` (a real GPU device + DOM
         // canvas) this crate's test harness can't construct — see this
-        // module's own top comment — so this pins the exact guard
-        // condition `on_pointer_up` now checks first, which is what
+        // module's own top comment — so this pins the underlying
+        // decision `on_pointer_up`'s guard is built on, which is what
         // makes that real sequence safe.
         let a_is_dragging = Some(1);
         let bs_press_and_release = 2;
@@ -5377,6 +5462,83 @@ mod tests {
         ));
         // A's own release, by contrast, must still go through.
         assert!(pointer_may_drive_the_drag(a_is_dragging, 1));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn interleaved_release_ordering_still_rejects_the_foreign_pointers_delayed_release() {
+        // #454 repro, driven through real mutable state (not just the
+        // pure decision functions in isolation, unlike the test above) —
+        // `drag_pointer_id`/`armed` here model `CanvasApp`'s own
+        // same-named fields exactly, mutated the same way
+        // `on_pointer_down`/`on_pointer_up` mutate them via
+        // `admit_press`/`admit_release`.
+        let mut armed: Option<i32> = None;
+        let mut drag_pointer_id: Option<i32> = None;
+
+        // Pointer A presses a `TextField` and begins dragging.
+        assert!(admit_press(drag_pointer_id, &mut armed, 1));
+        drag_pointer_id = Some(1);
+
+        // Pointer B presses elsewhere while A's drag is active — ignored
+        // outright, `armed` untouched.
+        assert!(!admit_press(drag_pointer_id, &mut armed, 2));
+        assert_eq!(armed, Some(1));
+
+        // A releases, completing its drag — `on_pointer_up` resets
+        // `drag_pointer_id` back to `None`, same as `settle_interrupted_
+        // drag`'s own `self.drag_pointer_id = None`. `armed` is a
+        // separate field and is *not* reset here.
+        assert!(admit_release(armed, 1));
+        drag_pointer_id = None;
+
+        // B *then* releases. The bug this closes: a check against
+        // `drag_pointer_id` alone reads its now-stale `None` as "no drag
+        // to protect" and wrongly admits B here.
+        assert!(pointer_may_drive_the_drag(drag_pointer_id, 2));
+        // `armed` still holds `Some(1)` — B's own press never touched it
+        // — so the real guard (`admit_release`, gating on `armed`, not
+        // `drag_pointer_id`) still correctly rejects B's release.
+        assert!(!admit_release(armed, 2));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_foreign_pointers_release_is_rejected_even_when_it_arrives_before_the_owning_pointers_own_release(
+    ) {
+        // #454: the opposite interleaving from the test above — B's
+        // (still-foreign) release arrives *before* A's own. Both
+        // `drag_pointer_id` and `armed` still name A at that point, so
+        // this case was never the gap; pinned alongside the delayed-
+        // release case so a future change can't fix one ordering by
+        // breaking the other.
+        let mut armed: Option<i32> = None;
+        let drag_pointer_id = {
+            assert!(admit_press(None, &mut armed, 1));
+            Some(1)
+        };
+        assert!(!admit_press(drag_pointer_id, &mut armed, 2));
+
+        assert!(!admit_release(armed, 2));
+        // A's own release must still go through afterward.
+        assert!(admit_release(armed, 1));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn armed_pointer_id_still_hands_off_cleanly_to_a_fresh_pointer_once_the_drag_has_ended() {
+        // #454 regression guard: `armed_pointer_id` must not permanently
+        // stick to whichever pointer last dragged. Once A's drag has
+        // ended (`drag_pointer_id` back to `None`), an entirely new
+        // pointer C's own press/release cycle — unrelated to A or B —
+        // must be admitted normally, proving `admit_press` overwrites
+        // `armed` on every admitted press rather than only on a press
+        // that begins a drag.
+        let mut armed: Option<i32> = None;
+        assert!(admit_press(None, &mut armed, 1));
+        assert!(admit_release(armed, 1));
+        let drag_pointer_id_after_as_release: Option<i32> = None;
+
+        assert!(admit_press(drag_pointer_id_after_as_release, &mut armed, 3));
+        assert_eq!(armed, Some(3));
+        assert!(admit_release(armed, 3));
     }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
