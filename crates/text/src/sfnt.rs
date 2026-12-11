@@ -14,10 +14,14 @@
 //! - the SFNT table directory, validated for in-bounds offsets/lengths,
 //! - `head` / `maxp` / `hhea` / `hmtx` for metrics, `cmap` **format 4** (the
 //!   format the fixture's Unicode subtable uses), `loca` + `glyf` for simple
-//!   TrueType quadratic outlines, and minimal `name` data for the family
-//!   (typographic family, name id 16, preferred over the compatibility
-//!   family, id 1, when both are present — #181's grouping key for
-//!   weight/style variants of one family),
+//!   TrueType quadratic outlines **and** composite (component) outlines
+//!   (#660: a glyph built from one or more other glyphs placed by an
+//!   explicit `(dx, dy)` offset — Lato's `:`/`;`/accented letters/`…` are
+//!   all composite — see [`SfntFace::glyph_outline`]'s own doc for the
+//!   exact supported shape and its one remaining decline), and minimal
+//!   `name` data for the family (typographic family, name id 16, preferred
+//!   over the compatibility family, id 1, when both are present — #181's
+//!   grouping key for weight/style variants of one family),
 //! - an optional `OS/2` table's `usWeightClass` / `fsSelection` italic bit
 //!   (#181: selecting regular/semibold/bold/italic variants), defaulting to
 //!   regular/upright (400, non-italic) when the table is absent or
@@ -26,14 +30,16 @@
 //!   (#181: pairwise kerning), silently reporting no kerning when the table
 //!   is absent or in an unsupported format — never a hard parse failure,
 //! - Unicode scalar → glyph id for the ASCII/Latin showcase set,
-//! - advances and simple quadratic outlines, y-up in font units.
+//! - advances and simple-or-composite quadratic outlines, y-up in font units.
 //!
 //! Everything outside that slice is a **typed** [`SfntError`]: CFF/CFF2 outlines
 //! ([`SfntError::UnsupportedOutlineFormat`]), color/bitmap glyph tables
-//! ([`SfntError::UnsupportedColorGlyphs`]), composite glyphs
-//! ([`SfntError::CompositeGlyph`]), malformed/truncated tables
-//! ([`SfntError::Malformed`]), and unmapped characters (`None` from
-//! [`SfntFace::glyph_index`], surfaced at layout as bitmap fallback).
+//! ([`SfntError::UnsupportedColorGlyphs`]), a composite component placed by
+//! point-matching rather than an explicit offset
+//! ([`SfntError::CompositeGlyph`] — see [`SfntFace::glyph_outline`]'s own
+//! doc), malformed/truncated tables ([`SfntError::Malformed`]), and
+//! unmapped characters (`None` from [`SfntFace::glyph_index`], surfaced at
+//! layout as bitmap fallback).
 //!
 //! ## Identity boundary
 //!
@@ -47,7 +53,7 @@
 
 use std::sync::Arc;
 
-use crate::canonical::Affine2Fixed;
+use crate::canonical::{Affine2Fixed, Fixed16_16};
 use crate::outline::{GlyphOutline, OutlineBounds, OutlineCommand};
 
 /// Typed failure modes of the narrow SFNT decoder.
@@ -89,9 +95,14 @@ pub enum SfntError {
     /// A glyph id was requested that is past `maxp.numGlyphs`.
     #[error("glyph id {0} out of range")]
     GlyphOutOfRange(u16),
-    /// The glyph is a composite (component) glyph. The fixture's showcase set
-    /// needs only simple glyphs, so composites are an explicit typed rejection.
-    #[error("composite glyphs are not supported by the narrow SFNT decoder")]
+    /// The glyph is a composite (component) glyph this decoder's limited
+    /// composite support can't resolve: a component whose placement is
+    /// point-matching (`ARGS_ARE_XY_VALUES` unset) rather than an explicit
+    /// (dx, dy) offset — see [`SfntFace::glyph_outline`]'s own doc for what
+    /// composite shape *is* supported.
+    #[error(
+        "point-matching composite glyph components are not supported by the narrow SFNT decoder"
+    )]
     CompositeGlyph,
 }
 
@@ -117,6 +128,38 @@ fn read_u32(data: &[u8], off: usize) -> Result<u32, SfntError> {
         .map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
         .ok_or(SfntError::Malformed("u32"))
 }
+
+fn read_i8(data: &[u8], off: usize) -> Result<i8, SfntError> {
+    data.get(off)
+        .map(|&b| b as i8)
+        .ok_or(SfntError::Malformed("i8"))
+}
+
+/// A signed 2.14 fixed-point value (14 fractional bits) — the component
+/// transform scale format a composite `glyf` record stores.
+fn read_f2dot14(data: &[u8], off: usize) -> Result<f32, SfntError> {
+    Ok(read_i16(data, off)? as f32 / 16384.0)
+}
+
+/// Deepest a composite glyph may nest through its own components before
+/// [`SfntFace::glyph_outline_with_depth`] gives up with a typed error — a
+/// real font's own composites (an accented letter, `:`'s two `period`
+/// references) are 1-2 deep; this is generous headroom. Bounds *depth*
+/// only — a malformed or adversarial `glyf` table's real unbounded-work
+/// risk is fan-out (many sibling components per level, `MORE_COMPONENTS`
+/// looped, each of those recursing into more), which this alone does not
+/// cap; see [`MAX_COMPOSITE_COMPONENTS`] for the budget that does.
+const MAX_COMPOSITE_DEPTH: u8 = 8;
+
+/// Most components [`SfntFace::glyph_outline_with_depth`] will decode in
+/// total across one top-level [`SfntFace::glyph_outline`] call, shared
+/// across the whole recursive call tree (not reset per recursive call) —
+/// the actual bound on total decode work a malformed or adversarial
+/// `glyf` table can force, regardless of how it's shaped between
+/// [`MAX_COMPOSITE_DEPTH`]'s depth and `MORE_COMPONENTS`'s fan-out. A real
+/// font's own composites use a small handful of components; this is
+/// generous headroom, not a limit any real glyph should ever hit.
+const MAX_COMPOSITE_COMPONENTS: u32 = 64;
 
 /// Offset + length of one table within the blob, validated in bounds.
 #[derive(Debug, Clone, Copy)]
@@ -734,14 +777,38 @@ impl SfntFace {
         Ok((self.glyf.offset + start, end - start))
     }
 
-    /// Decode the simple TrueType outline of `glyph_id` into a fully-resolved
+    /// Decode the TrueType outline of `glyph_id` into a fully-resolved
     /// [`GlyphOutline`], font units **y-up**, with `ink_bounds` matching the
     /// emitted points.
     ///
     /// An empty glyph (e.g. the space glyph: `loca[gid] == loca[gid+1]`)
-    /// resolves to an outline with no commands and zero bounds. Composite
-    /// glyphs are an explicit [`SfntError::CompositeGlyph`].
+    /// resolves to an outline with no commands and zero bounds.
+    ///
+    /// A composite (component) glyph — `:`/`;` in Lato, built from two
+    /// `period`-component references rather than their own contours, is the
+    /// repro that motivated this — is decomposed: each component's own
+    /// glyph is decoded (recursively, through a nested composite, up to
+    /// `MAX_COMPOSITE_DEPTH`), transformed by its `(a, b, c, d, dx, dy)`
+    /// record via `apply_transform` (honoring `SCALED_COMPONENT_OFFSET`
+    /// when set — the offset is itself run through the component's own
+    /// linear part first), and the results concatenated. The one composite
+    /// shape this declines, with [`SfntError::CompositeGlyph`], is a
+    /// component placed by **point matching** (`ARGS_ARE_XY_VALUES` unset,
+    /// i.e. "align my point N to the compound's point M") rather than an
+    /// explicit `(dx, dy)` — real but rare, and matching an anchor point
+    /// across two already-decoded outlines is meaningfully more machinery
+    /// than this narrow decoder's "own the stack" scope has taken on so far.
     pub fn glyph_outline(&self, glyph_id: u16) -> Result<GlyphOutline, SfntError> {
+        let mut budget = MAX_COMPOSITE_COMPONENTS;
+        self.glyph_outline_with_depth(glyph_id, 0, &mut budget)
+    }
+
+    fn glyph_outline_with_depth(
+        &self,
+        glyph_id: u16,
+        depth: u8,
+        budget: &mut u32,
+    ) -> Result<GlyphOutline, SfntError> {
         let (offset, length) = self.glyf_range(glyph_id)?;
         if length == 0 {
             // No contour data — a blank glyph (space). Valid, draws nothing.
@@ -753,9 +820,160 @@ impl SfntFace {
         }
         let number_of_contours = read_i16(&self.data, offset)?;
         if number_of_contours < 0 {
-            return Err(SfntError::CompositeGlyph);
+            if depth >= MAX_COMPOSITE_DEPTH {
+                return Err(SfntError::Malformed("composite glyph nested too deep"));
+            }
+            return self.decode_composite_glyph(offset, length, depth, budget);
         }
         self.decode_simple_glyph(offset, number_of_contours as usize)
+    }
+
+    /// Decode a composite-glyph body (header already read at `offset`,
+    /// `offset + length` the glyph's own end per `loca`) into its
+    /// components' concatenated outline commands — see
+    /// [`SfntFace::glyph_outline`]'s own doc for the supported shape and the
+    /// one kind of component (point-matching placement) this declines.
+    ///
+    /// Every component-record field read is bounds-checked against
+    /// `offset + length`, not just against the whole file: `read_u16`/
+    /// `read_i16`/`read_i8` alone would happily read past a short/malformed
+    /// `loca` entry into whatever bytes follow in the file (the next glyph,
+    /// or past `glyf` into the next table) and return *some* value — wrong,
+    /// but not an `Err` — rather than the typed decode failure a truncated
+    /// record should produce.
+    ///
+    /// `budget` caps the *total* number of components decoded across the
+    /// whole call tree, not just its depth — `MAX_COMPOSITE_DEPTH` alone
+    /// bounds how deep a chain of single-component composites can nest,
+    /// but a component record can hold many sibling components per level
+    /// (`MORE_COMPONENTS`, looped), so depth alone leaves fan-out
+    /// unbounded: a handful of malformed composites each referencing a
+    /// handful of others, nested a few levels deep, multiplies out fast. A
+    /// shared, decrementing budget (rather than one reset per recursive
+    /// call) is what actually bounds total decode work regardless of how
+    /// it's shaped between depth and fan-out.
+    fn decode_composite_glyph(
+        &self,
+        offset: usize,
+        length: usize,
+        depth: u8,
+        budget: &mut u32,
+    ) -> Result<GlyphOutline, SfntError> {
+        const ARG_1_AND_2_ARE_WORDS: u16 = 0x0001;
+        const ARGS_ARE_XY_VALUES: u16 = 0x0002;
+        const MORE_COMPONENTS: u16 = 0x0020;
+        const WE_HAVE_A_SCALE: u16 = 0x0008;
+        const WE_HAVE_AN_X_AND_Y_SCALE: u16 = 0x0040;
+        const WE_HAVE_A_TWO_BY_TWO: u16 = 0x0080;
+        const SCALED_COMPONENT_OFFSET: u16 = 0x0800;
+
+        fn require(cursor: usize, n: usize, end: usize) -> Result<(), SfntError> {
+            if cursor + n > end {
+                Err(SfntError::Malformed("composite component record truncated"))
+            } else {
+                Ok(())
+            }
+        }
+
+        let data = &self.data;
+        let end = offset + length;
+        let mut cursor = offset + 10; // past numberOfContours + xMin/yMin/xMax/yMax
+        let mut commands = Vec::new();
+        loop {
+            *budget = budget.checked_sub(1).ok_or(SfntError::Malformed(
+                "composite glyph has too many components",
+            ))?;
+            require(cursor, 4, end)?; // flags + glyphIndex
+            let flags = read_u16(data, cursor)?;
+            cursor += 2;
+            let component_glyph_id = read_u16(data, cursor)?;
+            cursor += 2;
+
+            if flags & ARGS_ARE_XY_VALUES == 0 {
+                // Point-matching placement: not supported (see this
+                // method's own doc).
+                return Err(SfntError::CompositeGlyph);
+            }
+            let (dx, dy) = if flags & ARG_1_AND_2_ARE_WORDS != 0 {
+                require(cursor, 4, end)?;
+                let dx = read_i16(data, cursor)? as f32;
+                cursor += 2;
+                let dy = read_i16(data, cursor)? as f32;
+                cursor += 2;
+                (dx, dy)
+            } else {
+                require(cursor, 2, end)?;
+                let dx = read_i8(data, cursor)? as f32;
+                cursor += 1;
+                let dy = read_i8(data, cursor)? as f32;
+                cursor += 1;
+                (dx, dy)
+            };
+
+            let (a, b, c, d) = if flags & WE_HAVE_A_SCALE != 0 {
+                require(cursor, 2, end)?;
+                let s = read_f2dot14(data, cursor)?;
+                cursor += 2;
+                (s, 0.0, 0.0, s)
+            } else if flags & WE_HAVE_AN_X_AND_Y_SCALE != 0 {
+                require(cursor, 4, end)?;
+                let sx = read_f2dot14(data, cursor)?;
+                cursor += 2;
+                let sy = read_f2dot14(data, cursor)?;
+                cursor += 2;
+                (sx, 0.0, 0.0, sy)
+            } else if flags & WE_HAVE_A_TWO_BY_TWO != 0 {
+                require(cursor, 8, end)?;
+                let a = read_f2dot14(data, cursor)?;
+                cursor += 2;
+                let b = read_f2dot14(data, cursor)?;
+                cursor += 2;
+                let c = read_f2dot14(data, cursor)?;
+                cursor += 2;
+                let d = read_f2dot14(data, cursor)?;
+                cursor += 2;
+                (a, b, c, d)
+            } else {
+                (1.0, 0.0, 0.0, 1.0)
+            };
+
+            // "Scaled": the raw (dx, dy) offset is itself run through the
+            // component's own linear part before translating. "Unscaled"
+            // (the common default, and what this takes absent the bit):
+            // the offset is used exactly as stored.
+            let (tx, ty) = if flags & SCALED_COMPONENT_OFFSET != 0 {
+                (a * dx + c * dy, b * dx + d * dy)
+            } else {
+                (dx, dy)
+            };
+
+            let mut component =
+                self.glyph_outline_with_depth(component_glyph_id, depth + 1, budget)?;
+            let to_fixed = |v: f32| {
+                Fixed16_16::from_f32(v)
+                    .map_err(|_| SfntError::Malformed("composite transform out of range"))
+            };
+            let transform = Affine2Fixed {
+                a: to_fixed(a)?,
+                b: to_fixed(b)?,
+                c: to_fixed(c)?,
+                d: to_fixed(d)?,
+                tx: to_fixed(tx)?,
+                ty: to_fixed(ty)?,
+            };
+            apply_transform(&mut component, transform);
+            commands.extend(component.commands);
+
+            if flags & MORE_COMPONENTS == 0 {
+                break;
+            }
+        }
+
+        Ok(GlyphOutline {
+            units_per_em: self.units_per_em,
+            ink_bounds: bounds_of(&commands),
+            commands,
+        })
     }
 
     /// Decode a simple-glyph body (header already read) into outline commands.
@@ -1198,6 +1416,79 @@ pub(crate) mod test_support {
         Arc::from(out.into_boxed_slice())
     }
 
+    /// Like [`synth_font`], but with `glyphs.len()` glyphs rather than
+    /// `synth_font`'s own fixed gid0-blank/gid1-body shape — for a
+    /// composite-glyph test, whose component must reference a real,
+    /// independently-decodable glyph at some gid other than the blank 0.
+    /// `glyphs[i]` becomes gid `i`; each entry's own byte length must be
+    /// even (short `loca`'s own unit).
+    pub(crate) fn synth_font_with_glyphs(glyphs: &[Vec<u8>]) -> Arc<[u8]> {
+        let mut glyf = Vec::new();
+        let mut loca = Vec::new();
+        push16(&mut loca, 0);
+        for g in glyphs {
+            assert_eq!(
+                g.len() % 2,
+                0,
+                "each glyph's length must be even for short loca"
+            );
+            glyf.extend_from_slice(g);
+            push16(&mut loca, (glyf.len() / 2) as u16);
+        }
+
+        let mut head = vec![0u8; 54];
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes()); // unitsPerEm
+
+        let mut maxp = vec![0u8; 6];
+        maxp[4..6].copy_from_slice(&(glyphs.len() as u16).to_be_bytes()); // numGlyphs
+
+        let mut hhea = vec![0u8; 36];
+        hhea[4..6].copy_from_slice(&800i16.to_be_bytes()); // ascender
+        hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes()); // descender
+        hhea[34..36].copy_from_slice(&(glyphs.len() as u16).to_be_bytes()); // numberOfHMetrics
+
+        let mut hmtx = Vec::new();
+        for _ in glyphs {
+            push16(&mut hmtx, 500); // advance
+            push16(&mut hmtx, 0);
+        }
+
+        let tables: Vec<([u8; 4], Vec<u8>)> = vec![
+            (*b"cmap", cmap_a_to_1()),
+            (*b"glyf", glyf),
+            (*b"head", head),
+            (*b"hhea", hhea),
+            (*b"hmtx", hmtx),
+            (*b"loca", loca),
+            (*b"maxp", maxp),
+        ];
+
+        let num = tables.len();
+        let mut out = Vec::new();
+        push32(&mut out, 0x0001_0000); // sfnt version
+        push16(&mut out, num as u16);
+        push16(&mut out, 0); // searchRange
+        push16(&mut out, 0); // entrySelector
+        push16(&mut out, 0); // rangeShift
+
+        let mut offset = 12 + num * 16;
+        let mut data = Vec::new();
+        let mut records = Vec::new();
+        for (tag, bytes) in &tables {
+            records.push((*tag, offset as u32, bytes.len() as u32));
+            data.extend_from_slice(bytes);
+            offset += bytes.len();
+        }
+        for (tag, off, len) in records {
+            out.extend_from_slice(&tag);
+            push32(&mut out, 0); // checksum (unused)
+            push32(&mut out, off);
+            push32(&mut out, len);
+        }
+        out.extend_from_slice(&data);
+        Arc::from(out.into_boxed_slice())
+    }
+
     /// A simple triangular glyph: three on-curve points (0,0)->(100,0)->(0,100).
     pub(crate) fn triangle_glyf() -> Vec<u8> {
         let mut g = Vec::new();
@@ -1319,16 +1610,228 @@ mod tests {
     }
 
     #[test]
-    fn composite_glyph_is_typed_rejection() {
-        // numberOfContours = -1 marks a composite glyph.
+    fn point_matching_composite_component_is_typed_rejection() {
+        // numberOfContours = -1 marks a composite glyph. Its one component
+        // has flags = 0: `ARGS_ARE_XY_VALUES` unset marks it point-matching
+        // placement — the one composite shape `glyph_outline`'s own doc
+        // says this decoder declines (everything else about a composite,
+        // including a real (dx, dy)-placed component, is decoded — see
+        // `composite_glyph_with_dx_dy_offset_decodes_its_component`).
         let mut glyf = Vec::new();
         push16(&mut glyf, (-1i16) as u16);
         push16(&mut glyf, 0); // xMin
         push16(&mut glyf, 0); // yMin
         push16(&mut glyf, 50); // xMax
         push16(&mut glyf, 50); // yMax
+        push16(&mut glyf, 0); // component flags: point-matching, byte args, no scale, last component
+        push16(&mut glyf, 0); // component glyphIndex (gid 0, blank — never reached)
         let face = SfntFace::parse(synth_font(&glyf), 0).unwrap();
         assert_eq!(face.glyph_outline(1), Err(SfntError::CompositeGlyph));
+    }
+
+    /// A composite glyph with exactly one component, placed by an explicit
+    /// `(dx, dy)` offset (`ARGS_ARE_XY_VALUES` set) and no scale/rotation —
+    /// `glyph_outline`'s supported shape. The component re-decodes gid 2
+    /// (the triangle fixture [`triangle_glyf`] decodes standalone — see
+    /// `simple_glyph_decodes_to_lines_and_matching_bounds`), translated by
+    /// `(10, 20)`; its own translated corner (0,0)+(10,20) confirms the
+    /// transform actually applied, not just that decoding didn't error.
+    #[test]
+    fn composite_glyph_with_dx_dy_offset_decodes_its_component() {
+        let mut composite = Vec::new();
+        push16(&mut composite, (-1i16) as u16); // numberOfContours: composite
+        push16(&mut composite, 10); // xMin (bbox is advisory; not relied on below)
+        push16(&mut composite, 20); // yMin
+        push16(&mut composite, 110); // xMax
+        push16(&mut composite, 120); // yMax
+                                     // One component: ARG_1_AND_2_ARE_WORDS | ARGS_ARE_XY_VALUES, dx/dy
+                                     // as i16 words, no scale bits (identity 2×2), last component.
+        push16(&mut composite, 0x0001 | 0x0002);
+        push16(&mut composite, 1); // component glyphIndex: gid 1, the triangle
+        push16(&mut composite, 10i16 as u16); // dx
+        push16(&mut composite, 20i16 as u16); // dy
+
+        let face = SfntFace::parse(
+            synth_font_with_glyphs(&[Vec::new(), triangle_glyf(), composite]),
+            0,
+        )
+        .unwrap();
+        let outline = face.glyph_outline(2).unwrap();
+        assert_eq!(
+            outline.commands.first(),
+            Some(&OutlineCommand::MoveTo { x: 10.0, y: 20.0 }),
+            "the component's own (0, 0) start point must land at the composite's (dx, dy)"
+        );
+        assert_eq!(outline.ink_bounds.min_x, 10.0);
+        assert_eq!(outline.ink_bounds.min_y, 20.0);
+        assert_eq!(outline.ink_bounds.max_x, 110.0);
+        assert_eq!(outline.ink_bounds.max_y, 120.0);
+    }
+
+    /// Pins the composite transform's exact field orientation — `x' = a*x +
+    /// c*y + tx`, `y' = b*x + d*y + ty` — with a deliberately non-symmetric,
+    /// non-diagonal `WE_HAVE_A_TWO_BY_TWO` matrix (`a=0, b=1, c=-1, d=0`,
+    /// i.e. `x'=-y, y'=x`): every real Lato composite this decoder's own
+    /// oracle-parity test (`sfnt_oracle.rs`'s
+    /// `composite_glyph_outline_parity_for_lato_colon_and_semicolon`)
+    /// checks only ever uses a plain `(dx, dy)` offset with an *identity*
+    /// linear part (no scale/2×2 bits at all) — a transposed `a`/`b`/`c`/`d`
+    /// reading would pass that oracle check silently. Also exercises
+    /// `SCALED_COMPONENT_OFFSET`: the stored `(dx, dy) = (10, 0)` must
+    /// itself be run through the *same* matrix before translating, not
+    /// used as a raw offset.
+    #[test]
+    fn composite_glyph_two_by_two_matrix_and_scaled_offset_match_the_spec_s_orientation() {
+        let mut composite = Vec::new();
+        push16(&mut composite, (-1i16) as u16); // numberOfContours: composite
+        push16(&mut composite, 0); // xMin (bbox is advisory)
+        push16(&mut composite, 0); // yMin
+        push16(&mut composite, 0); // xMax
+        push16(&mut composite, 0); // yMax
+                                   // ARG_1_AND_2_ARE_WORDS | ARGS_ARE_XY_VALUES | WE_HAVE_A_TWO_BY_TWO
+                                   // | SCALED_COMPONENT_OFFSET, last component.
+        push16(&mut composite, 0x0001 | 0x0002 | 0x0080 | 0x0800);
+        push16(&mut composite, 1); // component glyphIndex: gid 1, the triangle
+        push16(&mut composite, 10i16 as u16); // dx
+        push16(&mut composite, 0); // dy
+        push16(&mut composite, 0); // a = 0.0 (F2Dot14)
+        push16(&mut composite, 16384); // b = 1.0 (F2Dot14)
+        push16(&mut composite, (-16384i16) as u16); // c = -1.0 (F2Dot14)
+        push16(&mut composite, 0); // d = 0.0 (F2Dot14)
+
+        let face = SfntFace::parse(
+            synth_font_with_glyphs(&[Vec::new(), triangle_glyf(), composite]),
+            0,
+        )
+        .unwrap();
+        let outline = face.glyph_outline(2).unwrap();
+        // Triangle corners (0,0)->(100,0)->(0,100). The matrix sends
+        // (x,y) -> (-y, x); the *scaled* offset is the matrix applied to
+        // (10, 0) -> (0, 10), added after.
+        let mut points: Vec<(f32, f32)> = outline
+            .commands
+            .iter()
+            .filter_map(|c| match *c {
+                OutlineCommand::MoveTo { x, y } | OutlineCommand::LineTo { x, y } => Some((x, y)),
+                OutlineCommand::QuadTo { .. } | OutlineCommand::Close => None,
+            })
+            .collect();
+        points.truncate(3); // drop the triangle's own closing repeat (last == first)
+        assert_eq!(points, vec![(0.0, 10.0), (0.0, 110.0), (-100.0, 10.0)]);
+    }
+
+    #[test]
+    fn composite_glyph_nested_past_the_depth_limit_is_a_typed_error() {
+        // A self-referential composite — gid 1's only component is gid 1
+        // itself — can never terminate; `MAX_COMPOSITE_DEPTH` must cut it
+        // off with a typed error rather than recursing until the stack
+        // overflows.
+        let mut glyf = Vec::new();
+        push16(&mut glyf, (-1i16) as u16);
+        push16(&mut glyf, 0);
+        push16(&mut glyf, 0);
+        push16(&mut glyf, 50);
+        push16(&mut glyf, 50);
+        push16(&mut glyf, 0x0001 | 0x0002); // dx/dy as words, ARGS_ARE_XY_VALUES
+        push16(&mut glyf, 1); // component glyphIndex: itself
+        push16(&mut glyf, 0); // dx
+        push16(&mut glyf, 0); // dy
+        let face = SfntFace::parse(synth_font(&glyf), 0).unwrap();
+        assert_eq!(
+            face.glyph_outline(1),
+            Err(SfntError::Malformed("composite glyph nested too deep"))
+        );
+    }
+
+    #[test]
+    fn composite_glyph_truncated_mid_record_is_a_typed_error_not_a_garbage_read() {
+        // One component sets `MORE_COMPONENTS`, claiming a second follows —
+        // but the glyph's own `loca`-recorded length ends exactly where
+        // that claim is made, with no second record's bytes actually
+        // present. Without a bounds check scoped to this glyph's own
+        // length (not just the whole file), the next read would silently
+        // consume bytes belonging to whatever comes after `glyf` in the
+        // file and return a bogus-but-not-`Err` component instead of this
+        // typed rejection.
+        let mut composite = Vec::new();
+        push16(&mut composite, (-1i16) as u16); // numberOfContours: composite
+        push16(&mut composite, 0);
+        push16(&mut composite, 0);
+        push16(&mut composite, 50);
+        push16(&mut composite, 50);
+        // ARG_1_AND_2_ARE_WORDS | ARGS_ARE_XY_VALUES | MORE_COMPONENTS (lies).
+        push16(&mut composite, 0x0001 | 0x0002 | 0x0020);
+        push16(&mut composite, 1); // component glyphIndex: gid 1, the triangle
+        push16(&mut composite, 0); // dx
+        push16(&mut composite, 0); // dy
+                                   // No second component record — the glyph's own data ends here.
+
+        let face = SfntFace::parse(
+            synth_font_with_glyphs(&[Vec::new(), triangle_glyf(), composite]),
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            face.glyph_outline(2),
+            Err(SfntError::Malformed("composite component record truncated"))
+        );
+    }
+
+    /// `MAX_COMPOSITE_DEPTH` bounds nesting depth but not fan-out — many
+    /// sibling components at one level via repeated `MORE_COMPONENTS`
+    /// never nest at all, so depth alone would let this through.
+    /// `MAX_COMPOSITE_COMPONENTS` is the budget that actually catches it:
+    /// one component short of the limit decodes cleanly (pinning the
+    /// boundary, not just "some large number eventually errors"), and one
+    /// component over it is the typed rejection.
+    fn composite_with_n_sibling_components(n: u16) -> Vec<u8> {
+        let mut composite = Vec::new();
+        push16(&mut composite, (-1i16) as u16); // numberOfContours: composite
+        push16(&mut composite, 0);
+        push16(&mut composite, 0);
+        push16(&mut composite, 50);
+        push16(&mut composite, 50);
+        for i in 0..n {
+            let more = if i + 1 < n { 0x0020 } else { 0 }; // MORE_COMPONENTS
+            push16(&mut composite, 0x0001 | 0x0002 | more);
+            push16(&mut composite, 1); // component glyphIndex: gid 1, the triangle
+            push16(&mut composite, i); // dx (distinct per sibling)
+            push16(&mut composite, 0); // dy
+        }
+        composite
+    }
+
+    #[test]
+    fn composite_glyph_at_the_component_budget_decodes_every_sibling() {
+        let composite = composite_with_n_sibling_components(MAX_COMPOSITE_COMPONENTS as u16);
+        let face = SfntFace::parse(
+            synth_font_with_glyphs(&[Vec::new(), triangle_glyf(), composite]),
+            0,
+        )
+        .unwrap();
+        let outline = face.glyph_outline(2).unwrap();
+        let move_tos = outline
+            .commands
+            .iter()
+            .filter(|c| matches!(c, OutlineCommand::MoveTo { .. }))
+            .count();
+        assert_eq!(move_tos as u32, MAX_COMPOSITE_COMPONENTS);
+    }
+
+    #[test]
+    fn composite_glyph_one_sibling_past_the_component_budget_is_a_typed_error() {
+        let composite = composite_with_n_sibling_components(MAX_COMPOSITE_COMPONENTS as u16 + 1);
+        let face = SfntFace::parse(
+            synth_font_with_glyphs(&[Vec::new(), triangle_glyf(), composite]),
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            face.glyph_outline(2),
+            Err(SfntError::Malformed(
+                "composite glyph has too many components"
+            ))
+        );
     }
 
     #[test]

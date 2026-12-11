@@ -13,6 +13,9 @@ use std::sync::Arc;
 use mikui_text::{OutlineCommand, SfntFace};
 
 const ABEL: &[u8] = include_bytes!("fixtures/abel/Abel-Regular.ttf");
+const LATO_REGULAR: &[u8] = include_bytes!("fixtures/lato/Lato-Regular.ttf");
+const LATO_MEDIUM: &[u8] = include_bytes!("fixtures/lato/Lato-Medium.ttf");
+const LATO_BOLD: &[u8] = include_bytes!("fixtures/lato/Lato-Bold.ttf");
 
 fn ours() -> SfntFace {
     SfntFace::parse(Arc::from(ABEL.to_vec().into_boxed_slice()), 0).expect("Abel decodes")
@@ -20,6 +23,22 @@ fn ours() -> SfntFace {
 
 fn oracle() -> ttf_parser::Face<'static> {
     ttf_parser::Face::parse(ABEL, 0).expect("ttf-parser parses Abel")
+}
+
+fn ours_face(bytes: &'static [u8]) -> SfntFace {
+    SfntFace::parse(Arc::from(bytes.to_vec().into_boxed_slice()), 0).expect("Lato decodes")
+}
+
+fn oracle_face(bytes: &'static [u8]) -> ttf_parser::Face<'static> {
+    ttf_parser::Face::parse(bytes, 0).expect("ttf-parser parses Lato")
+}
+
+fn lato_ours() -> SfntFace {
+    ours_face(LATO_REGULAR)
+}
+
+fn lato_oracle() -> ttf_parser::Face<'static> {
+    oracle_face(LATO_REGULAR)
 }
 
 /// Collects an outline into two rotation-invariant multisets: the on-curve
@@ -118,6 +137,100 @@ fn outline_extraction_parity_for_m_a_g() {
         assert_eq!(a.closes, b.closes, "{ch}: close count differs");
         assert_eq!(a.anchors, b.anchors, "{ch}: on-curve anchor points differ");
         assert_eq!(a.controls, b.controls, "{ch}: control points differ");
+    }
+}
+
+/// #660: Lato's `:` and `;` are composite glyphs (two `period`-component
+/// references each) — previously an explicit, typed decline
+/// (`SfntError::CompositeGlyph`) that degraded the whole glyph to the
+/// bitmap-fallback rendering lane, never reaching the outline hinter at
+/// all. This is the oracle-parity proof that the new composite decoder
+/// (`SfntFace::glyph_outline`'s own doc) resolves them to the *exact* same
+/// geometry `ttf-parser`'s independent composite-flattening produces —
+/// same anchor/control points, same contour/close counts — not merely
+/// "decodes without error."
+///
+/// Widened past `:`/`;` alone (a later review's own follow-up): composite
+/// decoding reaches every composite glyph in Lato, not just these two —
+/// accented Latin-1 letters (`é`, `ñ`, `ü`, …; each a base glyph plus an
+/// accent component) and the layout-synthesized ellipsis `…` all moved
+/// from the bitmap-fallback lane to Slug by this same change, across every
+/// bundled Lato weight (Regular/Medium/Bold don't necessarily share
+/// identical component structure). ASCII + Latin-1 supplement is swept
+/// unconditionally (`glyph_index` returning `None` for an unmapped
+/// codepoint is a legitimate skip, not a silent pass).
+#[test]
+fn composite_glyph_outline_parity_for_lato_colon_and_semicolon() {
+    let ours = lato_ours();
+    let oracle = lato_oracle();
+    for ch in [':', ';'] {
+        let a = ours_sets(&ours, ch);
+        let b = oracle_sets(&oracle, ch);
+        assert_eq!(a.moves, b.moves, "{ch}: contour count differs");
+        assert_eq!(a.closes, b.closes, "{ch}: close count differs");
+        assert_eq!(a.anchors, b.anchors, "{ch}: on-curve anchor points differ");
+        assert_eq!(a.controls, b.controls, "{ch}: control points differ");
+    }
+}
+
+#[test]
+fn composite_glyph_outline_parity_across_ascii_latin1_and_ellipsis_for_every_lato_weight() {
+    let chars: Vec<char> = (0x20u32..=0x7eu32)
+        .chain(0xa0u32..=0xffu32)
+        .chain(std::iter::once(0x2026u32)) // '…'
+        .filter_map(char::from_u32)
+        .collect();
+
+    for (weight, bytes) in [
+        ("Regular", LATO_REGULAR),
+        ("Medium", LATO_MEDIUM),
+        ("Bold", LATO_BOLD),
+    ] {
+        let ours = ours_face(bytes);
+        let oracle = oracle_face(bytes);
+        for &ch in &chars {
+            let (Some(our_gid), Some(their_gid)) =
+                (ours.glyph_index(ch), oracle.glyph_index(ch).map(|g| g.0))
+            else {
+                continue;
+            };
+            // A blank glyph (space, non-breaking space, soft hyphen in some
+            // fonts, …) has no outline at all — `ttf_parser::outline_glyph`
+            // returns `None` for one rather than calling the builder, so
+            // `oracle_sets`'s own `.expect` would panic on it. Composite
+            // decoding has nothing to say about a glyph with no contours;
+            // skip it once *our* decoder agrees it's blank (a mismatch
+            // where we see ink and the oracle doesn't would still show up
+            // as a geometry diff below, since only an *agreed*-blank glyph
+            // is skipped here).
+            if ours
+                .glyph_outline(our_gid)
+                .unwrap_or_else(|e| panic!("Lato-{weight} {ch:?} must decode: {e}"))
+                .commands
+                .is_empty()
+            {
+                continue;
+            }
+            let _ = their_gid;
+            let a = ours_sets(&ours, ch);
+            let b = oracle_sets(&oracle, ch);
+            assert_eq!(
+                a.moves, b.moves,
+                "Lato-{weight} {ch:?}: contour count differs"
+            );
+            assert_eq!(
+                a.closes, b.closes,
+                "Lato-{weight} {ch:?}: close count differs"
+            );
+            assert_eq!(
+                a.anchors, b.anchors,
+                "Lato-{weight} {ch:?}: on-curve anchor points differ"
+            );
+            assert_eq!(
+                a.controls, b.controls,
+                "Lato-{weight} {ch:?}: control points differ"
+            );
+        }
     }
 }
 

@@ -33,9 +33,15 @@ parses a variable font's default (Regular) instance without complaint. The
 actual blocker, confirmed by decoding each font's real default instance
 with this exact decoder: Inter's and Geist's `i`, `j`, and `·` (U+00B7,
 used in this fixture's "3 members · 2 pending invites") are **composite**
-`glyf` glyphs (a dotless base + a shared dot component) — rejected with
-`SfntError::CompositeGlyph`, the decoder's typed "not supported" error
-([`crate::sfnt::SfntError`]), not a parse failure of the file as a whole.
+`glyf` glyphs (a dotless base + a shared dot component) — at the time,
+rejected with `SfntError::CompositeGlyph`, the decoder's typed "not
+supported" error ([`crate::sfnt::SfntError`]), not a parse failure of the
+file as a whole. #660 added composite-glyph decoding for the common
+explicit-offset component shape (not yet point-matching placement), which
+may or may not be the shape Inter's/Geist's own dotted-letter components
+use — neither font was re-decoded to check. Inter/Geist weren't swapped
+back in regardless, since Lato's shape match and the other rationale
+below still stand on their own.
 
 Lato's static `Lato-Regular.ttf` is a `glyf`-only, non-CFF TrueType build
 with a Windows-BMP `cmap` format-4 subtable, and every glyph the canvas-pane

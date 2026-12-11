@@ -189,7 +189,17 @@ fn hinting_never_collapses_or_inverts_two_touched_heights() {
         for ch in ('A'..='Z')
             .chain('a'..='z')
             .chain('0'..='9')
-            .chain(['*', '#'])
+            // #660: ':'/';'/'é'/'ñ'/'ü'/'…' are composite glyphs in Lato
+            // (':'/';' are two `period` components; the accented letters
+            // are a base letter plus an accent; '…' is three dots) —
+            // previously an unconditional `glyph_outline` panic here,
+            // decodable only once composite-glyph decoding landed. '=' is
+            // a plain simple glyph (verified against a raw
+            // `numberOfContours` read, not just "decodes without error")
+            // and was always decodable; it's swept alongside the others
+            // only because it's one of the user's own named repro
+            // characters, not because this change touches it.
+            .chain(['*', '#', ':', ';', '=', 'é', 'ñ', 'ü', '…'])
         {
             let Some(glyph_id) = face.glyph_index(ch) else {
                 continue;
@@ -257,7 +267,7 @@ fn full_mode_never_collapses_or_inverts_two_touched_x_extrema() {
     for ch in ('A'..='Z')
         .chain('a'..='z')
         .chain('0'..='9')
-        .chain(['*', '#'])
+        .chain(['*', '#', ':', ';', '=', 'é', 'ñ', 'ü', '…'])
     {
         let Some(glyph_id) = face.glyph_index(ch) else {
             continue;
@@ -329,7 +339,7 @@ fn hinting_is_unaffected_by_a_contour_s_own_closing_repeat() {
         for ch in ('A'..='Z')
             .chain('a'..='z')
             .chain('0'..='9')
-            .chain(['*', '#'])
+            .chain(['*', '#', ':', ';', '=', 'é', 'ñ', 'ü', '…'])
         {
             let Some(glyph_id) = face.glyph_index(ch) else {
                 continue;
@@ -441,7 +451,7 @@ fn hinting_is_unaffected_by_which_on_curve_vertex_a_contour_starts_at() {
     for ch in ('A'..='Z')
         .chain('a'..='z')
         .chain('0'..='9')
-        .chain(['*', '#'])
+        .chain(['*', '#', ':', ';', '=', 'é', 'ñ', 'ü', '…'])
     {
         let Some(glyph_id) = face.glyph_index(ch) else {
             continue;
@@ -692,6 +702,143 @@ fn hinting_keeps_an_o_s_top_and_bottom_strokes_the_same_width_as_each_other() {
                     "Full 'O' at {size_px}px: right stroke {right_px}px must match left stroke \
                      {left_px}px"
                 );
+            }
+        }
+    }
+}
+
+/// Each contour's own ink y-range (`min, max`), in contour order —
+/// `':'`/`';'` each have two or three stacked contours (two round dots, or
+/// a dot plus a comma-tail), and `'='` has two stacked horizontal bars;
+/// this is what "stayed separate" below actually measures, per contour,
+/// rather than the whole glyph's single outer bounding box (which two
+/// adjacent-but-distinct features could share without ever touching).
+fn contour_y_ranges(outline: &GlyphOutline) -> Vec<(f32, f32)> {
+    let mut ranges = Vec::new();
+    let mut current: Option<(f32, f32)> = None;
+    for cmd in &outline.commands {
+        match *cmd {
+            OutlineCommand::MoveTo { y, .. } | OutlineCommand::LineTo { y, .. } => {
+                current = Some(match current {
+                    Some((lo, hi)) => (lo.min(y), hi.max(y)),
+                    None => (y, y),
+                });
+            }
+            OutlineCommand::QuadTo { cy, y, .. } => {
+                current = Some(match current {
+                    Some((lo, hi)) => (lo.min(cy).min(y), hi.max(cy).max(y)),
+                    None => (cy.min(y), cy.max(y)),
+                });
+            }
+            OutlineCommand::Close => {
+                if let Some(range) = current.take() {
+                    ranges.push(range);
+                }
+            }
+            _ => unreachable!("outline decoder only ever emits the four variants above"),
+        }
+    }
+    ranges
+}
+
+/// #660 acceptance: render `:`, `;` and `=` (every multi-dot/multi-bar
+/// glyph the issue's own repro named) at a spread of common text sizes and
+/// assert their stacked features — `:`'s two dots, `;`'s dot and
+/// comma-tail, `='s two bars — stay separate (no two adjacent features'
+/// hinted y-ranges ever overlap or touch) and in their original top-to-
+/// bottom order, across every hinted mode. This is the render-adjacent
+/// invariant the issue described a `pair_stems` same-contour bug breaking
+/// — the actual root cause (composite-glyph decoding, see
+/// `SfntFace::glyph_outline`'s own doc and `sfnt_oracle.rs`'s
+/// `composite_glyph_outline_parity_for_lato_colon_and_semicolon`) is a
+/// decode-time fix, but this is the guard against a *hinting-time*
+/// regression doing the same visible damage to these specific glyphs once
+/// they actually reach `hint_outline_with_zones` for the first time.
+#[test]
+fn colon_semicolon_and_equals_keep_their_stacked_features_separate_and_ordered() {
+    let face = face();
+    let units_per_em = face.units_per_em() as f32;
+    let zones = face.blue_zones();
+    let sizes: [f32; 9] = [8.0, 9.0, 10.0, 12.0, 13.0, 16.0, 20.0, 24.0, 48.0];
+
+    for ch in [':', ';', '='] {
+        let glyph_id = face
+            .glyph_index(ch)
+            .unwrap_or_else(|| panic!("{ch:?} must be mapped in Lato"));
+        let outline = face
+            .glyph_outline(glyph_id)
+            .unwrap_or_else(|e| panic!("{ch:?} must decode: {e}"));
+        let original_ranges = contour_y_ranges(&outline);
+        assert!(
+            original_ranges.len() >= 2,
+            "{ch:?}: expected at least two stacked contours (its whole point), got {}",
+            original_ranges.len()
+        );
+        let mut original_order: Vec<usize> = (0..original_ranges.len()).collect();
+        original_order.sort_by(|&a, &b| original_ranges[a].0.total_cmp(&original_ranges[b].0));
+
+        for mode in HINTED_MODES {
+            for &size_px in &sizes {
+                let scale = size_px / units_per_em;
+                let hinted =
+                    mikui_text::hint_outline_with_zones(&outline, scale, mode, Some(zones));
+                let hinted_ranges = contour_y_ranges(&hinted);
+                assert_eq!(
+                    hinted_ranges.len(),
+                    original_ranges.len(),
+                    "{mode:?} {ch:?} at {size_px}px: contour count changed by hinting"
+                );
+
+                let mut hinted_order: Vec<usize> = (0..hinted_ranges.len()).collect();
+                hinted_order.sort_by(|&a, &b| hinted_ranges[a].0.total_cmp(&hinted_ranges[b].0));
+                assert_eq!(
+                    original_order, hinted_order,
+                    "{mode:?} {ch:?} at {size_px}px: stacked features' top-to-bottom order \
+                     changed post-hint"
+                );
+
+                for pair in hinted_order.windows(2) {
+                    let (_, upper_max) = hinted_ranges[pair[0]];
+                    let (lower_min, _) = hinted_ranges[pair[1]];
+                    let gap_px = (lower_min - upper_max) * scale;
+                    assert!(
+                        gap_px > 0.0,
+                        "{mode:?} {ch:?} at {size_px}px: two stacked features merged or \
+                         overlapped post-hint (gap {gap_px}px) — the exact visual defect #660 \
+                         described"
+                    );
+                }
+
+                // "At the right position" (the user's own acceptance
+                // wording, not just "separate"): each feature's hinted
+                // center must stay within a grid-fit-sized tolerance of
+                // where its unhinted, scaled-to-pixels center was — a
+                // justified bound, not an exact match, since every hinted
+                // mode deliberately moves ink onto the pixel grid. Both
+                // `original_ranges` and `hinted_ranges` already come from
+                // the same composite-decoded `outline` (decode happens
+                // once, above, outside every `mode`/`size_px` loop), so
+                // this specifically guards against *hinting-time* drift —
+                // a grid-fit pass nudging a feature somewhere its own
+                // geometry doesn't justify — not a decode-time defect in
+                // the composite transform itself (a transposed or dropped
+                // `dx`/`dy` would show up as a geometry mismatch in
+                // `sfnt_oracle.rs`'s oracle-parity tests instead, since
+                // those compare the undistorted decoded outline directly).
+                const MAX_HINT_SHIFT_PX: f32 = 1.5;
+                for (i, &(orig_lo, orig_hi)) in original_ranges.iter().enumerate() {
+                    let (hinted_lo, hinted_hi) = hinted_ranges[i];
+                    let orig_center_px = (orig_lo + orig_hi) * 0.5 * scale;
+                    let hinted_center_px = (hinted_lo + hinted_hi) * 0.5 * scale;
+                    let shift_px = (hinted_center_px - orig_center_px).abs();
+                    assert!(
+                        shift_px <= MAX_HINT_SHIFT_PX,
+                        "{mode:?} {ch:?} at {size_px}px: stacked feature {i}'s hinted center \
+                         ({hinted_center_px}px) moved {shift_px}px from its unhinted, \
+                         scaled position ({orig_center_px}px) — past a single grid-fit's \
+                         justified tolerance of {MAX_HINT_SHIFT_PX}px"
+                    );
+                }
             }
         }
     }

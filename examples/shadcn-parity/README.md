@@ -567,14 +567,19 @@ brought `native-showcase` onto the same Lato fixture too
 (`examples/host-embed-wgpu` is the one native example still on Abel).
 Lato is a non-condensed,
 general-purpose sans and a much closer shape match. The issue's suggested
-Inter/Geist were ruled out — `mikui-text`'s narrow SFNT decoder (ADR 0002's
-"own the stack") rejects composite `glyf` glyphs, and both faces' default
-instances render their `i`, `j`, and `·` (U+00B7, used in this fixture's
-"3 members · 2 pending invites") as composite glyphs, confirmed by
-decoding each one with this exact decoder. Lato's static build decodes
-entirely through that decoder for every glyph this fixture renders (see
-`crates/text/tests/fixtures/lato/PROVENANCE.md` and
-`sfnt_lato.rs`). `tokens.css`'s `--font-sans` now self-hosts these same
+Inter/Geist were ruled out — at the time, `mikui-text`'s narrow SFNT
+decoder (ADR 0002's "own the stack") rejected composite `glyf` glyphs
+outright, and both faces' default instances render their `i`, `j`, and `·`
+(U+00B7, used in this fixture's "3 members · 2 pending invites") as
+composite glyphs, confirmed by decoding each one with this exact decoder.
+Lato's static build decodes entirely through that decoder for every glyph
+this fixture renders (see `crates/text/tests/fixtures/lato/PROVENANCE.md`
+and `sfnt_lato.rs`). #660 later added composite-glyph decoding for the
+common explicit-offset component shape (not point-matching placement),
+which may or may not be the shape Inter's/Geist's own dotted-letter
+components use — neither font was re-decoded to check. Inter/Geist
+weren't revisited regardless, since Lato's shape match was the deciding
+factor either way. `tokens.css`'s `--font-sans` now self-hosts these same
 Lato files for the DOM and `shadcn.html` reference panes too (not the
 system-font stack originally pinned from shadcn/ui's own registry
 source), so all three panes render identical glyphs while other parity
