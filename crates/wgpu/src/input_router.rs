@@ -465,7 +465,19 @@ impl InputRouter {
     /// don't; [`InputRouter::push_overlay_with_trigger`] does).
     pub fn pop_overlay_with_trigger(&mut self) -> Option<(NodeId, Option<NodeId>)> {
         let popped = self.modal_stack.pop()?;
-        self.trap_focus = None;
+        // Restore the Tab-trap position onto the popped entry's own
+        // trigger — e.g. the dialog button a popover was opened from —
+        // so closing a *nested* non-modal entry hands focus back to
+        // exactly where it was before the push cleared it, rather than
+        // leaving `trapped_focus_node` stranded at `None` (review: #271
+        // PR, request-changes round 2). Only when `trigger` is still one
+        // of the now-topmost entry's own owned controls: a modal
+        // (`push_modal` never tracks a trigger) or a trigger that isn't
+        // part of whatever is newly topmost (stack now empty, or an
+        // unrelated entry) must not resurrect a stale Tab-trap position.
+        self.trap_focus = popped
+            .trigger
+            .filter(|trigger| self.modal_stack.top_owned().contains(trigger));
         if self
             .pointer
             .armed()
@@ -733,9 +745,30 @@ impl InputRouter {
     /// reach this host, so the pending activation is cancelled outright
     /// rather than left armed for a possibly-stale release to resurrect
     /// (review P2#2).
+    ///
+    /// Also the production wiring for #271's focus-loss dismissal leg
+    /// (review: #271 PR, request-changes round 2) — losing the whole
+    /// window/document's focus is exactly "focus left every known
+    /// control" ([`InputRouter::notify_focus_moved`]`(None)`), which
+    /// `DismissOn::popover`'s own `focus_loss` opts into and
+    /// `DismissOn::modal` never does. Loops the same way
+    /// `decide_tab_press` cascades through several non-modal entries
+    /// that have nothing to hand focus to: one window losing focus can
+    /// legitimately dismiss more than one stacked popover-style entry,
+    /// stopping the instant a modal (or an entry that opted out) is
+    /// topmost. Each dismissal queues onto `last_dismissed` the same way
+    /// as every other internal dismissal path, so a bound
+    /// [`crate::components::OverlayBinding`]'s own
+    /// `sync_after_route` — already called after every `route`/
+    /// `route_key_with_hits` — picks it up with no further wiring.
     pub fn route_focus_lost(&mut self) -> RouteOutcome {
+        // Same event-granularity staleness bound as `route_pointer_input`'s
+        // own clear — a `wasm32` DOM host calls this directly, bypassing
+        // `route`'s own clear.
+        self.last_dismissed.clear();
         self.pointer.cancel();
         self.gesture_owned = false;
+        while self.notify_focus_moved(None).is_some() {}
         RouteOutcome::ignored()
     }
 
@@ -2495,6 +2528,175 @@ mod tests {
             "focus moving to an unrelated node dismisses the popover"
         );
         assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
+    }
+
+    // ---- review (#271 PR, request-changes round 2): focus-loss dismissal
+    // must actually be wired to a real focus event, not just reachable via
+    // `notify_focus_moved` with no production caller. ----
+
+    #[test]
+    fn window_focus_loss_dismisses_a_popover_via_the_shared_policy() {
+        let mut router = InputRouter::new();
+        router.push_overlay(
+            NodeId::from_raw(1, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+        );
+        router.route(&WindowEvent::Focused(false), &[], 1.0);
+        assert!(
+            router.top_modal().is_none(),
+            "losing window focus must dismiss a popover-style overlay \
+             through the shared focus-loss policy, not just cancel \
+             pointer state"
+        );
+    }
+
+    #[test]
+    fn window_focus_loss_never_dismisses_a_modal() {
+        let mut router = InputRouter::new();
+        router.push_modal(NodeId::from_raw(1, 0), dialog_panel_rect(), vec![]);
+        router.route(&WindowEvent::Focused(false), &[], 1.0);
+        assert_eq!(
+            router.top_modal(),
+            Some(NodeId::from_raw(1, 0)),
+            "a modal's own Tab focus trap means it never dismisses on \
+             focus loss — DismissOn::modal opts out of this leg"
+        );
+    }
+
+    #[test]
+    fn window_focus_loss_cascades_through_every_stacked_popover() {
+        let mut router = InputRouter::new();
+        router.push_overlay(
+            NodeId::from_raw(1, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+        );
+        router.push_overlay(
+            NodeId::from_raw(2, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+        );
+        router.route(&WindowEvent::Focused(false), &[], 1.0);
+        assert!(
+            router.top_modal().is_none(),
+            "one window losing focus dismisses every stacked popover-\
+             style entry, the same cascade decide_tab_press already does \
+             for a Tab press — not just the topmost one"
+        );
+    }
+
+    #[test]
+    fn window_focus_loss_queues_the_dismissal_for_a_bound_overlays_sync() {
+        let mut router = InputRouter::new();
+        router.push_overlay_with_trigger(
+            NodeId::from_raw(1, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            NodeId::from_raw(2, 0),
+        );
+        router.route(&WindowEvent::Focused(false), &[], 1.0);
+        assert_eq!(
+            router.take_dismissed(),
+            Some((NodeId::from_raw(1, 0), Some(NodeId::from_raw(2, 0)))),
+            "a focus-loss dismissal must queue onto last_dismissed the \
+             same as every other internal dismissal path, so a bound \
+             OverlayBinding's own sync_after_route — already called \
+             after every route()/route_key_with_hits() call — picks it \
+             up with no further wiring"
+        );
+    }
+
+    // ---- review (#271 PR, request-changes round 2): popping a nested
+    // non-modal entry must restore the parent's own Tab-trap position to
+    // the trigger it was opened from, not strand it at None. ----
+
+    #[test]
+    fn escape_dismissing_a_nested_popover_restores_the_dialogs_trap_focus_to_its_trigger() {
+        let mut router = InputRouter::new();
+        let trigger = NodeId::from_raw(10, 0);
+        router.push_modal(NodeId::from_raw(1, 0), dialog_panel_rect(), vec![trigger]);
+        let entries = vec![button_at(
+            10,
+            Rect::new(Point::new(210.0, 210.0), Size::new(40.0, 20.0)),
+        )];
+        router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert_eq!(router.trapped_focus_node(), Some(trigger));
+
+        // Opening a popover from the now-focused trigger clears the trap
+        // — it's scoped to whatever is topmost, and the popover just
+        // became that (`push_overlay_entry`'s own doc).
+        router.push_overlay_with_trigger(
+            NodeId::from_raw(2, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            trigger,
+        );
+        assert_eq!(router.trapped_focus_node(), None);
+
+        let escape = router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Escape),
+            ElementState::Pressed,
+            false,
+            &[],
+        );
+        assert!(escape.routed.is_consumed());
+        assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(trigger),
+            "closing the nested popover must restore the dialog's own \
+             Tab-trap position to the trigger it was opened from, not \
+             leave it stranded at None — keyboard activation (e.g. \
+             Enter/Space on whatever trapped_focus_node reports) must \
+             still target the trigger"
+        );
+    }
+
+    #[test]
+    fn popping_an_overlay_whose_trigger_is_not_owned_by_the_newly_topmost_entry_does_not_restore_it(
+    ) {
+        let mut router = InputRouter::new();
+        let unrelated_trigger = NodeId::from_raw(99, 0);
+        // A dialog underneath that does *not* own `unrelated_trigger` —
+        // e.g. the popover was opened from a HUD control outside any
+        // dialog, and a modal happened to open on top of it afterward.
+        router.push_modal(
+            NodeId::from_raw(1, 0),
+            dialog_panel_rect(),
+            vec![NodeId::from_raw(10, 0)],
+        );
+        router.push_overlay_with_trigger(
+            NodeId::from_raw(2, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            unrelated_trigger,
+        );
+        router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Escape),
+            ElementState::Pressed,
+            false,
+            &[],
+        );
+        assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
+        assert_eq!(
+            router.trapped_focus_node(),
+            None,
+            "the trigger isn't part of the newly-topmost dialog's own \
+             owned set, so restoring it would wrongly let Tab-trap \
+             cycling land on a node this dialog doesn't own"
+        );
     }
 
     #[test]
