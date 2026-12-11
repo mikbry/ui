@@ -2383,12 +2383,15 @@ mod tests {
     /// content-height gap #518 found — walks `canvas_root(true)` at the
     /// exact 900x1000 viewport `webgpu-smoke.mjs`'s checks 22/24 already
     /// use, and pins each top-level row's own height against either the
-    /// DOM pane's real CSS recipe for it, or (where no such recipe exists)
-    /// the walker's own deliberately-chosen value — the same pinned-exact-
-    /// pixel style #432/#528/#580's own fixture edits already use
-    /// elsewhere in this file, not a live `mikui.html` capture here, since
-    /// the whole point is a browser-free regression gate `webgpu-smoke.mjs`
-    /// (browser-dependent) can't give.
+    /// DOM pane's real CSS recipe for it (a genuine parity claim), or —
+    /// for the rows where the walker's current value provably, for a
+    /// documented and currently-unresolved reason, diverges from it — the
+    /// walker's own current value instead, as a regression guard only,
+    /// never mistaken for the former. The same pinned-exact-pixel style
+    /// #432/#528/#580's own fixture edits already use elsewhere in this
+    /// file, not a live `mikui.html` capture here, since the whole point
+    /// is a browser-free regression gate `webgpu-smoke.mjs` (browser-
+    /// dependent) can't give.
     ///
     /// Measured directly against a real `mikui.html?theme=light` render at
     /// this same 900x1000 window (`getBoundingClientRect()` per row, light
@@ -2397,7 +2400,7 @@ mod tests {
     ///
     /// | row               | DOM (mikui.html) | canvas (pre-#525 fix) | canvas (post-fix) |
     /// |-------------------|-------------------|------------------------|---------------------|
-    /// | card              | 198               | 196                    | 196 (unchanged)     |
+    /// | card              | 198               | 196                    | 196 (known gap, see below) |
     /// | button-row        | 36                | 36                     | 36                  |
     /// | input-row         | 180               | 180                    | 180                 |
     /// | scroll-area       | 192               | 192                    | 192 (explicit h-48) |
@@ -2406,35 +2409,64 @@ mod tests {
     /// | slider-row        | 56                | 64                     | 64 (native, kept)   |
     /// | toggle-group-row  | 36                | 32                     | 36 (**this fix**)   |
     ///
-    /// `card`'s 2px gap is sub-pixel font-rasterization accumulation in the
-    /// real browser, not a layout bug either side could "fix": summing this
-    /// exact CSS recipe by hand (`py-6` top 24, the header's `title` 14
-    /// `leading-none`, `gap-2` 8, `description` 21 `text-sm`'s own generic
-    /// line-height, `gap-6` 24, `content` 21, `gap-6` 24, `footer` 36
-    /// `h-9` buttons, `py-6` bottom 24) comes to exactly 196, matching the
-    /// walker, not the 198px DOM capture — well under the 1px tolerance
-    /// this fixture's own tests already use elsewhere (e.g.
-    /// `too_short_rect` above).
+    /// `card`'s 2px gap is **real and understood, not fixed here**:
+    /// `crates/web/styles.css`'s `.card` rule carries a real `border: 1px
+    /// solid var(--border, ...)` (line 18); `examples/shadcn-parity/
+    /// tokens.css`'s global `* { box-sizing: border-box; }` reset means an
+    /// *explicit*-height box (e.g. `button-row`'s `h-9` buttons, `input-
+    /// row`'s `h-9` fields — both of which also carry a real border and
+    /// still match exactly above) absorbs its own border inside that
+    /// stated height, but `.card` sets no explicit height at all — it's
+    /// `auto`-sized from its content — and CSS's auto-height algorithm
+    /// always adds a block's border *outside* its content+padding box
+    /// regardless of `box-sizing` (border-box only changes how an
+    /// *explicit* size is interpreted, never how much extra space `auto`
+    /// gets). That's exactly this gap's 2px: one top + one bottom border.
+    /// Summing the walker's own recipe by hand (`py-6` top 24, the
+    /// header's `title` 14 `leading-none`, `gap-2` 8, `description` 21
+    /// `text-sm`'s own generic line-height, `gap-6` 24, `content` 21,
+    /// `gap-6` 24, `footer` 36 `h-9` buttons, `py-6` bottom 24) comes to
+    /// exactly 196 — the walker's own content+padding total, with no
+    /// border added, confirming the walker (unlike the DOM) never reserves
+    /// space for a Card's border at all.
     ///
-    /// `toggle-row`/`slider-row` are deliberately **not** asserted against
-    /// the DOM column above: both render DOM-side as a bare native `<input
-    /// type="checkbox">`/`<input type="range">` (`crates/web/src/
-    /// render.rs`'s `render_toggle`/`render_slider`) with no explicit CSS
-    /// `height` of its own (`crates/web/styles.css`'s `.toggle-input`/
-    /// `.slider` rules set `accent-color`/`cursor`/`width` only) — their
-    /// real rendered height is whatever the host browser's own native
-    /// widget chrome happens to be, which varies by platform/engine/
-    /// version and has no principled "correct" pixel value the canvas
-    /// walker could converge on. This is the exact same structural (not
-    /// CSS) divergence `examples/shadcn-parity/parity-targets.mjs`'s own
-    /// `NOT_COMPARABLE` list already documents for `switch`/`slider` in
-    /// the (separate) DOM-vs-shadcn comparison — the canvas-vs-DOM axis
-    /// this issue adds hits the identical wall for the identical reason.
-    /// The assertions below instead pin the walker's own deliberately-
-    /// chosen track heights (`crate::components::toggle`'s `24.0` default
-    /// height, `crate::components::slider::DEFAULT_HEIGHT_PX`'s `24.0`),
-    /// guarding against an accidental *regression* in those without
-    /// claiming DOM parity they structurally cannot have.
+    /// Fixing this for real means `mikui-layout`'s auto-height sizing
+    /// would need to know a node's border width and add it outside the
+    /// content+padding box the way CSS does — but `crates/layout/src/`
+    /// has **no border-width concept whatsoever** today, for any node
+    /// kind, not just `Card` (grepped for `border_width`/`stroke_width`:
+    /// zero hits) — a Card's border lives purely in
+    /// `crate::theme::CardStyle`/`crate::components::card`, a renderer/
+    /// theme concept the layout engine never sees. Teaching the layout
+    /// engine about border width at all is a cross-cutting box-model
+    /// change (affecting every `Card` consumer in this workspace, not
+    /// just this fixture), well past this issue's own bisect-and-fix-the-
+    /// CSS-recipe-divergences scope. Tracked here, explicitly, as a real
+    /// known gap rather than asserted as (false) DOM parity or waved off
+    /// as noise — the assertion below pins the walker's own current,
+    /// internally-consistent value (196) as a regression guard only.
+    ///
+    /// `toggle-row`/`slider-row` are a *different* kind of gap, and also
+    /// deliberately **not** asserted against the DOM column above: both
+    /// render DOM-side as a bare native `<input type="checkbox">`/`<input
+    /// type="range">` (`crates/web/src/render.rs`'s `render_toggle`/
+    /// `render_slider`) with no explicit CSS `height` of its own
+    /// (`crates/web/styles.css`'s `.toggle-input`/`.slider` rules set
+    /// `accent-color`/`cursor`/`width` only) — their real rendered height
+    /// is whatever the host browser's own native widget chrome happens to
+    /// be, which varies by platform/engine/version and has no principled
+    /// "correct" pixel value the canvas walker could converge on (unlike
+    /// `card`'s border above, there is no CSS recipe to even point at).
+    /// This is the exact same structural divergence `examples/shadcn-
+    /// parity/parity-targets.mjs`'s own `NOT_COMPARABLE` list already
+    /// documents for `switch`/`slider` in the (separate) DOM-vs-shadcn
+    /// comparison — the canvas-vs-DOM axis this issue adds hits the
+    /// identical wall for the identical reason. The assertions below
+    /// instead pin the walker's own deliberately-chosen track heights
+    /// (`crate::components::toggle`'s `24.0` default height,
+    /// `crate::components::slider::DEFAULT_HEIGHT_PX`'s `24.0`), guarding
+    /// against an accidental *regression* in those without claiming DOM
+    /// parity they structurally cannot have.
     ///
     /// `toggle-group-row` was the one real, CSS-governed divergence this
     /// bisection found: `mikui-web`'s `SegmentedSelect` renders as a
@@ -2448,8 +2480,7 @@ mod tests {
     /// (`2.25rem`) — see `crates/wgpu/src/components/segmented_select.rs`'s
     /// `DEFAULT_HEIGHT_PX` doc comment for the same derivation.
     #[test]
-    fn canvas_walker_row_heights_match_the_dom_panes_css_recipe_or_a_documented_native_widget_gap()
-    {
+    fn canvas_walker_row_heights_match_the_dom_panes_css_recipe_or_a_documented_gap() {
         use mikui_text::CompositeTextSystem;
         use mikui_wgpu::{
             walk_app_tree, NodeLayout, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme,
@@ -2513,24 +2544,35 @@ mod tests {
             .copied()
             .expect("fixture()'s root has canvas_root()'s own View as its one child");
         let top_level_rows = &app.tree().get(canvas_root_wrapper).unwrap().children;
-        // DOM-sourced target (`None` for the two native-widget rows that
-        // have no principled DOM target at all — see this test's own doc
-        // comment above).
-        let expectations: [(&str, Option<f32>); 8] = [
-            ("card", Some(196.0)),
-            ("button-row", Some(36.0)),
-            ("input-row", Some(180.0)),
-            ("scroll-area", Some(192.0)),
-            ("badge-row", Some(22.0)),
-            ("toggle-row", None),
-            ("slider-row", None),
-            ("toggle-group-row", Some(36.0)),
+
+        // `DomMatch`: this row's height is expected to (and does) equal
+        // the DOM pane's own real CSS recipe — a genuine parity claim.
+        // `KnownGap`: this row's height is pinned to the walker's own
+        // current, internally-consistent value only, as a regression
+        // guard — explicitly *not* a DOM-parity claim, because the gap
+        // from the DOM number in this test's own doc comment is real and
+        // (for now) unresolved, not noise. Never conflate the two: an
+        // honest future fix that *closes* a `KnownGap` row's gap (e.g.
+        // teaching `mikui-layout` about `card`'s border) must update that
+        // row's own pinned value here, not be rejected by a false
+        // DOM-parity assertion.
+        enum RowParity {
+            DomMatch(f32),
+            KnownGap(f32),
+        }
+        let expectations: [(&str, RowParity); 8] = [
+            // #525 review: *not* DOM parity — see this test's own doc
+            // comment on `card`'s real, unresolved `.card { border: 1px
+            // solid }` (`crates/web/styles.css:18`) gap.
+            ("card", RowParity::KnownGap(196.0)),
+            ("button-row", RowParity::DomMatch(36.0)),
+            ("input-row", RowParity::DomMatch(180.0)),
+            ("scroll-area", RowParity::DomMatch(192.0)),
+            ("badge-row", RowParity::DomMatch(22.0)),
+            ("toggle-row", RowParity::KnownGap(24.0)),
+            ("slider-row", RowParity::KnownGap(64.0)),
+            ("toggle-group-row", RowParity::DomMatch(36.0)),
         ];
-        // The walker's own current value for the two rows `expectations`
-        // above leaves unpinned to a DOM target — regression coverage
-        // against an accidental drift in `Toggle`/`Slider`'s own chosen
-        // track height, not a DOM-parity claim.
-        let native_widget_fallback: [(&str, f32); 2] = [("toggle-row", 24.0), ("slider-row", 64.0)];
 
         assert_eq!(
             top_level_rows.len(),
@@ -2539,28 +2581,22 @@ mod tests {
              own row list, or a row was added/removed without updating this \
              bisection"
         );
-        for ((name, dom_target), &id) in expectations.iter().zip(top_level_rows.iter()) {
+        for ((name, parity), &id) in expectations.iter().zip(top_level_rows.iter()) {
             let height = output
                 .layouts
                 .iter()
                 .find(|NodeLayout { node, .. }| *node == id)
                 .map(|l| l.rect.size.height)
                 .unwrap_or_else(|| panic!("no layout rect for row {name:?}"));
-            let expected = dom_target.unwrap_or_else(|| {
-                native_widget_fallback
-                    .iter()
-                    .find(|(n, _)| n == name)
-                    .map(|(_, h)| *h)
-                    .unwrap_or_else(|| panic!("row {name:?} has no expected height at all"))
-            });
+            let (expected, kind) = match parity {
+                RowParity::DomMatch(h) => (*h, "DOM CSS recipe"),
+                RowParity::KnownGap(h) => {
+                    (*h, "walker's own current value, NOT a DOM-parity claim — see this test's own doc comment")
+                }
+            };
             assert!(
                 (height - expected).abs() < 0.5,
-                "row {name:?}: expected height {expected} ({}), got {height}",
-                if dom_target.is_some() {
-                    "DOM CSS recipe"
-                } else {
-                    "walker's own native-widget-track default, not DOM parity"
-                }
+                "row {name:?}: expected height {expected} ({kind}), got {height}"
             );
         }
 

@@ -48,7 +48,7 @@ pub const SEGMENT_WIDTH_PX: f32 = 60.0;
 /// real, CSS-governed divergence this issue's bisection found between the
 /// canvas walker's measurement and the DOM renderer's for this fixture (see
 /// `examples/shadcn-parity/src/lib.rs`'s
-/// `canvas_walker_row_heights_match_the_dom_panes_css_recipe_or_a_documented_native_widget_gap`
+/// `canvas_walker_row_heights_match_the_dom_panes_css_recipe_or_a_documented_gap`
 /// test doc comment for the other rows it ruled out).
 pub const DEFAULT_HEIGHT_PX: f32 = 36.0;
 
