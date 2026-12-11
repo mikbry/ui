@@ -2180,21 +2180,50 @@ impl WgpuApp {
     /// offset-write + rebuild a `WindowEvent::MouseWheel` over that area
     /// performs, minus the cursor hit-test. Returns `true` if the stored
     /// offset changed; `false` for an unknown `node`, a non-finite
-    /// `delta`, or an offset already pinned at the top. The offset is
+    /// `delta`, or an offset already pinned at the top or bottom (or content
+    /// that fits its viewport). The offset is
     /// floored at zero here and clamped against the real content length
     /// by the rebuild's `apply_scroll_offsets` pass, exactly like wheel
     /// input.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn scroll_area_by(&mut self, node: NodeId, delta: f32) -> bool {
-        if !delta.is_finite() || !self.scroll_areas.iter().any(|&(id, _)| id == node) {
+        if !delta.is_finite() {
             return false;
         }
+        let Some(&(_, rect)) = self.scroll_areas.iter().find(|&&(id, _)| id == node) else {
+            return false;
+        };
+        // Clamp against the real scroll limit (border-inset viewport and
+        // content length from the last rebuild — same inputs
+        // `apply_key_to_scroll_area` uses), so an already-pinned bottom or
+        // content that fits its viewport reports `false` instead of
+        // rebuilding and redrawing an unchanged scene.
+        let viewport_height = self
+            .scroll_viewports
+            .get(&node)
+            .copied()
+            .unwrap_or_else(|| {
+                crate::components::ScrollAreaViewport::new(
+                    rect,
+                    self.theme.scroll_area_container().corner_radius,
+                    self.theme.tokens.spacing.stroke_width_hairline,
+                )
+            })
+            .rect
+            .size
+            .height;
+        let content_len = self
+            .scroll_content_lens
+            .get(&node)
+            .copied()
+            .unwrap_or(viewport_height);
         let current = self.scroll_offsets.get(&node).copied().unwrap_or(0.0);
-        let mut state = crate::scroll::ScrollState::new(f32::MAX / 4.0, 0.0);
+        let mut state = crate::scroll::ScrollState::new(content_len, viewport_height);
         state.scroll_to(current);
+        let clamped_current = state.offset();
         state.scroll_by(delta);
         let new_offset = state.offset();
-        if (new_offset - current).abs() < f32::EPSILON {
+        if (new_offset - clamped_current).abs() < f32::EPSILON {
             return false;
         }
         self.scroll_offsets.insert(node, new_offset);
@@ -7285,7 +7314,35 @@ mod tests {
             "rebuild must clamp to the content length, got {end}"
         );
 
+        // Bottom boundary: already pinned at the end -> no move, no redraw.
+        app.redraw_requested = false;
+        assert!(!app.scroll_area_by(id, 40.0), "pinned at the bottom");
+        assert!(!app.redraw_requested, "a no-op must not schedule a redraw");
+        assert_eq!(app.scroll_offsets.get(&id).copied().unwrap_or(0.0), end);
+
         assert!(app.scroll_area_by(id, -1.0e6));
+        assert_eq!(app.scroll_offsets.get(&id).copied().unwrap_or(0.0), 0.0);
+    }
+
+    /// Content that fits its viewport has nothing to scroll: every
+    /// `scroll_area_by` is a no-op (`false`, no redraw), in both directions.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn scroll_area_by_is_a_no_op_when_content_fits_the_viewport() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea, View};
+
+        let core = CoreMikui::new().child(
+            ScrollArea::new()
+                .class("h-96")
+                .child(View::new().child(Button::new("Only"))),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let id = app.scroll_area_ids()[0];
+        app.redraw_requested = false;
+        assert!(!app.scroll_area_by(id, 40.0));
+        assert!(!app.scroll_area_by(id, -40.0));
+        assert!(!app.redraw_requested);
         assert_eq!(app.scroll_offsets.get(&id).copied().unwrap_or(0.0), 0.0);
     }
 
