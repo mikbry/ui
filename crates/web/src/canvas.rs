@@ -146,7 +146,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-use mikui_core::headless::TextEditState;
+use mikui_core::headless::{TextEditState, TextareaEditState};
 use mikui_core::input::Key;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
@@ -154,9 +154,10 @@ use mikui_wgpu::components::{word_range_at, ScrollAreaViewport};
 use mikui_wgpu::confirm_dialog::ConfirmDialogController;
 use mikui_wgpu::{
     clamped_physical_size, dispatch_custom_click, growth_target, rect_contains,
-    text_field_caret_hit, text_field_word_click_hit, walk_app_tree, ClickHit, EmbeddedColorSpace,
-    EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor, PointerState, Rect, Scene,
-    ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
+    text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit, walk_app_tree, ClickHit,
+    EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor,
+    PointerState, Rect, Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme,
+    WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -1504,6 +1505,17 @@ impl CanvasApp {
                 self.drag_pointer_id = Some(pointer_id);
             }
         }
+        // #581 review round 4: a press landing on an enabled `"textarea"`
+        // node places its caret immediately, same reasoning as the
+        // `TextField` case above — but with no drag-selection/
+        // double-click tracking of its own
+        // ([`CanvasApp::place_textarea_caret`]'s own doc), so there is
+        // nothing to seed into `text_field_click_gesture` here: an
+        // ordinary click's ambient press-then-release-on-the-same-node
+        // flow already focuses it on release
+        // ([`CanvasApp::handle_text_field_focus_click`], extended to
+        // admit this node kind) with no extra bookkeeping needed.
+        self.place_textarea_caret(armed, cursor);
         self.rebuild_and_render();
     }
 
@@ -1699,7 +1711,7 @@ impl CanvasApp {
     /// entirely, at which point [`CanvasApp::on_canvas_blur`] clears
     /// `focused_node` once that focus change actually lands.
     fn apply_tab_press(&mut self, shift: bool) -> bool {
-        let order = focus_order(self.core.tree(), &self.layouts);
+        let order = focus_order(self.core.tree(), &self.layouts, &self.hit_tests);
         if at_tab_cycle_boundary(&order, self.focused_node, shift) {
             return false;
         }
@@ -1864,6 +1876,39 @@ impl CanvasApp {
             self.restart_caret_blink();
         }
         Some((node_id, caret))
+    }
+
+    /// Place a `"textarea"` node's caret at `cursor`'s resolved
+    /// line/column (#581 review round 4) — the textarea counterpart of
+    /// [`CanvasApp::begin_text_field_drag`], mirroring native
+    /// `WgpuApp::place_textarea_caret` exactly, including its own "no
+    /// drag-selection tracking" scope limit (a click places the caret;
+    /// it never seeds a selection-extending drag the way a `TextField`
+    /// press does — see that method's own doc). Focus itself is
+    /// decided separately, on release, by
+    /// [`CanvasApp::handle_text_field_focus_click`] (already extended to
+    /// admit an enabled `"textarea"` node above) — this only moves the
+    /// caret, matching `begin_text_field_drag`'s own "positions its
+    /// caret under the pointer immediately" contract.
+    fn place_textarea_caret(&mut self, armed: Option<NodeId>, cursor: Point) -> Option<NodeId> {
+        let (node_id, caret) = textarea_caret_hit(
+            self.core.tree(),
+            &self.hit_tests,
+            self.text_system.as_ref(),
+            self.slug_font_id.unwrap_or(FontId::BITMAP),
+            &self.theme,
+            armed,
+            cursor.x,
+            cursor.y,
+        )?;
+        let changed = mikui_core::components::textarea::edit(self.core.tree_mut(), node_id, |s| {
+            let text = s.text().to_string();
+            *s = TextareaEditState::from_parts(text, caret, None);
+        });
+        if changed {
+            self.restart_caret_blink();
+        }
+        Some(node_id)
     }
 
     /// #446: while [`CanvasApp::text_field_drag`] holds a `(node, anchor)`
@@ -2255,7 +2300,21 @@ impl CanvasApp {
             }
         }
 
+        // #581 review round 4: `apply_focused_textarea_key` is tried
+        // alongside `apply_focused_text_field_key` — each declines
+        // (returns `false`) for the other's own node kind (a `"textarea"`
+        // `Custom` node is never a `NodeKind::TextField` and vice versa),
+        // so exactly one of the two can ever apply for a given focused
+        // node, mirroring native `WgpuApp::window_event`'s own
+        // `apply_focused_text_field_key || apply_focused_textarea_key`
+        // dispatch order.
         let text_field_handled = apply_focused_text_field_key(
+            self.core.tree_mut(),
+            &key,
+            event.shift_key(),
+            event.ctrl_key(),
+            event.meta_key(),
+        ) || apply_focused_textarea_key(
             self.core.tree_mut(),
             &key,
             event.shift_key(),
@@ -2423,7 +2482,7 @@ impl CanvasApp {
         if self.focused_node.is_some() {
             return;
         }
-        let order = focus_order(self.core.tree(), &self.layouts);
+        let order = focus_order(self.core.tree(), &self.layouts, &self.hit_tests);
         let arrived_from_after = related_target
             .is_some_and(|related| node_follows(self.canvas.unchecked_ref(), &related));
         let Some(entry) = tab_in_entry(&order, arrived_from_after) else {
@@ -2817,11 +2876,24 @@ impl CanvasApp {
 }
 
 /// Keyboard Tab order for the canvas's current frame (#391, extended by
-/// #495), mirroring `mikui_wgpu::app::WgpuApp::focus_order`'s exact
-/// filter: every enabled, actionable `Button` (one with a live
-/// `on_press`), every enabled `TextField`, and every non-empty
-/// `ScrollArea` (#495 — the `<div tabindex="0">`-style scroll-container
-/// stop, matching native's own #390 rule), in document order.
+/// #495 and, for an enabled `"textarea"` node, #581 review round 4):
+/// mirroring `mikui_wgpu::app::WgpuApp::focus_order`'s exact filter:
+/// every enabled, actionable `Button` (one with a live `on_press`),
+/// every enabled `TextField`, every non-empty `ScrollArea` (#495 — the
+/// `<div tabindex="0">`-style scroll-container stop, matching native's
+/// own #390 rule), and every enabled `"textarea"` `Custom` node, in
+/// document order.
+///
+/// Scoped to `"textarea"` alone, not native's full five-way
+/// `"checkbox"`/`"radio_group"`/`"select"`/`"tabs"`/`"textarea"` set
+/// (`is_keyboard_focusable_custom`) — #581 review round 4's own canvas
+/// finding only reported `Textarea` as inoperable here; the other four
+/// are click-only on this backend too, a pre-existing gap this round
+/// does not close (see this module's own "Known, documented gaps"
+/// entry in the PR description) — adding them to the Tab order with no
+/// matching key dispatch behind them would paint a focus ring over a
+/// control that still does nothing on Enter/Space/Arrow, worse than
+/// leaving them out.
 ///
 /// A pre-order walk of `tree`'s own `Node::children` from the root, not a
 /// plain filter over `layouts` in its own iteration order (#495 — the
@@ -2841,35 +2913,58 @@ impl CanvasApp {
 /// `layouts`, not a hit-test list. Split out from
 /// [`CanvasApp::apply_tab_press`] as a free function — same testability
 /// rationale as [`focus_or_blur_text_field`] below — taking `tree`/
-/// `layouts` directly instead of reading `&self`.
-fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
+/// `layouts`/`hit_tests` directly instead of reading `&self`.
+///
+/// #581 review round 4: `NodeKind::Custom` records no `layouts` entry of
+/// its own (only its renderer's own painted primitives/hit entries —
+/// same root cause the native `WgpuApp::focus_order`'s own round-3 fix
+/// documents), so `walked` above would never contain a `"textarea"`
+/// node's id regardless of what `is_focusable` says. `hit_tests` is this
+/// frame's equivalent "was this Custom node actually walked" evidence —
+/// `TextareaRenderer::render` pushes exactly one `HitTestEntry` for the
+/// node itself unconditionally — consulted only for `NodeKind::Custom`
+/// below, same narrow scoping the native fix uses.
+fn focus_order(tree: &AppTree, layouts: &[NodeLayout], hit_tests: &[HitTestEntry]) -> Vec<NodeId> {
     use std::collections::HashSet;
 
     let walked: HashSet<NodeId> = layouts.iter().map(|layout| layout.node).collect();
+    let hit_this_frame: HashSet<NodeId> = hit_tests.iter().map(|h| h.node).collect();
 
     fn is_focusable(node: &mikui_runtime::Node) -> bool {
         match &node.kind {
             NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
             NodeKind::TextField(f) => !f.disabled,
             NodeKind::ScrollArea(_) => !node.children.is_empty(),
+            NodeKind::Custom { type_name, props } if type_name == "textarea" => !props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             _ => false,
         }
     }
 
-    fn visit(tree: &AppTree, id: NodeId, walked: &HashSet<NodeId>, out: &mut Vec<NodeId>) {
+    fn visit(
+        tree: &AppTree,
+        id: NodeId,
+        walked: &HashSet<NodeId>,
+        hit_this_frame: &HashSet<NodeId>,
+        out: &mut Vec<NodeId>,
+    ) {
         let Some(node) = tree.get(id) else {
             return;
         };
-        if walked.contains(&id) && is_focusable(node) {
+        let was_walked = walked.contains(&id)
+            || (matches!(&node.kind, NodeKind::Custom { .. }) && hit_this_frame.contains(&id));
+        if was_walked && is_focusable(node) {
             out.push(id);
         }
         for &child in &node.children {
-            visit(tree, child, walked, out);
+            visit(tree, child, walked, hit_this_frame, out);
         }
     }
 
     let mut order = Vec::new();
-    visit(tree, tree.root(), &walked, &mut order);
+    visit(tree, tree.root(), &walked, &hit_this_frame, &mut order);
     order
 }
 
@@ -3181,9 +3276,10 @@ fn clear_focus_on_canvas_blur(tree: &mut AppTree, focused_node: &mut Option<Node
 }
 
 /// Pure decision for what a mouse click does to [`CanvasApp::focused_node`]
-/// (#391), mirroring `mikui_wgpu::app::WgpuApp::sync_focused_node_on_click`
-/// exactly: a click on an enabled `TextField` sets it; any other outcome —
-/// a miss, a `Button`, anything else — clears it, so a Tab-focused
+/// (#391), mirroring `mikui_wgpu::app::WgpuApp::sync_focused_node_on_click`:
+/// a click on an enabled `TextField` or `"textarea"` `Custom` node (#581
+/// review round 4) sets it; any other outcome — a miss, a `Button`,
+/// anything else — clears it, so a Tab-focused
 /// `Button`'s ring never lingers once the mouse clicks elsewhere (real
 /// `:focus-visible` convention: a mouse-driven focus change shows no ring
 /// of its own). Keeping `focused_node` in sync with every click, not just
@@ -3196,47 +3292,63 @@ fn clear_focus_on_canvas_blur(tree: &mut AppTree, focused_node: &mut Option<Node
 /// user just clicked.
 fn clicked_keyboard_focus(tree: &AppTree, clicked: Option<NodeId>) -> Option<NodeId> {
     clicked.filter(|&id| {
-        tree.get(id)
-            .is_some_and(|node| matches!(&node.kind, NodeKind::TextField(f) if !f.disabled))
+        tree.get(id).is_some_and(|node| {
+            matches!(&node.kind, NodeKind::TextField(f) if !f.disabled)
+                || matches!(&node.kind, NodeKind::Custom { type_name, props }
+                    if type_name == "textarea"
+                        && !props.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false))
+        })
     })
 }
 
-/// Sync `tree`'s own `TextField` focus to a newly Tab-focused `new_focus`
-/// (#391): focuses it for typing if it's a live, enabled `TextField`
-/// (the same click-focus rule [`focus_or_blur_text_field`] applies),
-/// otherwise blurs whichever field (if any) was previously focused —
-/// landing Tab on a plain `Button` must not leave a stale field looking
-/// focused. Split out from [`CanvasApp::apply_tab_press`] so this half of
-/// the Tab-focus sync is also testable against a plain [`AppTree`], with
-/// no `CanvasApp`/GPU device to construct — same rationale as
+/// Sync `tree`'s own `TextField`/`"textarea"` focus to a newly
+/// Tab-focused `new_focus` (#391, extended to an enabled `"textarea"`
+/// `Custom` node by #581 review round 4): focuses it for typing if it's
+/// a live, enabled `TextField` or `"textarea"` (the same click-focus
+/// rule [`focus_or_blur_text_field`] applies), otherwise blurs whichever
+/// field (if any) was previously focused — landing Tab on a plain
+/// `Button` must not leave a stale field looking focused. Split out
+/// from [`CanvasApp::apply_tab_press`] so this half of the Tab-focus
+/// sync is also testable against a plain [`AppTree`], with no
+/// `CanvasApp`/GPU device to construct — same rationale as
 /// [`focus_or_blur_text_field`]. Returns whether the tree's focus state
 /// actually changed.
 fn sync_text_field_focus_for_tab(tree: &mut AppTree, new_focus: NodeId) -> bool {
-    let new_is_text_field = matches!(
+    let new_focuses_text_editing = matches!(
         tree.get(new_focus).map(|n| &n.kind),
         Some(NodeKind::TextField(f)) if !f.disabled
+    ) || matches!(
+        tree.get(new_focus).map(|n| &n.kind),
+        Some(NodeKind::Custom { type_name, props })
+            if type_name == "textarea"
+                && !props.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false)
     );
-    if new_is_text_field {
+    if new_focuses_text_editing {
         tree.focus_text_field(new_focus)
     } else {
         tree.blur_text_field()
     }
 }
 
-/// Pure click-to-focus/blur decision for a canvas `TextField` (#372),
-/// mirroring `mikui_wgpu::app::WgpuApp::handle_text_field_focus_click`'s
-/// native behavior: `clicked` is whatever node a pointer release's
-/// hit-test resolved to (`None` on a miss). Focuses `clicked` if it names
-/// a live, enabled `TextField`; otherwise blurs whichever field (if any)
-/// was focused, matching a real `<input>` losing focus to a click
-/// anywhere else on the page. Returns whether the tree's focus state
+/// Pure click-to-focus/blur decision for a canvas `TextField` or
+/// `"textarea"` (#372, extended by #581 review round 4), mirroring
+/// `mikui_wgpu::app::WgpuApp::handle_text_field_focus_click`'s native
+/// behavior: `clicked` is whatever node a pointer release's hit-test
+/// resolved to (`None` on a miss). Focuses `clicked` if it names a live,
+/// enabled `TextField` or `"textarea"`; otherwise blurs whichever field
+/// (if any) was focused, matching a real `<input>`/`<textarea>` losing
+/// focus to a click anywhere else on the page. Returns whether the tree's focus state
 /// actually changed. Split out from [`CanvasApp::handle_text_field_focus_click`]
 /// so the decision itself is testable against a plain [`AppTree`], with no
 /// `HtmlCanvasElement` to construct.
 fn focus_or_blur_text_field(tree: &mut AppTree, clicked: Option<NodeId>) -> bool {
     let focusable = clicked.filter(|id| {
-        tree.get(*id)
-            .is_some_and(|node| matches!(&node.kind, NodeKind::TextField(f) if !f.disabled))
+        tree.get(*id).is_some_and(|node| {
+            matches!(&node.kind, NodeKind::TextField(f) if !f.disabled)
+                || matches!(&node.kind, NodeKind::Custom { type_name, props }
+                    if type_name == "textarea"
+                        && !props.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false))
+        })
     });
     match focusable {
         Some(id) => tree.focus_text_field(id),
@@ -3504,6 +3616,91 @@ fn apply_focused_text_field_key(
     true
 }
 
+/// Apply one key press to the focused `"textarea"` node, if any (#581
+/// review round 4) — the textarea counterpart of
+/// [`apply_focused_text_field_key`], mirroring native `WgpuApp::
+/// apply_focused_textarea_key`'s exact structure (same early-return
+/// shape, same Ctrl/Cmd-held-with-no-shortcut no-op guard) over
+/// [`TextareaEditState`] instead of [`TextEditState`]. Two differences
+/// from [`apply_focused_text_field_key`]: `Up`/`Down` move between
+/// explicit lines (`TextareaEditState::move_up`/`move_down`'s own
+/// sticky-column behavior — this is why the write-back goes through
+/// `mikui_core::components::textarea::edit`, which round-trips
+/// `preferred_column`, not a hand-rolled direct prop write), and `Enter`
+/// inserts a line break rather than falling through as an unhandled key.
+///
+/// Returns `false` (nothing applied) when nothing is focused, the
+/// focused node isn't a live, enabled `"textarea"`, or `key` isn't one
+/// this path handles — same no-op cases
+/// [`apply_focused_text_field_key`] documents.
+fn apply_focused_textarea_key(
+    tree: &mut AppTree,
+    key: &Key,
+    shift: bool,
+    ctrl: bool,
+    cmd: bool,
+) -> bool {
+    let Some(id) = tree.focused_text_field() else {
+        return false;
+    };
+    let Some((value, caret, anchor, preferred_column)) = (match tree.get(id).map(|n| &n.kind) {
+        Some(NodeKind::Custom { type_name, props }) if type_name == "textarea" => {
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if disabled {
+                return false;
+            }
+            let value = props
+                .get("value")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let anchor = props
+                .get("anchor")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            let preferred_column = props
+                .get("preferred_column")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            Some((value, caret, anchor, preferred_column))
+        }
+        _ => None,
+    }) else {
+        return false;
+    };
+
+    let mut state =
+        TextareaEditState::from_parts(value, caret, anchor).with_preferred_column(preferred_column);
+    match key {
+        Key::Left => state.move_left(shift),
+        Key::Right => state.move_right(shift),
+        Key::Up => state.move_up(shift),
+        Key::Down => state.move_down(shift),
+        Key::Home => state.move_home(shift),
+        Key::End => state.move_end(shift),
+        Key::Backspace => state.backspace(),
+        Key::Delete => state.delete(),
+        Key::Enter => state.insert_newline(),
+        // Cmd+A (macOS) as well as Ctrl+A — same divergence from the
+        // native method [`apply_focused_text_field_key`]'s own doc
+        // explains.
+        Key::Char('a') | Key::Char('A') if ctrl || cmd => state.select_all(),
+        _ if ctrl || cmd => return false,
+        Key::Char(c) => state.insert_char(*c),
+        Key::Space => state.insert_char(' '),
+        _ => return false,
+    }
+
+    mikui_core::components::textarea::edit(tree, id, |s| {
+        *s = state;
+    });
+    true
+}
+
 /// Snapshots the focused `TextField`'s `(id, value, caret, anchor)`
 /// (#447 review follow-up), the read shared by
 /// [`copy_focused_text_field_selection`] and the deferred-cut path
@@ -3520,6 +3717,34 @@ fn focused_text_field_snapshot(tree: &AppTree) -> Option<FocusedTextFieldSnapsho
             caret: f.caret,
             anchor: f.anchor,
         }),
+        // #581 review round 4: a focused `"textarea"` node snapshots the
+        // same shape — its own `(value, caret, anchor)` props, read the
+        // same way [`apply_focused_textarea_key`] does.
+        Some(NodeKind::Custom { type_name, props }) if type_name == "textarea" => {
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if disabled {
+                return None;
+            }
+            let value = props
+                .get("value")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let anchor = props
+                .get("anchor")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            Some(FocusedTextFieldSnapshot {
+                field,
+                value,
+                caret,
+                anchor,
+            })
+        }
         _ => None,
     }
 }
@@ -3540,7 +3765,32 @@ fn focused_text_field_snapshot(tree: &AppTree) -> Option<FocusedTextFieldSnapsho
 /// clipboard never even sees.
 fn copy_focused_text_field_selection(tree: &AppTree) -> Option<String> {
     let snapshot = focused_text_field_snapshot(tree)?;
-    TextEditState::from_parts(snapshot.value, snapshot.caret, snapshot.anchor).copy()
+    // #581 review round 4: must dispatch to the matching headless type
+    // by the focused node's real kind, not always `TextEditState` —
+    // `TextEditState::from_parts` strips line breaks (its own
+    // single-line-field contract), which would silently join a
+    // multi-line `"textarea"` value's lines together (and desync its
+    // caret/anchor byte offsets against the now-shorter string) before
+    // `copy()` ever extracts the selection.
+    if is_focused_textarea(tree, snapshot.field) {
+        TextareaEditState::from_parts(snapshot.value, snapshot.caret, snapshot.anchor).copy()
+    } else {
+        TextEditState::from_parts(snapshot.value, snapshot.caret, snapshot.anchor).copy()
+    }
+}
+
+/// Whether `field` (already known to be the tree's current text-editing
+/// focus) is a `"textarea"` `Custom` node rather than a `TextField`
+/// (#581 review round 4) — the dispatch [`copy_focused_text_field_selection`]/
+/// [`delete_focused_text_field_selection`]/[`paste_into_focused_text_field`]
+/// all need to pick `TextareaEditState` over `TextEditState` (see
+/// [`copy_focused_text_field_selection`]'s own doc for why that choice
+/// isn't cosmetic).
+fn is_focused_textarea(tree: &AppTree, field: NodeId) -> bool {
+    matches!(
+        tree.get(field).map(|n| &n.kind),
+        Some(NodeKind::Custom { type_name, .. }) if type_name == "textarea"
+    )
 }
 
 /// Ctrl/Cmd+X's destructive half (#447): delete the focused `TextField`'s
@@ -3557,6 +3807,44 @@ fn delete_focused_text_field_selection(tree: &mut AppTree) -> bool {
     let Some(id) = tree.focused_text_field() else {
         return false;
     };
+    // #581 review round 4: a focused `"textarea"` node goes through
+    // `TextareaEditState` instead — same reasoning
+    // [`copy_focused_text_field_selection`]'s own doc gives, this time
+    // for `cut()`/the write-back, not just the read.
+    if is_focused_textarea(tree, id) {
+        let Some((value, caret, anchor)) = (match tree.get(id).map(|n| &n.kind) {
+            Some(NodeKind::Custom { type_name, props }) if type_name == "textarea" => {
+                let disabled = props
+                    .get("disabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if disabled {
+                    return false;
+                }
+                let value = props
+                    .get("value")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let anchor = props
+                    .get("anchor")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as usize);
+                Some((value, caret, anchor))
+            }
+            _ => None,
+        }) else {
+            return false;
+        };
+        let mut state = TextareaEditState::from_parts(value, caret, anchor);
+        if state.cut().is_none() {
+            return false;
+        }
+        return mikui_core::components::textarea::edit(tree, id, |s| {
+            *s = state;
+        });
+    }
     let Some((value, caret, anchor)) = (match tree.get(id).map(|n| &n.kind) {
         Some(NodeKind::TextField(f)) if !f.disabled => Some((f.value.clone(), f.caret, f.anchor)),
         _ => None,
@@ -3647,6 +3935,46 @@ fn paste_into_focused_text_field(tree: &mut AppTree, text: &str) -> bool {
     let Some(id) = tree.focused_text_field() else {
         return false;
     };
+    // #581 review round 4: a focused `"textarea"` node pastes through
+    // `TextareaEditState` instead — same reasoning
+    // [`copy_focused_text_field_selection`]'s own doc gives. Unlike
+    // `TextEditState::paste` (which strips line breaks out of the
+    // pasted `text` itself, a single-line field's own contract),
+    // `TextareaEditState::paste` keeps any newline `text` carries —
+    // pasting a multi-line clipboard value into a `Textarea` must
+    // actually create new lines, not flatten them away.
+    if is_focused_textarea(tree, id) {
+        let Some((value, caret, anchor)) = (match tree.get(id).map(|n| &n.kind) {
+            Some(NodeKind::Custom { type_name, props }) if type_name == "textarea" => {
+                let disabled = props
+                    .get("disabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if disabled {
+                    return false;
+                }
+                let value = props
+                    .get("value")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let anchor = props
+                    .get("anchor")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as usize);
+                Some((value, caret, anchor))
+            }
+            _ => None,
+        }) else {
+            return false;
+        };
+        let mut state = TextareaEditState::from_parts(value, caret, anchor);
+        state.paste(text);
+        return mikui_core::components::textarea::edit(tree, id, |s| {
+            *s = state;
+        });
+    }
     let Some((value, caret, anchor)) = (match tree.get(id).map(|n| &n.kind) {
         Some(NodeKind::TextField(f)) if !f.disabled => Some((f.value.clone(), f.caret, f.anchor)),
         _ => None,
@@ -5393,6 +5721,207 @@ mod tests {
         assert_eq!(app.tree().focused_text_field(), None);
     }
 
+    // ---- #581 review round 4: canvas `Textarea` focus/caret/keyboard/
+    // clipboard — the review's own canvas finding: `CanvasApp`'s focus,
+    // keyboard-editing, and clipboard paths all only ever recognized
+    // `NodeKind::TextField`, leaving a canvas-mounted `Textarea` able to
+    // render but never receive focus or edits at all. ----
+
+    fn textarea_app() -> (mikui_core::components::Mikui, NodeId) {
+        let app =
+            mikui_core::components::Mikui::new().child(mikui_core::components::Textarea::new("hi"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let field = root.children[0];
+        (app, field)
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn clicking_an_enabled_textarea_focuses_it() {
+        let (mut app, field) = textarea_app();
+        assert!(focus_or_blur_text_field(app.tree_mut(), Some(field)));
+        assert_eq!(app.tree().focused_text_field(), Some(field));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn clicking_a_disabled_textarea_does_not_focus_it() {
+        let mut app = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Textarea::new("hi").disabled(true));
+        let field = app.tree().get(app.tree().root()).unwrap().children[0];
+        assert!(!focus_or_blur_text_field(app.tree_mut(), Some(field)));
+        assert_eq!(app.tree().focused_text_field(), None);
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_click_on_a_textarea_also_sets_the_keyboard_focus_ring() {
+        // `clicked_keyboard_focus` is `focused_node`'s own half of a
+        // click's consequence, independent of `focus_or_blur_text_field`
+        // — see that function's own doc for why a `Textarea` needs this
+        // too (the next Tab press must resume from it, not restart).
+        let (app, field) = textarea_app();
+        assert_eq!(clicked_keyboard_focus(app.tree(), Some(field)), Some(field));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn tab_lands_on_an_enabled_textarea_and_focuses_it_for_typing() {
+        // The review's own literal repro: Tab must be able to reach a
+        // canvas `Textarea` at all. `focus_order` is the Custom-node
+        // hit-test-fallback fix (#581 review round 4, mirroring native
+        // `WgpuApp::focus_order`'s own round-3 fix) — without it this
+        // assertion fails with an empty order, since `NodeKind::Custom`
+        // records no `layouts` entry of its own.
+        let (app, field) = textarea_app();
+        let output = walk_output_for(&app, &HashMap::new());
+        let order = focus_order(app.tree(), &output.layouts, &output.hit_tests);
+        assert_eq!(order, vec![field], "an enabled textarea must be a Tab stop");
+
+        let mut app = app;
+        assert!(sync_text_field_focus_for_tab(app.tree_mut(), field));
+        assert_eq!(app.tree().focused_text_field(), Some(field));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn focus_order_excludes_a_disabled_textarea() {
+        let mut app = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Textarea::new("hi").disabled(true));
+        let output = walk_output_for(&app, &HashMap::new());
+        let order = focus_order(app.tree_mut(), &output.layouts, &output.hit_tests);
+        assert!(
+            order.is_empty(),
+            "a disabled textarea must never be a Tab stop"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn typing_into_a_focused_textarea_inserts_at_the_caret() {
+        let (mut app, field) = textarea_app();
+        app.tree_mut().focus_text_field(field);
+        assert!(apply_focused_textarea_key(
+            app.tree_mut(),
+            &Key::Char('!'),
+            false,
+            false,
+            false
+        ));
+        let NodeKind::Custom { props, .. } = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.get("value").and_then(|v| v.as_str()), Some("hi!"));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn enter_inserts_a_newline_instead_of_being_declined() {
+        // The review's own second canvas concern folded into this
+        // round's broader fix: `Enter` must create a new line, not fall
+        // through as an unhandled key the way it would for a single-line
+        // `TextField`.
+        let (mut app, field) = textarea_app();
+        mikui_core::components::textarea::edit(app.tree_mut(), field, |s| {
+            *s = TextareaEditState::from_parts("hi", 1, None);
+        });
+        app.tree_mut().focus_text_field(field);
+        assert!(apply_focused_textarea_key(
+            app.tree_mut(),
+            &Key::Enter,
+            false,
+            false,
+            false
+        ));
+        let NodeKind::Custom { props, .. } = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.get("value").and_then(|v| v.as_str()), Some("h\ni"));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn arrow_up_and_down_move_the_caret_between_lines() {
+        let (mut app, field) = textarea_app();
+        mikui_core::components::textarea::edit(app.tree_mut(), field, |s| {
+            *s = TextareaEditState::from_parts("ab\ncd", 1, None);
+        });
+        app.tree_mut().focus_text_field(field);
+        assert!(apply_focused_textarea_key(
+            app.tree_mut(),
+            &Key::Down,
+            false,
+            false,
+            false
+        ));
+        let NodeKind::Custom { props, .. } = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(
+            props.get("caret").and_then(|v| v.as_u64()),
+            Some(4),
+            "Down from column 1 of \"ab\" must land on column 1 of \"cd\" \
+             (byte offset 4), not fall through as an unhandled key"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_disabled_textarea_declines_every_key() {
+        let mut app = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Textarea::new("hi").disabled(true));
+        let field = app.tree().get(app.tree().root()).unwrap().children[0];
+        app.tree_mut().focus_text_field(field);
+        assert!(!apply_focused_textarea_key(
+            app.tree_mut(),
+            &Key::Char('x'),
+            false,
+            false,
+            false
+        ));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn copying_a_multiline_textarea_selection_preserves_its_newlines() {
+        // #581 review round 4 regression: `copy_focused_text_field_selection`
+        // must dispatch to `TextareaEditState`, not always `TextEditState`
+        // — `TextEditState::from_parts` strips line breaks (its own
+        // single-line contract), which would silently join "ab\ncd"'s two
+        // lines into "abcd" before ever extracting the selection.
+        let (mut app, field) = textarea_app();
+        mikui_core::components::textarea::edit(app.tree_mut(), field, |s| {
+            *s = TextareaEditState::from_parts("ab\ncd", 5, Some(0));
+        });
+        app.tree_mut().focus_text_field(field);
+        assert_eq!(
+            copy_focused_text_field_selection(app.tree()),
+            Some("ab\ncd".to_string()),
+            "the selection's own newline must survive the copy"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn deleting_a_textarea_selection_removes_it() {
+        let (mut app, field) = textarea_app();
+        mikui_core::components::textarea::edit(app.tree_mut(), field, |s| {
+            *s = TextareaEditState::from_parts("ab\ncd", 5, Some(0));
+        });
+        app.tree_mut().focus_text_field(field);
+        assert!(delete_focused_text_field_selection(app.tree_mut()));
+        let NodeKind::Custom { props, .. } = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.get("value").and_then(|v| v.as_str()), Some(""));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn pasting_multiline_text_into_a_textarea_creates_new_lines() {
+        // #581 review round 4 regression: `paste_into_focused_text_field`
+        // must also dispatch to `TextareaEditState` — `TextEditState::
+        // paste` strips line breaks out of the pasted text itself, which
+        // would flatten a multi-line clipboard value into one line
+        // instead of actually creating new lines in the `Textarea`.
+        let (mut app, field) = textarea_app();
+        app.tree_mut().focus_text_field(field);
+        // `textarea_app`'s caret defaults to the end of "hi" (byte 2).
+        assert!(paste_into_focused_text_field(app.tree_mut(), "x\ny"));
+        let NodeKind::Custom { props, .. } = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.get("value").and_then(|v| v.as_str()), Some("hix\ny"));
+    }
+
     // ---- #446 follow-up: multi-pointer isolation (codex review) ----
     //
     // `on_pointer_down`/`on_pointer_move`/`on_pointer_up`/
@@ -6407,7 +6936,7 @@ mod tests {
         let decorative_id = node_for_label("Decorative");
 
         let layouts = layouts_for(&core);
-        let order = focus_order(core.tree(), &layouts);
+        let order = focus_order(core.tree(), &layouts, &[]);
         assert_eq!(
             order.len(),
             2,
@@ -6462,7 +6991,7 @@ mod tests {
         let empty_id = scroll_area_ids[1];
 
         let layouts = layouts_for(&core);
-        let order = focus_order(core.tree(), &layouts);
+        let order = focus_order(core.tree(), &layouts, &[]);
         assert_eq!(
             order.len(),
             3,
@@ -6746,7 +7275,7 @@ mod tests {
             // (1) Fresh walk + fresh `focus_order`, from the tree's
             // *current* state — never reused from a prior iteration.
             let output = walk_output_for_with_focus(&core, &scroll_offsets, current);
-            let order = focus_order(core.tree(), &output.layouts);
+            let order = focus_order(core.tree(), &output.layouts, &output.hit_tests);
             // (2)
             if at_tab_cycle_boundary(&order, current, false) {
                 break;
@@ -6797,7 +7326,7 @@ mod tests {
         );
 
         let output = walk_output_for_with_focus(&core, &scroll_offsets, current);
-        let order = focus_order(core.tree(), &output.layouts);
+        let order = focus_order(core.tree(), &output.layouts, &output.hit_tests);
         assert!(
             at_tab_cycle_boundary(&order, current, false),
             "the cycle must correctly decline to wrap past the last stop, \
@@ -7279,7 +7808,7 @@ mod tests {
         let scroll_areas = scroll_areas_from(&core, &output.layouts);
         let (scroll_id, viewport) = scroll_areas[0];
 
-        let order = focus_order(core.tree(), &output.layouts);
+        let order = focus_order(core.tree(), &output.layouts, &output.hit_tests);
         let entry = tab_in_entry(&order, false).expect("fixture has focusable entries");
         assert_eq!(
             entry, scroll_id,
@@ -7368,7 +7897,7 @@ mod tests {
         let scroll_areas = scroll_areas_from(&core, &output.layouts);
         let (scroll_id, viewport) = scroll_areas[0];
 
-        let order = focus_order(core.tree(), &output.layouts);
+        let order = focus_order(core.tree(), &output.layouts, &output.hit_tests);
         let entry = tab_in_entry(&order, true).expect("fixture has one focusable entry");
         assert_eq!(entry, button_id, "the lone entry is the off-screen button");
 
@@ -7490,7 +8019,7 @@ mod tests {
         let layouts = layouts_for(&app);
         let mut focused_node: Option<NodeId> = None;
 
-        let order = focus_order(app.tree(), &layouts);
+        let order = focus_order(app.tree(), &layouts, &[]);
         assert_eq!(order, vec![field], "fixture must have exactly one Tab stop");
 
         focused_node = next_tab_focus(&order, focused_node, false);

@@ -1742,16 +1742,38 @@ fn byte_at_column(line: &str, column: usize) -> usize {
         .unwrap_or(line.len())
 }
 
+/// How many leading lines of `value` are scrolled out of view, so that
+/// `caret`'s own line stays inside the fixed `rows`-tall window
+/// [`textarea_styled_content`] paints — the console counterpart of
+/// `mikui-wgpu`'s own `components::textarea::scroll_offset_y` (#581
+/// review round 4). Only while `is_editing`: an unselected/not-editing
+/// box always shows from the top, same contract `scroll_offset_y`'s own
+/// `caret: Option<usize>` (`None` never scrolls) gives on that backend.
+/// Before this fix, a `Textarea` with more lines than `rows` always
+/// rendered from line zero regardless of where the caret actually was —
+/// confirmed via a four-line value in a three-row box showing only the
+/// first three lines, with the caret (on the fourth) never painted at
+/// all.
+fn textarea_visible_line_offset(value: &str, caret: usize, rows: u32, is_editing: bool) -> usize {
+    if !is_editing {
+        return 0;
+    }
+    let (caret_line, _) = line_and_column(value, caret);
+    let rows = rows.max(1) as usize;
+    caret_line.saturating_sub(rows.saturating_sub(1))
+}
+
 /// Decide the styled text for one row of a `Textarea` box (#581) — the
 /// multi-row counterpart of `text_field_styled_content`. A `Textarea`
-/// always reserves exactly `field.rows` rows, even past the content's
-/// own last line or past what the terminal can show — no internal
-/// scrolling within the box if the text grows past that fixed height: a
-/// known, intentional v1 gap, matching the flat-approximation choice
-/// `mikui-wgpu`'s own Textarea paint module documents for its caret/
-/// selection fidelity. The caret marker (the same block-cursor glyph
+/// always reserves exactly `field.rows` rows on screen, even past the
+/// content's own last line — but while editing, [`textarea_visible_line_
+/// offset`] now scrolls which *lines* of `field.value` those rows show,
+/// keeping the caret's own line inside the fixed-height window the same
+/// way `mikui-wgpu`'s own Textarea paint module does (review round 4;
+/// round 3 already fixed that backend's equivalent horizontal/vertical
+/// scroll). The caret marker (the same block-cursor glyph
 /// `text_field_styled_content` uses) only ever appears on whichever
-/// single row its own line actually falls on.
+/// single row its own line actually falls on once scrolled into view.
 fn textarea_styled_content(
     field: &crate::components::ConsoleTextarea,
     row: u32,
@@ -1773,11 +1795,14 @@ fn textarea_styled_content(
             field.placeholder.clone()
         }
     } else {
+        let scroll_offset =
+            textarea_visible_line_offset(&field.value, field.caret, field.rows, is_editing);
+        let line_index = row as usize + scroll_offset;
         let lines: Vec<&str> = field.value.split('\n').collect();
-        let content = lines.get(row as usize).copied().unwrap_or("");
+        let content = lines.get(line_index).copied().unwrap_or("");
         if is_editing {
             let (caret_line, caret_column) = line_and_column(&field.value, field.caret);
-            if caret_line as u32 == row {
+            if caret_line == line_index {
                 let caret_byte = byte_at_column(content, caret_column);
                 let (before, after) = content.split_at(caret_byte);
                 format!("{before}{CURSOR}{after}")
@@ -2565,6 +2590,58 @@ mod tests {
         };
         let styled = textarea_styled_content(&filled, 0, false, false);
         assert!(!styled.content().contains("Type here"));
+    }
+
+    /// #581 review round 4: a value with more lines than `rows` must
+    /// scroll so the caret's own line stays visible and keeps showing
+    /// the caret marker, instead of always rendering from line zero
+    /// (the review's own repro: `"a\nb\nc\nd"` in a 3-row box showed only
+    /// `a`/`b`/`c`, with the caret on `d` never painted at all). The
+    /// caret here sits at the very start of `"d"` (byte offset 6, after
+    /// `"a\nb\nc\n"`'s 6 bytes) — the fourth line.
+    #[test]
+    fn textarea_styled_content_scrolls_so_a_caret_past_the_last_visible_row_stays_in_view() {
+        let value = "a\nb\nc\nd".to_string();
+        let caret = value.len() - "d".len();
+        let field = crate::components::ConsoleTextarea {
+            node: mikui_runtime::NodeId::from_raw(0, 0),
+            value,
+            caret,
+            rows: 3,
+            placeholder: String::new(),
+            disabled: false,
+            dimmed: false,
+            scroll_area: None,
+        };
+
+        let row0 = textarea_styled_content(&field, 0, false, true);
+        let row1 = textarea_styled_content(&field, 1, false, true);
+        let row2 = textarea_styled_content(&field, 2, false, true);
+        assert_eq!(
+            row0.content(),
+            "| b",
+            "row 0 must scroll to show \"b\", not \"a\", once the caret's \
+             own line (the fourth) has scrolled past the 3-row window"
+        );
+        assert_eq!(row1.content(), "| c");
+        assert!(
+            row2.content().contains('d') && row2.content().contains('\u{2588}'),
+            "row 2 must show the caret's own line (\"d\") with the caret \
+             marker painted on it, not an unrelated earlier line with no \
+             caret at all: {:?}",
+            row2.content()
+        );
+
+        // Not editing: always shows from the top, same contract an
+        // unfocused `mikui-wgpu` Textarea already has (`caret: None`
+        // never scrolls there).
+        let row0_idle = textarea_styled_content(&field, 0, false, false);
+        assert_eq!(
+            row0_idle.content(),
+            "| a",
+            "a non-editing box must always show from line zero, \
+             regardless of where the caret happens to sit"
+        );
     }
 
     #[test]
