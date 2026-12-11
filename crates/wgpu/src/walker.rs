@@ -1178,6 +1178,90 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .unwrap_or(default_height);
             return Measured::new(width, height);
         }
+        if type_name == "select" {
+            // Review follow-up, same bug class the `"slider"`/`"textarea"`
+            // arms above were fixed for: `explicit_width_px` must win
+            // over `props`/the hardcoded `SELECT_WIDTH_PX` default below,
+            // or `class("w-96")` on a `Select` silently does nothing —
+            // `SelectRenderer::render`'s own fix reads `ctx.resolved_size`
+            // for its trigger/list width, but that size is only ever as
+            // wide as what this function returns.
+            //
+            // #581: in-flow, not a popover — reserves the trigger's own
+            // height plus one row per option *while open*, so
+            // `mikui-layout` pushes later siblings down rather than the
+            // list painting over them. See `crate::components::select`'s
+            // own module doc for the #619/#271 coordination note this
+            // choice avoids needing. Height is not part of this review's
+            // class-sizing fix (a `Select`'s height is always intrinsic
+            // to its trigger/open-row-count, never a caller-supplied
+            // explicit size), so it stays `props`-then-default only,
+            // unlike `width`.
+            let option_count = props
+                .get("options")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+            let list_height = if open {
+                option_count as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX
+            } else {
+                0.0
+            };
+            let default_height = crate::components::SELECT_TRIGGER_HEIGHT_PX + list_height;
+            let width = mikui_layout::explicit_width_px(style)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(crate::components::SELECT_WIDTH_PX);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(default_height);
+            return Measured::new(width, height);
+        }
+        if type_name == "radio_group" {
+            // Review follow-up, same bug class the `"slider"`/
+            // `"textarea"`/`"select"` arms above were fixed for:
+            // `explicit_width_px`/`explicit_height_px` must win over
+            // `props`/the hardcoded defaults below, or a `class("w-96")`/
+            // `class("h-36")` on a `RadioGroup` silently does nothing —
+            // `RadioGroupRenderer::render`'s own fix reads
+            // `ctx.resolved_size`, but that size is only ever as wide/
+            // tall as what this function returns. An explicit height
+            // reaching `components::radio_group`'s own row-geometry fix
+            // this way (not just an explicit `height` *prop*, which
+            // already worked before this arm existed) is what makes
+            // painting and `crate::pointer::row_index_at`'s hit-testing
+            // agree for a `class`-driven height too.
+            let option_count = props
+                .get("options")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            let default_height = option_count as f32 * crate::components::RADIO_GROUP_ROW_HEIGHT_PX;
+            let width = mikui_layout::explicit_width_px(style)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(crate::components::RADIO_GROUP_WIDTH_PX);
+            let height = mikui_layout::explicit_height_px(style)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_height);
+            return Measured::new(width, height);
+        }
         let (default_width, default_height) = match type_name {
             "checkbox" => (18.0, 18.0),
             "segmented_select" => {
@@ -1190,17 +1274,6 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                     option_count.max(1) as f32
                         * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
                     crate::components::SEGMENTED_SELECT_HEIGHT_PX,
-                )
-            }
-            "radio_group" => {
-                let option_count = props
-                    .get("options")
-                    .and_then(|v| v.as_array())
-                    .map(|a| a.len())
-                    .unwrap_or(0);
-                (
-                    crate::components::RADIO_GROUP_WIDTH_PX,
-                    option_count as f32 * crate::components::RADIO_GROUP_ROW_HEIGHT_PX,
                 )
             }
             "tabs" => {
@@ -1216,30 +1289,6 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 (
                     tab_count.max(1) as f32 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
                     crate::components::SEGMENTED_SELECT_HEIGHT_PX,
-                )
-            }
-            "select" => {
-                // #581: in-flow, not a popover — reserves the trigger's
-                // own height plus one row per option *while open*, so
-                // `mikui-layout` pushes later siblings down rather than
-                // the list painting over them. See
-                // `crate::components::select`'s own module doc for the
-                // #619/#271 coordination note this choice avoids
-                // needing.
-                let option_count = props
-                    .get("options")
-                    .and_then(|v| v.as_array())
-                    .map(|a| a.len())
-                    .unwrap_or(0);
-                let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
-                let list_height = if open {
-                    option_count as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX
-                } else {
-                    0.0
-                };
-                (
-                    crate::components::SELECT_WIDTH_PX,
-                    crate::components::SELECT_TRIGGER_HEIGHT_PX + list_height,
                 )
             }
             _ => return Measured::default(),

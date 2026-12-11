@@ -10505,6 +10505,131 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn a_width_class_on_a_select_is_honored_by_both_render_and_hit_testing() {
+        // Review follow-up, same bug class the `Textarea`/`Slider`
+        // versions of this test fixed: `SelectRenderer::render` read
+        // `width` from `props`/the hardcoded `SELECT_WIDTH_PX` default,
+        // ignoring `ctx.resolved_size` entirely — `class("w-96")` never
+        // touches `props`, so the real post-layout rect stayed 200px
+        // wide even though the class asked for 384px.
+        //
+        // `SelectRenderer::render` computes `width` once and reuses it
+        // for both the `components::select` paint call (via
+        // `trigger_rect`/`whole_rect`) and this same `HitTestEntry.rect`
+        // below — so asserting the hit-test rect's width here *is*
+        // asserting the painted box width too.
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Select::new()
+                .option("A")
+                .class("w-96"),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit_rect = app
+            .hit_tests
+            .first()
+            .expect("the select must produce a hit-test entry")
+            .rect;
+        assert_eq!(
+            hit_rect.size.width, 384.0,
+            "a `w-96` class must resolve to the real 384px-wide allocated \
+             box, not the hardcoded 200px SELECT_WIDTH_PX default"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_height_class_on_a_radio_group_keeps_painting_and_hit_testing_consistent() {
+        // Review follow-up, same bug class the `Textarea`/`Slider`/
+        // `Select` versions of this test fixed, extended to RadioGroup's
+        // own *vertical* row geometry (the review's own finding):
+        // `RadioGroupRenderer::render` read `height` only from `props`/
+        // the hardcoded default, ignoring `ctx.resolved_size` — a
+        // `class("h-36")` (144px) never touched `props`, so the real
+        // post-layout rect stayed at the ~72px default even though the
+        // class asked for 144px, and a click on a row's own painted
+        // label resolved to the wrong option — the review's own
+        // `height: 144` repro, reproduced here through a class instead
+        // of a literal prop.
+        use mikui_core::components::RadioGroup;
+        let core = mikui_core::components::Mikui::new().child(
+            RadioGroup::new()
+                .option("A")
+                .option("B")
+                .option("C")
+                .class("h-36"),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = app
+            .hit_tests
+            .first()
+            .expect("the radio group must produce a hit-test entry")
+            .clone();
+        assert_eq!(
+            hit.rect.size.height, 144.0,
+            "a `h-36` class must resolve to the real 144px-tall allocated \
+             box, not the ~72px default"
+        );
+
+        // Row height is `144.0 / 3 == 48.0` — click row 1's own
+        // midpoint (y = 48.0 + 24.0 = 72.0), the review's own repro.
+        let click_point =
+            crate::types::Point::new(hit.rect.origin.x + 10.0, hit.rect.origin.y + 72.0);
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(click_point, now);
+        assert!(app.handle_mouse_release(click_point));
+
+        {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let NodeKind::Custom { props, .. } = &core_ref.tree().get(hit.node).unwrap().kind
+            else {
+                panic!("expected a Custom radio_group node")
+            };
+            assert_eq!(
+                props["selected"],
+                serde_json::json!(1),
+                "a click on row 1's own painted label must select option 1, \
+                 not option 0"
+            );
+        }
+
+        // Re-render and confirm the now-selected dot actually *paints*
+        // inside row 1's own real (144/3 = 48px) band — not row 0's
+        // band, which `components::radio_group`'s own fixed-24px-row
+        // regression would have painted it in regardless of what
+        // `selected` reports, leaving the dot's own screen position
+        // disagreeing with the just-resolved click.
+        app.rebuild_scene_from_tree();
+        let dot_quad = app
+            .scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                crate::types::Primitive::Quad(q)
+                    if q.fill == WgpuTheme::default().radio_group().indicator_fill =>
+                {
+                    Some(q)
+                }
+                _ => None,
+            })
+            .next()
+            .expect("the selected option must paint its inner dot");
+        let row_1_band = (hit.rect.origin.y + 48.0)..(hit.rect.origin.y + 96.0);
+        assert!(
+            row_1_band.contains(&dot_quad.rect.origin.y),
+            "the selected dot must paint inside row 1's own 48px-tall \
+             band ({row_1_band:?}), not row 0's, at y={}",
+            dot_quad.rect.origin.y
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn clicking_a_disabled_textarea_does_not_focus_it() {
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::Textarea::new("hi").disabled(true));

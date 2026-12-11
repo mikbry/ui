@@ -19,6 +19,16 @@
 //! silently approximated away. `mikui-web` has neither gap (a real
 //! `<textarea>` renders both natively); `mikui-console` has no visual
 //! caret/highlight concept to begin with.
+//!
+//! [`scroll_offset_x`]/[`scroll_offset_y`] derive the scroll position
+//! from the caret's own location alone, every frame — there is no
+//! persisted scroll state. A click that lands inside an already-
+//! scrolled box (e.g. on a visible-but-not-last column/row) moves the
+//! caret there, which can then re-anchor the scroll around that new,
+//! nearer-to-center position rather than leaving the view exactly as
+//! it was — a real `<textarea>`'s own scroll position is independent,
+//! caller-adjustable state, which this v1 does not model. Known,
+//! documented gap, not a target for this round's fix.
 
 use crate::theme::InputStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
@@ -85,6 +95,32 @@ pub fn scroll_offset_y(
     scroll_lines * line_height
 }
 
+/// Pixels [`textarea`]'s paint pass — and [`crate::pointer::
+/// textarea_caret_hit`]'s inverse x → column resolution, which must
+/// agree with whatever column this function says is actually on
+/// screen — shift every line *left* by, so a caret whose own column
+/// has scrolled past `visible_cols` stays in view. The horizontal
+/// counterpart to [`scroll_offset_y`]: this module paints lines with no
+/// wrapping (see this module's own doc), so a line longer than `rect`
+/// is wide needs the same "keep the caret in view" treatment on the x
+/// axis a real `<textarea>` gets from the browser's own horizontal
+/// overflow scroll, or a caret past the visible width silently clips
+/// away with no way back into view. Same focused-only contract: `caret:
+/// None` (unfocused) never scrolls.
+pub fn scroll_offset_x(
+    value: &str,
+    caret: Option<usize>,
+    visible_cols: f32,
+    avg_advance: f32,
+) -> f32 {
+    let caret_column = caret.map(|caret| line_and_column(value, caret).1);
+    let scroll_cols = match caret_column {
+        Some(column) if column as f32 >= visible_cols => column as f32 - visible_cols + 1.0,
+        _ => 0.0,
+    };
+    scroll_cols * avg_advance
+}
+
 /// The inverse of `line_and_column` (private to this module): the byte offset of `column` chars
 /// into `line_index` of `value` (clamped to that line's own length) —
 /// shared by [`crate::pointer::textarea_caret_hit`] so a click resolves
@@ -118,6 +154,16 @@ pub fn byte_offset_for_line_and_column(value: &str, line_index: usize, column: u
 /// in view, mirroring a real `<textarea>`'s own "typing stays visible"
 /// behavior. An unfocused (`caret: None`) box never auto-scrolls: it
 /// always shows from the top, same as before this fix.
+///
+/// Review follow-up: this paints each line with no wrapping (see this
+/// module's own doc), so a line longer than `text_rect` is wide used to
+/// just keep advancing the caret horizontally with nothing to keep it
+/// in view — past `text_rect`'s own width, the caret (and the tail of
+/// the line) painted outside the clip opened below and simply
+/// vanished, with ongoing edits at the end of a long line invisible.
+/// Every line now shifts *left* by [`scroll_offset_x`] too, the exact
+/// horizontal counterpart of the vertical auto-scroll above, keeping a
+/// focused caret's own column in view the same way.
 pub fn textarea(
     scene: &mut Scene,
     rect: Rect,
@@ -133,33 +179,44 @@ pub fn textarea(
         color: style.text_color,
         ..style.text_style
     };
+    // Flat per-char advance approximation (see this module's own doc) —
+    // real glyph measurement would need a per-provider `glyph_offsets`
+    // equivalent this v1 doesn't build.
+    let avg_advance = style.text_style.font_size_px * 0.5;
 
     let caret_line_and_column = caret.map(|caret| line_and_column(value, caret));
     let visible_rows = (text_rect.size.height / line_height).floor().max(1.0);
     let scroll_offset_y = scroll_offset_y(value, caret, visible_rows, line_height);
+    let visible_cols = (text_rect.size.width / avg_advance).floor().max(1.0);
+    let scroll_offset_x = scroll_offset_x(value, caret, visible_cols, avg_advance);
 
     scene.push_clip(text_rect);
 
+    // The text-layout system wraps/bounds a run to its own `Text.rect`
+    // width (`crate::tessellation`'s own `system.layout(..,
+    // Some(text.rect.size.width))` call) — widening by `scroll_offset_x`
+    // keeps that budget the same *visible* span as before scrolling
+    // (from the shifted-left origin out to the original right edge),
+    // instead of narrowing it by the exact amount just scrolled into
+    // view and clipping away content the open `push_clip` above would
+    // otherwise still show.
+    let line_width = text_rect.size.width + scroll_offset_x;
     for (line_index, line) in value.split('\n').enumerate() {
         if line.is_empty() {
             continue;
         }
         let line_rect = Rect::new(
             Point::new(
-                text_rect.origin.x,
+                text_rect.origin.x - scroll_offset_x,
                 text_rect.origin.y + line_index as f32 * line_height - scroll_offset_y,
             ),
-            Size::new(text_rect.size.width, line_height),
+            Size::new(line_width, line_height),
         );
         label(scene, line_rect, line.to_string(), text_style);
     }
 
     if let Some((line_index, column)) = caret_line_and_column {
-        // Flat per-char advance approximation (see this module's own
-        // doc) — real glyph measurement would need a per-provider
-        // `glyph_offsets` equivalent this v1 doesn't build.
-        let avg_advance = style.text_style.font_size_px * 0.5;
-        let caret_x = text_rect.origin.x + column as f32 * avg_advance;
+        let caret_x = text_rect.origin.x + column as f32 * avg_advance - scroll_offset_x;
         let caret_y = text_rect.origin.y + line_index as f32 * line_height - scroll_offset_y;
         scene.quad(Quad {
             rect: Rect::new(Point::new(caret_x, caret_y), Size::new(1.5, line_height)),
@@ -316,6 +373,88 @@ mod tests {
             five_text.rect.origin.y, text_rect.origin.y,
             "the caret's own line (\"five\") must scroll to the same y as \
              the caret quad above it"
+        );
+    }
+
+    /// Review finding: a caret past the last visible column had nothing
+    /// keeping it in view — this module paints lines with no wrapping
+    /// (see its own doc), so a long line just kept advancing the caret
+    /// horizontally with the clip cutting it away once it left
+    /// `text_rect`. The review's own repro: an 80-character line in a
+    /// default-width box painted its caret at x=573 while the clip
+    /// ended at x=227. Every line (and the caret) must now shift left
+    /// by just enough to keep the caret's own column inside the visible
+    /// window.
+    #[test]
+    fn textarea_scrolls_so_a_focused_caret_past_the_last_visible_column_stays_in_view() {
+        let mut scene = Scene::new(Size::new(300.0, 200.0));
+        let line_height = 20.0;
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(DEFAULT_WIDTH_PX, 80.0));
+        let text_rect = rect.inset(style().padding);
+        let avg_advance = style().text_style.font_size_px * 0.5;
+        let visible_cols = (text_rect.size.width / avg_advance).floor().max(1.0);
+
+        // An 80-character single line (matches the review's own repro),
+        // caret at the very end.
+        let value = "x".repeat(80);
+        let caret = value.len();
+
+        textarea(&mut scene, rect, &value, Some(caret), line_height, &style());
+
+        let caret_quad = scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) if q.fill == style().caret_color => Some(q),
+                _ => None,
+            })
+            .next_back()
+            .expect("a focused textarea must paint a caret quad");
+        assert!(
+            caret_quad.rect.origin.x >= text_rect.origin.x
+                && caret_quad.rect.origin.x <= text_rect.origin.x + text_rect.size.width,
+            "the caret must stay inside the visible text rect (x in \
+             [{}, {}]), not scroll out past it at x={}",
+            text_rect.origin.x,
+            text_rect.origin.x + text_rect.size.width,
+            caret_quad.rect.origin.x
+        );
+
+        // The line itself must have scrolled left by exactly enough to
+        // keep column 80 (the caret's own column) at the last visible
+        // one — same cross-check `textarea_scrolls_so_a_focused_caret_
+        // past_the_last_visible_row_stays_in_view` makes against the
+        // painted line's own y.
+        let line_text = scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Text(t) => Some(t),
+                _ => None,
+            })
+            .expect("the line must still be painted");
+        let expected_scroll_offset_x = (80.0 - visible_cols + 1.0) * avg_advance;
+        assert_eq!(
+            line_text.rect.origin.x,
+            text_rect.origin.x - expected_scroll_offset_x,
+            "the line must scroll left by exactly enough to keep the \
+             caret's own column in view"
+        );
+        // The text-layout system bounds a run to its own rect width
+        // (`crate::tessellation`'s `system.layout(.., Some(text.rect.
+        // size.width))`), so a `line_rect` left at `text_rect`'s own
+        // (narrower) width after shifting its origin left would have
+        // the layout system truncate away exactly the newly-revealed
+        // tail of the line this scroll was meant to show — the line's
+        // own rect must widen by `scroll_offset_x` so its right edge
+        // still reaches all the way out to the visible window's own
+        // right edge, not fall short of it.
+        assert_eq!(
+            line_text.rect.origin.x + line_text.rect.size.width,
+            text_rect.origin.x + text_rect.size.width,
+            "the line's own rect must still reach the visible window's \
+             right edge after scrolling, not a narrower span that would \
+             have the text layout truncate the newly-revealed tail"
         );
     }
 

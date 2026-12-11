@@ -1081,15 +1081,36 @@ pub mod builtins {
 
             let style = ctx.theme.radio_group();
             let default_height = options.len() as f32 * style.row_height;
-            let width = props
-                .get("width")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
+            // Review follow-up: `ctx.resolved_size` — this node's own
+            // `mikui_layout`-computed size, which already reflects
+            // whatever `WgpuLeafMeasure::measure_custom`'s own
+            // `"radio_group"` arm resolved a `w-*`/`h-*` class to — takes
+            // priority over the `width`/`height` props below, same
+            // reasoning and pattern as `SliderRenderer`/`TextareaRenderer`/
+            // `SelectRenderer`'s own fixes. `components::radio_group`'s own
+            // fix divides this `height` evenly among `labels.len()` rows,
+            // so an explicit `class("h-36")` now reaches both painting and
+            // `row_index_at`'s hit-testing consistently, not just an
+            // explicit `height` prop.
+            let width = ctx
+                .resolved_size
+                .map(|s| s.width)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
                 .unwrap_or(crate::components::RADIO_GROUP_WIDTH_PX);
-            let height = props
-                .get("height")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
                 .unwrap_or(default_height);
             let x = props
                 .get("x")
@@ -1298,10 +1319,23 @@ pub mod builtins {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
 
-            let width = props
-                .get("width")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
+            // Review follow-up: `ctx.resolved_size` — this node's own
+            // `mikui_layout`-computed size, which already reflects
+            // whatever `WgpuLeafMeasure::measure_custom`'s own `"select"`
+            // arm resolved a `w-*` class to — takes priority over the
+            // `width` prop below, same reasoning and pattern as
+            // `SliderRenderer`/`TextareaRenderer`'s own fixes. Before this
+            // fix, a `Select::new().class("w-96")` painted and hit-tested
+            // at `SELECT_WIDTH_PX` regardless of the class.
+            let width = ctx
+                .resolved_size
+                .map(|s| s.width)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
                 .unwrap_or(crate::components::SELECT_WIDTH_PX);
             let trigger_height = crate::components::SELECT_TRIGGER_HEIGHT_PX;
             let list_height = if open {

@@ -146,8 +146,8 @@ pub use text_field::{
     caret_for_x, text_field, text_field_editable, word_click_byte_at_x, word_range_at,
 };
 pub use textarea::{
-    byte_offset_for_line_and_column, scroll_offset_y as textarea_scroll_offset_y, textarea,
-    DEFAULT_WIDTH_PX as TEXTAREA_WIDTH_PX,
+    byte_offset_for_line_and_column, scroll_offset_x as textarea_scroll_offset_x,
+    scroll_offset_y as textarea_scroll_offset_y, textarea, DEFAULT_WIDTH_PX as TEXTAREA_WIDTH_PX,
 };
 pub use toast::{toast_history, toast_stack};
 pub(crate) use toggle::measure_label_width;

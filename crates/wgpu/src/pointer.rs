@@ -663,6 +663,12 @@ pub fn text_field_word_click_hit(
 /// same already-committed `caret`/focus state, same `visible_rows`) and
 /// subtracts it back out before inverting `y`, so a click always
 /// resolves against whatever line the box is *actually showing*.
+///
+/// Review follow-up: the same applies horizontally
+/// (`components::textarea_scroll_offset_x`) — a long, unwrapped line
+/// scrolled left to keep a focused caret in view shifts `x` too, so a
+/// click must subtract that same offset back out before inverting `x`
+/// into a column, exactly mirroring the vertical fix above.
 pub fn textarea_caret_hit(
     tree: &AppTree,
     hit_entries: &[HitTestEntry],
@@ -721,8 +727,17 @@ pub fn textarea_caret_hit(
         0
     };
     let line_index = line_index.min(line_count.saturating_sub(1));
+    let visible_cols = (text_rect.size.width / avg_advance).floor().max(1.0);
+    let scroll_offset_x = crate::components::textarea_scroll_offset_x(
+        &value,
+        focused.then_some(caret),
+        visible_cols,
+        avg_advance,
+    );
     let column = if avg_advance > 0.0 {
-        (((x - text_rect.origin.x) / avg_advance).round().max(0.0)) as usize
+        (((x - text_rect.origin.x + scroll_offset_x) / avg_advance)
+            .round()
+            .max(0.0)) as usize
     } else {
         0
     };
@@ -1726,6 +1741,34 @@ mod tests {
         );
     }
 
+    /// Review follow-up: `crate::components::radio_group`'s own paint
+    /// pass used to always draw `style.row_height`-tall rows regardless
+    /// of the box's real height, while this module's `row_index_at`
+    /// divides whatever height `HitTestEntry.rect` carries *evenly*
+    /// among `option_count` rows — the same `rect` the renderer passes
+    /// to both. An explicit height that doesn't equal
+    /// `option_count * style.row_height` (144.0 for 3 options here, vs.
+    /// a ~72px default) used to make those two disagree. This paints
+    /// through the real `radio_group` function, then resolves a click
+    /// on the *painted* second row's own rect through the real
+    /// `row_index_at`, confirming they now agree.
+    #[test]
+    fn row_index_at_agrees_with_radio_group_s_own_painting_at_an_explicit_height() {
+        let theme = crate::theme::WgpuTheme::default();
+        let style = theme.radio_group();
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(160.0, 144.0));
+        let mut scene = crate::types::Scene::new(Size::new(400.0, 300.0));
+        let rows = crate::components::radio_group(&mut scene, rect, &["A", "B", "C"], None, &style);
+
+        let row_1_midpoint_y = rows[1].origin.y + rows[1].size.height * 0.5;
+        assert_eq!(
+            row_index_at(rect, row_1_midpoint_y, 3),
+            1,
+            "a click on the second painted row's own midpoint must \
+             resolve to option index 1, not 0"
+        );
+    }
+
     #[test]
     fn dispatch_custom_click_sets_a_sliders_value_from_the_cursor_position() {
         use mikui_core::components::{Mikui as CoreMikui, Slider};
@@ -1922,6 +1965,65 @@ mod tests {
             resolved_caret, caret_byte,
             "a click on the one visible row must resolve to \"five\" \
              (the line that scrolled into view), not \"one\""
+        );
+    }
+
+    /// Review follow-up: the horizontal counterpart of the test above —
+    /// once a focused caret's own column has scrolled a long, unwrapped
+    /// line left (`textarea`'s own horizontal auto-scroll fix), a click
+    /// must resolve against whatever column is *actually on screen*,
+    /// not against `x` as if the box were still showing column 0.
+    #[test]
+    fn textarea_caret_hit_accounts_for_the_horizontal_auto_scroll() {
+        let value = "x".repeat(80);
+        let (mut app, field) = textarea_app(&value);
+        assert!(app.tree_mut().focus_text_field(field));
+        // Caret at the very end of the line.
+        let caret_byte = value.len();
+        {
+            let tree = app.tree_mut();
+            let NodeKind::Custom { props, .. } = &mut tree.get_mut(field).unwrap().kind else {
+                panic!("expected a Custom textarea node")
+            };
+            props["caret"] = serde_json::json!(caret_byte);
+        }
+
+        let theme = crate::theme::WgpuTheme::default();
+        let style = theme.input(true);
+        let rect = Rect::new(
+            Point::new(10.0, 10.0),
+            Size::new(crate::components::TEXTAREA_WIDTH_PX, 80.0),
+        );
+        let text_rect = rect.inset(style.padding);
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }];
+
+        // A click at the very right edge of the (scrolled) visible box
+        // must resolve to the caret's own end-of-line byte offset — the
+        // column that scrolled left to occupy that edge — not whatever
+        // much-smaller column an unscrolled box would show there.
+        let (_, resolved_caret) = textarea_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &theme,
+            Some(field),
+            text_rect.origin.x + text_rect.size.width,
+            text_rect.origin.y,
+        )
+        .expect("click on a focused, horizontally-scrolled textarea resolves");
+        assert_eq!(
+            resolved_caret, caret_byte,
+            "a click at the box's right edge must resolve to the end of \
+             the 80-char line (the column that scrolled into view), not \
+             some much-earlier column an unscrolled box would show there"
         );
     }
 
