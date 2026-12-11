@@ -988,23 +988,52 @@ doesn't paint itself: text-selection highlight, native scrollbars
 (anywhere `scrollbar-color` isn't themed per-element), and native
 form-control chrome.
 
-Fixed with one rule, keyed off the same `.dark` ancestor class every other
-theme-scoped rule in that file already uses:
+Fixed with two rules:
 
 ```css
 :where(.dark) {
   color-scheme: dark;
 }
+:where(html:has(body.dark)) {
+  color-scheme: dark;
+}
 ```
 
-No light-mode counterpart: the browser's own un-annotated default already
-*is* light, so there's nothing to correct there. Verified against a real
-rendered page, not just the CSS source — `verify-color-scheme.mjs`
-selects real text on `mikui.html` (the DOM pane) via `window.getSelection()`,
-screenshots the result in both themes, and samples the selection-highlight
-pixel color directly: it differs between themes, and
-`getComputedStyle(document.body).colorScheme` reads `"normal"`/`"dark"` as
-expected.
+The first is keyed off the same `.dark` ancestor class every other
+theme-scoped rule in that file already uses — but **review round 1** found
+it was incomplete: `WebApp::apply_theme` (`crates/web/src/app.rs`) only
+ever toggles `.dark` on `<body>`, never on `<html>` (`<html>` only ever
+gets an unrelated `ColorTheme` accent-palette class), and the CSS Color
+Adjustment spec resolves the *viewport's own* scrollbar/UA chrome from the
+document's root element specifically, not from `<body>` — unlike
+`background-color`, `color-scheme` has no body-to-canvas propagation. The
+second rule reaches `<html>` from `<body>`'s own class via `:has()`
+(already an assumed baseline here — shadcn's own `has-[>svg]:px-3` recipe
+compiles to the same selector) without changing where `WebApp` puts the
+class. No light-mode counterpart: the browser's own un-annotated default
+already *is* light, so there's nothing to correct there.
+
+Verified against a real rendered page, not just the CSS source or a
+`getComputedStyle` read — but **review round 1** also found the first
+version of this check compared a single pixel between `mikui.html`'s real
+light/dark renders, which already differ in page background and text
+color for reasons unrelated to `color-scheme`: it could have passed even
+if selection were never painted at all. `verify-color-scheme.mjs` now
+serves a synthetic fixture with every page color held *fixed* across both
+conditions (reading this file's own CSS text from disk, so it exercises
+the real shipped rule rather than a hand-copy), toggling only `.dark` on
+`<body>` — then selects real text via `window.getSelection()`, screenshots
+both conditions, and checks that an unselected reference pixel is
+identical across them (proving the background really was held constant)
+while the selection-highlight pixel is not (proving `color-scheme`, and
+only `color-scheme`, changed the rendering) — alongside confirming
+`getComputedStyle` reports `"dark"` on *both* `<html>` and `<body>` in the
+dark condition. It also launches without `--hide-scrollbars` and dispatches
+a real scroll against a deliberately overflowing page to sample the
+viewport scrollbar's own pixels — reported as a soft, non-gating signal
+only, since headless Chrome's overlay-scrollbar rendering isn't reliably
+screenshot-capturable in this environment (confirmed inconclusive, not
+silently skipped).
 
 ```sh
 ./build.sh   # once, if pkg/dist aren't already built

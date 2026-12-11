@@ -579,9 +579,23 @@ mod tests {
     #[test]
     fn dark_scope_declares_color_scheme() {
         assert!(
-            DEFAULT_COMPONENT_CSS.contains(":where(.dark)")
-                && DEFAULT_COMPONENT_CSS.contains("color-scheme: dark;"),
+            DEFAULT_COMPONENT_CSS.contains(":where(.dark) {\n    color-scheme: dark;\n  }"),
             "DEFAULT_COMPONENT_CSS is missing a `:where(.dark) {{ color-scheme: dark; }}` rule"
+        );
+    }
+
+    // #534 review: `:where(.dark)` alone never reaches `<html>`'s own used
+    // color-scheme (the CSS Color Adjustment spec resolves the viewport's
+    // own scrollbar/UA chrome from the *root* element, not `<body>`), and
+    // `WebApp::apply_theme` (`crates/web/src/app.rs`) only ever toggles
+    // `.dark` on `<body>` — `<html>` only ever gets an unrelated
+    // `ColorTheme` class. Pins the `:has()`-based rule that reaches the
+    // root from that body-only convention without changing it.
+    #[test]
+    fn root_reaches_color_scheme_from_body_dark_via_has() {
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(html:has(body.dark)) {\n    color-scheme: dark;\n  }"),
+            "DEFAULT_COMPONENT_CSS is missing a `:where(html:has(body.dark)) {{ color-scheme: dark; }}` rule"
         );
     }
 }
