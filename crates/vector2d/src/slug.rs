@@ -63,7 +63,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::path::{Affine2, FillRule, PathCommand, Vec2, VectorPath};
-use mikui_text::{Affine2Fixed, FontId, LayoutRun, VariationSettings};
+use mikui_text::{Affine2Fixed, FontId, HintingMode, LayoutRun, VariationSettings};
 
 /// Immutable encoder configuration. Held by the owning [`SlugBlobCache`]; it is
 /// **not** part of [`SlugGlyphKey`] so two caches with different configs form
@@ -126,10 +126,18 @@ impl SlugConfig {
 /// Collision-free outline-cache key built from canonical full values.
 ///
 /// Every field is a real value, never a pre-hashed surrogate, so equality and
-/// hashing are exact. Pixel size, hinting, subpixel position, scene/layout
-/// placement, and output format are deliberately **excluded** — the encoded
-/// outline blob is size-independent. `outline_transform` carries only
-/// outline-local synthesis/normalization, never the glyph quad position.
+/// hashing are exact. Subpixel position, scene/layout placement, and output
+/// format are always excluded. Pixel size and hinting are excluded too **as
+/// long as [`hint`](Self::hint) is `None`** (the unhinted case, and every
+/// caller that never requests hinting): that blob is size-independent, one
+/// per glyph regardless of size. Requesting a non-[`HintingMode::None`] mode
+/// sets `hint`, which folds the target pixel size into the key (#261) — a
+/// grid-fit outline is inherently a function of the pixel size it was fit
+/// to, so a hinted 13px blob and a hinted 20px blob must not alias. This
+/// keeps the `None` path's one-blob-per-glyph cache density completely
+/// unaffected by a caller that opts into hinting at several sizes.
+/// `outline_transform` carries only outline-local synthesis/normalization,
+/// never the glyph quad position.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SlugGlyphKey {
     pub font_id: FontId,
@@ -138,6 +146,38 @@ pub struct SlugGlyphKey {
     pub variation_axes: VariationSettings,
     pub synthesis_flags: u32,
     pub outline_transform: Affine2Fixed,
+    pub hint: Option<SlugHintSpec>,
+}
+
+/// The pixel-size-dependent half of a hinted [`SlugGlyphKey`]: which
+/// [`HintingMode`] to grid-fit with, and at which nominal pixel size.
+///
+/// `size_px_q26_6` mirrors `mikui_text::GlyphCacheKey::size_px_q26_6`'s
+/// fixed-point convention (`font_size_px * 64.0`, rounded) rather than
+/// storing `f32` directly, since `f32` implements neither `Eq` nor `Hash`
+/// and this type must key a `HashMap`. Unlike that type, this one is a
+/// *physical* pixel size ([`SlugGlyphKey::from_run`] folds the frame's
+/// device-pixel-ratio in before rounding) — grid-fitting only means
+/// anything against the device pixel grid a glyph is actually sampled at,
+/// which is the logical size scaled by DPR, not the logical size alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SlugHintSpec {
+    pub mode: HintingMode,
+    pub size_px_q26_6: i32,
+}
+
+impl SlugHintSpec {
+    /// Device pixels per font design unit at this spec's (physical) pixel
+    /// size, for `units_per_em`-scaled hinting (`mikui_text::hint_outline`'s
+    /// `scale_px_per_unit` parameter). The *rendered* placement scale
+    /// (`PlacedSlugGlyph::scale_px_per_unit`) stays logical — only the
+    /// grid-fit scale this function returns is physical — so a hinted
+    /// outline is still expressed in font units, chosen so that rendering
+    /// at the logical scale and then sampling at the physical resolution a
+    /// real display provides lands exactly on device pixels.
+    pub fn scale_px_per_unit(self, units_per_em: f32) -> f32 {
+        (self.size_px_q26_6 as f32 / 64.0) / units_per_em.max(f32::EPSILON)
+    }
 }
 
 impl SlugGlyphKey {
@@ -147,9 +187,34 @@ impl SlugGlyphKey {
     /// [`LayoutRun`] carries the registry-owned global [`FontId`], generation,
     /// and canonical variation coordinate; combined with a `glyph_id` and the
     /// outline-local `outline_transform` (canonical, **not** scene placement)
-    /// they form the size-independent [`SlugGlyphKey`]. Pixel size, hinting, and
-    /// layout position are deliberately excluded — one blob serves every size.
-    pub fn from_run(run: &LayoutRun, glyph_id: u32, outline_transform: Affine2Fixed) -> Self {
+    /// they form the [`SlugGlyphKey`]. `run.hinting` (#261) decides
+    /// [`Self::hint`]: `HintingMode::None` — every caller before #261, and
+    /// every caller that still doesn't opt in — carries `hint: None`, so
+    /// that outline blob stays exactly as size-independent as it always was.
+    ///
+    /// `device_pixel_ratio` (#261 follow-up scope item 4) is folded into
+    /// [`SlugHintSpec::size_px_q26_6`] as a *physical* pixel size
+    /// (`font_size_px * device_pixel_ratio`) rather than carried as its own
+    /// field: grid-fitting is only meaningful against the actual device
+    /// pixel grid a glyph will be sampled at, which is the logical size
+    /// scaled by DPR, not the logical size alone. Ignored when `hint` ends
+    /// up `None` (the unhinted path), so an unhinted blob's identity still
+    /// never varies with DPR, exactly as it never varied with size.
+    ///
+    /// A caller under an active scene-graph transform scale (#267 review
+    /// follow-up) is expected to fold that scale into this same parameter —
+    /// `device_pixel_ratio * node_scale` — rather than pass it separately:
+    /// from this function's point of view a composed ancestor scale and the
+    /// frame's own DPR are the same kind of thing, a multiplier on the
+    /// *physical* pixel grid this glyph is actually grid-fit against. See
+    /// `mikui_wgpu::slug_text::place_slug_run`'s own `node_scale` parameter
+    /// for why.
+    pub fn from_run(
+        run: &LayoutRun,
+        glyph_id: u32,
+        outline_transform: Affine2Fixed,
+        device_pixel_ratio: f32,
+    ) -> Self {
         Self {
             font_id: run.font_id,
             font_generation: run.font_generation,
@@ -157,6 +222,10 @@ impl SlugGlyphKey {
             variation_axes: run.variations.clone(),
             synthesis_flags: run.synthesis_flags,
             outline_transform,
+            hint: (run.hinting != HintingMode::None).then(|| SlugHintSpec {
+                mode: run.hinting,
+                size_px_q26_6: (run.font_size_px * device_pixel_ratio * 64.0).round() as i32,
+            }),
         }
     }
 }
@@ -540,30 +609,97 @@ pub(crate) fn build_bands(
     (bands, stream)
 }
 
+/// Default cap on the number of **hinted** ([`SlugGlyphKey::hint`] `Some`)
+/// blobs a [`SlugBlobCache`] retains before it starts evicting (#261's
+/// "hinted-mode cache growth" follow-up scope). An unhinted blob is already
+/// bounded by the glyph count alone (one blob per glyph, size-independent — see
+/// [`SlugGlyphKey`]'s own docs), so eviction never touches those; only a
+/// hinted run — one blob per *(glyph, size)* pair ever requested — can grow
+/// without bound. A themed UI's own type scale is typically a handful of
+/// distinct sizes (headings, body, caption, …); 2048 hinted blobs covers
+/// several such scales across a full Latin-plus-symbols glyph set with
+/// comfortable headroom, while still being a real, finite bound rather than
+/// "unbounded until someone notices."
+const DEFAULT_MAX_HINTED_BLOBS: usize = 2048;
+
+/// One cached blob plus the cache-wide tick it was last read or written at,
+/// for LRU eviction among [`SlugGlyphKey::hint`]-`Some` entries.
+#[derive(Debug, Clone)]
+struct CachedBlob {
+    blob: Arc<SlugGlyph>,
+    last_used: u64,
+}
+
 /// Size-independent outline-blob cache. Owns one immutable [`SlugConfig`]; all
 /// blobs in a given cache share that config's namespace. A different config
 /// requires a different cache instance — configs never mix within one cache.
 #[derive(Debug)]
 pub struct SlugBlobCache {
     config: SlugConfig,
-    blobs: HashMap<SlugGlyphKey, Arc<SlugGlyph>>,
+    blobs: HashMap<SlugGlyphKey, CachedBlob>,
     hits: u64,
     misses: u64,
+    /// Monotonically increasing on every encode/hit that can mutate the
+    /// cache (`&mut self`) — [`Self::get`] deliberately does not advance it
+    /// or update a looked-up entry's own `last_used`, mirroring its existing
+    /// "without touching counters" contract (see its own docs).
+    tick: u64,
+    /// Eviction cap for hinted entries only — see
+    /// [`DEFAULT_MAX_HINTED_BLOBS`].
+    max_hinted_blobs: usize,
 }
 
 impl SlugBlobCache {
     pub fn new(config: SlugConfig) -> Self {
+        Self::with_max_hinted_blobs(config, DEFAULT_MAX_HINTED_BLOBS)
+    }
+
+    /// As [`Self::new`], but with an explicit cap on the number of hinted
+    /// entries this cache retains before evicting the least-recently-used
+    /// one. Exists for a caller with its own well-understood size budget
+    /// (e.g. a test asserting eviction behavior directly) — most callers
+    /// should use [`Self::new`]'s default.
+    pub fn with_max_hinted_blobs(config: SlugConfig, max_hinted_blobs: usize) -> Self {
         Self {
             config,
             blobs: HashMap::new(),
             hits: 0,
             misses: 0,
+            tick: 0,
+            max_hinted_blobs,
         }
     }
 
     /// The immutable config that defines this cache's namespace.
     pub fn config(&self) -> SlugConfig {
         self.config
+    }
+
+    /// Evict the least-recently-used **hinted** entry, if the hinted
+    /// population is already at or above `self.max_hinted_blobs`. Called
+    /// right before inserting a fresh hinted miss — never for an unhinted
+    /// one, which stays exactly as unbounded-by-this-cap as it always was.
+    ///
+    /// `max_hinted_blobs == 0` is a real cap, not a sentinel for
+    /// "unbounded": it evicts on every hinted insert, so the hinted
+    /// population never grows past 1 (eviction runs *before* the new entry
+    /// is inserted, so the lowest achievable floor here is 1, not 0 — there
+    /// is nothing yet to evict in favor of an entry that doesn't exist in
+    /// the map yet).
+    fn evict_lru_hinted_if_at_capacity(&mut self) {
+        let hinted_count = self.blobs.keys().filter(|k| k.hint.is_some()).count();
+        if hinted_count < self.max_hinted_blobs {
+            return;
+        }
+        let lru_key = self
+            .blobs
+            .iter()
+            .filter(|(k, _)| k.hint.is_some())
+            .min_by_key(|(_, entry)| entry.last_used)
+            .map(|(k, _)| k.clone());
+        if let Some(key) = lru_key {
+            self.blobs.remove(&key);
+        }
     }
 
     /// Encode `path` under `key`, returning a shared blob. On a cache hit the
@@ -594,14 +730,25 @@ impl SlugBlobCache {
         path: &VectorPath,
         units_per_em: f32,
     ) -> Result<Arc<SlugGlyph>, SlugEncodeError> {
-        if let Some(blob) = self.blobs.get(&key) {
+        self.tick += 1;
+        if let Some(entry) = self.blobs.get_mut(&key) {
+            entry.last_used = self.tick;
             self.hits += 1;
-            return Ok(Arc::clone(blob));
+            return Ok(Arc::clone(&entry.blob));
         }
         let config = self.config.with_units_per_em(units_per_em);
         let glyph = encode_slug_glyph(path, &config)?;
         let blob = Arc::new(glyph);
-        self.blobs.insert(key, Arc::clone(&blob));
+        if key.hint.is_some() {
+            self.evict_lru_hinted_if_at_capacity();
+        }
+        self.blobs.insert(
+            key,
+            CachedBlob {
+                blob: Arc::clone(&blob),
+                last_used: self.tick,
+            },
+        );
         self.misses += 1;
         Ok(blob)
     }
@@ -620,22 +767,38 @@ impl SlugBlobCache {
         units_per_em: f32,
         build_path: impl FnOnce() -> Result<VectorPath, E>,
     ) -> Result<Arc<SlugGlyph>, E> {
-        if let Some(blob) = self.blobs.get(&key) {
+        self.tick += 1;
+        if let Some(entry) = self.blobs.get_mut(&key) {
+            entry.last_used = self.tick;
             self.hits += 1;
-            return Ok(Arc::clone(blob));
+            return Ok(Arc::clone(&entry.blob));
         }
         let path = build_path()?;
         let config = self.config.with_units_per_em(units_per_em);
         let glyph = encode_slug_glyph(&path, &config)?;
         let blob = Arc::new(glyph);
-        self.blobs.insert(key, Arc::clone(&blob));
+        if key.hint.is_some() {
+            self.evict_lru_hinted_if_at_capacity();
+        }
+        self.blobs.insert(
+            key,
+            CachedBlob {
+                blob: Arc::clone(&blob),
+                last_used: self.tick,
+            },
+        );
         self.misses += 1;
         Ok(blob)
     }
 
-    /// Look up an already-encoded blob without encoding or touching counters.
+    /// Look up an already-encoded blob without encoding, touching counters,
+    /// or — unlike every `encode*` method above — updating the entry's own
+    /// LRU `last_used` tick: a caller that only ever peeks via `get` and
+    /// never encodes should not be able to keep a hinted entry alive forever
+    /// purely by polling it. Hinted-entry eviction is driven by the
+    /// `encode*` traffic only.
     pub fn get(&self, key: &SlugGlyphKey) -> Option<Arc<SlugGlyph>> {
-        self.blobs.get(key).map(Arc::clone)
+        self.blobs.get(key).map(|entry| Arc::clone(&entry.blob))
     }
 
     /// Number of blobs served from cache.
@@ -704,6 +867,7 @@ mod tests {
             variation_axes: VariationSettings::empty(),
             synthesis_flags: 0,
             outline_transform: Affine2Fixed::IDENTITY,
+            hint: None,
         }
     }
 
@@ -1084,6 +1248,16 @@ mod tests {
                 },
                 ..base.clone()
             },
+            // #261: an unhinted key (`base`, `hint: None`) vs. a hinted one
+            // at some pixel size must also miss — `hint` is a real identity
+            // dimension once it's `Some`, not a size-independent no-op.
+            SlugGlyphKey {
+                hint: Some(SlugHintSpec {
+                    mode: HintingMode::Light,
+                    size_px_q26_6: 13 * 64,
+                }),
+                ..base.clone()
+            },
         ];
 
         let mut cache = SlugBlobCache::new(golden_config());
@@ -1125,6 +1299,106 @@ mod tests {
         cache.encode(key_ba, &path).unwrap();
         assert_eq!(cache.len(), 1, "canonical axis order makes the keys equal");
         assert_eq!(cache.hits(), 1);
+    }
+
+    /// Build a bare single-run [`LayoutRun`] with the given `hinting` /
+    /// `font_size_px`, everything else at an arbitrary fixed value —
+    /// `SlugGlyphKey::from_run` only reads a handful of its fields.
+    fn run_with(hinting: HintingMode, font_size_px: f32) -> LayoutRun {
+        LayoutRun {
+            font_id: font_id(),
+            render_class: mikui_text::TextRenderClass::Slug,
+            font_generation: 0,
+            font_size_px,
+            variations: VariationSettings::empty(),
+            synthesis_flags: 0,
+            hinting,
+            origin_x_px: 0.0,
+            origin_y_px: 0.0,
+            line_y_baseline_px: 0.0,
+            line_ascent_px: 0.0,
+            line_descent_px: 0.0,
+            glyphs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn from_run_leaves_hint_none_for_hinting_mode_none() {
+        let run = run_with(HintingMode::None, 13.0);
+        let key = SlugGlyphKey::from_run(&run, 7, Affine2Fixed::IDENTITY, 1.0);
+        assert_eq!(key.hint, None);
+    }
+
+    #[test]
+    fn from_run_captures_mode_and_quantized_size_when_hinting_is_requested() {
+        let run = run_with(HintingMode::Light, 13.0);
+        let key = SlugGlyphKey::from_run(&run, 7, Affine2Fixed::IDENTITY, 1.0);
+        assert_eq!(
+            key.hint,
+            Some(SlugHintSpec {
+                mode: HintingMode::Light,
+                size_px_q26_6: 13 * 64,
+            })
+        );
+    }
+
+    #[test]
+    fn from_run_at_two_sizes_yields_distinct_hint_specs() {
+        let small = SlugGlyphKey::from_run(
+            &run_with(HintingMode::Light, 13.0),
+            7,
+            Affine2Fixed::IDENTITY,
+            1.0,
+        );
+        let large = SlugGlyphKey::from_run(
+            &run_with(HintingMode::Light, 31.0),
+            7,
+            Affine2Fixed::IDENTITY,
+            1.0,
+        );
+        assert_ne!(small.hint, large.hint);
+    }
+
+    #[test]
+    fn from_run_folds_device_pixel_ratio_into_the_physical_hint_size() {
+        let logical = SlugGlyphKey::from_run(
+            &run_with(HintingMode::Light, 13.0),
+            7,
+            Affine2Fixed::IDENTITY,
+            1.0,
+        );
+        let physical = SlugGlyphKey::from_run(
+            &run_with(HintingMode::Light, 13.0),
+            7,
+            Affine2Fixed::IDENTITY,
+            2.0,
+        );
+        assert_ne!(logical.hint, physical.hint);
+        assert_eq!(
+            physical.hint,
+            Some(SlugHintSpec {
+                mode: HintingMode::Light,
+                size_px_q26_6: 13 * 2 * 64,
+            })
+        );
+    }
+
+    #[test]
+    fn from_run_ignores_device_pixel_ratio_when_unhinted() {
+        let run = run_with(HintingMode::None, 13.0);
+        let a = SlugGlyphKey::from_run(&run, 7, Affine2Fixed::IDENTITY, 1.0);
+        let b = SlugGlyphKey::from_run(&run, 7, Affine2Fixed::IDENTITY, 2.0);
+        assert_eq!(a, b);
+        assert_eq!(a.hint, None);
+    }
+
+    #[test]
+    fn scale_px_per_unit_matches_the_q26_6_convention() {
+        let spec = SlugHintSpec {
+            mode: HintingMode::Light,
+            size_px_q26_6: 13 * 64,
+        };
+        assert!((spec.scale_px_per_unit(1000.0) - 0.013).abs() < 1e-6);
     }
 
     #[test]
@@ -1196,5 +1470,144 @@ mod tests {
         // Same key, but each cache owns its own config + blob.
         assert_ne!(a.horizontal_bands.len(), b.horizontal_bands.len());
         assert!(!Arc::ptr_eq(&a, &b));
+    }
+
+    // ---- #261 follow-up scope: hinted-entry LRU eviction -----------------
+
+    fn hinted_key(font_id: FontId, glyph_id: u32, size_px_q26_6: i32) -> SlugGlyphKey {
+        SlugGlyphKey {
+            hint: Some(SlugHintSpec {
+                mode: HintingMode::Light,
+                size_px_q26_6,
+            }),
+            glyph_id,
+            ..golden_key(font_id)
+        }
+    }
+
+    #[test]
+    fn hinted_entries_evict_lru_when_over_capacity() {
+        let path = golden_path();
+        let mut cache = SlugBlobCache::with_max_hinted_blobs(golden_config(), 2);
+        let fid = font_id();
+        let key = |glyph_id: u32| hinted_key(fid, glyph_id, 13 * 64);
+
+        cache.encode(key(1), &path).unwrap();
+        cache.encode(key(2), &path).unwrap();
+        assert_eq!(cache.len(), 2);
+
+        // Re-encoding (a cache hit) touches key 1's own `last_used` tick, so
+        // key 2 is now the sole least-recently-used entry; inserting a third
+        // distinct hinted key must evict key 2, not key 1.
+        cache.encode(key(1), &path).unwrap();
+        cache.encode(key(3), &path).unwrap();
+
+        assert_eq!(
+            cache.len(),
+            2,
+            "capacity 2 must never grow past 2 hinted entries"
+        );
+        assert!(
+            cache.get(&key(1)).is_some(),
+            "recently re-used key 1 must survive"
+        );
+        assert!(
+            cache.get(&key(2)).is_none(),
+            "least-recently-used key 2 must be evicted"
+        );
+        assert!(
+            cache.get(&key(3)).is_some(),
+            "freshly inserted key 3 must be present"
+        );
+    }
+
+    #[test]
+    fn unhinted_entries_are_never_evicted_by_the_hinted_cap() {
+        let path = golden_path();
+        let mut cache = SlugBlobCache::with_max_hinted_blobs(golden_config(), 1);
+        let fid = font_id();
+        // Three distinct *unhinted* keys against a hinted cap of 1 — the cap
+        // only ever applies to `hint: Some` entries (see
+        // `evict_lru_hinted_if_at_capacity`'s own docs), so none of these
+        // are evicted; an unhinted blob stays exactly as size-independent
+        // and glyph-count-bounded as it always was.
+        for glyph_id in 1..=3u32 {
+            cache
+                .encode(
+                    SlugGlyphKey {
+                        glyph_id,
+                        ..golden_key(fid)
+                    },
+                    &path,
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            cache.len(),
+            3,
+            "unhinted entries are bounded only by glyph count, never the hinted cap"
+        );
+    }
+
+    #[test]
+    fn get_does_not_refresh_lru_order() {
+        let path = golden_path();
+        let mut cache = SlugBlobCache::with_max_hinted_blobs(golden_config(), 2);
+        let fid = font_id();
+        let key = |glyph_id: u32| hinted_key(fid, glyph_id, 13 * 64);
+
+        cache.encode(key(1), &path).unwrap();
+        cache.encode(key(2), &path).unwrap();
+        // A bare `get` on key 1 must not count as a use — key 1 stays the
+        // least-recently-*encoded* of the two, so it is still the one
+        // evicted next despite this lookup.
+        assert!(cache.get(&key(1)).is_some());
+        cache.encode(key(3), &path).unwrap();
+
+        assert!(
+            cache.get(&key(1)).is_none(),
+            "a bare `get` must not have kept key 1 alive past eviction"
+        );
+        assert!(cache.get(&key(2)).is_some());
+        assert!(cache.get(&key(3)).is_some());
+    }
+
+    #[test]
+    fn zero_hinted_cap_is_a_real_cap_not_unbounded() {
+        let path = golden_path();
+        let mut cache = SlugBlobCache::with_max_hinted_blobs(golden_config(), 0);
+        let fid = font_id();
+        let key = |glyph_id: u32| hinted_key(fid, glyph_id, 13 * 64);
+
+        cache.encode(key(1), &path).unwrap();
+        cache.encode(key(2), &path).unwrap();
+        cache.encode(key(3), &path).unwrap();
+
+        assert_eq!(
+            cache.len(),
+            1,
+            "a cap of 0 must never let the hinted population grow past 1"
+        );
+        assert!(
+            cache.get(&key(3)).is_some(),
+            "the most recently inserted key must be the one retained"
+        );
+    }
+
+    #[test]
+    fn default_hinted_cap_is_finite_and_evicts() {
+        let path = golden_path();
+        let mut cache = SlugBlobCache::new(golden_config());
+        let fid = font_id();
+        for size_px_q26_6 in 0..(DEFAULT_MAX_HINTED_BLOBS as i32 + 1) {
+            cache
+                .encode(hinted_key(fid, 1, size_px_q26_6), &path)
+                .unwrap();
+        }
+        assert_eq!(
+            cache.len(),
+            DEFAULT_MAX_HINTED_BLOBS,
+            "the default cap must bound hinted growth, not leave it unbounded"
+        );
     }
 }

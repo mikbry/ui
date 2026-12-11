@@ -8151,6 +8151,8 @@ mod tests {
             Some(app.slug_font_id().expect("font id set above")),
             None,
             None,
+            mikui_text::HintingMode::None,
+            1.0,
             app.text_system().as_ref(),
             &mut cache,
         );

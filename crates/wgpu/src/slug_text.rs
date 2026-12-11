@@ -25,8 +25,8 @@
 //! conversion lives here, in the renderer crate, under the `slug` feature.
 
 use mikui_text::{
-    Affine2Fixed, FontId, HintingMode, LayoutRun, LayoutSpec, OutlineKey, TextRenderClass,
-    TextSystem, VariationSettings,
+    hint_outline, Affine2Fixed, FontId, HintingMode, LayoutRun, LayoutSpec, OutlineKey,
+    TextRenderClass, TextSystem, VariationSettings,
 };
 use mikui_vector2d::{extract_slug_glyph, glyph_outline_to_path, SlugBlobCache, SlugGlyphKey};
 use mikui_vector2d_wgpu::PlacedSlugGlyph;
@@ -100,16 +100,54 @@ pub struct SlugRunResult {
 /// Each placed glyph's `cap_height_px` is set from `run.font_size_px` (this
 /// codebase doesn't parse the SFNT `OS/2.sCapHeight` table, so nominal font
 /// size is the documented proxy metric) and `origin_px` is left **unsnapped**
-/// — #157 Phase 3's small-text baseline snap is applied downstream in
+/// — #157 Phase 3's small-text baseline snap, and (#261 review follow-up)
+/// any hinted run's own unconditional baseline snap via `snap_baseline` —
+/// see that field's own doc — are both applied downstream in
 /// `mikui-vector2d-wgpu`'s `pack`, where the frame's fresh `device_pixel_ratio`
 /// is available every render (Codex round 1 of the Phase 3 PR review
 /// correctly rejected an earlier revision that baked a caller-supplied DPR in
 /// here, at scene-construction time, before the real per-frame DPR is known
 /// and with no re-snap on a DPI change).
+///
+/// `device_pixel_ratio` (#261 follow-up scope item 4) does **not** revisit
+/// that decision — it never touches `origin_px` here. It only reaches
+/// [`SlugGlyphKey::from_run`], which folds it into the *hint key's* own
+/// physical pixel size (grid-fitting is meaningless against anything but
+/// the actual device pixel grid), computed fresh every call from the
+/// caller's own per-frame value, same as every other per-frame DPR use in
+/// this renderer.
+///
+/// `node_scale` (#267 review follow-up) joins `device_pixel_ratio` at that
+/// same seam, for the same reason: a glyph nested in an active
+/// [`Primitive::PushTransform`] scope is rendered at
+/// `scale_px_per_unit * node_scale`
+/// (`render::scene_slug_glyphs` applies that multiply, every frame, from
+/// the transform active when the glyph is drawn) — grid-fitting it at the
+/// *pre*-`node_scale` size and relying on that render-time multiply to
+/// reach the real on-screen size stretches an already-hinted outline
+/// instead of ever hinting at the size it is actually shown at: an 'H' in
+/// either bundled font, `Normal`-hinted at 13px then scaled `1.5x` at
+/// render time, measures its cap-height's top edge half a physical pixel
+/// off from hinting the same 'H' directly at the composed 19.5px — grid
+/// decisions made at 13px (snapped to *that* grid) don't scale back up to
+/// the decisions hinting would have made at 19.5px (its own, finer grid).
+/// Folding it into the hint key here — exactly where
+/// `device_pixel_ratio` already does — means a text run under a scaled
+/// ancestor transform gets grid-fit at its true final size, while
+/// `scale_px_per_unit`/`origin_px` below stay logical and untouched, same
+/// as `device_pixel_ratio`: `render::scene_slug_glyphs` still owns
+/// applying `node_scale` to the *placement*, every frame, from the
+/// transform active at render time, not from whatever was active when
+/// this glyph's text was expanded. The caller with no such scope active
+/// (the overwhelming common case) passes `1.0`, under which this is a
+/// complete no-op — identical to every call site before this parameter
+/// existed.
 pub fn place_slug_run(
     text_system: &dyn TextSystem,
     cache: &mut SlugBlobCache,
     run: &LayoutRun,
+    device_pixel_ratio: f32,
+    node_scale: f32,
     box_origin_px: [f32; 2],
     color: Color,
 ) -> SlugRunResult {
@@ -121,7 +159,12 @@ pub fn place_slug_run(
     let sfnt_face = text_system.sfnt_face(run.font_id);
 
     for glyph in &run.glyphs {
-        let blob_key = SlugGlyphKey::from_run(run, glyph.glyph_id, Affine2Fixed::IDENTITY);
+        let blob_key = SlugGlyphKey::from_run(
+            run,
+            glyph.glyph_id,
+            Affine2Fixed::IDENTITY,
+            device_pixel_ratio * node_scale,
+        );
         // Pen origin in screen space: the glyph's font-unit (0, 0) maps to the
         // baseline point at the glyph's advance position. The adapter applies
         // `bounds * scale` and the y-flip from here.
@@ -143,7 +186,29 @@ pub fn place_slug_run(
                 };
                 text_system.glyph_outline(&key).ok().and_then(|outline| {
                     let units_per_em = outline.units_per_em.max(1) as f32;
-                    let path = glyph_outline_to_path(&outline);
+                    // #261: the generic (no concrete `SfntFace`) path has no
+                    // `extract_slug_glyph` to apply hinting inside — grid-fit
+                    // here instead, using the same `blob_key.hint` the cache
+                    // key already carries, so an unhinted run (`hint: None`)
+                    // takes the exact pre-#261 path. Calling the real
+                    // `hint_outline` (not `hint_outline_with_zones`) means
+                    // `HintingMode::Autohint` degrades to plain `Normal`
+                    // here specifically — this path has no `SfntFace` to
+                    // read a cmap-backed reference-glyph set from, so there
+                    // is no `BlueZones` to pass; `extract_slug_glyph`'s own
+                    // `SfntFace`-backed path is the only one blue zones
+                    // actually reach (#261 follow-up scope item 3).
+                    let path = match blob_key.hint {
+                        Some(spec) => {
+                            let hinted = hint_outline(
+                                &outline,
+                                spec.scale_px_per_unit(units_per_em),
+                                spec.mode,
+                            );
+                            glyph_outline_to_path(&hinted)
+                        }
+                        None => glyph_outline_to_path(&outline),
+                    };
                     cache
                         .encode_with_units_per_em(blob_key, &path, units_per_em)
                         .ok()
@@ -160,9 +225,24 @@ pub fn place_slug_run(
                     scale_px_per_unit: run.font_size_px / units_per_em,
                     color: rgba,
                     cap_height_px: run.font_size_px,
-                    // #267: scene-build time has no active-transform
-                    // knowledge yet — the render-time `scene_slug_glyphs`
-                    // seam is where a non-zero value gets set.
+                    // #261 follow-up scope item 1: `Full`'s own x-axis
+                    // grid-fit needs `pack`'s pen-x snap to actually land
+                    // on a device pixel — see `PlacedSlugGlyph::snap_pen_x`'s
+                    // own doc.
+                    snap_pen_x: run.hinting == HintingMode::Full,
+                    // #261 review follow-up (P2): every hinted mode, not
+                    // just `Full`, needs its baseline on the device-pixel
+                    // grid regardless of this run's font size — see
+                    // `PlacedSlugGlyph::snap_baseline`'s own doc.
+                    snap_baseline: run.hinting != HintingMode::None,
+                    // #267: unlike `node_scale` above (now folded into the
+                    // hint key, see this function's own doc), rotation has
+                    // no meaning for a grid-fit outline computed here — it
+                    // only ever applies to on-screen *placement*, which
+                    // `render::scene_slug_glyphs` already owns at render
+                    // time; this field exists so that seam has somewhere to
+                    // write the frame-fresh value, same as `rotation: 0.0`
+                    // meant before `node_scale` existed.
                     rotation: 0.0,
                 });
             }
@@ -214,23 +294,82 @@ pub fn place_slug_run(
 /// `slug_font_id_bold`/`slug_font_id_medium` applicable to it is `None`)
 /// falls through to the same unchanged-primitive path as the classic
 /// no-font-registered case above.
+///
+/// `hinting` (#261) is forwarded onto every expanded run's `LayoutSpec`
+/// unchanged — `HintingMode::None` (every caller before #261) takes the
+/// exact pre-#261 path; a caller that opts into a non-`None` mode gets
+/// grid-fit glyphs without this function needing its own hinting logic
+/// (`place_slug_run` + `mikui_text::hint_outline` own that).
+///
+/// `device_pixel_ratio` (#261 follow-up scope item 4) reaches
+/// [`place_slug_run`] unchanged — see that function's own doc for exactly
+/// where it's used (the hint key only, never glyph placement). A caller
+/// with no real DPR concept (an offscreen render, or a test) passes `1.0`,
+/// matching every pre-#261-follow-up hinted key's own implicit assumption.
+///
+/// `primitives` is the *same* flat, ordered stream
+/// `crate::render::apply_transform_primitive` walks at render time —
+/// [`Primitive::PushTransform`]/[`Primitive::PopTransform`] markers included
+/// — so this rewrite tracks its own
+/// [`ActiveTransform`](crate::types::ActiveTransform) stack over that same
+/// stream (reusing that exact function, rather than re-deriving the
+/// composition order) to learn, for each [`Primitive::Text`] it expands,
+/// the uniform scale any ancestor scope will apply to it at render time.
+/// That scale reaches [`place_slug_run`]'s own `node_scale` — see its doc
+/// for why a glyph under a scaled ancestor must be grid-fit at that
+/// composed size, not just have it multiplied on afterward (#267 review
+/// follow-up). The markers themselves are still pushed through to `out`
+/// completely unchanged; only this function's own bookkeeping reads them.
+#[allow(clippy::too_many_arguments)] // #261 follow-up scope item 4 added `device_pixel_ratio`; every argument is load-bearing expansion state, same escape hatch as `walker::render_view`/`components::button`.
 pub fn expand_slug_text(
     primitives: &[Primitive],
     slug_font_id: Option<FontId>,
     slug_font_id_bold: Option<FontId>,
     slug_font_id_medium: Option<FontId>,
+    hinting: HintingMode,
+    device_pixel_ratio: f32,
     text_system: &dyn TextSystem,
     cache: &mut SlugBlobCache,
 ) -> Vec<Primitive> {
     let mut out = Vec::with_capacity(primitives.len());
+    let mut transform_stack: Vec<crate::types::ActiveTransform> = Vec::new();
     for primitive in primitives {
         match primitive {
+            Primitive::PushTransform(_) | Primitive::PopTransform => {
+                crate::render::apply_transform_primitive(primitive, &mut transform_stack);
+                out.push(primitive.clone());
+            }
             Primitive::Text(text) => {
+                let raw_node_scale = transform_stack
+                    .last()
+                    .map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
+                // `render::scene_slug_glyphs` skips drawing this glyph
+                // outright once the active transform's own scale collapses
+                // below `MIN_VISIBLE_SCALE_PX_PER_UNIT` (#267 review
+                // follow-up — `set_scale(node, 0.0)` must make it actually
+                // disappear). Folding a literal collapsed scale into the
+                // hint key here anyway would still grid-fit (and cache) a
+                // real outline for a glyph that is never drawn, wasting a
+                // distinct `SlugBlobCache` slot on it. Since the glyph is
+                // invisible either way below this threshold, which scale
+                // gets hinted at doesn't change what renders — `1.0` keeps
+                // the resulting blob identical to this same glyph
+                // un-transformed, maximizing the chance of a cache hit
+                // against an unrelated un-transformed instance.
+                let node_scale =
+                    if raw_node_scale.abs() < crate::render::MIN_VISIBLE_SCALE_PX_PER_UNIT {
+                        1.0
+                    } else {
+                        raw_node_scale
+                    };
                 out.extend(expand_text_primitive(
                     text,
                     slug_font_id,
                     slug_font_id_bold,
                     slug_font_id_medium,
+                    hinting,
+                    device_pixel_ratio,
+                    node_scale,
                     text_system,
                     cache,
                 ));
@@ -241,11 +380,15 @@ pub fn expand_slug_text(
     out
 }
 
+#[allow(clippy::too_many_arguments)] // see `expand_slug_text`'s matching allow, just above.
 fn expand_text_primitive(
     text: &Text,
     slug_font_id: Option<FontId>,
     slug_font_id_bold: Option<FontId>,
     slug_font_id_medium: Option<FontId>,
+    hinting: HintingMode,
+    device_pixel_ratio: f32,
+    node_scale: f32,
     text_system: &dyn TextSystem,
     cache: &mut SlugBlobCache,
 ) -> Vec<Primitive> {
@@ -289,7 +432,7 @@ fn expand_text_primitive(
         line_height_px: line_height,
         align: map_align(text.style.align),
         max_lines: Some(max_lines),
-        hinting: HintingMode::None,
+        hinting,
         variations: VariationSettings::empty(),
         synthesis_flags: 0,
     };
@@ -348,6 +491,8 @@ fn expand_text_primitive(
                 text_system,
                 cache,
                 run,
+                device_pixel_ratio,
+                node_scale,
                 [text.rect.origin.x, text.rect.origin.y],
                 text.style.color,
             );
@@ -456,6 +601,9 @@ mod tests {
     use mikui_vector2d::SlugConfig;
 
     const ABEL: &[u8] = include_bytes!("../../text/tests/fixtures/abel/Abel-Regular.ttf");
+    /// The repo's *other* bundled font — alongside [`ABEL`], used wherever a
+    /// test's own doc claims "both bundled fonts" rather than one.
+    const LATO: &[u8] = include_bytes!("../../text/tests/fixtures/lato/Lato-Regular.ttf");
 
     /// Register Abel as a Slug-routed face and lay out a single-glyph "M" run
     /// at `font_size_px`.
@@ -485,6 +633,8 @@ mod tests {
             sys,
             cache,
             run,
+            1.0,
+            1.0,
             [0.0, box_origin_y],
             Color::rgb(1.0, 1.0, 1.0),
         );
@@ -570,6 +720,8 @@ mod tests {
             &sys,
             &mut cache,
             &run,
+            1.0,
+            1.0,
             [0.0, 0.0],
             Color::rgb(1.0, 1.0, 1.0),
         );
@@ -590,11 +742,299 @@ mod tests {
             &sys,
             &mut cache,
             &run,
+            1.0,
+            1.0,
             [0.0, 0.0],
             Color::rgb(1.0, 1.0, 1.0),
         );
         assert!(result.glyphs.is_empty());
         assert!(result.bitmap_fallback.is_empty());
+    }
+
+    /// Lay out a single-glyph "M" run with a given `hinting` mode, through
+    /// the concrete-`SfntFace` fast path `place_slug_run` takes in
+    /// production (the `sfnt_face.is_some()` branch) — the same path
+    /// `registered_run` above exercises, just with `hinting` threaded
+    /// through `LayoutSpec` instead of defaulted to `None`.
+    fn registered_run_with_hinting(
+        font_size_px: f32,
+        hinting: HintingMode,
+    ) -> (CompositeTextSystem, LayoutRun) {
+        registered_run_with_hinting_and_text("M", font_size_px, hinting)
+    }
+
+    /// [`registered_run_with_hinting`], with the laid-out text as a
+    /// parameter instead of hard-coded to `"M"` — lets a test exercise a
+    /// specific glyph (e.g. `'o'`, for a blue-zone fixture) through the
+    /// exact same production path.
+    fn registered_run_with_hinting_and_text(
+        text: &str,
+        font_size_px: f32,
+        hinting: HintingMode,
+    ) -> (CompositeTextSystem, LayoutRun) {
+        let mut sys = CompositeTextSystem::new();
+        let id = sys
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .expect("Abel registers");
+        let spec = LayoutSpec {
+            font_id: id,
+            font_size_px,
+            hinting,
+            ..Default::default()
+        };
+        let runs = sys.layout(text, &spec, None);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].render_class, TextRenderClass::Slug);
+        assert_eq!(
+            runs[0].hinting, hinting,
+            "LayoutRun must carry the LayoutSpec's hinting mode through unchanged"
+        );
+        (sys, runs.into_iter().next().unwrap())
+    }
+
+    /// #261 acceptance, exercised at the renderer-glue boundary: a run laid
+    /// out with `HintingMode::Light` places a measurably different Slug blob
+    /// than the same run at `HintingMode::None`, through the exact
+    /// `place_slug_run` call site every component's text goes through.
+    #[test]
+    fn hinting_mode_changes_the_placed_blob_through_the_real_layout_to_render_path() {
+        let (sys_none, run_none) = registered_run_with_hinting(13.0, HintingMode::None);
+        let (sys_light, run_light) = registered_run_with_hinting(13.0, HintingMode::Light);
+
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let unhinted = place(&sys_none, &mut cache, &run_none, 0.0);
+        let hinted = place(&sys_light, &mut cache, &run_light, 0.0);
+
+        assert_ne!(
+            unhinted.blob.curves, hinted.blob.curves,
+            "HintingMode::Light must grid-fit at least one curve point \
+             differently from HintingMode::None at the same size"
+        );
+    }
+
+    /// #261 follow-up scope item 4, exercised at the same renderer-glue
+    /// boundary as the test just above: `place_slug_run`'s own
+    /// `device_pixel_ratio` parameter must reach the hint key (so the same
+    /// logical size grid-fits differently at a different DPR, producing a
+    /// distinct cached blob) while leaving `PlacedSlugGlyph::scale_px_per_unit`
+    /// — the render-time placement scale `mikui-vector2d-wgpu::pack` uses —
+    /// untouched. Catches the exact silent-no-op failure mode where DPR
+    /// changes the cache key but the hinting pass itself still reads a
+    /// logical scale.
+    #[test]
+    fn device_pixel_ratio_changes_the_hinted_blob_but_not_the_placement_scale() {
+        let (sys, run) = registered_run_with_hinting(13.0, HintingMode::Light);
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+
+        let at_dpr_1 = place_slug_run(
+            &sys,
+            &mut cache,
+            &run,
+            1.0,
+            1.0,
+            [0.0, 0.0],
+            Color::rgb(1.0, 1.0, 1.0),
+        );
+        let at_dpr_2 = place_slug_run(
+            &sys,
+            &mut cache,
+            &run,
+            2.0,
+            1.0,
+            [0.0, 0.0],
+            Color::rgb(1.0, 1.0, 1.0),
+        );
+        assert_eq!(at_dpr_1.glyphs.len(), 1);
+        assert_eq!(at_dpr_2.glyphs.len(), 1);
+
+        assert_ne!(
+            at_dpr_1.glyphs[0].blob.curves, at_dpr_2.glyphs[0].blob.curves,
+            "a device_pixel_ratio change must reach the hint key and grid-fit \
+             a physically-larger outline, not silently hint at the same \
+             logical scale regardless of DPR"
+        );
+        assert_eq!(
+            at_dpr_1.glyphs[0].scale_px_per_unit, at_dpr_2.glyphs[0].scale_px_per_unit,
+            "placement scale stays logical — only the hint key's own grid-fit \
+             scale is physical (see SlugHintSpec::scale_px_per_unit's doc)"
+        );
+    }
+
+    /// The `node_scale` counterpart of
+    /// `device_pixel_ratio_changes_the_hinted_blob_but_not_the_placement_scale`
+    /// just above (#267 review follow-up): an ancestor
+    /// `Primitive::PushTransform` scope's own uniform scale must reach the
+    /// hint key exactly the same way `device_pixel_ratio` does — grid-fit a
+    /// physically-larger outline, while leaving `scale_px_per_unit` (the
+    /// *logical* placement scale `render::scene_slug_glyphs` itself
+    /// multiplies by this same `node_scale`, every frame, from whatever
+    /// transform is active at render time) untouched. Catches the exact bug
+    /// this parameter was added for: scaling an already-hinted outline
+    /// after the fact instead of hinting at the real final size.
+    #[test]
+    fn node_scale_changes_the_hinted_blob_but_not_the_placement_scale() {
+        let (sys, run) = registered_run_with_hinting(13.0, HintingMode::Normal);
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+
+        let at_scale_1 = place_slug_run(
+            &sys,
+            &mut cache,
+            &run,
+            1.0,
+            1.0,
+            [0.0, 0.0],
+            Color::rgb(1.0, 1.0, 1.0),
+        );
+        let at_scale_1_5 = place_slug_run(
+            &sys,
+            &mut cache,
+            &run,
+            1.0,
+            1.5,
+            [0.0, 0.0],
+            Color::rgb(1.0, 1.0, 1.0),
+        );
+        assert_eq!(at_scale_1.glyphs.len(), 1);
+        assert_eq!(at_scale_1_5.glyphs.len(), 1);
+
+        assert_ne!(
+            at_scale_1.glyphs[0].blob.curves, at_scale_1_5.glyphs[0].blob.curves,
+            "a node_scale change must reach the hint key and grid-fit a \
+             physically-larger outline, not silently hint at the \
+             pre-transform logical scale regardless of any active \
+             PushTransform scope"
+        );
+        assert_eq!(
+            at_scale_1.glyphs[0].scale_px_per_unit, at_scale_1_5.glyphs[0].scale_px_per_unit,
+            "placement scale stays logical here too — render::scene_slug_glyphs \
+             applies node_scale to placement itself, every frame, so this \
+             function must not apply it a second time"
+        );
+
+        // The reviewer's own named repro: a 13px run under node_scale 1.5 is
+        // hinted at a *physically different* size than the same 13px run
+        // hinted directly at the composed 19.5px — grid-fitting at 13px and
+        // scaling the result by 1.5 is not the same operation as hinting at
+        // 19.5px to begin with. Grid decisions made at 13px's own grid don't
+        // scale back up to the decisions hinting would have made at 19.5px's
+        // (finer) grid — measured directly against an 'H' in both bundled
+        // fonts, this is a half-physical-pixel difference in where the
+        // cap-height's top edge lands, matching the reviewer's own 13.5px
+        // vs. 14px numbers.
+        let (sys_full, run_full) = registered_run_with_hinting(19.5, HintingMode::Normal);
+        let mut cache_full = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let at_the_real_size = place_slug_run(
+            &sys_full,
+            &mut cache_full,
+            &run_full,
+            1.0,
+            1.0,
+            [0.0, 0.0],
+            Color::rgb(1.0, 1.0, 1.0),
+        );
+        assert_eq!(at_the_real_size.glyphs.len(), 1);
+        assert_eq!(
+            at_scale_1_5.glyphs[0].blob.curves, at_the_real_size.glyphs[0].blob.curves,
+            "hinting a 13px run under an active node_scale of 1.5 must grid-fit \
+             the exact same curves as hinting the same text directly at the \
+             composed 19.5px size — scaling an already-hinted 13px outline \
+             by 1.5 afterward is a different (and wrong) operation"
+        );
+    }
+
+    /// #261 follow-up scope item 3, exercised at the same renderer-glue
+    /// boundary as the two tests above: `Autohint`'s blue-zone pass must
+    /// actually be reachable through the real production path
+    /// (`place_slug_run`'s `sfnt_face.is_some()` branch, which calls
+    /// `extract_slug_glyph` with `face.blue_zones()`) and not just through
+    /// `hint_outline_with_zones` called directly in `mikui-text`'s own
+    /// tests — catches the same silent-no-op risk the DPR test above
+    /// catches for `device_pixel_ratio`. `'o'` at 73.3px is the exact
+    /// fixture `mikui-text`'s own
+    /// `autohint_restores_an_overshoot_normal_independently_collapses`
+    /// uses, where `Normal`'s independent rounding collapses `'o'`'s true
+    /// overshoot and `Autohint`'s zone restores it.
+    #[test]
+    fn autohint_blue_zones_change_the_placed_blob_through_the_real_layout_to_render_path() {
+        let (sys_normal, run_normal) =
+            registered_run_with_hinting_and_text("o", 73.3, HintingMode::Normal);
+        let (sys_autohint, run_autohint) =
+            registered_run_with_hinting_and_text("o", 73.3, HintingMode::Autohint);
+
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let normal = place(&sys_normal, &mut cache, &run_normal, 0.0);
+        let autohint = place(&sys_autohint, &mut cache, &run_autohint, 0.0);
+
+        assert_ne!(
+            normal.blob.curves, autohint.blob.curves,
+            "Autohint's blue-zone pass must reach the real production path and \
+             restore 'o'’s overshoot that Normal's independent rounding collapses \
+             at 73.3px, not silently fall back to Normal's own output"
+        );
+    }
+
+    /// #261 follow-up scope item 1: `place_slug_run` must set
+    /// `PlacedSlugGlyph::snap_pen_x` exactly for `HintingMode::Full`, and
+    /// leave it `false` for every other mode — a regression here would
+    /// pass every other test (`pack`'s own tests cover the flag once set;
+    /// the hinting tests above cover the x-axis grid-fit itself) while
+    /// `Full`'s pen-x snap silently stops reaching production.
+    #[test]
+    fn place_slug_run_sets_snap_pen_x_only_for_full() {
+        for (hinting, expected) in [
+            (HintingMode::None, false),
+            (HintingMode::Light, false),
+            (HintingMode::Normal, false),
+            (HintingMode::Full, true),
+            (HintingMode::Autohint, false),
+        ] {
+            let (sys, run) = registered_run_with_hinting(13.0, hinting);
+            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+            let placed = place(&sys, &mut cache, &run, 0.0);
+            assert_eq!(
+                placed.snap_pen_x, expected,
+                "{hinting:?} must set snap_pen_x = {expected}"
+            );
+        }
+    }
+
+    /// #261 review follow-up (P2): `place_slug_run` must set
+    /// `PlacedSlugGlyph::snap_baseline` for every hinted mode, not just
+    /// `Full` the way `snap_pen_x` does — a hinted run's grid-fitted y
+    /// edges need the baseline they're relative to on the device-pixel
+    /// grid regardless of which hinting mode produced them.
+    #[test]
+    fn place_slug_run_sets_snap_baseline_for_every_hinted_mode() {
+        for (hinting, expected) in [
+            (HintingMode::None, false),
+            (HintingMode::Light, true),
+            (HintingMode::Normal, true),
+            (HintingMode::Full, true),
+            (HintingMode::Autohint, true),
+        ] {
+            let (sys, run) = registered_run_with_hinting(13.0, hinting);
+            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+            let placed = place(&sys, &mut cache, &run, 0.0);
+            assert_eq!(
+                placed.snap_baseline, expected,
+                "{hinting:?} must set snap_baseline = {expected}"
+            );
+        }
+    }
+
+    /// `HintingMode::None` is the default on every `LayoutSpec`, so a caller
+    /// that never mentions hinting at all (every call site before #261) must
+    /// place byte-identical glyphs to one that explicitly asks for `None`.
+    #[test]
+    fn default_hinting_mode_is_none_and_unchanged() {
+        assert_eq!(LayoutSpec::default().hinting, HintingMode::None);
+        let (sys_default, run_default) = registered_run(13.0);
+        let (sys_explicit, run_explicit) = registered_run_with_hinting(13.0, HintingMode::None);
+
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let a = place(&sys_default, &mut cache, &run_default, 0.0);
+        let b = place(&sys_explicit, &mut cache, &run_explicit, 0.0);
+        assert_eq!(a.blob.curves, b.blob.curves);
     }
 
     // ---- `expand_slug_text` — #171 Part B.2's component call site ---------
@@ -632,7 +1072,16 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let (_, primitives) = text_primitive("Mag", 16.0);
 
-        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(
+            &primitives,
+            Some(font_id),
+            None,
+            None,
+            HintingMode::None,
+            1.0,
+            &sys,
+            &mut cache,
+        );
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -646,6 +1095,284 @@ mod tests {
             bitmap_count, 0,
             "a fully-mapped string needs no bitmap fallback"
         );
+    }
+
+    /// #261 acceptance, at `expand_slug_text`'s own public boundary (the
+    /// component call site every widget's text goes through): the
+    /// `hinting` parameter reaches the placed `PlacedSlugGlyph`s, not just
+    /// the lower-level `LayoutSpec`/`place_slug_run` plumbing already
+    /// covered above.
+    #[test]
+    fn expand_slug_text_hinting_parameter_reaches_the_placed_glyphs() {
+        let mut sys = CompositeTextSystem::new();
+        let font_id = sys
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .unwrap();
+        let (_, primitives) = text_primitive("Mag", 13.0);
+
+        let mut cache_none = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let unhinted = expand_slug_text(
+            &primitives,
+            Some(font_id),
+            None,
+            None,
+            HintingMode::None,
+            1.0,
+            &sys,
+            &mut cache_none,
+        );
+        let mut cache_light = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let hinted = expand_slug_text(
+            &primitives,
+            Some(font_id),
+            None,
+            None,
+            HintingMode::Light,
+            1.0,
+            &sys,
+            &mut cache_light,
+        );
+
+        let blobs_of = |primitives: &[Primitive]| -> Vec<_> {
+            primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::SlugGlyph(g) => Some(g.blob.curves.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_ne!(
+            blobs_of(&unhinted),
+            blobs_of(&hinted),
+            "HintingMode::Light must change at least one placed glyph's blob"
+        );
+    }
+
+    /// #267 review follow-up, at `expand_slug_text`'s own public boundary:
+    /// a `Text` primitive nested inside a real `Primitive::PushTransform`
+    /// scope (not just `place_slug_run`'s own `node_scale` parameter in
+    /// isolation — see
+    /// `node_scale_changes_the_hinted_blob_but_not_the_placement_scale` for
+    /// that) must have its ancestor scope's own scale actually discovered
+    /// from the primitive stream and reach the hint key. A 13px 'H' under
+    /// `scale: 1.5` must grid-fit identically to the same 'H' laid out
+    /// directly at the composed 19.5px, with no transform scope at all —
+    /// the reviewer's own named repro (measured in both bundled fonts; see
+    /// `node_scale_changes_the_hinted_blob_but_not_the_placement_scale`'s own
+    /// doc for the actual half-pixel numbers), end to end through the real
+    /// component call site this time, not the lower-level plumbing.
+    #[test]
+    fn expand_slug_text_folds_an_ancestor_push_transform_s_scale_into_the_hint_key() {
+        for font_bytes in [ABEL, LATO] {
+            let mut sys = CompositeTextSystem::new();
+            let font_id = sys
+                .register_sfnt_face(
+                    std::sync::Arc::from(font_bytes.to_vec().into_boxed_slice()),
+                    0,
+                )
+                .unwrap();
+
+            let (_, text_primitives) = text_primitive("H", 13.0);
+            let mut scaled_primitives =
+                vec![Primitive::PushTransform(crate::types::NodeTransform {
+                    pivot: Point::new(0.0, 0.0),
+                    rotation: 0.0,
+                    scale: 1.5,
+                    opacity: 1.0,
+                })];
+            scaled_primitives.extend(text_primitives);
+            scaled_primitives.push(Primitive::PopTransform);
+
+            let mut cache_scaled = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+            let scaled = expand_slug_text(
+                &scaled_primitives,
+                Some(font_id),
+                None,
+                None,
+                HintingMode::Normal,
+                1.0,
+                &sys,
+                &mut cache_scaled,
+            );
+
+            let (_, direct_primitives) = text_primitive("H", 19.5);
+            let mut cache_direct = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+            let direct = expand_slug_text(
+                &direct_primitives,
+                Some(font_id),
+                None,
+                None,
+                HintingMode::Normal,
+                1.0,
+                &sys,
+                &mut cache_direct,
+            );
+
+            let blobs_of = |primitives: &[Primitive]| -> Vec<_> {
+                primitives
+                    .iter()
+                    .filter_map(|p| match p {
+                        Primitive::SlugGlyph(g) => Some(g.blob.curves.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                blobs_of(&scaled),
+                blobs_of(&direct),
+                "a 13px 'H' under an ancestor PushTransform scale of 1.5 must grid-fit \
+                 the same curves as the same 'H' laid out directly at the composed \
+                 19.5px size — the PushTransform markers must still be present, and \
+                 still carry every other primitive through unchanged"
+            );
+            assert_eq!(
+                scaled
+                    .iter()
+                    .filter(|p| matches!(p, Primitive::PushTransform(_)))
+                    .count(),
+                1,
+                "expand_slug_text must still pass PushTransform through to the output \
+                 unchanged, not consume it while tracking its own scale"
+            );
+            assert_eq!(
+                scaled
+                    .iter()
+                    .filter(|p| matches!(p, Primitive::PopTransform))
+                    .count(),
+                1,
+                "expand_slug_text must still pass PopTransform through to the output \
+                 unchanged"
+            );
+        }
+    }
+
+    /// #267 review follow-up: an ancestor `PushTransform` scale collapsed to
+    /// (or near) zero — `set_scale(node, 0.0)` is an explicit, supported
+    /// case `render::scene_slug_glyphs` skips drawing outright, below
+    /// `render::MIN_VISIBLE_SCALE_PX_PER_UNIT`. Below that same threshold,
+    /// this function clamps `node_scale` to `1.0` before it reaches the hint
+    /// key — not because a literal `0.0` would otherwise be unsafe (a
+    /// `scale_px_per_unit` of exactly `0.0` hints identically to the raw,
+    /// un-grid-fit outline, with every coordinate finite — see this test's
+    /// own `0.0`/`1e-5` cases, and the un-clamped `3e-4` case just past the
+    /// threshold, which never reaches blob equality with the clamped cases
+    /// because hinting *does* run there, with `size_px_q26_6` rounding to
+    /// `0` purely by coincidence of the numbers involved) — but so a glyph
+    /// that is never drawn shares the same cached blob as the same glyph
+    /// un-transformed, rather than wasting a distinct `SlugBlobCache` slot
+    /// on a blob nothing ever shows.
+    #[test]
+    fn expand_slug_text_handles_an_ancestor_scale_collapsed_to_zero() {
+        let mut sys = CompositeTextSystem::new();
+        let font_id = sys
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .unwrap();
+
+        let (_, baseline_primitives) = text_primitive("Mag", 13.0);
+        let mut baseline_cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let baseline = expand_slug_text(
+            &baseline_primitives,
+            Some(font_id),
+            None,
+            None,
+            HintingMode::Normal,
+            1.0,
+            &sys,
+            &mut baseline_cache,
+        );
+        let baseline_blobs: Vec<_> = baseline
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::SlugGlyph(g) => Some(g.blob.curves.clone()),
+                _ => None,
+            })
+            .collect();
+
+        // `3e-4` sits *above* `render::MIN_VISIBLE_SCALE_PX_PER_UNIT` (1e-4)
+        // — this function's own clamp leaves it alone, and
+        // `render::scene_slug_glyphs` actually draws it — yet
+        // `size_px_q26_6 = round(13.0 * 3e-4 * 64.0) = round(0.2496) = 0`
+        // still rounds to zero, purely because of how small the composed
+        // size is at this particular font size. A real `scale_px_per_unit`
+        // of `0.0` reaches `hint_outline` here un-clamped, same as the
+        // clamped cases below reach it post-clamp — just arrived at
+        // differently, so it gets the weaker (no-panic, finite-coordinates)
+        // assertions only, not blob equality against the unscaled baseline.
+        for (collapsed_scale, expect_blob_equals_baseline) in
+            [(0.0f32, true), (1e-5, true), (3e-4, false)]
+        {
+            let (_, text_primitives) = text_primitive("Mag", 13.0);
+            let mut primitives = vec![Primitive::PushTransform(crate::types::NodeTransform {
+                pivot: Point::new(0.0, 0.0),
+                rotation: 0.0,
+                scale: collapsed_scale,
+                opacity: 1.0,
+            })];
+            primitives.extend(text_primitives);
+            primitives.push(Primitive::PopTransform);
+
+            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+            let expanded = expand_slug_text(
+                &primitives,
+                Some(font_id),
+                None,
+                None,
+                HintingMode::Normal,
+                1.0,
+                &sys,
+                &mut cache,
+            );
+
+            let text_fallbacks = expanded
+                .iter()
+                .filter(|p| matches!(p, Primitive::Text(_)))
+                .count();
+            assert_eq!(
+                text_fallbacks, 0,
+                "collapsed_scale {collapsed_scale}: every glyph must still extract \
+                 cleanly through Slug, not degrade to a bitmap-fallback Text \
+                 primitive"
+            );
+
+            let glyphs: Vec<_> = expanded
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::SlugGlyph(g) => Some(g),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                glyphs.len(),
+                3,
+                "collapsed_scale {collapsed_scale}: 'M', 'a', 'g' are each one \
+                 drawable Slug glyph"
+            );
+            for glyph in &glyphs {
+                for curve in &glyph.blob.curves {
+                    for p in [curve.p0, curve.p1, curve.p2] {
+                        assert!(
+                            p.x.is_finite() && p.y.is_finite(),
+                            "collapsed_scale {collapsed_scale}: every hinted curve \
+                             coordinate must stay finite, got {p:?}"
+                        );
+                    }
+                }
+            }
+            if expect_blob_equals_baseline {
+                let collapsed_blobs: Vec<_> =
+                    glyphs.iter().map(|g| g.blob.curves.clone()).collect();
+                assert_eq!(
+                    collapsed_blobs, baseline_blobs,
+                    "collapsed_scale {collapsed_scale}: a glyph never drawn at this \
+                     scale (render::scene_slug_glyphs skips it) must grid-fit \
+                     identically to the same text un-transformed, not some other \
+                     degenerate geometry — otherwise a collapsed instance silently \
+                     wastes a distinct SlugBlobCache slot for a blob nothing ever \
+                     shows"
+                );
+            }
+        }
     }
 
     /// Build a bold-weight `Text` primitive — same shape as [`text_primitive`]
@@ -681,7 +1408,16 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let primitives = bold_text_primitive("Mag", 16.0);
 
-        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(
+            &primitives,
+            Some(font_id),
+            None,
+            None,
+            HintingMode::None,
+            1.0,
+            &sys,
+            &mut cache,
+        );
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -718,6 +1454,8 @@ mod tests {
             None,
             Some(bold_font_id),
             None,
+            HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -758,6 +1496,8 @@ mod tests {
             Some(font_id),
             Some(foreign_bold_font_id),
             None,
+            HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -787,7 +1527,16 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let (_, primitives) = text_primitive("M中", 16.0);
 
-        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(
+            &primitives,
+            Some(font_id),
+            None,
+            None,
+            HintingMode::None,
+            1.0,
+            &sys,
+            &mut cache,
+        );
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -926,7 +1675,16 @@ mod tests {
         text.rect.size.width = 40.0;
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(
+            &primitives,
+            Some(font_id),
+            None,
+            None,
+            HintingMode::None,
+            1.0,
+            &sys,
+            &mut cache,
+        );
 
         let bitmap_texts: Vec<&Text> = expanded
             .iter()
@@ -957,7 +1715,16 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let (text, primitives) = text_primitive("Mag", 16.0);
 
-        let expanded = expand_slug_text(&primitives, None, None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(
+            &primitives,
+            None,
+            None,
+            None,
+            HintingMode::None,
+            1.0,
+            &sys,
+            &mut cache,
+        );
         assert_eq!(expanded, vec![Primitive::Text(text)]);
     }
 
@@ -977,7 +1744,16 @@ mod tests {
         text.style.align = TextAlign::Center;
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(
+            &primitives,
+            Some(font_id),
+            None,
+            None,
+            HintingMode::None,
+            1.0,
+            &sys,
+            &mut cache,
+        );
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -1006,7 +1782,16 @@ mod tests {
         text.rect.size.height *= 3.0;
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(
+            &primitives,
+            Some(font_id),
+            None,
+            None,
+            HintingMode::None,
+            1.0,
+            &sys,
+            &mut cache,
+        );
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -1041,7 +1826,16 @@ mod tests {
         );
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(
+            &primitives,
+            Some(font_id),
+            None,
+            None,
+            HintingMode::None,
+            1.0,
+            &sys,
+            &mut cache,
+        );
         let slug_glyphs: Vec<&PlacedSlugGlyph> = expanded
             .iter()
             .filter_map(|p| match p {
@@ -1081,7 +1875,16 @@ mod tests {
         text.rect.size.width = 1.0; // far narrower than "Mag" at 16px
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(
+            &primitives,
+            Some(font_id),
+            None,
+            None,
+            HintingMode::None,
+            1.0,
+            &sys,
+            &mut cache,
+        );
         assert_eq!(expanded, vec![Primitive::Text(text)]);
     }
 
@@ -1115,7 +1918,16 @@ mod tests {
         text.rect.size.width = (ellipsis_width + mag_width) / 2.0;
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(
+            &primitives,
+            Some(font_id),
+            None,
+            None,
+            HintingMode::None,
+            1.0,
+            &sys,
+            &mut cache,
+        );
         assert!(
             expanded
                 .iter()
@@ -1153,7 +1965,16 @@ mod tests {
         // `bitmap_text_primitive` helper with the same `bmp_height`).
         let (text, primitives) = text_primitive("M中", 16.0);
 
-        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(
+            &primitives,
+            Some(font_id),
+            None,
+            None,
+            HintingMode::None,
+            1.0,
+            &sys,
+            &mut cache,
+        );
         let fallback_text = expanded
             .iter()
             .find_map(|p| match p {
@@ -1258,7 +2079,16 @@ mod tests {
              if this no longer holds"
         );
 
-        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(
+            &primitives,
+            Some(font_id),
+            None,
+            None,
+            HintingMode::None,
+            1.0,
+            &sys,
+            &mut cache,
+        );
         let fallback_text = expanded
             .iter()
             .find_map(|p| match p {
@@ -1291,7 +2121,16 @@ mod tests {
             stroke: None,
         });
         let primitives = vec![quad.clone()];
-        let expanded = expand_slug_text(&primitives, None, None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(
+            &primitives,
+            None,
+            None,
+            None,
+            HintingMode::None,
+            1.0,
+            &sys,
+            &mut cache,
+        );
         assert_eq!(expanded, vec![quad]);
     }
 }

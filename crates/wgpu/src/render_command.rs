@@ -499,6 +499,8 @@ mod tests {
                 scale_px_per_unit: 1.0,
                 color: [1.0, 1.0, 1.0, 1.0],
                 cap_height_px: f32::INFINITY,
+                snap_pen_x: false,
+                snap_baseline: false,
                 rotation: 0.0,
             })
         };
@@ -591,6 +593,8 @@ mod tests {
             scale_px_per_unit: 1.0,
             color: [1.0, 1.0, 1.0, 1.0],
             cap_height_px: f32::INFINITY,
+            snap_pen_x: false,
+            snap_baseline: false,
             rotation: 0.0,
         });
 

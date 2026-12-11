@@ -95,6 +95,8 @@ use std::ops::Range;
 
 #[cfg(feature = "slug")]
 use mikui_text::FontId;
+#[cfg(feature = "slug")]
+use mikui_text::HintingMode;
 use mikui_text::TextSystem;
 
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
@@ -282,6 +284,12 @@ pub struct EmbeddedRenderer {
     /// `None` by default, same opt-in-only contract `slug_font_id` has.
     #[cfg(feature = "slug")]
     slug_font_id_medium: Option<FontId>,
+    /// Grid-fitting mode component text is laid out under on the Slug lane
+    /// (#261) — mirrors [`super::Renderer::slug_hinting`]. Set via
+    /// [`EmbeddedRenderer::set_slug_hinting`]; `HintingMode::None` by
+    /// default, so a host that never opts in keeps byte-identical output.
+    #[cfg(feature = "slug")]
+    slug_hinting: HintingMode,
     /// Persistent Slug blob cache backing [`crate::slug_text::expand_slug_text`]
     /// — held across frames (like [`super::Renderer::slug_text_cache`]) so a
     /// warm cache never re-decodes or re-encodes an already-seen glyph.
@@ -365,6 +373,8 @@ impl EmbeddedRenderer {
             #[cfg(feature = "slug")]
             slug_font_id_medium: None,
             #[cfg(feature = "slug")]
+            slug_hinting: HintingMode::None,
+            #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
             last_frame_ui_vertex_bytes: 0,
             #[cfg(feature = "slug")]
@@ -437,6 +447,16 @@ impl EmbeddedRenderer {
     #[cfg(feature = "slug")]
     pub fn set_slug_font_medium(&mut self, font_id: Option<FontId>) {
         self.slug_font_id_medium = font_id;
+    }
+
+    /// Select the grid-fitting mode component text is laid out under on the
+    /// Slug lane (#261) — mirrors [`super::Renderer::set_slug_hinting`].
+    /// `HintingMode::None` (the default) keeps every existing host's render
+    /// output byte-identical; opting into `Light` grid-fits glyph outlines
+    /// for every subsequent frame.
+    #[cfg(feature = "slug")]
+    pub fn set_slug_hinting(&mut self, hinting: HintingMode) {
+        self.slug_hinting = hinting;
     }
 
     /// Record the UI render pass for `scene` into the host's own `encoder`
@@ -569,6 +589,8 @@ impl EmbeddedRenderer {
                 slug_font_id,
                 slug_font_id_bold,
                 slug_font_id_medium,
+                self.slug_hinting,
+                device_pixel_ratio,
                 text_system,
                 &mut self.slug_text_cache,
             )
@@ -1744,6 +1766,8 @@ mod tests {
                     scale_px_per_unit: 0.5,
                     color: [0.5, 0.5, 0.5, 1.0],
                     cap_height_px: f32::INFINITY,
+                    snap_pen_x: false,
+                    snap_baseline: false,
                     rotation: 0.0,
                 });
 
@@ -1821,6 +1845,8 @@ mod tests {
                     scale_px_per_unit: 0.5,
                     color: [0.5, 0.5, 0.5, 1.0],
                     cap_height_px: f32::INFINITY,
+                    snap_pen_x: false,
+                    snap_baseline: false,
                     rotation: 0.0,
                 });
                 scene.pop_transform();
@@ -1872,6 +1898,8 @@ mod tests {
                     scale_px_per_unit: 0.5,
                     color: [0.5, 0.5, 0.5, 1.0],
                     cap_height_px: f32::INFINITY,
+                    snap_pen_x: false,
+                    snap_baseline: false,
                     rotation: 0.0,
                 });
 
@@ -1920,6 +1948,8 @@ mod tests {
                     scale_px_per_unit: 0.5,
                     color: [0.5, 0.5, 0.5, 1.0],
                     cap_height_px: f32::INFINITY,
+                    snap_pen_x: false,
+                    snap_baseline: false,
                     rotation: 0.0,
                 });
 

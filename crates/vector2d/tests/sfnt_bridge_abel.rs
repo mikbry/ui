@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use mikui_vector2d::{
-    extract_slug_glyph, Affine2Fixed, FontId, FontIdAllocator, SfntFace, SlugBlobCache, SlugConfig,
-    SlugGlyphKey, TextExtractionError, VariationSettings,
+    extract_slug_glyph, Affine2Fixed, FontId, FontIdAllocator, HintingMode, SfntFace,
+    SlugBlobCache, SlugConfig, SlugGlyphKey, SlugHintSpec, TextExtractionError, VariationSettings,
 };
 
 // The Abel fixture is owned by the `mikui-text` crate's test tree; this suite
@@ -31,6 +31,7 @@ fn key_for(font_id: FontId, glyph_id: u32) -> SlugGlyphKey {
         variation_axes: VariationSettings::empty(),
         synthesis_flags: 0,
         outline_transform: Affine2Fixed::IDENTITY,
+        hint: None,
     }
 }
 
@@ -176,4 +177,78 @@ fn distinct_font_ids_never_alias_blobs_even_at_the_same_glyph_id() {
     assert_eq!(cache.len(), 2);
     assert_eq!(cache.misses(), 2);
     assert_eq!(cache.hits(), 0);
+}
+
+fn hinted_key(font_id: FontId, glyph_id: u32, size_px: f32) -> SlugGlyphKey {
+    SlugGlyphKey {
+        hint: Some(SlugHintSpec {
+            mode: HintingMode::Light,
+            size_px_q26_6: (size_px * 64.0).round() as i32,
+        }),
+        ..key_for(font_id, glyph_id)
+    }
+}
+
+/// #261 acceptance: a real SFNT glyph extracted with `HintingMode::Light`
+/// grid-fit produces a measurably different `SlugGlyph` than the same glyph
+/// extracted unhinted, and the two cache under distinct keys (no aliasing).
+#[test]
+fn light_hinting_produces_a_different_blob_than_unhinted_at_the_same_size() {
+    let face = abel_face();
+    let font_id = FontIdAllocator::new().allocate().unwrap();
+    let gid = face.glyph_index('H').unwrap() as u32;
+    let mut cache = cache();
+
+    let unhinted = extract_slug_glyph(&mut cache, key_for(font_id, gid), &face).unwrap();
+    let hinted = extract_slug_glyph(&mut cache, hinted_key(font_id, gid, 13.0), &face).unwrap();
+
+    assert_ne!(
+        unhinted.curves, hinted.curves,
+        "grid-fitting must move at least one curve point"
+    );
+    assert_eq!(cache.len(), 2, "hinted and unhinted must not alias");
+    assert_eq!(cache.misses(), 2);
+}
+
+/// Hinted blobs at two different pixel sizes must each cache separately —
+/// unlike the unhinted path, a hinted outline is a function of the size it
+/// was fit to (`SlugGlyphKey::hint`'s doc comment).
+#[test]
+fn hinted_blobs_at_different_sizes_do_not_alias() {
+    let face = abel_face();
+    let font_id = FontIdAllocator::new().allocate().unwrap();
+    let gid = face.glyph_index('H').unwrap() as u32;
+    let mut cache = cache();
+
+    extract_slug_glyph(&mut cache, hinted_key(font_id, gid, 13.0), &face).unwrap();
+    extract_slug_glyph(&mut cache, hinted_key(font_id, gid, 31.0), &face).unwrap();
+
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.misses(), 2);
+    assert_eq!(cache.hits(), 0);
+}
+
+/// `hint: None` must skip the #261 hinting step entirely, not merely apply
+/// it in a no-op shape. Reconstructs the exact pre-#261 call sequence
+/// inline — decode, convert, encode, with no `hint_outline` call anywhere —
+/// and checks it is byte-for-byte what `extract_slug_glyph` returns for the
+/// same unhinted key.
+#[test]
+fn unhinted_key_takes_the_exact_pre_261_path() {
+    let face = abel_face();
+    let font_id = FontIdAllocator::new().allocate().unwrap();
+    let gid = face.glyph_index('H').unwrap();
+    let key = key_for(font_id, gid as u32);
+
+    let mut bridge_cache = cache();
+    let via_bridge = extract_slug_glyph(&mut bridge_cache, key.clone(), &face).unwrap();
+
+    let outline = face.glyph_outline(gid).unwrap();
+    let path = mikui_vector2d::glyph_outline_to_path(&outline);
+    let mut reference_cache = cache();
+    let reference = reference_cache
+        .encode_with_units_per_em(key, &path, face.units_per_em() as f32)
+        .unwrap();
+
+    assert_eq!(*via_bridge, *reference);
 }

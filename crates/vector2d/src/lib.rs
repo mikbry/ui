@@ -62,14 +62,20 @@
 //!
 //! ## Two distinct caches
 //!
-//! This crate's [`slug::SlugBlobCache`] is the **size-independent outline
-//! cache**: the encoded curve/band blob depends only on font identity, glyph
-//! id, variations, synthesis, and the outline-local affine — never on pixel
-//! size, hinting, or subpixel position. It is deliberately separate from
-//! `mikui-text`'s **size-dependent bitmap raster cache** (`GlyphCacheKey` /
-//! `GlyphImage`), which keys on pixel size and subpixel variant because a
-//! rasterized bitmap *does* change with size. One outline blob serves every
-//! pixel size; one raster bitmap serves exactly one.
+//! This crate's [`slug::SlugBlobCache`] is primarily a **size-independent
+//! outline cache**: the encoded curve/band blob depends only on font
+//! identity, glyph id, variations, synthesis, and the outline-local affine —
+//! never on pixel size or subpixel position, and not on hinting either as
+//! long as [`slug::SlugGlyphKey::hint`] is `None` (every caller before #261,
+//! and every caller that still doesn't request hinting). Opting into a
+//! non-`HintingMode::None` mode (#261) folds the target pixel size into that
+//! one key via [`slug::SlugHintSpec`], since a grid-fit outline is a function
+//! of the size it was fit to — so a hinted cache's blob count grows with the
+//! distinct sizes actually requested, instead of staying one-per-glyph. This
+//! is still deliberately separate from `mikui-text`'s **size-dependent
+//! bitmap raster cache** (`GlyphCacheKey` / `GlyphImage`), which always keys
+//! on pixel size and subpixel variant because a rasterized bitmap *always*
+//! changes with size.
 //!
 //! ## Contract for downstream consumers (#66)
 //!
@@ -94,7 +100,7 @@ pub use path::{Affine2, Bounds, FillRule, PathCommand, Vec2, VectorPath};
 pub use sfnt_bridge::{extract_slug_glyph, TextExtractionError};
 pub use slug::{
     encode_slug_glyph, BandRange, GlyphBounds, SlugBlobCache, SlugConfig, SlugCurve,
-    SlugEncodeError, SlugGlyph, SlugGlyphKey,
+    SlugEncodeError, SlugGlyph, SlugGlyphKey, SlugHintSpec,
 };
 pub use stroke::{DashPattern, LineCap, LineJoin, Stroke};
 pub use stroke_expand::stroke_to_fill;
@@ -103,7 +109,7 @@ pub use stroke_expand::stroke_to_fill;
 // on and consumes, so downstream consumers need not also name `mikui-text` for
 // these types. `mikui-text` remains their single source of truth (#61).
 pub use mikui_text::{
-    Affine2Fixed, Fixed16_16, FontId, FontIdAllocator, GlyphOutline, LayoutGlyph, LayoutRun,
-    OpenTypeTag, OutlineBounds, OutlineCommand, OutlineKey, SfntError, SfntFace, SfntMetrics,
-    TextRenderClass, VariationAxis, VariationSettings,
+    Affine2Fixed, Fixed16_16, FontId, FontIdAllocator, GlyphOutline, HintingMode, LayoutGlyph,
+    LayoutRun, OpenTypeTag, OutlineBounds, OutlineCommand, OutlineKey, SfntError, SfntFace,
+    SfntMetrics, TextRenderClass, VariationAxis, VariationSettings,
 };
