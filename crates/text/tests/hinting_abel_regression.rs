@@ -823,3 +823,133 @@ fn hinting_keeps_a_symmetric_inner_bowl_pair_tied() {
          own start must stay tied to the point it repeats"
     );
 }
+
+/// A fifth review's own repro: a contour's trailing repeat of its own
+/// start corrupts not just extrema detection (`hinting_keeps_a_symmetric_inner_bowl_pair_tied`
+/// above) but `edges_of_contour`'s own edge-direction `dx` too — two
+/// copies of the same point produce a `dx` of exactly zero, losing that
+/// edge's ink-side classification and, with it, its stem pairing.
+/// Abel-Regular's `'*'` at 10px, `Normal`, is the reviewer's own repro: the
+/// center point (where four of the star's own points meet) pairs with the
+/// top spike's own tip into a stem whose true width (2.251px) should round
+/// to 2px, but — with the center point's own edge unclassifiable — came
+/// out 3px instead.
+///
+/// Builds, for every glyph with at least one contour-closing repeat, a
+/// geometrically-equivalent copy of its outline with every one of those
+/// repeats removed outright (relying on the implicit wrap-around to close
+/// instead of a literal repeated point — never a closing `QuadTo`, which
+/// carries a real control point and would change the curve if dropped),
+/// then asserts hinting the two produces identical commands, command for
+/// command, across the full swept character/size/mode space — the fix
+/// must be provably invariant to whether the redundant point is even
+/// there, not just correct for this one specific repro.
+#[test]
+fn hinting_is_unaffected_by_a_contour_s_own_closing_repeat() {
+    let face = face();
+    let units_per_em = face.units_per_em() as f32;
+    let zones = face.blue_zones();
+    let mut exercised_the_anchor_case = false;
+
+    for mode in HINTED_MODES {
+        for ch in ('A'..='Z')
+            .chain('a'..='z')
+            .chain('0'..='9')
+            .chain(['*', '#'])
+        {
+            let Some(glyph_id) = face.glyph_index(ch) else {
+                continue;
+            };
+            let outline = face
+                .glyph_outline(glyph_id)
+                .unwrap_or_else(|e| panic!("{ch:?} must decode: {e}"));
+            let (deduped, kept_indices) = drop_closing_repeats_from_outline(&outline);
+            if kept_indices.len() == outline.commands.len() {
+                continue; // no closing repeat in this glyph at all
+            }
+
+            for &size_px in &SIZES_PX {
+                let scale = size_px / units_per_em;
+                let hinted =
+                    mikui_text::hint_outline_with_zones(&outline, scale, mode, Some(zones));
+                let hinted_deduped =
+                    mikui_text::hint_outline_with_zones(&deduped, scale, mode, Some(zones));
+                if ch == '*' && size_px == 10.0 && mode == HintingMode::Normal {
+                    exercised_the_anchor_case = true;
+                }
+                for (deduped_idx, &orig_idx) in kept_indices.iter().enumerate() {
+                    assert_eq!(
+                        hinted.commands[orig_idx], hinted_deduped.commands[deduped_idx],
+                        "{mode:?} {ch:?} at {size_px}px: hinting with vs. without a \
+                         contour's own closing repeat must produce identical results \
+                         (original command index {orig_idx})"
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        exercised_the_anchor_case,
+        "expected '*' at 10px, Normal (the reviewer's own named repro) to be part \
+         of this sweep"
+    );
+}
+
+/// Build a geometrically-equivalent copy of `outline` with every contour's
+/// own trailing repeat(s) of its start removed (see `drop_closing_repeats`'s
+/// doc comment in `hinting.rs` for why a decoded contour can have one —
+/// never a closing `QuadTo`, which carries a real control point and would
+/// change the curve if dropped). Returns the deduped outline plus, for
+/// each kept command, its original command index — so a caller can
+/// compare hinted commands index-for-index without matching by coordinate,
+/// which can collide with an unrelated point elsewhere in the glyph.
+fn drop_closing_repeats_from_outline(outline: &GlyphOutline) -> (GlyphOutline, Vec<usize>) {
+    // `kept` stays strictly parallel to the eventual command list: one
+    // `(orig_idx, cmd)` entry per command actually kept, `Close` included,
+    // so `kept[i].0` always names which original command index produced
+    // the deduped outline's own command at position `i`.
+    let mut kept: Vec<(usize, OutlineCommand)> = Vec::new();
+    let mut contour_start: Option<(f32, f32)> = None;
+    let mut contour: Vec<(usize, OutlineCommand)> = Vec::new();
+    for (idx, &cmd) in outline.commands.iter().enumerate() {
+        match cmd {
+            OutlineCommand::MoveTo { x, y } => {
+                contour_start = Some((x, y));
+                contour.clear();
+                contour.push((idx, cmd));
+            }
+            OutlineCommand::LineTo { .. } | OutlineCommand::QuadTo { .. } => {
+                contour.push((idx, cmd));
+            }
+            OutlineCommand::Close => {
+                loop {
+                    let Some(&(_, last_cmd)) = contour.last() else {
+                        break;
+                    };
+                    let last_xy = match last_cmd {
+                        OutlineCommand::LineTo { x, y } => Some((x, y)),
+                        _ => None, // never pop a closing QuadTo
+                    };
+                    if contour.len() > 1 && last_xy == contour_start {
+                        contour.pop();
+                    } else {
+                        break;
+                    }
+                }
+                kept.append(&mut contour);
+                kept.push((idx, cmd));
+            }
+            _ => unreachable!("outline decoder only ever emits the four variants above"),
+        }
+    }
+    let kept_indices: Vec<usize> = kept.iter().map(|&(orig_idx, _)| orig_idx).collect();
+    let deduped_commands: Vec<OutlineCommand> = kept.into_iter().map(|(_, cmd)| cmd).collect();
+    (
+        GlyphOutline {
+            units_per_em: outline.units_per_em,
+            ink_bounds: outline.ink_bounds,
+            commands: deduped_commands,
+        },
+        kept_indices,
+    )
+}

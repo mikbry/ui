@@ -443,10 +443,50 @@ impl Contour {
 /// reaching that height, so touching it directly can snap a feature to a
 /// height nothing in the rendered outline actually has.
 ///
+/// `emit_contour` closes a contour by re-emitting its own start point's
+/// exact coordinates as one last on-curve `LineTo`/`QuadTo` before
+/// `Close`, rather than leaving the implicit wrap-around to close it — and,
+/// depending on which point in the raw `glyf` data it picked as the start,
+/// that closing point can end up repeated more than once. Left in,
+/// anything that walks `on_curve_indices` as a cyclic sequence sees each
+/// repeat as if it were a second, genuinely separate vertex sitting right
+/// next to the start, corrupting whatever that walk derives from the
+/// start's own neighbours — [`touched_on_curve`]'s extrema detection (a
+/// fourth 2026-12 review's own repro: Abel-Regular's '0' at 16px, `Normal`
+/// — the inner bowl's symmetric left/right top points, both at font-unit
+/// 1102 originally, end up 0.677px apart post-hint) and [`edges_of_contour`]'s
+/// own edge-direction `dx` (a fifth 2026-12 review's own repro:
+/// Abel-Regular's '*' at 10px, `Normal` — two copies of the same point
+/// produce a `dx` of exactly zero, losing that edge's ink-side
+/// classification and, with it, its stem pairing; the stem renders 3px
+/// wide instead of the correct 2px) are both such walks. Pops every
+/// trailing repeat of `on_curve_indices[0]`'s own coordinates off the back
+/// of `on_curve_indices`, returning their original indices (only
+/// [`touched_on_curve`] needs them, to give each one the exact same
+/// touched status as the start they repeat — they're the same geometric
+/// vertex and must end up at the same hinted height) — scoped to these two
+/// derived-data walks specifically, so the underlying `OutlineCommand`
+/// stream and this contour's actual closure are untouched.
+fn drop_closing_repeats(on_curve_indices: &mut Vec<usize>, xs: &[f32], ys: &[f32]) -> Vec<usize> {
+    let Some(&first) = on_curve_indices.first() else {
+        return Vec::new();
+    };
+    let mut repeats = Vec::new();
+    while on_curve_indices.len() > 1 {
+        let last = *on_curve_indices.last().expect("checked len() > 1 above");
+        if last == first || xs[last] != xs[first] || ys[last] != ys[first] {
+            break;
+        }
+        repeats.push(last);
+        on_curve_indices.pop();
+    }
+    repeats
+}
+
 /// `xs` is only used to confirm a trailing on-curve point truly duplicates
-/// the contour's own start (see below) — the touch rule itself stays
-/// y-only, so a caller hinting x (via [`swap_xy`]'s transpose) gets the
-/// identical logic with the axes swapped.
+/// the contour's own start (see [`drop_closing_repeats`]) — the touch rule
+/// itself stays y-only, so a caller hinting x (via [`swap_xy`]'s transpose)
+/// gets the identical logic with the axes swapped.
 fn touched_on_curve(xs: &[f32], ys: &[f32], on_curve: &[bool]) -> Vec<bool> {
     let n = ys.len();
     let mut touched = vec![false; n];
@@ -461,38 +501,11 @@ fn touched_on_curve(xs: &[f32], ys: &[f32], on_curve: &[bool]) -> Vec<bool> {
         return vec![true; n];
     }
 
-    // `emit_contour` closes a contour by re-emitting its own start point's
-    // exact coordinates as one last on-curve `LineTo`/`QuadTo` before
-    // `Close`, rather than leaving the implicit wrap-around to close it —
-    // and, depending on which point in the raw `glyf` data it picked as
-    // the start, that closing point can end up repeated more than once.
-    // Treated as distinct cyclic neighbours, extrema detection sees each
-    // repeat as if it were a second, genuinely separate vertex sitting
-    // right next to the start — so the start's own "previous" neighbour
-    // becomes a repeat of *itself* instead of the contour's true
-    // geometric predecessor, and a perfectly symmetric pair of points can
-    // come out of hinting at two different heights purely from the repeat
-    // (a fourth 2026-12 review's own repro: Abel-Regular's '0' at 16px,
-    // `Normal` — the inner bowl's symmetric left/right top points, both at
-    // font-unit 1102 originally, end up 0.677px apart post-hint). Drop
-    // every trailing repeat of the start's own coordinates before
-    // computing neighbours, then give each dropped repeat the exact same
-    // touched status as the start — they're the same geometric vertex and
-    // must end up at the same hinted height.
+    let repeats = drop_closing_repeats(&mut on_curve_indices, xs, ys);
     let first = on_curve_indices[0];
-    let mut repeats = Vec::new();
-    while on_curve_indices.len() > 1 {
-        let last = *on_curve_indices.last().expect("checked len() > 1 above");
-        if last == first || xs[last] != xs[first] || ys[last] != ys[first] {
-            break;
-        }
-        repeats.push(last);
-        on_curve_indices.pop();
-    }
-
     let m = on_curve_indices.len();
     if m == 1 {
-        touched[on_curve_indices[0]] = true;
+        touched[first] = true;
     } else {
         for (k, &idx) in on_curve_indices.iter().enumerate() {
             let prev = ys[on_curve_indices[(k + m - 1) % m]];
@@ -628,6 +641,11 @@ struct GlyphEdge {
 /// rotation sidesteps that case entirely. A contour with every on-curve
 /// point touched (no non-touched rotation point exists — only possible for
 /// a degenerate 1-2 point contour) falls back to starting at index 0.
+///
+/// Drops a trailing repeat of the contour's own start before walking (see
+/// [`drop_closing_repeats`]) — left in, a flat run ending at the repeat
+/// pairs it with the start it repeats, and the two share one coordinate,
+/// so the run's own `dx` comes out zero and its ink side unclassifiable.
 fn edges_of_contour(
     xs: &[f32],
     ys: &[f32],
@@ -635,7 +653,8 @@ fn edges_of_contour(
     touched: &[bool],
     orientation_sign: f32,
 ) -> Vec<GlyphEdge> {
-    let on_curve_indices: Vec<usize> = (0..ys.len()).filter(|&i| on_curve[i]).collect();
+    let mut on_curve_indices: Vec<usize> = (0..ys.len()).filter(|&i| on_curve[i]).collect();
+    drop_closing_repeats(&mut on_curve_indices, xs, ys);
     let m = on_curve_indices.len();
     if m == 0 {
         return Vec::new();

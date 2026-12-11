@@ -310,3 +310,109 @@ fn full_mode_never_collapses_or_inverts_two_touched_x_extrema() {
         }
     }
 }
+
+/// The Lato-Regular counterpart of `hinting_abel_regression.rs`'s own
+/// `hinting_is_unaffected_by_a_contour_s_own_closing_repeat` — same
+/// invariant (hinting a glyph with vs. without a contour's own literal
+/// repeat of its start, see `hinting.rs`'s own `drop_closing_repeats` doc
+/// comment, must produce identical commands), same every-ASCII-glyph ×
+/// every-size × every-mode sweep, just against this face's own,
+/// differently-shaped glyphs.
+#[test]
+fn hinting_is_unaffected_by_a_contour_s_own_closing_repeat() {
+    let face = face();
+    let units_per_em = face.units_per_em() as f32;
+    let zones = face.blue_zones();
+    let mut swept_any_glyph_with_a_repeat = false;
+
+    for mode in HINTED_MODES {
+        for ch in ('A'..='Z')
+            .chain('a'..='z')
+            .chain('0'..='9')
+            .chain(['*', '#'])
+        {
+            let Some(glyph_id) = face.glyph_index(ch) else {
+                continue;
+            };
+            let outline = face
+                .glyph_outline(glyph_id)
+                .unwrap_or_else(|e| panic!("{ch:?} must decode: {e}"));
+            let (deduped, kept_indices) = drop_closing_repeats_from_outline(&outline);
+            if kept_indices.len() == outline.commands.len() {
+                continue; // no closing repeat in this glyph at all
+            }
+            swept_any_glyph_with_a_repeat = true;
+
+            for &size_px in &SIZES_PX {
+                let scale = size_px / units_per_em;
+                let hinted =
+                    mikui_text::hint_outline_with_zones(&outline, scale, mode, Some(zones));
+                let hinted_deduped =
+                    mikui_text::hint_outline_with_zones(&deduped, scale, mode, Some(zones));
+                for (deduped_idx, &orig_idx) in kept_indices.iter().enumerate() {
+                    assert_eq!(
+                        hinted.commands[orig_idx], hinted_deduped.commands[deduped_idx],
+                        "{mode:?} {ch:?} at {size_px}px: hinting with vs. without a \
+                         contour's own closing repeat must produce identical results \
+                         (original command index {orig_idx})"
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        swept_any_glyph_with_a_repeat,
+        "expected at least one Lato-Regular glyph in this sweep to have a \
+         contour-closing repeat for this test to exercise anything"
+    );
+}
+
+/// Build a geometrically-equivalent copy of `outline` with every contour's
+/// own trailing repeat(s) of its start removed — mirrors
+/// `hinting_abel_regression.rs`'s own `drop_closing_repeats_from_outline`.
+fn drop_closing_repeats_from_outline(outline: &GlyphOutline) -> (GlyphOutline, Vec<usize>) {
+    let mut kept: Vec<(usize, OutlineCommand)> = Vec::new();
+    let mut contour_start: Option<(f32, f32)> = None;
+    let mut contour: Vec<(usize, OutlineCommand)> = Vec::new();
+    for (idx, &cmd) in outline.commands.iter().enumerate() {
+        match cmd {
+            OutlineCommand::MoveTo { x, y } => {
+                contour_start = Some((x, y));
+                contour.clear();
+                contour.push((idx, cmd));
+            }
+            OutlineCommand::LineTo { .. } | OutlineCommand::QuadTo { .. } => {
+                contour.push((idx, cmd));
+            }
+            OutlineCommand::Close => {
+                loop {
+                    let Some(&(_, last_cmd)) = contour.last() else {
+                        break;
+                    };
+                    let last_xy = match last_cmd {
+                        OutlineCommand::LineTo { x, y } => Some((x, y)),
+                        _ => None, // never pop a closing QuadTo
+                    };
+                    if contour.len() > 1 && last_xy == contour_start {
+                        contour.pop();
+                    } else {
+                        break;
+                    }
+                }
+                kept.append(&mut contour);
+                kept.push((idx, cmd));
+            }
+            _ => unreachable!("outline decoder only ever emits the four variants above"),
+        }
+    }
+    let kept_indices: Vec<usize> = kept.iter().map(|&(orig_idx, _)| orig_idx).collect();
+    let deduped_commands: Vec<OutlineCommand> = kept.into_iter().map(|(_, cmd)| cmd).collect();
+    (
+        GlyphOutline {
+            units_per_em: outline.units_per_em,
+            ink_bounds: outline.ink_bounds,
+            commands: deduped_commands,
+        },
+        kept_indices,
+    )
+}
