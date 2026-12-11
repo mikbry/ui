@@ -674,35 +674,14 @@ impl Mikui {
         }
 
         if interactive {
-            let instructions = if editing {
-                "Type to edit | Enter/Esc: Done editing".to_string()
-            } else {
-                let mut parts = Vec::new();
-                if !self.selectables.is_empty() {
-                    parts.push("↑↓: Select | Space/Enter: Activate");
-                    // #580/#598: ←→ adjust a Slider/SegmentedSelect row
-                    // instead of navigating — see `ConsoleSlider`'s own
-                    // doc for why. The hint reflects whatever is
-                    // currently selected, since the key's own meaning
-                    // depends on it.
-                    parts.push(if self.selected_is_adjustable() {
-                        "←→: Adjust"
-                    } else {
-                        "←→: Select"
-                    });
-                }
-                if self.has_scroll_area() {
-                    parts.push("PgUp/PgDn: Scroll");
-                    // #345: Tab/Shift-Tab only mean anything once there is
-                    // more than one top-level `ScrollArea` to switch scroll
-                    // focus between.
-                    if self.scroll_area_count > 1 {
-                        parts.push("Tab: Switch area");
-                    }
-                }
-                parts.push("q: Quit");
-                parts.join(" | ")
-            };
+            let instructions = footer_instructions(
+                editing,
+                !self.selectables.is_empty(),
+                self.selected_is_adjustable(),
+                self.has_scroll_area(),
+                self.scroll_area_count,
+                width,
+            );
             let instr_y = (height.saturating_sub(1)).min(current_row as usize + 2);
             renderer.print_footer(instr_y as u16, &instructions)?;
         }
@@ -893,6 +872,81 @@ fn scroll_indicator_styled_content(
     // trivially always the focused one there).
     let marker = if focused { "> " } else { "  " };
     format!("{marker}[{page}/{total_pages}]").dark_grey()
+}
+
+/// Build the single-line footer hint `render()` prints at the bottom of the
+/// frame, sized to fit within `width` columns rather than assuming
+/// unlimited width (review follow-up to #345). `ConsoleRenderer::print_footer`
+/// writes its string starting at column 0 with no width awareness of its
+/// own — a line that runs past the terminal's last column doesn't just get
+/// clipped, it auto-wraps onto the next row, and on the bottom row that
+/// *scrolls the whole screen* on every redraw, permanently shifting every
+/// other line (content, focus indicators, everything) up by one. #345's own
+/// `"Tab: Switch area"` hint hit exactly that: it only ever joins the rest
+/// of this line once two or more top-level `ScrollArea`s exist to switch
+/// between, and doing so pushed the full line to 96 columns against the
+/// common 80-column terminal's `width`.
+///
+/// The base hints (navigation, `PgUp`/`PgDn` once a `ScrollArea` is
+/// present, `q: Quit` always last) are assumed to always fit — there is no
+/// narrower-still fallback for them, matching every other row in this
+/// renderer, which has no per-row width tracking of its own either (see
+/// `CARD_BORDER_WIDTH`'s own doc). `Tab: Switch area` is the one hint this
+/// function treats as optional: it is spliced in right before `q: Quit`
+/// only if the resulting line still fits `width`; otherwise it is simply
+/// omitted rather than forced to wrap. As a last-resort safety net (in
+/// case the base hints alone somehow don't fit, or a future hint grows
+/// this line further), the final string is hard-truncated to `width`
+/// columns — leaving the row's very last column untouched
+/// (`width.saturating_sub(1)`), since filling a row all the way to its
+/// final cell is itself what risks triggering an auto-wrap on some
+/// terminals.
+fn footer_instructions(
+    editing: bool,
+    has_selectables: bool,
+    selected_is_adjustable: bool,
+    has_scroll_area: bool,
+    scroll_area_count: usize,
+    width: usize,
+) -> String {
+    if editing {
+        return "Type to edit | Enter/Esc: Done editing".to_string();
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    if has_selectables {
+        parts.push("↑↓: Select | Space/Enter: Activate");
+        // #580/#598: ←→ adjust a Slider/SegmentedSelect row instead of
+        // navigating — see `ConsoleSlider`'s own doc for why. The hint
+        // reflects whatever is currently selected, since the key's own
+        // meaning depends on it.
+        parts.push(if selected_is_adjustable {
+            "←→: Adjust"
+        } else {
+            "←→: Select"
+        });
+    }
+    if has_scroll_area {
+        parts.push("PgUp/PgDn: Scroll");
+    }
+    parts.push("q: Quit");
+
+    let max_width = width.saturating_sub(1);
+
+    if scroll_area_count > 1 {
+        let mut with_switch_area = parts.clone();
+        with_switch_area.insert(with_switch_area.len() - 1, "Tab: Switch area");
+        let joined = with_switch_area.join(" | ");
+        if joined.chars().count() <= max_width {
+            return joined;
+        }
+    }
+
+    let joined = parts.join(" | ");
+    if joined.chars().count() <= max_width {
+        joined
+    } else {
+        joined.chars().take(max_width).collect()
+    }
 }
 
 /// Chain `.dim()` onto `content` when `dimmed` is set — the `Selectable`-
@@ -2674,6 +2728,81 @@ mod tests {
 
         let not_focused = scroll_indicator_styled_content(2, 5, false);
         assert_eq!(not_focused.content(), "  [2/5]");
+    }
+
+    // ---- review follow-up to #345: footer must stay width-aware ----
+
+    /// The exact bug report, reproduced directly: two top-level
+    /// `ScrollArea`s active (so `"Tab: Switch area"` is a candidate hint)
+    /// on an 80-column terminal, the common default `ConsoleRenderer::size`
+    /// itself falls back to. Before this fix, splicing the hint in
+    /// unconditionally grew the line to 96 columns — wider than the
+    /// terminal — which wraps onto a second row and, printed on the bottom
+    /// row every redraw, scrolls the whole screen up by one line each
+    /// time. The fixed line must never exceed the terminal's width.
+    #[test]
+    fn footer_instructions_at_80_columns_with_the_switch_area_hint_present_never_overflows() {
+        // editing=false, has_selectables=true, selected_is_adjustable=false,
+        // has_scroll_area=true, scroll_area_count=2, width=80.
+        let instructions = footer_instructions(false, true, false, true, 2, 80);
+        assert!(
+            instructions.chars().count() < 80,
+            "footer line {:?} ({} columns) must fit an 80-column terminal, \
+             with room to spare so it never touches the last column either",
+            instructions,
+            instructions.chars().count()
+        );
+    }
+
+    /// The hint is only ever omitted because it doesn't fit — on a wide
+    /// enough terminal it must still show up, so a user who actually has
+    /// the screen real estate for it isn't silently denied the feature.
+    #[test]
+    fn footer_instructions_includes_the_switch_area_hint_when_it_fits() {
+        let instructions = footer_instructions(false, true, false, true, 2, 120);
+        assert!(
+            instructions.contains("Tab: Switch area"),
+            "a 120-column terminal has ample room for the hint: {instructions:?}"
+        );
+        assert!(instructions.chars().count() < 120);
+    }
+
+    /// A single `ScrollArea` (or none at all) never needed this hint even
+    /// before #345's own per-area focus concept existed — Tab has nothing
+    /// to cycle between — so width pressure is irrelevant here; the hint
+    /// must stay absent regardless of how wide the terminal is.
+    #[test]
+    fn footer_instructions_omits_the_switch_area_hint_with_at_most_one_scroll_area() {
+        let instructions = footer_instructions(false, true, false, true, 1, 200);
+        assert!(!instructions.contains("Tab: Switch area"));
+
+        let instructions_none = footer_instructions(false, true, false, false, 0, 200);
+        assert!(!instructions_none.contains("Tab: Switch area"));
+    }
+
+    /// Last-resort safety net: even if the base hints alone (navigation,
+    /// scrolling, quit — none of them optional) somehow don't fit a given
+    /// width, the line must still never exceed it, rather than this
+    /// function silently trusting its own base case the way the review's
+    /// bug trusted `"Tab: Switch area"` always fitting.
+    #[test]
+    fn footer_instructions_hard_truncates_rather_than_ever_exceeding_width() {
+        let instructions = footer_instructions(false, true, true, true, 2, 10);
+        assert!(
+            instructions.chars().count() <= 9,
+            "{instructions:?} must fit within width 10, one column of margin included"
+        );
+    }
+
+    /// `editing` mode's own short hint is a fixed string today, well under
+    /// any real terminal width — this just pins that the width-aware path
+    /// doesn't accidentally touch it.
+    #[test]
+    fn footer_instructions_editing_hint_is_unaffected_by_width() {
+        assert_eq!(
+            footer_instructions(true, true, false, true, 2, 80),
+            "Type to edit | Enter/Esc: Done editing"
+        );
     }
 
     /// #267 review follow-up: `render()`'s `Line::Dimmed(inner)` arm calls
