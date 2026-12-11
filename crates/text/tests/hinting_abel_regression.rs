@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use mikui_text::{GlyphOutline, HintingMode, OutlineCommand, SfntFace};
+use mikui_text::{GlyphOutline, HintingMode, OutlineBounds, OutlineCommand, SfntFace};
 
 const ABEL: &[u8] = include_bytes!("fixtures/abel/Abel-Regular.ttf");
 
@@ -948,4 +948,268 @@ fn drop_closing_repeats_from_outline(outline: &GlyphOutline) -> (GlyphOutline, V
         },
         kept_indices,
     )
+}
+
+/// A sixth review's own repro: `edges_of_contour`'s fallback start — "the
+/// first non-touched on-curve point, else index 0" — depended on where in
+/// the raw `glyf` data a contour happened to start, not on the contour's
+/// own geometry. When every on-curve point is touched (no non-touched
+/// point exists to rotate to — Abel's `'H'` is exactly this: every corner
+/// is a local y-extremum), the walk always fell back to raw index 0,
+/// splitting whichever touched run happened to straddle that fixed seam
+/// into two separate, narrower (sometimes zero-width) edges — purely an
+/// artifact of array order. Rotating `'H'`'s own single contour to start
+/// at `(293, 655)` (one endpoint of its own crossbar-bottom edge) splits
+/// that edge in exactly this way, changing the crossbar's hinted width at
+/// 20px, `Normal`, from 1px to 2px, with no change to the glyph's actual
+/// shape.
+///
+/// Fixed by starting at a genuine run boundary (a point whose predecessor
+/// is untouched, or touched at a measurably different height) instead of
+/// only ever a non-touched point — and, since the *set* of edges a contour
+/// produces is now rotation-invariant but their *order* still depended on
+/// where the walk started, by sorting the glyph-wide edge list once by
+/// pure geometry (`y`, `x_min`, `x_max`, ink side) right after collecting
+/// it, so every order-sensitive consumer downstream (stem pairing, level
+/// snapping, blue-zone matching) breaks ties the same way regardless of
+/// rotation.
+///
+/// Builds, for every contour with at least 3 on-curve points, a
+/// geometrically-equivalent copy rotated to start at every one of that
+/// contour's own on-curve vertices in turn (never an off-curve control
+/// point — a `QuadTo`'s own control point always travels with its
+/// endpoint) and asserts hinting produces the exact same commands,
+/// index-for-index, as the un-rotated original — the fix must be invariant
+/// to *where* a contour starts, not just correct for the one named repro.
+#[test]
+fn hinting_is_unaffected_by_which_on_curve_vertex_a_contour_starts_at() {
+    let face = face();
+    let units_per_em = face.units_per_em() as f32;
+    let zones = face.blue_zones();
+    // Trimmed from the full `SIZES_PX`/`HINTED_MODES` sweep to keep this
+    // fast in a debug build — `Light` is excluded too: it never calls
+    // `edges_of_contour`, so it's rotation-invariant by construction and
+    // has nothing to exercise here.
+    let sizes: [f32; 6] = [8.0, 9.0, 13.7, 20.0, 32.0, 48.2];
+    let modes = [
+        HintingMode::Normal,
+        HintingMode::Full,
+        HintingMode::Autohint,
+    ];
+    let mut exercised_the_anchor_case = false;
+
+    for ch in ('A'..='Z')
+        .chain('a'..='z')
+        .chain('0'..='9')
+        .chain(['*', '#'])
+    {
+        let Some(glyph_id) = face.glyph_index(ch) else {
+            continue;
+        };
+        let outline = face
+            .glyph_outline(glyph_id)
+            .unwrap_or_else(|e| panic!("{ch:?} must decode: {e}"));
+        let contours = contours_as_points_and_segments(&outline);
+
+        for (contour_idx, (points, segments)) in contours.iter().enumerate() {
+            if points.len() < 3 {
+                continue;
+            }
+            for &size_px in &sizes {
+                let scale = size_px / units_per_em;
+                for mode in modes {
+                    let base_outline = build_with_one_contour_rotated(
+                        outline.units_per_em,
+                        outline.ink_bounds,
+                        &contours,
+                        contour_idx,
+                        0,
+                    );
+                    let base_hinted = mikui_text::hint_outline_with_zones(
+                        &base_outline,
+                        scale,
+                        mode,
+                        Some(zones),
+                    );
+                    let base_segs = &hinted_segments_by_contour(&base_hinted)[contour_idx];
+
+                    for (rot, &point) in points.iter().enumerate() {
+                        let rotated_outline = build_with_one_contour_rotated(
+                            outline.units_per_em,
+                            outline.ink_bounds,
+                            &contours,
+                            contour_idx,
+                            rot,
+                        );
+                        if ch == 'H'
+                            && mode == HintingMode::Normal
+                            && size_px == 20.0
+                            && point == (293.0, 655.0)
+                        {
+                            exercised_the_anchor_case = true;
+                        }
+                        let hinted = mikui_text::hint_outline_with_zones(
+                            &rotated_outline,
+                            scale,
+                            mode,
+                            Some(zones),
+                        );
+                        let rotated_segs = &hinted_segments_by_contour(&hinted)[contour_idx];
+                        for (j, rotated_seg) in rotated_segs.iter().enumerate().take(segments.len())
+                        {
+                            let orig_j = (j + rot) % segments.len();
+                            assert_eq!(
+                                *rotated_seg, base_segs[orig_j],
+                                "{mode:?} {ch:?} at {size_px}px, contour {contour_idx} rotated \
+                                 to start at vertex {rot}: hinting must be unaffected by which \
+                                 on-curve vertex a contour starts at (original segment index \
+                                 {orig_j})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        exercised_the_anchor_case,
+        "expected 'H' at 20px, Normal, rotated to start at (293, 655) (the reviewer's own \
+         named repro) to be part of this sweep"
+    );
+}
+
+/// A contour's own on-curve points, paired with the segment — a `LineTo`
+/// or `QuadTo` — ending at each one, cyclically, so `segments[i]` always
+/// connects `points[i]` to `points[(i + 1) % points.len()]`. See
+/// [`contours_as_points_and_segments`] for how this is built, and
+/// [`hinted_segments_by_contour`] for the hinted-output counterpart it's
+/// compared against.
+type RotatableContour = (Vec<(f32, f32)>, Vec<OutlineCommand>);
+
+/// Every point (on-curve and off-curve alike), in traversal order, split
+/// into contours, each represented as a [`RotatableContour`] — a shape
+/// that can be rotated by rotating both arrays by the same amount without
+/// ever splitting a `QuadTo` from its own control point. Used by
+/// [`hinting_is_unaffected_by_which_on_curve_vertex_a_contour_starts_at`].
+///
+/// If a contour's raw data already has a literal trailing repeat of its
+/// own start (see `hinting.rs`'s own `drop_closing_repeats`), that
+/// repeat's own segment already *is* the wraparound edge once the
+/// duplicate point itself is dropped — and if there's more than one such
+/// repeat, only the *last* one popped (the first encountered in traversal
+/// order, closest to the real shape) is kept; every repeat beyond that is
+/// a zero-length self-loop contributing nothing. Otherwise the wraparound
+/// edge is implicit (`Close`, no stored command) and is added back
+/// explicitly as a `LineTo` — either way, every contour ends up with
+/// exactly as many segments as points.
+fn contours_as_points_and_segments(outline: &GlyphOutline) -> Vec<RotatableContour> {
+    let mut contours = Vec::new();
+    let mut points: Vec<(f32, f32)> = Vec::new();
+    let mut segments: Vec<OutlineCommand> = Vec::new();
+    for &cmd in &outline.commands {
+        match cmd {
+            OutlineCommand::MoveTo { x, y } => {
+                if !points.is_empty() {
+                    contours.push((std::mem::take(&mut points), std::mem::take(&mut segments)));
+                }
+                points.push((x, y));
+            }
+            OutlineCommand::LineTo { x, y } => {
+                points.push((x, y));
+                segments.push(cmd);
+            }
+            OutlineCommand::QuadTo { x, y, .. } => {
+                points.push((x, y));
+                segments.push(cmd);
+            }
+            OutlineCommand::Close => {}
+            _ => unreachable!("outline decoder only ever emits the four variants above"),
+        }
+    }
+    if !points.is_empty() {
+        contours.push((points, segments));
+    }
+    for (points, segments) in &mut contours {
+        let mut closing_segment = None;
+        while points.len() > 1 && points.last() == points.first() {
+            points.pop();
+            closing_segment = segments.pop();
+        }
+        segments.push(closing_segment.unwrap_or_else(|| {
+            let (x, y) = points[0];
+            OutlineCommand::LineTo { x, y }
+        }));
+        assert_eq!(
+            points.len(),
+            segments.len(),
+            "canonicalization must yield equal lengths"
+        );
+    }
+    contours
+}
+
+/// Rebuild a full (possibly multi-contour) outline from each contour's own
+/// canonical (points, segments) — see
+/// [`contours_as_points_and_segments`] — with contour `rotate_ci`'s own
+/// points and segments rotated left by `rot`; every other contour is
+/// rebuilt unrotated, so a multi-contour glyph's own rotation sensitivity
+/// can be tested one contour at a time.
+fn build_with_one_contour_rotated(
+    units_per_em: u16,
+    ink_bounds: OutlineBounds,
+    contours: &[RotatableContour],
+    rotate_ci: usize,
+    rot: usize,
+) -> GlyphOutline {
+    let mut commands = Vec::new();
+    for (ci, (points, segments)) in contours.iter().enumerate() {
+        let (mut pts, mut segs) = (points.clone(), segments.clone());
+        if ci == rotate_ci {
+            pts.rotate_left(rot);
+            segs.rotate_left(rot);
+        }
+        commands.push(OutlineCommand::MoveTo {
+            x: pts[0].0,
+            y: pts[0].1,
+        });
+        commands.extend(segs);
+        commands.push(OutlineCommand::Close);
+    }
+    GlyphOutline {
+        units_per_em,
+        ink_bounds,
+        commands,
+    }
+}
+
+/// Every segment command (a `LineTo` or `QuadTo`, never the leading
+/// `MoveTo`), contour by contour, matching
+/// [`contours_as_points_and_segments`]'s own per-contour segment order —
+/// comparing whole commands, control points included, is what actually
+/// catches a rotation-dependent *curve* (an interpolated `cx`/`cy` that a
+/// plain on-curve-point comparison would miss entirely). A caller that
+/// rotated contour `ci` by `rot` can un-rotate index `j` back to `(j +
+/// rot) % len` before comparing against an unrotated baseline; the
+/// `MoveTo` itself needs no separate check, since segment `j - 1`'s own
+/// endpoint already *is* point `j` (cyclically), so every on-curve point
+/// is covered as some segment's endpoint.
+fn hinted_segments_by_contour(hinted: &GlyphOutline) -> Vec<Vec<OutlineCommand>> {
+    let mut out = Vec::new();
+    let mut cur = Vec::new();
+    for &cmd in &hinted.commands {
+        match cmd {
+            OutlineCommand::MoveTo { .. } => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            OutlineCommand::LineTo { .. } | OutlineCommand::QuadTo { .. } => cur.push(cmd),
+            OutlineCommand::Close => {}
+            _ => unreachable!("outline decoder only ever emits the four variants above"),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
 }

@@ -161,10 +161,26 @@ pub fn hint_outline_with_zones(
         snap_levels(&touched_ys, scale_px_per_unit)
     } else {
         let orientation_sign: f32 = contours.iter().map(|c| signed_area(&c.xs, &c.ys)).sum();
-        let edges: Vec<GlyphEdge> = contours
+        let mut edges: Vec<GlyphEdge> = contours
             .iter()
             .flat_map(|c| edges_of_contour(&c.xs, &c.ys, &c.on_curve, &c.touched, orientation_sign))
             .collect();
+        // `edges_of_contour` walks each contour starting from wherever its
+        // own rotation-invariant run boundary happens to fall, so the same
+        // *set* of edges can still come out in a different *order* — and
+        // every greedy, order-sensitive consumer below (`pair_stems`'s
+        // stable sort-then-first-match, `snap_levels`'s own sequential
+        // collision resolution, `apply_blue_zones`'s walk) would otherwise
+        // break ties differently depending purely on where a contour
+        // happens to start, not on its geometry. Sorting once here, by a
+        // key that depends only on each edge's own geometry, makes every
+        // one of those consumers deterministic from the edge *set* alone.
+        edges.sort_by(|a, b| {
+            a.y.total_cmp(&b.y)
+                .then(a.x_min.total_cmp(&b.x_min))
+                .then(a.x_max.total_cmp(&b.x_max))
+                .then(ink_side_rank(a.side).cmp(&ink_side_rank(b.side)))
+        });
         let levels = snap_stems_and_edges(&edges, scale_px_per_unit, outline.units_per_em as f32);
         // `Autohint` (#261 follow-up scope item 3) refines the stem pass's
         // own per-glyph rows onto font-wide alignment zones, when one was
@@ -465,8 +481,16 @@ impl Contour {
 /// [`touched_on_curve`] needs them, to give each one the exact same
 /// touched status as the start they repeat — they're the same geometric
 /// vertex and must end up at the same hinted height) — scoped to these two
-/// derived-data walks specifically, so the underlying `OutlineCommand`
-/// stream and this contour's actual closure are untouched.
+/// `on_curve_indices`-based walks specifically, so the underlying
+/// `OutlineCommand` stream and this contour's actual closure are
+/// untouched.
+///
+/// A third site walks past the same kind of repeat independently: a
+/// single-point extremum's neighbour search inside [`edges_of_contour`]
+/// (a sixth 2026-12 review's own repro) steps over a repeat of the
+/// contour's own start on the *raw* `xs`/`ys`/`on_curve` arrays, since it
+/// needs the off-curve control points this helper's `on_curve_indices`
+/// view has already filtered out.
 fn drop_closing_repeats(on_curve_indices: &mut Vec<usize>, xs: &[f32], ys: &[f32]) -> Vec<usize> {
     let Some(&first) = on_curve_indices.first() else {
         return Vec::new();
@@ -566,6 +590,18 @@ enum InkSide {
     Below,
 }
 
+/// An arbitrary but fixed total order over `Option<InkSide>` (`InkSide`
+/// itself isn't `Ord`) — used only to make sorting a glyph's own
+/// [`GlyphEdge`]s by geometry fully deterministic when two edges otherwise
+/// tie on `y`/`x_min`/`x_max`.
+fn ink_side_rank(side: Option<InkSide>) -> u8 {
+    match side {
+        None => 0,
+        Some(InkSide::Above) => 1,
+        Some(InkSide::Below) => 2,
+    }
+}
+
 /// Classify a touched edge's ink side from `dx` — its own direction of
 /// travel along x (see [`edges_of_contour`] for how `dx` is derived for a
 /// flat run vs. a single-point corner extremum) — and `orientation_sign`,
@@ -632,15 +668,33 @@ struct GlyphEdge {
 /// Build one contour's [`GlyphEdge`]s from its already-computed `touched`
 /// flags.
 ///
-/// Walks the contour's on-curve points starting from a non-touched one
-/// (when one exists) specifically so a touched run that straddles the
-/// contour's own start/end point in traversal order is still seen as the
-/// one contiguous run it really is, rather than two separate (and each
-/// individually too-short) edges — the obvious alternative, a fixed start
-/// at index 0, would need a separate wraparound-merge step instead; this
-/// rotation sidesteps that case entirely. A contour with every on-curve
-/// point touched (no non-touched rotation point exists — only possible for
-/// a degenerate 1-2 point contour) falls back to starting at index 0.
+/// Walks the contour's on-curve points starting from a genuine run
+/// boundary — a point whose predecessor, in traversal order, is either
+/// untouched or touched at a measurably different height — specifically so
+/// a touched run that straddles the contour's own start/end point in
+/// traversal order is still seen as the one contiguous run it really is,
+/// rather than split across the seam into two separate (and each
+/// individually narrower, sometimes zero-width) edges — the obvious
+/// alternative, a fixed start at index 0, would need a separate
+/// wraparound-merge step instead; this rotation sidesteps that case
+/// entirely, and — unlike only ever rotating to a *non-touched* point —
+/// stays invariant under rotating the very same contour to start at a
+/// different one of its own touched vertices (a sixth 2026-12 review's own
+/// repro: Abel's `'H'`, where every on-curve point is touched, so the old
+/// "find a non-touched point, else index 0" rule always fell back to index
+/// 0 regardless of the contour's own actual start — splitting whichever
+/// run happened to straddle that fixed index purely as an artifact of
+/// traversal order, with no real geometry behind it). A contour whose
+/// every on-curve point sits at the same height (no boundary exists at
+/// all — only possible for a degenerate flat contour) falls back to
+/// starting at index 0, same as before.
+///
+/// This only makes the *set* of edges a contour produces rotation-
+/// invariant — their *order* within it still depends on where the walk
+/// started. Every order-sensitive consumer downstream (stem pairing,
+/// level snapping, blue-zone matching) is made invariant separately, by
+/// sorting the glyph-wide edge list once by pure geometry right after
+/// collecting it (see the call site in `hint_outline_with_zones`).
 ///
 /// Drops a trailing repeat of the contour's own start before walking (see
 /// [`drop_closing_repeats`]) — left in, a flat run ending at the repeat
@@ -659,7 +713,13 @@ fn edges_of_contour(
     if m == 0 {
         return Vec::new();
     }
-    let start = (0..m).find(|&i| !touched[on_curve_indices[i]]).unwrap_or(0);
+    let start = (0..m)
+        .find(|&i| {
+            let cur = on_curve_indices[i];
+            let prev = on_curve_indices[(i + m - 1) % m];
+            !touched[cur] || !touched[prev] || (ys[cur] - ys[prev]).abs() >= COINCIDENT_EPSILON
+        })
+        .unwrap_or(0);
     let seq: Vec<usize> = (0..m).map(|i| on_curve_indices[(start + i) % m]).collect();
 
     let mut edges = Vec::new();
@@ -677,8 +737,52 @@ fn edges_of_contour(
             run_end += 1;
         }
         let run = &seq[k..=run_end];
-        let x_min = run.iter().map(|&i| xs[i]).fold(f32::INFINITY, f32::min);
-        let x_max = run.iter().map(|&i| xs[i]).fold(f32::NEG_INFINITY, f32::max);
+        let mut x_min = run.iter().map(|&i| xs[i]).fold(f32::INFINITY, f32::min);
+        let mut x_max = run.iter().map(|&i| xs[i]).fold(f32::NEG_INFINITY, f32::max);
+        if run.len() == 1 {
+            // A smooth curve's own extremum (a horizontal tangent point) is
+            // a single on-curve point with no x-span of its own — but two
+            // such extrema that are conceptually "the same stroke edge"
+            // (an 'O'’s inner vs. outer top, say) essentially never land on
+            // the exact same x, unlike two straight edges' shared corner.
+            // Extend to any immediately adjacent off-curve control point
+            // still at this same height, which is what that tangent
+            // actually looks like in the raw outline, so the overlap check
+            // below has a real span to compare against instead of a single
+            // x value.
+            let full_len = xs.len();
+            let idx = run[0];
+            let contour_start = on_curve_indices.first().copied();
+            let start_xy = contour_start.map(|first| (xs[first], ys[first]));
+            // The raw array slot immediately adjacent to `idx` is only its
+            // true geometric neighbour (a real off-curve control point, or
+            // nothing) when it isn't itself a literal repeat of the
+            // contour's own start — walking past the dropped repeat(s)
+            // keeps this rotation-invariant: which point ends up adjacent
+            // to the contour's own seam depends only on where the contour
+            // happens to start, not on its actual geometry.
+            for dir in [-1i64, 1] {
+                let mut pos = idx;
+                for _ in 0..full_len {
+                    pos = ((pos as i64 + dir).rem_euclid(full_len as i64)) as usize;
+                    if pos == idx {
+                        break;
+                    }
+                    let is_repeat_of_start = contour_start != Some(pos)
+                        && start_xy.is_some_and(|(sx, sy)| {
+                            on_curve[pos] && xs[pos] == sx && ys[pos] == sy
+                        });
+                    if is_repeat_of_start {
+                        continue;
+                    }
+                    if !on_curve[pos] && (ys[pos] - ys[idx]).abs() < COINCIDENT_EPSILON {
+                        x_min = x_min.min(xs[pos]);
+                        x_max = x_max.max(xs[pos]);
+                    }
+                    break;
+                }
+            }
+        }
         let dx = if run.len() >= 2 {
             xs[*run.last().expect("run is non-empty: k..=run_end")] - xs[run[0]]
         } else {
@@ -751,6 +855,13 @@ fn pair_stems(edges: &[GlyphEdge], units_per_em: f32) -> (Vec<Stem>, Vec<usize>)
             if width <= 0.0 || width > max_width {
                 continue;
             }
+            // A smooth curve's own extremum is a single point
+            // (`run.len() == 1` in `edges_of_contour`) with no x-span of
+            // its own to strictly overlap anything — `edges_of_contour`
+            // now extends such a point to any adjacent off-curve control
+            // point still at its own height before this ever runs, so a
+            // genuinely matching pair (an 'O'’s inner vs. outer top, say)
+            // already has a real span by the time it gets here.
             let overlaps = edges[bi].x_min < edges[ti].x_max && edges[ti].x_min < edges[bi].x_max;
             if !overlaps {
                 continue;

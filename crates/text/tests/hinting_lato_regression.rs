@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use mikui_text::{GlyphOutline, HintingMode, OutlineCommand, SfntFace};
+use mikui_text::{GlyphOutline, HintingMode, OutlineBounds, OutlineCommand, SfntFace};
 
 const LATO: &[u8] = include_bytes!("fixtures/lato/Lato-Regular.ttf");
 
@@ -411,4 +411,288 @@ fn drop_closing_repeats_from_outline(outline: &GlyphOutline) -> (GlyphOutline, V
         },
         kept_indices,
     )
+}
+
+/// The Lato-Regular counterpart of `hinting_abel_regression.rs`'s own
+/// `hinting_is_unaffected_by_which_on_curve_vertex_a_contour_starts_at` —
+/// same invariant (hinting a contour rotated to start at any of its own
+/// on-curve vertices must produce identical commands), same every-ASCII-
+/// glyph sweep, just against this face's own, differently-shaped glyphs
+/// (Abel's `'H'` is the named anchor there; this sweep still covers Lato's
+/// own glyphs independently).
+///
+/// This sweep is also the only permanent guard for the edge-list sort in
+/// `hint_outline_with_zones`: deleting just the sort (keeping both
+/// rotation fixes in `edges_of_contour`) passes every other test in this
+/// PR but fails here, at `Full` `'f'` at 13.7px. Trimming `sizes` below
+/// without re-checking that case risks losing that coverage silently.
+#[test]
+fn hinting_is_unaffected_by_which_on_curve_vertex_a_contour_starts_at() {
+    let face = face();
+    let units_per_em = face.units_per_em() as f32;
+    let zones = face.blue_zones();
+    let sizes: [f32; 6] = [8.0, 9.0, 13.7, 20.0, 32.0, 48.2];
+    let modes = [
+        HintingMode::Normal,
+        HintingMode::Full,
+        HintingMode::Autohint,
+    ];
+
+    for ch in ('A'..='Z')
+        .chain('a'..='z')
+        .chain('0'..='9')
+        .chain(['*', '#'])
+    {
+        let Some(glyph_id) = face.glyph_index(ch) else {
+            continue;
+        };
+        let outline = face
+            .glyph_outline(glyph_id)
+            .unwrap_or_else(|e| panic!("{ch:?} must decode: {e}"));
+        let contours = contours_as_points_and_segments(&outline);
+
+        for (contour_idx, (points, segments)) in contours.iter().enumerate() {
+            if points.len() < 3 {
+                continue;
+            }
+            for &size_px in &sizes {
+                let scale = size_px / units_per_em;
+                for mode in modes {
+                    let base_outline = build_with_one_contour_rotated(
+                        outline.units_per_em,
+                        outline.ink_bounds,
+                        &contours,
+                        contour_idx,
+                        0,
+                    );
+                    let base_hinted = mikui_text::hint_outline_with_zones(
+                        &base_outline,
+                        scale,
+                        mode,
+                        Some(zones),
+                    );
+                    let base_segs = &hinted_segments_by_contour(&base_hinted)[contour_idx];
+
+                    for rot in 0..points.len() {
+                        let rotated_outline = build_with_one_contour_rotated(
+                            outline.units_per_em,
+                            outline.ink_bounds,
+                            &contours,
+                            contour_idx,
+                            rot,
+                        );
+                        let hinted = mikui_text::hint_outline_with_zones(
+                            &rotated_outline,
+                            scale,
+                            mode,
+                            Some(zones),
+                        );
+                        let rotated_segs = &hinted_segments_by_contour(&hinted)[contour_idx];
+                        for (j, rotated_seg) in rotated_segs.iter().enumerate().take(segments.len())
+                        {
+                            let orig_j = (j + rot) % segments.len();
+                            assert_eq!(
+                                *rotated_seg, base_segs[orig_j],
+                                "{mode:?} {ch:?} at {size_px}px, contour {contour_idx} rotated \
+                                 to start at vertex {rot}: hinting must be unaffected by which \
+                                 on-curve vertex a contour starts at (original segment index \
+                                 {orig_j})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Mirrors `hinting_abel_regression.rs`'s own `RotatableContour` — see
+/// that file for the full doc.
+type RotatableContour = (Vec<(f32, f32)>, Vec<OutlineCommand>);
+
+/// Mirrors `hinting_abel_regression.rs`'s own
+/// `contours_as_points_and_segments` — see that file for the full doc.
+fn contours_as_points_and_segments(outline: &GlyphOutline) -> Vec<RotatableContour> {
+    let mut contours = Vec::new();
+    let mut points: Vec<(f32, f32)> = Vec::new();
+    let mut segments: Vec<OutlineCommand> = Vec::new();
+    for &cmd in &outline.commands {
+        match cmd {
+            OutlineCommand::MoveTo { x, y } => {
+                if !points.is_empty() {
+                    contours.push((std::mem::take(&mut points), std::mem::take(&mut segments)));
+                }
+                points.push((x, y));
+            }
+            OutlineCommand::LineTo { x, y } => {
+                points.push((x, y));
+                segments.push(cmd);
+            }
+            OutlineCommand::QuadTo { x, y, .. } => {
+                points.push((x, y));
+                segments.push(cmd);
+            }
+            OutlineCommand::Close => {}
+            _ => unreachable!("outline decoder only ever emits the four variants above"),
+        }
+    }
+    if !points.is_empty() {
+        contours.push((points, segments));
+    }
+    for (points, segments) in &mut contours {
+        let mut closing_segment = None;
+        while points.len() > 1 && points.last() == points.first() {
+            points.pop();
+            closing_segment = segments.pop();
+        }
+        segments.push(closing_segment.unwrap_or_else(|| {
+            let (x, y) = points[0];
+            OutlineCommand::LineTo { x, y }
+        }));
+        assert_eq!(
+            points.len(),
+            segments.len(),
+            "canonicalization must yield equal lengths"
+        );
+    }
+    contours
+}
+
+/// Mirrors `hinting_abel_regression.rs`'s own
+/// `build_with_one_contour_rotated` — see that file for the full doc.
+fn build_with_one_contour_rotated(
+    units_per_em: u16,
+    ink_bounds: OutlineBounds,
+    contours: &[RotatableContour],
+    rotate_ci: usize,
+    rot: usize,
+) -> GlyphOutline {
+    let mut commands = Vec::new();
+    for (ci, (points, segments)) in contours.iter().enumerate() {
+        let (mut pts, mut segs) = (points.clone(), segments.clone());
+        if ci == rotate_ci {
+            pts.rotate_left(rot);
+            segs.rotate_left(rot);
+        }
+        commands.push(OutlineCommand::MoveTo {
+            x: pts[0].0,
+            y: pts[0].1,
+        });
+        commands.extend(segs);
+        commands.push(OutlineCommand::Close);
+    }
+    GlyphOutline {
+        units_per_em,
+        ink_bounds,
+        commands,
+    }
+}
+
+/// Mirrors `hinting_abel_regression.rs`'s own `hinted_segments_by_contour`
+/// — see that file for the full doc.
+fn hinted_segments_by_contour(hinted: &GlyphOutline) -> Vec<Vec<OutlineCommand>> {
+    let mut out = Vec::new();
+    let mut cur = Vec::new();
+    for &cmd in &hinted.commands {
+        match cmd {
+            OutlineCommand::MoveTo { .. } => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            OutlineCommand::LineTo { .. } | OutlineCommand::QuadTo { .. } => cur.push(cmd),
+            OutlineCommand::Close => {}
+            _ => unreachable!("outline decoder only ever emits the four variants above"),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// A sixth review's own repro: a smooth curve's own extremum is a single
+/// on-curve point with no x-span of its own, so `edges_of_contour`'s stem
+/// pairing (`pair_stems`'s strict x-overlap check) could never match two
+/// such extrema against each other — even when they're exactly aligned,
+/// as an `'O'`’s inner/outer top or bottom always are by construction.
+/// Lato-Regular `'O'` at 16px is the reviewer's own repro: the top and
+/// bottom strokes are both 168 font units wide by construction (an exact
+/// circle's own top/bottom symmetry), but with each extremum's own
+/// zero-width edge unable to pair against its counterpart, the top
+/// stroke resolved to 2px and the bottom to 1px instead of both
+/// matching. Fixed by extending a single-point run's
+/// x-span to any adjacent off-curve control point still at its own
+/// height — exactly what a smooth tangent point actually looks like in
+/// the raw outline — giving the overlap check a real span to compare
+/// against. Checked under every stem-pairing mode (`Light` never pairs
+/// stems at all, so it has nothing to assert here) across `SIZES_PX`;
+/// `Full`'s own x-axis pass gets the equivalent left/right assertion,
+/// since the x-pass runs the identical logic transposed.
+#[test]
+fn hinting_keeps_an_o_s_top_and_bottom_strokes_the_same_width_as_each_other() {
+    let face = face();
+    let units_per_em = face.units_per_em() as f32;
+    let zones = face.blue_zones();
+    let glyph_id = face.glyph_index('O').expect("Lato has 'O'");
+    let outline = face.glyph_outline(glyph_id).expect("'O' decodes");
+
+    let outer_top = (800.0, 1449.0);
+    let inner_top = (800.0, 1281.0);
+    let inner_bottom = (800.0, 153.0);
+    let outer_bottom = (800.0, -15.0);
+    let outer_right = (1507.0, 716.0);
+    let inner_right = (1308.0, 716.0);
+    let outer_left = (94.0, 716.0);
+    let inner_left = (292.0, 716.0);
+
+    let hinted_xy = |hinted: &GlyphOutline, target: (f32, f32)| -> (f32, f32) {
+        let idx = outline
+            .commands
+            .iter()
+            .position(|c| match *c {
+                OutlineCommand::MoveTo { x, y } | OutlineCommand::LineTo { x, y } => {
+                    (x, y) == target
+                }
+                OutlineCommand::QuadTo { x, y, .. } => (x, y) == target,
+                _ => false,
+            })
+            .unwrap_or_else(|| panic!("target {target:?} not found in 'O'"));
+        match hinted.commands[idx] {
+            OutlineCommand::MoveTo { x, y } | OutlineCommand::LineTo { x, y } => (x, y),
+            OutlineCommand::QuadTo { x, y, .. } => (x, y),
+            _ => panic!("expected a point command"),
+        }
+    };
+
+    for &size_px in &SIZES_PX {
+        let scale = size_px / units_per_em;
+        for mode in [
+            HintingMode::Normal,
+            HintingMode::Full,
+            HintingMode::Autohint,
+        ] {
+            let hinted = mikui_text::hint_outline_with_zones(&outline, scale, mode, Some(zones));
+            let top_px =
+                (hinted_xy(&hinted, outer_top).1 - hinted_xy(&hinted, inner_top).1) * scale;
+            let bottom_px =
+                (hinted_xy(&hinted, inner_bottom).1 - hinted_xy(&hinted, outer_bottom).1) * scale;
+            assert!(
+                (top_px - bottom_px).abs() < 0.01,
+                "{mode:?} 'O' at {size_px}px: top stroke {top_px}px must match bottom stroke \
+                 {bottom_px}px (both 168 font units wide by construction)"
+            );
+            if mode == HintingMode::Full {
+                let right_px =
+                    (hinted_xy(&hinted, outer_right).0 - hinted_xy(&hinted, inner_right).0) * scale;
+                let left_px =
+                    (hinted_xy(&hinted, inner_left).0 - hinted_xy(&hinted, outer_left).0) * scale;
+                assert!(
+                    (right_px - left_px).abs() < 0.01,
+                    "Full 'O' at {size_px}px: right stroke {right_px}px must match left stroke \
+                     {left_px}px"
+                );
+            }
+        }
+    }
 }
