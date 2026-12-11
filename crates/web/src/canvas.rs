@@ -396,7 +396,10 @@ struct CanvasApp {
     /// native `WgpuApp::caret_blink_anchor`'s own role and its *always-
     /// valid-from-construction* shape exactly: a plain `f64`, never
     /// `Option`, set to [`mount`]'s own `now_ms()` up front and only ever
-    /// overwritten again by [`CanvasApp::restart_caret_blink_if_newly_focused`].
+    /// overwritten again by [`CanvasApp::restart_caret_blink`] — see that
+    /// method's own doc for the full list of call sites (focus
+    /// transitions, applied edits, click-driven caret moves, and a
+    /// successful clipboard cut/paste, #459).
     ///
     /// Deliberately **not** `Option<f64>` defaulting to "always visible"
     /// (a prior version of this field was, and regressed: a tree handed to
@@ -597,8 +600,28 @@ impl CanvasApp {
         caret_blink_phase_at(self.caret_blink_anchor_ms, now_ms())
     }
 
+    /// Restarts the caret blink phase (#425/#459): resets
+    /// [`CanvasApp::caret_blink_anchor_ms`] to "now" and clears
+    /// [`CanvasApp::caret_blink_last_visible`] so the next
+    /// [`CanvasApp::tick_caret_blink`] comparison starts fresh rather than
+    /// comparing against a phase anchored before this call. Mirrors native
+    /// `WgpuApp::restart_caret_blink` exactly — shared by every site that
+    /// needs the caret to read as visible right now: a focus transition
+    /// (via [`CanvasApp::restart_caret_blink_if_newly_focused`] below), an
+    /// applied edit (`on_key_down`), a click-driven caret move within an
+    /// already-focused field that doesn't itself change focus
+    /// (`begin_text_field_drag`, `extend_text_field_drag_selection`,
+    /// `select_word_at_text_field_click`,
+    /// `select_all_at_text_field_click`), and a clipboard cut/paste that
+    /// actually mutates the field (#459, `spawn_clipboard_cut`/
+    /// `spawn_clipboard_paste`) — the two gaps #459 itself was filed for.
+    fn restart_caret_blink(&mut self) {
+        self.caret_blink_anchor_ms = now_ms();
+        self.caret_blink_last_visible = None;
+    }
+
     /// Restarts the caret blink phase (#425, mirrors native `WgpuApp`'s
-    /// three identical call sites — `handle_text_field_focus_click`,
+    /// identical focus-transition call sites — `handle_text_field_focus_click`,
     /// `apply_tab_press`'s own inline check) when `focus_changed` just made
     /// a `TextField` the tree's text-editing focus: a newly-focused field's
     /// caret must start visible instead of silently joining whatever phase
@@ -608,14 +631,19 @@ impl CanvasApp {
     /// text-editing focus change in both call sites this is used from).
     fn restart_caret_blink_if_newly_focused(&mut self, focus_changed: bool) {
         if focus_changed && self.core.tree().focused_text_field().is_some() {
-            self.caret_blink_anchor_ms = now_ms();
-            self.caret_blink_last_visible = None;
+            self.restart_caret_blink();
         }
     }
 
     /// Starts or clears the text-field focus-ring color fade's anchor
-    /// (#457) at the same three call sites that restart the caret blink
-    /// above — `focus_changed` is that same decision. `Some(now_ms())`
+    /// (#457) at the same focus-transition call sites that restart the
+    /// caret blink via [`CanvasApp::restart_caret_blink_if_newly_focused`]
+    /// above — `focus_changed` is that same decision. Unlike the blink,
+    /// this is *not* also restarted by [`CanvasApp::restart_caret_blink`]'s
+    /// other call sites (an applied edit, a click-driven caret move that
+    /// doesn't change focus, a clipboard cut/paste, #459) — re-fading the
+    /// ring on every one of those isn't the behavior being ported here,
+    /// only an actual focus transition does. `Some(now_ms())`
     /// when the tree's own text-editing focus landed on a field (fade in
     /// from idle chrome, same as a fresh click/Tab focus natively); `None`
     /// when `focus_changed` moved it to anything else — a miss, a
@@ -1758,6 +1786,16 @@ impl CanvasApp {
     /// caret under the click point. Returns `Some((armed, caret))` to seed
     /// [`CanvasApp::text_field_drag`]'s anchor, or `None` when `armed`
     /// missed every `TextField` (nothing to drag-select).
+    ///
+    /// #459: restarts the caret blink whenever this actually moves the
+    /// caret (`set_text_field_value`'s own `bool` return — the "did the
+    /// caret's position actually change" signal, independent of whether
+    /// focus itself changed). A click within a field that's *already*
+    /// focused reaches this same path but never touches
+    /// `handle_text_field_focus_click`'s own focus-transition gate (focus
+    /// itself didn't change), so without this the caret could land
+    /// mid-click on the hidden half of the blink cycle and stay invisible
+    /// — mirrors native `WgpuApp::begin_text_field_drag`'s identical fix.
     fn begin_text_field_drag(&mut self, armed: Option<NodeId>, x: f32) -> Option<(NodeId, usize)> {
         let (node_id, value, caret) = text_field_caret_hit(
             self.core.tree(),
@@ -1769,9 +1807,13 @@ impl CanvasApp {
             armed,
             x,
         )?;
-        self.core
+        let changed = self
+            .core
             .tree_mut()
             .set_text_field_value(node_id, &value, caret, None);
+        if changed {
+            self.restart_caret_blink();
+        }
         Some((node_id, caret))
     }
 
@@ -1783,6 +1825,12 @@ impl CanvasApp {
     /// `TextEditState`, just driven by mouse position instead of a key
     /// repeat. `x` is the logical cursor x [`CanvasApp::on_pointer_move`]
     /// already resolved via `PointerState::cursor_logical`.
+    ///
+    /// #459: restarts the caret blink whenever the drag actually moves the
+    /// caret, same signal/reasoning as [`CanvasApp::begin_text_field_drag`]
+    /// — a drag never changes focus itself, so without this a selection
+    /// dragged to a stop could leave the caret stuck on the hidden half of
+    /// the blink cycle right where the user's attention is.
     fn extend_text_field_drag_selection(&mut self, x: f32) {
         let Some((node_id, anchor)) = self.text_field_drag else {
             return;
@@ -1799,9 +1847,13 @@ impl CanvasApp {
         ) else {
             return;
         };
-        self.core
-            .tree_mut()
-            .set_text_field_value(node_id, &value, caret, Some(anchor));
+        let changed =
+            self.core
+                .tree_mut()
+                .set_text_field_value(node_id, &value, caret, Some(anchor));
+        if changed {
+            self.restart_caret_blink();
+        }
     }
 
     /// Standard double-click interval in milliseconds (#574, mirrors the
@@ -1862,6 +1914,12 @@ impl CanvasApp {
     /// click, a word-select never begins a drag (the issue's own fix
     /// bullet — "rather than starting a drag from a single caret
     /// position").
+    ///
+    /// #459: restarts the caret blink whenever this actually changes the
+    /// selection — same "did the caret move" signal
+    /// [`CanvasApp::begin_text_field_drag`] uses, for the identical reason:
+    /// a double-click within an already-focused field never changes
+    /// focus either.
     fn select_word_at_text_field_click(&mut self, armed: Option<NodeId>, x: f32) -> Option<NodeId> {
         let (node_id, value, at) = text_field_word_click_hit(
             self.core.tree(),
@@ -1875,9 +1933,13 @@ impl CanvasApp {
         )?;
         let (start, end) = word_range_at(&value, at);
         let anchor = (start != end).then_some(start);
-        self.core
+        let changed = self
+            .core
             .tree_mut()
             .set_text_field_value(node_id, &value, end, anchor);
+        if changed {
+            self.restart_caret_blink();
+        }
         Some(node_id)
     }
 
@@ -1894,6 +1956,10 @@ impl CanvasApp {
     /// enabled `TextField` at all (`armed` itself, re-checked directly
     /// against the tree). Returns `Some(node)` on success, `None` on a
     /// miss or a disabled field, same contract as its sibling.
+    ///
+    /// #459: restarts the caret blink whenever this actually changes the
+    /// selection, same reason and same signal as
+    /// [`CanvasApp::select_word_at_text_field_click`].
     fn select_all_at_text_field_click(&mut self, armed: Option<NodeId>) -> Option<NodeId> {
         let node_id = armed?;
         let value = match self.core.tree().get(node_id).map(|node| &node.kind) {
@@ -1901,9 +1967,13 @@ impl CanvasApp {
             _ => return None,
         };
         let anchor = (!value.is_empty()).then_some(0);
-        self.core
-            .tree_mut()
-            .set_text_field_value(node_id, &value, value.len(), anchor);
+        let changed =
+            self.core
+                .tree_mut()
+                .set_text_field_value(node_id, &value, value.len(), anchor);
+        if changed {
+            self.restart_caret_blink();
+        }
         Some(node_id)
     }
 
@@ -2156,8 +2226,7 @@ impl CanvasApp {
             // only has `&mut AppTree`, not `&mut CanvasApp`, so this can't
             // live there the way native's does — it has to happen here,
             // its sole caller.
-            self.caret_blink_anchor_ms = now_ms();
-            self.caret_blink_last_visible = None;
+            self.restart_caret_blink();
             self.rebuild_and_render();
             return false;
         }
@@ -3718,6 +3787,13 @@ fn spawn_clipboard_paste(app: Rc<RefCell<CanvasApp>>, snapshot: FocusedTextField
         Ok(text) => {
             let mut app = app.borrow_mut();
             if paste_into_focused_text_field_if_unchanged(app.core.tree_mut(), &snapshot, &text) {
+                // #459: this is the real "after the async callback
+                // confirms" case the native backend's own #459 fix can
+                // only approximate (every native `PlatformHost` this
+                // crate ships fires synchronously) — the paste only
+                // actually applies once `navigator.clipboard.readText()`'s
+                // `Promise` resolves, which is exactly when this runs.
+                app.restart_caret_blink();
                 app.rebuild_and_render();
             }
         }
@@ -3764,6 +3840,11 @@ fn spawn_clipboard_cut(
             }
             let mut app = app.borrow_mut();
             if delete_focused_text_field_selection_if_unchanged(app.core.tree_mut(), &snapshot) {
+                // #459: same reasoning as `spawn_clipboard_paste` above —
+                // the delete only actually applies once
+                // `copy_to_clipboard_then`'s callback confirms the write,
+                // which is exactly when this runs.
+                app.restart_caret_blink();
                 app.rebuild_and_render();
             }
         }),

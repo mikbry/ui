@@ -481,11 +481,13 @@ pub struct WgpuApp {
     /// rather than a mutable toggle a frame could increment twice (or
     /// zero times) depending on how many `about_to_wait` ticks land
     /// inside one half-period. Set in [`WgpuApp::new`], and restarted by
-    /// `handle_text_field_focus_click` (on a newly-focused field) and
-    /// `apply_focused_text_field_key` (on every applied edit) — matching
-    /// common `<input>` UX, where typing or gaining focus always shows
-    /// the caret rather than leaving it to join whatever phase happens to
-    /// already be running.
+    /// every call to [`WgpuApp::restart_caret_blink`] — see that method's
+    /// own doc for the full list of call sites (focus transitions,
+    /// applied edits, click-driven caret moves, and a successful
+    /// clipboard cut/paste, #459) — matching common `<input>` UX, where
+    /// typing, gaining focus, or moving the caret always shows it rather
+    /// than leaving it to join whatever phase happens to already be
+    /// running.
     #[cfg(not(target_arch = "wasm32"))]
     caret_blink_anchor: std::time::Instant,
     /// Blink phase as of the last `about_to_wait` tick that actually
@@ -507,6 +509,28 @@ pub struct WgpuApp {
     /// caret would never actually repaint on a toggle.
     #[cfg(not(target_arch = "wasm32"))]
     caret_blink_redraw_pending: bool,
+    /// Shared flag a clipboard cut/paste callback sets once its mutation
+    /// actually applies (#459 review follow-up). `PlatformHost::
+    /// copy_to_clipboard_then`/`paste_from_clipboard` are callback-based
+    /// specifically because a host is allowed to defer completion
+    /// arbitrarily (`PlatformHost`'s own doc) — the callback closures
+    /// `try_clipboard_shortcut` builds can only close over a cloned
+    /// `Rc<RefCell<Mikui>>`, never `&mut WgpuApp` itself (same reason
+    /// [`apply_clipboard_paste_to_core`] is a free function, not a method —
+    /// see that function's own doc), so a callback firing after
+    /// `try_clipboard_shortcut` has already returned has no way to touch
+    /// `self.caret_blink_anchor` directly. This `Rc<Cell<bool>>` is the
+    /// seam: every cut/paste callback sets it `true` on a successful
+    /// mutation, and [`WgpuApp::drain_pending_caret_blink_restart`] is the
+    /// *only* reader — called once right after dispatch (covers a host
+    /// that completes synchronously, true of every native host this crate
+    /// ships today) and again on every subsequent
+    /// `on_about_to_wait_tick` (covers one that genuinely defers, even by
+    /// a single tick) — so the restart fires exactly once however late the
+    /// callback actually runs, rather than only when it happens to run
+    /// before the dispatching call returns.
+    #[cfg(not(target_arch = "wasm32"))]
+    caret_blink_restart_pending: Rc<Cell<bool>>,
     /// Anchor instant for the text-field focus-ring color fade (#457, the
     /// second real consumer #425's own Scope section deferred): `Some(now)`
     /// from the moment a field *gains* focus, cleared back to `None` by
@@ -519,11 +543,13 @@ pub struct WgpuApp {
     /// field's chrome snaps to idle instantly, exactly as it did before
     /// this field existed — see the #457 PR description's scope-decision
     /// note. Set on gaining focus and cleared on losing it at the same
-    /// three call sites that restart/clear `caret_blink_anchor` for a
-    /// focus transition (Tab, click, Escape) — unlike that field, this one
-    /// is *not* also restarted by `apply_focused_text_field_key` on every
-    /// edit, since re-fading the ring on every keystroke isn't the
-    /// behavior being ported here.
+    /// focus-transition call sites that restart/clear `caret_blink_anchor`
+    /// for a focus transition (Tab, click, Escape) — unlike that field,
+    /// this one is *not* also restarted by [`WgpuApp::restart_caret_blink`]'s
+    /// other call sites (an applied edit, a click-driven caret move that
+    /// doesn't change focus, a clipboard cut/paste, #459), since
+    /// re-fading the ring on every one of those isn't the behavior being
+    /// ported here — only an actual focus transition does.
     #[cfg(not(target_arch = "wasm32"))]
     focus_ring_fade_anchor: Option<std::time::Instant>,
 }
@@ -755,6 +781,8 @@ impl WgpuApp {
             caret_blink_last_visible: None,
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_redraw_pending: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            caret_blink_restart_pending: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             focus_ring_fade_anchor: None,
         }
@@ -2450,6 +2478,11 @@ impl WgpuApp {
         let Some(core) = self.core.as_ref() else {
             return true;
         };
+        // Cloning the `Rc` (cheap) ends the borrow of `self.core` itself,
+        // so `self.restart_caret_blink()` below — a `&mut self` method
+        // call — can run while `core` is still alive and used again
+        // further down (`core.borrow_mut().tree_mut().mark_dirty()`).
+        let core = Rc::clone(core);
         let new_is_text_field = {
             let core_ref = core.borrow();
             core_ref
@@ -2470,8 +2503,7 @@ impl WgpuApp {
             // #351: restart the blink phase so a newly Tab-focused field's
             // caret starts visible instead of silently joining whatever
             // phase already happens to be running, same as a click-focus.
-            self.caret_blink_anchor = std::time::Instant::now();
-            self.caret_blink_last_visible = None;
+            self.restart_caret_blink();
             // #457: start this field's focus-ring fade from idle chrome,
             // same as a click-focus.
             self.focus_ring_fade_anchor = Some(std::time::Instant::now());
@@ -3077,6 +3109,59 @@ impl WgpuApp {
         true
     }
 
+    /// Restarts the caret blink phase (#351/#459): resets
+    /// [`WgpuApp::caret_blink_anchor`] to "now" and clears
+    /// [`WgpuApp::caret_blink_last_visible`] so the next
+    /// `on_about_to_wait_tick` comparison starts fresh rather than
+    /// comparing against a phase anchored before this call. Shared by
+    /// every site that needs the caret to read as visible right now
+    /// instead of silently joining whatever phase already happens to be
+    /// running (which could be "off"): a focus transition
+    /// (`handle_text_field_focus_click`, `apply_tab_press`), an applied
+    /// edit (`apply_focused_text_field_key`), a click-driven caret move
+    /// within an already-focused field that doesn't itself change focus
+    /// (`begin_text_field_drag`, `extend_text_field_drag_selection`,
+    /// `select_word_at_text_field_click`,
+    /// `select_all_at_text_field_click`), and a clipboard cut/paste that
+    /// actually mutates the field (#459, `try_clipboard_shortcut`) — the
+    /// two gaps #459 itself was filed for.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn restart_caret_blink(&mut self) {
+        self.caret_blink_anchor = std::time::Instant::now();
+        self.caret_blink_last_visible = None;
+    }
+
+    /// Drains [`WgpuApp::caret_blink_restart_pending`] (#459 review
+    /// follow-up): if a clipboard cut/paste callback set it since the
+    /// last drain, clears it back to `false` and restarts the blink;
+    /// otherwise a no-op. Returns whether it actually restarted, so a
+    /// caller that also needs to request a redraw (`on_about_to_wait_tick`)
+    /// knows to do so.
+    ///
+    /// Called from two places so the restart fires exactly once however
+    /// late the callback actually runs: right after
+    /// `try_clipboard_shortcut` dispatches the cut/paste (covers a host
+    /// whose callback already fired by the time the dispatching call
+    /// returns — true of every native `PlatformHost` this crate ships
+    /// today), and again on every subsequent `on_about_to_wait_tick`
+    /// (covers a host that genuinely defers completion, even by a single
+    /// tick — `PlatformHost`'s own doc explicitly permits this, and a
+    /// one-shot check immediately after dispatch alone would silently
+    /// miss it, the exact gap this method closes). `Cell::replace` reads
+    /// and clears in one step so a callback firing concurrently with a
+    /// drain (not possible single-threaded today, but cheap to get right)
+    /// can never have its `true` silently dropped between a read and a
+    /// separate clear.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn drain_pending_caret_blink_restart(&mut self) -> bool {
+        if self.caret_blink_restart_pending.replace(false) {
+            self.restart_caret_blink();
+            true
+        } else {
+            false
+        }
+    }
+
     /// Decide and apply the click-to-focus/blur consequence of a mouse
     /// release (#312). `clicked` is whatever `NodeId` the press-to-arm
     /// gesture resolved to (`None` on a miss). Focuses `clicked` if it
@@ -3110,8 +3195,7 @@ impl WgpuApp {
             // #351: restart the blink phase so a newly-focused field's
             // caret starts visible instead of silently joining whatever
             // phase already happens to be running (which could be "off").
-            self.caret_blink_anchor = std::time::Instant::now();
-            self.caret_blink_last_visible = None;
+            self.restart_caret_blink();
             // #457: start this field's focus-ring fade from idle chrome.
             self.focus_ring_fade_anchor = Some(std::time::Instant::now());
         } else if changed {
@@ -3155,6 +3239,15 @@ impl WgpuApp {
     /// Shares the actual hit-test with `mikui-web`'s `canvas::CanvasApp::
     /// begin_text_field_drag` via [`crate::pointer::text_field_caret_hit`]
     /// rather than reimplementing it here.
+    ///
+    /// #459: restarts the caret blink whenever this actually moves the
+    /// caret (`set_text_field_value`'s own `bool` return — the "did the
+    /// caret's position actually change" signal, independent of whether
+    /// focus itself changed). A click within a field that's *already*
+    /// focused reaches this same path but never touches
+    /// `handle_text_field_focus_click`'s `changed && newly_focused` gate
+    /// (focus itself didn't change), so without this the caret could land
+    /// mid-click on the hidden half of the blink cycle and stay invisible.
     #[cfg(not(target_arch = "wasm32"))]
     fn begin_text_field_drag(&mut self, armed: Option<NodeId>, x: f32) -> Option<(NodeId, usize)> {
         let core = self.core.as_ref()?;
@@ -3173,9 +3266,13 @@ impl WgpuApp {
             )
         };
         let (node_id, value, caret) = hit?;
-        core.borrow_mut()
+        let changed = core
+            .borrow_mut()
             .tree_mut()
             .set_text_field_value(node_id, &value, caret, None);
+        if changed {
+            self.restart_caret_blink();
+        }
         Some((node_id, caret))
     }
 
@@ -3246,6 +3343,12 @@ impl WgpuApp {
     /// plain click, a word-select never seeds
     /// [`WgpuApp::text_field_drag`] (the issue's own fix bullet — "rather
     /// than starting a drag from a single caret position").
+    ///
+    /// #459: restarts the caret blink whenever this actually changes the
+    /// selection — same "did the caret move" signal
+    /// [`WgpuApp::begin_text_field_drag`] uses, for the identical reason:
+    /// a double-click within an already-focused field never changes
+    /// `focus_text_field`'s own return value either.
     #[cfg(not(target_arch = "wasm32"))]
     fn select_word_at_text_field_click(&mut self, armed: Option<NodeId>, x: f32) -> Option<NodeId> {
         let core = self.core.as_ref()?;
@@ -3266,9 +3369,13 @@ impl WgpuApp {
         let (node_id, value, at) = hit?;
         let (start, end) = crate::components::word_range_at(&value, at);
         let anchor = (start != end).then_some(start);
-        core.borrow_mut()
+        let changed = core
+            .borrow_mut()
             .tree_mut()
             .set_text_field_value(node_id, &value, end, anchor);
+        if changed {
+            self.restart_caret_blink();
+        }
         Some(node_id)
     }
 
@@ -3284,6 +3391,10 @@ impl WgpuApp {
     /// enabled `TextField` at all (`armed` itself, re-checked directly
     /// against the tree). Returns `Some(node)` on success, `None` on a
     /// miss or a disabled field, same contract as its siblings.
+    ///
+    /// #459: restarts the caret blink whenever this actually changes the
+    /// selection, same reason and same signal as
+    /// [`WgpuApp::select_word_at_text_field_click`].
     #[cfg(not(target_arch = "wasm32"))]
     fn select_all_at_text_field_click(&mut self, armed: Option<NodeId>) -> Option<NodeId> {
         let core = self.core.as_ref()?;
@@ -3296,9 +3407,13 @@ impl WgpuApp {
             }
         };
         let anchor = (!value.is_empty()).then_some(0);
-        core.borrow_mut()
-            .tree_mut()
-            .set_text_field_value(node_id, &value, value.len(), anchor);
+        let changed =
+            core.borrow_mut()
+                .tree_mut()
+                .set_text_field_value(node_id, &value, value.len(), anchor);
+        if changed {
+            self.restart_caret_blink();
+        }
         Some(node_id)
     }
 
@@ -3385,6 +3500,12 @@ impl WgpuApp {
     /// changed — same "caller decides whether to rebuild + request a
     /// redraw" contract [`WgpuApp::update_scroll_thumb_drag`] already
     /// uses for its own `CursorMoved`-driven drag.
+    ///
+    /// #459: restarts the caret blink whenever the drag actually moves the
+    /// caret, same signal/reasoning as [`WgpuApp::begin_text_field_drag`]
+    /// — a drag never changes focus itself, so without this a selection
+    /// dragged to a stop could leave the caret stuck on the hidden half of
+    /// the blink cycle right where the user's attention is.
     #[cfg(not(target_arch = "wasm32"))]
     fn extend_text_field_drag_selection(&mut self, x: f32) -> bool {
         let Some((node_id, anchor)) = self.text_field_drag else {
@@ -3410,9 +3531,14 @@ impl WgpuApp {
         let Some((node_id, value, caret)) = hit else {
             return false;
         };
-        core.borrow_mut()
-            .tree_mut()
-            .set_text_field_value(node_id, &value, caret, Some(anchor))
+        let changed =
+            core.borrow_mut()
+                .tree_mut()
+                .set_text_field_value(node_id, &value, caret, Some(anchor));
+        if changed {
+            self.restart_caret_blink();
+        }
+        changed
     }
 
     /// `WindowEvent::MouseInput`'s `ElementState::Released` arm's full
@@ -3674,8 +3800,7 @@ impl WgpuApp {
         // caret is visible right at the insertion point instead of
         // silently invisible for up to half a blink period purely because
         // of when the key happened to land.
-        self.caret_blink_anchor = std::time::Instant::now();
-        self.caret_blink_last_visible = None;
+        self.restart_caret_blink();
         true
     }
 
@@ -3747,15 +3872,19 @@ impl WgpuApp {
     /// (`PlatformHost`'s own doc explains why: a web host's real
     /// clipboard read is `Promise`-based) — the callback here closes only
     /// over a cloned `Rc<RefCell<mikui_core::components::Mikui>>`, a
-    /// snapshot of the focused field taken before the call, and a shared
-    /// dirty flag, never `self`, so it stays valid whether the host
-    /// invokes it immediately (true of every `PlatformHost` this crate
-    /// ships) or later. A later-firing callback would still correctly
-    /// mutate the tree — but only if the focused field still matches
-    /// that snapshot exactly ([`apply_clipboard_paste_to_core`]'s own
-    /// doc; review follow-up on #447) — just without this call
-    /// triggering *this* frame's redraw, a documented limitation, not a
-    /// silent gap, since no async native host exists yet to hit it.
+    /// snapshot of the focused field taken before the call, a shared
+    /// dirty flag, and a clone of [`WgpuApp::caret_blink_restart_pending`]
+    /// — never `self` itself, so it stays valid whether the host invokes
+    /// it immediately (true of every `PlatformHost` this crate ships) or
+    /// later. A later-firing callback still correctly mutates the tree —
+    /// but only if the focused field still matches that snapshot exactly
+    /// ([`apply_clipboard_paste_to_core`]'s own doc; review follow-up on
+    /// #447) — and, as of #459's review follow-up, still gets its redraw
+    /// and caret-blink restart too: it can't call `self.restart_caret_blink()`
+    /// directly, so it only sets the shared flag, but
+    /// [`WgpuApp::drain_pending_caret_blink_restart`] drains that flag
+    /// and requests a redraw again on every subsequent
+    /// `on_about_to_wait_tick`, not only right after this call returns.
     ///
     /// Returns `None` — same as "not intercepted, fall through" — when no
     /// `platform_host` is configured at all (review follow-up on #447):
@@ -3802,6 +3931,13 @@ impl WgpuApp {
             let core = Rc::clone(core);
             let dirty = Rc::new(Cell::new(false));
             let dirty_flag = Rc::clone(&dirty);
+            // #459 review follow-up: a *separate* handle on the same
+            // shared flag `drain_pending_caret_blink_restart` reads —
+            // `dirty`/`dirty_flag` above exist only to compute this
+            // call's own `Some(bool)` return and die with this stack
+            // frame, so they can't carry a genuinely deferred callback's
+            // result anywhere; this one outlives the call via `self`.
+            let blink_pending = Rc::clone(&self.caret_blink_restart_pending);
             platform_host.copy_to_clipboard_then(
                 &text,
                 Box::new(move |result| {
@@ -3809,9 +3945,20 @@ impl WgpuApp {
                         && delete_focused_text_field_selection_if_unchanged(&core, &snapshot)
                     {
                         dirty_flag.set(true);
+                        blink_pending.set(true);
                     }
                 }),
             );
+            // #459: drains `blink_pending` right now in case the callback
+            // above already ran synchronously (true of every native
+            // `PlatformHost` this crate ships today) — restarting the
+            // blink immediately rather than waiting for the next tick.
+            // A host that genuinely defers completion (`PlatformHost`'s
+            // own doc explicitly permits this) still gets the restart:
+            // `on_about_to_wait_tick` drains the same flag on every
+            // subsequent tick, so a callback firing even a tick later
+            // than this call is never silently missed.
+            self.drain_pending_caret_blink_restart();
             Some(dirty.get())
         } else if ch.eq_ignore_ascii_case("v") {
             // #447 review regression: captured here, before the
@@ -3824,13 +3971,20 @@ impl WgpuApp {
             let core = Rc::clone(core);
             let dirty = Rc::new(Cell::new(false));
             let dirty_flag = Rc::clone(&dirty);
+            let blink_pending = Rc::clone(&self.caret_blink_restart_pending);
             platform_host.paste_from_clipboard(Box::new(move |result| {
                 if let Ok(text) = result {
                     if apply_clipboard_paste_to_core(&core, &snapshot, &text) {
                         dirty_flag.set(true);
+                        blink_pending.set(true);
                     }
                 }
             }));
+            // #459: same reasoning as the Ctrl/Cmd+X arm above — drains
+            // `blink_pending` now for a synchronous host, and
+            // `on_about_to_wait_tick` drains the same flag again on every
+            // later tick for one that genuinely defers.
+            self.drain_pending_caret_blink_restart();
             Some(dirty.get())
         } else {
             None
@@ -4516,9 +4670,16 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn on_about_to_wait_tick(&mut self) -> Option<std::time::Instant> {
         self.frame_counter = self.frame_counter.saturating_add(1);
+        // #459 review follow-up: drains unconditionally (not folded into
+        // the `||` chain below as a lazily-evaluated operand) so a
+        // genuinely deferred clipboard callback's restart is never
+        // delayed an extra tick purely because `resize_redraw_pump_armed`
+        // or `redraw_requested` already short-circuited past it.
+        let blink_restarted_from_clipboard = self.drain_pending_caret_blink_restart();
         if self.resize_redraw_pump_armed()
             || self.redraw_requested
             || self.focus_ring_fade_in_progress()
+            || blink_restarted_from_clipboard
         {
             if let Some(state) = self.state.as_ref() {
                 state.window.request_redraw();
@@ -9889,6 +10050,250 @@ mod tests {
         assert_eq!(f.caret, "not-an-email".len());
     }
 
+    // ---- #459: caret blink restarts on a click-driven caret reposition
+    // within an already-focused field, even though focus itself doesn't
+    // change ----
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_to_a_new_caret_position_in_an_already_focused_field_restarts_the_blink() {
+        // The regression this issue exists for: `handle_text_field_focus_click`'s
+        // own blink restart only fires on a genuine focus transition
+        // (`changed && newly_focused`) — a second click elsewhere *within*
+        // a field that's already focused moves the caret via
+        // `begin_text_field_drag` but never touches that gate, so before
+        // this fix the blink anchor never restarted here.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        let first = crate::types::Point::new(text_rect.origin.x, text_rect.origin.y);
+        let t0 = std::time::Instant::now();
+        assert!(app.handle_mouse_press(first, t0));
+        app.handle_mouse_release(first);
+        assert_eq!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            Some(field),
+            "precondition: the field is now focused"
+        );
+
+        // Backdate the anchor well into the blink-off half-period, then
+        // click again — past the double-click interval, so this is a
+        // fresh plain click, not a word-select — at a DIFFERENT x within
+        // the same, already-focused field.
+        app.caret_blink_anchor = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(
+                mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS + 250,
+            ))
+            .expect("backdating under a second never underflows");
+        assert!(
+            !mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "sanity: the backdated anchor must actually land in the off phase"
+        );
+
+        let second = crate::types::Point::new(
+            text_rect.origin.x + text_rect.size.width,
+            text_rect.origin.y,
+        );
+        let t1 = t0 + WgpuApp::DOUBLE_CLICK_INTERVAL + std::time::Duration::from_millis(1);
+        assert!(app.handle_mouse_press(second, t1));
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_ne!(f.caret, 0, "sanity: the caret actually moved");
+        drop(core_ref);
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a click-driven caret move within an already-focused field \
+             must restart the blink exactly like a focus transition does"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_at_the_current_caret_position_does_not_restart_the_blink() {
+        // #459 review follow-up: the fix is keyed on `set_text_field_value`'s
+        // own "did anything actually change" signal, not a blanket reset on
+        // every click — a click that lands exactly where the caret already
+        // is must leave a still-running blink phase alone.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        let press = crate::types::Point::new(text_rect.origin.x, text_rect.origin.y);
+        let t0 = std::time::Instant::now();
+        assert!(app.handle_mouse_press(press, t0));
+        app.handle_mouse_release(press);
+
+        app.caret_blink_anchor = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(
+                mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS + 250,
+            ))
+            .expect("backdating under a second never underflows");
+        let anchor_before = app.caret_blink_anchor;
+
+        // Same spot, past the double-click interval — a second plain
+        // click that resolves to the exact same caret offset as before.
+        let t1 = t0 + WgpuApp::DOUBLE_CLICK_INTERVAL + std::time::Duration::from_millis(1);
+        app.handle_mouse_press(press, t1);
+
+        assert_eq!(
+            app.caret_blink_anchor, anchor_before,
+            "a click that doesn't move the caret must not restart the blink"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn double_clicking_in_an_already_focused_field_restarts_the_blink() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("not-an-email"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        let advance = mikui_text::GLYPH_ADVANCE_PX
+            * mikui_text::bitmap_scale(app.theme.input(true).text_style.font_size_px);
+        let press =
+            crate::types::Point::new(text_rect.origin.x + 9.5 * advance, text_rect.origin.y);
+        let t0 = std::time::Instant::now();
+        assert!(app.handle_mouse_press(press, t0));
+        app.handle_mouse_release(press);
+
+        app.caret_blink_anchor = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(
+                mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS + 250,
+            ))
+            .expect("backdating under a second never underflows");
+        assert!(!mikui_runtime::animation::caret_visible(
+            app.caret_blink_anchor.elapsed()
+        ));
+
+        let t1 = t0 + std::time::Duration::from_millis(50);
+        assert!(app.handle_mouse_press(press, t1));
+
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a double-click word-select within an already-focused field \
+             must restart the blink"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn triple_clicking_in_an_already_focused_field_restarts_the_blink() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("not-an-email"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        let press = crate::types::Point::new(text_rect.origin.x, text_rect.origin.y);
+        let t0 = std::time::Instant::now();
+        assert!(app.handle_mouse_press(press, t0));
+        app.handle_mouse_release(press);
+        let t1 = t0 + std::time::Duration::from_millis(50);
+        assert!(app.handle_mouse_press(press, t1));
+        app.handle_mouse_release(press);
+
+        app.caret_blink_anchor = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(
+                mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS + 250,
+            ))
+            .expect("backdating under a second never underflows");
+        assert!(!mikui_runtime::animation::caret_visible(
+            app.caret_blink_anchor.elapsed()
+        ));
+
+        let t2 = t1 + std::time::Duration::from_millis(50);
+        assert!(app.handle_mouse_press(press, t2));
+
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a triple-click select-all within an already-focused field \
+             must restart the blink"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn dragging_a_selection_restarts_the_blink_as_the_caret_moves() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+
+        let drag = app.begin_text_field_drag(Some(field), text_rect.origin.x);
+        app.text_field_drag = drag;
+
+        app.caret_blink_anchor = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(
+                mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS + 250,
+            ))
+            .expect("backdating under a second never underflows");
+        assert!(!mikui_runtime::animation::caret_visible(
+            app.caret_blink_anchor.elapsed()
+        ));
+
+        assert!(
+            app.extend_text_field_drag_selection(text_rect.origin.x + text_rect.size.width + 100.0)
+        );
+
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "extending a drag selection must restart the blink as the \
+             caret's own end of the selection moves"
+        );
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn typing_into_a_focused_text_field_updates_its_value_and_caret() {
@@ -10362,6 +10767,365 @@ mod tests {
             panic!("expected TextField")
         };
         assert_eq!(f.value, "hi");
+    }
+
+    // ---- #459: caret blink restarts once a clipboard cut/paste mutation
+    // actually succeeds ----
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn backdate_caret_blink_into_the_off_phase(app: &mut WgpuApp) {
+        app.caret_blink_anchor = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(
+                mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS + 250,
+            ))
+            .expect("backdating under a second never underflows");
+        assert!(
+            !mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "sanity: the backdated anchor must actually land in the off phase"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_x_restarts_the_caret_blink_once_the_delete_actually_applies() {
+        // The regression this issue exists for: neither
+        // `apply_clipboard_paste_to_core` nor
+        // `delete_focused_text_field_selection_if_unchanged` ever touched
+        // the blink anchor — they're free functions closing only over a
+        // cloned `Rc<RefCell<Mikui>>`, never `&mut WgpuApp` — so a
+        // successful cut used to leave a stale blink phase behind even
+        // though it just changed what the caret is sitting next to.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("x".into())),
+            Some(true)
+        );
+
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a successful cut must restart the blink"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_x_with_a_rejected_copy_does_not_restart_the_caret_blink() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        host.copy_should_fail.set(true);
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+        let anchor_before = app.caret_blink_anchor;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("x".into())),
+            Some(false)
+        );
+
+        assert_eq!(
+            app.caret_blink_anchor, anchor_before,
+            "a cut that never actually deleted anything must not restart the blink"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_v_restarts_the_caret_blink_once_the_paste_actually_applies() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        *host.paste_result.borrow_mut() = Some(Ok("bye".to_string()));
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("v".into())),
+            Some(true)
+        );
+
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a successful paste must restart the blink"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_v_with_an_empty_clipboard_does_not_restart_the_caret_blink() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        *host.paste_result.borrow_mut() = Some(Ok(String::new()));
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+        let anchor_before = app.caret_blink_anchor;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("v".into())),
+            Some(false)
+        );
+
+        assert_eq!(
+            app.caret_blink_anchor, anchor_before,
+            "an empty-clipboard paste that applied nothing must not restart the blink"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_c_never_restarts_the_caret_blink() {
+        // Ctrl+C never mutates the field — nothing for the caret to have
+        // visibly moved alongside, so unlike Ctrl+X/Ctrl+V it must not
+        // restart the blink.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+        let anchor_before = app.caret_blink_anchor;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("c".into())),
+            Some(false)
+        );
+
+        assert_eq!(app.caret_blink_anchor, anchor_before);
+    }
+
+    /// Test-only [`mikui_core::platform::PlatformHost`] that never calls
+    /// back synchronously (#459 review follow-up) — unlike
+    /// `RecordingPlatformHost`, which always resolves its callback before
+    /// `copy_to_clipboard_then`/`paste_from_clipboard` returns, this one
+    /// *captures* the callback and does nothing else, so the test itself
+    /// controls exactly when (if ever) it fires via
+    /// `resolve_pending_copy`/`resolve_pending_paste`. Exists because
+    /// `PlatformHost`'s own doc explicitly permits a host to defer
+    /// completion arbitrarily — a host that always happens to call back
+    /// synchronously (every real host this crate ships today) can never
+    /// exercise that case, and `try_clipboard_shortcut`'s own immediate
+    /// drain-on-dispatch alone would silently miss it.
+    #[cfg(not(target_arch = "wasm32"))]
+    type PendingCopyCallback = Box<dyn FnOnce(Result<(), mikui_core::error::MikuiError>)>;
+    #[cfg(not(target_arch = "wasm32"))]
+    type PendingPasteCallback = Box<dyn FnOnce(Result<String, mikui_core::error::MikuiError>)>;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[derive(Default)]
+    struct DeferredPlatformHost {
+        pending_copy: RefCell<Option<PendingCopyCallback>>,
+        pending_paste: RefCell<Option<PendingPasteCallback>>,
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl DeferredPlatformHost {
+        /// Fires whatever `copy_to_clipboard_then` callback is currently
+        /// captured, simulating the real OS write settling an arbitrary
+        /// amount of time (at least one event-loop tick, in these tests)
+        /// after it was dispatched. Panics if nothing is pending — every
+        /// test using this double dispatches first.
+        fn resolve_pending_copy(&self, result: Result<(), mikui_core::error::MikuiError>) {
+            let callback = self
+                .pending_copy
+                .borrow_mut()
+                .take()
+                .expect("a copy_to_clipboard_then callback must be pending to resolve");
+            callback(result);
+        }
+
+        /// Same as [`Self::resolve_pending_copy`], for the
+        /// `paste_from_clipboard` callback.
+        fn resolve_pending_paste(&self, result: Result<String, mikui_core::error::MikuiError>) {
+            let callback = self
+                .pending_paste
+                .borrow_mut()
+                .take()
+                .expect("a paste_from_clipboard callback must be pending to resolve");
+            callback(result);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl mikui_core::platform::PlatformHost for DeferredPlatformHost {
+        fn copy_to_clipboard(&self, _text: &str) -> Result<(), mikui_core::error::MikuiError> {
+            Ok(())
+        }
+
+        fn copy_to_clipboard_then(
+            &self,
+            _text: &str,
+            callback: Box<dyn FnOnce(Result<(), mikui_core::error::MikuiError>)>,
+        ) {
+            *self.pending_copy.borrow_mut() = Some(callback);
+        }
+
+        fn share(
+            &self,
+            _request: mikui_core::platform::ShareRequest,
+        ) -> Result<(), mikui_core::error::MikuiError> {
+            Ok(())
+        }
+
+        fn paste_from_clipboard(
+            &self,
+            callback: Box<dyn FnOnce(Result<String, mikui_core::error::MikuiError>)>,
+        ) {
+            *self.pending_paste.borrow_mut() = Some(callback);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_x_restarts_the_caret_blink_even_when_the_delete_callback_is_genuinely_deferred() {
+        // The regression this review follow-up exists for: the original
+        // #459 fix only drained the pending-restart flag once, right
+        // after dispatch — correct for every native `PlatformHost` this
+        // crate ships (all synchronous today) but silently wrong for a
+        // host that defers completion, which `PlatformHost`'s own doc
+        // explicitly allows. `DeferredPlatformHost` never calls back on
+        // its own, so dispatch alone must NOT restart the blink; only
+        // once the test resolves the callback (simulating a tick later)
+        // and a subsequent `on_about_to_wait_tick` runs must the restart
+        // actually happen.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(DeferredPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+        let anchor_after_dispatch_only = app.caret_blink_anchor;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("x".into())),
+            Some(false),
+            "nothing has actually deleted yet — the callback hasn't run"
+        );
+        assert_eq!(
+            app.caret_blink_anchor, anchor_after_dispatch_only,
+            "dispatch alone, with no callback having fired, must not \
+             restart the blink"
+        );
+        {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+                panic!("expected TextField")
+            };
+            assert_eq!(f.value, "hi", "sanity: nothing deleted yet");
+        }
+
+        // Simulate the real OS clipboard write settling a tick later.
+        host.resolve_pending_copy(Ok(()));
+        {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+                panic!("expected TextField")
+            };
+            assert_eq!(f.value, "", "the deferred callback must still delete");
+        }
+        // The callback itself can't touch `self` — only the next tick
+        // drains the pending flag it set.
+        assert_eq!(
+            app.caret_blink_anchor, anchor_after_dispatch_only,
+            "resolving the callback alone, before any tick, must not \
+             restart the blink yet either"
+        );
+
+        app.on_about_to_wait_tick();
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a deferred cut's restart must land on the very next tick \
+             once its callback finally resolves"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_v_restarts_the_caret_blink_even_when_the_paste_callback_is_genuinely_deferred() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(DeferredPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+        let anchor_after_dispatch_only = app.caret_blink_anchor;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("v".into())),
+            Some(false),
+            "nothing has actually pasted yet — the callback hasn't run"
+        );
+        assert_eq!(
+            app.caret_blink_anchor, anchor_after_dispatch_only,
+            "dispatch alone, with no callback having fired, must not \
+             restart the blink"
+        );
+
+        // Simulate the real OS clipboard read settling a tick later.
+        host.resolve_pending_paste(Ok("bye".to_string()));
+        {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+                panic!("expected TextField")
+            };
+            assert_eq!(f.value, "bye", "the deferred callback must still paste");
+        }
+        assert_eq!(
+            app.caret_blink_anchor, anchor_after_dispatch_only,
+            "resolving the callback alone, before any tick, must not \
+             restart the blink yet either"
+        );
+
+        app.on_about_to_wait_tick();
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a deferred paste's restart must land on the very next tick \
+             once its callback finally resolves"
+        );
     }
 
     /// #447 review regression: `try_clipboard_shortcut` used to match on
