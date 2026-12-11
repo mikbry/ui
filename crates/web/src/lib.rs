@@ -567,4 +567,21 @@ mod tests {
             }
         }
     }
+
+    // #534: `color-scheme` was never declared anywhere in this file, so a
+    // page rendering the dark theme (`.dark` on `<body>`, `WebApp`'s own
+    // toggle) still got the browser's default *light* assumption for
+    // native UI chrome it doesn't paint itself (text-selection highlight,
+    // scrollbars, form-control chrome) — confirmed end to end against a
+    // real browser's default selection-highlight pixel color by
+    // `examples/shadcn-parity/verify-color-scheme.mjs`. Pins the rule's
+    // presence here the same way every other rule in this file is pinned.
+    #[test]
+    fn dark_scope_declares_color_scheme() {
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(.dark)")
+                && DEFAULT_COMPONENT_CSS.contains("color-scheme: dark;"),
+            "DEFAULT_COMPONENT_CSS is missing a `:where(.dark) {{ color-scheme: dark; }}` rule"
+        );
+    }
 }

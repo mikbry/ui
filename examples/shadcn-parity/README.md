@@ -31,6 +31,14 @@ that path does and doesn't cover yet.
   `parity-targets.mjs` (the per-page selector/property definitions) and
   `compare-lib.mjs` (the pure normalize/diff logic, `node --test`-covered
   in `compare-lib.test.mjs`) are its two supporting modules.
+- `measure-input-text.mjs` (#534) — re-measures the Input field's rendered
+  text (ink start column, baseline Y, run width) on `webgpu.html` vs
+  `shadcn.html`, in both themes, via a background-diff pixel comparison.
+  See "Input text re-measurement" below.
+- `verify-color-scheme.mjs` (#534) — confirms `crates/web/styles.css`'s
+  `color-scheme` rule actually changes the browser's native UI chrome
+  (default text-selection color) between themes on `mikui.html`, not just
+  that the declaration is present. See "`color-scheme` declaration" below.
 
 ## Pinned reference
 
@@ -900,6 +908,108 @@ out) in roughly half of repeated local runs even with a 30s budget, which
 would just make CI noisy without catching a real regression. Not wired
 in; a future CDP-driven (not `--dump-dom`-driven) smoke test could cover
 it properly.
+
+### Input text re-measurement (#534, follow-up to item 532)
+
+Item 532 shipped two independent Input text fixes — a horizontal
+border-outside-padding inset and a missing CSS half-leading distribution
+in `CompositeTextSystem::layout_local` — verified against the real shipped
+Lato font, but only in light theme, and without ever touching
+glyph-advance/run-width math. Its own top-level report had also flagged a
+~2px run-width delta (142px vs 140px) on the Input's fixed
+"disabled@example.com" field, left unexplained. #534 re-measures both
+gaps with `measure-input-text.mjs` (below) against the pane as it ships on
+`main` today (item 532 fully merged):
+
+- **Dark theme**: item 532's own investigation used an absolute luma
+  threshold to separate text ink from background, which only works
+  against a light background — dark theme's own near-black background
+  sits in the same low-luma region the threshold was tuned to call
+  "background" in light theme. `measure-input-text.mjs` instead samples
+  each screenshot's own interior background pixels directly (a strip
+  clear of the rendered text) and classifies ink as "far enough from that
+  sample" — correct in either theme by construction. Re-measured this
+  way, dark theme shows the *identical* residual item 532's commit
+  already named and explained (ink starting ~2px higher than shadcn's own
+  DOM reference, matching Lato's own ascent/descent/half-leading split
+  rather than a further box-model miss) — not a new or theme-specific
+  regression, and the horizontal start column matches shadcn exactly in
+  both themes.
+- **Run-width delta**: re-measured at **0px** in both themes (both panes
+  land on a 142px ink bounding box for "disabled@example.com") — the
+  142-vs-140px gap item 532's original report measured is not
+  reproducible against the pane as it ships today. A plausible mechanism:
+  the box-model/baseline bugs item 532 fixed could themselves have shifted
+  where each pane's glyphs landed on the device-pixel grid differently
+  before the fix, producing an apparent width difference once each run
+  snapped to whole pixels independently — but this wasn't re-derived from
+  the pre-532 pane (no longer buildable from the same commit without
+  reverting), so it's a hypothesis, not a confirmed root cause.
+
+  A genuine, independently-confirmed gap *was* found while chasing this:
+  `SfntFace::kerning` (`crates/text/src/sfnt.rs`) only reads the legacy
+  OpenType `kern` table — there is no `GPOS` pair-positioning support
+  anywhere in this crate. The shipped Lato fixture carries a real `GPOS`
+  table (which a browser's own shaper consults under the default
+  `font-kerning: normal`) but no `kern` table at all, so every glyph pair
+  kerns to exactly `0` here regardless of what Lato's own `GPOS` data
+  says — confirmed for every adjacent pair in "disabled@example.com" by
+  `crates/text/tests/sfnt_lato_kerning.rs`, which also pins that
+  `CompositeTextSystem`'s laid-out run width for this string is exactly
+  the unkerned sum of Lato's `hmtx` advances (143.13px at the field's real
+  14px computed font-size) — matching a real browser's own *unkerned*
+  `CanvasRenderingContext2D.measureText` for the identical string/font to
+  within 0.01px. But measured against the same browser's normal (kerned)
+  `measureText`, Lato's real `GPOS` kerning only closes this specific
+  string up by **0.22px** — real, but two orders of magnitude too small
+  to be the ~2px delta item 532's report measured, and small enough that
+  it rounds away entirely once text is rendered to discrete device
+  pixels (both panes' ink bounding boxes land on the same 142px either
+  way). Missing `GPOS` kerning is accordingly named here as a real,
+  independently-confirmed gap in this crate's font-shaping completeness —
+  not the explanation for #534's run-width delta, and implementing a full
+  OpenType `GPOS` parser is out of this (re-measurement-only) issue's
+  scope.
+
+```sh
+./build.sh   # once, if pkg/pkg-canvas/dist aren't already built
+node examples/shadcn-parity/measure-input-text.mjs
+```
+
+### `color-scheme` declaration (#534)
+
+Found during #534's manual dark-theme verification, not in item 532's or
+#534's own original scope: `crates/web/styles.css` never declared the CSS
+`color-scheme` property anywhere. A page rendering the dark theme (`.dark`
+toggled onto `<body>` by `WebApp`, or `mikui.html`'s own matching script —
+see `:where(.dark .text-field)`'s doc comment) still got the browser's
+default *light* assumption for every bit of native UI chrome this library
+doesn't paint itself: text-selection highlight, native scrollbars
+(anywhere `scrollbar-color` isn't themed per-element), and native
+form-control chrome.
+
+Fixed with one rule, keyed off the same `.dark` ancestor class every other
+theme-scoped rule in that file already uses:
+
+```css
+:where(.dark) {
+  color-scheme: dark;
+}
+```
+
+No light-mode counterpart: the browser's own un-annotated default already
+*is* light, so there's nothing to correct there. Verified against a real
+rendered page, not just the CSS source — `verify-color-scheme.mjs`
+selects real text on `mikui.html` (the DOM pane) via `window.getSelection()`,
+screenshots the result in both themes, and samples the selection-highlight
+pixel color directly: it differs between themes, and
+`getComputedStyle(document.body).colorScheme` reads `"normal"`/`"dark"` as
+expected.
+
+```sh
+./build.sh   # once, if pkg/dist aren't already built
+node examples/shadcn-parity/verify-color-scheme.mjs
+```
 
 ## Deferred
 

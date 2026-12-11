@@ -12,6 +12,24 @@
    instead of drifting from it independently; `crates/web/src/lib.rs`'s
    `styles_css_fallbacks_match_mikui_style_light` test asserts this. */
 @layer mikui-defaults {
+  /* #534: `color-scheme` was never declared anywhere in this file, so a
+     page rendering the dark theme (`.dark` on `<body>`, `WebApp`'s own
+     toggle — see `:where(.dark .text-field)` below) still got the
+     browser's default *light* assumption for native UI chrome it doesn't
+     paint itself: text-selection highlight, scrollbars (where
+     `scrollbar-color` above isn't themed per-element), and native
+     form-control chrome. `:where(.dark)` keys off the exact same ancestor
+     class every other `.dark`-scoped rule in this file already does, so it
+     applies wherever `WebApp` (or a consumer following the same
+     convention) puts that class — body is the documented case, not a
+     requirement this rule hardcodes. No light-mode counterpart: the
+     browser's own un-annotated default already is light, so there's
+     nothing to correct there.
+  */
+  :where(.dark) {
+    color-scheme: dark;
+  }
+
   :where(.card) {
     background-color: var(--card, oklch(1 0 0));
     color: var(--card-foreground, oklch(0.145 0 0));
