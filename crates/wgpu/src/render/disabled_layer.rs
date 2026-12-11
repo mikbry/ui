@@ -414,6 +414,89 @@ mod tests {
             queue.submit(Some(encoder.finish()));
         }
 
+        /// #533 review: `composite_tracks_the_live_backdrop_not_a_cached_snapshot`'s
+        /// own `over_red != over_blue` and the no-op test below both pass
+        /// under a *wrong* "un-premultiply first" formula just as readily
+        /// as the correct one — neither pins a numeric value, so neither
+        /// would catch that kind of regression (caught here only by hand-
+        /// deriving an expected value against the real two-stage model —
+        /// see `disabled_layer.wgsl`'s own doc). This test pins that
+        /// value: a half-alpha white layer (premultiplied `{0.5, 0.5,
+        /// 0.5, 0.5}`, the shape a real straight-alpha-over-transparent
+        /// UI draw leaves behind) over an opaque black backdrop.
+        ///
+        /// Hand-derived expected value, matching `disabled_layer.wgsl`'s
+        /// `fs_composite` exactly: `enabled_lin = layer.rgb +
+        /// backdrop_lin*(1-layer.a) = 0.5 + 0*0.5 = 0.5`; `mixed_srgb =
+        /// mix(linear_to_srgb(0), linear_to_srgb(0.5), 0.5) ≈
+        /// mix(0, 0.7354, 0.5) ≈ 0.3677`; stored value (this format keeps
+        /// everything in linear, see `INTERMEDIATE_FORMAT`'s own doc) =
+        /// `srgb_to_linear(0.3677) ≈ 0.1114` → byte ≈ 28. A wide-ish
+        /// tolerance (±6) absorbs 8-bit clear-color quantization (wgpu
+        /// stores the `0.5` clear component as its nearest UNORM8 value,
+        /// not an exact float) and GPU-vs-CPU transcendental rounding —
+        /// still tight enough that a materially different formula (e.g.
+        /// un-premultiplying `layer.rgb` to `1.0` before compositing)
+        /// lands well outside it.
+        #[test]
+        fn composite_matches_the_hand_derived_group_opacity_formula() {
+            let size = 32u32;
+            let host = host(size, size);
+            let compositor =
+                DisabledLayerCompositor::new(host.device(), host.format(), size, size, 1);
+            let center = size / 2;
+
+            clear_view(
+                host.device(),
+                host.queue(),
+                compositor.layer_view(),
+                wgpu::Color {
+                    r: 0.5,
+                    g: 0.5,
+                    b: 0.5,
+                    a: 0.5,
+                },
+            );
+            host.clear(wgpu::Color {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            });
+            let mut encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("disabled_layer pinned-value test encoder"),
+                    });
+            compositor.composite(
+                host.device(),
+                &mut encoder,
+                host.texture(),
+                host.view(),
+                None,
+                (0, 0, size, size),
+            );
+            host.queue().submit(Some(encoder.finish()));
+            let result = pixel_at(
+                &host.read_rgba().expect("pinned-value readback"),
+                size,
+                center,
+                center,
+            );
+
+            let expected = 28i32;
+            let tolerance = 6i32;
+            for (channel, name) in [(result[0], "R"), (result[1], "G"), (result[2], "B")] {
+                let diff = (channel as i32 - expected).abs();
+                assert!(
+                    diff <= tolerance,
+                    "{name} channel {channel} should land within {tolerance} of the \
+                     hand-derived expected value {expected} (result={result:?})"
+                );
+            }
+            assert_eq!(result[3], 255, "the composite's own alpha must be opaque");
+        }
+
         /// #533 core acceptance criterion, mirroring
         /// `backdrop::tests::gpu::interior_tracks_the_live_backdrop_not_a_static_texture`:
         /// the compositor must read whatever is *actually* behind it this

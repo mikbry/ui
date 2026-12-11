@@ -2489,14 +2489,33 @@ pub(crate) fn resolved_scissor(
 /// `Backdrop`'s own rounded-rect composite geometry) is a plain fullscreen
 /// triangle with no shape of its own to stay within: the layer's per-pixel
 /// alpha already makes the composite a no-op everywhere outside the
-/// widget's real footprint (see `disabled_layer.wgsl`'s own doc), so
-/// skipping this intersection would still be *correct*, just wasteful —
+/// widget's real footprint (see `disabled_layer.wgsl`'s own doc, and
+/// `disabled_layer::tests::gpu::composite_is_a_no_op_where_the_layer_is_fully_transparent`),
+/// so skipping this intersection would still be *correct*, just wasteful —
 /// recomputing the whole viewport's worth of pixels for every disabled
-/// widget instead of only its own rect. `rect` is logical-pixel scene space
-/// like every other geometry value here (ADR 0006 §"Viewport units
-/// contract"), so it's scaled by the frame's own physical-pixels-per-
-/// logical-pixel ratio before intersecting, same as [`apply_clip_primitive`]
-/// does for a `Primitive::PushClip`'s rect.
+/// widget instead of only its own rect.
+///
+/// `rect` is logical-pixel scene space like every other geometry value
+/// here (ADR 0006 §"Viewport units contract"), so it's rounded to physical
+/// pixels the same way [`apply_clip_primitive`] rounds a `Primitive::
+/// PushClip`'s rect — [`outward_round_edges`] (floor the near edges, ceil
+/// the far ones), never a plain cast, which would independently truncate
+/// `x0` and `x1 - x0` and could silently shrink the box by a whole pixel
+/// (#533 review: at `x0 = 10.7, x1 = 50.3` a plain cast gives `x = 10,
+/// width = 39`, cutting column 49 — exactly where a disabled border's own
+/// right edge can land). Padded one further physical pixel on every side
+/// beyond that: `quad_color`'s own rounded-rect/AA coverage can still give
+/// a pixel just outside the mathematical rect edge a nonzero fractional
+/// coverage, and over-scissoring here is free (same no-op property above).
+///
+/// `#[cfg(not(wasm32))]`, unlike [`resolved_scissor`]/[`apply_clip_primitive`]
+/// above (both shared with [`embedded::EmbeddedRenderer`]): this helper has
+/// exactly one caller, [`Renderer::render`]'s own `LaneDraw::PushLayer`
+/// arm, which only exists on the same native-only `impl Renderer` block
+/// this module gates out for wasm32 — an ungated copy would just be dead
+/// code there, which `cargo clippy --target wasm32-unknown-unknown -- -D
+/// warnings` (CI's own wasm32 lane) treats as a hard failure.
+#[cfg(not(target_arch = "wasm32"))]
 fn layer_scissor(
     rect: Rect,
     clip: ActiveClip,
@@ -2505,14 +2524,19 @@ fn layer_scissor(
     target_width: u32,
     target_height: u32,
 ) -> Option<ClipBox> {
-    let rect_edges = PhysEdges {
-        x0: rect.origin.x * device_pixel_ratio_x,
-        y0: rect.origin.y * device_pixel_ratio_y,
-        x1: (rect.origin.x + rect.size.width) * device_pixel_ratio_x,
-        y1: (rect.origin.y + rect.size.height) * device_pixel_ratio_y,
+    let rounded = outward_round_edges(
+        LogicalEdges::from_rect(rect),
+        device_pixel_ratio_x,
+        device_pixel_ratio_y,
+    );
+    let padded = PhysEdges {
+        x0: rounded.x0 - 1.0,
+        y0: rounded.y0 - 1.0,
+        x1: rounded.x1 + 1.0,
+        y1: rounded.y1 + 1.0,
     };
     let ancestor = clip.unwrap_or_else(|| PhysEdges::full_target(target_width, target_height));
-    rect_edges.intersect(ancestor).to_clip_box()
+    padded.intersect(ancestor).to_clip_box()
 }
 
 /// Collect the [`PlacedSlugGlyph`]s carried by a primitive slice, in order.

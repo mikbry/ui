@@ -111,20 +111,40 @@
 //!
 //! A disabled `Button` on `WgpuApp`'s own real windowed
 //! [`crate::render::Renderer`] (`WalkOptions::supports_disabled_layers ==
-//! true`) paints its chrome into an offscreen layer composited over the
-//! real backdrop *by the GPU*, at render time — a step this CPU-only,
-//! GPU-free builder has no pipeline to run. `resolve_button_colors` still
-//! returns a dimmed-color prediction unconditionally (the formula a
-//! `supports_disabled_layers == false` caller, e.g. the embedded/web
-//! path, actually paints) — which is only an *approximation* of the real
-//! windowed renderer's own GPU-composited result once a card's own
-//! drop shadow is involved: `render_card`'s `current_background` (the
-//! ambient backdrop both this builder and the offscreen layer's
-//! compositor read) doesn't include `card_elevated()`'s own shadow,
-//! something the two issue #533 review comments flagged and the
-//! structural fix doesn't change here either. Same reasoning as the
-//! `Custom`-renderer limitation above: building a snapshot without a live
-//! renderer can't observe what only that renderer's own GPU pass
+//! true`) paints its chrome into an offscreen layer, then
+//! [`crate::render::disabled_layer::DisabledLayerCompositor`] composites
+//! that whole layer over whatever the real target *already holds* — a
+//! fresh snapshot of actually-rendered pixels, taken at composite time, not
+//! `WgpuRenderCtx::current_background`. This builder, with no GPU pass to
+//! run, has no such snapshot to read — `resolve_button_colors` still
+//! returns a dimmed-color prediction computed from `current_background`
+//! unconditionally (the formula a `supports_disabled_layers == false`
+//! caller, e.g. the embedded/web path, actually paints), which both this
+//! builder and the real native compositor's group-opacity step can
+//! disagree with whenever `current_background` is itself wrong — e.g. the
+//! two issue #533 review comments' finding that `render_card`'s
+//! `current_background` doesn't fold in `card_elevated()`'s own shadow.
+//!
+//! That disagreement runs in this builder's favor on native, not against
+//! it: a real `card_elevated()` shadow is itself a spatially-varying,
+//! per-pixel blur (`Primitive::Shadow`'s own analytic SDF), not a flat
+//! darkening `current_background` — one `Color` threaded ambiently through
+//! the whole subtree — could ever represent exactly regardless of what it
+//! folds in; the real compositor's pixel snapshot sidesteps that
+//! representational limit entirely by reading what was *actually painted*
+//! at each pixel, shadow included, rather than approximating it as one
+//! scalar. So on native, the review comments' own worked example (a
+//! disabled button over a translucent, shadowed card) composites
+//! correctly by construction, with no `current_background` fix needed for
+//! *that* step. This builder's prediction, and the embedded/web path's own
+//! real dimmed-color output, still go through `current_background` and so
+//! still carry the review comments' gap, unchanged by this PR — fixing
+//! `current_background` itself to fold in a shadow's real (spatially
+//! varying) contribution would need per-descendant-position ambient
+//! tracking, a materially different, larger change than #533's own
+//! border-blend-space scope, so it isn't attempted here. Same reasoning as
+//! the `Custom`-renderer limitation above: building a snapshot without a
+//! live renderer can't observe what only that renderer's own GPU pass
 //! computes, so it's documented rather than tracked as a case.
 
 use mikui_layout::{compute_layout, LayoutResult, Size as LayoutSize};
