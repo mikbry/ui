@@ -751,6 +751,67 @@ mod tests {
         assert!(result.bitmap_fallback.is_empty());
     }
 
+    /// Register Lato (not [`ABEL`] — Lato is the real app's Slug font, and
+    /// the font whose `:`/`;` are composite glyphs) and lay out `text` at
+    /// `font_size_px`.
+    fn registered_lato_run(text: &str, font_size_px: f32) -> (CompositeTextSystem, LayoutRun) {
+        let mut sys = CompositeTextSystem::new();
+        let id = sys
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+        let spec = LayoutSpec {
+            font_id: id,
+            font_size_px,
+            ..Default::default()
+        };
+        let runs = sys.layout(text, &spec, None);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].render_class, TextRenderClass::Slug);
+        (sys, runs.into_iter().next().unwrap())
+    }
+
+    /// #660: before composite-glyph decoding, Lato's `:` and `;` (each two
+    /// `period`-component references) decoded `Err(CompositeGlyph)` from
+    /// `SfntFace::glyph_outline`, so every one of them degraded to the
+    /// bitmap-fallback lane — a 5×7 nearest-neighbor glyph with no hinting,
+    /// at a visibly different weight/position than the surrounding Slug
+    /// text. `http://localhost:8000/` is the exact string the user saw this
+    /// in. This is the render-level regression test: not just that the new
+    /// decoder resolves the outline (`sfnt_oracle.rs`'s
+    /// `composite_glyph_outline_parity_for_lato_colon_and_semicolon` already
+    /// proves that against `ttf-parser`), but that none of these characters
+    /// still falls back to the bitmap lane once wired through the real
+    /// `place_slug_run` extraction path, at a spread of sizes a URL/label
+    /// might actually render at.
+    #[test]
+    fn colon_semicolon_and_equals_extract_as_slug_in_lato_not_bitmap_fallback() {
+        for font_size_px in [10.0f32, 13.0, 16.0, 24.0, 48.0] {
+            let (sys, run) = registered_lato_run("http://localhost:8000/;=", font_size_px);
+            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+            let result = place_slug_run(
+                &sys,
+                &mut cache,
+                &run,
+                1.0,
+                1.0,
+                [0.0, 0.0],
+                Color::rgb(1.0, 1.0, 1.0),
+            );
+            assert!(
+                result.bitmap_fallback.is_empty(),
+                "font_size_px {font_size_px}: every character of \
+                 \"http://localhost:8000/;=\" must extract as a Slug glyph \
+                 in Lato, got bitmap fallback for cluster(s) {:?}",
+                result
+                    .bitmap_fallback
+                    .iter()
+                    .map(|g| g.cluster)
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(result.glyphs.len(), run.glyphs.len());
+        }
+    }
+
     /// Lay out a single-glyph "M" run with a given `hinting` mode, through
     /// the concrete-`SfntFace` fast path `place_slug_run` takes in
     /// production (the `sfnt_face.is_some()` branch) — the same path
@@ -1602,9 +1663,13 @@ mod tests {
     /// range. That forces `extract_slug_glyph` to fail deterministically for
     /// exactly those glyphs, reproducing — on the bundled, embeddable Abel
     /// fixture — the same outline-extraction failure a review caught with a
-    /// real font whose ellipsis/dot glyph is a composite outline
-    /// `mikui-vector2d`'s SFNT-to-Slug bridge rejects (that font can't be
-    /// bundled here).
+    /// real font whose ellipsis/dot glyph was, at the time, a composite
+    /// outline `mikui-vector2d`'s SFNT-to-Slug bridge rejected outright
+    /// (that font can't be bundled here; #660 later added composite-glyph
+    /// decoding for the common explicit-offset shape, so this specific
+    /// failure mode is now narrower than "any composite outline" — but
+    /// the bridge can still fail to extract an outline for other reasons,
+    /// which is what this synthesizes instead).
     struct ForceEllipsisExtractionFailure {
         inner: CompositeTextSystem,
     }
