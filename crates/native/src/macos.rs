@@ -426,14 +426,6 @@ fn build_menu(menu: &Menu, target: Id) -> Id {
                 unsafe {
                     send1::<Id, ()>(wrapper, sel("setSubmenu:"), ns_submenu);
                 }
-                if submenu.title == "Window" {
-                    // #555 implementation notes: this is the one extra,
-                    // easy-to-miss step macOS needs to auto-populate the
-                    // standard "Window" menu's open-window list.
-                    unsafe {
-                        send1::<Id, ()>(shared_application(), sel("setWindowsMenu:"), ns_submenu);
-                    }
-                }
                 unsafe {
                     send0::<()>(ns_submenu, sel("release"));
                     send1::<Id, ()>(ns_menu, sel("addItem:"), wrapper);
@@ -515,6 +507,32 @@ pub(crate) fn install_menu_bar(menu_bar: &MenuBar) {
     unsafe {
         send1::<Id, ()>(app, sel("setMainMenu:"), ns_menu_bar);
         send0::<()>(ns_menu_bar, sel("release"));
+    }
+
+    // #555 implementation notes: `NSApplication.setWindowsMenu:` is the
+    // one extra, easy-to-miss step macOS needs to auto-populate the
+    // standard "Window" menu's open-window list — but only for a
+    // genuine *top-level* menu titled exactly "Window"
+    // ([`MenuBar::windows_menu`]'s own exact-title match), never a
+    // same-titled submenu nested anywhere else in the tree (a tray
+    // menu, a submenu-of-a-submenu, …). Deliberately done here against
+    // the already-installed `mainMenu`, by top-level index, rather than
+    // inside `build_menu` — that recursive helper is shared by every
+    // submenu at every depth (and by `install_status_item`'s own tray
+    // menu), so a check living there has no way to tell "this is a
+    // real top-level menu" from "this is some nested submenu that
+    // happens to share the title".
+    if let Some(index) = menu_bar
+        .menus
+        .iter()
+        .position(|menu| menu.title == "Window")
+    {
+        let main_menu: Id = unsafe { send0(app, sel("mainMenu")) };
+        let item: Id = unsafe { send1(main_menu, sel("itemAtIndex:"), index as NSInteger) };
+        let submenu: Id = unsafe { send0(item, sel("submenu")) };
+        unsafe {
+            send1::<Id, ()>(app, sel("setWindowsMenu:"), submenu);
+        }
     }
 }
 
@@ -640,6 +658,14 @@ pub fn __debug_windows_menu_is_top_level_submenu(top_index: isize) -> bool {
     let submenu: Id = unsafe { send0(item, sel("submenu")) };
     let windows_menu: Id = unsafe { send0(app, sel("windowsMenu")) };
     !submenu.is_null() && submenu == windows_menu
+}
+
+#[doc(hidden)]
+pub fn __debug_windows_menu_is_none() -> bool {
+    assert_main_thread();
+    let app = shared_application();
+    let windows_menu: Id = unsafe { send0(app, sel("windowsMenu")) };
+    windows_menu.is_null()
 }
 
 #[doc(hidden)]

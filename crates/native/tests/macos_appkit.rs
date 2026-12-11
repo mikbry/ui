@@ -25,6 +25,38 @@ fn main() {
         };
     }
 
+    // --- Regression: only a genuine top-level "Window" menu may become
+    // NSApplication.windowsMenu — never a same-titled submenu nested
+    // anywhere else in the tree (a tray menu, or a submenu of a
+    // submenu). Run before anything else installs a real top-level
+    // "Window" menu, so `windowsMenu` starts observably nil.
+    check!(
+        mikui_native::__debug_windows_menu_is_none(),
+        "a fresh process must start with no windowsMenu set"
+    );
+
+    let nested_window_bar = MenuBar::new()
+        .menu(Menu::new("Tools").submenu(Menu::new("Window").item(MenuItem::new(100, "Nested"))));
+    check!(
+        nested_window_bar.windows_menu().is_none(),
+        "this model has no top-level menu titled \"Window\" — only a nested one"
+    );
+    mikui_native::install_menu_bar(&nested_window_bar);
+    check!(
+        mikui_native::__debug_windows_menu_is_none(),
+        "a nested \"Tools > Window\" submenu must not hijack NSApplication.windowsMenu"
+    );
+
+    let tray_with_nested_window = StatusItem::new().menu(
+        Menu::new("Tray").submenu(Menu::new("Window").item(MenuItem::new(101, "Tray nested"))),
+    );
+    let tray_handle = mikui_native::install_status_item(&tray_with_nested_window);
+    check!(
+        mikui_native::__debug_windows_menu_is_none(),
+        "a tray menu's nested \"Window\" submenu must not hijack NSApplication.windowsMenu either"
+    );
+    drop(tray_handle);
+
     // --- Menu bar: build, install, and verify real NSMenu state -------
     let bar = MenuBar::new()
         .menu(

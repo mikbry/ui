@@ -78,7 +78,7 @@ pub use macos::{
     __debug_status_item_menu_item_count, __debug_status_item_title,
     __debug_top_level_menu_delegate_is_shared_target, __debug_top_level_menu_titles,
     __debug_trigger_status_item_menu, __debug_trigger_top_level_submenu_item,
-    __debug_windows_menu_is_top_level_submenu,
+    __debug_windows_menu_is_none, __debug_windows_menu_is_top_level_submenu,
 };
 
 #[cfg(not(target_os = "macos"))]
