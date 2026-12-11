@@ -59,9 +59,9 @@ pub mod prelude {
     // Components (high-level cross-platform components)
     pub use crate::components::{
         Accordion, AccordionItem, Alert, AlertVariant, Avatar, Badge, BadgeSize, BadgeVariant,
-        Breadcrumb, Button, Card, Collapsible, Component, Image, ImageFit, ImageSource, MenuList,
-        Mikui, Pagination, ScrollArea, SegmentedSelect, Skeleton, Slider, Text, TextField,
-        TextureHandle, Toggle, View,
+        Breadcrumb, Button, Card, Collapsible, Component, Image, ImageFit, ImageSource, InputOtp,
+        InputOtpKey, MenuList, Mikui, Pagination, ScrollArea, SegmentedSelect, Skeleton, Slider,
+        Text, TextField, TextureHandle, Toggle, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half
@@ -72,10 +72,11 @@ pub mod prelude {
     pub use crate::headless::{
         pagination_items, Accordion as HeadlessAccordion, AccordionBuilder,
         Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant, Focusable,
-        KeyboardInteractable, MenuList as HeadlessMenuList, MenuListBuilder, MenuListItem,
-        PaginationItem, SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder,
-        Slider as HeadlessSlider, SliderBuilder, Text as HeadlessText, TextAlign, TextBuilder,
-        TextEditState, TextVariant, TextWeight, Toggle as HeadlessToggle, ToggleBuilder,
+        InputOtp as HeadlessInputOtp, KeyboardInteractable, MenuList as HeadlessMenuList,
+        MenuListBuilder, MenuListItem, PaginationItem, SegmentedSelect as HeadlessSegmentedSelect,
+        SegmentedSelectBuilder, Slider as HeadlessSlider, SliderBuilder, Text as HeadlessText,
+        TextAlign, TextBuilder, TextEditState, TextVariant, TextWeight, Toggle as HeadlessToggle,
+        ToggleBuilder,
     };
 
     // Error handling

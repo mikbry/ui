@@ -64,6 +64,7 @@ mod dialog;
 mod dot;
 mod image;
 mod info_list;
+mod input_otp;
 mod panel;
 mod progress_bar;
 mod scroll_area;
@@ -87,6 +88,7 @@ pub use alert::{alert, AlertVariant};
 pub use badge::badge;
 pub use breadcrumb::breadcrumb;
 pub use button::{button, button_with, ButtonRegions, MIN_TOUCH_TARGET_PX};
+pub use input_otp::{input_otp, SLOT_GAP_PX as INPUT_OTP_SLOT_GAP_PX};
 // Crate-private: `walker::render_text_field` dims its own disabled chrome
 // by this same nominal factor (#245/#270) — unaffected by #506's
 // sRGB-correct `disabled_dim` fix below, which only `Button` uses.

@@ -190,6 +190,28 @@ pub struct ConsoleSegmentedSelect {
     pub scroll_area: Option<NodeId>,
 }
 
+/// Console-side projection of an `"input_otp"` `NodeKind::Custom` node
+/// (#582).
+///
+/// Carries `node`, same reason [`ConsoleTextField`] does: Enter toggles
+/// typed-input edit mode (same flag, same convention — see
+/// `crate::high_level::Mikui::run`'s own `editing` doc), and each
+/// keystroke while editing writes back to the tree through
+/// `mikui_core::components::input_otp::apply_key`, not just a
+/// construction-time snapshot. Never has a precomputed `on_activate()`
+/// action either, for the same reason [`ConsoleTextField`] doesn't: the
+/// action (if any) isn't known until a keystroke actually completes the
+/// code, not at Enter-to-edit time.
+#[derive(Clone, Debug)]
+pub struct ConsoleInputOtp {
+    pub node: NodeId,
+    pub value: String,
+    pub length: usize,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+}
+
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
 /// node (written by `mikui_core::components::MenuList::lower_to_tree`).
 #[derive(Clone, Debug)]
@@ -262,6 +284,7 @@ pub enum Selectable {
     Toggle(ConsoleToggle),
     Slider(ConsoleSlider),
     SegmentedSelect(ConsoleSegmentedSelect),
+    InputOtp(ConsoleInputOtp),
 }
 
 impl Selectable {
@@ -285,6 +308,7 @@ impl Selectable {
             Selectable::Toggle(_) => None,
             Selectable::Slider(_) => None,
             Selectable::SegmentedSelect(_) => None,
+            Selectable::InputOtp(_) => None,
         }
     }
 
@@ -300,6 +324,7 @@ impl Selectable {
                 .get(select.selected)
                 .map(String::as_str)
                 .unwrap_or(""),
+            Selectable::InputOtp(otp) => &otp.value,
         }
     }
 
@@ -328,6 +353,12 @@ impl Selectable {
             Selectable::Toggle(toggle) => toggle.scroll_area,
             Selectable::Slider(slider) => slider.scroll_area,
             Selectable::SegmentedSelect(select) => select.scroll_area,
+            // `ConsoleInputOtp` has no `scroll_area` field of its own
+            // (#582 predates #345's per-area scroll focus by the time it
+            // landed on `main`): not yet wired into per-area scroll focus,
+            // same pre-existing gap as every other row type never had this
+            // field until #345 added it.
+            Selectable::InputOtp(_) => None,
         }
     }
 
@@ -341,6 +372,7 @@ impl Selectable {
             Selectable::Toggle(toggle) => SelectableId::Node(toggle.node),
             Selectable::Slider(slider) => SelectableId::Node(slider.node),
             Selectable::SegmentedSelect(select) => SelectableId::Node(select.node),
+            Selectable::InputOtp(otp) => SelectableId::Node(otp.node),
         }
     }
 }
@@ -381,6 +413,12 @@ pub enum Line {
     /// see [`ConsoleSlider`]'s own doc for the same Left/Right-adjusts
     /// split.
     SegmentedSelect(usize),
+    /// An `InputOtp` row (#582), referencing its [`Selectable::InputOtp`]
+    /// in the same unified cursor space — see that variant's own doc for
+    /// why Enter toggles typed-input edit mode the same way
+    /// [`Line::TextField`]'s does, rather than going through
+    /// `activate_selected`.
+    InputOtp(usize),
     /// Top border of a `Card` node's bordered box (#270) — the console's
     /// own native primitive for the card chrome every other backend paints
     /// as a filled/stroked rect. Everything between a `CardTop` and its
@@ -917,6 +955,24 @@ fn walk_children(
                 }));
                 layout.push(Line::SegmentedSelect(index));
             }
+            NodeKind::Custom { type_name, props } if type_name == "input_otp" => {
+                let index = selectables.len();
+                selectables.push(Selectable::InputOtp(ConsoleInputOtp {
+                    node: *child_id,
+                    value: props
+                        .get("value")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    length: props.get("length").and_then(|v| v.as_u64()).unwrap_or(6) as usize,
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                }));
+                layout.push(Line::InputOtp(index));
+            }
             NodeKind::Custom { type_name, props } if type_name == "alert" => {
                 push_alert_lines(props, layout, opacity);
             }
@@ -924,7 +980,7 @@ fn walk_children(
                 push_skeleton_line(props, layout, opacity);
             }
             NodeKind::Custom { type_name, props } if type_name == "breadcrumb" => {
-                push_breadcrumb_line(props, layout, selectables, opacity);
+                push_breadcrumb_line(props, layout, selectables, opacity, area_id, *child_id);
             }
             NodeKind::Root | NodeKind::Custom { .. } => {
                 // Root is unreachable here (we started at its children). An
@@ -1185,6 +1241,8 @@ fn push_breadcrumb_line(
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
     opacity: f32,
+    area_id: Option<NodeId>,
+    breadcrumb_node: NodeId,
 ) {
     let items: Vec<String> = props
         .get("items")
@@ -1211,10 +1269,13 @@ fn push_breadcrumb_line(
             .and_then(|v| serde_json::from_value::<ActionId>(v.clone()).ok());
         let global_index = selectables.len();
         selectables.push(Selectable::MenuItem(ConsoleMenuItem {
+            menu_node: breadcrumb_node,
+            item_index: index,
             label: label.clone(),
             on_select,
             initial: false,
             dimmed: opacity < 1.0,
+            scroll_area: area_id,
         }));
         layout.push(Line::MenuListItem(global_index));
     }
@@ -1225,7 +1286,7 @@ fn push_breadcrumb_line(
 mod tests {
     use super::*;
     use mikui_core::components::{
-        Badge, BadgeVariant, Button, MenuList, Mikui, Text, TextField, View,
+        Badge, BadgeVariant, Button, InputOtp, MenuList, Mikui, Text, TextField, View,
     };
     use mikui_core::headless::TextVariant;
     use std::cell::Cell;
@@ -1615,6 +1676,44 @@ mod tests {
     }
 
     #[test]
+    fn walk_tree_produces_an_input_otp_selectable_carrying_its_node_id() {
+        // #582: same shape as the TextField test above — a live `NodeId`
+        // for the console's own `apply_key` write-back, never a
+        // precomputed action.
+        let app = Mikui::new().child(InputOtp::new(4).value("12"));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::InputOtp(0)]));
+        let Selectable::InputOtp(otp) = &selectables[0] else {
+            panic!("expected an InputOtp selectable")
+        };
+        assert_eq!(otp.value, "12");
+        assert_eq!(otp.length, 4);
+        assert!(!otp.disabled);
+        assert_eq!(selectables[0].label(), "12");
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "an InputOtp never has a precomputed action to fire"
+        );
+
+        let node = app.tree().get(otp.node);
+        assert!(
+            node.is_some(),
+            "the carried NodeId must resolve in the tree"
+        );
+    }
+
+    #[test]
     fn walk_tree_produces_a_badge_line_with_no_selectable() {
         // #580: a badge is non-interactive — it must never add a
         // `Selectable`, same as `Line::Image`'s own stub.
@@ -1981,6 +2080,7 @@ mod tests {
                 Selectable::Toggle(_) => panic!("expected only menu items"),
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
+                Selectable::InputOtp(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(menu_items[0].label, "New Game");
@@ -2017,6 +2117,7 @@ mod tests {
                 Selectable::Toggle(_) => panic!("expected only menu items"),
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
+                Selectable::InputOtp(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);

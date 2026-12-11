@@ -290,6 +290,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::AlertRenderer);
         registry.register(builtins::SkeletonRenderer);
         registry.register(builtins::BreadcrumbRenderer);
+        registry.register(builtins::InputOtpRenderer);
         registry
     }
 
@@ -565,6 +566,79 @@ pub mod builtins {
         }
     }
 
+    /// Built-in `InputOtp` renderer (#582). Props:
+    ///
+    /// - `value` (string) — the digits typed so far
+    /// - `length` (number) — slot count, defaults to 6
+    /// - `x`, `y` (number, optional) — defaults to the walker's current
+    ///   `(content_x, cursor_y)`
+    /// - `slot_size` (number, optional) — defaults to 40
+    pub struct InputOtpRenderer;
+
+    impl WgpuRenderable for InputOtpRenderer {
+        fn type_name(&self) -> &str {
+            "input_otp"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let value = props.get("value").and_then(|v| v.as_str()).unwrap_or("");
+            let length = props.get("length").and_then(|v| v.as_u64()).unwrap_or(6) as usize;
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let slot_size = props
+                .get("slot_size")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(40.0);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let focused = ctx.focused_node == Some(node.id);
+            let width = crate::components::input_otp(
+                ctx.scene,
+                Point::new(x, y),
+                slot_size,
+                value,
+                length,
+                focused,
+                ctx.theme,
+            );
+            // #582: a click must be able to focus this control, the same
+            // as a `TextField`'s own hit entry below lets a click land
+            // on it — `action: None` since, like `"toggle"`/`"slider"`,
+            // there's nothing to *fire* on a plain click, only a focus
+            // to claim (`WgpuApp::sync_focused_node_on_click` is what
+            // actually claims it, once that filter also admits this
+            // type — see its own doc).
+            ctx.hits.push(HitTestEntry {
+                node: node.id,
+                rect: Rect::new(Point::new(x, y), Size::new(width, slot_size)),
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(6.0),
+                clip_rect: None,
+                value_rect: None,
+                rounded_clip: None,
+            });
+            ctx.cursor_y = (y + slot_size).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
     /// Built-in `Skeleton` renderer (#582). Props:
     ///
     /// - `x`, `y` (number, optional) — defaults to the walker's current
@@ -692,6 +766,7 @@ pub mod builtins {
                     corner_radii: CornerRadii::all(0.0),
                     clip_rect: None,
                     value_rect: None,
+                    rounded_clip: None,
                 });
             }
             ctx.cursor_y = (y + height).max(ctx.cursor_y);

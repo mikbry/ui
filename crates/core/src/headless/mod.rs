@@ -1,5 +1,6 @@
 pub mod accordion;
 pub mod button;
+pub mod input_otp;
 pub mod menu_list;
 pub mod pagination;
 pub mod segmented_select;
@@ -11,6 +12,7 @@ pub mod traits;
 
 pub use accordion::*;
 pub use button::*;
+pub use input_otp::*;
 pub use menu_list::*;
 pub use pagination::*;
 pub use segmented_select::*;

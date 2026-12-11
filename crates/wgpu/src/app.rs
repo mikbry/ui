@@ -2557,6 +2557,15 @@ impl WgpuApp {
                 NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
                 NodeKind::TextField(f) => !f.disabled,
                 NodeKind::ScrollArea(_) => !node.children.is_empty(),
+                // #582: InputOtp is the first `Custom` node type to join
+                // Tab order at all — see `apply_focused_input_otp_key`'s
+                // own doc for why its keystrokes need a focused node to
+                // land on in the first place, the same reason `TextField`
+                // is in this match.
+                NodeKind::Custom { type_name, props } if type_name == "input_otp" => !props
+                    .get("disabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
                 _ => false,
             }
         }
@@ -3100,20 +3109,23 @@ impl WgpuApp {
     /// [`WgpuApp::handle_text_field_focus_click`]'s own, separate
     /// text-editing-focus decision for the very same click — `clicked`
     /// is the same `NodeId` that call is handed. A click landing on an
-    /// enabled `TextField` sets `focused_node` to it, keeping a later Tab
-    /// press's "current position" in sync with what the click just
-    /// focused for typing. Any other outcome — a miss, a `Button`,
-    /// anything else — clears it, so a Tab-focused `Button`'s ring never
-    /// lingers once the mouse clicks elsewhere: real `:focus-visible`
-    /// convention is that a mouse-driven focus change shows no ring of
-    /// its own. Also cancels an in-progress keyboard activation press
-    /// (#588 review): without this, holding Space on a focused `Button`
-    /// and then clicking empty space (or another control) to move focus
-    /// away left the now-unfocused button visibly pressed until the key
-    /// was eventually released — `handle_activation_key`'s `KeyUp` guard
-    /// already refuses to *fire* it once focus has moved, but did nothing
-    /// about the stale pressed visual in the meantime. Returns whether
-    /// `focused_node` actually changed — the caller's signal to rebuild.
+    /// enabled `TextField` or `"input_otp"` (#582) sets `focused_node` to
+    /// it, keeping a later Tab press's "current position" in sync with
+    /// what the click just focused for typing — the same reason an
+    /// `"input_otp"` click must land here that `focus_order`'s own
+    /// `is_focusable` match gives for why it joins Tab order at all. Any
+    /// other outcome — a miss, a `Button`, anything else — clears it, so
+    /// a Tab-focused `Button`'s ring never lingers once the mouse clicks
+    /// elsewhere: real `:focus-visible` convention is that a mouse-driven
+    /// focus change shows no ring of its own. Also cancels an in-progress
+    /// keyboard activation press (#588 review): without this, holding
+    /// Space on a focused `Button` and then clicking empty space (or
+    /// another control) to move focus away left the now-unfocused button
+    /// visibly pressed until the key was eventually released —
+    /// `handle_activation_key`'s `KeyUp` guard already refuses to *fire*
+    /// it once focus has moved, but did nothing about the stale pressed
+    /// visual in the meantime. Returns whether `focused_node` actually
+    /// changed — the caller's signal to rebuild.
     #[cfg(not(target_arch = "wasm32"))]
     fn sync_focused_node_on_click(&mut self, clicked: Option<NodeId>) -> bool {
         let new_focus = clicked.filter(|&id| {
@@ -3124,7 +3136,14 @@ impl WgpuApp {
             core_ref
                 .tree()
                 .get(id)
-                .is_some_and(|node| matches!(&node.kind, NodeKind::TextField(f) if !f.disabled))
+                .is_some_and(|node| match &node.kind {
+                    NodeKind::TextField(f) => !f.disabled,
+                    NodeKind::Custom { type_name, props } if type_name == "input_otp" => !props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    _ => false,
+                })
         });
         if new_focus == self.focused_node {
             return false;
@@ -3976,6 +3995,56 @@ impl WgpuApp {
     /// exactly as #185 shipped it, exercised by its own existing unit
     /// tests, just not yet wired to an `Ime` event from *this*
     /// declarative-tree entry point.
+    /// Route a keystroke to `self.focused_node` if it's an `"input_otp"`
+    /// Custom node, through [`crate::pointer::dispatch_custom_key`] —
+    /// the keyboard analogue of how `"toggle"`/`"segmented_select"`
+    /// clicks go through `dispatch_custom_click`. `false` whenever
+    /// `dispatch_custom_key` returns `None` (nothing focused, or the
+    /// focused node isn't `"input_otp"`) — the caller's cue to try the
+    /// next handler in its own `||` chain, same contract
+    /// `apply_focused_text_field_key` has.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_input_otp_key(
+        &mut self,
+        physical_key: PhysicalKey,
+        text: Option<&str>,
+    ) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let Some(id) = self.focused_node else {
+            return false;
+        };
+        // #329, mirrored from `apply_focused_text_field_key`'s own
+        // identical guard: a Ctrl/Cmd-held key with no shortcut of its
+        // own here (there is none for `"input_otp"`) must be a no-op,
+        // not insert — composed `text` still carries a digit for e.g.
+        // Cmd+1 regardless of the modifier (winit doesn't suppress it),
+        // so without this an app-level shortcut would silently type into
+        // a focused OTP. Backspace is exempt, same as that function's
+        // own `KeyCode::Backspace` arm sits *before*, not behind, its
+        // guard — Ctrl/Cmd+Backspace still deletes.
+        if (self.ctrl_held || self.cmd_held)
+            && physical_key != PhysicalKey::Code(KeyCode::Backspace)
+        {
+            return false;
+        }
+        let core = Rc::clone(core);
+        let outcome = crate::pointer::dispatch_custom_key(
+            core.borrow_mut().tree_mut(),
+            id,
+            physical_key,
+            text,
+        );
+        let Some(action) = outcome else {
+            return false;
+        };
+        if let Some(action) = action {
+            self.fire_action_id(action);
+        }
+        true
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_focused_text_field_key(
         &mut self,
@@ -4143,8 +4212,67 @@ impl WgpuApp {
             return None;
         };
         let core = self.core.as_ref()?;
-        core.borrow().tree().focused_text_field()?;
         let platform_host = self.platform_host.clone()?;
+
+        // #582: Ctrl/Cmd+V against a focused `"input_otp"` node, checked
+        // before the `TextField`-only early return just below — an OTP
+        // has no selection to copy/cut (no Ctrl/Cmd+C/X arm here either;
+        // shadcn's own `input-otp` has no copy affordance), only a
+        // paste to accept, through the exact same `replace_value`
+        // filter-then-truncate-then-maybe-fire pass `mikui-web`'s own
+        // native `<input>`'s `oninput` drives (its own doc explains why
+        // that, not `apply_key`, is the right entry point for "a whole
+        // string just arrived, not one keystroke").
+        if ch.eq_ignore_ascii_case("v") {
+            let otp_target = self.focused_node.filter(|&id| {
+                core.borrow().tree().get(id).is_some_and(|node| {
+                    matches!(&node.kind, NodeKind::Custom { type_name, props } if type_name == "input_otp"
+                        && !props.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false))
+                })
+            });
+            if let Some(id) = otp_target {
+                let current_value = {
+                    let core_ref = core.borrow();
+                    let NodeKind::Custom { props, .. } = &core_ref.tree().get(id).unwrap().kind
+                    else {
+                        unreachable!("otp_target's own filter already confirmed this is Custom")
+                    };
+                    props
+                        .get("value")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                };
+                let core = Rc::clone(core);
+                let dirty = Rc::new(Cell::new(false));
+                let dirty_flag = Rc::clone(&dirty);
+                platform_host.paste_from_clipboard(Box::new(move |result| {
+                    let Ok(pasted) = result else {
+                        return;
+                    };
+                    let combined = format!("{current_value}{pasted}");
+                    let outcome = mikui_core::components::input_otp::replace_value(
+                        core.borrow_mut().tree_mut(),
+                        id,
+                        &combined,
+                    );
+                    let Some(action) = outcome else {
+                        return;
+                    };
+                    dirty_flag.set(true);
+                    if let Some(action_id) = action {
+                        let mut ctx = core.borrow().tree().actions().fire(action_id);
+                        if ctx.is_dirty() {
+                            core.borrow_mut().tree_mut().mark_dirty();
+                        }
+                        ctx.drain_emitted();
+                    }
+                }));
+                return Some(dirty.get());
+            }
+        }
+
+        core.borrow().tree().focused_text_field()?;
         if ch.eq_ignore_ascii_case("c") {
             if let Some(text) = self.copy_focused_text_field_selection() {
                 let _ = platform_host.copy_to_clipboard(&text);
@@ -4830,12 +4958,25 @@ impl ApplicationHandler for WgpuApp {
                         }
                         return;
                     }
+                    // #582: `apply_focused_input_otp_key` and
+                    // `apply_focused_text_field_key` read two disjoint
+                    // focus states (`self.focused_node` vs. `tree.
+                    // focused_text_field()` — `apply_tab_press` always
+                    // blurs the latter when focus lands anywhere else),
+                    // so at most one of the two is ever anything but a
+                    // no-op; the order between them doesn't matter, only
+                    // that both run before scroll-area keys below.
+                    //
                     // #335: only try scroll-area keys once the focused
                     // `TextField` path (if any) has already declined this
                     // key — Home/End stay the field's own caret-move keys
                     // while one is focused.
                     let changed = self
-                        .apply_focused_text_field_key(event.physical_key, event.text.as_deref())
+                        .apply_focused_input_otp_key(event.physical_key, event.text.as_deref())
+                        || self.apply_focused_text_field_key(
+                            event.physical_key,
+                            event.text.as_deref(),
+                        )
                         || self.apply_key_to_scroll_area(event.physical_key);
                     if changed {
                         self.rebuild_scene_from_tree();
@@ -10964,6 +11105,236 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn typing_into_a_focused_input_otp_fills_its_value_and_fires_on_complete() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let fired = Rc::new(Cell::new(0u32));
+        let fired_in = Rc::clone(&fired);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::InputOtp::new(2).on_complete(move || {
+                fired_in.set(fired_in.get() + 1);
+            }),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let otp = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let id = core_ref
+                .tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "input_otp"))
+                .expect("fixture must contain the input_otp node")
+                .id;
+            id
+        };
+        app.focused_node = Some(otp);
+
+        assert!(app.apply_focused_input_otp_key(PhysicalKey::Code(KeyCode::Digit1), Some("1")));
+        assert_eq!(fired.get(), 0, "not complete after one digit");
+
+        assert!(app.apply_focused_input_otp_key(PhysicalKey::Code(KeyCode::Digit2), Some("2")));
+        assert_eq!(fired.get(), 1, "on_complete fires once the value fills");
+
+        let core = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core.tree().get(otp).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["value"], serde_json::json!("12"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn backspace_on_a_focused_input_otp_drops_the_last_character() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::InputOtp::new(4).value("12"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let otp = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let id = core_ref
+                .tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "input_otp"))
+                .expect("fixture must contain the input_otp node")
+                .id;
+            id
+        };
+        app.focused_node = Some(otp);
+
+        assert!(app.apply_focused_input_otp_key(PhysicalKey::Code(KeyCode::Backspace), None));
+
+        let core = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core.tree().get(otp).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["value"], serde_json::json!("1"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn apply_focused_input_otp_key_is_a_no_op_when_nothing_is_focused() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::InputOtp::new(4));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+
+        assert!(!app.apply_focused_input_otp_key(PhysicalKey::Code(KeyCode::Digit1), Some("1")));
+    }
+
+    /// #329, #582 review: a Ctrl/Cmd-held key with no shortcut of its own
+    /// for `"input_otp"` must be a no-op, the same guard
+    /// `apply_focused_text_field_key` already has — without it, a
+    /// platform reporting composed `text = Some("1")` for an app-level
+    /// Cmd+1/Ctrl+1 shortcut would silently type a digit into a focused
+    /// OTP.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn apply_focused_input_otp_key_ignores_a_ctrl_held_digit() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::InputOtp::new(4));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let otp = app.focus_order()[0];
+        app.focused_node = Some(otp);
+        app.ctrl_held = true;
+
+        assert!(!app.apply_focused_input_otp_key(PhysicalKey::Code(KeyCode::Digit1), Some("1")));
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(otp).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["value"], serde_json::json!(""));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn input_otp_joins_tab_order_when_enabled() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::InputOtp::new(4));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert_eq!(
+            app.focus_order().len(),
+            1,
+            "an enabled input_otp is focusable"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn disabled_input_otp_is_excluded_from_tab_order() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::InputOtp::new(4).disabled(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert!(app.focus_order().is_empty());
+    }
+
+    /// #582 review: `WgpuApp::focused_node` and `tree.focused_text_field()`
+    /// are two separate focus states, and only
+    /// `sync_focused_node_on_click` keeps the former in sync with a
+    /// click's outcome — this reproduces the exact scenario review raised
+    /// (Tab to the OTP, then click a `TextField`) to confirm clicking the
+    /// field really does move `focused_node` off the OTP, so a keystroke
+    /// afterward lands on the field, not the OTP that used to hold
+    /// keyboard focus.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_a_text_field_after_tabbing_to_an_input_otp_moves_keyboard_focus_to_the_field() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::InputOtp::new(4))
+            .child(mikui_core::components::TextField::new(""));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        let otp_id = order[0];
+        let field_id = order[1];
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(otp_id));
+
+        assert!(app.sync_focused_node_on_click(Some(field_id)));
+        assert!(app.handle_text_field_focus_click(Some(field_id)));
+        assert_eq!(app.focused_node, Some(field_id));
+
+        assert!(
+            !app.apply_focused_input_otp_key(PhysicalKey::Code(KeyCode::Digit1), Some("1")),
+            "the OTP must no longer be the one taking keystrokes"
+        );
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(otp_id).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["value"], serde_json::json!(""));
+        drop(core_ref);
+
+        assert!(app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::Digit1), Some("1")));
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field_id).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.value, "1", "the keystroke must land on the clicked field");
+    }
+
+    /// #582 review: before `InputOtpRenderer` pushed its own
+    /// `HitTestEntry`, nothing in the scene could ever resolve a click
+    /// to an `"input_otp"` node at all — Tab was the only way in. This
+    /// drives the exact same click path a mouse press/release would
+    /// (`sync_focused_node_on_click` against a real hit-tested rect),
+    /// rather than asserting on `focus_order()`/Tab, which this isn't
+    /// testing.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_an_input_otp_focuses_it_for_keyboard_input() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::InputOtp::new(4));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let otp_id = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let id = core_ref
+                .tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "input_otp"))
+                .expect("fixture must contain the input_otp node")
+                .id;
+            id
+        };
+        let hit = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == otp_id)
+            .expect("InputOtpRenderer must push its own hit-test entry");
+        let press = crate::types::Point::new(
+            hit.rect.origin.x + hit.rect.size.width / 2.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+
+        // The real press/release path (not a direct
+        // `sync_focused_node_on_click` call) — proves an action-less
+        // Custom hit entry actually arms under `PointerState::on_press`,
+        // and that `dispatch_custom_click`'s own `None` (`"input_otp"`
+        // isn't dynamically click-activated, see that function's doc)
+        // doesn't swallow the release before it ever reaches
+        // `sync_focused_node_on_click`.
+        app.handle_mouse_press(press, now);
+        app.handle_mouse_release(press);
+
+        assert_eq!(app.focused_node, Some(otp_id));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn resizing_below_an_sm_breakpoint_blurs_a_focused_field_that_becomes_hidden() {
         // #473 review follow-up: reproduces the reviewer's exact scenario.
         // Focus a `hidden sm:block` field while the viewport is wide
@@ -11384,6 +11755,56 @@ mod tests {
             panic!("expected TextField")
         };
         assert_eq!(f.value, "bye");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_v_pastes_the_hosts_clipboard_text_into_a_focused_input_otp() {
+        let fired = Rc::new(Cell::new(0u32));
+        let fired_in = Rc::clone(&fired);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::InputOtp::new(4).on_complete(move || {
+                fired_in.set(fired_in.get() + 1);
+            }),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let otp = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let id = core_ref
+                .tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "input_otp"))
+                .expect("fixture must contain the input_otp node")
+                .id;
+            id
+        };
+        app.focused_node = Some(otp);
+        let host = Rc::new(RecordingPlatformHost::default());
+        // Includes a dash — the real-world "1234-5678" SMS-autofill
+        // shape `HeadlessInputOtp::paste`'s own doc names — to confirm
+        // `replace_value`'s filter pass (not just its truncate pass) is
+        // what actually runs here, not a naive `push_str`.
+        *host.paste_result.borrow_mut() = Some(Ok("12-34".to_string()));
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("v".into())),
+            Some(true)
+        );
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(otp).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["value"], serde_json::json!("1234"));
+        drop(core_ref);
+        assert_eq!(
+            fired.get(),
+            1,
+            "on_complete must fire once the paste fills it"
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]

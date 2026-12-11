@@ -63,9 +63,7 @@ impl Accordion {
         }
         let opening = !self.state.open[index];
         if !self.state.multiple {
-            for open in &mut self.state.open {
-                *open = false;
-            }
+            self.state.open.fill(false);
         }
         self.state.open[index] = opening;
     }

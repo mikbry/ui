@@ -1137,6 +1137,17 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .unwrap_or(20.0);
             return Measured::new(width, height);
         }
+        if type_name == "input_otp" {
+            let length = props.get("length").and_then(|v| v.as_u64()).unwrap_or(6) as usize;
+            let slot_size = props
+                .get("slot_size")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(40.0);
+            let width = length as f32 * slot_size
+                + length.saturating_sub(1) as f32 * crate::components::INPUT_OTP_SLOT_GAP_PX;
+            return Measured::new(width, slot_size);
+        }
         let (default_width, default_height) = match type_name {
             "badge" => (80.0, 22.0),
             "alert" => (320.0, 60.0),
@@ -1935,6 +1946,23 @@ fn walk_node_dispatch(
             // (#229 — see the module docs): poison this subtree for caching
             // purposes regardless of what it does with its children below.
             stats.saw_custom = true;
+            // #582: `"input_otp"` is the first `Custom` type that needs a
+            // real `NodeLayout` entry — `WgpuApp::focus_order`'s `visit`
+            // only treats a node as focusable once it has one (the same
+            // gate `Button`/`TextField`/`ScrollArea` clear via their own
+            // dedicated `render_*` calls above). Every other `Custom` type
+            // still records none, per this struct's own doc comment
+            // ("`Custom`-node renderers may push their own `NodeLayout`
+            // entries... in a future sprint") — scoped to just the one
+            // type that actually needs Tab order today, rather than
+            // widening every existing Custom type's behavior along with
+            // it.
+            if type_name == "input_otp" {
+                layouts.push(NodeLayout {
+                    node: node.id,
+                    rect: rect.unwrap_or_else(fallback_rect),
+                });
+            }
             let outcome = ctx
                 .registry
                 .render_custom_node(type_name, node, props, ctx)?;

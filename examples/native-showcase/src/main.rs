@@ -283,11 +283,11 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            15,
+            16,
             "canvas_root's own card + button row + input row + scroll area \
              + #580's badge/toggle/slider/toggle-group rows + #582's \
              alert/skeleton/breadcrumb/avatar/collapsible/accordion/\
-             pagination rows"
+             pagination/input-otp rows"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -420,6 +420,19 @@ mod tests {
             pagination.children.len(),
             9,
             "Previous + 5 page buttons + Next + 2 ellipsis Text gaps"
+        );
+
+        // #582: InputOtp lowers straight to one `NodeKind::Custom` leaf
+        // (see `mikui_core::components::InputOtp::lower_to_tree`) —
+        // unlike every other #582 row above, there is no composed `View`
+        // of child primitives underneath to assert on, only the one
+        // Custom node itself.
+        let input_otp_row = app.tree().get(wrapper.children[15]).unwrap();
+        assert_eq!(input_otp_row.children.len(), 1, "one InputOtp in the row");
+        let input_otp = app.tree().get(input_otp_row.children[0]).unwrap();
+        assert!(
+            matches!(&input_otp.kind, NodeKind::Custom { type_name, .. } if type_name == "input_otp"),
+            "InputOtp lowers to a single input_otp Custom leaf"
         );
     }
 }

@@ -319,6 +319,11 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "segmented_select" => {
             render_segmented_select(node, id, props, document, owner)?
         }
+        // `"input_otp"` (#582) is special-cased for the same `id`/`owner`
+        // reason `"toggle"`/`"slider"`/`"segmented_select"` above are.
+        NodeKind::Custom { type_name, props } if type_name == "input_otp" => {
+            render_input_otp(node, id, props, document, owner)?
+        }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
             // do not recurse automatically because a Custom may want to
@@ -1005,19 +1010,29 @@ fn render_breadcrumb(
             span.set_text_content(Some(item));
             li.append_child(&span)?;
         } else {
-            let link = document.create_element("a")?;
+            let link = document
+                .create_element("a")?
+                .dyn_into::<web_sys::HtmlAnchorElement>()?;
             link.set_class_name("breadcrumb-link");
             link.set_text_content(Some(item));
+            // #582 review follow-up: an `<a>` with no `href` at all is
+            // not in the page's Tab order (it's just styled text that
+            // happens to have an `onclick`) — `href="#"` makes it a real,
+            // keyboard-reachable link, same as any other in-page anchor;
+            // `preventDefault` stops the browser from actually following
+            // it (scrolling to the top / pushing a `#` history entry),
+            // since the real navigation this item performs is firing its
+            // own `ActionId`, not following a URL.
+            link.set_href("#");
             if let Some(action_id) = item_actions.get(index).copied().flatten() {
                 let action_idx = action_id.index();
                 let action_gen = action_id.generation();
                 let owner = Rc::clone(owner);
-                let onclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                let onclick = Closure::wrap(Box::new(move |event: web_sys::Event| {
+                    event.prevent_default();
                     fire_action(&owner, action_idx, action_gen);
                 }) as Box<dyn FnMut(_)>);
-                link.dyn_ref::<web_sys::HtmlElement>()
-                    .unwrap()
-                    .set_onclick(Some(onclick.as_ref().unchecked_ref()));
+                link.set_onclick(Some(onclick.as_ref().unchecked_ref()));
                 onclick.forget();
             }
             li.append_child(&link)?;
@@ -1437,6 +1452,179 @@ fn sync_segmented_select(
         owner.borrow_mut().mark_dirty();
     }
     ctx.drain_emitted();
+}
+
+/// Render a `"input_otp"` `NodeKind::Custom` node (#582) as shadcn's own
+/// `input-otp` library shape: one real, typed-over `<input>` plus N
+/// painted, non-interactive slot `<span>`s that mirror it — the browser
+/// gets focus/caret/paste/SMS-autofill on the one real control for free
+/// (the same "native primitive" choice [`render_text_field`] makes),
+/// while the slots give the fixed-box-per-character look shadcn's own
+/// component has. `mikui-web`'s DOM mode has no tree-driven re-render yet
+/// (`render_segmented_select`'s own doc explains why, in full) — so
+/// `oninput` updates the slots directly, by index, into the captured
+/// `slots` list, the same imperative-sibling-update pattern
+/// `render_segmented_select`'s `onclick` already establishes, rather
+/// than waiting on a redraw that doesn't happen.
+/// Move the `.input-otp-slot-active` class to the slot at
+/// `filled_count` (clamped to the last slot once full) and off every
+/// other one — `mikui.css`'s `.input-otp:focus-within .input-otp-slot-
+/// active` selector is what actually rings it; this just keeps the
+/// *class* on the right element as the value grows/shrinks, since CSS
+/// alone has no way to count "the `n`th sibling where `n` is however
+/// many came before it have text" (`:nth-child` is positional, not
+/// content-aware).
+fn set_active_input_otp_slot(slots: &[Element], filled_count: usize) {
+    if slots.is_empty() {
+        return;
+    }
+    let active_index = filled_count.min(slots.len() - 1);
+    for (i, slot) in slots.iter().enumerate() {
+        let class_list = slot.class_list();
+        if i == active_index {
+            let _ = class_list.add_1("input-otp-slot-active");
+        } else {
+            let _ = class_list.remove_1("input-otp-slot-active");
+        }
+    }
+}
+
+fn render_input_otp(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let value = props.get("value").and_then(|v| v.as_str()).unwrap_or("");
+    let length = props.get("length").and_then(|v| v.as_u64()).unwrap_or(6) as usize;
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    // A `<label>` wrapper, same as `render_toggle`'s own, so clicking any
+    // painted slot focuses the real `<input>` with no JS of our own and
+    // no CSS required for it to work (styling the slots to visually
+    // overlap/overlay the input is still `mikui.css`'s job — this is
+    // just why a *bare*, unstyled click already lands on the input).
+    let wrapper = document.create_element("label")?;
+    let class = if node.class.raw().is_empty() {
+        "input-otp".to_string()
+    } else {
+        format!("input-otp {}", node.class.raw())
+    };
+    wrapper.set_class_name(&class);
+
+    // `<span>`, not `<div>`: a `<label>`'s content model is phrasing
+    // content only, and a `<div>` (flow content) directly inside one is
+    // invalid HTML, even though most browsers render it anyway.
+    let slot_row = document.create_element("span")?;
+    slot_row.set_class_name("input-otp-slots");
+    let chars: Vec<char> = value.chars().collect();
+    let mut slots = Vec::with_capacity(length);
+    for i in 0..length {
+        let slot = document.create_element("span")?;
+        slot.set_class_name("input-otp-slot");
+        if let Some(ch) = chars.get(i) {
+            slot.set_text_content(Some(&ch.to_string()));
+        }
+        slot_row.append_child(&slot)?;
+        slots.push(slot);
+    }
+    set_active_input_otp_slot(&slots, chars.len());
+    wrapper.append_child(&slot_row)?;
+
+    let input = document
+        .create_element("input")?
+        .dyn_into::<web_sys::HtmlInputElement>()?;
+    input.set_type("text");
+    input.set_value(value);
+    input.set_class_name("input-otp-input");
+    // No `maxlength` here, deliberately: the browser truncates a *paste*
+    // to `maxlength` before `oninput` ever fires — a paste of `"123-456"`
+    // against `length=6` would arrive as `"123-45"` (cut before the
+    // trailing digit, not after filtering the dash out), so
+    // `replace_value`'s own filter-then-truncate pass would only ever
+    // see `"12345"` and never complete. `replace_value` already does
+    // the real truncation (and the digit filtering `maxlength` can't do
+    // at all), so nothing here needs to cap length a second time, wrongly.
+    input.set_attribute("inputmode", "numeric")?;
+    input.set_attribute("autocomplete", "one-time-code")?;
+    input.set_disabled(disabled);
+
+    // Same "no handler installed on a disabled control" choice
+    // `render_toggle` makes.
+    if !disabled {
+        let owner = Rc::clone(owner);
+        let node_index = id.index();
+        let node_generation = id.generation();
+        let oninput = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let Some(target) = event.target() else {
+                return;
+            };
+            let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() else {
+                return;
+            };
+            let raw_value = input.value();
+            let Some(authoritative) =
+                sync_input_otp(&owner, node_index, node_generation, &raw_value)
+            else {
+                return;
+            };
+            input.set_value(&authoritative);
+            let chars: Vec<char> = authoritative.chars().collect();
+            for (i, slot) in slots.iter().enumerate() {
+                slot.set_text_content(chars.get(i).map(|ch| ch.to_string()).as_deref());
+            }
+            set_active_input_otp_slot(&slots, chars.len());
+        }) as Box<dyn FnMut(_)>);
+        input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
+        oninput.forget();
+    }
+
+    wrapper.append_child(&input)?;
+    Ok(wrapper)
+}
+
+/// Drive `mikui_core::components::input_otp::replace_value` for the
+/// `"input_otp"` node at `(index, generation)` in `owner` with the native
+/// `<input>`'s own post-edit value, then fire whichever action it
+/// returns — the `oninput` half of [`render_input_otp`]'s write-back,
+/// mirroring [`sync_toggle`]. Returns the tree's own, now-sanitized
+/// `value` prop (`None` only if `id` somehow isn't an `"input_otp"` node
+/// any more), the same "read the authoritative result back" step
+/// [`sync_slider`] takes for the same reason: `raw_value` may contain
+/// characters `set_value` rejected (a plain `<input type="text">` has no
+/// real enforcement of `inputmode="numeric"`), so what the tree actually
+/// now holds can differ from what the native control's own `value` still
+/// shows until the caller writes this back into it.
+fn sync_input_otp(
+    owner: &Rc<RefCell<AppTree>>,
+    index: u32,
+    generation: u32,
+    raw_value: &str,
+) -> Option<String> {
+    let id = NodeId::from_raw(index, generation);
+    let action =
+        mikui_core::components::input_otp::replace_value(&mut owner.borrow_mut(), id, raw_value);
+    action?;
+    if let Some(action_id) = action.flatten() {
+        let mut ctx = owner.borrow().actions().fire(action_id);
+        if ctx.is_dirty() {
+            owner.borrow_mut().mark_dirty();
+        }
+        ctx.drain_emitted();
+    }
+    let tree = owner.borrow();
+    let node = tree.get(id)?;
+    let mikui_runtime::NodeKind::Custom { props, .. } = &node.kind else {
+        return None;
+    };
+    props
+        .get("value")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
 }
 
 fn render_button(
@@ -1906,6 +2094,47 @@ mod tests {
             Err(JsValue::from_str("unsupported"))
         });
         assert!(registry.has_fallback());
+    }
+
+    // #582: `sync_input_otp` takes a plain `&str`, never a DOM element
+    // (unlike `sync_slider`/`sync_segmented_select`, which need a real
+    // `web_sys::HtmlInputElement`/button list to read back from or
+    // update) — it's just as pure-Rust as `utf16_offset_to_byte_offset`
+    // below, so it can be unit-tested the same way, natively, rather
+    // than needing `tests/web_smoke.rs`'s DOM harness.
+    #[test]
+    fn sync_input_otp_filters_a_pasted_dash_and_fires_on_complete_exactly_once() {
+        use mikui_core::components::{InputOtp, Mikui as CoreMikui};
+        use std::cell::Cell;
+
+        let fired = Rc::new(Cell::new(0u32));
+        let fired_in = Rc::clone(&fired);
+        let core = CoreMikui::new().child(InputOtp::new(4).on_complete(move || {
+            fired_in.set(fired_in.get() + 1);
+        }));
+        let (tree, _registry) = core.into_parts();
+        let owner = Rc::new(RefCell::new(tree));
+        let id = {
+            let tree = owner.borrow();
+            let root = tree.get(tree.root()).unwrap();
+            root.children[0]
+        };
+
+        // "12-34" against length 4 — the real-world SMS-autofill shape
+        // `HeadlessInputOtp::paste`'s own doc names — proves this goes
+        // through `replace_value`'s filter pass, not a naive truncate
+        // (which `maxlength` alone, if it were still set, would only
+        // ever hand this function `"12-3"`).
+        let result = sync_input_otp(&owner, id.index(), id.generation(), "12-34");
+        assert_eq!(result, Some("1234".to_string()));
+        assert_eq!(fired.get(), 1, "on_complete must fire once the value fills");
+
+        // Re-reporting the same already-complete value is a no-op, not
+        // a refire — the native `<input>`'s `oninput` can fire again
+        // with an unchanged value.
+        let unchanged = sync_input_otp(&owner, id.index(), id.generation(), "1234");
+        assert_eq!(unchanged, Some("1234".to_string()));
+        assert_eq!(fired.get(), 1);
     }
 
     // `utf16_offset_to_byte_offset` is pure Rust — no DOM, so it's one of

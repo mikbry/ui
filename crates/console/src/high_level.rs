@@ -10,14 +10,14 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind},
     style::{Color, StyledContent, Stylize},
 };
-use mikui_core::components::Component;
+use mikui_core::components::{Component, InputOtpKey};
 use mikui_core::headless::TextEditState;
 use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
 use crate::components::{
-    walk_tree, ConsoleBadgeVariant, ConsoleSegmentedSelect, ConsoleSlider, ConsoleToggle, Line,
-    ScrollWindow, Selectable,
+    walk_tree, ConsoleBadgeVariant, ConsoleInputOtp, ConsoleSegmentedSelect, ConsoleSlider,
+    ConsoleToggle, Line, ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -167,8 +167,29 @@ impl Mikui {
                     kind: KeyEventKind::Release,
                     ..
                 }) => continue,
+                // #582: an `InputOtp` row in edit mode takes its own,
+                // narrower key set (just Backspace/Char — no mid-string
+                // caret, no Delete/Home/End, see `mikui_core::components::
+                // InputOtp`'s own doc for why), checked first so it
+                // doesn't fall into `TextField`'s branch below (whose
+                // `edit_selected_text_field` would just silently no-op
+                // for it, per that method's own defensive pattern-match).
+                Event::Key(KeyEvent { code, .. })
+                    if self.editing
+                        && matches!(
+                            self.selectables.get(self.app.selected_index()),
+                            Some(Selectable::InputOtp(_))
+                        ) =>
+                {
+                    match code {
+                        KeyCode::Enter | KeyCode::Esc => self.stop_editing(),
+                        KeyCode::Backspace => self.edit_selected_input_otp(InputOtpKey::Backspace),
+                        KeyCode::Char(c) => self.edit_selected_input_otp(InputOtpKey::Insert(c)),
+                        _ => {}
+                    }
+                }
                 Event::Key(KeyEvent { code, .. }) if self.editing => match code {
-                    KeyCode::Enter | KeyCode::Esc => self.editing = false,
+                    KeyCode::Enter | KeyCode::Esc => self.stop_editing(),
                     KeyCode::Backspace => self.edit_selected_text_field(|state| state.backspace()),
                     KeyCode::Delete => self.edit_selected_text_field(|state| state.delete()),
                     KeyCode::Left => self.edit_selected_text_field(|state| state.move_left(false)),
@@ -206,12 +227,7 @@ impl Mikui {
                         self.app.select_next(self.selectables.len());
                         self.sync_focused_scroll_area();
                     }
-                    KeyCode::Enter => match self.selectables.get(self.app.selected_index()) {
-                        Some(Selectable::TextField(field)) if !field.disabled => {
-                            self.editing = true;
-                        }
-                        _ => self.activate_selected(),
-                    },
+                    KeyCode::Enter => self.handle_enter(),
                     KeyCode::Char(' ') => self.activate_selected(),
                     KeyCode::PageDown => {
                         self.app.scroll_page_down();
@@ -250,6 +266,33 @@ impl Mikui {
 
         self.app.renderer().leave_alt_screen()?;
         Ok(())
+    }
+
+    /// `run`'s own `KeyCode::Enter` arm, pulled out so a test can drive
+    /// it directly rather than re-implementing the same selection match
+    /// a second time (#582 review). An enabled `TextField`/`InputOtp`
+    /// starts typed-input edit mode (#312/#582); anything else activates
+    /// normally.
+    fn handle_enter(&mut self) {
+        match self.selectables.get(self.app.selected_index()) {
+            Some(Selectable::TextField(field)) if !field.disabled => {
+                self.editing = true;
+            }
+            Some(Selectable::InputOtp(otp)) if !otp.disabled => {
+                self.editing = true;
+            }
+            _ => self.activate_selected(),
+        }
+    }
+
+    /// End typed-input edit mode (#312/#582) — `run`'s shared Enter/Esc
+    /// arm inside both the `TextField` and `InputOtp` editing branches,
+    /// pulled out (#582 review) so a test can confirm it's what those
+    /// branches actually call, not just assert on `self.editing`
+    /// directly (which a test can set regardless of whether `run`'s own
+    /// code path still reaches it).
+    fn stop_editing(&mut self) {
+        self.editing = false;
     }
 
     /// Fire the currently-selected control's registered action (Enter/Space
@@ -434,6 +477,34 @@ impl Mikui {
             state.caret(),
             state.anchor(),
         );
+        self.build_layout();
+    }
+
+    /// Apply `key` to the currently-selected `InputOtp`'s live value
+    /// through `mikui_core::components::input_otp::apply_key` — the
+    /// console's own keystroke-by-keystroke dispatch, same role
+    /// [`edit_selected_text_field`] plays for a `TextField`, and the same
+    /// defensive no-op-if-the-selection-moved guard that method's own doc
+    /// explains. Fires `on_complete` the moment `apply_key` reports the
+    /// value just became complete, the same "fire whatever it hands
+    /// back" step `activate_selected`'s own `Toggle` special case takes.
+    fn edit_selected_input_otp(&mut self, key: mikui_core::components::InputOtpKey) {
+        let Some(Selectable::InputOtp(otp)) = self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if otp.disabled {
+            return;
+        }
+        let node = otp.node;
+        let outcome = mikui_core::components::input_otp::apply_key(self.core.tree_mut(), node, key);
+        if let Some(Some(action_id)) = outcome {
+            let mut ctx = self.core.tree().actions().fire(action_id);
+            if ctx.is_dirty() {
+                self.core.tree_mut().mark_dirty();
+            }
+            ctx.drain_emitted();
+        }
         self.build_layout();
     }
 
@@ -735,6 +806,21 @@ impl Mikui {
                         current_row += 1;
                     }
                 }
+                Line::InputOtp(index) => {
+                    if let Some(Selectable::InputOtp(otp)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        let is_editing = is_selected && editing;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                input_otp_styled_content(otp, is_selected, is_editing),
+                                otp.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
             }
         }
 
@@ -865,21 +951,21 @@ fn build_layout_for_height(
 /// duplicating each variant's text/color decision a second time.
 ///
 /// `None` for `Line::Spacer` (prints nothing, just advances the row), for
-/// the six `Selectable`-indexed, interactive variants (`Line::Button`/
+/// the seven `Selectable`-indexed, interactive variants (`Line::Button`/
 /// `Line::MenuListItem`/`Line::TextField`/`Line::Toggle`/`Line::Slider`/
-/// `Line::SegmentedSelect`), and for `Line::ScrollIndicator` (#345) — all
-/// seven read live state (cursor/edit-mode, or scroll focus) this helper has
-/// no access to, so `render()` handles each directly in its own dedicated
-/// match arm instead, comparing against `self.app` fresh on every call
-/// rather than anything baked into the `Line` at walk time (an earlier cut
-/// of #345 cached scroll focus in the `Line` itself and went stale the
-/// moment focus changed without a `build_layout()` rebuild — exactly the
-/// kind of bug this live-comparison pattern, already used for selection,
-/// avoids). `walk_children` never wraps any of these seven in
+/// `Line::SegmentedSelect`/`Line::InputOtp`), and for `Line::ScrollIndicator`
+/// (#345) — all eight read live state (cursor/edit-mode, or scroll focus)
+/// this helper has no access to, so `render()` handles each directly in its
+/// own dedicated match arm instead, comparing against `self.app` fresh on
+/// every call rather than anything baked into the `Line` at walk time (an
+/// earlier cut of #345 cached scroll focus in the `Line` itself and went
+/// stale the moment focus changed without a `build_layout()` rebuild —
+/// exactly the kind of bug this live-comparison pattern, already used for
+/// selection, avoids). `walk_children` never wraps any of these eight in
 /// `Line::Dimmed` in the first place (see that variant's own doc comment),
 /// so `render()`'s `Line::Dimmed` arm never actually calls this with one of
 /// them nested inside — a dimmed `ScrollIndicator` gets its own matching
-/// special case there instead (see that arm's own doc), and the other six
+/// special case there instead (see that arm's own doc), and the other seven
 /// dim through their own `ConsoleButton`/etc. struct's `dimmed` field and
 /// [`dim_if`] — see [`crate::components::ConsoleButton::dimmed`]'s doc.
 fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
@@ -916,6 +1002,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::Slider(_)
         | Line::SegmentedSelect(_)
         | Line::ScrollIndicator { .. }
+        | Line::InputOtp(_)
         | Line::Dimmed(_) => None,
     }
 }
@@ -1310,6 +1397,54 @@ fn text_field_styled_content(
     }
 }
 
+/// Decide the styled text for one `InputOtp` row (#582).
+///
+/// Shows one space-separated character per slot, `_` for an unfilled
+/// one — `[1 2 _ _]`, the same bracketed "this is a control" convention
+/// [`text_field_styled_content`] uses, with no placeholder concept (an
+/// OTP field has none). A field in typed-input edit mode shows a block
+/// cursor in the first unfilled slot (there is no mid-string caret to
+/// place — see `mikui_core::components::InputOtp`'s own doc for why the
+/// active slot is always just `value.chars().count()`).
+fn input_otp_styled_content(
+    otp: &ConsoleInputOtp,
+    is_selected: bool,
+    is_editing: bool,
+) -> StyledContent<String> {
+    const CURSOR: &str = "\u{2588}";
+    let filled: Vec<char> = otp.value.chars().collect();
+    let mut slots = String::new();
+    for i in 0..otp.length {
+        if i > 0 {
+            slots.push(' ');
+        }
+        match filled.get(i) {
+            Some(ch) => slots.push(*ch),
+            None if is_editing && i == filled.len() => slots.push_str(CURSOR),
+            None => slots.push('_'),
+        }
+    }
+    let text = format!("[{slots}]");
+
+    if otp.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_editing {
+        return text.black().on_white().bold();
+    }
+
+    if is_selected {
+        text.white().on_blue()
+    } else {
+        text.white()
+    }
+}
+
 /// Apply a `hover:` state-variant's `(background, foreground)` `ColorRole`
 /// override to `text`. `None` roles fall back to the terminal default for
 /// that channel (no explicit color set).
@@ -1381,7 +1516,7 @@ mod tests {
     use super::*;
     use mikui_core::components::{Button as CoreButton, MenuList, Text, View};
     use mikui_core::headless::TextVariant;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     /// #562 follow-up: `activate_selected` (the real Enter/Space handler,
@@ -1848,6 +1983,107 @@ mod tests {
             panic!("expected a TextField selectable")
         };
         assert_eq!(field.value, "ab");
+    }
+
+    #[test]
+    fn edit_selected_input_otp_inserts_and_backspaces_through_the_tree() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::InputOtp::new(4));
+        app.build_layout();
+
+        app.edit_selected_input_otp(InputOtpKey::Insert('1'));
+        app.edit_selected_input_otp(InputOtpKey::Insert('2'));
+
+        let Selectable::InputOtp(otp) = &app.selectables[0] else {
+            panic!("expected an InputOtp selectable")
+        };
+        assert_eq!(otp.value, "12");
+
+        app.edit_selected_input_otp(InputOtpKey::Backspace);
+        let Selectable::InputOtp(otp) = &app.selectables[0] else {
+            panic!("expected an InputOtp selectable")
+        };
+        assert_eq!(otp.value, "1");
+    }
+
+    #[test]
+    fn edit_selected_input_otp_fires_on_complete_exactly_once_when_the_value_fills() {
+        let fired = Rc::new(Cell::new(0u32));
+        let fired_in = Rc::clone(&fired);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::InputOtp::new(2).on_complete(move || {
+                fired_in.set(fired_in.get() + 1);
+            }),
+        );
+        app.build_layout();
+
+        app.edit_selected_input_otp(InputOtpKey::Insert('1'));
+        assert_eq!(fired.get(), 0, "not complete after one digit");
+
+        app.edit_selected_input_otp(InputOtpKey::Insert('2'));
+        assert_eq!(fired.get(), 1, "on_complete fires once the value fills");
+    }
+
+    #[test]
+    fn enter_on_an_input_otp_row_starts_editing_and_enter_again_ends_it() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::InputOtp::new(4));
+        app.build_layout();
+        assert!(!app.editing);
+
+        app.handle_enter();
+        assert!(
+            app.editing,
+            "handle_enter must start edit mode on an enabled InputOtp row"
+        );
+
+        app.edit_selected_input_otp(InputOtpKey::Insert('1'));
+        let Selectable::InputOtp(otp) = &app.selectables[0] else {
+            panic!("expected an InputOtp selectable")
+        };
+        assert_eq!(otp.value, "1");
+
+        app.stop_editing();
+        assert!(
+            !app.editing,
+            "stop_editing must be what run()'s Enter/Esc-while-editing arms call"
+        );
+    }
+
+    #[test]
+    fn handle_enter_on_a_button_activates_it_instead_of_starting_edit_mode() {
+        let fired = Rc::new(Cell::new(0u32));
+        let fired_in = Rc::clone(&fired);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Button::new("Save").on_press(move || {
+                fired_in.set(fired_in.get() + 1);
+            }),
+        );
+        app.build_layout();
+
+        app.handle_enter();
+
+        assert!(!app.editing);
+        assert_eq!(
+            fired.get(),
+            1,
+            "handle_enter's fallback branch must actually activate the button"
+        );
+    }
+
+    #[test]
+    fn edit_selected_input_otp_moving_the_selection_away_rejects_a_stray_keystroke() {
+        // Mirrors `edit_selected_text_field`'s own defensive guard test:
+        // a stray keystroke against a selection that isn't (or is no
+        // longer) an enabled `InputOtp` must be a no-op, not a panic.
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Button::new("Save").on_press(|| {}));
+        app.build_layout();
+
+        app.edit_selected_input_otp(InputOtpKey::Insert('1'));
+        assert!(matches!(app.selectables[0], Selectable::Button(_)));
     }
 
     #[test]
