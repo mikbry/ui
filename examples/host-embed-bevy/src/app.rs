@@ -19,9 +19,7 @@ use mikui_wgpu::{EmbeddedColorSpace, EmbeddedRenderer, Point, Size, WgpuTheme};
 
 use std::sync::{Arc, Mutex};
 
-use crate::hud::{
-    batch_start, build_scene, resolve_viewport, HudEvent, HudKey, HudState, MIN_VIEWPORT,
-};
+use crate::hud::{build_scene, resolve_viewport, HudEvent, HudKey, HudState, MIN_VIEWPORT};
 use crate::smoke::{
     hud_rendered, scene_rendered, verify_artifact, CaptureOutcome, Frame, Smoke, SmokeAction,
 };
@@ -32,9 +30,8 @@ use crate::smoke::{
 struct Hud {
     state: HudState,
     viewport: Size,
-    /// Display scale at the end of the previous frame; `None` before the
-    /// first frame (then the window's own scale is the baseline).
-    scale: Option<f32>,
+    /// Display scale at the end of the previous frame.
+    scale: f32,
 }
 
 impl Default for Hud {
@@ -42,8 +39,28 @@ impl Default for Hud {
         Self {
             state: HudState::default(),
             viewport: Size::new(1280.0, 720.0),
-            scale: None,
+            scale: 1.0,
         }
+    }
+}
+
+/// Seed the HUD with the geometry the window was spawned with, before any
+/// window event is replayed: events of the first frame (a click, then a
+/// resize or scale change) resolve against it, never against the window's
+/// already-final state.
+fn seed_hud(
+    mut hud: ResMut<Hud>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    smoke: Option<Res<SmokeTarget>>,
+) {
+    let offscreen = smoke.is_some().then_some(SMOKE_SIZE);
+    let window = windows.single().ok();
+    if let Some(viewport) =
+        resolve_viewport(window.map(|w| Size::new(w.width(), w.height())), offscreen)
+    {
+        hud.viewport = viewport;
+        hud.scale = window.map_or(1.0, |w| w.scale_factor());
+        hud.state.scale = hud.scale;
     }
 }
 
@@ -81,7 +98,7 @@ pub fn run() -> std::process::ExitCode {
     }
     app.init_resource::<Hud>()
         .init_resource::<CaptureResult>()
-        .add_systems(Startup, setup_scene)
+        .add_systems(Startup, (setup_scene, seed_hud.after(setup_scene)))
         .add_systems(Update, (hud_input, animate_scene).chain())
         .add_systems(Update, screenshot_smoke);
 
@@ -240,15 +257,14 @@ fn hud_input(
     let scale = window.map_or(1.0, |w| w.scale_factor());
     let events: Vec<HudEvent> = events.read().filter_map(decode).collect();
     // Events resolve against the geometry current when they arrived: the
-    // previous frame's end state, followed in order through `Resized` and
-    // `ScaleChanged` events.
-    let previous = hud.scale.map(|s| (hud.viewport, s));
-    let start = batch_start(previous, (viewport, scale), &events);
+    // previous frame's end state (the spawn geometry on the first frame),
+    // followed in order through `Resized` and `ScaleChanged` events.
+    let start = (hud.viewport, hud.scale);
     hud.state.elapsed_secs = time.elapsed_secs();
     hud.state.frame(start, events, viewport, scale);
     // The window's final geometry is the truth for this frame's drawing.
     hud.viewport = viewport;
-    hud.scale = Some(scale);
+    hud.scale = scale;
 }
 
 /// Apply the HUD's choices to the 3D scene.
@@ -479,23 +495,30 @@ mod tests {
         );
     }
 
-    /// Run `hud_input` once, in a real Bevy `App`, over `events` sent in one
-    /// batch to a primary window of `physical` px at `scale`.
-    fn run_hud_input(physical: (u32, u32), scale: f32, events: Vec<WindowEvent>) -> Hud {
+    /// Spawn a primary window of `spawned` (physical px, scale), run Startup
+    /// (seeding the HUD), then move the window to `end` and run `hud_input`
+    /// once over `events` sent as one batch — what the first frame looks like
+    /// when events arrive after the window already changed.
+    fn run_hud_input(
+        spawned: ((u32, u32), f32),
+        end: ((u32, u32), f32),
+        events: Vec<WindowEvent>,
+    ) -> Hud {
         use bevy::window::WindowResolution;
+        let window = |(physical, scale): ((u32, u32), f32)| Window {
+            resolution: WindowResolution::new(physical.0, physical.1)
+                .with_scale_factor_override(scale),
+            ..default()
+        };
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_message::<WindowEvent>()
             .init_resource::<Hud>()
+            .add_systems(Startup, seed_hud)
             .add_systems(Update, hud_input);
-        app.world_mut().spawn((
-            Window {
-                resolution: WindowResolution::new(physical.0, physical.1)
-                    .with_scale_factor_override(scale),
-                ..default()
-            },
-            PrimaryWindow,
-        ));
+        let entity = app.world_mut().spawn((window(spawned), PrimaryWindow)).id();
+        app.update();
+        *app.world_mut().get_mut::<Window>(entity).unwrap() = window(end);
         for e in events {
             app.world_mut().write_message(e);
         }
@@ -527,18 +550,31 @@ mod tests {
         })
     }
 
+    fn resized(w: f32, h: f32) -> WindowEvent {
+        use bevy::window::WindowResized;
+        WindowEvent::WindowResized(WindowResized {
+            window: Entity::PLACEHOLDER,
+            width: w,
+            height: h,
+        })
+    }
+
+    fn row_center(viewport: Size, row: usize) -> Point {
+        let r = crate::hud::HudLayout::new(viewport).rows[row];
+        Point::new(
+            r.origin.x + r.size.width * 0.5,
+            r.origin.y + r.size.height * 0.5,
+        )
+    }
+
     #[test]
     fn hud_input_first_batch_move_at_1x_then_2x_then_click_hits_the_row() {
-        // 1280x960 physical at 2x = 640x480 logical.
+        // Spawned 1280x960 px at 1x; ends 2x = 640x480 logical.
         let viewport = Size::new(640.0, 480.0);
-        let target = crate::hud::HudLayout::new(viewport).rows[1];
-        let target = Point::new(
-            target.origin.x + target.size.width * 0.5,
-            target.origin.y + target.size.height * 0.5,
-        );
+        let target = row_center(viewport, 1);
         let hud = run_hud_input(
-            (1280, 960),
-            2.0,
+            ((1280, 960), 1.0),
+            ((1280, 960), 2.0),
             vec![
                 cursor(target.x * 2.0, target.y * 2.0),
                 scale_change(2.0),
@@ -548,7 +584,44 @@ mod tests {
         assert_eq!(hud.state.pointer, Some(target));
         assert!(hud.state.dimmed, "click hit \"Dim the light.\"");
         assert_eq!(hud.viewport, viewport);
-        assert_eq!(hud.scale, Some(2.0));
+        assert_eq!(hud.scale, 2.0);
+    }
+
+    #[test]
+    fn hud_input_first_batch_click_then_resize_hits_the_pre_resize_row() {
+        // Regression: the click on "Dim the light" at 1280x720 came before the
+        // resize to 1280x780; it must not land on "Spin the scene".
+        let target = row_center(Size::new(1280.0, 720.0), 1);
+        let hud = run_hud_input(
+            ((1280, 720), 1.0),
+            ((1280, 780), 1.0),
+            vec![
+                cursor(target.x, target.y),
+                left_press(),
+                resized(1280.0, 780.0),
+            ],
+        );
+        assert!(hud.state.dimmed);
+        assert!(hud.state.spinning);
+        assert_eq!(hud.viewport, Size::new(1280.0, 780.0));
+    }
+
+    #[test]
+    fn hud_input_first_batch_starting_at_2x_then_1x_hits_the_row() {
+        // Regression: spawned at 2x (640x480 logical), display drops to 1x.
+        let target = row_center(Size::new(1280.0, 960.0), 1);
+        let hud = run_hud_input(
+            ((1280, 960), 2.0),
+            ((1280, 960), 1.0),
+            vec![
+                cursor(target.x / 2.0, target.y / 2.0),
+                scale_change(1.0),
+                left_press(),
+            ],
+        );
+        assert_eq!(hud.state.pointer, Some(target));
+        assert!(hud.state.dimmed);
+        assert_eq!(hud.scale, 1.0);
     }
 
     #[test]
