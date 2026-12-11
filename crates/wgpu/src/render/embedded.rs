@@ -106,8 +106,14 @@ use mikui_vector2d::{SlugBlobCache, SlugConfig};
 #[cfg(feature = "slug")]
 use mikui_vector2d_wgpu::{PreparedSlug, SlugAdapter};
 
-use super::shadow::{build_shadow_pipeline, shadow_vertex_buffer, shadow_vertices_for_range};
-use super::{apply_clip_primitive, build_ui_pipeline, gui_vertices, resolved_scissor};
+use super::shadow::{
+    build_shadow_pipeline_clip_masked, shadow_vertex_buffer, shadow_vertices_for_range,
+};
+use super::{
+    apply_clip_mask_primitive, apply_clip_primitive, build_clip_mask_bind_group,
+    build_clip_mask_bind_group_layout, build_ui_pipeline_clip_masked, empty_clip_mask,
+    gui_vertices, resolved_scissor, ClipMask,
+};
 #[cfg(feature = "slug")]
 use super::{scene_slug_glyphs, scene_vector_paths, vector_path_paints};
 
@@ -148,10 +154,28 @@ impl From<EmbeddedColorSpace> for crate::components::BlendSpace {
 impl EmbeddedColorSpace {
     /// Picks the UI fragment entry point for this color space. See the
     /// module docs' "Color space" section.
+    ///
+    /// Real dispatch now always builds through
+    /// [`Self::clip_masked_fragment_entry_point`] instead (#511) — this
+    /// plain mapping is kept `#[cfg(test)]`-only as a direct unit check
+    /// on the `Linear`/`EncodedUnorm` -> entry-point pairing the masked
+    /// one's own doc still points back to.
+    #[cfg(test)]
     fn fragment_entry_point(self) -> &'static str {
         match self {
             EmbeddedColorSpace::Linear => "fs_ui_triangles",
             EmbeddedColorSpace::EncodedUnorm => "fs_ui_triangles_encode_srgb",
+        }
+    }
+
+    /// #511: the [`Self::fragment_entry_point`] counterpart that also
+    /// reads the `ScrollArea` clip-mask uniform — see
+    /// `ui_triangles.wgsl`'s own `fs_ui_triangles_clip_masked` /
+    /// `fs_ui_triangles_clip_masked_encode_srgb`.
+    fn clip_masked_fragment_entry_point(self) -> &'static str {
+        match self {
+            EmbeddedColorSpace::Linear => "fs_ui_triangles_clip_masked",
+            EmbeddedColorSpace::EncodedUnorm => "fs_ui_triangles_clip_masked_encode_srgb",
         }
     }
 
@@ -171,13 +195,24 @@ impl EmbeddedColorSpace {
         }
     }
 
-    /// Picks the `Shadow`-lane fragment entry point for this color space
-    /// (#481 round 8), mirroring [`Self::fragment_entry_point`] exactly —
-    /// see `shadow.wgsl`'s own two entry points.
-    fn shadow_fragment_entry_point(self) -> &'static str {
+    /// #511: the [`Self::slug_fragment_entry_point`] counterpart that also
+    /// reads the `ScrollArea` clip-mask uniform — see `slug.wgsl`'s own
+    /// `fs_slug_clip_masked` / `fs_slug_encode_srgb_clip_masked`.
+    #[cfg(feature = "slug")]
+    fn slug_clip_masked_fragment_entry_point(self) -> &'static str {
         match self {
-            EmbeddedColorSpace::Linear => "fs_shadow",
-            EmbeddedColorSpace::EncodedUnorm => "fs_shadow_encode_srgb",
+            EmbeddedColorSpace::Linear => "fs_slug_clip_masked",
+            EmbeddedColorSpace::EncodedUnorm => "fs_slug_encode_srgb_clip_masked",
+        }
+    }
+
+    /// #511: reads the `ScrollArea` clip-mask uniform — see
+    /// `shadow.wgsl`'s own `fs_shadow_clip_masked` /
+    /// `fs_shadow_encode_srgb_clip_masked`.
+    fn shadow_clip_masked_fragment_entry_point(self) -> &'static str {
+        match self {
+            EmbeddedColorSpace::Linear => "fs_shadow_clip_masked",
+            EmbeddedColorSpace::EncodedUnorm => "fs_shadow_encode_srgb_clip_masked",
         }
     }
 }
@@ -196,6 +231,14 @@ pub struct EmbeddedRenderer {
     /// which space the disabled-dim bake must match.
     color_space: EmbeddedColorSpace,
     ui_pipeline: wgpu::RenderPipeline,
+    /// #511: shared bind-group layout for every clip-masked pipeline's
+    /// single fragment-visible uniform buffer — mirrors
+    /// `super::Renderer::clip_mask_bind_group_layout`'s own doc.
+    clip_mask_bind_group_layout: wgpu::BindGroupLayout,
+    /// #511: cached empty-[`ClipMask`] bind group, reused via a cheap
+    /// `.clone()` for the common unclipped case — mirrors
+    /// `super::Renderer::noop_clip_mask_bind_group`.
+    noop_clip_mask_bind_group: wgpu::BindGroup,
     /// Analytic signed-distance pipeline for `Primitive::Shadow` (#481
     /// round 8) — present unconditionally, unlike `render::image`/
     /// `render::backdrop`'s still-native-only lanes (see `render::shadow`'s
@@ -280,24 +323,37 @@ impl EmbeddedRenderer {
         target_format: wgpu::TextureFormat,
         color_space: EmbeddedColorSpace,
     ) -> Self {
-        let ui_pipeline =
-            build_ui_pipeline(device, target_format, 1, color_space.fragment_entry_point());
-        let shadow_pipeline = build_shadow_pipeline(
+        let clip_mask_bind_group_layout = build_clip_mask_bind_group_layout(device);
+        let noop_clip_mask_bind_group =
+            build_clip_mask_bind_group(device, &clip_mask_bind_group_layout, &[], 1.0, 1.0);
+        let ui_pipeline = build_ui_pipeline_clip_masked(
             device,
             target_format,
             1,
-            color_space.shadow_fragment_entry_point(),
+            color_space.clip_masked_fragment_entry_point(),
+            &clip_mask_bind_group_layout,
+        );
+        let shadow_pipeline = build_shadow_pipeline_clip_masked(
+            device,
+            target_format,
+            1,
+            color_space.shadow_clip_masked_fragment_entry_point(),
+            &clip_mask_bind_group_layout,
         );
         #[cfg(feature = "slug")]
-        let slug_adapter = SlugAdapter::with_fragment_entry_point(
+        let slug_adapter = SlugAdapter::with_fragment_entry_point_clip_masked(
             device,
             target_format,
             color_space.slug_fragment_entry_point(),
+            color_space.slug_clip_masked_fragment_entry_point(),
             1,
+            &clip_mask_bind_group_layout,
         );
         Self {
             color_space,
             ui_pipeline,
+            clip_mask_bind_group_layout,
+            noop_clip_mask_bind_group,
             shadow_pipeline,
             target_format,
             #[cfg(feature = "slug")]
@@ -534,6 +590,7 @@ impl EmbeddedRenderer {
         let mut ui_vertex_bytes: usize = 0;
         let mut make_triangles = |range: Range<usize>,
                                   clip: super::ActiveClip,
+                                  mask: ClipMask,
                                   transform: Option<crate::types::ActiveTransform>|
          -> Option<LaneDraw> {
             let node_scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
@@ -558,10 +615,27 @@ impl EmbeddedRenderer {
                 contents: bytemuck::cast_slice(&vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
+            // Inlined, not a `self.clip_mask_bind_group(mask)` method call
+            // — see `super::Renderer::render`'s own `make_triangles` for
+            // why (a method call captures all of `self`, conflicting with
+            // this same scope's later `&mut self.slug_text_cache`/
+            // `&mut self.slug_adapter` borrows).
+            let mask_bind_group = if mask.is_empty() {
+                self.noop_clip_mask_bind_group.clone()
+            } else {
+                build_clip_mask_bind_group(
+                    device,
+                    &self.clip_mask_bind_group_layout,
+                    &mask,
+                    device_pixel_ratio,
+                    device_pixel_ratio_y,
+                )
+            };
             Some(LaneDraw::Triangles {
                 buffer,
                 vertex_count: vertices.len() as u32,
                 clip,
+                mask_bind_group,
             })
         };
 
@@ -582,6 +656,11 @@ impl EmbeddedRenderer {
         // `super::apply_clip_primitive`'s own doc for why.
         let mut clip_stack: Vec<super::PhysEdges> = Vec::new();
         let mut clip_logical_stack: Vec<super::LogicalEdges> = Vec::new();
+        // #511: the rounded-clip-mask counterpart to `clip_stack` above —
+        // see `super::Renderer::render`'s own `mask_stack` for the split
+        // rationale (rectangle containment vs. rounding tracked
+        // separately).
+        let mut mask_stack: Vec<ClipMask> = Vec::new();
         // #267: see `super::Renderer::render`'s own `transform_stack` for
         // the invariant this relies on — same per-range timing guarantee
         // `clip_stack` has above.
@@ -600,6 +679,7 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -614,6 +694,11 @@ impl EmbeddedRenderer {
                             target_height,
                             transform_stack.last(),
                         );
+                        apply_clip_mask_primitive(
+                            primitive,
+                            &mut mask_stack,
+                            transform_stack.last(),
+                        );
                     }
                 }
                 RenderCommand::Transform(_) => {
@@ -621,6 +706,7 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -636,6 +722,7 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -651,7 +738,23 @@ impl EmbeddedRenderer {
                             device_pixel_ratio,
                             &glyphs,
                         ) {
-                            lane_draws.push(LaneDraw::Slug(prepared, clip_stack.last().copied()));
+                            let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                            let mask_bind_group = if mask.is_empty() {
+                                self.noop_clip_mask_bind_group.clone()
+                            } else {
+                                build_clip_mask_bind_group(
+                                    device,
+                                    &self.clip_mask_bind_group_layout,
+                                    &mask,
+                                    device_pixel_ratio,
+                                    device_pixel_ratio_y,
+                                )
+                            };
+                            lane_draws.push(LaneDraw::Slug(
+                                prepared,
+                                clip_stack.last().copied(),
+                                mask_bind_group,
+                            ));
                         }
                     }
                 }
@@ -662,6 +765,7 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -678,7 +782,23 @@ impl EmbeddedRenderer {
                             device_pixel_ratio,
                             &paints,
                         ) {
-                            lane_draws.push(LaneDraw::Slug(prepared, clip_stack.last().copied()));
+                            let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                            let mask_bind_group = if mask.is_empty() {
+                                self.noop_clip_mask_bind_group.clone()
+                            } else {
+                                build_clip_mask_bind_group(
+                                    device,
+                                    &self.clip_mask_bind_group_layout,
+                                    &mask,
+                                    device_pixel_ratio,
+                                    device_pixel_ratio_y,
+                                )
+                            };
+                            lane_draws.push(LaneDraw::Slug(
+                                prepared,
+                                clip_stack.last().copied(),
+                                mask_bind_group,
+                            ));
                         }
                     }
                 }
@@ -693,6 +813,7 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -706,6 +827,7 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -719,6 +841,7 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -730,10 +853,23 @@ impl EmbeddedRenderer {
                         transform_stack.last(),
                     );
                     if let Some(buffer) = shadow_vertex_buffer(device, &vertices) {
+                        let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                        let mask_bind_group = if mask.is_empty() {
+                            self.noop_clip_mask_bind_group.clone()
+                        } else {
+                            build_clip_mask_bind_group(
+                                device,
+                                &self.clip_mask_bind_group_layout,
+                                &mask,
+                                device_pixel_ratio,
+                                device_pixel_ratio_y,
+                            )
+                        };
                         lane_draws.push(LaneDraw::Shadow {
                             buffer,
                             vertex_count: vertices.len() as u32,
                             clip: clip_stack.last().copied(),
+                            mask_bind_group,
                         });
                     }
                 }
@@ -743,6 +879,7 @@ impl EmbeddedRenderer {
             lane_draws.extend(make_triangles(
                 open,
                 clip_stack.last().copied(),
+                mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                 transform_stack.last().copied(),
             ));
         }
@@ -753,7 +890,7 @@ impl EmbeddedRenderer {
                 .iter()
                 .map(|draw| match draw {
                     LaneDraw::Triangles { .. } | LaneDraw::Shadow { .. } => 0,
-                    LaneDraw::Slug(prepared, _) => prepared.memory_bytes() as usize,
+                    LaneDraw::Slug(prepared, _, _) => prepared.memory_bytes() as usize,
                 })
                 .sum();
         }
@@ -798,22 +935,27 @@ impl EmbeddedRenderer {
                 LaneDraw::Triangles {
                     buffer,
                     vertex_count,
+                    mask_bind_group,
                     ..
                 } => {
                     pass.set_pipeline(&self.ui_pipeline);
+                    pass.set_bind_group(0, mask_bind_group, &[]);
                     pass.set_vertex_buffer(0, buffer.slice(..));
                     pass.draw(0..*vertex_count, 0..1);
                 }
                 #[cfg(feature = "slug")]
-                LaneDraw::Slug(prepared, _) => {
-                    self.slug_adapter.draw(&mut pass, prepared);
+                LaneDraw::Slug(prepared, _, mask_bind_group) => {
+                    self.slug_adapter
+                        .draw_clipped(&mut pass, prepared, mask_bind_group);
                 }
                 LaneDraw::Shadow {
                     buffer,
                     vertex_count,
+                    mask_bind_group,
                     ..
                 } => {
                     pass.set_pipeline(&self.shadow_pipeline);
+                    pass.set_bind_group(0, mask_bind_group, &[]);
                     pass.set_vertex_buffer(0, buffer.slice(..));
                     pass.draw(0..*vertex_count, 0..1);
                 }
@@ -835,15 +977,22 @@ enum LaneDraw {
         /// The clip active (#336) when this run's primitives were
         /// pushed, or `None` for an unclipped run.
         clip: super::ActiveClip,
+        /// #511: the rounded-clip mask (#336's rectangular counterpart
+        /// above handles containment; this handles rounding) active when
+        /// this run's primitives were pushed — a no-op bind group for an
+        /// unmasked run.
+        mask_bind_group: wgpu::BindGroup,
     },
     #[cfg(feature = "slug")]
-    Slug(PreparedSlug, super::ActiveClip),
+    Slug(PreparedSlug, super::ActiveClip, wgpu::BindGroup),
     /// One `RenderCommand::Shadow` run's draw resources (#481 round 8) —
     /// mirrors `super::LaneDraw::Shadow`.
     Shadow {
         buffer: wgpu::Buffer,
         vertex_count: u32,
         clip: super::ActiveClip,
+        /// #511: see `Triangles::mask_bind_group`'s own doc.
+        mask_bind_group: wgpu::BindGroup,
     },
 }
 
@@ -854,7 +1003,7 @@ impl LaneDraw {
         match self {
             LaneDraw::Triangles { clip, .. } | LaneDraw::Shadow { clip, .. } => *clip,
             #[cfg(feature = "slug")]
-            LaneDraw::Slug(_, clip) => *clip,
+            LaneDraw::Slug(_, clip, _) => *clip,
         }
     }
 }

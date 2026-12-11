@@ -680,6 +680,7 @@ pub mod builtins {
                 disabled,
                 corner_radii: CornerRadii::all(regions.hit_rect.size.height * 0.5),
                 clip_rect: None,
+                rounded_clip: None,
                 value_rect: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
@@ -799,6 +800,7 @@ pub mod builtins {
                 disabled,
                 corner_radii: CornerRadii::all(style.track_corner_radius),
                 clip_rect: None,
+                rounded_clip: None,
                 value_rect: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
@@ -956,6 +958,7 @@ pub mod builtins {
                 disabled,
                 corner_radii: CornerRadii::all(style.track_corner_radius),
                 clip_rect: None,
+                rounded_clip: None,
                 value_rect: Some(track_rect),
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);

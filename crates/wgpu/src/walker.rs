@@ -126,6 +126,7 @@
 //! identical to the stateless path.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use mikui_core::error::MikuiError;
 use mikui_layout::{LeafMeasure, Measured};
@@ -152,6 +153,15 @@ use crate::types::{
     Primitive, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
+/// Every active `ScrollArea` ancestor's own rounded clip shape (#511
+/// second review round 3). The innermost ancestor's own entry lands
+/// first (its own `render_scroll_area` call's hit-filter runs and
+/// appends before any enclosing one's does, since `walk_children`
+/// returns depth-first), but the order is never significant: every
+/// entry is tested independently as a conjunction — see
+/// [`HitTestEntry::rounded_clip`]'s own doc comment.
+pub type RoundedClipChain = Arc<Vec<(Rect, CornerRadii)>>;
+
 /// One interactive region or inert blocker collected during the walk. The
 /// input router hit-tests the rounded silhouette and fires `action` only for
 /// enabled entries (looked up in the tree's `ActionRegistry`).
@@ -162,7 +172,12 @@ use crate::types::{
 ///
 /// Field names match the round-10 §"Concrete Shape" sketch (`node`,
 /// `rect`, `action`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+///
+/// No longer `Copy` (#511 second review round 3): `rounded_clip`'s
+/// `Arc<Vec<_>>` isn't. Every prior call site either already used
+/// `.clone()`/`.cloned()` or needs it now — the compiler finds every
+/// remaining `.copied()`/implicit-copy call site that assumed otherwise.
+#[derive(Debug, Clone, PartialEq)]
 pub struct HitTestEntry {
     pub node: NodeId,
     pub rect: Rect,
@@ -192,11 +207,36 @@ pub struct HitTestEntry {
     /// edge's corner still (mostly) excludes. `rect`/`corner_radii`
     /// always describe the entry's true, full-size painted silhouette;
     /// `clip_rect`, when present, is tested as a separate, always-hard
-    /// (never rounded — a clip edge is never meant to look rounded)
-    /// rectangular bound a point must *also* land inside. See
+    /// rectangular bound a point must *also* land inside — a plain-rect
+    /// fast-reject against the combined intersection, cheaper than
+    /// walking `rounded_clip`'s own chain, but (#511 second review round
+    /// 3) no longer the *only* test a `ScrollArea` ancestor imposes: see
+    /// `rounded_clip` below for the shape-exact one. See
     /// [`crate::pointer::hit_test`] (the `pub(crate)` helper it delegates
     /// to applies this field directly).
     pub clip_rect: Option<Rect>,
+    /// Every active `ScrollArea` ancestor's own rounded clip shape (#511
+    /// second review round 3), or `None` when nothing clips this entry
+    /// — see [`RoundedClipChain`]'s own doc for the order entries land
+    /// in (not significant). `render_scroll_area` now opens a real
+    /// *rounded* clip (`Scene::push_clip_rounded`), not a hard
+    /// rectangular scissor, so a point just outside an ancestor's own
+    /// rounded corner but still inside `clip_rect`'s plain rectangular
+    /// bound (reproduced: a button scrolled upward inside a
+    /// `rounded-md` `ScrollArea` still received a click at a corner
+    /// pixel the render pass's own rounded mask excludes) must still
+    /// miss. Kept as a *list* of every ancestor's own `(rect,
+    /// corner_radii)`, not collapsed into one running intersection, for
+    /// the exact reason the render-side `ClipMask` moved off a
+    /// fixed-capacity single-shape design in the same round: a rounded
+    /// shape doesn't compose under intersection the way a plain rect
+    /// does, so each ancestor's own shape must be tested independently
+    /// (a point is inside the clip region only if it is inside *every*
+    /// entry's own `rect_contains_rounded`). `Arc`-shared because the
+    /// walker builds one chain per distinct incoming chain, not one per
+    /// hit, inside `render_scroll_area`'s own hit-filter — see that
+    /// function's doc comment.
+    pub rounded_clip: Option<RoundedClipChain>,
     /// The rect [`crate::pointer::dispatch_custom_click`]'s position-
     /// mapping arms (`"segmented_select"`'s `segment_index_at`,
     /// `"slider"`'s `fraction_at`) should measure a click/drag position
@@ -1605,7 +1645,7 @@ fn walk_node_or_cached(
             ctx.scene
                 .primitives
                 .extend(entry.primitives.iter().cloned());
-            ctx.hits.extend(entry.hits.iter().copied());
+            ctx.hits.extend(entry.hits.iter().cloned());
             layouts.extend(entry.layouts.iter().copied());
             stats.reused += 1;
             return Ok(());
@@ -2107,6 +2147,21 @@ pub(crate) const SCROLLBAR_TRACK_WIDTH_PX: f32 = 8.0;
 /// leaving Tab focus with no visible affordance at all even though keyboard
 /// paging still targets this box correctly. Staying inside `rect` means the
 /// ring is always inside whatever clip region admits `rect` itself.
+/// `true` iff `a`/`b` are both `None`, or both `Some` of the *same*
+/// `Arc` allocation (`Arc::ptr_eq`, not a deep `Vec` comparison) — the
+/// memoization key `render_scroll_area`'s own hit-filter uses to avoid
+/// rebuilding `HitTestEntry::rounded_clip`'s chain once per hit when
+/// every hit in the batch shares the same incoming chain (the common
+/// case: one `ScrollArea`, nothing nested splitting its hits onto
+/// different chains).
+fn same_rounded_clip_chain(a: &Option<RoundedClipChain>, b: &Option<RoundedClipChain>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        _ => false,
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
 fn render_scroll_area(
     tree: &AppTree,
@@ -2195,7 +2250,13 @@ fn render_scroll_area(
     // on the box's straight edges, same as a CSS `overflow: hidden` box
     // would clip to its own padding box (inside the border), never its
     // border box.
-    ctx.scene.push_clip(viewport.rect);
+    // #511: rounded, not a plain rectangular scissor — `viewport.corner_
+    // radius` is already the border-inset inner radius (`ScrollAreaViewport
+    // ::new`'s own `(outer_corner_radius - border_width).max(0.0)`), so the
+    // mask's corners meet this box's own painted border exactly, the same
+    // way `viewport.rect` already meets it on the straight edges.
+    ctx.scene
+        .push_clip_rounded(viewport.rect, CornerRadii::all(viewport.corner_radius));
     let hits_start = ctx.hits.len();
     let primitives_start = ctx.scene.primitives.len();
     // #513 review round 9: `viewport.rect.origin.x` (border-inset), not
@@ -2258,15 +2319,26 @@ fn render_scroll_area(
     // silhouette's true, full size — and testing `clip_rect` as a wholly
     // separate, always-hard rectangular bound (see
     // `crate::pointer::hit_entry`) sidesteps both: the real rounding is
-    // always evaluated at its real size, and the clip is always a plain
-    // rect test, never rounded (a clip edge is never meant to look
-    // rounded in the first place).
+    // always evaluated at its real size.
+    //
+    // #511 second review round 3: `clip_rect` alone is a plain rect, and
+    // `render_scroll_area` now opens a *rounded* paint clip — a point
+    // just outside this box's own rounded corner but still inside
+    // `clip_rect`'s rectangular bound must still miss. `rounded_clip`
+    // carries this box's own `(viewport.rect, viewport.corner_radius)`
+    // alongside every ancestor's, tested as a conjunction in
+    // `crate::pointer::hit_entry` (`clip_rect` stays as a cheap plain-rect
+    // fast-reject ahead of it, not a replacement for it).
     //
     // Nesting composes for free: an inner `ScrollArea` may already have
-    // set `clip_rect` to its own box; intersecting that (rather than the
-    // fresh `viewport.rect` alone) into the new value gives the
-    // intersection of every enclosing box, narrowing further on the way
-    // out and never widening past an ancestor's.
+    // set `clip_rect` to its own box (and `rounded_clip` to its own
+    // chain); intersecting `clip_rect` (rather than the fresh
+    // `viewport.rect` alone) into the new value gives the intersection of
+    // every enclosing box, narrowing further on the way out and never
+    // widening past an ancestor's — and appending (never replacing) onto
+    // `rounded_clip`'s own chain keeps every enclosing rounded shape
+    // active, the same "never drop an ancestor" fix this round's first
+    // bug already made on the render side's own `ClipMask`.
     //
     // #513 review round 8: narrows against `viewport.rect`, not the outer
     // `rect` — the same paint-vs-hit drift round 4 already fixed for the
@@ -2274,6 +2346,13 @@ fn render_scroll_area(
     // `rect` and `viewport.rect`) would otherwise still register against
     // whatever content's hairline-inset *paint* clip has already
     // scissored away there.
+    let rounded_entry = (viewport.rect, CornerRadii::all(viewport.corner_radius));
+    // Every hit in this subtree shares the *same* incoming `rounded_clip`
+    // chain in the overwhelmingly common case (one `ScrollArea`, no
+    // nested one splitting it) — memoize the one extra `Vec`/`Arc`
+    // allocation this filter needs per distinct incoming chain, rather
+    // than paying it once per hit.
+    let mut rounded_cache: Option<(Option<RoundedClipChain>, RoundedClipChain)> = None;
     let clipped: Vec<HitTestEntry> = ctx
         .hits
         .drain(hits_start..)
@@ -2286,13 +2365,29 @@ fn render_scroll_area(
             // can possibly be visible — an early, pure-rect check (no
             // rounding) just to stop carrying forward hits that can never
             // hit-test true again; the real per-click test still happens
-            // in `hit_entry` against the unmodified `rect`/`corner_radii`.
+            // in `hit_entry` against the unmodified `rect`/`corner_radii`
+            // and `rounded_clip`.
             let overlap = new_clip_rect.intersect(hit.rect);
             if overlap.size.width <= 0.0 || overlap.size.height <= 0.0 {
                 return None;
             }
+            let new_rounded_clip = match &rounded_cache {
+                Some((cached_in, cached_out))
+                    if same_rounded_clip_chain(cached_in, &hit.rounded_clip) =>
+                {
+                    cached_out.clone()
+                }
+                _ => {
+                    let mut chain = hit.rounded_clip.as_deref().cloned().unwrap_or_default();
+                    chain.push(rounded_entry);
+                    let arc = Arc::new(chain);
+                    rounded_cache = Some((hit.rounded_clip.clone(), arc.clone()));
+                    arc
+                }
+            };
             Some(HitTestEntry {
                 clip_rect: Some(new_clip_rect),
+                rounded_clip: Some(new_rounded_clip),
                 ..hit
             })
         })
@@ -3062,6 +3157,7 @@ fn render_button(
         disabled: button.disabled,
         corner_radii,
         clip_rect: None,
+        rounded_clip: None,
         value_rect: None,
     });
     if !button.disabled {
@@ -3077,6 +3173,7 @@ fn render_button(
                 disabled: false,
                 corner_radii: CornerRadii::all(0.0),
                 clip_rect: None,
+                rounded_clip: None,
                 value_rect: None,
             });
         }
@@ -3366,6 +3463,7 @@ fn render_text_field(
         disabled: field.disabled,
         corner_radii: CornerRadii::all(style.corner_radius),
         clip_rect: None,
+        rounded_clip: None,
         value_rect: None,
     });
 
@@ -5452,8 +5550,8 @@ mod tests {
             .scene
             .primitives
             .iter()
-            .position(|p| matches!(p, Primitive::PushClip(_)))
-            .expect("a ScrollArea must open a PushClip scope");
+            .position(|p| matches!(p, Primitive::PushClipRounded(_, _)))
+            .expect("a ScrollArea must open a PushClipRounded scope (#511)");
         let expected_radius = WgpuTheme::default().scroll_area_container().corner_radius;
         assert!(
             expected_radius > 0.0,
@@ -6874,8 +6972,8 @@ mod tests {
         // The hit-test entry for the button must have moved by the same
         // amount as its own rect, not stayed behind at the pre-scroll
         // position.
-        let hit_before = unscrolled.hit_tests[0];
-        let hit_after = scrolled.hit_tests[0];
+        let hit_before = unscrolled.hit_tests[0].clone();
+        let hit_after = scrolled.hit_tests[0].clone();
         assert!(
             (hit_after.rect.origin.y - (hit_before.rect.origin.y - 5.0)).abs() < 0.01,
             "hit-test rect must move with the scrolled content: before {} after {}",
@@ -7611,6 +7709,187 @@ mod tests {
         );
     }
 
+    /// #511 second review round 3, bug 1: `render_scroll_area`'s hit-test
+    /// filter used to narrow only `clip_rect` — a plain rectangular bound
+    /// — even though the render pass itself opens a genuinely *rounded*
+    /// clip (`Scene::push_clip_rounded`). Reproduced via GPU readback: a
+    /// button scrolled upward still received a click right at the box's
+    /// own rounded top-left corner, fully outside the painted rounded
+    /// boundary but still inside `clip_rect`'s plain AABB. `rounded_clip`
+    /// now carries this box's own `(viewport.rect, viewport.corner_
+    /// radius)`, tested as a real shape in `crate::pointer::hit_entry`.
+    #[test]
+    fn hit_test_rejects_a_click_at_the_scroll_areas_own_rounded_corner_even_after_scrolling() {
+        use crate::types::Point;
+
+        let core = CoreMikui::new().child(
+            ScrollArea::new().class("h-16").child(
+                View::new()
+                    .child(Button::new("Top").on_press(|| {}))
+                    .child(View::new().class("h-32")),
+            ),
+        );
+        let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let out = walk_with_scroll_offsets(&core, &HashMap::from([(scroll_id, 10.0)]));
+
+        let scroll_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == scroll_id)
+            .unwrap()
+            .rect;
+        let theme = WgpuTheme::default();
+        let viewport = ScrollAreaViewport::new(
+            scroll_rect,
+            theme.scroll_area_container().corner_radius,
+            theme.tokens.spacing.stroke_width_hairline,
+        );
+
+        let hit = out
+            .hit_tests
+            .first()
+            .expect("the button must still produce a hit-test entry once scrolled")
+            .clone();
+        assert_eq!(
+            hit.clip_rect,
+            Some(viewport.rect),
+            "precondition: this box's own border-inset viewport must be \
+             the recorded clip"
+        );
+        assert!(
+            hit.rounded_clip.is_some(),
+            "precondition: a ScrollArea ancestor must record its own \
+             rounded shape — without it there is nothing for this test \
+             to exercise"
+        );
+
+        // The reviewer's own repro: a point right at the box's own
+        // top-left corner. Scrolling up by 10 moved the button's own top
+        // edge, and its own corner, 10px above this point — well clear of
+        // the button's own (much smaller) corner radius — so the
+        // button's real shape admits it, and so does the plain `clip_
+        // rect` bound (the pre-fix test). Only the outer box's own
+        // rounded mask, now carried on `rounded_clip`, excludes it.
+        let corner_point = Point::new(viewport.rect.origin.x + 0.1, viewport.rect.origin.y + 0.1);
+        assert!(
+            crate::types::rect_contains_rounded(hit.rect, hit.corner_radii, corner_point),
+            "precondition: the button's own real shape must admit this \
+             point once scrolled — its own corner moved away with the \
+             scroll, so nothing about its own rounding should exclude it: \
+             button rect {:?}, radii {:?}, point {corner_point:?}",
+            hit.rect,
+            hit.corner_radii
+        );
+        assert!(
+            crate::types::rect_contains(hit.clip_rect.expect("checked above"), corner_point),
+            "precondition: the plain `clip_rect` bound alone must admit \
+             this point — that's exactly the pre-fix behavior this test \
+             guards against: clip {:?}, point {corner_point:?}",
+            viewport.rect
+        );
+        assert!(
+            crate::pointer::hit_test(&out.hit_tests, corner_point).is_none(),
+            "a click at the ScrollArea's own rounded top-left corner must \
+             miss even after scrolling, even though the button's own \
+             shape and the plain `clip_rect` bound both admit it: clicked \
+             {corner_point:?}"
+        );
+
+        // Still well inside the button, past the viewport's own corner's
+        // arc — must still hit.
+        let interior_point = Point::new(
+            viewport.rect.origin.x + viewport.corner_radius + 2.0,
+            viewport.rect.origin.y + viewport.corner_radius + 2.0,
+        );
+        assert!(
+            crate::pointer::hit_test(&out.hit_tests, interior_point).is_some(),
+            "a click just past the corner's own arc must still hit: \
+             clicked {interior_point:?}"
+        );
+    }
+
+    /// #511 second review round 3, bug 1 (nested case): every active
+    /// `ScrollArea` ancestor's own rounded shape must survive onto a
+    /// descendant's `rounded_clip` chain, not just the innermost one —
+    /// the same "never drop an ancestor" fix this round's render-side
+    /// `ClipMask` already needed for a third nested clip scope.
+    #[test]
+    fn hit_test_rounded_clip_chain_carries_every_nested_scroll_areas_own_shape() {
+        let core = CoreMikui::new().child(
+            ScrollArea::new().class("h-48 w-80").child(
+                ScrollArea::new().class("h-32 w-64").child(
+                    View::new()
+                        .child(Button::new("Deep").on_press(|| {}))
+                        .child(View::new().class("h-64")),
+                ),
+            ),
+        );
+        let outer_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let inner_id = core.tree().get(outer_id).unwrap().children[0];
+        let out = walk_with_scroll_offsets(&core, &HashMap::new());
+
+        let outer_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == outer_id)
+            .unwrap()
+            .rect;
+        let inner_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == inner_id)
+            .unwrap()
+            .rect;
+        let theme = WgpuTheme::default();
+        let border_width = theme.tokens.spacing.stroke_width_hairline;
+        let radius = theme.scroll_area_container().corner_radius;
+        let outer_viewport = ScrollAreaViewport::new(outer_rect, radius, border_width);
+        let inner_viewport = ScrollAreaViewport::new(inner_rect, radius, border_width);
+
+        let hit = out
+            .hit_tests
+            .first()
+            .expect("the deeply-nested button must still produce a hit-test entry");
+        let chain = hit
+            .rounded_clip
+            .as_deref()
+            .expect("two active ScrollArea ancestors must record their own rounded shapes");
+        assert_eq!(
+            chain.len(),
+            2,
+            "both the outer and inner ScrollArea's own shape must survive \
+             onto the chain, not just the innermost one: {chain:?}"
+        );
+        assert!(
+            chain.contains(&(
+                outer_viewport.rect,
+                CornerRadii::all(outer_viewport.corner_radius)
+            )),
+            "the outer ScrollArea's own shape must be in the chain: {chain:?}"
+        );
+        assert!(
+            chain.contains(&(
+                inner_viewport.rect,
+                CornerRadii::all(inner_viewport.corner_radius)
+            )),
+            "the inner ScrollArea's own shape must be in the chain: {chain:?}"
+        );
+        // Documents the chain's actual order (see `RoundedClipChain`'s own
+        // doc comment) without depending on it for correctness — the
+        // conjunction test above the two `assert!`s already runs is
+        // order-independent: the innermost `ScrollArea`'s own hit-filter
+        // runs and appends first, since `walk_children` returns
+        // depth-first.
+        assert_eq!(
+            chain[0],
+            (
+                inner_viewport.rect,
+                CornerRadii::all(inner_viewport.corner_radius)
+            ),
+            "the inner ScrollArea's own entry lands first in the chain: {chain:?}"
+        );
+    }
+
     /// #513 review round 9: a `ScrollArea`'s own border used to shift its
     /// descendants vertically only (`apply_scroll_offsets`'s
     /// `pending_shifts`, round 8) — a full-width child kept the *outer*
@@ -7788,8 +8067,8 @@ mod tests {
     /// content over that sibling. Checked at the `Scene::primitives` level
     /// (the same level every other render-output test in this module
     /// works at) rather than with a GPU pixel readback: `render_scroll_area`
-    /// must bracket its whole subtree in a `PushClip(own_rect_inset_by_the_
-    /// border)` / `PopClip` pair, which is what the renderer's ordered
+    /// must bracket its whole subtree in a `PushClipRounded(own_rect_inset_by_the_
+    /// border, ...)` / `PopClip` pair, which is what the renderer's ordered
     /// command path (`render_command::RenderLane::Clip`) turns into an
     /// actual GPU scissor rect at draw time (see `render::mod`'s
     /// `apply_clip_primitive`/`resolved_scissor`). Inset by the border's
@@ -7833,10 +8112,10 @@ mod tests {
             .scene
             .primitives
             .iter()
-            .position(|p| matches!(p, Primitive::PushClip(r) if *r == expected_clip_rect))
+            .position(|p| matches!(p, Primitive::PushClipRounded(r, _) if *r == expected_clip_rect))
             .expect(
-                "render_scroll_area must open a clip scope bounded to its own box, inset by \
-                 the border's own hairline width",
+                "render_scroll_area must open a rounded clip scope (#511) bounded to its own \
+                 box, inset by the border's own hairline width",
             );
         let pop_idx = out.scene.primitives[push_idx..]
             .iter()
@@ -8363,7 +8642,7 @@ mod tests {
             "disabled must dim the fill"
         );
         assert_eq!(disabled_out.hit_tests.len(), 1);
-        let blocker = disabled_out.hit_tests[0];
+        let blocker = disabled_out.hit_tests[0].clone();
         assert!(blocker.disabled);
         assert_eq!(blocker.action, None);
     }
@@ -9146,7 +9425,7 @@ mod tests {
             "disabled must dim the button's fill"
         );
         assert_eq!(disabled_out.hit_tests.len(), 1);
-        let blocker = disabled_out.hit_tests[0];
+        let blocker = disabled_out.hit_tests[0].clone();
         assert!(blocker.disabled);
         assert_eq!(blocker.action, None);
         assert_eq!(blocker.rect, disabled_quad.rect);
@@ -9951,7 +10230,10 @@ mod tests {
         let mut active_clip_at_ring = None;
         for primitive in &out.scene.primitives {
             match primitive {
-                Primitive::PushClip(rect) => {
+                // #511: a `ScrollArea`'s own clip is now `PushClipRounded`,
+                // not `PushClip` — same rectangular narrowing either way
+                // (this test only tracks the plain rect, not the mask).
+                Primitive::PushClip(rect) | Primitive::PushClipRounded(rect, _) => {
                     let narrowed = clip_stack.last().map_or(*rect, |c| c.intersect(*rect));
                     clip_stack.push(narrowed);
                 }
@@ -10922,8 +11204,18 @@ mod tests {
                     .on_press(|| panic!("disabled")),
             );
         let out = walk(&core);
-        let blocker = *out.hit_tests.iter().find(|entry| entry.disabled).unwrap();
-        let mut behind = *out.hit_tests.iter().find(|entry| !entry.disabled).unwrap();
+        let blocker = out
+            .hit_tests
+            .iter()
+            .find(|entry| entry.disabled)
+            .unwrap()
+            .clone();
+        let mut behind = out
+            .hit_tests
+            .iter()
+            .find(|entry| !entry.disabled)
+            .unwrap()
+            .clone();
         // Compose overlapping painted regions as an embedding/overlay host
         // can, retaining the walker's actual disabled silhouette and radii.
         behind.rect = Rect::new(
@@ -10934,7 +11226,7 @@ mod tests {
             ),
         );
         behind.corner_radii = CornerRadii::all(0.0);
-        let entries = [behind, blocker];
+        let entries = [behind.clone(), blocker.clone()];
         let center = Point::new(
             blocker.rect.origin.x + blocker.rect.size.width * 0.5,
             blocker.rect.origin.y + blocker.rect.size.height * 0.5,
@@ -10955,11 +11247,13 @@ mod tests {
         }
         assert_eq!(fired.get(), 2);
         // A press armed underneath before the blocker appears cannot fire.
-        pointer.on_press(&[behind], center);
+        pointer.on_press(&[behind.clone()], center);
         assert!(pointer.on_release(&entries, center).is_none());
         // A later active entry still wins in paint order.
         assert_eq!(
-            pointer::hit_test(&[blocker, behind], center).unwrap().node,
+            pointer::hit_test(&[blocker, behind.clone()], center)
+                .unwrap()
+                .node,
             behind.node
         );
     }

@@ -364,6 +364,91 @@ fn fs_slug_encode_srgb(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(linear_to_srgb(g.color.rgb), g.color.a * cov.value);
 }
 
+// #511 (mikui-wgpu): a `ScrollArea`'s rounded content clip, applied to
+// Slug glyphs and vector paths too — this pipeline's one other consumer
+// lane besides the bitmap-text/triangle lanes `ui_triangles.wgsl` already
+// covers. Same `ClipMask`/`ClipMaskEntry` shape (duplicated per-shader-
+// file, no WGSL cross-module include) and `max`-over-entries analytic
+// coverage ramp as that file's own `clip_mask_coverage` — see its doc for
+// why a ramp, not a hard discard. Only the two `_clip_masked` entry
+// points below read this binding — `fs_slug`/`fs_slug_encode_srgb`/
+// `fs_slug_debug_coverage` above are untouched, so a pipeline still
+// selecting one of those (every standalone GPU acceptance test in
+// `mikui-wgpu` that builds a `SlugAdapter` directly, none of which
+// exercise `ScrollArea` clipping) keeps its original single-bind-group
+// layout, unchanged.
+struct ClipMaskEntry {
+    center: vec2<f32>,
+    half_size: vec2<f32>,
+    radii: vec4<f32>,
+};
+
+// #511 second review round: see `mikui-wgpu`'s `ui_triangles.wgsl` for
+// why this is a storage buffer with a `len`/`dpr_x`/`dpr_y` header ahead
+// of a runtime-sized `entries` tail (no fixed cap), rather than a
+// fixed-capacity uniform buffer.
+struct ClipMask {
+    len: u32,
+    dpr_x: f32,
+    dpr_y: f32,
+    pad0: u32,
+    entries: array<ClipMaskEntry>,
+};
+
+@group(1) @binding(0) var<storage, read> clip_mask: ClipMask;
+
+fn clip_mask_corner_radius_for(p: vec2<f32>, radii: vec4<f32>) -> f32 {
+    let top = select(radii.x, radii.y, p.x > 0.0);
+    let bottom = select(radii.w, radii.z, p.x > 0.0);
+    return select(top, bottom, p.y > 0.0);
+}
+
+fn clip_mask_sdf(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
+    let r = clamp(clip_mask_corner_radius_for(p, radii), 0.0, min(half_size.x, half_size.y));
+    let d = abs(p) - half_size + vec2<f32>(r, r);
+    return length(max(d, vec2<f32>(0.0, 0.0))) - r + min(max(d.x, d.y), 0.0);
+}
+
+fn clip_mask_coverage(frag_pos: vec2<f32>) -> f32 {
+    if (clip_mask.len == 0u) {
+        return 1.0;
+    }
+    let dpr = vec2<f32>(clip_mask.dpr_x, clip_mask.dpr_y);
+    let p = frag_pos / dpr;
+    var max_d = -1e9;
+    for (var i = 0u; i < clip_mask.len; i = i + 1u) {
+        let e = clip_mask.entries[i];
+        let d = clip_mask_sdf(p - e.center, e.half_size, e.radii);
+        max_d = max(max_d, d);
+    }
+    let px = 0.5 * (1.0 / dpr.x + 1.0 / dpr.y);
+    return clamp(0.5 - max_d / px, 0.0, 1.0);
+}
+
+@fragment
+fn fs_slug_clip_masked(in: VsOut) -> @location(0) vec4<f32> {
+    let g = glyphs[in.glyph_index];
+    let cov = slug_coverage(g, in.font_pos);
+    let mask_coverage = clip_mask_coverage(in.pos.xy);
+    let a = g.color.a * cov.value * mask_coverage;
+    if (a <= 0.0) {
+        discard;
+    }
+    return vec4<f32>(g.color.rgb, a);
+}
+
+@fragment
+fn fs_slug_encode_srgb_clip_masked(in: VsOut) -> @location(0) vec4<f32> {
+    let g = glyphs[in.glyph_index];
+    let cov = slug_coverage(g, in.font_pos);
+    let mask_coverage = clip_mask_coverage(in.pos.xy);
+    let a = g.color.a * cov.value * mask_coverage;
+    if (a <= 0.0) {
+        discard;
+    }
+    return vec4<f32>(linear_to_srgb(g.color.rgb), a);
+}
+
 // Debug entry point exposing the coverage the fragment shader computes just
 // before it scales the fill colour's alpha (dame-rubric § Phase 1 "coverage
 // bounded in pre-clamp float buffer" criterion): `x` is `calc_coverage`'s

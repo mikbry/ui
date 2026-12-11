@@ -200,6 +200,14 @@ pub(crate) fn image_sampler(device: &wgpu::Device) -> wgpu::Sampler {
 /// `render::build_ui_pipeline`'s shape exactly, just with `image.wgsl`'s
 /// entry points and vertex layout, and one bind group (texture + sampler)
 /// instead of none.
+///
+/// Every real dispatch path (`Renderer`, `capture.rs`) now builds
+/// [`build_image_pipeline_clip_masked`] instead (#511) — this plain
+/// variant is kept only for `image_gpu.rs`'s own direct pipeline
+/// construction, gated behind `gpu-tests`, hence the `cfg_attr` below
+/// (same pattern `high_level.rs` already uses for a target-gated unused
+/// item).
+#[cfg_attr(not(feature = "gpu-tests"), allow(dead_code))]
 pub(crate) fn build_image_pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
@@ -239,6 +247,62 @@ pub(crate) fn build_image_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: &shader,
             entry_point: Some("fs_image"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// The #511 clip-masked counterpart to [`build_image_pipeline`] — same
+/// shader module and vertex stage, but through `"fs_image_clip_masked"`
+/// and a pipeline layout that adds `clip_mask_layout`'s bind group at
+/// `@group(1)` (`@group(0)` stays the existing texture + sampler group).
+/// A separate function, not `build_image_pipeline` with an extra
+/// parameter — see `render::build_ui_pipeline_clip_masked`'s own doc for
+/// why: every existing caller of `build_image_pipeline` keeps building
+/// the exact pipeline it always has.
+pub(crate) fn build_image_pipeline_clip_masked(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    sample_count: u32,
+    bind_group_layout: &wgpu::BindGroupLayout,
+    clip_mask_layout: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("mikui-wgpu Image Shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("image.wgsl").into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("mikui-wgpu Image Clip-Masked Pipeline Layout"),
+        bind_group_layouts: &[Some(bind_group_layout), Some(clip_mask_layout)],
+        immediate_size: 0,
+    });
+    let targets = [Some(wgpu::ColorTargetState {
+        format,
+        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+        write_mask: wgpu::ColorWrites::ALL,
+    })];
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("mikui-wgpu Image Clip-Masked Pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_image"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(ImageVertex::layout())],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState {
+            count: sample_count,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_image_clip_masked"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &targets,
         }),
@@ -475,6 +539,26 @@ pub(crate) fn image_vertex_buffer(
 mod tests {
     use super::*;
     use crate::types::{CornerRadii, Point, Rect, Size};
+
+    #[test]
+    fn image_wgsl_parses_and_validates() {
+        // #511: static naga validation for the clip-mask coverage math
+        // added to `image.wgsl` — the same safety net
+        // `super::super::ui_triangles_wgsl_parses_and_validates`/
+        // `present_wgsl_parses_and_validates` already give their own
+        // shaders, catching a typo in the default `test` job rather than
+        // only on a GPU-gated path.
+        use wgpu::naga;
+        let module = naga::front::wgsl::parse_str(include_str!("image.wgsl"))
+            .expect("image WGSL must parse");
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        validator
+            .validate(&module)
+            .expect("image WGSL must pass naga validation");
+    }
 
     fn placed(rect: Rect, uv_min: [f32; 2], uv_max: [f32; 2], radius: f32) -> PlacedImage {
         PlacedImage {
