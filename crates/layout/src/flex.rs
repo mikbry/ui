@@ -1373,7 +1373,6 @@ fn table_column_plan(
     let mut basis = vec![0.0_f32; max_cols];
     let mut grow = vec![false; max_cols];
     let mut ceiling = vec![f32::INFINITY; max_cols];
-    let mut shrink_0_floor = vec![0.0_f32; max_cols];
     for row in &all_rows {
         for (j, &cell_id) in row.cells.iter().enumerate() {
             let w = natural_width(tree, measure, viewport_width, cell_id);
@@ -1382,11 +1381,6 @@ fn table_column_plan(
             grow[j] |= cell_style.flex_grow;
             if let Some(m) = max_width_px(cell_style) {
                 ceiling[j] = ceiling[j].min(m);
-            }
-            // #274 review round 6: a `shrink-0` cell's own basis is a
-            // hard *floor* on its column — see the clamp below.
-            if cell_style.shrink_0 {
-                shrink_0_floor[j] = shrink_0_floor[j].max(w);
             }
         }
     }
@@ -1406,19 +1400,29 @@ fn table_column_plan(
     // `table_min_content_width` alike) — means the column's resolved width
     // can never conflict with a narrower `max-w-*` cell to begin with.
     //
-    // #274 review round 6: that clamp alone went too far — a `w-20
-    // shrink-0` cell in one row must never shrink below its own 80px
-    // basis at all, not even because a *different* row's `max-w-10` cell
-    // in the same column asks for a 40px ceiling. `shrink-0`'s own
-    // "never shrinks" contract is a stronger, independent constraint
-    // than any other cell's `max-w-*` preference, so it must win: widen
-    // the effective ceiling up to the column's own `shrink_0_floor`
-    // before clamping `basis` against it. The `max-w-10` cell still ends
-    // up narrower than its own column (expected — see `ceiling`'s own
-    // doc above), it just no longer drags the whole column, and the
-    // shrink-0 cell with it, down below what the shrink-0 cell requires.
+    // #274 review round 6 found that clamp alone went too far for a
+    // `shrink-0` cell. Round 7 found it's not just `shrink-0`: *any*
+    // cell's own `min_content_width` — not just an explicitly-`shrink-0`
+    // one's full basis — is a floor the column can't be forced below
+    // either, since ordinary unbreakable text (no spaces to wrap on) has
+    // exactly the same "can't shrink past this" contract `shrink-0` makes
+    // explicit, just without the class. A `max-w-10` cell's 40px ceiling
+    // in one row must not drag a *different* row's plain (non-`shrink-0`)
+    // 80px-of-unbreakable-text cell in the same column down to 40, which
+    // would overflow that text straight into the next column despite
+    // `layout_table`'s own box-model accounting staying internally
+    // consistent (cell forced to 40, next column starting at x=40 — the
+    // overlap is the *unwrapped text* spilling past its own forced-narrow
+    // box, not a bookkeeping error). `column_content_floor` is a full
+    // recursive subtree walk per cell, so only pay for it where a
+    // conflict can actually exist — a column whose ceiling already
+    // covers its own basis has nothing to widen.
     for j in 0..max_cols {
-        basis[j] = basis[j].min(ceiling[j].max(shrink_0_floor[j]));
+        if ceiling[j] >= basis[j] {
+            continue;
+        }
+        let floor = column_content_floor(tree, measure, viewport_width, &section_rows, j);
+        basis[j] = basis[j].min(ceiling[j].max(floor));
     }
 
     TableColumnPlan {
@@ -1433,12 +1437,42 @@ fn table_column_plan(
     }
 }
 
-/// Each column's shrink floor (#274 review round 4's P2): a cell's own
+/// One column's shrink floor (#274 review round 4's P2): a cell's own
 /// `min_content_width`, *unless* it's `shrink-0` (#374), in which case it
 /// must never shrink below its own basis at all — the same distinction
 /// `layout_row_children`'s `line_min` computation already draws for an
 /// ordinary row's children, just aggregated as a column's own max across
 /// every row the cell could appear in, same as `basis`/`ceiling` above.
+/// Factored out to one column at a time (#274 review round 7) so
+/// `table_column_plan`'s own basis-vs-ceiling conflict check below can
+/// pay for this (a full recursive subtree walk per cell, same "not worth
+/// it otherwise" discipline `layout_row_children` already follows) only
+/// for a column that actually has a conflict, while `table_column_floor`
+/// below still walks every column unconditionally for its own caller
+/// (`resolve_table_column_widths`, once a table is actually shrinking).
+fn column_content_floor(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    section_rows: &[(NodeId, Vec<TableRowInfo>)],
+    j: usize,
+) -> f32 {
+    section_rows
+        .iter()
+        .flat_map(|(_, rows)| rows.iter())
+        .filter_map(|row| row.cells.get(j).copied())
+        .map(|cell_id| {
+            let cell_style = &tree.get(cell_id).expect("cell must exist").resolved;
+            if cell_style.shrink_0 {
+                natural_width(tree, measure, viewport_width, cell_id)
+            } else {
+                min_content_width(tree, measure, viewport_width, cell_id)
+            }
+        })
+        .fold(0.0_f32, f32::max)
+}
+
+/// Every column's shrink floor — see [`column_content_floor`]'s own doc.
 /// Only called once a table is actually shrinking (`layout_row_children`'s
 /// own discipline: `min_content_width` is a full recursive subtree walk,
 /// not worth paying for otherwise).
@@ -1448,21 +1482,9 @@ fn table_column_floor(
     viewport_width: f32,
     plan: &TableColumnPlan,
 ) -> Vec<f32> {
-    let mut floor = vec![0.0_f32; plan.max_cols];
-    for (_, rows) in &plan.section_rows {
-        for row in rows {
-            for (j, &cell_id) in row.cells.iter().enumerate() {
-                let cell_style = &tree.get(cell_id).expect("cell must exist").resolved;
-                let m = if cell_style.shrink_0 {
-                    natural_width(tree, measure, viewport_width, cell_id)
-                } else {
-                    min_content_width(tree, measure, viewport_width, cell_id)
-                };
-                floor[j] = floor[j].max(m);
-            }
-        }
-    }
-    floor
+    (0..plan.max_cols)
+        .map(|j| column_content_floor(tree, measure, viewport_width, &plan.section_rows, j))
+        .collect()
 }
 
 /// The column widths [`layout_table`] would settle on, given `budget`

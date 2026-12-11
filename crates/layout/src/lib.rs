@@ -969,6 +969,74 @@ mod tests {
     }
 
     #[test]
+    fn an_ordinary_cells_unbreakable_text_floor_overrides_another_rows_tighter_max_w_ceiling() {
+        // #274 review round 7: round 6's fix only widened the ceiling for
+        // an explicitly-`shrink-0` cell's floor — but a cell with no
+        // `shrink-0` class at all can still have an unbreakable text
+        // floor (no spaces to wrap on) just as real as `shrink-0`'s own
+        // explicit contract. A `max-w-10` cell's 40px ceiling in one row
+        // must not drag a *different*, plain (non-`shrink-0`) row's cell
+        // containing one unbreakable 80px word down to 40px either — the
+        // review reproduced that word still rendering at its full 80px,
+        // overlapping the next column starting at x=40, despite
+        // `layout_table`'s own box-model bookkeeping staying internally
+        // consistent.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let w20 = || mikui_runtime::StyleClass::from_str("w-20".to_string());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row_a = tree.push_table_row_unchecked(body, empty_class());
+        let a0 = tree.push_table_cell_unchecked(
+            row_a,
+            mikui_runtime::TableCellKind::Data,
+            mikui_runtime::StyleClass::from_str("max-w-10".to_string()),
+        );
+        let a1 = tree.push_table_cell_unchecked(row_a, mikui_runtime::TableCellKind::Data, w20());
+
+        let row_b = tree.push_table_row_unchecked(body, empty_class());
+        // No `w-*`, no `shrink-0` — just one unbreakable 10-char word
+        // (80px at this test harness's 8px/char) with nothing to wrap on.
+        let b0 = tree.push_table_cell_unchecked(
+            row_b,
+            mikui_runtime::TableCellKind::Data,
+            empty_class(),
+        );
+        tree.push_text(b0, "XXXXXXXXXX", TextVariant::Body, "")
+            .unwrap();
+        let b1 = tree.push_table_cell_unchecked(row_b, mikui_runtime::TableCellKind::Data, w20());
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+        let b0_width = result.get(b0).unwrap().size.width;
+        assert!(
+            (b0_width - 80.0).abs() < 0.01,
+            "the plain cell's unbreakable 80px word must not be forced \
+             narrower just because another row's max-w-10 cell shares \
+             its column, got {b0_width}"
+        );
+        let a1_x = result.get(a1).unwrap().origin.x;
+        let b1_x = result.get(b1).unwrap().origin.x;
+        assert!(
+            (a1_x - 80.0).abs() < 0.01 && (b1_x - 80.0).abs() < 0.01,
+            "the second column must start at x=80 in both rows (the \
+             unbreakable word's own required width), not x=40, got \
+             a1_x={a1_x} b1_x={b1_x}"
+        );
+        let a0_width = result.get(a0).unwrap().size.width;
+        assert!(
+            (a0_width - 40.0).abs() < 0.01,
+            "the max-w-10 cell must still render narrower than its own \
+             column, at its own 40px ceiling, got {a0_width}"
+        );
+    }
+
+    #[test]
     fn a_table_rows_own_explicit_height_is_not_overridden_by_its_content() {
         // #274 review round 6: `layout_table`'s hand-rolled row/section
         // stacking never consulted `explicit_height_px` at all — only

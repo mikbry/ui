@@ -16,8 +16,8 @@ use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
 use crate::components::{
-    walk_tree, ConsoleBadgeVariant, ConsoleSegmentedSelect, ConsoleSlider, ConsoleToggle, Line,
-    ScrollWindow, Selectable,
+    walk_tree_with_width, ConsoleBadgeVariant, ConsoleSegmentedSelect, ConsoleSlider,
+    ConsoleToggle, Line, ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -858,7 +858,7 @@ fn build_layout_for_height(
     let table_width = width.saturating_sub(4);
     let mut probe_layout = Vec::new();
     let mut probe_selectables = Vec::new();
-    let probe_stats = walk_tree(
+    let probe_stats = walk_tree_with_width(
         tree,
         &mut probe_layout,
         &mut probe_selectables,
@@ -882,7 +882,7 @@ fn build_layout_for_height(
         page_lines,
         pages: scroll_pages,
     };
-    let stats = walk_tree(tree, &mut layout, &mut selectables, scroll, table_width);
+    let stats = walk_tree_with_width(tree, &mut layout, &mut selectables, scroll, table_width);
     (layout, selectables, stats)
 }
 
@@ -3430,12 +3430,14 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        // #274 review round 7: exercises the preserved four-argument
+        // `walk_tree` entry point directly — this tree renders no
+        // `Table`, so it has no `term_width` to give at all.
+        crate::components::walk_tree(
             core.tree(),
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
-            80,
         );
 
         let inner = layout

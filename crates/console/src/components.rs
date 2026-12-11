@@ -644,10 +644,40 @@ impl ScrollStats {
 }
 
 /// Walk an [`AppTree`] and flatten it into lines + a unified list of
-/// interactive controls for the terminal renderer.
+/// interactive controls for the terminal renderer, with no real terminal
+/// width to negotiate a `Table`'s columns against (#274 review round 7).
+///
+/// This is the pre-`Table` (#274) entry point, preserved with its
+/// original four-argument signature rather than folding `term_width`
+/// into it directly — adding a required parameter to a `pub` function
+/// is a breaking change for any downstream caller, even one whose own
+/// tree never renders a `Table` at all and so has no `term_width` to
+/// give. [`walk_tree_with_width`] is the width-aware variant a caller
+/// that *does* render a `Table` — this crate's own `high_level.rs`
+/// included — should call instead. A tree with a `Table`, walked
+/// through this entry point, still renders (`push_table_lines` degrades
+/// to `usize::MAX` — effectively "don't narrow the columns at all"
+/// rather than clamp against a width nobody provided), just without
+/// AC #3's "never overflows the terminal" guarantee, since there's no
+/// terminal width here to guarantee it against.
 ///
 /// See [`ScrollStats`] for what the return value reports.
 pub fn walk_tree(
+    tree: &AppTree,
+    layout: &mut Vec<Line>,
+    selectables: &mut Vec<Selectable>,
+    scroll: ScrollWindow,
+) -> ScrollStats {
+    walk_tree_with_width(tree, layout, selectables, scroll, usize::MAX)
+}
+
+/// [`walk_tree`]'s width-aware variant (#274 review round 7) — the one
+/// callers that render a `Table` should use, so `push_table_lines` can
+/// negotiate its columns against the real terminal width (AC #3: "never
+/// overflows the terminal").
+///
+/// See [`ScrollStats`] for what the return value reports.
+pub fn walk_tree_with_width(
     tree: &AppTree,
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
@@ -1346,16 +1376,25 @@ fn display_width(s: &str) -> usize {
 }
 
 /// One extended grapheme cluster's terminal display width (#274 review
-/// round 6). A cluster of exactly one codepoint is just that codepoint's
-/// own [`UnicodeWidthChar::width`]. A multi-codepoint cluster is either:
-/// an explicit text-presentation selector (`U+FE0E`) forcing narrow (1);
-/// an ordinary base glyph plus a zero-width *combining* mark, which
-/// keeps the base's own width; or an emoji-forming join (a trailing
-/// variation selector `U+FE0F`, a `U+200D` ZWJ joining two emoji, a
-/// skin-tone modifier, or a flag's regional-indicator pair) — every
-/// terminal this project targets paints any of those as one
-/// double-width glyph, regardless of what its individual codepoints
-/// would sum to on their own.
+/// round 6, generalized in round 7). A cluster of exactly one codepoint
+/// is just that codepoint's own [`UnicodeWidthChar::width`]. A
+/// multi-codepoint cluster is either: an explicit text-presentation
+/// selector (`U+FE0E`) forcing narrow (1); an emoji-forming join (a
+/// trailing variation selector `U+FE0F`, a `U+200D` ZWJ joining two
+/// emoji, a skin-tone modifier, or a flag's regional-indicator pair,
+/// every terminal this project targets paints as one double-width
+/// glyph, regardless of what its individual codepoints would sum to);
+/// or anything else — a bare combining accent, *or* a script like Thai
+/// or Devanagari where a "combining" vowel sign still carries its own
+/// nonzero display width (round 7: `"กำ"`/`"का"` each form one grapheme
+/// cluster but measure 2 columns, not 1 — round 6's version kept only
+/// the base codepoint's own width here and silently dropped every
+/// trailing one, assuming every non-emoji multi-codepoint cluster was a
+/// zero-width accent on a base, which isn't true in general). Summing
+/// every codepoint's own `UnicodeWidthChar::width` (equivalent to
+/// `UnicodeWidthStr::width` on the whole cluster) covers both: a
+/// truly zero-width accent contributes 0 either way, and a
+/// nonzero-width combining mark now actually counts.
 fn grapheme_width(g: &str) -> usize {
     let mut chars = g.chars();
     let Some(first) = chars.next() else {
@@ -1376,7 +1415,9 @@ fn grapheme_width(g: &str) -> usize {
     if chars.any(is_emoji_join) {
         2
     } else {
-        UnicodeWidthChar::width(first).unwrap_or(0)
+        g.chars()
+            .map(|c| UnicodeWidthChar::width(c).unwrap_or(0))
+            .sum()
     }
 }
 
@@ -1545,7 +1586,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -1575,7 +1616,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -1597,7 +1638,7 @@ mod tests {
         let mut app = Mikui::new().child(Text::new("hp: 100"));
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -1613,7 +1654,7 @@ mod tests {
         app.tree_mut().set_opacity(text_id, 1.0);
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -1631,7 +1672,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -1663,7 +1704,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -1715,7 +1756,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -1800,7 +1841,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -1835,7 +1876,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -1864,7 +1905,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -1892,7 +1933,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -1936,7 +1977,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -1984,7 +2025,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2027,7 +2068,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2067,7 +2108,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2115,7 +2156,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2154,7 +2195,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2200,7 +2241,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2233,7 +2274,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2266,7 +2307,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2294,7 +2335,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2314,7 +2355,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_list_item_actions_round_trip_through_walk_tree() {
+    fn menu_list_item_actions_round_trip_through_walk_tree_with_width() {
         let fired = Rc::new(Cell::new(None));
         let fired_in = Rc::clone(&fired);
 
@@ -2327,7 +2368,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2361,7 +2402,7 @@ mod tests {
             page_lines: 10,
             ..ScrollWindow::default()
         };
-        let stats = walk_tree(app.tree(), &mut layout, &mut selectables, scroll, 80);
+        let stats = walk_tree_with_width(app.tree(), &mut layout, &mut selectables, scroll, 80);
 
         assert_eq!(stats.max_total_pages, 1);
         assert_eq!(selectables.len(), 2, "both buttons fit on the one page");
@@ -2392,7 +2433,7 @@ mod tests {
         let app = build();
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        let stats = walk_tree(
+        let stats = walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2422,7 +2463,7 @@ mod tests {
         let app = build();
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2459,7 +2500,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        let stats = walk_tree(
+        let stats = walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2521,7 +2562,8 @@ mod tests {
         let app = build();
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        let stats = walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(0), 80);
+        let stats =
+            walk_tree_with_width(app.tree(), &mut layout, &mut selectables, scroll_of(0), 80);
 
         // Exactly one `ScrollIndicator` (the outer area's own) — the inner
         // area must not produce a second one of its own.
@@ -2541,7 +2583,7 @@ mod tests {
         let app = build();
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(1), 80);
+        walk_tree_with_width(app.tree(), &mut layout, &mut selectables, scroll_of(1), 80);
 
         let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
         assert_eq!(
@@ -2586,7 +2628,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2623,7 +2665,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2652,7 +2694,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2663,6 +2705,73 @@ mod tests {
         assert!(
             layout.contains(&Line::TableRow("[Edit]".into())),
             "expected the button to flatten to bracketed text, got {layout:?}"
+        );
+    }
+
+    #[test]
+    fn walk_tree_preserves_its_pre_table_four_argument_entry_point() {
+        // #274 review round 7: adding a required `term_width` parameter
+        // to the public `walk_tree` broke every downstream caller that
+        // never renders a `Table` at all — even one that correctly
+        // upgrades across this crate's version, since Rust has no way
+        // to default a new required parameter for an existing call
+        // site. `walk_tree` must keep its original four-argument
+        // signature; `walk_tree_with_width` is the new width-aware
+        // variant a `Table`-rendering caller opts into instead.
+        use mikui_core::components::Badge;
+
+        let app = Mikui::new().child(Badge::new("v1.0"));
+        let mut via_four_arg_layout = Vec::new();
+        let mut via_four_arg_selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut via_four_arg_layout,
+            &mut via_four_arg_selectables,
+            ScrollWindow::default(),
+        );
+
+        let mut via_width_layout = Vec::new();
+        let mut via_width_selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut via_width_layout,
+            &mut via_width_selectables,
+            ScrollWindow::default(),
+            usize::MAX,
+        );
+
+        assert_eq!(
+            via_four_arg_layout, via_width_layout,
+            "the four-argument entry point must behave exactly like the \
+             width-aware one given no real terminal width to negotiate \
+             against"
+        );
+    }
+
+    #[test]
+    fn walk_tree_renders_a_table_unclamped_when_given_no_term_width() {
+        // #274 review round 7: a caller using the preserved four-argument
+        // `walk_tree` has no `term_width` to give at all — a `Table` in
+        // its tree must still render (just without AC #3's "never
+        // overflows the terminal" guarantee, since there's no terminal
+        // width here to guarantee it against), not panic or silently
+        // disappear.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let app = Mikui::new()
+            .child(Table::new().row(CoreTableRow::new().cell(TableCell::text("hello"))));
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        assert!(
+            layout.iter().any(|l| matches!(l, Line::TableRow(_))),
+            "a Table must still render through the four-argument entry \
+             point, layout={layout:?}"
         );
     }
 
@@ -2705,7 +2814,7 @@ mod tests {
             let app = build();
             let mut layout = Vec::new();
             let mut selectables = Vec::new();
-            walk_tree(
+            walk_tree_with_width(
                 app.tree(),
                 &mut layout,
                 &mut selectables,
@@ -2754,7 +2863,7 @@ mod tests {
             let app = build();
             let mut layout = Vec::new();
             let mut selectables = Vec::new();
-            walk_tree(
+            walk_tree_with_width(
                 app.tree(),
                 &mut layout,
                 &mut selectables,
@@ -2787,6 +2896,22 @@ mod tests {
         assert_eq!(display_width("👩‍💻"), 2);
         assert_eq!(display_width("👍🏽"), 2);
         assert_eq!(display_width("👩‍💻👍🏽"), 4);
+    }
+
+    #[test]
+    fn display_width_sums_every_codepoint_in_a_non_emoji_multi_codepoint_cluster() {
+        // #274 review round 7: round 6's fix assumed every non-emoji
+        // multi-codepoint grapheme cluster was a base glyph plus a
+        // zero-width combining accent, and kept only the base's own
+        // width -- but Thai's "กำ" (KO KAI + SARA AM) and Devanagari's
+        // "का" (KA + vowel sign AA) each form one grapheme cluster
+        // whose *second* codepoint still carries its own nonzero
+        // display width under `unicode-width`'s own tables, same as
+        // plain `UnicodeWidthStr::width` already reports for them.
+        // Dropping it undercounted both as 1 column instead of 2,
+        // letting fitted rows drift past the terminal width.
+        assert_eq!(display_width("กำ"), 2);
+        assert_eq!(display_width("का"), 2);
     }
 
     #[test]
@@ -2831,7 +2956,7 @@ mod tests {
             let app = build();
             let mut layout = Vec::new();
             let mut selectables = Vec::new();
-            walk_tree(
+            walk_tree_with_width(
                 app.tree(),
                 &mut layout,
                 &mut selectables,
@@ -2860,7 +2985,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2894,7 +3019,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2930,7 +3055,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -2990,7 +3115,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -3053,7 +3178,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -3107,7 +3232,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -3171,7 +3296,7 @@ mod tests {
         for (page, expected_labels) in [(0, ["A", "B"]), (1, ["C", "D"])] {
             let mut layout = Vec::new();
             let mut selectables = Vec::new();
-            walk_tree(
+            walk_tree_with_width(
                 app.tree(),
                 &mut layout,
                 &mut selectables,
@@ -3225,7 +3350,7 @@ mod tests {
         let app = build();
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(0), 80);
+        walk_tree_with_width(app.tree(), &mut layout, &mut selectables, scroll_of(0), 80);
         assert_eq!(
             layout
                 .iter()
@@ -3248,7 +3373,7 @@ mod tests {
         let app = build();
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(1), 80);
+        walk_tree_with_width(app.tree(), &mut layout, &mut selectables, scroll_of(1), 80);
         let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
         assert_eq!(labels, vec!["C", "D"], "page 2 must show only C, D");
         let checked: Vec<bool> = selectables
@@ -3293,7 +3418,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -3371,7 +3496,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        walk_tree_with_width(
             app.tree(),
             &mut layout,
             &mut selectables,
