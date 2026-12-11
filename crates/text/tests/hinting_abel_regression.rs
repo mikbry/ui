@@ -141,34 +141,62 @@ const MERGE_DISTANCE_PX: f32 = 0.3;
 /// never adds, removes, or reorders commands, so position is stable across
 /// the hint) instead of only the flat, order-losing list of touched values.
 fn on_curve_ys_with_touched(outline: &GlyphOutline) -> Vec<(f32, bool)> {
-    let mut points: Vec<(f32, bool)> = Vec::new();
+    // `(y, x, touched)` — `x` rides along only so the closing-repeat check
+    // below can compare a full point, not just this axis's coordinate;
+    // dropped before returning.
+    let mut points: Vec<(f32, f32, bool)> = Vec::new();
     let mut contour_start = 0usize;
-    let flush = |points: &mut Vec<(f32, bool)>, contour_start: usize| {
-        let n = points.len() - contour_start;
-        if n == 0 {
+    let flush = |points: &mut Vec<(f32, f32, bool)>, contour_start: usize| {
+        let total = points.len() - contour_start;
+        if total == 0 {
             return;
+        }
+        // Mirrors `hinting.rs`'s own `touched_on_curve`: a decoded contour's
+        // trailing on-curve point(s) can be an exact repeat of its own
+        // start (`emit_contour` closes a contour by re-emitting the
+        // start's own coordinates as one last on-curve point before
+        // `Close`) — drop every trailing repeat before computing cyclic
+        // neighbours, then give each dropped repeat the same touched
+        // status as the start. A repeat must match the start on *both*
+        // axes — matching only this function's own axis isn't enough to
+        // tell a genuine repeat from two unrelated points that happen to
+        // share one coordinate.
+        let (first_y, first_x, _) = points[contour_start];
+        let mut n = total;
+        while n > 1 {
+            let (y, x, _) = points[contour_start + n - 1];
+            if y != first_y || x != first_x {
+                break;
+            }
+            n -= 1;
         }
         if n == 1 {
-            points[contour_start].1 = true;
-            return;
+            points[contour_start].2 = true;
+        } else {
+            let ys: Vec<f32> = points[contour_start..contour_start + n]
+                .iter()
+                .map(|&(y, _, _)| y)
+                .collect();
+            for i in 0..n {
+                let prev = ys[(i + n - 1) % n];
+                let next = ys[(i + 1) % n];
+                let y = ys[i];
+                points[contour_start + i].2 = (y >= prev && y >= next) || (y <= prev && y <= next);
+            }
         }
-        let ys: Vec<f32> = points[contour_start..].iter().map(|&(y, _)| y).collect();
-        for i in 0..n {
-            let prev = ys[(i + n - 1) % n];
-            let next = ys[(i + 1) % n];
-            let y = ys[i];
-            points[contour_start + i].1 = (y >= prev && y >= next) || (y <= prev && y <= next);
+        for i in n..total {
+            points[contour_start + i].2 = points[contour_start].2;
         }
     };
     for cmd in &outline.commands {
         match *cmd {
-            OutlineCommand::MoveTo { y, .. } => {
+            OutlineCommand::MoveTo { x, y } => {
                 flush(&mut points, contour_start);
                 contour_start = points.len();
-                points.push((y, false));
+                points.push((y, x, false));
             }
-            OutlineCommand::LineTo { y, .. } | OutlineCommand::QuadTo { y, .. } => {
-                points.push((y, false));
+            OutlineCommand::LineTo { x, y } | OutlineCommand::QuadTo { x, y, .. } => {
+                points.push((y, x, false));
             }
             OutlineCommand::Close => {}
             _ => unreachable!("outline decoder only ever emits the four variants above"),
@@ -176,6 +204,9 @@ fn on_curve_ys_with_touched(outline: &GlyphOutline) -> Vec<(f32, bool)> {
     }
     flush(&mut points, contour_start);
     points
+        .into_iter()
+        .map(|(y, _, touched)| (y, touched))
+        .collect()
 }
 
 /// For every pair of touched points more than [`MERGE_DISTANCE_PX`] apart in
@@ -278,20 +309,29 @@ fn normal_mode_preserves_stem_width_where_light_independently_rounds_it_wrong() 
     let face = face();
     let units_per_em = face.units_per_em() as f32;
 
-    // `B`'s own two fixtures are the two cases the #261 follow-up scope
-    // named directly: 8px's (0, 123) is the give-up-pair case (two of
-    // `B`'s nine touched heights land too close together for independent
-    // rounding, so `Light` leaves one raw rather than risk a collision);
-    // 9px's (1311, 1434) is the pinned/non-pinned-neighbor-drift case (the
-    // non-pinned edge sits far enough from `B`'s own cap-height pin that
-    // `Light`'s independent rounding doesn't preserve the stem's width).
+    // `B`'s own 8px/9px fixtures (the two cases the #261 follow-up scope
+    // named directly) no longer belong here: a later review found that
+    // every one of `B`'s three contours closes by re-emitting its own
+    // start point's coordinates as a trailing on-curve repeat, and each
+    // repeat spuriously touched its contour's start (352, 465, and 1081 —
+    // fixed in `touched_on_curve`, see its own doc comment). Those three
+    // spurious levels happened to be exactly what crowded `B`'s 8px/9px
+    // axes enough to make `Light`'s independent rounding fail — so,
+    // post-fix, `Light` now resolves both fixtures correctly on its own
+    // and neither demonstrates `Normal`'s benefit any more (`B`'s 8px/9px
+    // cases are still checked below, just without that no-longer-true
+    // claim). `e`'s 9px and `9`'s 7.9px fixtures replace them here:
+    // genuine 96/123 font-unit stems where `Light` still gives up on one
+    // touched height (leaving it at its raw, un-snapped position) rather
+    // than risk a collision, while `Normal`'s stem pairing resolves both
+    // ends to the same preserved width.
     let cases: [(char, f32, f32, f32); 6] = [
         ('H', 20.0, 655.0, 778.0),
         ('F', 24.0, 1311.0, 1434.0),
         ('E', 24.0, 1311.0, 1434.0),
         ('Z', 24.0, 1311.0, 1434.0),
-        ('B', 8.0, 0.0, 123.0),
-        ('B', 9.0, 1311.0, 1434.0),
+        ('e', 9.0, 502.0, 598.0),
+        ('9', 7.9, 569.0, 692.0),
     ];
 
     for (ch, size_px, bottom_y, top_y) in cases {
@@ -341,6 +381,37 @@ fn normal_mode_preserves_stem_width_where_light_independently_rounds_it_wrong() 
         assert!(
             (normal_gap_px - expected_width_px).abs() < 1e-3,
             "{ch:?} at {size_px}px: Normal's stem gap is {normal_gap_px}px, expected \
+             exactly {expected_width_px}px (max(1, round({true_width_px})))"
+        );
+    }
+
+    // `B`'s own 8px (0, 123) and 9px (1311, 1434) fixtures — the two
+    // cases the #261 follow-up scope named directly — no longer belong in
+    // the loop above (see its own comment for why), but `Normal` must
+    // still preserve their stem width even though `Light` now does too.
+    for (size_px, bottom_y, top_y) in [(8.0_f32, 0.0, 123.0), (9.0, 1311.0, 1434.0)] {
+        let scale = size_px / units_per_em;
+        let glyph_id = face.glyph_index('B').expect("Abel must map 'B'");
+        let outline = face.glyph_outline(glyph_id).expect("'B' must decode");
+        let true_width_px = (top_y - bottom_y) * scale;
+        let expected_width_px = true_width_px.round().max(1.0);
+
+        let normal = mikui_text::hint_outline(&outline, scale, HintingMode::Normal);
+        let normal_ys = on_curve_ys(&normal);
+        let original_ys = on_curve_ys(&outline);
+        let bottom_idx = original_ys
+            .iter()
+            .position(|&y| (y - bottom_y).abs() < 1e-3)
+            .unwrap_or_else(|| panic!("'B': expected {bottom_y} among its own on-curve points"));
+        let top_idx = original_ys
+            .iter()
+            .position(|&y| (y - top_y).abs() < 1e-3)
+            .unwrap_or_else(|| panic!("'B': expected {top_y} among its own on-curve points"));
+
+        let normal_gap_px = (normal_ys[top_idx] - normal_ys[bottom_idx]).abs() * scale;
+        assert!(
+            (normal_gap_px - expected_width_px).abs() < 1e-3,
+            "'B' at {size_px}px: Normal's stem gap is {normal_gap_px}px, expected \
              exactly {expected_width_px}px (max(1, round({true_width_px})))"
         );
     }
@@ -494,40 +565,66 @@ fn on_curve_xs(outline: &GlyphOutline) -> Vec<f32> {
 /// relative to its contour's nearest on-curve neighbours — the x-axis
 /// mirror of [`on_curve_ys_with_touched`].
 fn on_curve_xs_with_touched(outline: &GlyphOutline) -> Vec<(f32, bool)> {
-    let mut points: Vec<(f32, bool)> = Vec::new();
+    // `(x, y, touched)` — `y` rides along only so the closing-repeat check
+    // below can compare a full point, not just this axis's coordinate;
+    // dropped before returning.
+    let mut points: Vec<(f32, f32, bool)> = Vec::new();
     let mut contour_start = 0usize;
-    let flush = |points: &mut Vec<(f32, bool)>, contour_start: usize| {
-        let n = points.len() - contour_start;
-        if n == 0 {
+    let flush = |points: &mut Vec<(f32, f32, bool)>, contour_start: usize| {
+        let total = points.len() - contour_start;
+        if total == 0 {
             return;
+        }
+        // Mirrors `hinting.rs`'s own `touched_on_curve` — see the y-axis
+        // [`on_curve_ys_with_touched`] above for why the trailing repeat
+        // of the contour's own start (matched on *both* axes) must be
+        // dropped before computing cyclic neighbours.
+        let (first_x, first_y, _) = points[contour_start];
+        let mut n = total;
+        while n > 1 {
+            let (x, y, _) = points[contour_start + n - 1];
+            if x != first_x || y != first_y {
+                break;
+            }
+            n -= 1;
         }
         if n == 1 {
-            points[contour_start].1 = true;
-            return;
+            points[contour_start].2 = true;
+        } else {
+            let xs: Vec<f32> = points[contour_start..contour_start + n]
+                .iter()
+                .map(|&(x, _, _)| x)
+                .collect();
+            for i in 0..n {
+                let prev = xs[(i + n - 1) % n];
+                let next = xs[(i + 1) % n];
+                let x = xs[i];
+                points[contour_start + i].2 = (x >= prev && x >= next) || (x <= prev && x <= next);
+            }
         }
-        let xs: Vec<f32> = points[contour_start..].iter().map(|&(x, _)| x).collect();
-        for i in 0..n {
-            let prev = xs[(i + n - 1) % n];
-            let next = xs[(i + 1) % n];
-            let x = xs[i];
-            points[contour_start + i].1 = (x >= prev && x >= next) || (x <= prev && x <= next);
+        for i in n..total {
+            points[contour_start + i].2 = points[contour_start].2;
         }
     };
     for cmd in &outline.commands {
         match *cmd {
-            OutlineCommand::MoveTo { x, .. } => {
+            OutlineCommand::MoveTo { x, y } => {
                 flush(&mut points, contour_start);
                 contour_start = points.len();
-                points.push((x, false));
+                points.push((x, y, false));
             }
-            OutlineCommand::LineTo { x, .. } | OutlineCommand::QuadTo { x, .. } => {
-                points.push((x, false));
+            OutlineCommand::LineTo { x, y } | OutlineCommand::QuadTo { x, y, .. } => {
+                points.push((x, y, false));
             }
             OutlineCommand::Close => {}
             _ => unreachable!("outline decoder only ever emits the four variants above"),
         }
     }
     flush(&mut points, contour_start);
+    let points: Vec<(f32, bool)> = points
+        .into_iter()
+        .map(|(x, _, touched)| (x, touched))
+        .collect();
     points
 }
 
@@ -655,4 +752,74 @@ fn every_hinting_mode_pair_produces_a_measurably_different_outline() {
             );
         }
     }
+}
+
+/// A fourth review's own repro: `'0'`'s inner bowl has two symmetric
+/// points — left and right, both at the same original height — and
+/// `'0'`'s own glyf contours each close by re-emitting their start
+/// point's coordinates as one last on-curve point before `Close` (see
+/// `hinting.rs`'s own `touched_on_curve` doc comment). Treated as a
+/// second, genuinely distinct cyclic neighbour instead of a repeat of the
+/// start, that closing point could corrupt which of its contour's real
+/// points registered as a touched extremum, so the left and right bowl
+/// points — nominally the exact same height — resolved to two different
+/// snapped rows instead of staying tied.
+#[test]
+fn hinting_keeps_a_symmetric_inner_bowl_pair_tied() {
+    let face = face();
+    let units_per_em = face.units_per_em() as f32;
+    let size_px = 16.0_f32;
+    let scale = size_px / units_per_em;
+    let glyph_id = face.glyph_index('0').expect("Abel has '0'");
+    let outline = face.glyph_outline(glyph_id).expect("'0' decodes");
+
+    let original_xs = on_curve_xs(&outline);
+    let original_ys = on_curve_ys(&outline);
+    // '0' has outer-contour points at the same height too (the 'O' shape's
+    // own left/right top), plus the inner bowl's own closing-duplicate
+    // repeat of its start (see this test's own doc comment) — narrow down
+    // to the inner bowl's left (x=272) and right (x=780) points
+    // specifically, by their first (non-duplicate) occurrence.
+    let bowl_indices: Vec<usize> = [272.0_f32, 780.0_f32]
+        .iter()
+        .map(|&bowl_x| {
+            original_xs
+                .iter()
+                .zip(original_ys.iter())
+                .position(|(&x, &y)| x == bowl_x && (y - 1102.0).abs() < 1e-3)
+                .unwrap_or_else(|| {
+                    panic!("expected an on-curve point at (x={bowl_x}, y=1102) in Abel's '0'")
+                })
+        })
+        .collect();
+
+    // The right bowl point's own contour closes by re-emitting it as a
+    // trailing on-curve repeat before `Close` — find that repeat (the
+    // next x=780/y=1102 point after the one already found above) to
+    // confirm the fix's other half: closure is preserved, so the repeat
+    // must still land exactly where the point it repeats does.
+    let right_repeat_idx = original_xs
+        .iter()
+        .zip(original_ys.iter())
+        .enumerate()
+        .skip(bowl_indices[1] + 1)
+        .find(|&(_, (&x, &y))| x == 780.0 && (y - 1102.0).abs() < 1e-3)
+        .map(|(i, _)| i)
+        .expect("expected '0's inner bowl to close with a repeat of its own start");
+
+    let hinted = mikui_text::hint_outline(&outline, scale, HintingMode::Normal);
+    let hinted_ys = on_curve_ys(&hinted);
+    let (left, right) = (hinted_ys[bowl_indices[0]], hinted_ys[bowl_indices[1]]);
+    assert!(
+        (left - right).abs() < 1e-3,
+        "'0' at {size_px}px, Normal: inner bowl's symmetric points (originally \
+         both at y=1102) hinted to {left} and {right} — a {}px asymmetry that \
+         shouldn't exist",
+        (left - right).abs() * scale
+    );
+    assert_eq!(
+        hinted_ys[right_repeat_idx], right,
+        "'0' at {size_px}px, Normal: the inner bowl's closing repeat of its \
+         own start must stay tied to the point it repeats"
+    );
 }

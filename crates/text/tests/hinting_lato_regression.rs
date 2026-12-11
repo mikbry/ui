@@ -60,9 +60,9 @@ fn on_curve_xs(outline: &GlyphOutline) -> Vec<f32> {
 /// `hinting_abel_regression.rs`'s own `on_curve_ys_with_touched`.
 fn on_curve_ys_with_touched(outline: &GlyphOutline) -> Vec<(f32, bool)> {
     touched_points(outline, |cmd| match *cmd {
-        OutlineCommand::MoveTo { y, .. }
-        | OutlineCommand::LineTo { y, .. }
-        | OutlineCommand::QuadTo { y, .. } => Some(y),
+        OutlineCommand::MoveTo { x, y }
+        | OutlineCommand::LineTo { x, y }
+        | OutlineCommand::QuadTo { x, y, .. } => Some((y, x)),
         OutlineCommand::Close => None,
         _ => unreachable!("outline decoder only ever emits the four variants above"),
     })
@@ -72,9 +72,9 @@ fn on_curve_ys_with_touched(outline: &GlyphOutline) -> Vec<(f32, bool)> {
 /// mirrors `hinting_abel_regression.rs`'s own `on_curve_xs_with_touched`.
 fn on_curve_xs_with_touched(outline: &GlyphOutline) -> Vec<(f32, bool)> {
     touched_points(outline, |cmd| match *cmd {
-        OutlineCommand::MoveTo { x, .. }
-        | OutlineCommand::LineTo { x, .. }
-        | OutlineCommand::QuadTo { x, .. } => Some(x),
+        OutlineCommand::MoveTo { x, y }
+        | OutlineCommand::LineTo { x, y }
+        | OutlineCommand::QuadTo { x, y, .. } => Some((x, y)),
         OutlineCommand::Close => None,
         _ => unreachable!("outline decoder only ever emits the four variants above"),
     })
@@ -82,27 +82,55 @@ fn on_curve_xs_with_touched(outline: &GlyphOutline) -> Vec<(f32, bool)> {
 
 /// Shared traversal/touch logic behind [`on_curve_ys_with_touched`] and
 /// [`on_curve_xs_with_touched`], parameterized over which axis to read.
+/// `axis` returns `(primary, secondary)` — the coordinate this call
+/// reports touch status for, and the other one, carried along only so a
+/// closing repeat can be matched on the full point (see below).
 fn touched_points(
     outline: &GlyphOutline,
-    axis: impl Fn(&OutlineCommand) -> Option<f32>,
+    axis: impl Fn(&OutlineCommand) -> Option<(f32, f32)>,
 ) -> Vec<(f32, bool)> {
-    let mut points: Vec<(f32, bool)> = Vec::new();
+    let mut points: Vec<(f32, f32, bool)> = Vec::new();
     let mut contour_start = 0usize;
-    let flush = |points: &mut Vec<(f32, bool)>, contour_start: usize| {
-        let n = points.len() - contour_start;
-        if n == 0 {
+    let flush = |points: &mut Vec<(f32, f32, bool)>, contour_start: usize| {
+        let total = points.len() - contour_start;
+        if total == 0 {
             return;
+        }
+        // Mirrors `hinting.rs`'s own `touched_on_curve`: a decoded
+        // contour's trailing on-curve point(s) can be an exact repeat of
+        // its own start (`emit_contour` closes a contour by re-emitting
+        // the start's own coordinates as one last on-curve point before
+        // `Close`) — drop every trailing repeat before computing cyclic
+        // neighbours, then give each dropped repeat the same touched
+        // status as the start. A repeat must match the start on *both*
+        // axes — matching only this call's own axis isn't enough to tell
+        // a genuine repeat from two unrelated points that happen to share
+        // one coordinate.
+        let (first_primary, first_secondary, _) = points[contour_start];
+        let mut n = total;
+        while n > 1 {
+            let (primary, secondary, _) = points[contour_start + n - 1];
+            if primary != first_primary || secondary != first_secondary {
+                break;
+            }
+            n -= 1;
         }
         if n == 1 {
-            points[contour_start].1 = true;
-            return;
+            points[contour_start].2 = true;
+        } else {
+            let vs: Vec<f32> = points[contour_start..contour_start + n]
+                .iter()
+                .map(|&(v, _, _)| v)
+                .collect();
+            for i in 0..n {
+                let prev = vs[(i + n - 1) % n];
+                let next = vs[(i + 1) % n];
+                let v = vs[i];
+                points[contour_start + i].2 = (v >= prev && v >= next) || (v <= prev && v <= next);
+            }
         }
-        let vs: Vec<f32> = points[contour_start..].iter().map(|&(v, _)| v).collect();
-        for i in 0..n {
-            let prev = vs[(i + n - 1) % n];
-            let next = vs[(i + 1) % n];
-            let v = vs[i];
-            points[contour_start + i].1 = (v >= prev && v >= next) || (v <= prev && v <= next);
+        for i in n..total {
+            points[contour_start + i].2 = points[contour_start].2;
         }
     };
     for cmd in &outline.commands {
@@ -110,11 +138,15 @@ fn touched_points(
             flush(&mut points, contour_start);
             contour_start = points.len();
         }
-        if let Some(v) = axis(cmd) {
-            points.push((v, false));
+        if let Some((primary, secondary)) = axis(cmd) {
+            points.push((primary, secondary, false));
         }
     }
     flush(&mut points, contour_start);
+    let points: Vec<(f32, bool)> = points
+        .into_iter()
+        .map(|(primary, _, touched)| (primary, touched))
+        .collect();
     points
 }
 

@@ -350,7 +350,7 @@ impl Contour {
             }
         }
 
-        let touched = touched_on_curve(&ys, &on_curve);
+        let touched = touched_on_curve(&xs, &ys, &on_curve);
         Self {
             slots,
             xs,
@@ -442,12 +442,16 @@ impl Contour {
 /// below every on-curve point around it without the curve itself ever
 /// reaching that height, so touching it directly can snap a feature to a
 /// height nothing in the rendered outline actually has.
-fn touched_on_curve(ys: &[f32], on_curve: &[bool]) -> Vec<bool> {
+///
+/// `xs` is only used to confirm a trailing on-curve point truly duplicates
+/// the contour's own start (see below) — the touch rule itself stays
+/// y-only, so a caller hinting x (via [`swap_xy`]'s transpose) gets the
+/// identical logic with the axes swapped.
+fn touched_on_curve(xs: &[f32], ys: &[f32], on_curve: &[bool]) -> Vec<bool> {
     let n = ys.len();
     let mut touched = vec![false; n];
-    let on_curve_indices: Vec<usize> = (0..n).filter(|&i| on_curve[i]).collect();
-    let m = on_curve_indices.len();
-    if m == 0 {
+    let mut on_curve_indices: Vec<usize> = (0..n).filter(|&i| on_curve[i]).collect();
+    if on_curve_indices.is_empty() {
         // Degenerate (shouldn't occur for a well-formed decoded outline —
         // `SfntFace::glyph_outline`'s `emit_contour` always synthesizes a
         // real on-curve point at an implied off-curve/off-curve midpoint),
@@ -456,15 +460,49 @@ fn touched_on_curve(ys: &[f32], on_curve: &[bool]) -> Vec<bool> {
         // here since there is no real anchor to interpolate between.
         return vec![true; n];
     }
+
+    // `emit_contour` closes a contour by re-emitting its own start point's
+    // exact coordinates as one last on-curve `LineTo`/`QuadTo` before
+    // `Close`, rather than leaving the implicit wrap-around to close it —
+    // and, depending on which point in the raw `glyf` data it picked as
+    // the start, that closing point can end up repeated more than once.
+    // Treated as distinct cyclic neighbours, extrema detection sees each
+    // repeat as if it were a second, genuinely separate vertex sitting
+    // right next to the start — so the start's own "previous" neighbour
+    // becomes a repeat of *itself* instead of the contour's true
+    // geometric predecessor, and a perfectly symmetric pair of points can
+    // come out of hinting at two different heights purely from the repeat
+    // (a fourth 2026-12 review's own repro: Abel-Regular's '0' at 16px,
+    // `Normal` — the inner bowl's symmetric left/right top points, both at
+    // font-unit 1102 originally, end up 0.677px apart post-hint). Drop
+    // every trailing repeat of the start's own coordinates before
+    // computing neighbours, then give each dropped repeat the exact same
+    // touched status as the start — they're the same geometric vertex and
+    // must end up at the same hinted height.
+    let first = on_curve_indices[0];
+    let mut repeats = Vec::new();
+    while on_curve_indices.len() > 1 {
+        let last = *on_curve_indices.last().expect("checked len() > 1 above");
+        if last == first || xs[last] != xs[first] || ys[last] != ys[first] {
+            break;
+        }
+        repeats.push(last);
+        on_curve_indices.pop();
+    }
+
+    let m = on_curve_indices.len();
     if m == 1 {
         touched[on_curve_indices[0]] = true;
-        return touched;
+    } else {
+        for (k, &idx) in on_curve_indices.iter().enumerate() {
+            let prev = ys[on_curve_indices[(k + m - 1) % m]];
+            let next = ys[on_curve_indices[(k + 1) % m]];
+            let y = ys[idx];
+            touched[idx] = (y >= prev && y >= next) || (y <= prev && y <= next);
+        }
     }
-    for (k, &idx) in on_curve_indices.iter().enumerate() {
-        let prev = ys[on_curve_indices[(k + m - 1) % m]];
-        let next = ys[on_curve_indices[(k + 1) % m]];
-        let y = ys[idx];
-        touched[idx] = (y >= prev && y >= next) || (y <= prev && y <= next);
+    for repeat in repeats {
+        touched[repeat] = touched[first];
     }
     touched
 }
