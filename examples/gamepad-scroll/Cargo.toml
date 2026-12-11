@@ -1,0 +1,18 @@
+[package]
+name = "gamepad-scroll"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Gamepad-driven ScrollArea, built on mikui-wgpu's public API only (#347)"
+
+[dependencies]
+# `default-features = false`: this example renders with the bitmap text lane
+# and needs no Slug fonts, so it skips `mikui-wgpu`'s default `slug` feature.
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
+mikui-core = { path = "../../crates/core" }
+mikui-runtime = { path = "../../crates/runtime" }
+# #347: the gamepad library lives in this example crate ONLY. Reading a
+# controller is a host decision — no `mikui-*` library crate depends on it.
+gilrs = "0.11"
+winit = { workspace = true }

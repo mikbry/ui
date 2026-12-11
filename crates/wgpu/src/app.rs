@@ -2161,6 +2161,48 @@ impl WgpuApp {
         true
     }
 
+    /// Every live `ScrollArea` the last rebuild walked, in document order
+    /// (outermost-first for nested areas) — the public counterpart of the
+    /// private hit-test list `WindowEvent::MouseWheel` routes through, for
+    /// a host that drives scrolling from outside the winit event stream
+    /// (a gamepad, a scripted tour, an accessibility bridge) and so has no
+    /// cursor to pick an area with. Pair with [`WgpuApp::scroll_area_by`].
+    /// Empty before the first rebuild. Generic: nothing here knows which
+    /// input device the host reads.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn scroll_area_ids(&self) -> Vec<NodeId> {
+        self.scroll_areas.iter().map(|&(id, _)| id).collect()
+    }
+
+    /// Scroll the `ScrollArea` `node` by `delta` logical pixels (positive
+    /// scrolls content up, i.e. reveals what is further down), then
+    /// rebuilds the scene and schedules a redraw — the same
+    /// offset-write + rebuild a `WindowEvent::MouseWheel` over that area
+    /// performs, minus the cursor hit-test. Returns `true` if the stored
+    /// offset changed; `false` for an unknown `node`, a non-finite
+    /// `delta`, or an offset already pinned at the top. The offset is
+    /// floored at zero here and clamped against the real content length
+    /// by the rebuild's `apply_scroll_offsets` pass, exactly like wheel
+    /// input.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn scroll_area_by(&mut self, node: NodeId, delta: f32) -> bool {
+        if !delta.is_finite() || !self.scroll_areas.iter().any(|&(id, _)| id == node) {
+            return false;
+        }
+        let current = self.scroll_offsets.get(&node).copied().unwrap_or(0.0);
+        let mut state = crate::scroll::ScrollState::new(f32::MAX / 4.0, 0.0);
+        state.scroll_to(current);
+        state.scroll_by(delta);
+        let new_offset = state.offset();
+        if (new_offset - current).abs() < f32::EPSILON {
+            return false;
+        }
+        self.scroll_offsets.insert(node, new_offset);
+        self.rebuild_scene_from_tree();
+        self.redraw_requested = true;
+        true
+    }
+
     /// Begin a scrollbar-thumb drag if `cursor` lands on a live
     /// `ScrollArea`'s painted thumb rect (#335), recomputing that rect
     /// via [`crate::components::scroll_area_regions`] — the same pure
@@ -7197,6 +7239,54 @@ mod tests {
             Some(beta_node),
             "hover must move to the newly-positioned button even though the mouse never moved"
         );
+    }
+
+    /// Host-driven scrolling (`scroll_area_ids` + `scroll_area_by`) writes
+    /// the same offset a wheel event would, without needing a cursor — the
+    /// seam `examples/gamepad-scroll` drives a `ScrollArea` through.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn scroll_area_by_scrolls_a_scroll_area_without_a_cursor() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea, View};
+
+        let core = CoreMikui::new().child(
+            ScrollArea::new().class("h-9").child(
+                View::new()
+                    .child(Button::new("Alpha"))
+                    .child(Button::new("Beta"))
+                    .child(Button::new("Gamma")),
+            ),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+
+        let ids = app.scroll_area_ids();
+        assert_eq!(ids.len(), 1, "one ScrollArea in the tree");
+        let id = ids[0];
+        assert_eq!(app.scroll_offsets.get(&id).copied().unwrap_or(0.0), 0.0);
+
+        assert!(!app.scroll_area_by(id, 0.0), "zero delta is a no-op");
+        assert!(
+            !app.scroll_area_by(id, f32::NAN),
+            "non-finite delta ignored"
+        );
+        assert!(!app.scroll_area_by(id, -10.0), "already pinned at the top");
+
+        assert!(app.scroll_area_by(id, 12.0));
+        let after = app.scroll_offsets.get(&id).copied().unwrap_or(0.0);
+        assert!(after > 0.0, "positive delta must scroll down, got {after}");
+        assert!(app.redraw_requested, "a scroll must schedule a redraw");
+
+        // Over-scroll is re-clamped by the rebuild, never left past the end.
+        assert!(app.scroll_area_by(id, 1.0e6));
+        let end = app.scroll_offsets.get(&id).copied().unwrap_or(0.0);
+        assert!(
+            end < 1.0e6,
+            "rebuild must clamp to the content length, got {end}"
+        );
+
+        assert!(app.scroll_area_by(id, -1.0e6));
+        assert_eq!(app.scroll_offsets.get(&id).copied().unwrap_or(0.0), 0.0);
     }
 
     /// #445 follow-up (codex review): same stationary-pointer shape as

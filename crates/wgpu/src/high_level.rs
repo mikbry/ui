@@ -470,8 +470,14 @@ impl Mikui {
     /// now apply the same selection instead of only the `core`-tree one.
     ///
     /// [`Renderer::render`]: crate::render::Renderer::render
+    ///
+    /// `pub` so a host that must own the winit event loop itself (to run
+    /// its own per-frame code — e.g. polling a gamepad, see
+    /// `examples/gamepad-scroll`) can take the fully configured
+    /// [`WgpuApp`] instead of calling [`Mikui::run`]. Generic: nothing
+    /// here is specific to any input device.
     #[cfg(not(target_arch = "wasm32"))]
-    fn into_app(mut self) -> WgpuApp {
+    pub fn into_app(mut self) -> WgpuApp {
         if let (Some(core), Some(registry)) = (self.core.take(), self.registry.take()) {
             // Retain an explicitly-supplied text system across `run` (#66) —
             // the declarative path must not silently swap in the bitmap default
