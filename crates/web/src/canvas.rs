@@ -2237,13 +2237,25 @@ impl CanvasApp {
                 // else would ever release it.
                 let _ = self.canvas.release_pointer_capture(pointer_id);
             }
+            // #581 review round 6: Escape must also close a focused,
+            // open `"select"` without committing its highlight —
+            // mirrors `WgpuApp::apply_escape_press`'s own
+            // `close_focused_open_select` call (native's doc explains
+            // why this is deliberately this method's job, not
+            // `apply_focused_custom_control_key`'s: that function only
+            // ever recognizes Space/Enter/Arrow for `"select"`, and
+            // never ran for Escape anyway, since this whole `if key ==
+            // Key::Escape` branch returns before reaching it). Doesn't
+            // touch `self.focused_node` — the trigger stays the
+            // keyboard-focus ring's target, same as native leaves it.
+            let select_closed = close_focused_open_select(self.core.tree_mut(), self.focused_node);
             let blurred = blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node);
             if blurred {
                 // #457: no fade to animate into idle chrome on an Escape blur.
                 self.focus_ring_fade_anchor_ms = None;
                 self.disarm_focus_ring_fade_frame();
             }
-            if blurred || drag_cancelled || was_armed {
+            if blurred || select_closed || drag_cancelled || was_armed {
                 event.prevent_default();
                 self.rebuild_and_render();
             }
@@ -3739,6 +3751,44 @@ fn apply_focused_textarea_key(
     true
 }
 
+/// Closes a focused, open `"select"` `Custom` node without committing
+/// its live highlight, via [`mikui_core::components::select::close`] —
+/// canvas's own counterpart of `WgpuApp::close_focused_open_select`
+/// (#581 review round 6: "WebGPU canvas Select cannot be dismissed with
+/// Escape"). Split out of [`apply_focused_custom_control_key`] for the
+/// same reason native's own doc gives: `CanvasApp::on_key_down`'s
+/// `Escape` branch (which must call this) returns well before reaching
+/// that function's own dispatch at all, and that function only ever
+/// recognizes Space/Enter/Arrow for `"select"` regardless. Doesn't
+/// touch the keyboard-focus ring — the trigger stays focused, only the
+/// list closes, same as native leaves it.
+///
+/// Returns `false` (nothing applied) when `focused` is `None`, the
+/// focused node isn't a `"select"`, or it isn't currently open —
+/// `close`'s own unconditional dirty-marking (see
+/// `select::activate_with`'s doc) only actually matters once this
+/// confirms there's a real open select to close.
+fn close_focused_open_select(tree: &mut AppTree, focused: Option<NodeId>) -> bool {
+    let Some(focused) = focused else {
+        return false;
+    };
+    let is_open_select = match tree.get(focused).map(|node| &node.kind) {
+        Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
+            props.get("open").and_then(|v| v.as_bool()).unwrap_or(false)
+        }
+        _ => false,
+    };
+    if !is_open_select {
+        return false;
+    }
+    let action_id = mikui_core::components::select::close(tree, focused);
+    if let Some(action_id) = action_id {
+        let mut ctx = tree.actions().fire(action_id);
+        let _ = ctx.drain_emitted();
+    }
+    true
+}
+
 /// Routes a real keyboard key to the keyboard-focused `checkbox`/
 /// `radio_group`/`select`/`tabs` `Custom` node's own tree-level
 /// write-back (#581 review round 5 — "WebGPU canvas omits keyboard
@@ -3762,9 +3812,10 @@ fn apply_focused_textarea_key(
 /// other backend); `select` Enter/Space confirms the highlight if open,
 /// else opens, and Arrow Down/Up moves the highlight if open, else opens
 /// (`select`'s own Escape-closes-if-open path is
-/// [`blur_focused_text_field`]'s/the confirm-dialog Escape handling's,
-/// not this function's — unaffected either way since `select` never
-/// drives `focused_text_field`).
+/// [`close_focused_open_select`]'s, not this function's — #581 review
+/// round 6 found this doc's own prior claim that Escape was already
+/// handled elsewhere was wrong: `CanvasApp::on_key_down`'s `Escape`
+/// branch returns before ever reaching this function at all).
 ///
 /// `repeat` suppresses `checkbox` Space and `select` Enter/Space — a
 /// held key auto-repeating would otherwise toggle/re-confirm on every OS
@@ -6277,6 +6328,83 @@ mod tests {
         );
     }
 
+    /// #581 review round 6: "WebGPU canvas Select cannot be dismissed
+    /// with Escape." [`close_focused_open_select`] is the function
+    /// `CanvasApp::on_key_down`'s `Escape` branch calls (added this
+    /// round) to actually close it — exercised directly here the same
+    /// way the surrounding `Escape`-branch tests already simulate that
+    /// branch's other constituent calls (see
+    /// `escape_clears_a_pending_text_field_drag_so_a_later_release_does_not_resurrect_it`
+    /// just above) rather than through a full `CanvasApp`/`KeyboardEvent`.
+    /// Mirrors native's own `select_keyboard_dispatch_opens_highlights_
+    /// confirms_and_escape_closes` test's own Escape half.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn close_focused_open_select_closes_an_open_select_without_changing_its_selection() {
+        use mikui_core::components::{Mikui as CoreMikui, Select};
+
+        let mut app = CoreMikui::new().child(Select::new().option("x").option("y").option("z"));
+        let select_id = app.tree().get(app.tree().root()).unwrap().children[0];
+
+        let props_of = |app: &mikui_core::components::Mikui| -> serde_json::Value {
+            match &app.tree().get(select_id).unwrap().kind {
+                NodeKind::Custom { props, .. } => props.clone(),
+                _ => panic!("expected a Custom select node"),
+            }
+        };
+        let is_open =
+            |p: &serde_json::Value| p.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+
+        assert!(
+            !close_focused_open_select(app.tree_mut(), Some(select_id)),
+            "a closed select has nothing to close"
+        );
+        // The first ArrowDown only opens the list (highlight starts at
+        // the current selection, 0); a second one is what actually
+        // moves the highlight -- mirrors native's own
+        // `select_keyboard_dispatch_opens_highlights_confirms_and_
+        // escape_closes` test, which reads the two ArrowDowns apart for
+        // the same reason.
+        assert!(apply_focused_custom_control_key(
+            app.tree_mut(),
+            select_id,
+            &Key::Down,
+            false
+        ));
+        assert!(is_open(&props_of(&app)), "fixture precondition: now open");
+        assert!(apply_focused_custom_control_key(
+            app.tree_mut(),
+            select_id,
+            &Key::Down,
+            false
+        ));
+        let highlighted_before = props_of(&app).get("highlighted").and_then(|v| v.as_u64());
+        let selected_before = props_of(&app).get("selected").and_then(|v| v.as_u64());
+        assert_ne!(
+            highlighted_before, selected_before,
+            "sanity: the second ArrowDown must have actually moved the highlight away from the selection"
+        );
+
+        assert!(close_focused_open_select(app.tree_mut(), Some(select_id)));
+        assert!(
+            !is_open(&props_of(&app)),
+            "Escape must close an open select"
+        );
+        assert_eq!(
+            props_of(&app).get("selected").and_then(|v| v.as_u64()),
+            selected_before,
+            "Escape must not commit the live highlight"
+        );
+
+        assert!(
+            !close_focused_open_select(app.tree_mut(), Some(select_id)),
+            "already closed -- nothing left to do"
+        );
+        assert!(
+            !close_focused_open_select(app.tree_mut(), None),
+            "no focused node at all"
+        );
+    }
+
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn typing_into_a_focused_textarea_inserts_at_the_caret() {
         let (mut app, field) = textarea_app();
@@ -6695,15 +6823,15 @@ mod tests {
         .expect("the press lands on the field");
         app.tree_mut()
             .set_text_field_value(node_id, &value, caret, None);
-        let drag_node = Some((node_id, caret));
+        let drag_node = (node_id, caret);
 
         // Cursor leaves the canvas mid-drag — `on_pointer_leave` no
         // longer touches `text_field_drag`, so it's still here.
-        assert_eq!(drag_node, Some((field, 0)));
+        assert_eq!(drag_node, (field, 0));
 
         // Cursor returns and keeps extending the same selection to the
         // end of the text.
-        let (node_id, anchor) = drag_node.expect("the drag survived the boundary crossing");
+        let (node_id, anchor) = drag_node;
         let (node_id, value, caret) = text_field_caret_hit(
             app.tree(),
             &hit_tests,

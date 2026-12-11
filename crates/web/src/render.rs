@@ -212,10 +212,36 @@ fn render_node(
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
             }
+            // #581 review round 6: "DOM Tabs show every panel when the
+            // host omits the opt-in stylesheet." `Tabs::lower_to_tree`
+            // marks every non-selected panel `View` with the bare
+            // `"hidden"` class token (see that function's own doc), but
+            // that token only ever hides anything via `mikui-web`'s own
+            // *opt-in* `DEFAULT_COMPONENT_CSS` (`lib.rs`'s own doc:
+            // consumers choose whether to include it at all) — a host
+            // that doesn't include it renders every panel visible at
+            // once, with every control inside an inactive one still
+            // reachable by Tab. The real `hidden` *attribute* (distinct
+            // from the class of the same name) has browser-default
+            // `display: none` styling from the HTML spec's own UA
+            // stylesheet, independent of any author CSS, and also pulls
+            // an inactive panel's contents out of the accessibility tree
+            // and the Tab order on its own. Mirrored on every later
+            // selection change by `apply_tabs_selection`'s own matching
+            // `set_attribute`/`remove_attribute` pair.
+            if node.class.raw() == "hidden" {
+                el.set_attribute("hidden", "")?;
+            }
             for child_id in &node.children {
                 let child = render_node(tree, *child_id, document, registry, owner)?;
                 el.append_child(&child)?;
             }
+            // #581 review round 6: a no-op for every `View` except the
+            // one wrapping a `"tabs"` bar plus its panels — see
+            // `wire_tabs_panel_aria`'s own doc for why this has to run
+            // here, as a separate pass over the now-fully-built `el`,
+            // rather than inside `render_tabs` itself.
+            wire_tabs_panel_aria(&el);
             el
         }
         NodeKind::Text(t) => {
@@ -1597,6 +1623,20 @@ fn render_tabs(
     group.set_class_name(&class);
     group.set_attribute("role", "tablist")?;
 
+    // #581 review round 6: "DOM Tabs expose `tab`/`tablist` roles, but
+    // their panels are plain `div`s with no accessible relationship to
+    // the triggers." Each trigger/panel pair gets a stable, unique `id`
+    // pair derived from this `"tabs"` node's own `NodeId` (unique within
+    // one mounted tree, the same scoping `sync_tabs`'s own
+    // `node_index`/`node_generation` already relies on) plus its tab
+    // index — set here on the trigger (`id` + `aria-controls`), and read
+    // back from the trigger by [`wire_tabs_panel_aria`] once the panel
+    // siblings exist to apply the matching half (`id` + `role="tabpanel"`
+    // + `aria-labelledby`) — see that function's own doc for why it has
+    // to run as a separate, later pass.
+    let node_index = id.index();
+    let node_generation = id.generation();
+
     let mut buttons = Vec::with_capacity(labels.len());
     for (tab_index, label) in labels.iter().enumerate() {
         let button = document
@@ -1613,6 +1653,11 @@ fn render_tabs(
             } else {
                 "false"
             },
+        )?;
+        button.set_id(&tabs_trigger_id(node_index, node_generation, tab_index));
+        button.set_attribute(
+            "aria-controls",
+            &tabs_panel_id(node_index, node_generation, tab_index),
         )?;
         // Review follow-up: roving `tabindex` (W3C APG "Tabs" pattern)
         // — only the active trigger is reachable via a plain Tab
@@ -1631,8 +1676,6 @@ fn render_tabs(
 
     if !disabled {
         let buttons = Rc::new(buttons);
-        let node_index = id.index();
-        let node_generation = id.generation();
         for (tab_index, button) in buttons.iter().enumerate() {
             let owner_click = Rc::clone(owner);
             let buttons_click = Rc::clone(&buttons);
@@ -1686,6 +1729,73 @@ fn tabs_trigger_class(active: bool) -> &'static str {
         "tabs-trigger tabs-trigger-active"
     } else {
         "tabs-trigger"
+    }
+}
+
+/// Stable DOM `id` for a `"tabs"` node's trigger at `tab_index` (#581
+/// review round 6) — derived from the node's own `(index, generation)`,
+/// the same scoping [`sync_tabs`]'s own `node_index`/`node_generation`
+/// parameters already use, so it's unique across every `Tabs` instance
+/// in one mounted tree. [`render_tabs`] sets this directly; it's also
+/// embedded (indirectly, via [`tabs_panel_id`]) in that same trigger's
+/// own `aria-controls`, read back from the live DOM by
+/// [`wire_tabs_panel_aria`]. Not unique across *two separately mounted*
+/// `Mikui` trees on the same page — same boundary `render_text_field`'s
+/// own caller-supplied `field.id` already has, since nothing in this
+/// crate currently scopes DOM ids per app instance.
+fn tabs_trigger_id(node_index: u32, node_generation: u32, tab_index: usize) -> String {
+    format!("mikui-tabs-{node_index}-{node_generation}-trigger-{tab_index}")
+}
+
+/// Stable DOM `id` for a `"tabs"` node's panel at `tab_index` (#581
+/// review round 6) — see [`tabs_trigger_id`]'s own doc for the scoping
+/// this mirrors.
+fn tabs_panel_id(node_index: u32, node_generation: u32, tab_index: usize) -> String {
+    format!("mikui-tabs-{node_index}-{node_generation}-panel-{tab_index}")
+}
+
+/// Applies `role="tabpanel"` + `id` + `aria-labelledby` to every panel
+/// sibling of a `"tabs"` bar just mounted inside `wrapper` (#581 review
+/// round 6: "DOM Tabs expose `tab`/`tablist` roles, but their panels are
+/// plain `div`s with no accessible relationship to the triggers"). Must
+/// run as a pass *separate* from [`render_tabs`] itself, after `wrapper`'s
+/// full child list exists — [`render_tabs`]'s own doc explains why: the
+/// generic [`render_node`] loop that calls it for the bar hasn't built
+/// the panel siblings yet when it does. Reads each panel's matching
+/// trigger id straight back off the already-rendered `<button>` (via its
+/// `aria-controls`, which [`render_tabs`] already set to exactly this
+/// panel's own id) instead of recomputing `(node_index, node_generation)`
+/// here — `wrapper`'s caller has no NodeId of its own for the "tabs" node
+/// to recompute from at this point, only the live DOM.
+///
+/// No-op (not even a DOM query) unless `wrapper`'s first child is a real
+/// `"tabs"` bar (`role="tablist"`) — every other `View` this same generic
+/// caller mounts stays untouched.
+fn wire_tabs_panel_aria(wrapper: &Element) {
+    let children = wrapper.children();
+    let Some(group) = children.item(0) else {
+        return;
+    };
+    if group.get_attribute("role").as_deref() != Some("tablist") {
+        return;
+    }
+    let triggers = group.children();
+    for panel_index in 1..children.length() {
+        let Some(panel) = children.item(panel_index) else {
+            continue;
+        };
+        let tab_index = panel_index - 1;
+        let Some(trigger) = triggers.item(tab_index) else {
+            continue;
+        };
+        let Some(panel_id) = trigger.get_attribute("aria-controls") else {
+            continue;
+        };
+        let _ = panel.set_attribute("role", "tabpanel");
+        let _ = panel.set_attribute("id", &panel_id);
+        if let Some(trigger_id) = trigger.get_attribute("id") {
+            let _ = panel.set_attribute("aria-labelledby", &trigger_id);
+        }
     }
 }
 
@@ -1784,6 +1894,15 @@ fn apply_tabs_selection(
         // on every lower *and* every later switch).
         let class = if active { "" } else { "hidden" };
         panel.set_class_name(class);
+        // #581 review round 6: keep the real `hidden` attribute (see
+        // `render_node`'s own `NodeKind::View` doc for why this exists
+        // alongside the class) in sync with every later selection
+        // change too, not just the initial mount.
+        if active {
+            let _ = panel.remove_attribute("hidden");
+        } else {
+            let _ = panel.set_attribute("hidden", "");
+        }
     }
 }
 
