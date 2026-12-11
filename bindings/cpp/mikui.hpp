@@ -51,6 +51,12 @@ enum class TextVariant : int {
     Code = 6,
 };
 
+/// Image fit enumeration — wire-compatible with `MIKUI_IMAGE_FIT_*` (#320).
+enum class ImageFit : int {
+    Contain = 0,
+    Cover = 1,
+};
+
 /// Sentinel value for "no callback" on a button.
 inline constexpr MikuiActionId kNoAction{UINT32_MAX, UINT32_MAX};
 
@@ -232,6 +238,36 @@ public:
             className.empty() ? nullptr : className.c_str(),
             disabled ? 1 : 0, invalid ? 1 : 0,
             id.empty() ? nullptr : id.c_str()));
+    }
+
+    /// Append an `Image` under `parent`, sourced from already-encoded PNG
+    /// or WebP `bytes` (#320, mirroring `mikui_core::components::Image::
+    /// from_encoded` at the FFI layer). Sniffs the format and decodes once
+    /// to recover width/height; `bytes` itself becomes the node's source.
+    /// Returns an invalid `NodeId` (see `NodeId::valid()`) if `bytes`
+    /// does not decode as a recognized format.
+    NodeId imageChildFromBytes(NodeId parent, const std::vector<uint8_t>& bytes,
+                               ImageFit fit = ImageFit::Contain,
+                               const std::string& className = "") {
+        return NodeId(mikui_app_image_child_from_bytes(
+            app_, parent.raw(), bytes.data(), bytes.size(),
+            static_cast<int>(fit),
+            className.empty() ? nullptr : className.c_str()));
+    }
+
+    /// Append an `Image` under `parent`, sourced from a GPU texture the
+    /// host already registered with its own renderer (#320, mirroring
+    /// `mikui_core::components::Image::from_texture` at the FFI layer —
+    /// this crate never touches a real GPU resource to ask a texture its
+    /// size). `width`/`height` are the host's own.
+    NodeId imageChildFromTexture(NodeId parent, uint64_t textureHandle,
+                                 uint32_t width, uint32_t height,
+                                 ImageFit fit = ImageFit::Contain,
+                                 const std::string& className = "") {
+        return NodeId(mikui_app_image_child_from_texture(
+            app_, parent.raw(), textureHandle, width, height,
+            static_cast<int>(fit),
+            className.empty() ? nullptr : className.c_str()));
     }
 
     /// Remove `node` and every descendant from the tree, unregistering any

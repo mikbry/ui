@@ -412,7 +412,19 @@ pub mod builtins {
     /// - `size` (string, default `"default"`) — `default / sm`
     /// - `x`, `y` (number, optional) — absolute origin; defaults to the
     ///   walker's current `(content_x, cursor_y)`
-    /// - `width`, `height` (number, optional) — defaults to `(80, 22)`
+    /// - `width`, `height` (number, optional) — defaults to the badge's own
+    ///   natural content box (#654): real-glyph-measured label width (via
+    ///   `crate::components::measure_label_width`, against the same
+    ///   `size`-resolved `crate::theme::WgpuTheme::badge_label_metrics`
+    ///   label style/padding `walker::measure_custom`'s `"badge"` arm
+    ///   reserves) plus horizontal padding for width, label line-height
+    ///   plus vertical padding for height — not a flat `(80, 22)` every
+    ///   badge used to get regardless of its label's actual length, which
+    ///   both under-sized a short label's pill (wasted/inconsistent
+    ///   spacing next to shadcn's own tightly-fit chips) and over-ran a
+    ///   long one into the renderer's ellipsis-truncation fallback
+    ///   (`examples/shadcn-parity`'s `badges()` fixture used to document
+    ///   this as an accepted limitation).
     /// - `overlay` (bool, default `false`, #192) — when `true`, the
     ///   badge's own rect is excluded from the walker's vertical flow:
     ///   `cursor_y` is left exactly as it was before this node, instead
@@ -447,16 +459,45 @@ pub mod builtins {
                 .unwrap_or("badge");
             let variant = badge_variant(props.get("variant").and_then(|v| v.as_str()));
             let size = badge_size(props.get("size").and_then(|v| v.as_str()));
+            // #654: the natural content box — real-glyph-measured label
+            // width/padding, against the same `size`-resolved metrics
+            // `walker::measure_custom`'s `"badge"` arm reserves — not a
+            // flat `(80, 22)` regardless of what `label` actually is. An
+            // explicit `width`/`height` prop still overrides, same
+            // precedence every other builtin here follows.
+            //
+            // Review finding: adding then subtracting `padding` across two
+            // separate call sites (this one and `measure_custom`'s own
+            // `"badge"` arm) loses a hair of float precision either way —
+            // "Beta" measured 26.390001px but the box this formula once
+            // produced rounded down to 26.39px, a box 0.000001px narrower
+            // than the label it holds, which was enough for
+            // `slug_text::expand_slug_text`'s own exact `>` comparison
+            // (`walker.rs`'s doc above this arm) to call it overflow and
+            // fall all the way back to an un-expanded "…" bitmap primitive.
+            // `.ceil()` on the box (never on `label_width` itself, which
+            // both call sites must keep feeding the identical real
+            // measurement into) guarantees the box is never narrower than
+            // what was actually measured, in either direction this same
+            // sum/difference could round.
+            let (_corner_radius, padding, label_style) = ctx.theme.badge_label_metrics(size);
+            let label_width = crate::components::measure_label_width(
+                ctx.text_system,
+                ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
+                label_style.font_size_px,
+                label_style.line_height_px,
+                label,
+            );
             let width = props
                 .get("width")
                 .and_then(|v| v.as_f64())
                 .map(|v| v as f32)
-                .unwrap_or(80.0);
+                .unwrap_or((padding.left + label_width + padding.right).ceil());
             let height = props
                 .get("height")
                 .and_then(|v| v.as_f64())
                 .map(|v| v as f32)
-                .unwrap_or(22.0);
+                .unwrap_or((label_style.line_height_px + padding.top + padding.bottom).ceil());
             let x = props
                 .get("x")
                 .and_then(|v| v.as_f64())
@@ -1034,7 +1075,12 @@ pub mod builtins {
         }
     }
 
-    fn badge_size(s: Option<&str>) -> BadgeSize {
+    /// `pub(crate)` (#654), not module-private: `walker::measure_custom`'s
+    /// `"badge"` arm needs to parse the same `size` prop string
+    /// [`BadgeRenderer::render`] does, so its layout-time reservation and
+    /// this paint-time call agree on which [`BadgeSize`] a given `size`
+    /// string resolves to.
+    pub(crate) fn badge_size(s: Option<&str>) -> BadgeSize {
         match s.unwrap_or("default") {
             "sm" => BadgeSize::Sm,
             _ => BadgeSize::Default,

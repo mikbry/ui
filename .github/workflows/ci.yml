@@ -265,6 +265,17 @@ jobs:
             excludes="$excludes --exclude mikui-py"
           fi
           cargo clippy --workspace $excludes --all-targets --locked -- -D warnings
+      # #347: `gamepad-scroll`'s opt-in `game` feature pulls `gilrs`, which the
+      # default `--workspace` legs above never build. Lint + test that
+      # configuration explicitly. macOS only: `gilrs` on Linux needs
+      # libudev headers the Linux legs don't install, and macOS (IOKit)
+      # compiles it with no extra system packages.
+      - name: Clippy + test gamepad-scroll --features game (#347)
+        if: matrix.os == 'macos-latest'
+        run: |
+          set -euo pipefail
+          cargo clippy -p gamepad-scroll --features game --all-targets --locked -- -D warnings
+          cargo test -p gamepad-scroll --features game --locked
       # `mikui-wgpu`'s own crate default now includes `slug` (2026-11-17
       # promotion, see its Cargo.toml) — the `--workspace` build above no
       # longer lints `mikui-wgpu`'s `cfg(not(feature = "slug"))` path at all
@@ -967,6 +978,79 @@ jobs:
       - name: Build shadcn-parity canvas pane (webgpu-canvas feature, wasm32-unknown-unknown)
         run: cargo build -p shadcn-parity --features webgpu-canvas --target wasm32-unknown-unknown --locked
 
+  wasm32-browser-tests:
+    # #314: actually *runs* mikui-web's `#[wasm_bindgen_test]` browser tests
+    # (aria_attrs.rs, dispatch_scope.rs, slider_off_grid_endpoint.rs,
+    # text_field_attrs.rs, theme_default.rs, transform_attrs.rs — all
+    # `wasm_bindgen_test_configure!(run_in_browser)`) against a real headless
+    # Chrome. The `wasm32` job above only compiles these with `--no-run` (see
+    # that job's own comment) — enough to catch a build regression, but not a
+    # logic regression inside the test bodies themselves (#305's two-mount
+    # bug, for example, would only have been caught by actually running
+    # dispatch_scope.rs, not just compiling it).
+    #
+    # Separate job rather than a step in `wasm32`: this needs `wasm-pack` + a
+    # browser/chromedriver round-trip, neither of which that job's fast
+    # build-only steps need, and mirrors why `shadcn-parity-browser` below is
+    # its own job rather than a step in `wasm32` too.
+    #
+    # Linux-only by design, per the issue's own "Out of scope": no
+    # platform-specific DOM behavior is under test, so macOS/Windows coverage
+    # would be redundant. Label-independent, same as the rest of the wasm32
+    # path (#114) — this is a Linux-only lane, no macOS/Windows involved.
+    name: wasm32-browser-tests
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-wasm32-browser-tests-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-wasm32-browser-tests-
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      # `wasm-pack test --chrome` auto-detects an installed Chrome and
+      # auto-fetches a matching `chromedriver` — no explicit setup-chrome
+      # action needed as long as ubuntu-latest keeps shipping Google Chrome by
+      # default (same expectation `shadcn-parity-browser` below already
+      # states and verifies for its own, differently-driven Chrome usage).
+      # Verify it explicitly here too: fail loud on a missing/renamed binary
+      # rather than let wasm-pack's own browser-launch error stand in for it.
+      - name: Verify the headless Chrome binary is present
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null; then
+            bin="$(command -v google-chrome)"
+          elif command -v google-chrome-stable >/dev/null; then
+            bin="$(command -v google-chrome-stable)"
+          else
+            echo "::error::Neither google-chrome nor google-chrome-stable found on PATH — ubuntu-latest is expected to ship Google Chrome by default (#314)"
+            exit 1
+          fi
+          "$bin" --version
+      # Runs `cargo test --target wasm32-unknown-unknown --locked` under
+      # `wasm-bindgen-test-runner` against the fetched `chromedriver`,
+      # executing every browser test in `crates/web/tests/` for real.
+      # `crates/web/webdriver.json` supplies `--no-sandbox` (GitHub-hosted
+      # Linux runners need it for chromedriver-launched Chrome — same
+      # reasoning as `shadcn-parity-browser`'s own `CHROME_EXTRA_ARGS:
+      # --no-sandbox` below, just plumbed through wasm-bindgen-test-runner's
+      # own capabilities file instead of an env var).
+      - name: Run mikui-web browser tests (wasm-pack test --headless --chrome)
+        run: wasm-pack test --headless --chrome crates/web --locked
+
   shadcn-parity-browser:
     # #411: wires `examples/shadcn-parity`'s three browser-driven `.mjs`
     # workflows into CI — `capture.mjs` (#278), `compare-computed-
@@ -1273,6 +1357,19 @@ jobs:
             ${{ runner.os }}-cargo-msrv-
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
       - run: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked
+      # #347: the opt-in `game` feature (gilrs) is not part of the default
+      # `--workspace` check above; verify it on the MSRV toolchain too. The
+      # lockfile pins `uuid` (gilrs's transitive dep) to 1.18.1 because
+      # uuid >= 1.29 requires Rust 1.89.
+      # `gilrs` -> `libudev-sys` needs the system libudev headers + pkg-config
+      # on the Linux runner; only this step builds it, so only this step
+      # installs them (no default leg gains the dependency).
+      - name: Install libudev headers for gilrs (#347)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
+      - name: Check gamepad-scroll --features game on MSRV (#347)
+        run: cargo check -p gamepad-scroll --features game --locked
 
   mikui-py-bindings:
     # The interpreter-LINKED Python binding tests. Two suites live under

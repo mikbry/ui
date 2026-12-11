@@ -2297,6 +2297,97 @@ impl WgpuApp {
         true
     }
 
+    /// Every live `ScrollArea` the last rebuild walked, in document order
+    /// (outermost-first for nested areas) — the public counterpart of the
+    /// private hit-test list `WindowEvent::MouseWheel` routes through, for
+    /// a host that drives scrolling from outside the winit event stream
+    /// (a gamepad, a scripted tour, an accessibility bridge) and so has no
+    /// cursor to pick an area with. Pair with [`WgpuApp::scroll_area_by`].
+    /// Empty before the first rebuild. Generic: nothing here knows which
+    /// input device the host reads.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn scroll_area_ids(&self) -> Vec<NodeId> {
+        // `scroll_areas` is in walker completion order (children before
+        // their ancestors), so the documented document order is rebuilt
+        // from a pre-order walk of the tree.
+        let Some(core) = self.core.as_ref() else {
+            return self.scroll_areas.iter().map(|&(id, _)| id).collect();
+        };
+        let core = core.borrow();
+        let tree = core.tree();
+        let live: std::collections::HashSet<NodeId> =
+            self.scroll_areas.iter().map(|&(id, _)| id).collect();
+        let mut out = Vec::with_capacity(live.len());
+        let mut stack = vec![tree.root()];
+        while let Some(id) = stack.pop() {
+            if live.contains(&id) {
+                out.push(id);
+            }
+            if let Some(node) = tree.get(id) {
+                stack.extend(node.children.iter().rev().copied());
+            }
+        }
+        out
+    }
+
+    /// Scroll the `ScrollArea` `node` by `delta` logical pixels (positive
+    /// scrolls content up, i.e. reveals what is further down), then
+    /// rebuilds the scene and schedules a redraw — the same
+    /// offset-write + rebuild a `WindowEvent::MouseWheel` over that area
+    /// performs, minus the cursor hit-test. Returns `true` if the stored
+    /// offset changed; `false` for an unknown `node`, a non-finite
+    /// `delta`, or an offset already pinned at the top or bottom (or content
+    /// that fits its viewport). The offset is
+    /// floored at zero here and clamped against the real content length
+    /// by the rebuild's `apply_scroll_offsets` pass, exactly like wheel
+    /// input.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn scroll_area_by(&mut self, node: NodeId, delta: f32) -> bool {
+        if !delta.is_finite() {
+            return false;
+        }
+        let Some(&(_, rect)) = self.scroll_areas.iter().find(|&&(id, _)| id == node) else {
+            return false;
+        };
+        // Clamp against the real scroll limit (border-inset viewport and
+        // content length from the last rebuild — same inputs
+        // `apply_key_to_scroll_area` uses), so an already-pinned bottom or
+        // content that fits its viewport reports `false` instead of
+        // rebuilding and redrawing an unchanged scene.
+        let viewport_height = self
+            .scroll_viewports
+            .get(&node)
+            .copied()
+            .unwrap_or_else(|| {
+                crate::components::ScrollAreaViewport::new(
+                    rect,
+                    self.theme.scroll_area_container().corner_radius,
+                    self.theme.tokens.spacing.stroke_width_hairline,
+                )
+            })
+            .rect
+            .size
+            .height;
+        let content_len = self
+            .scroll_content_lens
+            .get(&node)
+            .copied()
+            .unwrap_or(viewport_height);
+        let current = self.scroll_offsets.get(&node).copied().unwrap_or(0.0);
+        let mut state = crate::scroll::ScrollState::new(content_len, viewport_height);
+        state.scroll_to(current);
+        let clamped_current = state.offset();
+        state.scroll_by(delta);
+        let new_offset = state.offset();
+        if (new_offset - clamped_current).abs() < f32::EPSILON {
+            return false;
+        }
+        self.scroll_offsets.insert(node, new_offset);
+        self.rebuild_scene_from_tree();
+        self.redraw_requested = true;
+        true
+    }
+
     /// Begin a scrollbar-thumb drag if `cursor` lands on a live
     /// `ScrollArea`'s painted thumb rect (#335), recomputing that rect
     /// via [`crate::components::scroll_area_regions`] — the same pure
@@ -2445,9 +2536,16 @@ impl WgpuApp {
     /// `render_button` now paints every enabled button's `active_*` tokens
     /// on hover by default, not only ones with a class-declared `hover:`
     /// override, so hover must be tracked for all of them to actually
-    /// change a pixel). A `NodeId` this narrow never changes except on a
-    /// genuine enter/leave of *some* `Button`, so an ordinary mouse move
-    /// over plain content costs nothing — no `mark_dirty` call, no
+    /// change a pixel), **or** (#382) any other hit-testable node — today,
+    /// only `Card` (see `crate::walker::render_card`) — whose own
+    /// `ResolvedStyle::hover` is `Some`. Unlike `Button`, a `Card` has no
+    /// built-in `active_*` hover fallback look of its own, so reporting one
+    /// as hovered with no class-declared `hover:` override would change the
+    /// walk's *input* without ever changing a painted pixel — exactly the
+    /// wasted-flush case this filter exists to avoid; restoring the pre-#366
+    /// `hover_colors().is_some()` requirement, but only for the
+    /// non-`Button` branch, keeps a plain mouse move over an un-styled
+    /// `Card`/`View`/`Text` costing nothing: no `mark_dirty` call, no
     /// rebuild, no [`crate::walker::WalkCache`] flush. A caller that
     /// skipped this filter and fed every raw hovered `NodeId` through would
     /// flush the whole walk cache on every pixel of cursor motion, since
@@ -2462,10 +2560,10 @@ impl WgpuApp {
                 return false;
             };
             let core_ref = core.borrow();
-            core_ref
-                .tree()
-                .get(id)
-                .is_some_and(|node| matches!(&node.kind, NodeKind::Button(b) if !b.disabled))
+            core_ref.tree().get(id).is_some_and(|node| {
+                matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
+                    || node.resolved.hover.is_some()
+            })
         });
         if filtered_hover == self.hovered_node {
             return false;
@@ -5933,6 +6031,88 @@ mod tests {
         assert_eq!(app.hovered_node, None);
     }
 
+    /// #382: `update_hovered_node`'s widened filter tracks pointer
+    /// enter/leave of a `hover:`-styled `Card`, the same way
+    /// `update_hovered_node_tracks_pointer_enter_and_leave` already proves
+    /// for `Button` — `mikui-wgpu`'s paint walker previously hit-tested
+    /// only `Button`/`TextField`, so a `Card` could never even be
+    /// `self.hit_tests`' topmost entry, let alone this method's result.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn update_hovered_node_tracks_a_hover_styled_card() {
+        use mikui_core::components::{Card, Mikui as CoreMikui, Text};
+
+        let core = CoreMikui::new().child(
+            Card::new()
+                .class("hover:bg-accent")
+                .child(Text::new("inside")),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let hit = app
+            .hit_tests
+            .first()
+            .expect("the card must produce a hit-test entry (#382)")
+            .clone();
+
+        assert_eq!(app.hovered_node, None);
+        assert!(!app.update_hovered_node());
+
+        let effective = app.cursor_scale_factor();
+        app.pointer.update_cursor_raw(
+            (hit.rect.origin.x + hit.rect.size.width / 2.0) as f64 * effective,
+            (hit.rect.origin.y + hit.rect.size.height / 2.0) as f64 * effective,
+        );
+        assert!(
+            app.update_hovered_node(),
+            "entering the hover-styled card must report a change"
+        );
+        assert_eq!(app.hovered_node, Some(hit.node));
+
+        app.pointer.on_cursor_left();
+        assert!(
+            app.update_hovered_node(),
+            "leaving the window must report a change"
+        );
+        assert_eq!(app.hovered_node, None);
+    }
+
+    /// #382: the other half of the widened filter — a `Card` with *no*
+    /// `hover:` class declared must never become [`WgpuApp::hovered_node`],
+    /// even while the cursor sits directly over its hit-test entry. A
+    /// `Card` has no built-in `active_*` hover fallback the way `Button`
+    /// does, so admitting one here would flip `hovered_node`'s *input* on
+    /// every plain mouse move over otherwise-unstyled content without ever
+    /// changing a painted pixel — exactly the wasted
+    /// `mark_dirty`/`WalkCache`-flush case the filter exists to avoid.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn update_hovered_node_ignores_a_card_with_no_hover_class() {
+        use mikui_core::components::{Card, Mikui as CoreMikui, Text};
+
+        let core = CoreMikui::new().child(Card::new().child(Text::new("inside")));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let hit = app
+            .hit_tests
+            .first()
+            .expect("the card must produce a hit-test entry (#382)")
+            .clone();
+
+        let effective = app.cursor_scale_factor();
+        app.pointer.update_cursor_raw(
+            (hit.rect.origin.x + hit.rect.size.width / 2.0) as f64 * effective,
+            (hit.rect.origin.y + hit.rect.size.height / 2.0) as f64 * effective,
+        );
+        assert!(
+            !app.update_hovered_node(),
+            "a Card with no hover: class must never report a hover change"
+        );
+        assert_eq!(app.hovered_node, None);
+    }
+
     /// #294: a hover-styled `Button`'s painted fill must actually flip
     /// when `update_hovered_node` reports a change and the scene rebuilds
     /// — the end-to-end path `WindowEvent::CursorMoved`'s new branch
@@ -7347,6 +7527,124 @@ mod tests {
             Some(beta_node),
             "hover must move to the newly-positioned button even though the mouse never moved"
         );
+    }
+
+    /// Host-driven scrolling (`scroll_area_ids` + `scroll_area_by`) writes
+    /// the same offset a wheel event would, without needing a cursor — the
+    /// seam `examples/gamepad-scroll` drives a `ScrollArea` through.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn scroll_area_by_scrolls_a_scroll_area_without_a_cursor() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea, View};
+
+        let core = CoreMikui::new().child(
+            ScrollArea::new().class("h-9").child(
+                View::new()
+                    .child(Button::new("Alpha"))
+                    .child(Button::new("Beta"))
+                    .child(Button::new("Gamma")),
+            ),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+
+        let ids = app.scroll_area_ids();
+        assert_eq!(ids.len(), 1, "one ScrollArea in the tree");
+        let id = ids[0];
+        assert_eq!(app.scroll_offsets.get(&id).copied().unwrap_or(0.0), 0.0);
+
+        assert!(!app.scroll_area_by(id, 0.0), "zero delta is a no-op");
+        assert!(
+            !app.scroll_area_by(id, f32::NAN),
+            "non-finite delta ignored"
+        );
+        assert!(!app.scroll_area_by(id, -10.0), "already pinned at the top");
+
+        assert!(app.scroll_area_by(id, 12.0));
+        let after = app.scroll_offsets.get(&id).copied().unwrap_or(0.0);
+        assert!(after > 0.0, "positive delta must scroll down, got {after}");
+        assert!(app.redraw_requested, "a scroll must schedule a redraw");
+
+        // Over-scroll is re-clamped by the rebuild, never left past the end.
+        assert!(app.scroll_area_by(id, 1.0e6));
+        let end = app.scroll_offsets.get(&id).copied().unwrap_or(0.0);
+        assert!(
+            end < 1.0e6,
+            "rebuild must clamp to the content length, got {end}"
+        );
+
+        // Bottom boundary: already pinned at the end -> no move, no redraw.
+        app.redraw_requested = false;
+        assert!(!app.scroll_area_by(id, 40.0), "pinned at the bottom");
+        assert!(!app.redraw_requested, "a no-op must not schedule a redraw");
+        assert_eq!(app.scroll_offsets.get(&id).copied().unwrap_or(0.0), end);
+
+        assert!(app.scroll_area_by(id, -1.0e6));
+        assert_eq!(app.scroll_offsets.get(&id).copied().unwrap_or(0.0), 0.0);
+    }
+
+    /// `scroll_area_ids` promises document order, outermost-first for
+    /// nested areas, siblings in tree order (the walker's own list is in
+    /// completion order, inner before outer).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn scroll_area_ids_are_in_document_order_outermost_first() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea, View};
+
+        let long = || {
+            View::new()
+                .child(Button::new("a"))
+                .child(Button::new("b"))
+                .child(Button::new("c"))
+                .child(Button::new("d"))
+        };
+        let core = CoreMikui::new()
+            .child(
+                ScrollArea::new().class("h-40").child(
+                    View::new()
+                        .child(Button::new("top"))
+                        .child(ScrollArea::new().class("h-9").child(long()))
+                        .child(Button::new("bottom")),
+                ),
+            )
+            .child(ScrollArea::new().class("h-9").child(long()));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+
+        let ids = app.scroll_area_ids();
+        assert_eq!(ids.len(), 3, "outer, inner, and a sibling area");
+        let core = app.core().unwrap().borrow();
+        let tree = core.tree();
+        let root_children = &tree.get(tree.root()).unwrap().children;
+        let outer = root_children[0];
+        assert_eq!(
+            ids[0], outer,
+            "outer area comes before the one nested in it"
+        );
+        assert_eq!(ids[2], root_children[1], "later sibling comes last");
+        assert_ne!(ids[1], outer);
+    }
+
+    /// Content that fits its viewport has nothing to scroll: every
+    /// `scroll_area_by` is a no-op (`false`, no redraw), in both directions.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn scroll_area_by_is_a_no_op_when_content_fits_the_viewport() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea, View};
+
+        let core = CoreMikui::new().child(
+            ScrollArea::new()
+                .class("h-96")
+                .child(View::new().child(Button::new("Only"))),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let id = app.scroll_area_ids()[0];
+        app.redraw_requested = false;
+        assert!(!app.scroll_area_by(id, 40.0));
+        assert!(!app.scroll_area_by(id, -40.0));
+        assert!(!app.redraw_requested);
+        assert_eq!(app.scroll_offsets.get(&id).copied().unwrap_or(0.0), 0.0);
     }
 
     /// #445 follow-up (codex review): same stationary-pointer shape as

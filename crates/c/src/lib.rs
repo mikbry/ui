@@ -34,7 +34,10 @@ use std::panic::AssertUnwindSafe;
 use std::ptr;
 
 use mikui_runtime::interact::{self, InteractError, ResolveError, Selector};
-use mikui_runtime::{ActionId, AppTree, ButtonVariant, NodeId, StyleClass, TextVariant};
+use mikui_runtime::{
+    ActionId, AppTree, ButtonVariant, ImageFit, ImageSource, NodeId, StyleClass, TextVariant,
+    TextureHandle,
+};
 
 /// Opaque app handle. The runtime tree lives inside a `RefCell` so the FFI
 /// can mutate it through `*mut MikuiApp` without taking a Rust `&mut` across
@@ -391,6 +394,25 @@ unsafe fn read_opt_str(ptr: *const c_char, name: &str) -> Result<Option<String>,
     unsafe { read_str(ptr, name) }.map(Some)
 }
 
+/// Like [`read_str`], but for a raw `bytes`/`bytes_len` buffer rather than a
+/// NUL-terminated C string — `Image`'s encoded-bytes source needs arbitrary
+/// bytes (PNG/WebP routinely contain embedded NUL bytes), so a `c_char*`
+/// read via `strlen` would silently truncate. NULL `ptr` is always an
+/// error, even when `len == 0` — there is no such thing as a valid
+/// empty-bytes image.
+unsafe fn read_bytes(ptr: *const u8, len: usize) -> Result<Vec<u8>, MikuiResult> {
+    if ptr.is_null() {
+        return Err(MikuiResult::error(
+            MikuiErrorCode::MikuiInvalidParameter,
+            "bytes pointer is null",
+        ));
+    }
+    // SAFETY: caller guarantees `ptr` points to `len` readable, initialized
+    // bytes that outlive this call.
+    let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+    Ok(slice.to_vec())
+}
+
 /// Owned backing storage for a [`MikuiSelector`] read off the C side.
 /// `mikui_runtime::interact::Selector<'a>` borrows `&'a str`, so the owned
 /// `String` for a text-based selector has to outlive the `Selector` built
@@ -722,6 +744,141 @@ pub unsafe extern "C" fn mikui_app_text_field_child(
             id,
         );
         node_id.into()
+    })
+}
+
+/// Append an `Image` under `parent`, sourced from already-encoded PNG or
+/// WebP `bytes` (#320, mirroring `mikui_core::components::Image::
+/// from_encoded` at the FFI layer). Sniffs the format and decodes once to
+/// recover width/height, exactly like the Rust builder — `bytes` itself
+/// (not the decoded pixels) becomes the node's source, so a backend with
+/// its own decoder never pays for a redundant decode. Returns
+/// `invalid_node()` if `bytes` does not decode as a recognized format, or
+/// if `fit` is not one of the `MIKUI_IMAGE_FIT_*` constants.
+#[no_mangle]
+pub unsafe extern "C" fn mikui_app_image_child_from_bytes(
+    app: *mut MikuiApp,
+    parent: MikuiNodeId,
+    bytes: *const u8,
+    bytes_len: usize,
+    fit: c_int,
+    class_name: *const c_char,
+) -> MikuiNodeId {
+    ffi_guard(invalid_node(), || {
+        if app.is_null() {
+            return invalid_node();
+        }
+        // SAFETY: see `mikui_app_view_child`.
+        let app_ref = unsafe { &*app };
+        // Every `Err` branch below discards the message `MikuiResult`
+        // without freeing it, same as `mikui_app_text_field_child` — this
+        // function returns a bare `MikuiNodeId`, so the message has no way
+        // to reach the caller and must be freed here instead
+        // (`MikuiResult::discard`).
+        let bytes = match unsafe { read_bytes(bytes, bytes_len) } {
+            Ok(b) => b,
+            Err(e) => {
+                e.discard();
+                return invalid_node();
+            }
+        };
+        let class = match unsafe { read_class(class_name) } {
+            Ok(c) => c,
+            Err(e) => {
+                e.discard();
+                return invalid_node();
+            }
+        };
+        let fit = match ImageFit::from_ffi(fit) {
+            Ok(f) => f,
+            Err(_) => return invalid_node(),
+        };
+        let style = StyleClass::from_str(class);
+        if style.parse().is_err() {
+            return invalid_node();
+        }
+        let format = match mikui_core::image::sniff_format(&bytes) {
+            Ok(f) => f,
+            Err(_) => return invalid_node(),
+        };
+        let decoded = match mikui_core::image::decode_rgba8(&bytes, format) {
+            Ok(d) => d,
+            Err(_) => return invalid_node(),
+        };
+        let source = ImageSource::Encoded { format, bytes };
+        // P1 guard (Codex round 8): see `mikui_app_view_child`.
+        let mut tree = app_ref.tree.borrow_mut();
+        if !parent_is_live(&tree, parent) {
+            return invalid_node();
+        }
+        let id = tree.push_image_unchecked(
+            parent.into(),
+            source,
+            fit,
+            decoded.width,
+            decoded.height,
+            style,
+        );
+        id.into()
+    })
+}
+
+/// Append an `Image` under `parent`, sourced from a GPU texture the host
+/// already registered with its own renderer (#320, mirroring
+/// `mikui_core::components::Image::from_texture` at the FFI layer — this
+/// crate never touches a real GPU resource to ask a texture its size).
+/// `width`/`height` are the host's own. Returns `invalid_node()` if `fit`
+/// is not one of the `MIKUI_IMAGE_FIT_*` constants.
+#[no_mangle]
+pub unsafe extern "C" fn mikui_app_image_child_from_texture(
+    app: *mut MikuiApp,
+    parent: MikuiNodeId,
+    texture_handle: u64,
+    width: u32,
+    height: u32,
+    fit: c_int,
+    class_name: *const c_char,
+) -> MikuiNodeId {
+    ffi_guard(invalid_node(), || {
+        if app.is_null() {
+            return invalid_node();
+        }
+        // SAFETY: see `mikui_app_view_child`.
+        let app_ref = unsafe { &*app };
+        // Every `Err` branch below discards the message `MikuiResult`
+        // without freeing it, same as `mikui_app_text_field_child` — this
+        // function returns a bare `MikuiNodeId`, so the message has no way
+        // to reach the caller and must be freed here instead
+        // (`MikuiResult::discard`).
+        let class = match unsafe { read_class(class_name) } {
+            Ok(c) => c,
+            Err(e) => {
+                e.discard();
+                return invalid_node();
+            }
+        };
+        let fit = match ImageFit::from_ffi(fit) {
+            Ok(f) => f,
+            Err(_) => return invalid_node(),
+        };
+        let style = StyleClass::from_str(class);
+        if style.parse().is_err() {
+            return invalid_node();
+        }
+        // P1 guard (Codex round 8): see `mikui_app_view_child`.
+        let mut tree = app_ref.tree.borrow_mut();
+        if !parent_is_live(&tree, parent) {
+            return invalid_node();
+        }
+        let id = tree.push_image_unchecked(
+            parent.into(),
+            ImageSource::Texture(TextureHandle(texture_handle)),
+            fit,
+            width,
+            height,
+            style,
+        );
+        id.into()
     })
 }
 
@@ -1354,6 +1511,12 @@ pub static MIKUI_TEXT_LABEL: c_int = 5;
 #[no_mangle]
 pub static MIKUI_TEXT_CODE: c_int = 6;
 
+// Image fit constants for C.
+#[no_mangle]
+pub static MIKUI_IMAGE_FIT_CONTAIN: c_int = 0;
+#[no_mangle]
+pub static MIKUI_IMAGE_FIT_COVER: c_int = 1;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1805,6 +1968,140 @@ mod tests {
         }
     }
 
+    /// 2x1 RGBA PNG, hand-assembled (no `png` crate dependency in this
+    /// crate's test-only code) so a real decode exercises `sniff_format` +
+    /// `decode_rgba8` end to end rather than skipping straight to the
+    /// known-good width/height.
+    const TINY_PNG: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0xF4,
+        0x22, 0x7F, 0x8A, 0x00, 0x00, 0x00, 0x0E, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0xE0,
+        0x12, 0x91, 0xFB, 0x0F, 0xC2, 0x00, 0x08, 0x33, 0x02, 0x77, 0x54, 0x4A, 0xF2, 0x74, 0x00,
+        0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+
+    #[test]
+    fn image_child_from_bytes_builds_a_node_with_decoded_dimensions() {
+        // SAFETY: single-threaded test; every pointer outlives the call.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let class = CString::new("rounded-lg").unwrap();
+            let id = mikui_app_image_child_from_bytes(
+                app,
+                root,
+                TINY_PNG.as_ptr(),
+                TINY_PNG.len(),
+                MIKUI_IMAGE_FIT_COVER,
+                class.as_ptr(),
+            );
+            assert_ne!(id, invalid_node());
+
+            let json_ptr = mikui_app_snapshot_json(app);
+            let json = CStr::from_ptr(json_ptr).to_str().unwrap();
+            assert!(json.contains("\"width\":2"));
+            assert!(json.contains("\"height\":1"));
+            assert!(json.contains("\"fit\":\"cover\""));
+            mikui_free_error_message(json_ptr);
+
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn image_child_from_bytes_rejects_undecodable_bytes() {
+        // SAFETY: single-threaded test.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let class = CString::new("").unwrap();
+            let garbage = b"not an image";
+            let id = mikui_app_image_child_from_bytes(
+                app,
+                root,
+                garbage.as_ptr(),
+                garbage.len(),
+                MIKUI_IMAGE_FIT_CONTAIN,
+                class.as_ptr(),
+            );
+            assert_eq!(id, invalid_node());
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn image_child_from_bytes_rejects_null_bytes_pointer_and_unknown_fit_code() {
+        // SAFETY: single-threaded test.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let class = CString::new("").unwrap();
+
+            let null_bytes = mikui_app_image_child_from_bytes(
+                app,
+                root,
+                ptr::null(),
+                0,
+                MIKUI_IMAGE_FIT_CONTAIN,
+                class.as_ptr(),
+            );
+            assert_eq!(null_bytes, invalid_node());
+
+            let bad_fit = mikui_app_image_child_from_bytes(
+                app,
+                root,
+                TINY_PNG.as_ptr(),
+                TINY_PNG.len(),
+                99,
+                class.as_ptr(),
+            );
+            assert_eq!(bad_fit, invalid_node());
+
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn image_child_from_texture_builds_a_node_with_the_given_handle_and_size() {
+        // SAFETY: single-threaded test.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let class = CString::new("").unwrap();
+            let id = mikui_app_image_child_from_texture(
+                app,
+                root,
+                42,
+                64,
+                32,
+                MIKUI_IMAGE_FIT_CONTAIN,
+                class.as_ptr(),
+            );
+            assert_ne!(id, invalid_node());
+
+            let json_ptr = mikui_app_snapshot_json(app);
+            let json = CStr::from_ptr(json_ptr).to_str().unwrap();
+            assert!(json.contains("\"width\":64"));
+            assert!(json.contains("\"height\":32"));
+            mikui_free_error_message(json_ptr);
+
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn image_child_from_texture_rejects_unknown_fit_code() {
+        // SAFETY: single-threaded test.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let class = CString::new("").unwrap();
+            let id = mikui_app_image_child_from_texture(app, root, 1, 1, 1, 99, class.as_ptr());
+            assert_eq!(id, invalid_node());
+            mikui_app_free(app);
+        }
+    }
+
     #[test]
     fn a_delete_row_callback_can_remove_its_own_button() {
         // The headline use case for removal: a row's own delete button
@@ -2039,6 +2336,27 @@ mod tests {
             );
             assert_eq!(tf, invalid_node(), "stale parent must surface as invalid");
 
+            let ib = mikui_app_image_child_from_bytes(
+                app,
+                stale,
+                TINY_PNG.as_ptr(),
+                TINY_PNG.len(),
+                MIKUI_IMAGE_FIT_CONTAIN,
+                class.as_ptr(),
+            );
+            assert_eq!(ib, invalid_node(), "stale parent must surface as invalid");
+
+            let it = mikui_app_image_child_from_texture(
+                app,
+                stale,
+                42,
+                64,
+                32,
+                MIKUI_IMAGE_FIT_CONTAIN,
+                class.as_ptr(),
+            );
+            assert_eq!(it, invalid_node(), "stale parent must surface as invalid");
+
             // Wrong-generation handle (real index, bumped generation) must
             // also be rejected — the entire point of generation counters.
             let root = mikui_app_root(app);
@@ -2150,6 +2468,41 @@ mod tests {
                 MIKUI_BUTTON_PRIMARY,
                 ptr::null(),
                 invalid_action(),
+            );
+            assert_eq!(id, invalid_node());
+        }
+    }
+
+    #[test]
+    fn panic_image_child_from_bytes_returns_invalid_node() {
+        // SAFETY: handle never dereferenced.
+        unsafe {
+            test_panic::arm();
+            let id = mikui_app_image_child_from_bytes(
+                dummy_app(),
+                invalid_node(),
+                TINY_PNG.as_ptr(),
+                TINY_PNG.len(),
+                MIKUI_IMAGE_FIT_CONTAIN,
+                ptr::null(),
+            );
+            assert_eq!(id, invalid_node());
+        }
+    }
+
+    #[test]
+    fn panic_image_child_from_texture_returns_invalid_node() {
+        // SAFETY: handle never dereferenced.
+        unsafe {
+            test_panic::arm();
+            let id = mikui_app_image_child_from_texture(
+                dummy_app(),
+                invalid_node(),
+                42,
+                64,
+                32,
+                MIKUI_IMAGE_FIT_CONTAIN,
+                ptr::null(),
             );
             assert_eq!(id, invalid_node());
         }

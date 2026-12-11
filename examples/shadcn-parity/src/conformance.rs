@@ -10,7 +10,9 @@
 //!   the result to `oracle/web-report.json` — see that file's own
 //!   `oracle`/`known_gaps`/`shadcn_raw` fields. [`web_report`] turns its
 //!   `cases` into a [`mikui_conformance::Report`]; [`web_known_gaps`]
-//!   tracks the 34 (target, property) gaps that run already found by hand
+//!   tracks whichever (target, property) gaps that run still finds by hand
+//!   (empty as of #647, which fixed the 34 pre-existing button/input/card
+//!   gaps this list used to carry — see [`WEB_KNOWN_GAPS`]'s own doc)
 //!   (`known-gaps.mjs`'s JS-side copy of the same list — duplicated, not
 //!   loaded from the export, since [`mikui_conformance::KnownGaps::new`]
 //!   needs `&'static str`, which a JSON-parsed `String` can't provide
@@ -151,7 +153,7 @@ fn web_report() -> Report {
     Report::new(SHADCN_ORACLE, cases)
 }
 
-/// The 34 (target, property) gaps `oracle/web-report.json` is expected to
+/// The (target, property) gaps `oracle/web-report.json` is expected to
 /// still show as failing — `known-gaps.mjs`'s Rust-side mirror (see this
 /// module's own doc for why it's not loaded from the export). Re-run
 /// `node examples/shadcn-parity/compare-computed-styles.mjs --export
@@ -163,66 +165,13 @@ fn web_report() -> Report {
 /// so the coverage-table grid below can also ask "is this case_id a known
 /// gap" per cell — something [`KnownGaps`]'s own `check` doesn't expose a
 /// lookup for — from the same list [`web_known_gaps`] checks against.
-const WEB_KNOWN_GAPS: &[(&str, &str)] = &[
-    ("button-default/lineHeight", "see known-gaps.mjs"),
-    ("button-default/paddingTop", "see known-gaps.mjs"),
-    ("button-default/paddingBottom", "see known-gaps.mjs"),
-    ("button-outline/lineHeight", "see known-gaps.mjs"),
-    ("button-outline/paddingTop", "see known-gaps.mjs"),
-    ("button-outline/paddingBottom", "see known-gaps.mjs"),
-    ("button-disabled/lineHeight", "see known-gaps.mjs"),
-    ("button-disabled/paddingTop", "see known-gaps.mjs"),
-    ("button-disabled/paddingBottom", "see known-gaps.mjs"),
-    ("button-focus-target/lineHeight", "see known-gaps.mjs"),
-    ("button-focus-target/paddingTop", "see known-gaps.mjs"),
-    ("button-focus-target/paddingBottom", "see known-gaps.mjs"),
-    (
-        "card-footer-cancel (button, outline)/lineHeight",
-        "see known-gaps.mjs",
-    ),
-    (
-        "card-footer-cancel (button, outline)/paddingTop",
-        "see known-gaps.mjs",
-    ),
-    (
-        "card-footer-cancel (button, outline)/paddingBottom",
-        "see known-gaps.mjs",
-    ),
-    (
-        "card-footer-invite (button, default)/lineHeight",
-        "see known-gaps.mjs",
-    ),
-    (
-        "card-footer-invite (button, default)/paddingTop",
-        "see known-gaps.mjs",
-    ),
-    (
-        "card-footer-invite (button, default)/paddingBottom",
-        "see known-gaps.mjs",
-    ),
-    ("card/borderTopLeftRadius", "see known-gaps.mjs, README.md"),
-    ("card/borderTopRightRadius", "see known-gaps.mjs, README.md"),
-    (
-        "card/borderBottomRightRadius",
-        "see known-gaps.mjs, README.md",
-    ),
-    (
-        "card/borderBottomLeftRadius",
-        "see known-gaps.mjs, README.md",
-    ),
-    ("card/height", "see known-gaps.mjs"),
-    ("card-header/height", "see known-gaps.mjs"),
-    ("card-description/height", "see known-gaps.mjs"),
-    ("card-description/lineHeight", "see known-gaps.mjs"),
-    ("input-default/boxShadow", "see known-gaps.mjs"),
-    ("input-default/backgroundColor", "see known-gaps.mjs"),
-    ("input-disabled/boxShadow", "see known-gaps.mjs"),
-    ("input-disabled/backgroundColor", "see known-gaps.mjs"),
-    ("input-invalid/boxShadow", "see known-gaps.mjs"),
-    ("input-invalid/backgroundColor", "see known-gaps.mjs"),
-    ("input-focus-target/boxShadow", "see known-gaps.mjs"),
-    ("input-focus-target/backgroundColor", "see known-gaps.mjs"),
-];
+///
+/// Empty as of #647, which fixed all 34 pre-existing button/input/card
+/// gaps this list used to carry (line-height/padding on `.btn.parity-btn`,
+/// `shadow-xs`/`dark:bg-input/30` on `.text-field`, `.card`'s `rounded-xl`
+/// radius) — add an entry here only for a newly-diagnosed, not-yet-fixed
+/// gap, in lockstep with `known-gaps.mjs`.
+const WEB_KNOWN_GAPS: &[(&str, &str)] = &[];
 
 fn web_known_gaps() -> KnownGaps {
     KnownGaps::new(WEB_KNOWN_GAPS.iter().copied())

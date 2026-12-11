@@ -239,6 +239,7 @@ fn draw_images(
         format,
         1,
         image_textures.bind_group_layout(),
+        "fs_image_clip_masked",
         &clip_mask_layout,
     );
     let device_pixel_ratio = target_width as f32 / scene.viewport.width.max(1.0);

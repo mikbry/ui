@@ -193,12 +193,23 @@ mod tests {
 
     #[test]
     fn scroll_area_focus_ring_matches_text_field_focus_ring() {
-        let ring_rule = "{\n    border-color: var(--ring, oklch(0.708 0 0));\n    outline: 2px solid transparent;\n    outline-offset: 2px;\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);\n  }";
-        let scroll_area_rule = format!(":where(.scroll-area:focus-visible) {ring_rule}");
-        let text_field_rule = format!(":where(.text-field:focus-visible) {ring_rule}");
+        let shared_prefix = "{\n    border-color: var(--ring, oklch(0.708 0 0));\n    outline: 2px solid transparent;\n    outline-offset: 2px;\n";
+        let scroll_area_rule = format!(
+            ":where(.scroll-area:focus-visible) {shared_prefix}    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);\n  }}"
+        );
+        // #647: `.text-field:focus-visible` additionally layers input.tsx's
+        // own `shadow-xs` behind the ring (`--tw-ring-shadow` before
+        // `--tw-shadow` in Tailwind's own composite, confirmed via
+        // dist/shadcn.css) — `.scroll-area` has no `shadow-xs` equivalent in
+        // real shadcn/ui, so the two rules' otherwise-shared border-color/
+        // outline/outline-offset convention intentionally diverges on
+        // `box-shadow` alone.
+        let text_field_rule = format!(
+            ":where(.text-field:focus-visible) {shared_prefix}    box-shadow:\n      0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent),\n      0 1px 2px 0 rgb(0 0 0 / 0.05);\n  }}"
+        );
         assert!(
             DEFAULT_COMPONENT_CSS.contains(&scroll_area_rule),
-            "`.scroll-area:focus-visible` doesn't match `.text-field:focus-visible`'s ring/outline/fallback convention"
+            "`.scroll-area:focus-visible` doesn't match its own expected ring/outline/fallback convention"
         );
         assert!(
             DEFAULT_COMPONENT_CSS.contains(&text_field_rule),
@@ -248,7 +259,7 @@ mod tests {
             DEFAULT_COMPONENT_CSS.contains(":where(.text-field:focus-visible[aria-invalid=\"true\"])"),
             "DEFAULT_COMPONENT_CSS is missing a `.text-field:focus-visible[aria-invalid=\"true\"]` rule"
         );
-        let invalid_focus_rule = ":where(.text-field:focus-visible[aria-invalid=\"true\"]) {\n    border-color: var(--destructive, oklch(0.577 0.245 27.325));\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);\n  }";
+        let invalid_focus_rule = ":where(.text-field:focus-visible[aria-invalid=\"true\"]) {\n    border-color: var(--destructive, oklch(0.577 0.245 27.325));\n    box-shadow:\n      0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent),\n      0 1px 2px 0 rgb(0 0 0 / 0.05);\n  }";
         assert!(
             DEFAULT_COMPONENT_CSS.contains(invalid_focus_rule),
             "`.text-field:focus-visible[aria-invalid=\"true\"]` rule shape changed — update this test's expected CSS to match"
@@ -259,7 +270,7 @@ mod tests {
     // `dark:aria-invalid:ring-destructive/40` (vs. 20% in light mode).
     #[test]
     fn text_field_focus_visible_invalid_ring_is_brighter_in_dark_mode() {
-        let dark_invalid_focus_rule = ":where(.dark .text-field:focus-visible[aria-invalid=\"true\"]) {\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);\n  }";
+        let dark_invalid_focus_rule = ":where(.dark .text-field:focus-visible[aria-invalid=\"true\"]) {\n    box-shadow:\n      0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent),\n      0 1px 2px 0 rgb(0 0 0 / 0.05);\n  }";
         assert!(
             DEFAULT_COMPONENT_CSS.contains(dark_invalid_focus_rule),
             "DEFAULT_COMPONENT_CSS is missing (or has a differently-shaped) `.dark .text-field:focus-visible[aria-invalid=\"true\"]` rule"
@@ -555,5 +566,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    // #534: `color-scheme` was never declared anywhere in this file, so a
+    // page rendering the dark theme (`.dark` on `<body>`, `WebApp`'s own
+    // toggle) still got the browser's default *light* assumption for
+    // native UI chrome it doesn't paint itself (text-selection highlight,
+    // scrollbars, form-control chrome) — confirmed end to end against a
+    // real browser's default selection-highlight pixel color by
+    // `examples/shadcn-parity/verify-color-scheme.mjs`. Pins the rule's
+    // presence here the same way every other rule in this file is pinned.
+    #[test]
+    fn dark_scope_declares_color_scheme() {
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(.dark) {\n    color-scheme: dark;\n  }"),
+            "DEFAULT_COMPONENT_CSS is missing a `:where(.dark) {{ color-scheme: dark; }}` rule"
+        );
+    }
+
+    // #534 review: `:where(.dark)` alone never reaches `<html>`'s own used
+    // color-scheme (the CSS Color Adjustment spec resolves the viewport's
+    // own scrollbar/UA chrome from the *root* element, not `<body>`), and
+    // `WebApp::apply_theme` (`crates/web/src/app.rs`) only ever toggles
+    // `.dark` on `<body>` — `<html>` only ever gets an unrelated
+    // `ColorTheme` class. Pins the `:has()`-based rule that reaches the
+    // root from that body-only convention without changing it.
+    #[test]
+    fn root_reaches_color_scheme_from_body_dark_via_has() {
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(html:has(body.dark)) {\n    color-scheme: dark;\n  }"),
+            "DEFAULT_COMPONENT_CSS is missing a `:where(html:has(body.dark)) {{ color-scheme: dark; }}` rule"
+        );
     }
 }

@@ -329,16 +329,17 @@ pub fn scroll_area(harness: bool) -> ScrollArea {
 /// badge" demo state the reference page has no equivalent for.
 ///
 /// Labels are short, generic status words rather than the variant names
-/// themselves (unlike `buttons()`'s "Default"/"Outline") — `"badge"`'s
-/// `NodeKind::Custom` wgpu renderer reserves a fixed 80px box regardless of
-/// label length (`measure_custom`'s own locked
-/// `measure_custom_widens_a_toggle_with_a_label_and_leaves_badge_untouched`
-/// test, `crates/wgpu/src/walker.rs`); a label like "Destructive" or
-/// "Secondary" overflows that box and hits the renderer's ellipsis-
-/// truncation fallback, which this fixture's own
-/// `canvas_walker_lays_out_the_footer_buttons_side_by_side_with_a_bounded_
-/// scroll_area` test asserts never happens for any real (non-blank) label
-/// in this tree.
+/// themselves (unlike `buttons()`'s "Default"/"Outline") — a style choice,
+/// not a workaround: `"badge"`'s `NodeKind::Custom` wgpu renderer used to
+/// reserve a fixed 80px box regardless of label length, which both
+/// under-sized a short label's pill and overran a long one ("Destructive",
+/// "Secondary") into the renderer's ellipsis-truncation fallback. #654
+/// fixed that — `measure_custom`'s `"badge"` arm
+/// (`crates/wgpu/src/walker.rs`) now reserves each badge's own real-glyph-
+/// measured content box, same shape as `"toggle"`'s own label sizing — see
+/// `measure_custom_sizes_a_badge_to_its_own_real_label_width` there, and
+/// this crate's own `badges_row_fits_on_one_line_narrower_than_the_old_
+/// fixed_width_total` end-to-end regression below.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn badges(harness: bool) -> View {
     // `mt-6` = `mikui.css`'s `.parity-badge-row { margin-top: 1.5rem }`.
@@ -2382,6 +2383,99 @@ mod tests {
              bitmap-fallback glyphs, not stayed raw Text — a leftover one \
              here means `slug_font_id` was silently ignored for: \
              {leftover_non_blank_text:?}"
+        );
+    }
+
+    /// #654: `badges()`'s own row (`flex flex-wrap gap-2`) used to force
+    /// every badge into a flat 80px box regardless of its label — six
+    /// short labels (New/Beta/Error/Draft/Muted/Link) at 80px each plus
+    /// five 8px gaps summed to 520px of reserved width, wider than the
+    /// DOM/shadcn reference's own tightly-fit pills ever need, and visibly
+    /// different from it once `measure_custom`'s `"badge"` arm reserves
+    /// each badge's own real-glyph-measured content box instead (same
+    /// fix `measure_custom_sizes_a_badge_to_its_own_real_label_width`,
+    /// `crates/wgpu/src/walker.rs`, covers at the `measure_custom` layer
+    /// directly). Walks the real `badges(false)` fixture at the same
+    /// 1265px canvas viewport width
+    /// `canvas_walker_lays_out_the_footer_buttons_side_by_side_with_a_bounded_scroll_area`
+    /// above documents for this crate's canvas pane, and checks the row
+    /// end to end: every badge lands on the same row (the `flex-wrap`
+    /// container never had to wrap six short labels onto a second line),
+    /// and the row's total reserved width is now meaningfully narrower
+    /// than the old flat-80px total — not just "fits", which could pass
+    /// vacuously at a wide-enough viewport even with the pre-#654 boxes.
+    #[test]
+    fn badges_row_fits_on_one_line_narrower_than_the_old_fixed_width_total() {
+        use mikui_text::BitmapTextSystem;
+        use mikui_wgpu::{
+            walk_app_tree, BlendSpace, Primitive, Size, WalkOptions, WgpuRendererRegistry,
+        };
+        use std::collections::HashMap;
+
+        let text_system = BitmapTextSystem::new();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let app = Mikui::new().child(badges(false));
+        let options = WalkOptions {
+            viewport: Size::new(1265.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
+
+        // Each badge paints exactly one fill `Quad` (`components::badge`) —
+        // `badges()`'s own six children, in document/paint order.
+        let badge_quads: Vec<_> = out
+            .scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) => Some(*q),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            badge_quads.len(),
+            6,
+            "badges() declares exactly six badges (New/Beta/Error/Draft/Muted/Link)"
+        );
+
+        let first_y = badge_quads[0].rect.origin.y;
+        assert!(
+            badge_quads
+                .iter()
+                .all(|q| (q.rect.origin.y - first_y).abs() < 0.5),
+            "all six short-label badges must land on the same row — a \
+             flex-wrap container wrapping any of them here would mean the \
+             row is still reserving more width per badge than it needs: {:?}",
+            badge_quads.iter().map(|q| q.rect).collect::<Vec<_>>()
+        );
+
+        let row_extent = badge_quads
+            .iter()
+            .map(|q| q.rect.origin.x + q.rect.size.width)
+            .fold(0.0_f32, f32::max)
+            - badge_quads
+                .iter()
+                .map(|q| q.rect.origin.x)
+                .fold(f32::INFINITY, f32::min);
+        const OLD_FIXED_WIDTH_TOTAL_PX: f32 = 6.0 * 80.0 + 5.0 * 8.0; // 520px
+        assert!(
+            row_extent < OLD_FIXED_WIDTH_TOTAL_PX - 40.0,
+            "six short-label badges' real content box must reserve \
+             meaningfully less total width ({row_extent}px) than the old \
+             flat-80px-per-badge total ({OLD_FIXED_WIDTH_TOTAL_PX}px) — \
+             otherwise this fix isn't actually shrinking anything"
         );
     }
 

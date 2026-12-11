@@ -42,10 +42,11 @@
 //! Follow-up: extending the embedded path to the backdrop-blur lane is
 //! #187's own follow-up, so this stays scoped to render lanes that compose
 //! into the host's own view directly, with no sampling-the-frame-so-far
-//! step. `Primitive::Shadow` (#481 round 8) *is* wired in here, unlike
-//! `Backdrop`/`Image` — its analytic pipeline (`render::shadow`) composes
-//! into the host's own view directly too, with no frame-sampling step, so
-//! there was no reason to leave it native-only the way those two still are.
+//! step. `Primitive::Shadow` (#481 round 8) and `Primitive::Image` (#321)
+//! *are* wired in here, unlike `Backdrop` — both their pipelines
+//! (`render::shadow`, `render::image`) compose into the host's own view
+//! directly too, with no frame-sampling step, so there was no reason to
+//! leave either native-only the way `Backdrop` still is.
 //!
 //! ## Color space
 //!
@@ -108,6 +109,7 @@ use mikui_vector2d::{SlugBlobCache, SlugConfig};
 #[cfg(feature = "slug")]
 use mikui_vector2d_wgpu::{PreparedSlug, SlugAdapter};
 
+use super::image::{build_image_pipeline_clip_masked, image_vertex_buffer, ImageTextures};
 use super::shadow::{
     build_shadow_pipeline_clip_masked, shadow_vertex_buffer, shadow_vertices_for_range,
 };
@@ -217,6 +219,24 @@ impl EmbeddedColorSpace {
             EmbeddedColorSpace::EncodedUnorm => "fs_shadow_encode_srgb_clip_masked",
         }
     }
+
+    /// #321: the Image-lane fragment entry point for this color space,
+    /// mirroring [`Self::shadow_clip_masked_fragment_entry_point`] — see
+    /// `image.wgsl`'s own `fs_image_clip_masked` / `fs_image_clip_masked_
+    /// encode_srgb`. `image.wgsl`'s `fs_image_clip_masked` makes the same
+    /// pass-through assumption `fs_ui_triangles_clip_masked` does (the
+    /// sampled texel is already linear — `image_texture` is always an
+    /// `*Srgb` view, see `render::image::upload_rgba8_srgb`/
+    /// `register_host_texture` — and the target either auto-encodes on
+    /// write or is itself a linear store); `fs_image_clip_masked_encode_srgb`
+    /// applies the same manual OETF for the one UNORM-target case that
+    /// needs it.
+    fn image_clip_masked_fragment_entry_point(self) -> &'static str {
+        match self {
+            EmbeddedColorSpace::Linear => "fs_image_clip_masked",
+            EmbeddedColorSpace::EncodedUnorm => "fs_image_clip_masked_encode_srgb",
+        }
+    }
 }
 
 /// Host-owned GPU and frame entry point (#175). Owns only the UI render
@@ -247,6 +267,20 @@ pub struct EmbeddedRenderer {
     /// own module doc), so a shadow renders the same way through this
     /// host-owned path as it does in the standalone [`super::Renderer`].
     shadow_pipeline: wgpu::RenderPipeline,
+    /// Textured-quad pipeline for `Primitive::Image` (#321) — present
+    /// unconditionally, like `shadow_pipeline` above and unlike
+    /// `render::backdrop`'s still-native-only lane (see this module's own
+    /// doc), built through
+    /// [`EmbeddedColorSpace::image_clip_masked_fragment_entry_point`] so a
+    /// draw writes into the host's target the same way the triangle/shadow
+    /// lanes do.
+    image_pipeline: wgpu::RenderPipeline,
+    /// Decode/upload/cache + host-texture registry backing `image_pipeline`
+    /// (#321) — mirrors [`super::Renderer::image_textures`]. Held across
+    /// frames (like that field) so neither the decoded-bytes cache nor a
+    /// host's own [`EmbeddedRenderer::register_texture`] registrations
+    /// clear on resize.
+    image_textures: ImageTextures,
     target_format: wgpu::TextureFormat,
     /// Native Slug glyph + vector-path lane adapter (#234), present only
     /// under the `slug` feature. Built once against the host's borrowed
@@ -348,6 +382,15 @@ impl EmbeddedRenderer {
             color_space.shadow_clip_masked_fragment_entry_point(),
             &clip_mask_bind_group_layout,
         );
+        let image_textures = ImageTextures::new(device);
+        let image_pipeline = build_image_pipeline_clip_masked(
+            device,
+            target_format,
+            1,
+            image_textures.bind_group_layout(),
+            color_space.image_clip_masked_fragment_entry_point(),
+            &clip_mask_bind_group_layout,
+        );
         #[cfg(feature = "slug")]
         let slug_adapter = SlugAdapter::with_fragment_entry_point_clip_masked(
             device,
@@ -363,6 +406,8 @@ impl EmbeddedRenderer {
             clip_mask_bind_group_layout,
             noop_clip_mask_bind_group,
             shadow_pipeline,
+            image_pipeline,
+            image_textures,
             target_format,
             #[cfg(feature = "slug")]
             slug_adapter,
@@ -457,6 +502,29 @@ impl EmbeddedRenderer {
     #[cfg(feature = "slug")]
     pub fn set_slug_hinting(&mut self, hinting: HintingMode) {
         self.slug_hinting = hinting;
+    }
+
+    /// Register a host-owned texture already in VRAM on this renderer's own
+    /// borrowed [`Self::target_format`]-independent `device` (#321) —
+    /// mirrors [`super::Renderer::register_texture`]; see that method's own
+    /// doc for the view-shape and color-space requirements
+    /// (`D2`/non-multisampled/filterable-float, an sRGB-or-`*Srgb`-
+    /// reinterpretation format). Returns the
+    /// [`mikui_runtime::TextureHandle`] an `Image::from_texture` call
+    /// embeds into the tree.
+    pub fn register_texture(
+        &mut self,
+        device: &wgpu::Device,
+        view: &wgpu::TextureView,
+    ) -> mikui_runtime::TextureHandle {
+        mikui_runtime::TextureHandle(self.image_textures.register_host_texture(device, view))
+    }
+
+    /// Drop a previously-registered texture's bind group (#321) — mirrors
+    /// [`super::Renderer::unregister_texture`]. A no-op if `handle` was
+    /// never registered or was already unregistered.
+    pub fn unregister_texture(&mut self, handle: mikui_runtime::TextureHandle) {
+        self.image_textures.unregister_host_texture(handle.0);
     }
 
     /// Record the UI render pass for `scene` into the host's own `encoder`
@@ -841,10 +909,13 @@ impl EmbeddedRenderer {
                     }
                 }
                 RenderCommand::Image(_) => {
-                    // `Image` (#196) is not wired into the embedded path
-                    // yet either — same documented gap, same silent-skip
-                    // treatment, as `Backdrop` just above. Tracked as
-                    // explicit out-of-scope for this issue (see its PR).
+                    // `Image` (#321) *is* wired into the embedded path,
+                    // unlike `Backdrop` just above — same lane-flush
+                    // invariant as every other non-triangle arm, and the
+                    // same per-primitive resolve/skip shape
+                    // `super::Renderer::render`'s own `RenderCommand::Image`
+                    // arm uses (a decode failure or an unregistered host
+                    // handle skips just that one primitive, not the frame).
                     if let Some(open) = pending_triangles.take() {
                         lane_draws.extend(make_triangles(
                             open,
@@ -852,6 +923,41 @@ impl EmbeddedRenderer {
                             mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
+                    }
+                    for primitive in &primitives[range] {
+                        let crate::types::Primitive::Image(placed) = primitive else {
+                            continue;
+                        };
+                        let Some(bind_group) =
+                            self.image_textures.resolve(device, queue, &placed.source)
+                        else {
+                            continue;
+                        };
+                        let buffer = image_vertex_buffer(
+                            device,
+                            placed,
+                            scene.viewport.width,
+                            scene.viewport.height,
+                            transform_stack.last(),
+                        );
+                        let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                        let mask_bind_group = if mask.is_empty() {
+                            self.noop_clip_mask_bind_group.clone()
+                        } else {
+                            build_clip_mask_bind_group(
+                                device,
+                                &self.clip_mask_bind_group_layout,
+                                &mask,
+                                device_pixel_ratio,
+                                device_pixel_ratio_y,
+                            )
+                        };
+                        lane_draws.push(LaneDraw::Image {
+                            buffer,
+                            bind_group: bind_group.clone(),
+                            clip: clip_stack.last().copied(),
+                            mask_bind_group,
+                        });
                     }
                 }
                 RenderCommand::Shadow(_) => {
@@ -937,7 +1043,9 @@ impl EmbeddedRenderer {
             self.last_frame_slug_bytes = lane_draws
                 .iter()
                 .map(|draw| match draw {
-                    LaneDraw::Triangles { .. } | LaneDraw::Shadow { .. } => 0,
+                    LaneDraw::Triangles { .. }
+                    | LaneDraw::Shadow { .. }
+                    | LaneDraw::Image { .. } => 0,
                     LaneDraw::Slug(prepared, _, _) => prepared.memory_bytes() as usize,
                 })
                 .sum();
@@ -1007,6 +1115,18 @@ impl EmbeddedRenderer {
                     pass.set_vertex_buffer(0, buffer.slice(..));
                     pass.draw(0..*vertex_count, 0..1);
                 }
+                LaneDraw::Image {
+                    buffer,
+                    bind_group,
+                    mask_bind_group,
+                    ..
+                } => {
+                    pass.set_pipeline(&self.image_pipeline);
+                    pass.set_bind_group(0, bind_group, &[]);
+                    pass.set_bind_group(1, mask_bind_group, &[]);
+                    pass.set_vertex_buffer(0, buffer.slice(..));
+                    pass.draw(0..6, 0..1);
+                }
             }
         }
     }
@@ -1042,6 +1162,18 @@ enum LaneDraw {
         /// #511: see `Triangles::mask_bind_group`'s own doc.
         mask_bind_group: wgpu::BindGroup,
     },
+    /// One `Image` primitive's draw resources (#321) — mirrors
+    /// `super::LaneDraw::Image`. Needs no deferred GPU work at draw time,
+    /// same reason that variant's own doc gives: it samples its own
+    /// independent texture, not the frame, so it is fully prepared up
+    /// front like `Triangles`/`Shadow`.
+    Image {
+        buffer: wgpu::Buffer,
+        bind_group: wgpu::BindGroup,
+        clip: super::ActiveClip,
+        /// #511: see `Triangles::mask_bind_group`'s own doc.
+        mask_bind_group: wgpu::BindGroup,
+    },
 }
 
 impl LaneDraw {
@@ -1049,7 +1181,9 @@ impl LaneDraw {
     /// `super::LaneDraw::clip`.
     fn clip(&self) -> super::ActiveClip {
         match self {
-            LaneDraw::Triangles { clip, .. } | LaneDraw::Shadow { clip, .. } => *clip,
+            LaneDraw::Triangles { clip, .. }
+            | LaneDraw::Shadow { clip, .. }
+            | LaneDraw::Image { clip, .. } => *clip,
             #[cfg(feature = "slug")]
             LaneDraw::Slug(_, clip, _) => *clip,
         }
@@ -1098,6 +1232,25 @@ mod tests {
         validator
             .validate(&module)
             .expect("ui_triangles.wgsl must pass naga validation");
+    }
+
+    // ---- #321: the Image-lane entry-point pick. Unlike the triangle
+    // lane's `fragment_entry_point` above, real dispatch always selects
+    // through this clip-masked method (there is no plain unmasked
+    // counterpart to begin with — `build_image_pipeline_clip_masked` is
+    // the only pipeline builder `EmbeddedRenderer::new` calls), so this is
+    // tested directly rather than kept `#[cfg(test)]`-only.
+
+    #[test]
+    fn image_clip_masked_fragment_entry_point_follows_the_color_space() {
+        assert_eq!(
+            EmbeddedColorSpace::Linear.image_clip_masked_fragment_entry_point(),
+            "fs_image_clip_masked"
+        );
+        assert_eq!(
+            EmbeddedColorSpace::EncodedUnorm.image_clip_masked_fragment_entry_point(),
+            "fs_image_clip_masked_encode_srgb"
+        );
     }
 
     // ---- GPU acceptance tests (#175): the host-embedding contract end to end.
@@ -1228,6 +1381,125 @@ mod tests {
                 2,
                 "blended pixel under the UI quad",
             );
+        }
+
+        /// A solid-color, fully-opaque `Rgba8UnormSrgb` 1x1 texture view —
+        /// the host-registered-texture source path's input. Pure 0/255
+        /// channel values round-trip exactly through the sRGB transfer
+        /// function (it fixes both endpoints — see `render::image_gpu`'s
+        /// own `solid_color_view` doc), so this test can assert exact
+        /// readback bytes without reasoning about the curve in between.
+        fn solid_color_view(
+            device: &wgpu::Device,
+            queue: &wgpu::Queue,
+            color: [u8; 4],
+        ) -> wgpu::TextureView {
+            let size = wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            };
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("embedded image GPU test solid color texture"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &color,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4),
+                    rows_per_image: Some(1),
+                },
+                size,
+            );
+            texture.create_view(&wgpu::TextureViewDescriptor::default())
+        }
+
+        /// #321: `Image` is now wired into `EmbeddedRenderer::render_into`,
+        /// mirroring `render_into_leaves_untouched_pixels_alone_and_alpha_
+        /// blends_covered_ones` above for the triangle lane — a left-half-
+        /// only `Primitive::Image` proves both the preservation contract
+        /// (the untouched right half survives `LoadOp::Load` byte-for-byte)
+        /// and the draw-on-top contract (the covered left half shows the
+        /// registered texture's own color, not a stale/absent draw), and
+        /// also exercises `EmbeddedRenderer::register_texture` end to end
+        /// — the host-owned counterpart to `super::Renderer::register_texture`
+        /// this issue added.
+        #[test]
+        fn render_into_draws_a_registered_host_image_over_the_left_half_only() {
+            // `OffscreenRenderer::format()` is `Rgba8Unorm` — a plain non-sRGB
+            // UNORM store, so this is `EmbeddedColorSpace::EncodedUnorm`,
+            // same as the triangle-lane test above.
+            let size = 64u32;
+            let host = host(size, size);
+            host.clear(wgpu::Color::BLACK);
+
+            let mut embedded = EmbeddedRenderer::new(
+                host.device(),
+                host.format(),
+                EmbeddedColorSpace::EncodedUnorm,
+            );
+            let view = solid_color_view(host.device(), host.queue(), [0, 255, 0, 255]);
+            let handle = embedded.register_texture(host.device(), &view);
+
+            let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
+            scene.push(crate::Primitive::Image(crate::types::PlacedImage {
+                rect: crate::Rect::new(
+                    crate::Point::new(0.0, 0.0),
+                    crate::Size::new(size as f32 / 2.0, size as f32),
+                ),
+                uv_min: [0.0, 0.0],
+                uv_max: [1.0, 1.0],
+                corner_radii: crate::CornerRadii::all(0.0),
+                source: crate::types::ImageSource::Host(handle.0),
+            }));
+
+            let mut encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("host+mikui embedded image test encoder"),
+                    });
+            embedded.render_into(
+                host.device(),
+                host.queue(),
+                &mut encoder,
+                host.view(),
+                (size, size),
+                &scene,
+                &BitmapTextSystem::new(),
+            );
+            host.queue().submit(Some(encoder.finish()));
+
+            let after = host.read_rgba().expect("post-image readback");
+
+            let untouched = pixel_at(&after, size, (size * 3) / 4, size / 2);
+            assert_eq!(
+                untouched,
+                [0, 0, 0, 255],
+                "a pixel outside the Image's box must survive the host's clear untouched"
+            );
+
+            let covered = pixel_at(&after, size, size / 4, size / 2);
+            assert_close(
+                covered,
+                [0, 255, 0, 255],
+                2,
+                "a pixel inside the Image's box must show the registered texture's own color",
+            );
+
+            embedded.unregister_texture(handle);
         }
 
         /// #267 review follow-up (bug 1): a zero-radius `Quad`'s fill rect

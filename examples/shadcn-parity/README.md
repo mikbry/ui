@@ -31,6 +31,14 @@ that path does and doesn't cover yet.
   `parity-targets.mjs` (the per-page selector/property definitions) and
   `compare-lib.mjs` (the pure normalize/diff logic, `node --test`-covered
   in `compare-lib.test.mjs`) are its two supporting modules.
+- `measure-input-text.mjs` (#534) — re-measures the Input field's rendered
+  text (ink start column, baseline Y, run width) on `webgpu.html` vs
+  `shadcn.html`, in both themes, via a background-diff pixel comparison.
+  See "Input text re-measurement" below.
+- `verify-color-scheme.mjs` (#534) — confirms `crates/web/styles.css`'s
+  `color-scheme` rule actually changes the browser's native UI chrome
+  (default text-selection color) between themes on `mikui.html`, not just
+  that the declaration is present. See "`color-scheme` declaration" below.
 
 ## Pinned reference
 
@@ -310,25 +318,28 @@ unlisted remainder (plus any allowlist entry that matched nothing this run —
 a stale entry, printed separately, that should be removed so a regression of
 that exact gap is caught again). Printed output still shows every finding,
 known or new, with the known ones annotated with their allowlisted reason.
-Run against this fixture's own `main`, every one of today's 34 real,
-previously-undocumented gaps is allowlisted (zero new, zero stale — see
-"Known gaps" below): every button's `line-height`/vertical `padding` versus
-button.tsx's own recipe; every input's `line-height`, vertical `padding`,
-`box-shadow`, and `background-color` versus input.tsx's own recipe; and the
-already-documented Card corner-radius gap (see the comparison table below)
-confirmed computationally rather than by eye — all tracked in #647 (the
-actual CSS fixes; #411 is CI infrastructure only). (An earlier draft of this
-list also named the input focus-target's `border-color` mismatching its own
-ring color — review round 5, PR #412 found that finding no longer reproduces
-under the round 5 capture fix, likely an artifact of the settle-poll
-mechanism that fix replaced, not a real gap; removed from this list
-accordingly.)
+#411 first ran this against this fixture's own `main` and found 34 real,
+previously-undocumented gaps, every one allowlisted (zero new, zero stale —
+see "Known gaps" below): every button's `line-height`/vertical `padding`
+versus button.tsx's own recipe; every input's `line-height`, vertical
+`padding`, `box-shadow`, and `background-color` versus input.tsx's own
+recipe; and the already-documented Card corner-radius gap (see the
+comparison table below) confirmed computationally rather than by eye. #647
+fixed all 34 of them (the actual CSS fixes; #411 was CI infrastructure
+only), so `KNOWN_GAPS` is empty again — any *new* run finding a mismatch now
+means a real regression, not a known gap getting re-confirmed. (An earlier
+draft of #411's own list also named the input focus-target's `border-color`
+mismatching its own ring color — review round 5, PR #412 found that finding
+no longer reproduces under the round 5 capture fix, likely an artifact of
+the settle-poll mechanism that fix replaced, not a real gap; removed from
+that list accordingly.)
 
 **Known gaps / CI allowlist (#411).** `known-gaps.mjs`'s `KNOWN_GAPS` map
 (keyed `${target}/${property}`, one entry covers every {theme, width, focus}
 combination the same gap reproduces across) is both this allowlist and the
 #590 conformance harness's `KnownGaps` source (see "Conformance harness"
-below) — the same 34 entries serve both consumers. Wired into CI as the
+below) — the same entries serve both consumers (empty as of #647; see the
+map's own doc comment for what it used to carry). Wired into CI as the
 `shadcn-parity-browser` job's gating step: run `node
 examples/shadcn-parity/compare-computed-styles.mjs` and the exit code is 0
 unless it finds a mismatch not already named there.
@@ -362,9 +373,10 @@ cargo test -p shadcn-parity conformance
   (same "last captured" convention as `screenshots/manifest.json`; `--export`
   itself isn't part of the `shadcn-parity-browser` CI job below — only the
   plain gating run is — so this stays a manual refresh).
-- `known-gaps.mjs`: the 34 (target, property) gaps `--export`'s own first
-  run already finds, named explicitly with a reason each, so a future
-  refresh can tell "a known gap, still open" from "a new regression." Its
+- `known-gaps.mjs`: whichever (target, property) gaps `--export`'s own run
+  already finds, named explicitly with a reason each, so a future refresh
+  can tell "a known gap, still open" from "a new regression" (empty as of
+  #647, which fixed the 34 pre-existing gaps this map used to carry). Its
   entries are duplicated (not loaded) as Rust `&'static str` literals in
   `src/conformance.rs`'s `web_known_gaps` — `mikui_conformance::KnownGaps::new`
   needs `&'static str`, which a JSON-parsed `String` can't provide without
@@ -491,14 +503,14 @@ with no browser, as part of `cargo test --workspace`.
 | Keyboard focus | `:focus-visible` → `border-color` + `0 0 0 3px` ring in `--ring` at 50% opacity (hand-matched in `mikui.css`). | `focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50` (same visual recipe, Tailwind-generated). |
 | Tab order | Native; no `tabindex` set. | Native; no `tabindex` set. |
 | Card DOM structure (**known gap**, tracked in #276) | One flat `<div class="card">`; header/description/content/footer are plain nested `<div>`/`<p>` this fixture's own classes target — no dedicated sub-component API. | `data-slot="card"` plus distinct `card-header`/`card-title`/`card-description`/`card-content`/`card-footer` slot elements, each independently stylable. |
-| Card corner radius | Reads `--radius` directly (`crates/web/styles.css`'s `DEFAULT_COMPONENT_CSS`): `0.625rem`. | Tailwind's `rounded-xl`, mapped to `--radius-xl: calc(var(--radius) * 1.4)` = `0.875rem`. |
-| Button chrome CSS | `mikui-web` ships none (`DEFAULT_COMPONENT_CSS` only covers `Card` + disabled opacity, see `crates/web/styles.css`) — this fixture's `mikui.css` is a hand-matched approximation of the pinned recipe below, not generated from it. | Generated by Tailwind 4 from `button.tsx`'s `cva` string, compiled via `shadcn-source.css`. |
+| Card corner radius (#647) | `crates/web/styles.css`'s `DEFAULT_COMPONENT_CSS` reads `--radius-xl` (fixed in #647, was the flat `--radius` of `0.625rem`): `0.875rem`. Computed-style verified: zero `compare-computed-styles.mjs` mismatches on all four corners. | Tailwind's `rounded-xl`, mapped to `--radius-xl: calc(var(--radius) * 1.4)` = `0.875rem`. |
+| Button chrome CSS | `mikui-web` ships none (`DEFAULT_COMPONENT_CSS` only covers `Card` + disabled opacity, see `crates/web/styles.css`) — this fixture's `mikui.css` is a hand-matched approximation of the pinned recipe below, not generated from it. `line-height`/vertical `padding` (#647) are now byte-identical to the compiled recipe (`line-height: calc(1.25/.875)`, `padding: 0.5rem 1rem` — was `line-height: normal`/no vertical padding, absorbed into the fixed `h-9` height instead). | Generated by Tailwind 4 from `button.tsx`'s `cva` string, compiled via `shadcn-source.css`. |
 | Button dark-mode outline fill (#376) | `.dark .btn-outline.parity-btn` in `mikui.css` mirrors the pinned recipe: `color-mix(in oklab, var(--input) 30%, transparent)` fill (50% on hover), `border-color: var(--input)`. | `dark:border-input dark:bg-input/30 dark:hover:bg-input/50` gives the outline variant a faint fill in dark mode that `light` mode doesn't have. |
 | Theming mechanism | `mikui_web::WebApp` applies its own `dark` class to `<body>` from `ThemeMode::System`/`prefers-color-scheme` *during* wasm init, before this fixture's page script runs — `mikui.html`'s `setTheme()` re-applies the requested `?theme=`/`postMessage` value to `<body>` *after* `init()` resolves so it wins the cascade. See the comment in `mikui.html`. | Plain `.dark` class on `<html>`, toggled directly by this fixture's own script; no competing framework-level logic. |
 | Input element (#353) | `<input type="text" class="text-field …">` — native `disabled` attribute, `aria-invalid="true"` on invalid. | `<input data-slot="input" type="text" class="…">` (same native semantics; shadcn additionally exposes a `data-slot` styling hook, mikui-web does not). |
-| Input chrome CSS (#353, #403, #404) | `mikui_web::DEFAULT_COMPONENT_CSS`'s `.text-field` recipe: `border-radius: var(--radius-md, 8px)` (0.5rem, shadcn's `rounded-md` tier — fixed in #403, was the flat `--radius` of 0.625rem), `padding: 0.25rem 0.75rem` (shadcn's `px-3 py-1` — fixed in #403, was `0.375rem 0.75rem`), no explicit height (padding+line-height-derived), one border color/opacity, placeholder color inherited from the browser default (no `::placeholder` rule), no dark-mode-specific fill — this fixture's `mikui.css` overrides `.text-field.parity-input` with `height: 2.25rem` to match shadcn's `h-9` (#399, the same way it already overrides font-size/line-height, #393/#404); its `border-radius: var(--radius-md)` override is now redundant with the library default above but kept for clarity alongside the height override it sits next to. `crates/web/styles.css`'s own recipe still takes no height, font-size, or line-height opinion of its own, deliberately. | Tailwind-generated from `input.tsx`'s `cn(...)` string: `h-9` (36px), `rounded-md` (0.5rem), `px-3 py-1`, `shadow-xs`, `placeholder:text-muted-foreground`, `dark:bg-input/30` fill, and `text-base md:text-sm` — `1rem`/`line-height: 1.5` below the `md:` breakpoint, `0.875rem`/`line-height: calc(1.25/.875)` (≈1.4286) at/above it, both rem-relative and unitless per `dist/shadcn.css`'s compiled `--text-base`/`--text-sm` custom properties (this fixture's `mikui.css` mirrors the same breakpoint and exact unitless ratios on `.text-field.parity-input` as of #393, #404 — `crates/web/styles.css`'s own `.text-field` recipe still takes no font-size or line-height opinion of its own, deliberately). |
-| Input keyboard focus (#353, fixed by #394) | `:focus-visible` → `border-color` + `0 0 0 3px` ring in `--ring` at 50% opacity, plus a transparent `2px solid` `outline` (invisible in normal rendering, present for `forced-colors: active` to recolor — see "Accessibility" note below) (`crates/web/styles.css`'s `.text-field:focus-visible`, same recipe `mikui.css`'s `.btn.parity-btn:focus-visible` already hand-matched for Button). Previously this row documented a solid, fully-opaque 2px `outline` — visibly darker/heavier than shadcn's translucent ring even at the same `--ring` color; #394 switched the technique to match. | `focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50` (same visual recipe Button uses, Tailwind-generated). Both panes' screenshots show this on the input row's fourth field at `?focus=input` (default/omitted: the button row's fourth button instead — see "Screenshot workflow" above). |
-| Input invalid state (#353, fixed by #394) | `border-color: var(--destructive)` unconditionally while `aria-invalid="true"`; a `:where(.text-field:focus-visible[aria-invalid="true"])` rule also switches the ring itself to `--destructive` at 20% opacity once focused, brightened to 40% under `.dark` via a `:where(.dark .text-field:focus-visible[aria-invalid="true"])` rule (`crates/web/styles.css`) — previously this combination painted the ordinary `--ring`-colored ring on top of the red border, since no focus-aware override existed at all. First combination with real committed-screenshot coverage via `?focus=invalid` (see "Screenshot workflow" above), rather than this issue's manual repro alone. | `aria-invalid:border-destructive` unconditionally, `aria-invalid:ring-destructive/20` (`dark:aria-invalid:ring-destructive/40`) once also `focus-visible:ring-[3px]` applies. Unfocused, both panes show only a destructive border; `?focus=invalid`'s screenshots are the first to show the ring on it. |
+| Input chrome CSS (#353, #403, #404, #647) | `mikui_web::DEFAULT_COMPONENT_CSS`'s `.text-field` recipe: `border-radius: var(--radius-md, 8px)` (0.5rem, shadcn's `rounded-md` tier — fixed in #403, was the flat `--radius` of 0.625rem), `padding: 0.25rem 0.75rem` (shadcn's `px-3 py-1` — fixed in #403, was `0.375rem 0.75rem`), no explicit height (padding+line-height-derived), one border color/opacity, placeholder color inherited from the browser default (no `::placeholder` rule), `box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05)` (shadcn's `shadow-xs` — fixed in #647, was `none`; the `:focus-visible` rule layers this behind the ring (ring first, `shadow-xs` second — `--tw-ring-shadow` before `--tw-shadow` in Tailwind's own composite, not the reverse) — order changes the serialized `box-shadow` value `compare-computed-styles.mjs` compares even though both layers paint the same either way), `dark:bg-input/30`-equivalent fill via a `.dark .text-field` rule (fixed in #647, was no dark-mode-specific fill at all; light mode stays `background-color: transparent`, shadcn's own `bg-transparent` base) — this fixture's `mikui.css` overrides `.text-field.parity-input` with `height: 2.25rem` to match shadcn's `h-9` (#399, the same way it already overrides font-size/line-height, #393/#404); its `border-radius: var(--radius-md)` override is now redundant with the library default above but kept for clarity alongside the height override it sits next to. `crates/web/styles.css`'s own recipe still takes no height, font-size, or line-height opinion of its own, deliberately. | Tailwind-generated from `input.tsx`'s `cn(...)` string: `h-9` (36px), `rounded-md` (0.5rem), `px-3 py-1`, `shadow-xs`, `placeholder:text-muted-foreground`, `dark:bg-input/30` fill, and `text-base md:text-sm` — `1rem`/`line-height: 1.5` below the `md:` breakpoint, `0.875rem`/`line-height: calc(1.25/.875)` (≈1.4286) at/above it, both rem-relative and unitless per `dist/shadcn.css`'s compiled `--text-base`/`--text-sm` custom properties (this fixture's `mikui.css` mirrors the same breakpoint and exact unitless ratios on `.text-field.parity-input` as of #393, #404 — `crates/web/styles.css`'s own `.text-field` recipe still takes no font-size or line-height opinion of its own, deliberately). Computed-style verified (#647): zero `compare-computed-styles.mjs` mismatches on `boxShadow`/`backgroundColor` across default/disabled/invalid/focus-target × all 8 theme/width/focus combinations. |
+| Input keyboard focus (#353, fixed by #394, #647) | `:focus-visible` → `border-color` + `0 0 0 3px` ring in `--ring` at 50% opacity, layered ahead of the base `shadow-xs` layer (`box-shadow: <ring>, <shadow-xs>` — fixed in #647, the ring previously replaced `shadow-xs` outright instead of sitting alongside it), plus a transparent `2px solid` `outline` (invisible in normal rendering, present for `forced-colors: active` to recolor — see "Accessibility" note below) (`crates/web/styles.css`'s `.text-field:focus-visible`, same border-color/outline convention `mikui.css`'s `.btn.parity-btn:focus-visible` already hand-matched for Button — Button has no `shadow-xs` layer to preserve, so its own `box-shadow` stays single-layer). Previously this row documented a solid, fully-opaque 2px `outline` — visibly darker/heavier than shadcn's translucent ring even at the same `--ring` color; #394 switched the technique to match. | `focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50` layered with the base `shadow-xs` (same visual recipe Button uses for the ring, Tailwind-generated; Button carries no `shadow-xs` of its own). Both panes' screenshots show this on the input row's fourth field at `?focus=input` (default/omitted: the button row's fourth button instead — see "Screenshot workflow" above). |
+| Input invalid state (#353, fixed by #394, #647) | `border-color: var(--destructive)` unconditionally while `aria-invalid="true"`; a `:where(.text-field:focus-visible[aria-invalid="true"])` rule also switches the ring itself to `--destructive` at 20% opacity once focused (plus the base `shadow-xs` layer, fixed in #647 — was dropped outright by this rule, since real shadcn's `aria-invalid:ring-destructive/20` only overrides `--tw-ring-color`, never clears `--tw-shadow`), brightened to 40% under `.dark` via a `:where(.dark .text-field:focus-visible[aria-invalid="true"])` rule (`crates/web/styles.css`) — previously this combination painted the ordinary `--ring`-colored ring on top of the red border, since no focus-aware override existed at all. First combination with real committed-screenshot coverage via `?focus=invalid` (see "Screenshot workflow" above), rather than this issue's manual repro alone. | `aria-invalid:border-destructive` unconditionally, `aria-invalid:ring-destructive/20` (`dark:aria-invalid:ring-destructive/40`) once also `focus-visible:ring-[3px]` applies, alongside the base `shadow-xs`. Unfocused, both panes show only a destructive border; `?focus=invalid`'s screenshots are the first to show the ring on it. |
 | Input disabled + overlap (**intentional difference**, same rationale as Button's row above) | `pointer-events: auto` — the dimmed input still blocks clicks to anything beneath it. | `disabled:pointer-events-none disabled:cursor-not-allowed` — clicks pass through, cursor signals non-interactivity. |
 | Scroll Area DOM structure (**structural difference**, #353 — not expected to converge) | A single `div.scroll-area` — both the scroll container and the viewport are the same element; the browser's native `overflow-y: auto` does the scrolling. | `data-slot="scroll-area"` (a plain `position: relative` wrapper) around a separate `data-slot="scroll-area-viewport"` (the actual `overflow` box) — Radix's `Root`/`Viewport` split, reproduced here per `scroll-area.tsx`'s own JSX. mikui-web's single-`<div>` shape mirrors `Card`'s existing (#276) flat structure; there's no plan to split it into a root/viewport pair just to match Radix's internal composition. |
 | Scroll Area scrollbar chrome (#362) | Browser-native scrollbar on the `.scroll-area` box. | `data-slot="scroll-area-scrollbar"`/`scroll-area-thumb` divs (`scroll-area.tsx`'s own class strings), sized and positioned by a small, hand-written vanilla-JS routine in `shadcn.html` — no React/Radix runtime dependency, just the same `scrollHeight`/`clientHeight`/`scrollTop` inputs Radix's own `ResizeObserver`-driven JS reads, fed into the same proportional-thumb formula, re-run on `scroll` and on `ResizeObserver`. The native scrollbar is hidden on the viewport (`scrollbar-width: none` + a `::-webkit-scrollbar` rule — see `shadcn.html`'s comment) so only the custom thumb paints, same as real Radix. **Not** reproduced (out of scope per #362, intentionally): Radix's `type`/`scrollHideDelay` hover-driven show/hide — this fixture's thumb is always visible rather than fading in/out. No `data-slot="scroll-area-corner"` div either: with this fixture's content only ever overflowing vertically, real Radix's `Corner` renders no DOM node under those conditions (it only appears when both scrollbars are visible at once), so omitting it here is the faithful choice, not a cut corner. Moot for the committed screenshots either way: `capture.mjs` passes Chrome `--hide-scrollbars`, which only affects the *native* scrollbar (already hidden on the shadcn pane regardless) — the custom thumb is an ordinary styled `<div>`, unaffected by that flag, and shows in every shot. |
@@ -897,6 +909,137 @@ would just make CI noisy without catching a real regression. Not wired
 in; a future CDP-driven (not `--dump-dom`-driven) smoke test could cover
 it properly.
 
+### Input text re-measurement (#534, follow-up to item 532)
+
+Item 532 shipped two independent Input text fixes — a horizontal
+border-outside-padding inset and a missing CSS half-leading distribution
+in `CompositeTextSystem::layout_local` — verified against the real shipped
+Lato font, but only in light theme, and without ever touching
+glyph-advance/run-width math. Its own top-level report had also flagged a
+~2px run-width delta (142px vs 140px) on the Input's fixed
+"disabled@example.com" field, left unexplained. #534 re-measures both
+gaps with `measure-input-text.mjs` (below) against the pane as it ships on
+`main` today (item 532 fully merged):
+
+- **Dark theme**: item 532's own investigation used an absolute luma
+  threshold to separate text ink from background, which only works
+  against a light background — dark theme's own near-black background
+  sits in the same low-luma region the threshold was tuned to call
+  "background" in light theme. `measure-input-text.mjs` instead samples
+  each screenshot's own interior background pixels directly (a strip
+  clear of the rendered text) and classifies ink as "far enough from that
+  sample" — correct in either theme by construction. Re-measured this
+  way, dark theme shows the *identical* residual item 532's commit
+  already named and explained (ink starting ~2px higher than shadcn's own
+  DOM reference, matching Lato's own ascent/descent/half-leading split
+  rather than a further box-model miss) — not a new or theme-specific
+  regression, and the horizontal start column matches shadcn exactly in
+  both themes.
+- **Run-width delta**: re-measured at **0px** in both themes (both panes
+  land on a 142px ink bounding box for "disabled@example.com") — the
+  142-vs-140px gap item 532's original report measured is not
+  reproducible against the pane as it ships today. A plausible mechanism:
+  the box-model/baseline bugs item 532 fixed could themselves have shifted
+  where each pane's glyphs landed on the device-pixel grid differently
+  before the fix, producing an apparent width difference once each run
+  snapped to whole pixels independently — but this wasn't re-derived from
+  the pre-532 pane (no longer buildable from the same commit without
+  reverting), so it's a hypothesis, not a confirmed root cause.
+
+  A genuine, independently-confirmed gap *was* found while chasing this:
+  `SfntFace::kerning` (`crates/text/src/sfnt.rs`) only reads the legacy
+  OpenType `kern` table — there is no `GPOS` pair-positioning support
+  anywhere in this crate. The shipped Lato fixture carries a real `GPOS`
+  table (which a browser's own shaper consults under the default
+  `font-kerning: normal`) but no `kern` table at all, so every glyph pair
+  kerns to exactly `0` here regardless of what Lato's own `GPOS` data
+  says — confirmed for every adjacent pair in "disabled@example.com" by
+  `crates/text/tests/sfnt_lato_kerning.rs`, which also pins that
+  `CompositeTextSystem`'s laid-out run width for this string is exactly
+  the unkerned sum of Lato's `hmtx` advances (143.13px at the field's real
+  14px computed font-size) — matching a real browser's own *unkerned*
+  `CanvasRenderingContext2D.measureText` for the identical string/font to
+  within 0.01px. But measured against the same browser's normal (kerned)
+  `measureText`, Lato's real `GPOS` kerning only closes this specific
+  string up by **0.22px** — real, but two orders of magnitude too small
+  to be the ~2px delta item 532's report measured, and small enough that
+  it rounds away entirely once text is rendered to discrete device
+  pixels (both panes' ink bounding boxes land on the same 142px either
+  way). Missing `GPOS` kerning is accordingly named here as a real,
+  independently-confirmed gap in this crate's font-shaping completeness —
+  not the explanation for #534's run-width delta, and implementing a full
+  OpenType `GPOS` parser is out of this (re-measurement-only) issue's
+  scope.
+
+```sh
+./build.sh   # once, if pkg/pkg-canvas/dist aren't already built
+node examples/shadcn-parity/measure-input-text.mjs
+```
+
+### `color-scheme` declaration (#534)
+
+Found during #534's manual dark-theme verification, not in item 532's or
+#534's own original scope: `crates/web/styles.css` never declared the CSS
+`color-scheme` property anywhere. A page rendering the dark theme (`.dark`
+toggled onto `<body>` by `WebApp`, or `mikui.html`'s own matching script —
+see `:where(.dark .text-field)`'s doc comment) still got the browser's
+default *light* assumption for every bit of native UI chrome this library
+doesn't paint itself: text-selection highlight, native scrollbars
+(anywhere `scrollbar-color` isn't themed per-element), and native
+form-control chrome.
+
+Fixed with two rules:
+
+```css
+:where(.dark) {
+  color-scheme: dark;
+}
+:where(html:has(body.dark)) {
+  color-scheme: dark;
+}
+```
+
+The first is keyed off the same `.dark` ancestor class every other
+theme-scoped rule in that file already uses — but **review round 1** found
+it was incomplete: `WebApp::apply_theme` (`crates/web/src/app.rs`) only
+ever toggles `.dark` on `<body>`, never on `<html>` (`<html>` only ever
+gets an unrelated `ColorTheme` accent-palette class), and the CSS Color
+Adjustment spec resolves the *viewport's own* scrollbar/UA chrome from the
+document's root element specifically, not from `<body>` — unlike
+`background-color`, `color-scheme` has no body-to-canvas propagation. The
+second rule reaches `<html>` from `<body>`'s own class via `:has()`
+(already an assumed baseline here — shadcn's own `has-[>svg]:px-3` recipe
+compiles to the same selector) without changing where `WebApp` puts the
+class. No light-mode counterpart: the browser's own un-annotated default
+already *is* light, so there's nothing to correct there.
+
+Verified against a real rendered page, not just the CSS source or a
+`getComputedStyle` read — but **review round 1** also found the first
+version of this check compared a single pixel between `mikui.html`'s real
+light/dark renders, which already differ in page background and text
+color for reasons unrelated to `color-scheme`: it could have passed even
+if selection were never painted at all. `verify-color-scheme.mjs` now
+serves a synthetic fixture with every page color held *fixed* across both
+conditions (reading this file's own CSS text from disk, so it exercises
+the real shipped rule rather than a hand-copy), toggling only `.dark` on
+`<body>` — then selects real text via `window.getSelection()`, screenshots
+both conditions, and checks that an unselected reference pixel is
+identical across them (proving the background really was held constant)
+while the selection-highlight pixel is not (proving `color-scheme`, and
+only `color-scheme`, changed the rendering) — alongside confirming
+`getComputedStyle` reports `"dark"` on *both* `<html>` and `<body>` in the
+dark condition. It also launches without `--hide-scrollbars` and dispatches
+a real scroll against a deliberately overflowing page to sample the
+viewport scrollbar's own pixels — reported as a soft, non-gating signal
+only, since headless Chrome's overlay-scrollbar rendering isn't reliably
+screenshot-capturable in this environment (confirmed inconclusive, not
+silently skipped).
+
+```sh
+./build.sh   # once, if pkg/dist aren't already built
+node examples/shadcn-parity/verify-color-scheme.mjs
+```
+
 ## Deferred
 
 Out of scope for #278's acceptance criteria, filed as follow-up candidates
@@ -964,7 +1107,9 @@ Out of scope for #277, unrelated to this pane specifically:
 ~~Out of scope for #406... filed as #411~~ — done. #411's `shadcn-parity-
 browser` CI job runs `compare-computed-styles.mjs` as a gate, partitioned
 through `known-gaps.mjs`'s allowlist (`compare-lib.mjs`'s
-`partitionFindings`) so the 34 real, pre-existing gaps this run already
-found (tracked in #647) don't fail the build, while a *new* mismatch — or a
-stale allowlist entry that stops matching anything — does. See "Computed-
-style diff workflow" above for the exact exit-code rule.
+`partitionFindings`) so a real, pre-existing gap this run already knows
+about doesn't fail the build, while a *new* mismatch — or a stale allowlist
+entry that stops matching anything — does. #411 itself found 34 such
+pre-existing gaps; #647 fixed every one of them, so the allowlist is empty
+again as of that PR. See "Computed-style diff workflow" above for the exact
+exit-code rule.

@@ -37,6 +37,22 @@ pub struct Mikui {
     /// (#337 review follow-up) rather than re-derived from `self.layout`'s
     /// `Line`s on demand.
     has_scroll_area: bool,
+    /// How many top-level `ScrollArea`s the last `build_layout()` walked
+    /// (#345) — `has_scroll_area` alone can't tell "one" from "several,"
+    /// but Tab/Shift-Tab (scroll-focus cycling) and the footer's own hint
+    /// for them only make sense once there is more than one to switch
+    /// between.
+    scroll_area_count: usize,
+    /// Every top-level `ScrollArea`'s own `NodeId`, in the same
+    /// tree-walk order `scroll_area_count` counts in (#345 review
+    /// follow-up) — what Tab/Shift-Tab (`ConsoleApp::focus_next_scroll_
+    /// area`/`focus_prev_scroll_area`) and `clamp_focused_scroll_area`
+    /// actually cycle/clamp through. `scroll_area_count` alone is just a
+    /// number; cycling needs each area's own identity, or "next" has no
+    /// way to say which area that actually is once ordinal position
+    /// alone isn't trustworthy identity (see `ConsoleApp::scroll_pages`'s
+    /// own doc for why).
+    scroll_area_ids: Vec<mikui_runtime::NodeId>,
     /// #312: whether the currently-selected row is in typed-input edit
     /// mode. A `TextField` can't just read arrow keys as "type into
     /// me" — Up/Down/Left/Right are this loop's existing navigation
@@ -69,6 +85,8 @@ impl Mikui {
             layout: Vec::new(),
             selectables: Vec::new(),
             has_scroll_area: false,
+            scroll_area_count: 0,
+            scroll_area_ids: Vec::new(),
             editing: false,
         })
     }
@@ -84,6 +102,8 @@ impl Mikui {
             layout: Vec::new(),
             selectables: Vec::new(),
             has_scroll_area: false,
+            scroll_area_count: 0,
+            scroll_area_ids: Vec::new(),
             editing: false,
         })
     }
@@ -122,6 +142,9 @@ impl Mikui {
             .position(|s| matches!(s, Selectable::MenuItem(item) if item.initial))
             .unwrap_or(0);
         self.app.set_selected_index(seed);
+        // #345: start scroll focus on whichever top-level `ScrollArea` (if
+        // any) the seeded selection lands in, rather than always area 0.
+        self.sync_focused_scroll_area();
 
         self.app.renderer().enter_alt_screen()?;
 
@@ -173,9 +196,15 @@ impl Mikui {
                     }
                     KeyCode::Left | KeyCode::Up => {
                         self.app.select_prev(self.selectables.len());
+                        // #345: arrow-key navigation moves scroll focus
+                        // along with the cursor once it lands inside a
+                        // different top-level `ScrollArea` — see this
+                        // method's own doc.
+                        self.sync_focused_scroll_area();
                     }
                     KeyCode::Right | KeyCode::Down => {
                         self.app.select_next(self.selectables.len());
+                        self.sync_focused_scroll_area();
                     }
                     KeyCode::Enter => match self.selectables.get(self.app.selected_index()) {
                         Some(Selectable::TextField(field)) if !field.disabled => {
@@ -191,6 +220,25 @@ impl Mikui {
                     KeyCode::PageUp => {
                         self.app.scroll_page_up();
                         self.build_layout();
+                    }
+                    // #345: explicit scroll-focus cycling, independent of
+                    // the selection cursor — the only way to reach a
+                    // `ScrollArea` with no interactive controls of its own
+                    // (e.g. a scrollable log/text pane), and a quick jump
+                    // between areas without walking every control in
+                    // between. Tab was free: this run loop never read it
+                    // before #345. No `build_layout()` needed: scroll focus
+                    // never changes page content, only which area PageUp/
+                    // PageDown target next and which `ScrollIndicator`
+                    // renders its "> " marker — both read live from
+                    // `self.app` on the very next `render()` call, below in
+                    // this same loop (see `Line::ScrollIndicator::area`'s
+                    // own doc for why that's never cached).
+                    KeyCode::Tab => {
+                        self.app.focus_next_scroll_area(&self.scroll_area_ids);
+                    }
+                    KeyCode::BackTab => {
+                        self.app.focus_prev_scroll_area(&self.scroll_area_ids);
                     }
                     KeyCode::Char('q') | KeyCode::Esc => break,
                     _ => {}
@@ -268,6 +316,30 @@ impl Mikui {
         // itself lives in `self.app`, not in the rebuilt `self.selectables`,
         // so this refresh does not reset it.
         self.build_layout();
+    }
+
+    /// Move the console's per-area scroll focus (#345) onto whichever
+    /// top-level `ScrollArea` the currently-selected control lives inside,
+    /// extending the existing unified selection cursor to double as the
+    /// `ScrollArea` focus model: PageUp/PageDown already target whatever
+    /// `ConsoleApp::focused_scroll_area` says, so moving the cursor onto a
+    /// control inside a *different* `ScrollArea` must move that too, or
+    /// Up/Down navigation and PageUp/PageDown scrolling would silently
+    /// disagree about which area is "current." A no-op when the selection
+    /// sits outside every `ScrollArea` (`Selectable::scroll_area` is
+    /// `None`) — scroll focus then simply stays wherever it last was,
+    /// rather than resetting to some arbitrary default; Tab/Shift-Tab (see
+    /// `run`'s own `KeyCode::Tab`/`KeyCode::BackTab` arms) are the explicit
+    /// way to reach an area the cursor can't, e.g. one with no interactive
+    /// controls of its own.
+    fn sync_focused_scroll_area(&mut self) {
+        if let Some(area) = self
+            .selectables
+            .get(self.app.selected_index())
+            .and_then(Selectable::scroll_area)
+        {
+            self.app.set_focused_scroll_area(area);
+        }
     }
 
     /// Whether Left/Right should adjust the currently-selected row's own
@@ -384,13 +456,72 @@ impl Mikui {
 
     fn build_layout(&mut self) {
         let (_, height) = self.app.renderer().size();
+        // Review follow-up to #345: capture which control is actually
+        // selected, by persistent identity, before `self.selectables` is
+        // thrown away and rebuilt below — neither a raw index nor a
+        // recomputed traversal ordinal (this fix's own predecessor)
+        // survives that rebuild unchanged. A raw index drifts whenever an
+        // unrelated top-level `ScrollArea` pages to a differently-sized
+        // window; a traversal ordinal drifts whenever *any* control
+        // anywhere in the tree is added or removed, even one on a hidden
+        // page of a different area — both are the same root cause
+        // (identity recomputed from the current tree/layout shape) hit
+        // two different ways. `SelectableId` carries identity from the
+        // tree node itself instead, so there's nothing to recompute and
+        // nothing for an unrelated change elsewhere to shift (see its own
+        // doc). Also capture which `ScrollArea` (if any) it was in — see
+        // the same-area fallback below.
+        let previously_selected = self.selectables.get(self.app.selected_index());
+        let selected_identity = previously_selected.map(Selectable::id);
+        let selected_area = previously_selected.and_then(Selectable::scroll_area);
+
         let (layout, selectables, stats) =
-            build_layout_for_height(self.core.tree(), self.app.scroll_page(), height);
-        self.app.clamp_scroll_page(stats.max_total_pages);
-        self.app.clamp_selected_index(selectables.len());
+            build_layout_for_height(self.core.tree(), self.app.scroll_pages(), height);
+        let area_ids: Vec<mikui_runtime::NodeId> = stats
+            .total_pages_per_area
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
+        // #345: clamp every tracked area's own page (not just the focused
+        // one — `clamp_scroll_page` alone would let a non-focused area's
+        // page run away) and the focus itself, in case the tree's own
+        // `ScrollArea`s shrank or shuffled out from under it.
+        self.app.clamp_all_scroll_pages(&stats.total_pages_per_area);
+        self.app.clamp_focused_scroll_area(&area_ids);
+
+        // Re-find the previously-selected control by identity rather than
+        // trusting its old positional index to still point at it.
+        //
+        // Review follow-up to #345, round 3: when that exact control is no
+        // longer visible at all (it scrolled out of its *own* area's new
+        // page, say after a PageDown), fall back to a replacement still
+        // inside that *same* `ScrollArea` rather than falling straight
+        // through to a raw index clamp — a plain clamp has no notion of
+        // *which* area the old index pointed into, so it could (and in the
+        // reported repro, did) silently land the selection in a
+        // completely different, unrelated area. Only once that area has
+        // nothing selectable either (it has no interactive controls at
+        // all, or the area itself is gone) does this fall through to the
+        // plain clamp as a last resort.
+        let exact_match = selected_identity
+            .and_then(|identity| selectables.iter().position(|s| s.id() == identity));
+        let same_area_match = exact_match.or_else(|| {
+            selected_area.and_then(|area| {
+                selectables
+                    .iter()
+                    .position(|s| s.scroll_area() == Some(area))
+            })
+        });
+        match same_area_match {
+            Some(new_index) => self.app.set_selected_index(new_index),
+            None => self.app.clamp_selected_index(selectables.len()),
+        }
+
         self.layout = layout;
         self.selectables = selectables;
         self.has_scroll_area = stats.scroll_area_count > 0;
+        self.scroll_area_count = stats.scroll_area_count;
+        self.scroll_area_ids = area_ids;
     }
 
     /// React to the terminal having resized since the last frame (#337
@@ -439,13 +570,40 @@ impl Mikui {
                 | Line::Muted(_)
                 | Line::CardTop
                 | Line::CardBottom
-                | Line::ScrollIndicator { .. }
                 | Line::Image { .. }
                 | Line::Badge { .. } => {
                     if let Some(styled) = simple_line_styled_content(line) {
                         renderer.print_styled(2, current_row, styled)?;
                         current_row += 1;
                     }
+                }
+                // #345: unlike the group above, "is this the focused
+                // ScrollArea" is decided here, against the live
+                // `ConsoleApp::focused_scroll_area()`, every render — never
+                // baked into the `Line` at walk time. Same reason
+                // `Line::Button`/`Line::MenuListItem`/etc. below compare
+                // `self.app.selected_index()` live instead of caching
+                // "selected" in the `Line`: focus (like selection) can
+                // change without `self.layout` being rebuilt — Tab/Shift-Tab
+                // and arrow-key focus-follow (`Mikui::sync_focused_scroll_
+                // area`) both mutate only `self.app`, not the tree, so
+                // nothing triggers `build_layout()` for them. Caching
+                // "focused" in the `Line` the way an earlier cut of #345
+                // did left the `>` marker stuck on whichever area was
+                // focused as of the last rebuild — stale the moment focus
+                // moved without one.
+                Line::ScrollIndicator {
+                    page,
+                    total_pages,
+                    area,
+                } => {
+                    let focused = Some(*area) == self.app.focused_scroll_area();
+                    renderer.print_styled(
+                        2,
+                        current_row,
+                        scroll_indicator_styled_content(*page, *total_pages, focused),
+                    )?;
+                    current_row += 1;
                 }
                 // #267: the one representable piece of the per-node
                 // transform primitive this backend has — see
@@ -455,8 +613,29 @@ impl Mikui {
                 // can ever appear wrapped here — the `Selectable`-indexed
                 // interactive rows dim through `dim_if` instead (see each
                 // one's own `Line::*` match arm above).
+                //
+                // A wrapped `Line::ScrollIndicator` (#345) needs the same
+                // live-focus treatment as the unwrapped arm above, not
+                // `simple_line_styled_content`'s (which no longer has an
+                // answer for it at all — see that function's own doc) —
+                // handled as its own case here rather than falling through,
+                // same "would otherwise vanish" concern the #267 review
+                // already found for a dimmed `Line::Badge`.
                 Line::Dimmed(inner) => {
-                    if let Some(styled) = simple_line_styled_content(inner) {
+                    if let Line::ScrollIndicator {
+                        page,
+                        total_pages,
+                        area,
+                    } = inner.as_ref()
+                    {
+                        let focused = Some(*area) == self.app.focused_scroll_area();
+                        renderer.print_styled(
+                            2,
+                            current_row,
+                            scroll_indicator_styled_content(*page, *total_pages, focused).dim(),
+                        )?;
+                        current_row += 1;
+                    } else if let Some(styled) = simple_line_styled_content(inner) {
                         renderer.print_styled(2, current_row, styled.dim())?;
                         current_row += 1;
                     }
@@ -560,29 +739,14 @@ impl Mikui {
         }
 
         if interactive {
-            let instructions = if editing {
-                "Type to edit | Enter/Esc: Done editing".to_string()
-            } else {
-                let mut parts = Vec::new();
-                if !self.selectables.is_empty() {
-                    parts.push("↑↓: Select | Space/Enter: Activate");
-                    // #580/#598: ←→ adjust a Slider/SegmentedSelect row
-                    // instead of navigating — see `ConsoleSlider`'s own
-                    // doc for why. The hint reflects whatever is
-                    // currently selected, since the key's own meaning
-                    // depends on it.
-                    parts.push(if self.selected_is_adjustable() {
-                        "←→: Adjust"
-                    } else {
-                        "←→: Select"
-                    });
-                }
-                if self.has_scroll_area() {
-                    parts.push("PgUp/PgDn: Scroll");
-                }
-                parts.push("q: Quit");
-                parts.join(" | ")
-            };
+            let instructions = footer_instructions(
+                editing,
+                !self.selectables.is_empty(),
+                self.selected_is_adjustable(),
+                self.has_scroll_area(),
+                self.scroll_area_count,
+                width,
+            );
             let instr_y = (height.saturating_sub(1)).min(current_row as usize + 2);
             renderer.print_footer(instr_y as u16, &instructions)?;
         }
@@ -652,7 +816,16 @@ fn scroll_window_lines(height: u16, non_scroll_lines: usize, scroll_area_count: 
 /// stole rows a fixed-size page assumed it had, overflowing the terminal.
 fn build_layout_for_height(
     tree: &mikui_runtime::AppTree,
-    scroll_page: usize,
+    // One entry per top-level `ScrollArea`, keyed by that area's own
+    // `NodeId` (#345 review follow-up — an ordinal-indexed predecessor
+    // drifted onto the wrong area whenever a sibling was added or
+    // removed) — the page each independently shows. An area missing an
+    // entry (a brand new area this walk, or one that's never paged yet)
+    // falls back to page 0, same as `ScrollWindow`'s own doc. No
+    // `focused_scroll_area` parameter — which area is focused is a
+    // render-time fact compared live, not something the walk needs to know
+    // (see `Line::ScrollIndicator::area`'s own doc).
+    scroll_pages: &[(mikui_runtime::NodeId, usize)],
     height: u16,
 ) -> (Vec<Line>, Vec<Selectable>, crate::components::ScrollStats) {
     let mut probe_layout = Vec::new();
@@ -664,6 +837,7 @@ fn build_layout_for_height(
         ScrollWindow {
             page: 0,
             page_lines: usize::MAX,
+            ..ScrollWindow::default()
         },
     );
     let non_scroll_lines = probe_layout
@@ -675,8 +849,9 @@ fn build_layout_for_height(
     let mut layout = Vec::new();
     let mut selectables = Vec::new();
     let scroll = ScrollWindow {
-        page: scroll_page,
+        page: 0,
         page_lines,
+        pages: scroll_pages,
     };
     let stats = walk_tree(tree, &mut layout, &mut selectables, scroll);
     (layout, selectables, stats)
@@ -689,16 +864,24 @@ fn build_layout_for_height(
 /// exact same styling logic and chain `.dim()` onto the result, rather than
 /// duplicating each variant's text/color decision a second time.
 ///
-/// `None` for `Line::Spacer` (prints nothing, just advances the row) and
-/// for the six `Selectable`-indexed, interactive variants (`Line::Button`/
+/// `None` for `Line::Spacer` (prints nothing, just advances the row), for
+/// the six `Selectable`-indexed, interactive variants (`Line::Button`/
 /// `Line::MenuListItem`/`Line::TextField`/`Line::Toggle`/`Line::Slider`/
-/// `Line::SegmentedSelect`) — those read live cursor/edit-mode state this
-/// helper has no access to, and `walk_children` never wraps one in
+/// `Line::SegmentedSelect`), and for `Line::ScrollIndicator` (#345) — all
+/// seven read live state (cursor/edit-mode, or scroll focus) this helper has
+/// no access to, so `render()` handles each directly in its own dedicated
+/// match arm instead, comparing against `self.app` fresh on every call
+/// rather than anything baked into the `Line` at walk time (an earlier cut
+/// of #345 cached scroll focus in the `Line` itself and went stale the
+/// moment focus changed without a `build_layout()` rebuild — exactly the
+/// kind of bug this live-comparison pattern, already used for selection,
+/// avoids). `walk_children` never wraps any of these seven in
 /// `Line::Dimmed` in the first place (see that variant's own doc comment),
 /// so `render()`'s `Line::Dimmed` arm never actually calls this with one of
-/// those six nested inside. Each of those six dims through its own
-/// `ConsoleButton`/etc. struct's `dimmed` field and [`dim_if`] instead — see
-/// [`crate::components::ConsoleButton::dimmed`]'s doc.
+/// them nested inside — a dimmed `ScrollIndicator` gets its own matching
+/// special case there instead (see that arm's own doc), and the other six
+/// dim through their own `ConsoleButton`/etc. struct's `dimmed` field and
+/// [`dim_if`] — see [`crate::components::ConsoleButton::dimmed`]'s doc.
 fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
     match line {
         Line::Heading(text) => Some(text.clone().white().bold()),
@@ -706,9 +889,6 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         Line::Muted(text) => Some(text.clone().dark_grey()),
         Line::CardTop => Some(card_border_row(true).dark_grey()),
         Line::CardBottom => Some(card_border_row(false).dark_grey()),
-        Line::ScrollIndicator { page, total_pages } => {
-            Some(format!("[{page}/{total_pages}]").dark_grey())
-        }
         // Documented stub (#196): no sixel/kitty-graphics support here, so
         // an `Image` node's terminal-native visual cue is a bracketed
         // placeholder carrying its dimensions, same bracketing idiom
@@ -735,7 +915,104 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::Toggle(_)
         | Line::Slider(_)
         | Line::SegmentedSelect(_)
+        | Line::ScrollIndicator { .. }
         | Line::Dimmed(_) => None,
+    }
+}
+
+/// The (possibly focused-marked) styled content for a `Line::ScrollIndicator`
+/// row (#345) — pulled out of `render()`'s own dedicated match arm so it's
+/// unit-testable, and so the `Line::Dimmed` arm's matching special case can
+/// reuse the exact same text/color decision and chain `.dim()` onto the
+/// result, mirroring `simple_line_styled_content`'s own reuse pattern for
+/// everything else. `focused` is always decided by the caller against the
+/// live `ConsoleApp::focused_scroll_area()`, never read from the `Line`
+/// itself — see this function's own call sites in `render()` for why.
+fn scroll_indicator_styled_content(
+    page: usize,
+    total_pages: usize,
+    focused: bool,
+) -> StyledContent<String> {
+    // The same "> "/"  " leading-marker convention `Line::MenuListItem`
+    // already uses for the selection cursor — legible without relying on
+    // color, and truthful even in a tree with just one `ScrollArea` (it's
+    // trivially always the focused one there).
+    let marker = if focused { "> " } else { "  " };
+    format!("{marker}[{page}/{total_pages}]").dark_grey()
+}
+
+/// Build the single-line footer hint `render()` prints at the bottom of the
+/// frame, sized to fit within `width` columns rather than assuming
+/// unlimited width (review follow-up to #345). `ConsoleRenderer::print_footer`
+/// writes its string starting at column 0 with no width awareness of its
+/// own — a line that runs past the terminal's last column doesn't just get
+/// clipped, it auto-wraps onto the next row, and on the bottom row that
+/// *scrolls the whole screen* on every redraw, permanently shifting every
+/// other line (content, focus indicators, everything) up by one. #345's own
+/// `"Tab: Switch area"` hint hit exactly that: it only ever joins the rest
+/// of this line once two or more top-level `ScrollArea`s exist to switch
+/// between, and doing so pushed the full line to 96 columns against the
+/// common 80-column terminal's `width`.
+///
+/// The base hints (navigation, `PgUp`/`PgDn` once a `ScrollArea` is
+/// present, `q: Quit` always last) are assumed to always fit — there is no
+/// narrower-still fallback for them, matching every other row in this
+/// renderer, which has no per-row width tracking of its own either (see
+/// `CARD_BORDER_WIDTH`'s own doc). `Tab: Switch area` is the one hint this
+/// function treats as optional: it is spliced in right before `q: Quit`
+/// only if the resulting line still fits `width`; otherwise it is simply
+/// omitted rather than forced to wrap. As a last-resort safety net (in
+/// case the base hints alone somehow don't fit, or a future hint grows
+/// this line further), the final string is hard-truncated to `width`
+/// columns — leaving the row's very last column untouched
+/// (`width.saturating_sub(1)`), since filling a row all the way to its
+/// final cell is itself what risks triggering an auto-wrap on some
+/// terminals.
+fn footer_instructions(
+    editing: bool,
+    has_selectables: bool,
+    selected_is_adjustable: bool,
+    has_scroll_area: bool,
+    scroll_area_count: usize,
+    width: usize,
+) -> String {
+    if editing {
+        return "Type to edit | Enter/Esc: Done editing".to_string();
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    if has_selectables {
+        parts.push("↑↓: Select | Space/Enter: Activate");
+        // #580/#598: ←→ adjust a Slider/SegmentedSelect row instead of
+        // navigating — see `ConsoleSlider`'s own doc for why. The hint
+        // reflects whatever is currently selected, since the key's own
+        // meaning depends on it.
+        parts.push(if selected_is_adjustable {
+            "←→: Adjust"
+        } else {
+            "←→: Select"
+        });
+    }
+    if has_scroll_area {
+        parts.push("PgUp/PgDn: Scroll");
+    }
+    parts.push("q: Quit");
+
+    let max_width = width.saturating_sub(1);
+
+    if scroll_area_count > 1 {
+        let mut with_switch_area = parts.clone();
+        with_switch_area.insert(with_switch_area.len() - 1, "Tab: Switch area");
+        let joined = with_switch_area.join(" | ");
+        if joined.chars().count() <= max_width {
+            return joined;
+        }
+    }
+
+    let joined = parts.join(" | ");
+    if joined.chars().count() <= max_width {
+        joined
+    } else {
+        joined.chars().take(max_width).collect()
     }
 }
 
@@ -1427,12 +1704,14 @@ mod tests {
         use crossterm::style::Attribute;
 
         let button = crate::components::ConsoleButton {
+            node: mikui_runtime::NodeId::from_raw(0, 0),
             label: "Save".to_string(),
             variant: ButtonVariant::Primary,
             on_press: None,
             style: mikui_runtime::ResolvedStyle::default(),
             disabled: false,
             dimmed: true,
+            scroll_area: None,
         };
 
         let plain = button_styled_content(&button, true);
@@ -1449,12 +1728,14 @@ mod tests {
     #[test]
     fn dim_if_is_a_no_op_when_not_dimmed() {
         let button = crate::components::ConsoleButton {
+            node: mikui_runtime::NodeId::from_raw(0, 0),
             label: "Save".to_string(),
             variant: ButtonVariant::Primary,
             on_press: None,
             style: mikui_runtime::ResolvedStyle::default(),
             disabled: false,
             dimmed: false,
+            scroll_area: None,
         };
         let plain = button_styled_content(&button, false);
         let content = dim_if(plain.clone(), button.dimmed);
@@ -1820,6 +2101,7 @@ mod tests {
             disabled: true,
             invalid: false,
             dimmed: false,
+            scroll_area: None,
         };
         for selected in [true, false] {
             let styled = text_field_styled_content(&field, selected, false);
@@ -1838,6 +2120,7 @@ mod tests {
             disabled: false,
             invalid: true,
             dimmed: false,
+            scroll_area: None,
         };
         let styled = text_field_styled_content(&field, false, false);
         assert!(
@@ -1857,6 +2140,7 @@ mod tests {
             disabled: false,
             invalid: false,
             dimmed: false,
+            scroll_area: None,
         };
         let styled = text_field_styled_content(&field, false, false);
         assert!(styled.content().contains("Email"));
@@ -1872,6 +2156,7 @@ mod tests {
             disabled: false,
             invalid: false,
             dimmed: false,
+            scroll_area: None,
         };
         let editing = text_field_styled_content(&field, true, true);
         let not_editing = text_field_styled_content(&field, true, false);
@@ -1891,6 +2176,7 @@ mod tests {
             disabled: false,
             invalid: false,
             dimmed: false,
+            scroll_area: None,
         };
         let editing = text_field_styled_content(&field, true, true);
         assert_eq!(editing.content(), "[a\u{2588}c]");
@@ -2098,7 +2384,7 @@ mod tests {
         );
 
         let height: u16 = 24;
-        let (layout, _selectables, _stats) = build_layout_for_height(app.core.tree(), 0, height);
+        let (layout, _selectables, _stats) = build_layout_for_height(app.core.tree(), &[], height);
 
         // `render()` starts printing content at row 2 (the top margin);
         // every `Line` after that takes exactly one row (none of
@@ -2109,6 +2395,745 @@ mod tests {
             "content rows ({content_rows}) must not exceed the terminal's \
              {height} rows once the 2-line heading above the ScrollArea is \
              accounted for in its page budget"
+        );
+    }
+
+    // ---- #345: per-area console scroll focus ----
+
+    /// Every `Line::ScrollIndicator` in `app.layout`, in tree-walk order, as
+    /// `(page, total_pages, focused)` — sees through `Line::Dimmed` the same
+    /// way `scroll_indicator_total_pages` does. `focused` is computed the
+    /// exact same way `render()`'s own dedicated `Line::ScrollIndicator`
+    /// arm does: comparing the `Line`'s stable `area` ordinal against
+    /// `app.app.focused_scroll_area()` live, on every call — never read
+    /// from a cached flag on the `Line` itself. That's deliberate, not
+    /// incidental: an earlier cut of #345 baked a `focused: bool` straight
+    /// into `Line::ScrollIndicator` at walk time, which went stale the
+    /// moment focus changed (Tab, or arrow-key focus-follow) without a
+    /// `build_layout()` rebuild in between — exactly the bug this helper's
+    /// own live comparison, mirroring `render()`'s, is built to catch if it
+    /// ever regresses.
+    fn scroll_indicators(app: &Mikui) -> Vec<(usize, usize, bool)> {
+        let focused_area = app.app.focused_scroll_area();
+        app.layout
+            .iter()
+            .filter_map(|l| {
+                let indicator = match l {
+                    Line::Dimmed(inner) => inner.as_ref(),
+                    other => other,
+                };
+                match indicator {
+                    Line::ScrollIndicator {
+                        page,
+                        total_pages,
+                        area,
+                    } => Some((*page, *total_pages, Some(*area) == focused_area)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    fn two_sibling_scroll_areas_with_25_rows_each() -> Mikui {
+        let mut area_a = mikui_core::components::ScrollArea::new();
+        let mut area_b = mikui_core::components::ScrollArea::new();
+        for i in 0..25 {
+            area_a = area_a.child(CoreButton::new(format!("A{i}")));
+            area_b = area_b.child(CoreButton::new(format!("B{i}")));
+        }
+        Mikui::new()
+            .expect("init mikui-console")
+            .child(area_a)
+            .child(area_b)
+    }
+
+    /// The exact asymmetric sizing from the bug report this regression
+    /// test reproduces: 10 buttons in the first `ScrollArea`, 25 in the
+    /// second — at the common 80x24 fallback terminal size this gives
+    /// area A 2 pages (9 then 1 buttons) and area B 3 (9, 9, then 7), so
+    /// paging A actually changes how many lines it contributes to the
+    /// flattened list, exercising the bug rather than leaving A's single
+    /// page unchanged.
+    fn two_sibling_scroll_areas_with_10_and_25_buttons() -> Mikui {
+        let mut area_a = mikui_core::components::ScrollArea::new();
+        let mut area_b = mikui_core::components::ScrollArea::new();
+        for i in 0..10 {
+            area_a = area_a.child(CoreButton::new(format!("A{i}")));
+        }
+        for i in 0..25 {
+            area_b = area_b.child(CoreButton::new(format!("B{i}")));
+        }
+        Mikui::new()
+            .expect("init mikui-console")
+            .child(area_a)
+            .child(area_b)
+    }
+
+    #[test]
+    fn page_down_only_advances_the_focused_top_level_scroll_area() {
+        let mut app = two_sibling_scroll_areas_with_25_rows_each();
+        app.build_layout();
+        assert_eq!(
+            app.scroll_area_count, 2,
+            "both sibling ScrollAreas must be detected"
+        );
+        let area_b_id = find_scroll_area_node_id(app.core.tree(), "B0");
+
+        let indicators = scroll_indicators(&app);
+        assert_eq!(
+            indicators
+                .iter()
+                .map(|(page, ..)| *page)
+                .collect::<Vec<_>>(),
+            vec![1, 1],
+            "both areas start on their own page 1"
+        );
+        assert_eq!(
+            indicators
+                .iter()
+                .map(|(.., focused)| *focused)
+                .collect::<Vec<_>>(),
+            vec![true, false],
+            "scroll focus defaults to the first top-level ScrollArea (ordinal 0), \
+             matching #337's old single-area assumption"
+        );
+
+        let area_b_labels_before: Vec<String> = app
+            .selectables
+            .iter()
+            .filter(|s| s.scroll_area() == Some(area_b_id))
+            .map(|s| s.label().to_string())
+            .collect();
+
+        // PageDown with no selection change: focus is still on area 0, so
+        // only its page must move — area 1's own page (and content) must
+        // stay exactly where it was, the whole point of #345 over #337's
+        // lockstep paging.
+        app.app.scroll_page_down();
+        app.build_layout();
+        let indicators = scroll_indicators(&app);
+        assert_eq!(
+            indicators
+                .iter()
+                .map(|(page, ..)| *page)
+                .collect::<Vec<_>>(),
+            vec![2, 1],
+            "PageDown must advance only the focused area's page"
+        );
+        let area_b_labels_after: Vec<String> = app
+            .selectables
+            .iter()
+            .filter(|s| s.scroll_area() == Some(area_b_id))
+            .map(|s| s.label().to_string())
+            .collect();
+        assert_eq!(
+            area_b_labels_before, area_b_labels_after,
+            "the non-focused sibling area's own content must not have paged at all"
+        );
+    }
+
+    #[test]
+    fn tab_and_shift_tab_cycle_scroll_focus_and_page_down_follows_it() {
+        let mut app = two_sibling_scroll_areas_with_25_rows_each();
+        app.build_layout();
+
+        // No `build_layout()` after `focus_next_scroll_area` below —
+        // `Mikui::run`'s own `KeyCode::Tab` arm doesn't call one either
+        // (see its own doc comment), and the marker must still be correct:
+        // this is the regression test for the exact bug report this fix
+        // addresses (focus moved, but the displayed `>` marker stayed on
+        // the old area until the next unrelated rebuild).
+        app.app.focus_next_scroll_area(&app.scroll_area_ids);
+        assert_eq!(
+            scroll_indicators(&app)
+                .iter()
+                .map(|(.., focused)| *focused)
+                .collect::<Vec<_>>(),
+            vec![false, true],
+            "Tab must move scroll focus to the next top-level ScrollArea, and the \
+             displayed marker must reflect it immediately, with no rebuild in between"
+        );
+
+        // With focus now on area 1, PageDown must advance *its* page, not
+        // area 0's (which stays parked on page 1 the whole test). This
+        // *does* need `build_layout()` — unlike scroll focus, page content
+        // really is cached in `self.layout`.
+        app.app.scroll_page_down();
+        app.build_layout();
+        assert_eq!(
+            scroll_indicators(&app)
+                .iter()
+                .map(|(page, ..)| *page)
+                .collect::<Vec<_>>(),
+            vec![1, 2],
+            "PageDown must follow Tab's focus change onto area 1"
+        );
+
+        app.app.focus_prev_scroll_area(&app.scroll_area_ids);
+        assert_eq!(
+            scroll_indicators(&app)
+                .iter()
+                .map(|(.., focused)| *focused)
+                .collect::<Vec<_>>(),
+            vec![true, false],
+            "Shift-Tab must move scroll focus back, immediately, with no rebuild"
+        );
+    }
+
+    #[test]
+    fn moving_the_selection_cursor_into_a_different_scroll_area_moves_focus_there_too() {
+        // Small enough that every control fits on one page — this test is
+        // about cursor-driven focus-follow, not pagination.
+        let app = Mikui::new()
+            .expect("init mikui-console")
+            .child(mikui_core::components::ScrollArea::new().child(CoreButton::new("A")));
+        let mut app =
+            app.child(mikui_core::components::ScrollArea::new().child(CoreButton::new("B")));
+        app.build_layout();
+        assert_eq!(app.selectables.len(), 2, "one Button per ScrollArea");
+        let area_a_id = find_scroll_area_node_id(app.core.tree(), "A");
+        let area_b_id = find_scroll_area_node_id(app.core.tree(), "B");
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            Some(area_a_id),
+            "starts on area 0's default"
+        );
+
+        // Reproduces the bug report verbatim: `Mikui::run`'s own Up/Down/
+        // Left/Right arms call `sync_focused_scroll_area` but never
+        // `build_layout()` afterwards (arrow-key navigation never needed
+        // to rebuild `self.layout` before #345 either), so the fix must
+        // hold with no rebuild between the cursor move and reading the
+        // marker — not just after one, which an earlier cut of #345
+        // happened to get right only by accident whenever some *other*
+        // handler coincidentally rebuilt afterwards.
+        app.app.set_selected_index(1);
+        app.sync_focused_scroll_area();
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            Some(area_b_id),
+            "moving the cursor onto area 1's own Button must move scroll focus there"
+        );
+        assert_eq!(
+            scroll_indicators(&app)
+                .iter()
+                .map(|(.., focused)| *focused)
+                .collect::<Vec<_>>(),
+            vec![false, true],
+            "the displayed '>' marker must move onto area 1 immediately, with no \
+             rebuild between the cursor move and this read"
+        );
+
+        app.app.set_selected_index(0);
+        app.sync_focused_scroll_area();
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            Some(area_a_id),
+            "moving back onto area 0's Button must move focus back"
+        );
+        assert_eq!(
+            scroll_indicators(&app)
+                .iter()
+                .map(|(.., focused)| *focused)
+                .collect::<Vec<_>>(),
+            vec![true, false],
+            "and the marker must move back with it, still with no rebuild"
+        );
+    }
+
+    /// The other half of the bug report: `Mikui::run`'s own seed sequence
+    /// (`build_layout()`, then `set_selected_index(seed)` +
+    /// `sync_focused_scroll_area()`, *before* entering the alt screen and
+    /// rendering for the first time — see `run`'s own comment) must show
+    /// the right marker on that very first render, with no second
+    /// `build_layout()` call in between. Reproduced verbatim here rather
+    /// than via `run()` itself, which blocks on a real terminal event loop
+    /// and has no capturing seam to test against (same constraint
+    /// `simple_line_styled_content`'s own tests document).
+    #[test]
+    fn seeding_initial_focus_into_a_non_first_scroll_area_sets_its_marker_with_no_second_rebuild() {
+        let mut app = Mikui::new().expect("init mikui-console").child(
+            mikui_core::components::ScrollArea::new().child(CoreButton::new("outside the menu")),
+        );
+        app = app.child(
+            mikui_core::components::ScrollArea::new().child(
+                MenuList::new()
+                    .item("First")
+                    .item("Second")
+                    .selected_index(1),
+            ),
+        );
+        app.build_layout();
+
+        let seed = app
+            .selectables
+            .iter()
+            .position(|s| matches!(s, Selectable::MenuItem(item) if item.initial))
+            .expect("the MenuList's selected_index(1) item must be marked initial");
+        let menu_area_id = app.selectables[seed]
+            .scroll_area()
+            .expect("the seeded MenuItem must be inside a ScrollArea");
+        app.app.set_selected_index(seed);
+        app.sync_focused_scroll_area();
+
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            Some(menu_area_id),
+            "the seeded selection lands in area 1 (the MenuList's own ScrollArea)"
+        );
+        assert_eq!(
+            scroll_indicators(&app)
+                .iter()
+                .map(|(.., focused)| *focused)
+                .collect::<Vec<_>>(),
+            vec![false, true],
+            "the marker must already show area 1 focused on the very first render, \
+             with no build_layout() call between seeding and this read"
+        );
+    }
+
+    #[test]
+    fn a_control_outside_every_scroll_area_leaves_scroll_focus_where_it_was() {
+        let app = Mikui::new()
+            .expect("init mikui-console")
+            .child(mikui_core::components::ScrollArea::new().child(CoreButton::new("Inside")));
+        let mut app = app.child(CoreButton::new("Outside"));
+        app.build_layout();
+
+        let outside_index = app
+            .selectables
+            .iter()
+            .position(|s| s.label() == "Outside")
+            .expect("the outside Button must be a selectable");
+        assert_eq!(
+            app.selectables[outside_index].scroll_area(),
+            None,
+            "a Button outside every ScrollArea must not be tagged with one"
+        );
+
+        let inside_area_id = find_scroll_area_node_id(app.core.tree(), "Inside");
+        app.app.set_focused_scroll_area(inside_area_id);
+        app.app.set_selected_index(outside_index);
+        app.sync_focused_scroll_area();
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            Some(inside_area_id),
+            "landing on a control outside every ScrollArea must not reset scroll \
+             focus — it has nowhere sensible to reset it to"
+        );
+    }
+
+    /// Review follow-up to #345: the exact bug report, reproduced
+    /// directly. 10 buttons in area A (the first, earlier `ScrollArea`),
+    /// 25 in area B (the second) — at the common 80x24 fallback terminal
+    /// size this gives area A 2 pages (9 then 1 button) and area B 3 (9,
+    /// 9, then 7), so paging A really does change how many lines/controls
+    /// it contributes to the flattened `Vec<Selectable>`.
+    ///
+    /// Select B0 (area B's first button), Shift-Tab to move scroll focus
+    /// onto area A, then PageDown — paging A, not B. B0 never scrolled
+    /// and remains fully visible throughout. Before this fix,
+    /// `build_layout`'s rebuild just clamped the old *positional* index
+    /// back into range, which silently pointed it at a different control
+    /// several rows away (`B8`, in the reviewer's own repro) purely
+    /// because area A's shrinking page shifted where area B's own segment
+    /// starts in the flattened list — selection must instead still point
+    /// at B0, by identity, since B0 itself is unaffected.
+    #[test]
+    fn paging_a_different_earlier_scroll_area_does_not_move_the_selection_off_the_actually_selected_control(
+    ) {
+        let mut app = two_sibling_scroll_areas_with_10_and_25_buttons();
+        app.build_layout();
+
+        let area_a_id = find_scroll_area_node_id(app.core.tree(), "A0");
+        let b0_index = app
+            .selectables
+            .iter()
+            .position(|s| s.label() == "B0")
+            .expect("B0 must be a selectable on area B's first page");
+        let area_b_id = app.selectables[b0_index]
+            .scroll_area()
+            .expect("B0 must be inside a ScrollArea");
+        app.app.set_selected_index(b0_index);
+        app.sync_focused_scroll_area();
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            Some(area_b_id),
+            "selecting a B control must move scroll focus onto area B"
+        );
+
+        // Shift-Tab back onto area A — scroll focus only, must not itself
+        // move the selection cursor (see `run`'s own Tab/BackTab arms).
+        app.app.focus_prev_scroll_area(&app.scroll_area_ids);
+        assert_eq!(app.app.focused_scroll_area(), Some(area_a_id));
+        assert_eq!(
+            app.selectables[app.app.selected_index()].label(),
+            "B0",
+            "Shift-Tab changes scroll focus only — the selection cursor must stay on B0"
+        );
+
+        // PageDown now pages area A (the focused one, not B) — this is
+        // what actually changes area A's own contribution to the
+        // flattened list and exercises the bug.
+        app.app.scroll_page_down();
+        app.build_layout();
+
+        assert_eq!(
+            app.selectables[app.app.selected_index()].label(),
+            "B0",
+            "B0 is still fully visible — area B never paged — so the selection \
+             must still point at it, not silently jump to a different control \
+             several rows away just because area A's own page (and thus its \
+             contribution to the flattened selectables list) changed size"
+        );
+    }
+
+    /// Review follow-up to #345, round 3. The same-area fallback above
+    /// only has a previously-selected `SelectableId` to fall back *from*
+    /// — when the selected control pages *itself* out of view,
+    /// `build_layout` used to fall straight through to a plain
+    /// positional clamp, which has no notion of *which* area the old
+    /// index pointed into. Reproduced directly: 10 buttons in area A, 25
+    /// in area B, selecting A8 (area A's own last button on its first
+    /// page) and then PageDown on area A itself (not B) used to silently
+    /// move the selection into area B entirely (`B7` in the reviewer's
+    /// own repro), even though area A still has a perfectly good visible
+    /// control (`A9`) to land on instead. The fix: when the exact control
+    /// is gone, prefer any visible control still inside the *same*
+    /// `ScrollArea` over falling through to a plain clamp.
+    #[test]
+    fn paging_the_selected_controls_own_area_lands_on_a_replacement_within_that_same_area() {
+        let mut app = two_sibling_scroll_areas_with_10_and_25_buttons();
+        app.build_layout();
+
+        let a8_index = app
+            .selectables
+            .iter()
+            .position(|s| s.label() == "A8")
+            .expect("A8 must be a selectable on area A's first page");
+        let area_a_id = app.selectables[a8_index]
+            .scroll_area()
+            .expect("A8 must be inside a ScrollArea");
+        app.app.set_selected_index(a8_index);
+        app.sync_focused_scroll_area();
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            Some(area_a_id),
+            "selecting an A control must move scroll focus onto area A"
+        );
+
+        // PageDown pages area A itself (the focused one) — A8 scrolls
+        // out of view; only A9 remains visible on area A's new (and
+        // last) page.
+        app.app.scroll_page_down();
+        app.build_layout();
+
+        let selected = &app.selectables[app.app.selected_index()];
+        assert_eq!(
+            selected.scroll_area(),
+            Some(area_a_id),
+            "the selection must land on a control still inside area A, not \
+             silently jump into a different, unrelated area"
+        );
+        assert_eq!(
+            selected.label(),
+            "A9",
+            "A9 is the only control left visible on area A's new page"
+        );
+    }
+
+    fn three_sibling_scroll_areas_with_10_buttons_each() -> Mikui {
+        let mut area_a = mikui_core::components::ScrollArea::new();
+        let mut area_b = mikui_core::components::ScrollArea::new();
+        let mut area_c = mikui_core::components::ScrollArea::new();
+        for i in 0..10 {
+            area_a = area_a.child(CoreButton::new(format!("A{i}")));
+            area_b = area_b.child(CoreButton::new(format!("B{i}")));
+            area_c = area_c.child(CoreButton::new(format!("C{i}")));
+        }
+        Mikui::new()
+            .expect("init mikui-console")
+            .child(area_a)
+            .child(area_b)
+            .child(area_c)
+    }
+
+    /// Review follow-up to #345, round 3. Per-area scroll state
+    /// (`ConsoleApp::scroll_pages`/`focused_scroll_area`) used to be
+    /// tracked by ordinal tree-walk position rather than by each area's
+    /// own identity — the same class of bug `SelectableId` fixed for
+    /// control selection, just on the scroll-focus side. Reproduced
+    /// directly: three sibling `ScrollArea`s A/B/C, focus B and advance
+    /// it to its own page 2, then remove area A from the tree entirely.
+    /// Under the ordinal-indexed bug, B's page silently reset to 1 (it
+    /// inherited area A's old, untouched slot 0) while C silently
+    /// inherited B's old page-2-and-focus state (it now occupied B's old
+    /// ordinal slot 1) — neither area's own state had anything to do
+    /// with the one it ended up reading back. Keying by each area's own
+    /// `NodeId` means removing an unrelated sibling must not touch
+    /// either B's or C's own independently-tracked state at all.
+    #[test]
+    fn removing_a_sibling_scroll_area_preserves_every_other_areas_own_page_and_focus() {
+        let mut app = three_sibling_scroll_areas_with_10_buttons_each();
+        app.build_layout();
+        assert_eq!(app.scroll_area_count, 3);
+
+        let area_b_id = find_scroll_area_node_id(app.core.tree(), "B0");
+        let area_c_id = find_scroll_area_node_id(app.core.tree(), "C0");
+
+        app.app.set_focused_scroll_area(area_b_id);
+        app.app.scroll_page_down();
+        app.build_layout();
+        assert_eq!(
+            app.app
+                .scroll_pages()
+                .iter()
+                .find(|(id, _)| *id == area_b_id),
+            Some(&(area_b_id, 1)),
+            "area B must have advanced to its own page 2 (0-indexed page 1)"
+        );
+
+        // Remove area A entirely — a sibling wholly unrelated to B or C.
+        let area_a_id = find_scroll_area_node_id(app.core.tree(), "A0");
+        app.core
+            .tree_mut()
+            .remove_node(area_a_id)
+            .expect("area A must exist in the tree to be removed");
+        app.build_layout();
+
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            Some(area_b_id),
+            "scroll focus must stay on area B — it was never removed, so \
+             removing an unrelated sibling must not move focus off it"
+        );
+        let b_page = app
+            .layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::ScrollIndicator { page, area, .. } if *area == area_b_id => Some(*page),
+                Line::Dimmed(inner) => match inner.as_ref() {
+                    Line::ScrollIndicator { page, area, .. } if *area == area_b_id => Some(*page),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .next();
+        assert_eq!(
+            b_page,
+            Some(2),
+            "area B must still show its own page 2, not reset to page 1 just \
+             because an unrelated sibling was removed"
+        );
+
+        let c_page = app
+            .layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::ScrollIndicator { page, area, .. } if *area == area_c_id => Some(*page),
+                Line::Dimmed(inner) => match inner.as_ref() {
+                    Line::ScrollIndicator { page, area, .. } if *area == area_c_id => Some(*page),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .next();
+        assert_eq!(
+            c_page,
+            Some(1),
+            "area C was never touched and must still show its own page 1, \
+             not inherit area B's advanced page or focus"
+        );
+    }
+
+    /// Review follow-up to #345, round 3, covering the same NodeId-keyed
+    /// fix as the removal test above, but for a sibling *reordering*
+    /// (`AppTree::reorder_children`) rather than a removal — the clearer
+    /// way to show state survives any ordinal shift, not just the
+    /// shrinking-count case removal exercises. Three sibling
+    /// `ScrollArea`s A/B/C, focus B and advance it to its own page 2,
+    /// then reorder root's children from `[A, B, C]` to `[C, A, B]` —
+    /// B's own ordinal position moves from 1 to 2, with neither its
+    /// content nor its `NodeId` touched at all. Under the ordinal-indexed
+    /// bug this would have reassigned B's tracked page/focus to whichever
+    /// area now occupies slot 1 (A); keying by `NodeId` means a pure
+    /// position change carries no state with it.
+    #[test]
+    fn reordering_sibling_scroll_areas_preserves_each_areas_own_page_and_focus() {
+        let mut app = three_sibling_scroll_areas_with_10_buttons_each();
+        app.build_layout();
+
+        let area_a_id = find_scroll_area_node_id(app.core.tree(), "A0");
+        let area_b_id = find_scroll_area_node_id(app.core.tree(), "B0");
+        let area_c_id = find_scroll_area_node_id(app.core.tree(), "C0");
+
+        app.app.set_focused_scroll_area(area_b_id);
+        app.app.scroll_page_down();
+        app.build_layout();
+        assert_eq!(
+            app.app
+                .scroll_pages()
+                .iter()
+                .find(|(id, _)| *id == area_b_id),
+            Some(&(area_b_id, 1)),
+            "area B must have advanced to its own page 2 (0-indexed page 1)"
+        );
+
+        let root = app.core.tree().root();
+        let reordered = app
+            .core
+            .tree_mut()
+            .reorder_children(root, &[area_c_id, area_a_id, area_b_id]);
+        assert!(
+            reordered,
+            "reorder_children must accept a permutation of root's own children"
+        );
+        app.build_layout();
+
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            Some(area_b_id),
+            "scroll focus must stay on area B across a pure reorder — its \
+             NodeId never changed, only its position among its siblings"
+        );
+        assert_eq!(
+            app.app
+                .scroll_pages()
+                .iter()
+                .find(|(id, _)| *id == area_b_id),
+            Some(&(area_b_id, 1)),
+            "area B must still show its own advanced page after the reorder"
+        );
+        assert_eq!(
+            app.app
+                .scroll_pages()
+                .iter()
+                .find(|(id, _)| *id == area_a_id)
+                .map(|(_, page)| *page),
+            None,
+            "area A was never focused or paged and must have no tracked \
+             page at all — it must not have inherited B's advanced page \
+             just because B moved into its old ordinal slot"
+        );
+    }
+
+    /// Depth-first search of `tree` for a `Button` node with this exact
+    /// `label`, returning its `NodeId` — a test-only way to reach a node
+    /// the test never captured an id for at construction time (the
+    /// `mikui_core::components` builder API hands back the modified
+    /// parent, not each child's own id).
+    fn find_button_node_id(tree: &mikui_runtime::AppTree, label: &str) -> mikui_runtime::NodeId {
+        fn walk(
+            tree: &mikui_runtime::AppTree,
+            id: mikui_runtime::NodeId,
+            label: &str,
+        ) -> Option<mikui_runtime::NodeId> {
+            let node = tree.get(id)?;
+            if let mikui_runtime::NodeKind::Button(b) = &node.kind {
+                if b.label == label {
+                    return Some(id);
+                }
+            }
+            node.children
+                .iter()
+                .find_map(|&child| walk(tree, child, label))
+        }
+        walk(tree, tree.root(), label)
+            .unwrap_or_else(|| panic!("no Button labeled {label:?} found in the tree"))
+    }
+
+    /// Depth-first search of `tree` for the `ScrollArea` node that
+    /// contains a `Button` labeled `button_label` anywhere in its
+    /// subtree, returning that `ScrollArea`'s own `NodeId` — the
+    /// test-only equivalent of [`find_button_node_id`] for identifying a
+    /// *ScrollArea* rather than a control inside one, needed now that
+    /// `Selectable::scroll_area`/`ConsoleApp::focused_scroll_area` carry
+    /// a real `NodeId` rather than an ordinal a test could just spell as
+    /// a literal `0`/`1`.
+    fn find_scroll_area_node_id(
+        tree: &mikui_runtime::AppTree,
+        button_label: &str,
+    ) -> mikui_runtime::NodeId {
+        fn contains_label(
+            tree: &mikui_runtime::AppTree,
+            id: mikui_runtime::NodeId,
+            label: &str,
+        ) -> bool {
+            let Some(node) = tree.get(id) else {
+                return false;
+            };
+            if let mikui_runtime::NodeKind::Button(b) = &node.kind {
+                if b.label == label {
+                    return true;
+                }
+            }
+            node.children
+                .iter()
+                .any(|&child| contains_label(tree, child, label))
+        }
+        fn walk(
+            tree: &mikui_runtime::AppTree,
+            id: mikui_runtime::NodeId,
+            label: &str,
+        ) -> Option<mikui_runtime::NodeId> {
+            let node = tree.get(id)?;
+            if matches!(node.kind, mikui_runtime::NodeKind::ScrollArea(_))
+                && contains_label(tree, id, label)
+            {
+                return Some(id);
+            }
+            node.children
+                .iter()
+                .find_map(|&child| walk(tree, child, label))
+        }
+        walk(tree, tree.root(), button_label).unwrap_or_else(|| {
+            panic!("no ScrollArea containing a Button labeled {button_label:?} found")
+        })
+    }
+
+    /// Review follow-up to #345, round 2. The first fix for the cross-area
+    /// paging bug above replaced the raw positional index with a
+    /// *recomputed traversal ordinal* (`stable_order`, since replaced by
+    /// `SelectableId`'s persistent `NodeId`) — which drifted too, just
+    /// under a different trigger: reassigning that ordinal to every
+    /// control from a single running counter means removing *any*
+    /// control anywhere in the tree, even one on a hidden page of a
+    /// completely different area that was never visible, shifts every
+    /// later control's ordinal. Same root cause as the paging bug
+    /// (identity recomputed from the current tree/layout shape) hit a
+    /// different way, not a new one.
+    ///
+    /// Reproduced directly: two sibling `ScrollArea`s of 25 buttons each,
+    /// select B1, then remove A24 — hidden, off area A's own current
+    /// page — from the tree entirely (as a host's own callback mutating
+    /// the tree in response to some action might). Area B's own visible
+    /// list never changed at all, so the selection must still point at
+    /// B1.
+    #[test]
+    fn removing_a_hidden_button_in_a_different_scroll_area_does_not_move_the_selection() {
+        let mut app = two_sibling_scroll_areas_with_25_rows_each();
+        app.build_layout();
+
+        let b1_index = app
+            .selectables
+            .iter()
+            .position(|s| s.label() == "B1")
+            .expect("B1 must be a selectable on area B's first page");
+        app.app.set_selected_index(b1_index);
+
+        let a24 = find_button_node_id(app.core.tree(), "A24");
+        app.core
+            .tree_mut()
+            .remove_node(a24)
+            .expect("A24 must exist in the tree to be removed");
+        app.build_layout();
+
+        assert_eq!(
+            app.selectables[app.app.selected_index()].label(),
+            "B1",
+            "removing an unrelated, hidden button in a different ScrollArea \
+             must not move the selection off B1 — area B's own visible list \
+             never changed at all"
         );
     }
 
@@ -2177,13 +3202,16 @@ mod tests {
         );
     }
 
-    /// The six interactive, `Selectable`-indexed variants have no
-    /// position-independent styled content to hand back — `render()`'s own
-    /// `Line::Dimmed` arm relies on exactly this to know it can never
-    /// receive one of these nested inside a `Line::Dimmed` in practice
-    /// (`walk_children` never wraps one; each dims through its own struct's
+    /// The six interactive, `Selectable`-indexed variants, plus
+    /// `Line::ScrollIndicator` (#345), have no position-independent styled
+    /// content to hand back — `render()`'s own `Line::Dimmed` arm relies on
+    /// exactly this to know it can never receive one of these nested inside
+    /// a `Line::Dimmed` in practice (`walk_children` never wraps one; the
+    /// six `Selectable`-indexed ones dim through their own struct's
     /// `dimmed` field and `dim_if` instead — see
-    /// [`crate::components::ConsoleButton::dimmed`]'s doc).
+    /// [`crate::components::ConsoleButton::dimmed`]'s doc — and
+    /// `ScrollIndicator` gets its own matching special case in that arm,
+    /// see `render`'s own doc comment there).
     #[test]
     fn simple_line_styled_content_has_no_answer_for_interactive_or_spacer_lines() {
         assert!(simple_line_styled_content(&Line::Spacer).is_none());
@@ -2193,7 +3221,100 @@ mod tests {
         assert!(simple_line_styled_content(&Line::Toggle(0)).is_none());
         assert!(simple_line_styled_content(&Line::Slider(0)).is_none());
         assert!(simple_line_styled_content(&Line::SegmentedSelect(0)).is_none());
+        assert!(simple_line_styled_content(&Line::ScrollIndicator {
+            page: 1,
+            total_pages: 1,
+            area: mikui_runtime::NodeId::from_raw(0, 0),
+        })
+        .is_none());
         assert!(simple_line_styled_content(&Line::Dimmed(Box::new(Line::Spacer))).is_none());
+    }
+
+    /// #345: the leading marker is the only thing `focused` changes — same
+    /// no-color-terminal-legible convention as `Line::MenuListItem`'s own
+    /// "> "/"  " cue.
+    #[test]
+    fn scroll_indicator_styled_content_shows_a_marker_only_when_focused() {
+        let focused = scroll_indicator_styled_content(2, 5, true);
+        assert_eq!(focused.content(), "> [2/5]");
+
+        let not_focused = scroll_indicator_styled_content(2, 5, false);
+        assert_eq!(not_focused.content(), "  [2/5]");
+    }
+
+    // ---- review follow-up to #345: footer must stay width-aware ----
+
+    /// The exact bug report, reproduced directly: two top-level
+    /// `ScrollArea`s active (so `"Tab: Switch area"` is a candidate hint)
+    /// on an 80-column terminal, the common default `ConsoleRenderer::size`
+    /// itself falls back to. Before this fix, splicing the hint in
+    /// unconditionally grew the line to 96 columns — wider than the
+    /// terminal — which wraps onto a second row and, printed on the bottom
+    /// row every redraw, scrolls the whole screen up by one line each
+    /// time. The fixed line must never exceed the terminal's width.
+    #[test]
+    fn footer_instructions_at_80_columns_with_the_switch_area_hint_present_never_overflows() {
+        // editing=false, has_selectables=true, selected_is_adjustable=false,
+        // has_scroll_area=true, scroll_area_count=2, width=80.
+        let instructions = footer_instructions(false, true, false, true, 2, 80);
+        assert!(
+            instructions.chars().count() < 80,
+            "footer line {:?} ({} columns) must fit an 80-column terminal, \
+             with room to spare so it never touches the last column either",
+            instructions,
+            instructions.chars().count()
+        );
+    }
+
+    /// The hint is only ever omitted because it doesn't fit — on a wide
+    /// enough terminal it must still show up, so a user who actually has
+    /// the screen real estate for it isn't silently denied the feature.
+    #[test]
+    fn footer_instructions_includes_the_switch_area_hint_when_it_fits() {
+        let instructions = footer_instructions(false, true, false, true, 2, 120);
+        assert!(
+            instructions.contains("Tab: Switch area"),
+            "a 120-column terminal has ample room for the hint: {instructions:?}"
+        );
+        assert!(instructions.chars().count() < 120);
+    }
+
+    /// A single `ScrollArea` (or none at all) never needed this hint even
+    /// before #345's own per-area focus concept existed — Tab has nothing
+    /// to cycle between — so width pressure is irrelevant here; the hint
+    /// must stay absent regardless of how wide the terminal is.
+    #[test]
+    fn footer_instructions_omits_the_switch_area_hint_with_at_most_one_scroll_area() {
+        let instructions = footer_instructions(false, true, false, true, 1, 200);
+        assert!(!instructions.contains("Tab: Switch area"));
+
+        let instructions_none = footer_instructions(false, true, false, false, 0, 200);
+        assert!(!instructions_none.contains("Tab: Switch area"));
+    }
+
+    /// Last-resort safety net: even if the base hints alone (navigation,
+    /// scrolling, quit — none of them optional) somehow don't fit a given
+    /// width, the line must still never exceed it, rather than this
+    /// function silently trusting its own base case the way the review's
+    /// bug trusted `"Tab: Switch area"` always fitting.
+    #[test]
+    fn footer_instructions_hard_truncates_rather_than_ever_exceeding_width() {
+        let instructions = footer_instructions(false, true, true, true, 2, 10);
+        assert!(
+            instructions.chars().count() <= 9,
+            "{instructions:?} must fit within width 10, one column of margin included"
+        );
+    }
+
+    /// `editing` mode's own short hint is a fixed string today, well under
+    /// any real terminal width — this just pins that the width-aware path
+    /// doesn't accidentally touch it.
+    #[test]
+    fn footer_instructions_editing_hint_is_unaffected_by_width() {
+        assert_eq!(
+            footer_instructions(true, true, false, true, 2, 80),
+            "Type to edit | Enter/Esc: Done editing"
+        );
     }
 
     /// #267 review follow-up: `render()`'s `Line::Dimmed(inner)` arm calls

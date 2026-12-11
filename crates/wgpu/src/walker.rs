@@ -145,7 +145,7 @@ use crate::components::{
 use crate::scroll::ScrollState;
 use crate::tessellation::map_align;
 use crate::theme::{
-    ButtonSize, ButtonStyle, ButtonVariant as ThemeButtonVariant, InputStyle,
+    ButtonSize, ButtonStyle, ButtonVariant as ThemeButtonVariant, CardStyle, InputStyle,
     TextVariant as ThemeTextVariant, WgpuTheme,
 };
 use crate::types::{
@@ -357,15 +357,20 @@ pub struct WalkOptions<'a> {
     /// [`mikui_runtime::style`]'s module docs, "Backend wiring of state
     /// variants" section, for the `mikui-console`/`mikui-web` comparison.
     ///
-    /// A real host (`WgpuApp`) only ever sets this to an enabled `Button`
-    /// whose own `ResolvedStyle::hover` is `Some` (`WgpuApp`'s hover
-    /// tracking filters on exactly that) — any other value changes the
-    /// *input* to every paint decision without changing a single pixel,
-    /// which would otherwise force a wasteful whole-cache flush (see
-    /// [`WalkCache`]'s docs) on every plain mouse move. Nothing here
-    /// enforces that filter, though: a caller that hands in some other
-    /// `NodeId` just gets a no-op `render_button` check (`ctx.hovered_node
-    /// == Some(node.id)` is false for every `Button`), not a crash — tests
+    /// A real host (`WgpuApp`) only ever sets this to an enabled `Button`,
+    /// or (#382) any other hit-testable node whose own `ResolvedStyle::hover`
+    /// is `Some` (today, only `Card` — see `render_card`) — `WgpuApp::
+    /// update_hovered_node`'s filter is exactly that disjunction. A `Button`
+    /// needs no `hover:` class of its own to qualify (it always has a
+    /// built-in `active_*` hover fallback, applied below), but a `Card` has
+    /// no such fallback chrome, so admitting one with no declared override
+    /// would change the *input* to every paint decision without changing a
+    /// single pixel, which would otherwise force a wasteful whole-cache
+    /// flush (see [`WalkCache`]'s docs) on every plain mouse move over
+    /// unstyled content. Nothing here enforces that filter, though: a
+    /// caller that hands in some other `NodeId` just gets a no-op
+    /// `render_button`/`render_card` check (`ctx.hovered_node ==
+    /// Some(node.id)` is false for every other node), not a crash — tests
     /// below rely on this to probe the exact-match condition directly.
     pub hovered_node: Option<NodeId>,
     /// The `NodeId` [`crate::pointer::PointerState::armed`] currently names,
@@ -992,11 +997,15 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
     }
 
     /// Mirrors `bridge.rs::builtins::BadgeRenderer`'s own `width`/`height`
-    /// prop defaults (80×22) so a `badge` custom node reserves the same
-    /// box in the flex layout that `BadgeRenderer::render` actually paints
-    /// into. Every other `Custom` type (including `dot`, which has no
-    /// width/height props and painted zero cursor advance pre-#287)
-    /// contributes no size, matching the trait's own default.
+    /// prop defaults — a `badge` custom node's own natural content box as
+    /// of #654 (real-glyph-measured label width/height, not the flat
+    /// `(80, 22)` every badge used to get regardless of label length) —
+    /// so a `badge` custom node reserves the same box in the flex layout
+    /// that `BadgeRenderer::render` actually paints into. `segmented_select`
+    /// keeps its own fixed-per-option default below; every other `Custom`
+    /// type (including `dot`, which has no width/height props and painted
+    /// zero cursor advance pre-#287) contributes no size, matching the
+    /// trait's own default.
     fn measure_custom(
         &self,
         type_name: &str,
@@ -1085,8 +1094,56 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .unwrap_or(24.0);
             return Measured::new(track_width + label_width, height);
         }
+        if type_name == "badge" {
+            // #654: real-glyph-measured label width/height, against the
+            // same `size`-resolved `WgpuTheme::badge_label_metrics`
+            // padding/label-style `BadgeRenderer::render` paints with —
+            // not a flat `(80, 22)` regardless of what `label` actually is
+            // (the fixed box both wasted space around a short label and
+            // overran a long one into the renderer's ellipsis-truncation
+            // fallback). An explicit `width`/`height` prop still overrides,
+            // same precedence as every other arm here.
+            //
+            // `.ceil()` on the box (never on `label_width` itself, which
+            // this and `BadgeRenderer::render`'s own identical formula
+            // must keep feeding the same real measurement into): adding
+            // then subtracting `padding` loses a hair of float precision
+            // either way — "Beta" measured 26.390001px but this formula,
+            // without the `.ceil()`, once rounded the box itself down to
+            // 26.39px, 0.000001px narrower than the label it holds, which
+            // was enough for `slug_text::expand_slug_text`'s own exact `>`
+            // overflow comparison to call it overflow and fall all the way
+            // back to an un-expanded "…" bitmap primitive. `.ceil()`
+            // guarantees the box is never narrower than what was actually
+            // measured, in either direction this sum/difference could
+            // round.
+            let label = props
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("badge");
+            let size =
+                crate::bridge::builtins::badge_size(props.get("size").and_then(|v| v.as_str()));
+            let (_corner_radius, padding, label_style) = self.theme.badge_label_metrics(size);
+            let label_width = crate::components::measure_label_width(
+                self.text_system,
+                self.slug_font_id.unwrap_or(FontId::BITMAP),
+                label_style.font_size_px,
+                label_style.line_height_px,
+                label,
+            );
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or((padding.left + label_width + padding.right).ceil());
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or((label_style.line_height_px + padding.top + padding.bottom).ceil());
+            return Measured::new(width, height);
+        }
         let (default_width, default_height) = match type_name {
-            "badge" => (80.0, 22.0),
             "segmented_select" => {
                 let option_count = props
                     .get("options")
@@ -2054,15 +2111,61 @@ pub(crate) fn card_ambient_foreground(resolved: &ResolvedStyle, theme: &WgpuThem
 }
 
 /// `render_card`'s own unconditional ambient-background cascade (#589) —
-/// see [`card_ambient_foreground`]'s doc. A `Card` always paints
-/// `theme.tokens.card_fill`, so (unlike [`view_ambient_background`]) this
-/// has no "transparent, pass `inherited` straight through" branch.
+/// see [`card_ambient_foreground`]'s doc. A `Card` always paints some fill
+/// color, so (unlike [`view_ambient_background`]) this has no
+/// "transparent, pass `inherited` straight through" branch. `fill` is the
+/// caller's own already-resolved color — ordinarily `theme.tokens.card_fill`
+/// ([`WgpuTheme::card_elevated`]'s own idle fill), but (#382)
+/// [`resolve_card_colors`]'s hover override may replace it per-node — so
+/// this takes the resolved value directly rather than re-deriving it from
+/// `theme` itself, the same "thread the real value through" shape
+/// [`resolve_button_colors`]'s own `blend_space`/`backdrop` parameters
+/// already follow.
 pub(crate) fn card_ambient_background(
-    theme: &WgpuTheme,
+    fill: Color,
     inherited: Color,
     blend_space: BlendSpace,
 ) -> Color {
-    composite_over(theme.tokens.card_fill, inherited, blend_space)
+    composite_over(fill, inherited, blend_space)
+}
+
+/// A [`mikui_runtime::NodeKind::Card`]'s hover-aware fill/stroke +
+/// ambient-foreground resolution (#382) — the `Card` twin of
+/// [`resolve_button_colors`], and the one source of truth [`render_card`]
+/// and `crate::conformance`'s snapshot builder both call, following the
+/// same #589 "no second copy that could drift" discipline.
+///
+/// Unlike a `Button`, a `Card` has no `active_*` fallback look of its own
+/// (there is no "pressed" or built-in "hovered" `Card` chrome) — so a
+/// `hover:` class override is the *only* thing hovering a `Card` can ever
+/// change. `hovered` with no override declared (`resolved.hover_colors()`
+/// returning `None`) therefore just reproduces the idle
+/// [`WgpuTheme::card_elevated`] fill and [`card_ambient_foreground`]'s own
+/// foreground untouched — `WgpuApp::update_hovered_node`'s widened filter
+/// (#382) already only ever reports a `Card` as hovered when its
+/// `ResolvedStyle::hover` is `Some`, so a real render never actually
+/// observes that no-op case, but `conformance.rs`'s headless snapshot
+/// builder has no such filter of its own (see
+/// [`crate::conformance::ConformanceInteractionState`]'s own doc), so it's
+/// handled here regardless of caller. `StateStyle` carries no border role
+/// (same as `active:`/`disabled:` on a `Button`), so the stroke stays the
+/// idle `card_elevated` stroke either way.
+pub(crate) fn resolve_card_colors(
+    theme: &WgpuTheme,
+    resolved: &ResolvedStyle,
+    hovered: bool,
+) -> (CardStyle, Color) {
+    let style = theme.card_elevated();
+    let (bg_role, fg_role) = hovered
+        .then(|| resolved.hover_colors())
+        .flatten()
+        .unwrap_or((None, None));
+    let fill = bg_role.map_or(style.fill, |role| color_role_fill(role, theme));
+    let foreground = fg_role.map_or_else(
+        || card_ambient_foreground(resolved, theme),
+        |role| color_role_foreground(role, theme),
+    );
+    (CardStyle { fill, ..style }, foreground)
 }
 
 /// Renders [`mikui_runtime::NodeKind::Card`] (#270): `mikui-wgpu` as a
@@ -2082,6 +2185,25 @@ pub(crate) fn card_ambient_background(
 /// `shadow-sm`-equivalent elevation shadow real shadcn `Card` has — `bg-card`
 /// and `components::card`'s other (list-row / inspector-row) callers stay
 /// flat.
+///
+/// (#382) Also registers a [`HitTestEntry`] for the `Card` itself —
+/// `mikui-wgpu`'s paint walker previously hit-tested only `Button` and
+/// `TextField`, so no other `NodeKind` could ever become
+/// [`WalkOptions::hovered_node`] in the first place. The entry carries
+/// `action: None` and `disabled: false` (a `Card` has no press action of
+/// its own to fire — [`mikui_runtime::CardProps`] is empty — so it is a
+/// hover-only, never-activating region, the same shape a `TextField`'s own
+/// click-to-focus-only entry already is); no touch-target widening either,
+/// since that's an activation-affordance concern a non-activating region
+/// doesn't have. Pushed *before* [`walk_children`] below, so any
+/// descendant's own hit entry (e.g. a `Button` nested inside this `Card`)
+/// lands later in `ctx.hits` and — per [`HitTestEntry`]'s own "reverse
+/// iteration handles overlap (topmost-wins)" doc — is checked first and
+/// wins the hit test over this `Card`'s own entry wherever the two
+/// overlap. This is the ancestor-semantics call #382 had to make: a `Card`
+/// wrapping a `Button` never itself becomes the hovered/hit node at a
+/// point the inner `Button` already claims, matching how paint order
+/// already makes the `Button` the topmost *painted* thing there too.
 #[allow(clippy::too_many_arguments)] // mirrors `render_view`'s own escape hatch.
 fn render_card(
     tree: &AppTree,
@@ -2097,22 +2219,43 @@ fn render_card(
     // which always paints a `shadow-sm`-equivalent shadow — unlike
     // `components::card`'s other callers (list rows, inspector rows via
     // `theme.card()`), which stay flat.
-    card(ctx.scene, rect, ctx.theme.card_elevated());
+    // #382: `resolve_card_colors` is the hover-aware twin of the plain
+    // `ctx.theme.card_elevated()` this used to call directly — see its own
+    // doc comment for why a `Card` with no `hover:` class reproduces the
+    // exact same fill/foreground this always painted before.
+    let hovered = ctx.hovered_node == Some(node.id);
+    let (style, foreground) = resolve_card_colors(ctx.theme, &node.resolved, hovered);
+    card(ctx.scene, rect, style);
+
+    ctx.hits.push(HitTestEntry {
+        rect,
+        node: node.id,
+        action: None,
+        disabled: false,
+        corner_radii: CornerRadii::all(style.corner_radius),
+        clip_rect: None,
+        rounded_clip: None,
+        value_rect: None,
+    });
 
     // Children inherit the card's foreground the same way a `bg-card` View
     // cascades `text-card-foreground` to descendants that set no color of
-    // their own (see `render_view`).
+    // their own (see `render_view`) — now the hover-aware value `foreground`
+    // carries, rather than always `card_ambient_foreground` directly.
     let saved_foreground = ctx.current_foreground;
-    ctx.current_foreground = card_ambient_foreground(&node.resolved, ctx.theme);
+    ctx.current_foreground = foreground;
 
     // #506 review round 5: a disabled `Button` inside this `Card` dims
     // toward the card's own fill, not the page behind it — composited
     // over the *inherited* background rather than used raw, since
     // `card_fill` itself is translucent in the default dark theme (#506
-    // review round 3's own lesson, one level up the tree).
+    // review round 3's own lesson, one level up the tree). `style.fill`
+    // (#382), not a re-derived `theme.tokens.card_fill`, so a hovered
+    // `Card`'s own fill override is what a nested disabled `Button` dims
+    // against too.
     let saved_background = ctx.current_background;
     ctx.current_background =
-        card_ambient_background(ctx.theme, ctx.current_background, ctx.blend_space);
+        card_ambient_background(style.fill, ctx.current_background, ctx.blend_space);
 
     walk_children(
         tree,
@@ -5162,7 +5305,7 @@ mod tests {
     /// measurer must reserve width for it too, or a sibling laid out
     /// after the toggle in a row would overlap the label `render` paints.
     #[test]
-    fn measure_custom_widens_a_toggle_with_a_label_and_leaves_badge_untouched() {
+    fn measure_custom_widens_a_toggle_with_a_label() {
         use mikui_runtime::style::ResolvedStyle;
 
         let theme = WgpuTheme::default();
@@ -5241,12 +5384,86 @@ mod tests {
              width — the label still reserves the same extra width on top \
              of it that it does over the plain 44px default track"
         );
+    }
 
-        // `badge`'s own fixed default must stay exactly as it was — this
-        // change only touches the `"toggle"` arm.
-        let badge =
-            measure.measure_custom("badge", &serde_json::json!({ "label": "x" }), &style, None);
-        assert_eq!(badge.size.width, 80.0);
+    /// #654: a `badge` custom node must reserve its own real content box
+    /// (real-glyph-measured label width + theme padding) instead of the
+    /// flat `(80, 22)` every badge used to get regardless of label
+    /// length — a short label ("New") must reserve a visibly narrower box
+    /// than a long one ("Destructive"), the same shape
+    /// `measure_custom_widens_a_toggle_with_a_label` already proves for
+    /// `"toggle"`.
+    #[test]
+    fn measure_custom_sizes_a_badge_to_its_own_real_label_width() {
+        use mikui_runtime::style::ResolvedStyle;
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 1024.0,
+        };
+        let style = ResolvedStyle::default();
+
+        let short = measure.measure_custom(
+            "badge",
+            &serde_json::json!({ "label": "New" }),
+            &style,
+            None,
+        );
+        let long = measure.measure_custom(
+            "badge",
+            &serde_json::json!({ "label": "Destructive" }),
+            &style,
+            None,
+        );
+        assert!(
+            short.size.width < long.size.width,
+            "a short label's badge ({}) must reserve a narrower box than a \
+             long label's ({}) — both are flat 80px under the pre-#654 \
+             fixed-box default this guards against",
+            short.size.width,
+            long.size.width,
+        );
+        assert_ne!(
+            short.size.width, 80.0,
+            "a short label's badge must not keep the old flat 80px default"
+        );
+
+        // `size: "sm"` resolves a visibly smaller font (10px vs. the
+        // default's 13px, `WgpuTheme::badge_label_metrics`) — its box must
+        // shrink to match, same label.
+        let small = measure.measure_custom(
+            "badge",
+            &serde_json::json!({ "label": "Destructive", "size": "sm" }),
+            &style,
+            None,
+        );
+        assert!(
+            small.size.width < long.size.width,
+            "an sm badge must reserve a narrower box than a default-size \
+             badge with the same label"
+        );
+        assert!(
+            small.size.height < long.size.height,
+            "an sm badge must reserve a shorter box than a default-size \
+             badge with the same label"
+        );
+
+        // An explicit `width`/`height` prop still overrides, same
+        // precedence as every other arm in `measure_custom`.
+        let overridden = measure.measure_custom(
+            "badge",
+            &serde_json::json!({ "label": "New", "width": 120.0, "height": 30.0 }),
+            &style,
+            None,
+        );
+        assert_eq!(overridden.size.width, 120.0);
+        assert_eq!(overridden.size.height, 30.0);
     }
 
     /// #580/#598 review follow-up: `measure_custom`'s `"toggle"` arm and
@@ -5697,6 +5914,222 @@ mod tests {
                 .iter()
                 .any(|p| matches!(p, Primitive::Shadow(_))),
             "a Card node must paint a Shadow primitive (#415)"
+        );
+    }
+
+    /// #382: `mikui-wgpu`'s paint walker previously hit-tested only
+    /// `Button`/`TextField` — no other `NodeKind` ever produced a
+    /// [`HitTestEntry`], so none could become [`WalkOptions::hovered_node`].
+    /// `render_card` now registers one: a hover-only, never-activating
+    /// region (`action: None`, `disabled: false`, no touch-target
+    /// widening — a `Card` has no press action of its own to fire).
+    #[test]
+    fn card_node_registers_a_hover_only_hit_test_entry_matching_its_painted_rect() {
+        let core = CoreMikui::new().child(Card::new().child(CoreText::new("inside")));
+        let out = walk(&core);
+        assert_eq!(
+            out.hit_tests.len(),
+            1,
+            "a Card with no interactive children must register exactly its own entry"
+        );
+        let hit = &out.hit_tests[0];
+        assert_eq!(hit.action, None, "a Card has no press action to fire");
+        assert!(!hit.disabled);
+        let card_layout = out
+            .layouts
+            .iter()
+            .find(|l| l.node == hit.node)
+            .expect("the card must have its own layout entry")
+            .rect;
+        assert_eq!(hit.rect, card_layout);
+    }
+
+    /// #382 acceptance criterion: widens #294's `Button` hover-override
+    /// precedent to `Card` — unlike a `Button`, a `Card` has no built-in
+    /// `active_*` hover fallback, so only a class-declared `hover:`
+    /// override changes anything, and it must cascade to the card's own
+    /// children the same way a declared `text-*`/`bg-*` class already does
+    /// (`card_ambient_foreground`/`card_ambient_background`).
+    #[test]
+    fn hover_state_variant_overrides_card_fill_and_cascades_to_children_only_while_hovered() {
+        // #382: a `Card`'s own fill paints as a `Primitive::Quad` without
+        // the `slug` feature, or a `Primitive::VectorPath` under it (this
+        // crate's own default — see `render_card`'s doc comment) — unlike
+        // `render_button`, which always paints a plain `Quad` regardless of
+        // feature, so this closure (unlike the `Button` hover test's own)
+        // must check both lanes.
+        let find_fill = |out: &WalkOutput| {
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) => Some(q.fill),
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(v) => v.fill_color,
+                    _ => None,
+                })
+                .expect("card must paint a quad or vector-path fill")
+        };
+
+        let core = CoreMikui::new().child(
+            Card::new()
+                .class("hover:bg-accent hover:text-accent-foreground")
+                .child(CoreText::new("inside")),
+        );
+        let not_hovered = walk(&core);
+        let card_id = not_hovered.hit_tests[0].node;
+        let idle_fill = find_fill(&not_hovered);
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let hovered_options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: Some(card_id),
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let hovered_out =
+            walk_app_tree(core.tree(), &registry, &hovered_options).expect("walk hovered");
+        let hovered_fill = find_fill(&hovered_out);
+        assert_eq!(
+            hovered_fill,
+            color_role_fill(ColorRole::Accent, &WgpuTheme::default()),
+            "hover: override must win while the pointer hovers this exact card"
+        );
+        assert_ne!(
+            idle_fill, hovered_fill,
+            "the un-hovered walk must keep the idle fill"
+        );
+
+        let texts = text_primitives(&hovered_out.scene);
+        assert_eq!(
+            texts[0].style.color,
+            color_role_foreground(ColorRole::AccentForeground, &WgpuTheme::default()),
+            "hover: text override must cascade to the card's own child text, \
+             the same way a declared text-*/bg-* class already does"
+        );
+
+        // A hover on some *other* `NodeId` must not apply the override —
+        // the exact-match condition, not "hover is active anywhere" (#294's
+        // own `Button` precedent, mirrored here).
+        let other_id = NodeId::from_raw(card_id.index().wrapping_add(1), card_id.generation());
+        let mismatched_options = WalkOptions {
+            hovered_node: Some(other_id),
+            armed_node: None,
+            focused_node: None,
+            ..hovered_options
+        };
+        let mismatched_out =
+            walk_app_tree(core.tree(), &registry, &mismatched_options).expect("walk mismatched");
+        assert_eq!(
+            find_fill(&mismatched_out),
+            idle_fill,
+            "hovering a different node must not override this card's fill"
+        );
+    }
+
+    /// #382: unlike `Button`, a `Card` has no built-in `active_*` hover
+    /// fallback look — hovering one with no `hover:` class declared must
+    /// paint exactly the same fill/foreground as the idle walk. (A real
+    /// `WgpuApp` never actually reaches this case — `update_hovered_node`'s
+    /// widened filter only ever reports a `Card` as hovered when its
+    /// `ResolvedStyle::hover` is `Some` — but nothing at this layer enforces
+    /// that filter, so it's tested directly here, same as [`WalkOptions::
+    /// hovered_node`]'s own doc comment documents for `Button`.)
+    #[test]
+    fn hovering_a_card_with_no_hover_class_leaves_its_chrome_unchanged() {
+        let core = CoreMikui::new().child(Card::new().child(CoreText::new("inside")));
+        let idle_out = walk(&core);
+        let card_id = idle_out.hit_tests[0].node;
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let hovered_options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: Some(card_id),
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let hovered_out =
+            walk_app_tree(core.tree(), &registry, &hovered_options).expect("walk hovered");
+
+        // #382: a `Card`'s own fill paints as a `Primitive::Quad` without
+        // the `slug` feature, or a `Primitive::VectorPath` under it (this
+        // crate's own default — see `render_card`'s doc comment) — unlike
+        // `render_button`, which always paints a plain `Quad` regardless of
+        // feature, so this closure (unlike the `Button` hover test's own)
+        // must check both lanes.
+        let find_fill = |out: &WalkOutput| {
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) => Some(q.fill),
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(v) => v.fill_color,
+                    _ => None,
+                })
+                .expect("card must paint a quad or vector-path fill")
+        };
+        assert_eq!(find_fill(&idle_out), find_fill(&hovered_out));
+        assert_eq!(
+            text_primitives(&idle_out.scene)[0].style.color,
+            text_primitives(&hovered_out.scene)[0].style.color
+        );
+    }
+
+    /// #382 ancestor-semantics decision: a `Card` wrapping a `Button` never
+    /// itself wins the hit test at a point the inner `Button` already
+    /// claims — `render_card` pushes its own [`HitTestEntry`] before
+    /// [`walk_children`], so the `Button`'s later entry lands topmost and
+    /// [`crate::pointer::hit_test`]'s reverse-paint-order resolution picks
+    /// it first. The `Card`'s own entry only ever matters outside every
+    /// descendant's claimed region.
+    #[test]
+    fn a_button_inside_a_card_wins_the_hit_test_over_the_cards_own_entry() {
+        let core = CoreMikui::new().child(Card::new().child(Button::new("Go").on_press(|| {})));
+        let out = walk(&core);
+
+        let button_layout = out
+            .layouts
+            .iter()
+            .find(|l| {
+                out.hit_tests
+                    .iter()
+                    .any(|h| h.node == l.node && h.action.is_some())
+            })
+            .expect("the button must have a layout entry")
+            .rect;
+        let center = Point::new(
+            button_layout.origin.x + button_layout.size.width / 2.0,
+            button_layout.origin.y + button_layout.size.height / 2.0,
+        );
+        let hit = pointer::hit_test(&out.hit_tests, center)
+            .expect("a press at the button's own center must hit something");
+        assert!(
+            hit.action.is_some(),
+            "the inner Button's own hit test must win over the ancestor Card's \
+             (whose entry always carries action: None) — got a hit with no action"
         );
     }
 

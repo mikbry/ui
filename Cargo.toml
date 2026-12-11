@@ -33,6 +33,7 @@ members = [
     "examples/vector-showcase", # Sprint 8 Wave 2: vector-primitives showcase (#143)
     "examples/host-embed-wgpu", # Host-owned GPU and frame: lit 3D scene + mikui HUD in one submission (#175)
     "examples/wgpu-screenshot", # Headless wgpu screenshot capture via #106's offscreen harness (#354)
+    "examples/gamepad-scroll", # Gamepad-driven ScrollArea via the public API only; gilrs lives here (#347)
 ]
 
 # The backend-pinned showcase examples each enable a primary backend feature
