@@ -227,6 +227,17 @@ pub struct AriaAttributes {
     /// (<https://www.w3.org/TR/wai-aria-1.2/#generic>), so
     /// [`aria_attributes`] never emits one there regardless of what
     /// [`AccessNode::name`] carries.
+    ///
+    /// For an [`AccessRole::TextField`] node, this is still derived from
+    /// the field's `placeholder` (its only name source today), but
+    /// `mikui-web` deliberately does *not* set it as a real `aria-label`
+    /// attribute on the `<input>` it renders (#605 review, fourth
+    /// round) — HTML-AAM's own accessible-name computation already
+    /// falls back to the native `placeholder` attribute below any real
+    /// label, live and dynamically, which a static `aria-label` set at
+    /// render time can't be made to do. A future non-DOM adapter (e.g.
+    /// `AccessKit`) has no such native fallback to lean on, so this
+    /// field keeps carrying the value for that case.
     pub label: Option<String>,
     /// `aria-disabled`. Only emitted when the node is actually marked
     /// disabled — an absent attribute and `aria-disabled="false"` are

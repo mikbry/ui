@@ -167,6 +167,31 @@ inventing a new one for semantics:
   real associated `<label>`: no label-association mechanism exists on
   `TextFieldProps` beyond the DOM-only `id`/`name` attributes `#405`
   added. Same "known gap, not silently approximated" posture as `Image`.
+  - **Review follow-up (four rounds): `mikui-web` never sets this
+    fallback as a real `aria-label` attribute.** The first three rounds
+    had `apply_aria_attributes` set `aria-label` to the field's
+    `placeholder`, then tried to detect a real native `<label>`
+    association afterward and remove the fallback in its favor — fixing,
+    in turn, a per-node check that ran before the tree was fully built, a
+    CSS-selector-injection bug in that check, an early-exit that skipped
+    the implicit (no `for=`) association for an id-less field, and
+    finally (round four) the fact that *no* synchronous detect-and-remove
+    pass, no matter when it ran, could see a `<label>` the host mounts
+    this tree underneath, or adds to the document, *after* that pass
+    already completed — `aria-label` would stay in place and permanently
+    outrank the real label per the accname computation order
+    (<https://www.w3.org/TR/accname-1.2/#computation-steps>). The actual
+    fix needed no detection logic at all: HTML-AAM's own accessible-name
+    computation for a text input already falls back to the native
+    `placeholder` attribute, below `aria-label`/`aria-labelledby`, any
+    `<label>`, and `title`
+    (<https://www.w3.org/TR/html-aam-1.0/#input-type-text-input-type-password-input-type-search-input-type-tel-input-type-url-accessible-name-computation>),
+    and does so live, recomputed by the browser on every DOM change —
+    so simply never setting `aria-label` for a `TextField` gets every
+    timing/mounting case right for free. `mikui_a11y::AriaAttributes`
+    still computes the placeholder-derived name in its `label` field
+    (a future non-DOM adapter, e.g. `AccessKit`, has no native fallback
+    to lean on); only `mikui-web`'s DOM render path omits it.
 - **Falsifiable claims, dated 2026-12-10:**
   `grep -rn "wgpu::\|web_sys::\|crossterm::" crates/a11y/src` is empty.
   `grep -n "mikui_a11y" crates/web/src` finds exactly one consumer

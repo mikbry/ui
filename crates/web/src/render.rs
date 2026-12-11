@@ -176,10 +176,6 @@ pub fn render_tree(
         let element = render_node(tree, *child_id, document, registry, owner)?;
         wrapper.append_child(&element)?;
     }
-    // Must run only once the whole subtree exists (see this fn's own
-    // doc), so this happens here — after every `render_node` call above
-    // has returned — rather than inline in `apply_aria_attributes`.
-    resolve_native_label_associations(document, &wrapper)?;
     // #267 review follow-up: the root's own `transform` was accepted by
     // `set_rotation`/`set_scale`/`set_opacity` but never rendered — this
     // wrapper is the one DOM element that owns *every* one of the root's
@@ -359,150 +355,43 @@ fn render_node(
 /// This only ever adds attributes; it never reads or clears one a node's
 /// own render path set (`aria-invalid` on `TextField`, `disabled`/`src`
 /// et al.), since none of those overlap with
-/// `role`/`aria-label`/`aria-disabled`/`tabindex`. A `TextField`'s
-/// placeholder-derived `aria-label` set here is provisional — see
-/// [`resolve_native_label_associations`], which runs once the whole
-/// subtree exists and may remove it in favor of a real native label.
+/// `role`/`aria-label`/`aria-disabled`/`tabindex`.
+///
+/// **Deliberately skips `aria-label` for `NodeKind::TextField`** (#605
+/// review, fourth round, replacing three earlier rounds' worth of
+/// resolve-and-remove machinery — `resolve_native_label_associations`
+/// and friends, all deleted): `semantics.rs` derives a `TextField`'s
+/// only name source today from its own `placeholder`, which
+/// `render_text_field` already sets as a real HTML attribute. Per
+/// HTML-AAM's accessible-name computation for a text input
+/// (<https://www.w3.org/TR/html-aam-1.0/#input-type-text-input-type-password-input-type-search-input-type-tel-input-type-url-accessible-name-computation>),
+/// the browser *already* falls back to `placeholder` itself — below
+/// `aria-label`/`aria-labelledby`, any associated `<label>`, and
+/// `title` — and does so live, recomputed by the browser's own
+/// accessibility tree on every DOM change. Setting `aria-label` to that
+/// same value here would only duplicate that native fallback while also
+/// permanently outranking a real native label per the accname
+/// computation order
+/// (<https://www.w3.org/TR/accname-1.2/#computation-steps>) — including
+/// one that doesn't exist yet when this function runs, which no
+/// synchronous resolve-and-remove pass can ever see no matter how it's
+/// timed (the fourth review round's actual finding: a host mounting
+/// this tree's `wrapper` underneath its own existing `<label>`, or
+/// adding a `<label for="...">` to the document sometime after render,
+/// both left the generated `aria-label` in place and winning). Omitting
+/// the attribute entirely gets every one of those cases right for free,
+/// with no code here at all.
 fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Result<(), JsValue> {
     let semantics = mikui_runtime::access_semantics(node);
     let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
+    let is_text_field = matches!(node.kind, NodeKind::TextField(_));
     for (name, value) in aria.attribute_pairs() {
+        if name == "aria-label" && is_text_field {
+            continue;
+        }
         element.set_attribute(name, &value)?;
     }
-    // Tag exactly the `aria-label`s this fallback actually generated (a
-    // `TextField`'s own placeholder-derived name — see
-    // `resolve_native_label_associations`), so that later cleanup pass
-    // can tell this apart from an `aria-label` a custom renderer set on
-    // its own `<input>` on purpose, which happens to equal that same
-    // renderer's own `placeholder` value by coincidence or deliberate
-    // choice (#605 review, third round) — matching on attribute *value*
-    // equality can't tell those apart, but matching on "did this
-    // function put it there" can.
-    if aria.label.is_some() && matches!(node.kind, NodeKind::TextField(_)) {
-        element.set_attribute(GENERATED_ARIA_LABEL_MARKER, "")?;
-    }
     Ok(())
-}
-
-/// Internal-only marker attribute [`apply_aria_attributes`] sets on a
-/// `TextField`'s `<input>` when the `aria-label` it just applied is the
-/// placeholder-derived fallback (not any real app-supplied name) —
-/// [`resolve_native_label_associations`] is the only reader, and always
-/// strips it back off before `render_tree` returns, so it never appears
-/// in the rendered DOM a caller or test observes.
-const GENERATED_ARIA_LABEL_MARKER: &str = "data-mikui-generated-aria-label";
-
-/// Remove a `TextField`'s placeholder-derived `aria-label` wherever a
-/// real native label already identifies it — per the accname
-/// computation order
-/// (<https://www.w3.org/TR/accname-1.2/#computation-steps>), `aria-label`
-/// takes precedence over native labelling, so leaving the fallback one
-/// in place would silently replace the field's *real* accessible name
-/// rather than losing a tie-break to it.
-///
-/// Must run only after `wrapper`'s entire subtree is built (called once
-/// from [`render_tree`], not inline per-node from `apply_aria_attributes`
-/// above): a per-node check querying the live `document` at the point
-/// each element is created can't see a `<label for="...">` a *sibling*
-/// node in the very same tree renders, since `wrapper` isn't mounted
-/// into `document` yet and that sibling may not even exist as an element
-/// yet depending on render order (#605 review, second round). Walking
-/// the now-complete `wrapper` directly — plus `document`, for a label
-/// that's part of the host page rather than this tree — fixes both:
-/// order no longer matters, and it also catches the implicit "wrapping"
-/// association (`<label>...<input>...</label>`, no `for` at all), which
-/// a `for`-only check always missed.
-///
-/// Never builds a CSS selector string from the field's `id` (the
-/// previous approach's second bug): that `id` is HTML the application
-/// authored, not something this crate controls, so interpolating it
-/// un-escaped into `label[for="{id}"]` turns a quote in the id into an
-/// invalid selector — and since this always runs, a `Result::Err` from
-/// that would abort the *entire* tree's render, not just this one
-/// field's attribute. Comparing the `for` attribute's value directly,
-/// after a selector-free `query_selector_all("label")`, has no injection
-/// surface at all.
-fn resolve_native_label_associations(
-    document: &Document,
-    wrapper: &Element,
-) -> Result<(), JsValue> {
-    let wrapper_labels = wrapper.query_selector_all("label")?;
-    let document_labels = document.query_selector_all("label")?;
-    let candidates = wrapper.query_selector_all("input")?;
-    for i in 0..candidates.length() {
-        let input = candidates
-            .get(i)
-            .expect("index < length")
-            .dyn_into::<Element>()
-            .expect("query_selector_all only yields Element nodes");
-        // Only ever touch an `<input>` `apply_aria_attributes` itself
-        // marked as carrying its own placeholder-derived fallback (#605
-        // review, third round): matching on "`aria-label` happens to
-        // equal `placeholder`" instead was wrong, because a custom
-        // renderer never routed through that function can deliberately
-        // set both to the same value on purpose, and that's a real,
-        // explicit accessible name this pass must never delete.
-        if !input.has_attribute(GENERATED_ARIA_LABEL_MARKER) {
-            continue;
-        }
-        // A `for`-based association needs a real `id` to match against,
-        // but the implicit *wrapping* association
-        // (`<label>...<input>...</label>`, no `for` at all) needs none
-        // — so this must run unconditionally rather than behind the
-        // same early-exit an empty `id` used to apply to both checks
-        // (#605 review, third round): an id-less field whose fallback
-        // label should lose to a wrapping `<label>` was otherwise never
-        // getting that check run at all.
-        let id = input.id();
-        let has_for_label = if id.is_empty() {
-            false
-        } else {
-            label_list_has_for(&wrapper_labels, &id) || label_list_has_for(&document_labels, &id)
-        };
-        if has_for_label || has_wrapping_label_ancestor(&input) {
-            input.remove_attribute("aria-label")?;
-        }
-        // Internal bookkeeping only — never meant to be observable in
-        // the rendered DOM.
-        input.remove_attribute(GENERATED_ARIA_LABEL_MARKER)?;
-    }
-    Ok(())
-}
-
-/// Does any `<label>` in `labels` (already queried with the static,
-/// non-interpolated selector `"label"` — see
-/// [`resolve_native_label_associations`]) have a `for` attribute equal
-/// to `id`?
-fn label_list_has_for(labels: &web_sys::NodeList, id: &str) -> bool {
-    for i in 0..labels.length() {
-        let Some(label) = labels
-            .get(i)
-            .and_then(|node| node.dyn_into::<Element>().ok())
-        else {
-            continue;
-        };
-        if label.get_attribute("for").as_deref() == Some(id) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Is `input` nested inside a `<label>` with no `for` attribute at all —
-/// the other native way an `<input>` gets associated with a label
-/// (`<label>Email <input></label>`)? Walks ancestors until one is
-/// `<label>` or there are none left; `input` is still part of a detached
-/// subtree when this runs, so the walk naturally stops at its root
-/// rather than escaping into the live document.
-fn has_wrapping_label_ancestor(input: &Element) -> bool {
-    let mut current = input.parent_element();
-    while let Some(el) = current {
-        if el.tag_name().eq_ignore_ascii_case("label") {
-            return true;
-        }
-        current = el.parent_element();
-    }
-    false
 }
 
 /// Append `css` to `existing`'s own `style` attribute value rather than
@@ -1900,91 +1789,5 @@ mod tests {
             .trim_end_matches('=')
             .chars()
             .all(|c| BASE64_ALPHABET.contains(&(c as u8))));
-    }
-}
-
-/// DOM-touching tests for [`resolve_native_label_associations`] — these
-/// exercise it directly (it's private to this module, unlike the
-/// `tests/aria_attrs.rs` integration tests, which only see `mikui-web`'s
-/// public API) so they can drive the exact detached, marker-carrying DOM
-/// shape a real `TextField` render produces, including a case —
-/// id-less, wrapped in a plain `<label>` — that no node kind this crate
-/// ships can actually produce end-to-end (no `Label` node kind exists),
-/// so there's no other way to cover it.
-#[cfg(all(test, target_arch = "wasm32"))]
-mod native_label_resolution_tests {
-    use super::*;
-    use wasm_bindgen_test::*;
-
-    wasm_bindgen_test_configure!(run_in_browser);
-
-    #[wasm_bindgen_test]
-    fn implicit_wrapping_label_is_detected_for_an_input_with_no_id() {
-        // Regression (#605 review, third round): an early `continue` on
-        // an empty `id` used to skip the wrapping-label check
-        // altogether, but the implicit association
-        // (`<label>...<input>...</label>`) is defined by nesting alone
-        // and needs no `id` at all.
-        let document = crate::utils::document();
-        let wrapper = document.create_element("div").unwrap();
-        let label = document.create_element("label").unwrap();
-        let input = document.create_element("input").unwrap();
-        input
-            .set_attribute("placeholder", "name@example.com")
-            .unwrap();
-        input
-            .set_attribute("aria-label", "name@example.com")
-            .unwrap();
-        // Only `apply_aria_attributes` ever sets this in production (a
-        // real `TextField`'s own placeholder fallback); set by hand here
-        // to simulate that without needing a full `render_tree` pass.
-        input
-            .set_attribute(GENERATED_ARIA_LABEL_MARKER, "")
-            .unwrap();
-        label.append_child(&input).unwrap();
-        wrapper.append_child(&label).unwrap();
-
-        resolve_native_label_associations(&document, &wrapper).expect("resolve");
-
-        assert_eq!(
-            input.get_attribute("aria-label"),
-            None,
-            "a wrapping <label> must suppress the placeholder fallback even with no id"
-        );
-        assert!(
-            !input.has_attribute(GENERATED_ARIA_LABEL_MARKER),
-            "the internal marker must never leak into the rendered DOM"
-        );
-    }
-
-    #[wasm_bindgen_test]
-    fn an_unmarked_inputs_aria_label_is_left_alone_even_inside_a_wrapping_label() {
-        // Regression (#605 review, third round): matching by attribute
-        // *value* (`aria-label == placeholder`) isn't proof this crate
-        // generated the label — a renderer this crate doesn't own can
-        // set both to the same value on purpose. Only the marker
-        // `apply_aria_attributes` itself sets is proof of that, so an
-        // input lacking it must be left untouched regardless of what
-        // wraps it.
-        let document = crate::utils::document();
-        let wrapper = document.create_element("div").unwrap();
-        let label = document.create_element("label").unwrap();
-        let input = document.create_element("input").unwrap();
-        input
-            .set_attribute("placeholder", "name@example.com")
-            .unwrap();
-        input
-            .set_attribute("aria-label", "name@example.com")
-            .unwrap();
-        label.append_child(&input).unwrap();
-        wrapper.append_child(&label).unwrap();
-
-        resolve_native_label_associations(&document, &wrapper).expect("resolve");
-
-        assert_eq!(
-            input.get_attribute("aria-label"),
-            Some("name@example.com".to_string()),
-            "an aria-label this module never generated must survive, marker or not"
-        );
     }
 }

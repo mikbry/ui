@@ -5,6 +5,18 @@
 //! `aria-disabled`/`tabindex` attributes on the real DOM element it
 //! creates for each node, not just compute them.
 //!
+//! **Exception: `TextField`'s `aria-label`.** Three review rounds tried
+//! setting it to the field's `placeholder` and then detecting/removing it
+//! again whenever a real native label existed — a fourth round found that
+//! no synchronous detect-and-remove pass, however it's timed, can see a
+//! `<label>` a host adds to the document (or mounts this tree underneath)
+//! *after* that pass already ran. `apply_aria_attributes` now never sets
+//! `aria-label` for a `TextField` at all: HTML-AAM's own accessible-name
+//! computation already falls back to the native `placeholder` attribute
+//! below any real label, live, so leaving the DOM alone gets every case
+//! right for free (see `apply_aria_attributes`'s doc comment in
+//! `crates/web/src/render.rs`).
+//!
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
 
@@ -171,7 +183,17 @@ fn plain_view_gets_an_explicit_generic_role_but_text_gets_no_role_or_label() {
 }
 
 #[wasm_bindgen_test]
-fn text_field_placeholder_names_the_field_when_there_is_no_native_label() {
+fn text_field_never_gets_an_aria_label_placeholder_is_its_own_native_fallback() {
+    // Regression (#605 review, fourth round): earlier rounds had
+    // `mikui-web` set `aria-label` to the field's `placeholder` as a
+    // fallback name, then tried to detect and remove it again whenever a
+    // real native label existed. That detect-and-remove pass could never
+    // see a label the host adds (or mounts this tree underneath) *after*
+    // the pass already ran. `apply_aria_attributes` now never sets
+    // `aria-label` for a `TextField` at all — HTML-AAM's own
+    // accessible-name computation already falls back to the native
+    // `placeholder` attribute, live, so there is nothing for this crate
+    // to compute or clean up.
     let core = CoreMikui::new().child(TextField::new("").placeholder("name@example.com"));
     let wrapper = render(core);
 
@@ -183,23 +205,24 @@ fn text_field_placeholder_names_the_field_when_there_is_no_native_label() {
         .expect("input is an HtmlElement");
     assert_eq!(
         input.get_attribute("aria-label"),
-        Some("name@example.com".to_string())
+        None,
+        "aria-label must never be set for a TextField; the browser's own \
+         accname computation already falls back to `placeholder`"
     );
-    assert!(
-        !input.has_attribute("data-mikui-generated-aria-label"),
-        "the internal fallback-tracking marker must never leak into the rendered DOM"
+    assert_eq!(
+        input.get_attribute("placeholder"),
+        Some("name@example.com".to_string())
     );
 }
 
 #[wasm_bindgen_test]
 fn text_field_placeholder_does_not_override_a_real_native_label_association() {
-    // Regression (#605 review): `.id("email").placeholder("name@example.com")`
-    // plus an external `<label for="email">Email address</label>` must
-    // keep the field's real accessible name — an `aria-label` derived
-    // from the placeholder would take precedence over the native
-    // `label`/`for` association per the accname computation order
-    // (https://www.w3.org/TR/accname-1.2/#computation-steps), silently
-    // replacing "Email address" with "name@example.com".
+    // Regression (#605 review): since `aria-label` is never set for a
+    // `TextField` at all (see the test above), it trivially never shadows
+    // a real `<label for="email">Email address</label>` either — kept as
+    // its own regression so a future reintroduction of a placeholder-
+    // derived `aria-label` gets caught here specifically, not just by the
+    // no-label case above.
     let document = document();
     let label = document.create_element("label").expect("create label");
     label.set_attribute("for", "email").expect("set label for");
@@ -342,16 +365,12 @@ impl CustomWebRenderable for LabelForRenderer {
 
 #[wasm_bindgen_test]
 fn text_field_placeholder_does_not_override_a_label_rendered_by_a_sibling_in_the_same_tree() {
-    // Regression (#605 review, second round): the previous fix checked
-    // the live `document` at the point each element was created — which
-    // never sees a `<label for="...">` a *sibling* node renders within
-    // this very same tree, since `render_tree`'s `wrapper` isn't mounted
-    // into `document` yet, and depending on render order the sibling
-    // might not even be an element yet. Neither the field's own
-    // `TextField` id-field rendering a label (this crate has no `Label`
-    // node kind) nor a pre-existing `document` label is involved here —
-    // only a `label_for_stub` Custom sibling, to isolate the same-tree
-    // case the earlier fix missed.
+    // Regression, kept from earlier review rounds now that `aria-label`
+    // is never set for a `TextField` at all (see
+    // `text_field_never_gets_an_aria_label_placeholder_is_its_own_native_fallback`):
+    // a `label_for_stub` Custom sibling in the same tree trivially can't
+    // be shadowed either, since there is no generated `aria-label` left
+    // to shadow it.
     let mut tree = AppTree::new();
     let root = tree.root();
     tree.push_text_field(
@@ -409,8 +428,9 @@ impl CustomWebRenderable for CustomFieldRenderer {
         // purpose — `aria-label` happens to equal `placeholder` by that
         // renderer's own deliberate choice, not because this crate's
         // `TextField` fallback produced it. Never routes through
-        // `apply_aria_attributes`, so it never carries the internal
-        // "generated fallback" marker a real `TextField` would.
+        // `apply_aria_attributes` at all (`NodeKind::Custom` with no
+        // explicit `"a11y"` hint skips it entirely), so nothing in this
+        // crate ever reads or touches this `aria-label`.
         let id = props.get("id").and_then(|v| v.as_str()).unwrap_or("");
         let input = document.create_element("input")?;
         if !id.is_empty() {
@@ -438,9 +458,9 @@ impl CustomWebRenderable for CustomFieldWrappedInLabelRenderer {
     ) -> Result<web_sys::Element, JsValue> {
         // Same deliberate self-naming as `CustomFieldRenderer`, but also
         // nested inside a `<label>` with no `for` — the implicit native
-        // association. Real accname precedence still has `aria-label`
-        // win over *any* native label, deliberate or not, so wrapping
-        // this in a `<label>` must not change the outcome either.
+        // association. Real accname precedence has a deliberately-set
+        // `aria-label` win over *any* native label regardless, so
+        // wrapping this in a `<label>` must not change the outcome.
         let label = document.create_element("label")?;
         let input = document.create_element("input")?;
         input.set_attribute("placeholder", "name@example.com")?;
@@ -452,16 +472,12 @@ impl CustomWebRenderable for CustomFieldWrappedInLabelRenderer {
 
 #[wasm_bindgen_test]
 fn a_custom_renderers_deliberate_aria_label_survives_a_wrapping_label() {
-    // Regression (#605 review, third round): matching cleanup on
-    // "`aria-label` happens to equal `placeholder`" isn't proof this
-    // crate's `TextField` fallback produced that `aria-label` — a
-    // renderer this crate doesn't own can set both on purpose, and that
-    // is a real, explicit accessible name this pass must never delete,
-    // wrapping `<label>` or not. (This also exercises the *implicit*
-    // wrapping association itself — `<label>...<input>...</label>`, no
-    // `for` — since that's the only way to put a literal `<label>` tag
-    // around an `<input>` without a `Label` node kind, which this crate
-    // has none of.)
+    // Regression, kept from an earlier review round that fixed a bug in
+    // detecting-and-removing a *generated* `aria-label`: that mechanism
+    // is gone now (see `apply_aria_attributes`'s doc comment), but this
+    // still guards against ever reintroducing value-based matching
+    // (e.g. "`aria-label` happens to equal `placeholder`") as a signal
+    // for whether to touch an `<input>` this crate doesn't own.
     let mut tree = AppTree::new();
     let root = tree.root();
     tree.push_custom(
@@ -536,14 +552,15 @@ fn a_custom_renderers_deliberate_aria_label_survives_a_for_matching_sibling_labe
 
 #[wasm_bindgen_test]
 fn text_field_id_containing_a_quote_does_not_break_rendering() {
-    // Regression (#605 review, second round): the previous fix
-    // interpolated the field's `id` directly into a CSS selector string
-    // (`label[for="{id}"]`) with no escaping. An id containing a double
-    // quote produced an invalid selector, and — because this check ran
-    // unconditionally for every placeholder-named `TextField` — the
-    // resulting `Err` propagated out of `render_tree` and prevented the
-    // *entire* UI from mounting, not just this one field. The fix must
-    // never build a selector string from caller-controlled data.
+    // Regression, kept from a review round that had fixed a CSS
+    // selector-injection bug (a field `id` interpolated unescaped into
+    // `label[for="{id}"]`, so a quote in the id produced an invalid
+    // selector whose `Err` aborted the entire tree's render). That
+    // selector-building code is gone now (see `apply_aria_attributes`'s
+    // doc comment — `aria-label` is never set for a `TextField` at all),
+    // so this id can no longer reach any selector string in this crate;
+    // kept as a general robustness check that an unusual id still
+    // renders without error.
     let core = CoreMikui::new().child(
         TextField::new("")
             .id(r#"email"field"#)
@@ -558,17 +575,16 @@ fn text_field_id_containing_a_quote_does_not_break_rendering() {
         .dyn_into::<web_sys::HtmlElement>()
         .expect("input is an HtmlElement");
     assert_eq!(input.id(), r#"email"field"#);
-    // No real `<label>` exists for this id, so the placeholder fallback
-    // still applies — rendering must simply not have errored out above.
+    assert_eq!(input.get_attribute("aria-label"), None);
     assert_eq!(
-        input.get_attribute("aria-label"),
+        input.get_attribute("placeholder"),
         Some("name@example.com".to_string())
     );
 }
 
 #[wasm_bindgen_test]
 fn text_field_id_containing_a_backslash_does_not_break_rendering() {
-    // Same regression, a different selector-metacharacter-laden id.
+    // Same general robustness check, a different metacharacter-laden id.
     let core = CoreMikui::new().child(
         TextField::new("")
             .id(r#"email\field"#)
@@ -583,8 +599,123 @@ fn text_field_id_containing_a_backslash_does_not_break_rendering() {
         .dyn_into::<web_sys::HtmlElement>()
         .expect("input is an HtmlElement");
     assert_eq!(input.id(), r#"email\field"#);
+    assert_eq!(input.get_attribute("aria-label"), None);
+    assert_eq!(
+        input.get_attribute("placeholder"),
+        Some("name@example.com".to_string())
+    );
+}
+
+#[wasm_bindgen_test]
+fn text_field_aria_label_absent_even_when_mounted_under_a_pre_existing_host_label() {
+    // Regression (#605 review, fourth round): the detect-and-remove
+    // mechanism this test originally covered ran while `render_tree`'s
+    // `wrapper` was still detached from `document`, so it could never
+    // see a `<label>` the *host* already had wrapping wherever the
+    // wrapper was about to be mounted — only a label somewhere inside
+    // the detached subtree itself. `apply_aria_attributes` now never
+    // sets `aria-label` for a `TextField` at all, so there is nothing
+    // left to have missed; this asserts that directly, both before and
+    // after mounting under the host's own pre-existing `<label>`. (This
+    // can't observe the browser's *computed* accessible name — only the
+    // DOM attribute — but the absence of `aria-label` plus a real
+    // `placeholder` attribute is exactly what lets HTML-AAM's own
+    // accname computation fall back to `<label>Host label<div
+    // id="...">` live, the thing a wasm-bindgen-test harness can't
+    // directly read.)
+    let document = document();
+    let host_label = document.create_element("label").expect("create label");
+    let mount_point = document.create_element("div").expect("create mount point");
+    mount_point
+        .set_attribute("id", "host-label-mount-point")
+        .expect("set mount point id");
+    host_label
+        .append_child(&mount_point)
+        .expect("append mount point");
+    document
+        .body()
+        .expect("document body")
+        .append_child(&host_label)
+        .expect("append host label");
+
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    tree.push_text_field(
+        root,
+        "",
+        "pre-existing-host-label@example.com",
+        "",
+        false,
+        false,
+        None,
+    )
+    .expect("push_text_field");
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &document, &registry, "", &tree_rc).expect("render_tree")
+    };
+
+    let input = wrapper
+        .query_selector("input")
+        .expect("query_selector")
+        .expect("an input element");
     assert_eq!(
         input.get_attribute("aria-label"),
-        Some("name@example.com".to_string())
+        None,
+        "aria-label must be absent even while the wrapper is still detached"
+    );
+
+    mount_point
+        .append_child(&wrapper)
+        .expect("mount wrapper under the pre-existing host label");
+    assert_eq!(
+        input.get_attribute("aria-label"),
+        None,
+        "aria-label must stay absent after mounting underneath the host's own <label>"
+    );
+}
+
+#[wasm_bindgen_test]
+fn text_field_aria_label_absent_even_after_a_label_for_is_added_post_render() {
+    // Regression (#605 review, fourth round): a one-shot detect-and-
+    // remove pass, no matter when it ran, could never see a
+    // `<label for="...">` the host adds to the document *after* that
+    // pass already completed — the generated `aria-label` stayed in
+    // place and won over the real label per the accname computation
+    // order. `apply_aria_attributes` never sets `aria-label` for a
+    // `TextField` in the first place, so a label added at any later
+    // point — including this one, well after both render and mount —
+    // changes nothing about the DOM this test can observe.
+    let core = CoreMikui::new().child(
+        TextField::new("")
+            .id("label-added-after-render")
+            .placeholder("label-added-after-render@example.com"),
+    );
+    let wrapper = render(core);
+    let input = wrapper
+        .query_selector("input")
+        .expect("query_selector")
+        .expect("an input element");
+    assert_eq!(input.get_attribute("aria-label"), None);
+
+    let document = document();
+    let label = document.create_element("label").expect("create label");
+    label
+        .set_attribute("for", "label-added-after-render")
+        .expect("set label for");
+    label.set_text_content(Some("Added after render"));
+    document
+        .body()
+        .expect("document body")
+        .append_child(&label)
+        .expect("append label after render");
+
+    assert_eq!(
+        input.get_attribute("aria-label"),
+        None,
+        "aria-label must stay absent even after a matching <label for> is \
+         added to the document well after render and mount"
     );
 }

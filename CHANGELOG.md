@@ -23,10 +23,16 @@ breaking changes can land on minor bumps).
   `aria_attributes_for_semantics(&AccessSemantics)`, mapping a node to the
   ARIA `role`/`aria-label`/`aria-disabled`/`tabindex` values a DOM adapter
   would set — and `mikui-web` actually sets them on every element it
-  renders (`crates/web/src/render.rs`), not just a data-only mapping. See
-  ADR 0016 for the shape, the dependency direction, and the wgpu/native
-  `AccessKit` (#605, blocked on #56) + console adapters this issue defers
-  as follow-ups.
+  renders (`crates/web/src/render.rs`), not just a data-only mapping, with
+  one deliberate exception: a `TextField`'s placeholder-derived name is
+  never set as a real `aria-label` attribute, since HTML-AAM's own
+  accessible-name computation for a text input already falls back to the
+  native `placeholder` attribute, live, below any real `<label>` —
+  letting the browser do that instead of this crate avoids depending on
+  when or where this tree ends up mounted relative to the host's own
+  markup. See ADR 0016 for the shape, the dependency direction, and the
+  wgpu/native `AccessKit` (#605, blocked on #56) + console adapters this
+  issue defers as follow-ups.
 
 - **Double/triple-click word/whole-value selection in `mikui-web`'s canvas `TextField` (#574), the follow-up #571 itself deferred.** Ports `mikui-wgpu::WgpuApp`'s #571 click-count tracking onto `canvas::CanvasApp::on_pointer_down` — `last_text_field_press` (now keyed on this backend's `now_ms()` milliseconds rather than `std::time::Instant`, unavailable on `wasm32-unknown-unknown`) advances a capped-at-3 click count for a press within the same 500ms/4-logical-px double-click interval/radius on the same field. A 2nd click selects the word (or non-word run) under the pointer via the shared, backend-neutral `text_field_word_click_hit` + `word_range_at` pair #571 added; a 3rd selects the field's entire value. Neither begins a drag the way a plain click's `begin_text_field_drag` does. Also ports #571's own follow-up fix: a new `text_field_click_gesture` token, independent of `text_field_drag`, keeps a double-/triple-click's field focused (and its selection intact) when the release lands outside the field — now also pointer-captured on press so that release reaches `on_pointer_up` even when it lands outside the `<canvas>` element entirely.
 
