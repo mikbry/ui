@@ -256,18 +256,23 @@ pub(crate) fn build_image_pipeline(
 }
 
 /// The #511 clip-masked counterpart to [`build_image_pipeline`] — same
-/// shader module and vertex stage, but through `"fs_image_clip_masked"`
-/// and a pipeline layout that adds `clip_mask_layout`'s bind group at
-/// `@group(1)` (`@group(0)` stays the existing texture + sampler group).
-/// A separate function, not `build_image_pipeline` with an extra
-/// parameter — see `render::build_ui_pipeline_clip_masked`'s own doc for
-/// why: every existing caller of `build_image_pipeline` keeps building
-/// the exact pipeline it always has.
+/// shader module and vertex stage, but through `fragment_entry_point`
+/// (`"fs_image_clip_masked"` for every existing caller, plus the #321
+/// `"fs_image_clip_masked_encode_srgb"` variant `EmbeddedRenderer` picks
+/// for a UNORM host target — see `embedded::EmbeddedColorSpace::
+/// image_clip_masked_fragment_entry_point`) and a pipeline layout that
+/// adds `clip_mask_layout`'s bind group at `@group(1)` (`@group(0)` stays
+/// the existing texture + sampler group). A separate function, not
+/// `build_image_pipeline` with an extra parameter — see
+/// `render::build_ui_pipeline_clip_masked`'s own doc for why: every
+/// existing caller of `build_image_pipeline` keeps building the exact
+/// pipeline it always has.
 pub(crate) fn build_image_pipeline_clip_masked(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     sample_count: u32,
     bind_group_layout: &wgpu::BindGroupLayout,
+    fragment_entry_point: &str,
     clip_mask_layout: &wgpu::BindGroupLayout,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -302,7 +307,7 @@ pub(crate) fn build_image_pipeline_clip_masked(
         },
         fragment: Some(wgpu::FragmentState {
             module: &shader,
-            entry_point: Some("fs_image_clip_masked"),
+            entry_point: Some(fragment_entry_point),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &targets,
         }),

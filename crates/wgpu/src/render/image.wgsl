@@ -107,6 +107,44 @@ fn fs_image(input: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(color.rgb, color.a * coverage * bounds_mask * input.alpha);
 }
 
+// linear -> sRGB OETF, matching `ui_triangles.wgsl`'s own `linear_to_srgb`
+// (and `present.wgsl`'s/`types::linear_to_srgb`) component-wise.
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let cutoff = c <= vec3<f32>(0.0031308);
+    let lo = c * 12.92;
+    let hi = 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, cutoff);
+}
+
+// Host-embedded direct-draw entry point (#321), mirroring
+// `ui_triangles.wgsl`'s `fs_ui_triangles_encode_srgb`: `color.rgb` is
+// already linear (`image_texture` is an `*Srgb` view — see
+// `render::image::upload_rgba8_srgb`/`register_host_texture` — so hardware
+// linearizes it on sample, same as every other lane's own linear
+// intermediate), but this draw writes straight into the host's target with
+// no present pass to apply the OETF afterward. Used only when the host's
+// target format has no automatic sRGB encode on write (a plain UNORM
+// format) — see `render::embedded::EmbeddedRenderer`.
+@fragment
+fn fs_image_encode_srgb(input: VertexOutput) -> @location(0) vec4<f32> {
+    let color = textureSample(image_texture, image_sampler, input.uv);
+    let in_bounds =
+        input.uv.x >= 0.0 && input.uv.x <= 1.0 && input.uv.y >= 0.0 && input.uv.y <= 1.0;
+    let bounds_mask = select(0.0, 1.0, in_bounds);
+
+    let centered = input.local_pos - input.rect_size * 0.5;
+    let half_size = input.rect_size * 0.5;
+    let sdf = rounded_box_sdf(centered, half_size, input.corner_radius);
+    let fw = fwidth(input.local_pos);
+    let px = max(0.5 * (fw.x + fw.y), 1e-4);
+    let coverage = clamp(0.5 - sdf / px, 0.0, 1.0);
+
+    return vec4<f32>(
+        linear_to_srgb(color.rgb),
+        color.a * coverage * bounds_mask * input.alpha,
+    );
+}
+
 // #511: a `ScrollArea`'s rounded content clip — same `ClipMask`/
 // `ClipMaskEntry` shape and `clip_mask_coverage` analytic ramp as
 // `ui_triangles.wgsl` (see that file's own doc for why it's a coverage
@@ -184,6 +222,34 @@ fn fs_image_clip_masked(input: VertexOutput) -> @location(0) vec4<f32> {
 
     return vec4<f32>(
         color.rgb,
+        color.a * coverage * bounds_mask * input.alpha * mask_coverage,
+    );
+}
+
+// #321: the `fs_image_encode_srgb` counterpart that also reads the
+// `ScrollArea` clip-mask uniform — same dual-entry-point shape
+// `ui_triangles.wgsl`'s `fs_ui_triangles_clip_masked`/
+// `fs_ui_triangles_clip_masked_encode_srgb` pair already uses, and the one
+// `EmbeddedRenderer` actually selects (real dispatch always builds through
+// the clip-masked pipeline — see `embedded::EmbeddedColorSpace::
+// image_clip_masked_fragment_entry_point`).
+@fragment
+fn fs_image_clip_masked_encode_srgb(input: VertexOutput) -> @location(0) vec4<f32> {
+    let color = textureSample(image_texture, image_sampler, input.uv);
+    let in_bounds =
+        input.uv.x >= 0.0 && input.uv.x <= 1.0 && input.uv.y >= 0.0 && input.uv.y <= 1.0;
+    let bounds_mask = select(0.0, 1.0, in_bounds);
+
+    let centered = input.local_pos - input.rect_size * 0.5;
+    let half_size = input.rect_size * 0.5;
+    let sdf = rounded_box_sdf(centered, half_size, input.corner_radius);
+    let fw = fwidth(input.local_pos);
+    let px = max(0.5 * (fw.x + fw.y), 1e-4);
+    let coverage = clamp(0.5 - sdf / px, 0.0, 1.0);
+    let mask_coverage = clip_mask_coverage(input.clip_position.xy);
+
+    return vec4<f32>(
+        linear_to_srgb(color.rgb),
         color.a * coverage * bounds_mask * input.alpha * mask_coverage,
     );
 }
