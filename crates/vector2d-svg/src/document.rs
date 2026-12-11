@@ -24,21 +24,28 @@
 //!    tracking inherited `fill`/`stroke`/accumulated opacity/accumulated
 //!    CTM, and lowers each shape leaf to a [`Shape`].
 //!
-//! ## Scope decisions (see the issue's literal attribute list: `fill stroke
-//! opacity transform`)
+//! ## Scope decisions (#201's literal attribute list was `fill stroke
+//! opacity transform`; #326 extends it)
 //!
-//! - `stroke-width` is **not** an accepted attribute — every stroke uses
-//!   [`mikui_vector2d::Stroke::default`] (SVG's own default: 1px, butt cap,
-//!   miter join). A document that sets `stroke-width` explicitly is
-//!   rejected as outside the subset, not silently ignored.
-//! - `fill-rule` is **not** accepted either — every fill uses
-//!   [`mikui_vector2d::FillRule::NonZero`] (also the SVG default). The issue
-//!   only commits to covering both rules "if `fill-rule` is added to the
-//!   subset"; it wasn't, so this stays out. Both are candidates for a
-//!   follow-up issue if a representative asset needs them.
-//! - `gradientUnits`/`gradientTransform` are not accepted — every gradient
-//!   is `objectBoundingBox` (the SVG default), resolved against the
-//!   painted shape's own bounding box in `resolve_gradient`.
+//! - `stroke-width` **is** an accepted presentation attribute (#326):
+//!   inherited like `fill`/`stroke`/`opacity`, defaulting to 1px (SVG's own
+//!   default) when unset anywhere in the ancestor chain. A negative value
+//!   is a hard [`SvgError::NegativeDimension`], same posture as a negative
+//!   `rect` `width`/`height`.
+//! - `fill-rule` **is** accepted too (#326), with both `nonzero` and
+//!   `evenodd` covered end-to-end per the issue's own conditional ("if
+//!   `fill-rule` is added to the subset, cover both rules explicitly") —
+//!   any other value is a typed rejection, not a silent fallback to the
+//!   default.
+//! - `gradientUnits`/`gradientTransform` are **still not** accepted — every
+//!   gradient stays `objectBoundingBox` (the SVG default), resolved against
+//!   the painted shape's own bounding box in `resolve_gradient`. #326 lists
+//!   this, `rx`/`ry` rounded rect corners, and tightening the
+//!   `objectBoundingBox` bbox to a curve's true geometric extrema as
+//!   separate sub-deliverables ("pick up as separate sub-deliverables, not
+//!   one bundle") from the four this PR covers (`stroke-width`, `fill-rule`,
+//!   `stop-opacity`, named colors) — they remain open under #326 itself,
+//!   not filed as a new issue.
 //! - Group `opacity` is approximated as multiplicative per-descendant alpha
 //!   (accumulated down the tree and folded into each leaf's resolved paint
 //!   color), not true offscreen group compositing. Overlapping same-group
@@ -160,6 +167,8 @@ pub fn parse_svg(xml: &str) -> Result<Document, SvgError> {
     let state = Inherited {
         fill: PaintRef::Solid(Color::BLACK),
         stroke: PaintRef::None,
+        stroke_width: Stroke::default().width_px,
+        fill_rule: FillRule::NonZero,
         ctm: Affine2::IDENTITY,
         opacity: 1.0,
         in_defs: false,
@@ -195,12 +204,22 @@ fn check_element<'a>(node: roxmltree::Node<'a, 'a>, expected: &str) -> Result<&'
 }
 
 fn allowed_attrs(element: &str) -> Option<&'static [&'static str]> {
-    const PRESENTATION: &[&str] = &["id", "fill", "stroke", "opacity", "transform"];
+    const PRESENTATION: &[&str] = &[
+        "id",
+        "fill",
+        "stroke",
+        "stroke-width",
+        "fill-rule",
+        "opacity",
+        "transform",
+    ];
     Some(match element {
         "svg" => &[
             "id",
             "fill",
             "stroke",
+            "stroke-width",
+            "fill-rule",
             "opacity",
             "transform",
             "width",
@@ -208,11 +227,22 @@ fn allowed_attrs(element: &str) -> Option<&'static [&'static str]> {
             "viewBox",
         ],
         "g" | "defs" => PRESENTATION,
-        "path" => &["id", "fill", "stroke", "opacity", "transform", "d"],
+        "path" => &[
+            "id",
+            "fill",
+            "stroke",
+            "stroke-width",
+            "fill-rule",
+            "opacity",
+            "transform",
+            "d",
+        ],
         "circle" => &[
             "id",
             "fill",
             "stroke",
+            "stroke-width",
+            "fill-rule",
             "opacity",
             "transform",
             "cx",
@@ -223,6 +253,8 @@ fn allowed_attrs(element: &str) -> Option<&'static [&'static str]> {
             "id",
             "fill",
             "stroke",
+            "stroke-width",
+            "fill-rule",
             "opacity",
             "transform",
             "cx",
@@ -234,6 +266,8 @@ fn allowed_attrs(element: &str) -> Option<&'static [&'static str]> {
             "id",
             "fill",
             "stroke",
+            "stroke-width",
+            "fill-rule",
             "opacity",
             "transform",
             "x",
@@ -245,6 +279,8 @@ fn allowed_attrs(element: &str) -> Option<&'static [&'static str]> {
             "id",
             "fill",
             "stroke",
+            "stroke-width",
+            "fill-rule",
             "opacity",
             "transform",
             "x1",
@@ -252,10 +288,19 @@ fn allowed_attrs(element: &str) -> Option<&'static [&'static str]> {
             "x2",
             "y2",
         ],
-        "polyline" | "polygon" => &["id", "fill", "stroke", "opacity", "transform", "points"],
+        "polyline" | "polygon" => &[
+            "id",
+            "fill",
+            "stroke",
+            "stroke-width",
+            "fill-rule",
+            "opacity",
+            "transform",
+            "points",
+        ],
         "linearGradient" => &["id", "x1", "y1", "x2", "y2"],
         "radialGradient" => &["id", "cx", "cy", "r"],
-        "stop" => &["offset", "stop-color"],
+        "stop" => &["offset", "stop-color", "stop-opacity"],
         _ => return None,
     })
 }
@@ -423,11 +468,23 @@ fn parse_stop(node: roxmltree::Node) -> Result<Stop, SvgError> {
             element: "stop".to_string(),
             attr: "stop-color".to_string(),
         })?;
-    let color = crate::color::parse_color(color_str).ok_or_else(|| SvgError::InvalidValue {
+    let mut color = crate::color::parse_color(color_str).ok_or_else(|| SvgError::InvalidValue {
         element: "stop".to_string(),
         attr: "stop-color".to_string(),
         reason: format!("not a recognized color: `{color_str}`"),
     })?;
+    // `stop-opacity` (#326) multiplies into `stop-color`'s own alpha, same
+    // as an element's `opacity` folding into its resolved fill/stroke color
+    // — not a separate field, since nothing downstream of `Stop` cares how
+    // its alpha was composed.
+    if let Some(op_str) = node.attribute("stop-opacity") {
+        let op = parse_number_or_percent(op_str).ok_or_else(|| SvgError::InvalidValue {
+            element: "stop".to_string(),
+            attr: "stop-opacity".to_string(),
+            reason: format!("not a number or percentage: `{op_str}`"),
+        })?;
+        color = color.with_opacity_multiplied(op);
+    }
     Ok(Stop { offset, color })
 }
 
@@ -459,6 +516,13 @@ fn resolve_gradient(raw: &RawGradient, bbox: (f32, f32, f32, f32)) -> Gradient {
 struct Inherited {
     fill: PaintRef,
     stroke: PaintRef,
+    /// Resolved stroke width in px, inherited like `fill`/`stroke`,
+    /// defaulting to [`Stroke::default`]'s 1px when unset anywhere in the
+    /// ancestor chain (#326).
+    stroke_width: f32,
+    /// Fill winding rule, inherited the same way; defaults to
+    /// [`FillRule::NonZero`] (#326).
+    fill_rule: FillRule,
     ctm: Affine2,
     opacity: f32,
     in_defs: bool,
@@ -524,6 +588,41 @@ fn walk_shapes(
         Some(v) => parse_paint_ref(v).ok_or_else(|| invalid_paint(name, "stroke", v))?,
         None => state.stroke.clone(),
     };
+    let stroke_width = match node.attribute("stroke-width") {
+        Some(v) => {
+            let value =
+                crate::number::parse_single_number(v).ok_or_else(|| SvgError::InvalidValue {
+                    element: name.to_string(),
+                    attr: "stroke-width".to_string(),
+                    reason: format!("not a number: `{v}`"),
+                })?;
+            if value < 0.0 {
+                return Err(SvgError::NegativeDimension {
+                    element: name.to_string(),
+                    attr: "stroke-width".to_string(),
+                    value,
+                });
+            }
+            value
+        }
+        None => state.stroke_width,
+    };
+    let fill_rule = match node.attribute("fill-rule") {
+        // SVG presentation attributes use CSS value syntax, which permits
+        // surrounding whitespace (https://www.w3.org/TR/SVG/styling.html#PresentationAttributes)
+        // — trim before matching the keyword, same as `crate::number`'s own
+        // parsers already do for every other presentation attribute here.
+        Some(v) if v.trim() == "nonzero" => FillRule::NonZero,
+        Some(v) if v.trim() == "evenodd" => FillRule::EvenOdd,
+        Some(v) => {
+            return Err(SvgError::InvalidValue {
+                element: name.to_string(),
+                attr: "fill-rule".to_string(),
+                reason: format!("expected `nonzero` or `evenodd`: `{v}`"),
+            })
+        }
+        None => state.fill_rule,
+    };
     let own_opacity = match node.attribute("opacity") {
         Some(v) => crate::number::parse_single_number(v)
             .map(|o| o.clamp(0.0, 1.0))
@@ -540,6 +639,8 @@ fn walk_shapes(
     let next = Inherited {
         fill: fill.clone(),
         stroke: stroke.clone(),
+        stroke_width,
+        fill_rule,
         ctm,
         opacity,
         in_defs,
@@ -697,7 +798,7 @@ fn lower_shape(
 
     let fill = resolve(&state.fill)?;
     let stroke_paint = resolve(&state.stroke)?;
-    let stroke = stroke_paint.map(|p| (Stroke::default(), p));
+    let stroke = stroke_paint.map(|p| (Stroke::new(state.stroke_width), p));
 
     let flipped = flip_commands_y(&commands);
     let flipped_bounds = control_hull_bounds(&flipped).expect("non-empty, checked above");
@@ -712,7 +813,7 @@ fn lower_shape(
     // not a synthetic closing edge).
     let path = VectorPath {
         commands: flipped.clone(),
-        fill: FillRule::NonZero,
+        fill: state.fill_rule,
         transform,
         bounds,
     };
@@ -724,7 +825,7 @@ fn lower_shape(
     // synthetic edge out of the stroke centerline above.
     let fill_path = fill.is_some().then(|| VectorPath {
         commands: close_open_subpaths_for_fill(&flipped),
-        fill: FillRule::NonZero,
+        fill: state.fill_rule,
         transform,
         bounds, // `Close` carries no point of its own; bounds are unchanged.
     });
@@ -1599,11 +1700,194 @@ mod tests {
     }
 
     #[test]
-    fn stroke_width_attribute_is_outside_the_subset() {
+    fn stroke_width_attribute_sets_the_resolved_stroke_width() {
         let xml = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" stroke="#000" stroke-width="2"/></svg>"##;
+        let doc = parse_svg(xml).unwrap();
+        let (stroke, _) = doc.shapes[0].stroke.as_ref().expect("stroke is Some");
+        assert_eq!(stroke.width_px, 2.0);
+    }
+
+    #[test]
+    fn stroke_width_defaults_to_one_px_when_unset() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" stroke="#000"/></svg>"##;
+        let doc = parse_svg(xml).unwrap();
+        let (stroke, _) = doc.shapes[0].stroke.as_ref().expect("stroke is Some");
+        assert_eq!(stroke.width_px, 1.0);
+    }
+
+    #[test]
+    fn stroke_width_is_inherited_through_groups() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg">
+            <g stroke-width="5">
+                <rect width="1" height="1" stroke="#000"/>
+                <circle r="1" stroke="#000" stroke-width="9"/>
+            </g>
+        </svg>"##;
+        let doc = parse_svg(xml).unwrap();
+        assert_eq!(doc.shapes[0].stroke.as_ref().unwrap().0.width_px, 5.0);
+        assert_eq!(
+            doc.shapes[1].stroke.as_ref().unwrap().0.width_px,
+            9.0,
+            "a local stroke-width overrides the inherited group value"
+        );
+    }
+
+    #[test]
+    fn negative_stroke_width_is_rejected() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" stroke="#000" stroke-width="-2"/></svg>"##;
         assert!(matches!(
             parse_svg(xml).unwrap_err(),
-            SvgError::UnsupportedAttribute { attr, .. } if attr == "stroke-width"
+            SvgError::NegativeDimension { attr, .. } if attr == "stroke-width"
+        ));
+    }
+
+    #[test]
+    fn invalid_stroke_width_value_is_rejected() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" stroke="#000" stroke-width="thick"/></svg>"##;
+        assert!(matches!(
+            parse_svg(xml).unwrap_err(),
+            SvgError::InvalidValue { attr, .. } if attr == "stroke-width"
+        ));
+    }
+
+    #[test]
+    fn fill_rule_defaults_to_nonzero() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="#000"/></svg>"##;
+        let doc = parse_svg(xml).unwrap();
+        assert_eq!(doc.shapes[0].path.fill, FillRule::NonZero);
+        assert_eq!(
+            doc.shapes[0].fill_path.as_ref().unwrap().fill,
+            FillRule::NonZero
+        );
+    }
+
+    #[test]
+    fn fill_rule_evenodd_is_accepted_and_applied() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="#000" fill-rule="evenodd"/></svg>"##;
+        let doc = parse_svg(xml).unwrap();
+        assert_eq!(doc.shapes[0].path.fill, FillRule::EvenOdd);
+        assert_eq!(
+            doc.shapes[0].fill_path.as_ref().unwrap().fill,
+            FillRule::EvenOdd
+        );
+    }
+
+    #[test]
+    fn fill_rule_nonzero_is_accepted_explicitly() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="#000" fill-rule="nonzero"/></svg>"##;
+        let doc = parse_svg(xml).unwrap();
+        assert_eq!(doc.shapes[0].path.fill, FillRule::NonZero);
+    }
+
+    #[test]
+    fn fill_rule_tolerates_surrounding_whitespace() {
+        // SVG presentation attributes use CSS value syntax, which permits
+        // surrounding whitespace
+        // (https://www.w3.org/TR/SVG/styling.html#PresentationAttributes) —
+        // ` evenodd `/` nonzero ` must parse identically to their unpadded
+        // equivalents, not be rejected as an unrecognized keyword.
+        let evenodd = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="#000" fill-rule=" evenodd "/></svg>"##;
+        let nonzero = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="#000" fill-rule=" nonzero "/></svg>"##;
+        assert_eq!(
+            parse_svg(evenodd).unwrap().shapes[0].path.fill,
+            FillRule::EvenOdd
+        );
+        assert_eq!(
+            parse_svg(nonzero).unwrap().shapes[0].path.fill,
+            FillRule::NonZero
+        );
+    }
+
+    #[test]
+    fn fill_rule_is_inherited_through_groups() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg">
+            <g fill-rule="evenodd">
+                <rect width="1" height="1" fill="#000"/>
+                <circle r="1" fill="#000" fill-rule="nonzero"/>
+            </g>
+        </svg>"##;
+        let doc = parse_svg(xml).unwrap();
+        assert_eq!(doc.shapes[0].path.fill, FillRule::EvenOdd);
+        assert_eq!(
+            doc.shapes[1].path.fill,
+            FillRule::NonZero,
+            "a local fill-rule overrides the inherited group value"
+        );
+    }
+
+    #[test]
+    fn invalid_fill_rule_value_is_rejected() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="#000" fill-rule="weird"/></svg>"##;
+        assert!(matches!(
+            parse_svg(xml).unwrap_err(),
+            SvgError::InvalidValue { attr, .. } if attr == "fill-rule"
+        ));
+    }
+
+    #[test]
+    fn stop_opacity_multiplies_into_the_resolved_gradient_stop_alpha() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg">
+            <rect width="10" height="10" fill="url(#g)"/>
+            <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#000000" stop-opacity="0.5"/>
+                <stop offset="1" stop-color="#ffffff" stop-opacity="50%"/>
+            </linearGradient>
+        </svg>"##;
+        let doc = parse_svg(xml).unwrap();
+        let Some(Paint::Gradient(g)) = &doc.shapes[0].fill else {
+            panic!("expected a resolved gradient fill");
+        };
+        assert!((g.stops[0].color.a - 0.5).abs() < 1e-6);
+        assert!((g.stops[1].color.a - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn stop_without_stop_opacity_keeps_stop_colors_own_alpha() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg">
+            <rect width="10" height="10" fill="url(#g)"/>
+            <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="rgba(0,0,0,0.25)"/>
+                <stop offset="1" stop-color="#ffffff"/>
+            </linearGradient>
+        </svg>"##;
+        let doc = parse_svg(xml).unwrap();
+        let Some(Paint::Gradient(g)) = &doc.shapes[0].fill else {
+            panic!("expected a resolved gradient fill");
+        };
+        assert!((g.stops[0].color.a - 0.25).abs() < 1e-6);
+        assert!((g.stops[1].color.a - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn invalid_stop_opacity_value_is_rejected() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg">
+            <rect width="10" height="10" fill="url(#g)"/>
+            <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#000000" stop-opacity="murky"/>
+            </linearGradient>
+        </svg>"##;
+        assert!(matches!(
+            parse_svg(xml).unwrap_err(),
+            SvgError::InvalidValue { attr, .. } if attr == "stop-opacity"
+        ));
+    }
+
+    #[test]
+    fn named_color_fill_resolves_to_the_same_color_as_its_hex_equivalent() {
+        let named = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="cornflowerblue"/></svg>"##;
+        let hex = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="#6495ED"/></svg>"##;
+        assert_eq!(
+            parse_svg(named).unwrap().shapes[0].fill,
+            parse_svg(hex).unwrap().shapes[0].fill
+        );
+    }
+
+    #[test]
+    fn unknown_color_name_is_still_rejected() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="neonpink"/></svg>"##;
+        assert!(matches!(
+            parse_svg(xml).unwrap_err(),
+            SvgError::InvalidValue { attr, .. } if attr == "fill"
         ));
     }
 
