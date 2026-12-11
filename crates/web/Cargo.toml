@@ -18,6 +18,11 @@ web-sys = { workspace = true, features = [
     "HtmlInputElement",
     "HtmlTextAreaElement",
     "HtmlButtonElement",
+# `Element::children()`'s return type (#581's `Tabs` panel-visibility
+# walk, `apply_tabs_selection`) — see `render_tabs`'s own doc for why it
+# resolves panel siblings from the live DOM instead of capturing them at
+# construction time.
+"HtmlCollection",
     "HtmlDivElement",
     "HtmlLabelElement",
     "HtmlHeadElement",

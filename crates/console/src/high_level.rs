@@ -17,7 +17,7 @@ use mikui_runtime::{ButtonVariant, ColorRole};
 use crate::app::ConsoleApp;
 use crate::components::{
     walk_tree, ConsoleBadgeVariant, ConsoleCheckbox, ConsoleRadioGroup, ConsoleSegmentedSelect,
-    ConsoleSlider, ConsoleToggle, Line, ScrollWindow, Selectable,
+    ConsoleSlider, ConsoleTabs, ConsoleToggle, Line, ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -472,6 +472,27 @@ impl Mikui {
                     }
                 }
             }
+            Selectable::Tabs(tabs) => {
+                // Same write-back shape as `RadioGroup`/`SegmentedSelect`
+                // above — `select_next`/`select_previous` wrap, and the
+                // unconditional `build_layout()` below is what actually
+                // picks up the newly (in)visible panel rows `select_*`'s
+                // own `update_panel_visibility` just toggled on the tree
+                // (see `mikui_core::components::tabs`' doc).
+                let node = tabs.node;
+                let action_id = if forward {
+                    mikui_core::components::tabs::select_next(self.core.tree_mut(), node)
+                } else {
+                    mikui_core::components::tabs::select_previous(self.core.tree_mut(), node)
+                };
+                self.core.tree_mut().mark_dirty();
+                if let Some(action_id) = action_id {
+                    let ctx = self.core.tree().actions().fire(action_id);
+                    if ctx.is_dirty() {
+                        self.core.tree_mut().mark_dirty();
+                    }
+                }
+            }
             _ => return,
         }
 
@@ -895,6 +916,17 @@ impl Mikui {
                         current_row += 1;
                     }
                 }
+                Line::Tabs(index) => {
+                    if let Some(Selectable::Tabs(tabs)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(tabs_styled_content(tabs, is_selected), tabs.dimmed),
+                        )?;
+                        current_row += 1;
+                    }
+                }
                 Line::Textarea(index, row) => {
                     if let Some(Selectable::Textarea(field)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
@@ -1043,17 +1075,17 @@ fn build_layout_for_height(
 /// `None` for `Line::Spacer` (prints nothing, just advances the row), for
 /// the `Selectable`-indexed, interactive variants (`Line::Button`/
 /// `Line::MenuListItem`/`Line::TextField`/`Line::Toggle`/`Line::Checkbox`/
-/// `Line::Slider`/`Line::SegmentedSelect`/`Line::RadioGroup`), and for
-/// `Line::ScrollIndicator` (#345) — every one of them reads live state
-/// (cursor/edit-mode, or scroll focus) this helper has no access to, so
-/// `render()` handles each directly in its own dedicated match arm instead,
-/// comparing against `self.app` fresh on every call rather than anything
-/// baked into the `Line` at walk time (an earlier cut of #345 cached scroll
-/// focus in the `Line` itself and went stale the moment focus changed
-/// without a `build_layout()` rebuild — exactly the kind of bug this
-/// live-comparison pattern, already used for selection, avoids).
-/// `walk_children` never wraps any of these in `Line::Dimmed` in the first
-/// place (see that variant's own doc comment), so `render()`'s
+/// `Line::Slider`/`Line::SegmentedSelect`/`Line::RadioGroup`/`Line::Tabs`/
+/// `Line::Textarea`), and for `Line::ScrollIndicator` (#345) — every one of
+/// them reads live state (cursor/edit-mode, or scroll focus) this helper has
+/// no access to, so `render()` handles each directly in its own dedicated
+/// match arm instead, comparing against `self.app` fresh on every call
+/// rather than anything baked into the `Line` at walk time (an earlier cut
+/// of #345 cached scroll focus in the `Line` itself and went stale the
+/// moment focus changed without a `build_layout()` rebuild — exactly the
+/// kind of bug this live-comparison pattern, already used for selection,
+/// avoids). `walk_children` never wraps any of these in `Line::Dimmed` in
+/// the first place (see that variant's own doc comment), so `render()`'s
 /// `Line::Dimmed` arm never actually calls this with one of them nested
 /// inside — a dimmed `ScrollIndicator` gets its own matching special case
 /// there instead (see that arm's own doc), and the rest dim through their
@@ -1101,6 +1133,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::Slider(_)
         | Line::SegmentedSelect(_)
         | Line::RadioGroup(_)
+        | Line::Tabs(_)
         | Line::Textarea(_, _)
         | Line::ScrollIndicator { .. }
         | Line::Dimmed(_) => None,
@@ -1496,6 +1529,41 @@ fn radio_group_styled_content(
         .join(" ");
 
     if group.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue().bold()
+    } else {
+        text.white()
+    }
+}
+
+/// Decide the styled text for one `Tabs` bar row (#581): same bracket-
+/// the-selected-tab convention as `segmented_select_styled_content` —
+/// `selected` is never `None` here (see [`ConsoleTabs`]'s own doc), so
+/// unlike `radio_group_styled_content` there is no "nothing bracketed"
+/// case to handle.
+fn tabs_styled_content(tabs: &ConsoleTabs, is_selected: bool) -> StyledContent<String> {
+    let text = tabs
+        .labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| {
+            if i == tabs.selected {
+                format!("[{label}]")
+            } else {
+                label.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    if tabs.disabled {
         return if is_selected {
             text.dark_grey().underlined()
         } else {
@@ -2614,6 +2682,65 @@ mod tests {
             panic!("expected a Slider selectable")
         };
         assert_eq!(slider.value, 3.0, "two Lefts must decrement by two steps");
+    }
+
+    #[test]
+    fn right_on_tabs_advances_the_selection_and_swaps_which_panel_renders() {
+        // #581 review: every other Tabs test checks the tree mutation
+        // (props/class strings) — this is the one that proves the
+        // *visible* outcome too: that `adjust_selected`'s unconditional
+        // `build_layout()` rebuild actually walks the tree again, sees
+        // the panel classes `select_next`'s own write-back just flipped,
+        // and the rendered `Line`s show tab 1's content, not tab 0's.
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_in = Rc::clone(&seen);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Tabs::new()
+                .tab(
+                    "Account",
+                    mikui_core::prelude::Text::new("account panel content"),
+                )
+                .tab(
+                    "Password",
+                    mikui_core::prelude::Text::new("password panel content"),
+                )
+                .on_change(move |index| seen_in.borrow_mut().push(index)),
+        );
+        app.build_layout();
+
+        assert!(
+            app.layout
+                .iter()
+                .any(|l| *l == Line::Body("account panel content".to_string())),
+            "tab 0 is selected by default, its panel must render"
+        );
+        assert!(
+            !app.layout
+                .iter()
+                .any(|l| *l == Line::Body("password panel content".to_string())),
+            "tab 1's panel must not render while hidden"
+        );
+
+        app.adjust_selected(true);
+
+        let Selectable::Tabs(tabs) = &app.selectables[0] else {
+            panic!("expected a Tabs selectable")
+        };
+        assert_eq!(tabs.selected, 1);
+        assert_eq!(*seen.borrow(), vec![1], "on_change must fire exactly once");
+        assert!(
+            !app.layout
+                .iter()
+                .any(|l| *l == Line::Body("account panel content".to_string())),
+            "tab 0's panel must stop rendering once it's no longer selected"
+        );
+        assert!(
+            app.layout
+                .iter()
+                .any(|l| *l == Line::Body("password panel content".to_string())),
+            "tab 1's panel must render now that it's selected"
+        );
     }
 
     #[test]

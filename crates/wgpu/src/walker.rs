@@ -1158,6 +1158,21 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                     option_count as f32 * crate::components::RADIO_GROUP_ROW_HEIGHT_PX,
                 )
             }
+            "tabs" => {
+                // #581: `TabsRenderer` reuses `segmented_select`'s own
+                // paint pass and default sizing — see that renderer's own
+                // doc for the equal-width-segment simplification this
+                // mirrors.
+                let tab_count = props
+                    .get("labels")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                (
+                    tab_count.max(1) as f32 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+                    crate::components::SEGMENTED_SELECT_HEIGHT_PX,
+                )
+            }
             "textarea" => {
                 // #581: `rows` reserves `rows * line_height` of text, plus
                 // the same `InputStyle::padding` top/bottom
@@ -4050,6 +4065,82 @@ mod tests {
     }
 
     #[test]
+    fn clicking_tabs_second_tab_swaps_which_panels_text_actually_paints() {
+        // #581 review: every other Tabs test (walker's own `measure_
+        // custom` test, `bridge`'s `TabsRenderer` tests, `pointer`'s
+        // `dispatch_custom_click` test) checks a tree mutation in
+        // isolation — this is the one end-to-end proof that clicking a
+        // tab, then walking the tree again from scratch, actually stops
+        // painting panel 0's text and starts painting panel 1's: that
+        // `set_class`'s re-resolve, `mikui_layout::flex::is_visible`'s
+        // hidden-subtree exclusion, and this crate's own paint pass all
+        // agree, with no stale cache in the way.
+        use mikui_core::components::{Mikui as CoreMikui, Tabs};
+        use mikui_core::prelude::{Text as CoreText, View};
+
+        let mut core = CoreMikui::new().child(
+            Tabs::new()
+                .tab(
+                    "Account",
+                    View::new().child(CoreText::new("account panel content")),
+                )
+                .tab(
+                    "Password",
+                    View::new().child(CoreText::new("password panel content")),
+                ),
+        );
+
+        let before = walk(&core);
+        assert!(
+            text_primitives(&before.scene)
+                .iter()
+                .any(|t| t.content == "account panel content"),
+            "tab 0 is selected by default, its panel must paint"
+        );
+        assert!(
+            !text_primitives(&before.scene)
+                .iter()
+                .any(|t| t.content == "password panel content"),
+            "tab 1's panel must not paint while hidden"
+        );
+
+        let root = core.tree().get(core.tree().root()).unwrap();
+        let wrapper = root.children[0];
+        let bar = core.tree().get(wrapper).unwrap().children[0];
+        let bar_rect = before
+            .hit_tests
+            .iter()
+            .find(|h| h.node == bar)
+            .expect("the tabs bar must register a hit entry")
+            .rect;
+
+        let result = pointer::dispatch_custom_click(
+            core.tree_mut(),
+            bar,
+            bar_rect,
+            Point::new(
+                bar_rect.origin.x + bar_rect.size.width - 1.0,
+                bar_rect.origin.y,
+            ),
+        );
+        assert!(result.is_some(), "tabs must be dynamically activated");
+
+        let after = walk(&core);
+        assert!(
+            !text_primitives(&after.scene)
+                .iter()
+                .any(|t| t.content == "account panel content"),
+            "tab 0's panel must stop painting once it's no longer selected"
+        );
+        assert!(
+            text_primitives(&after.scene)
+                .iter()
+                .any(|t| t.content == "password panel content"),
+            "tab 1's panel must paint now that it's selected"
+        );
+    }
+
+    #[test]
     fn text_node_emits_one_text_primitive() {
         let core = CoreMikui::new().child(CoreText::new("hello").variant(TextVariant::Heading1));
         let out = walk(&core);
@@ -5638,6 +5729,50 @@ mod tests {
             None,
         );
         assert_eq!(overridden.size.width, 300.0, "an explicit width still wins");
+    }
+
+    /// #581: `bridge::builtins::TabsRenderer` reuses `segmented_select`'s
+    /// own default sizing exactly (see that renderer's own doc for the
+    /// equal-width-segment simplification) — mirroring
+    /// `measure_custom_sizes_a_segmented_select_by_its_option_count`
+    /// above, reading `"labels"` instead of `"options"`.
+    #[test]
+    fn measure_custom_sizes_tabs_by_its_label_count() {
+        use mikui_runtime::style::ResolvedStyle;
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 1024.0,
+        };
+        let style = ResolvedStyle::default();
+
+        let three_tabs = measure.measure_custom(
+            "tabs",
+            &serde_json::json!({ "labels": ["Account", "Password", "Billing"], "selected": 0 }),
+            &style,
+            None,
+        );
+        assert_eq!(
+            three_tabs.size.width,
+            3.0 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX
+        );
+        assert_eq!(
+            three_tabs.size.height,
+            crate::components::SEGMENTED_SELECT_HEIGHT_PX
+        );
+
+        let zero_tabs = measure.measure_custom("tabs", &serde_json::json!({}), &style, None);
+        assert_eq!(
+            zero_tabs.size.width,
+            crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+            "a missing/empty `labels` array must still reserve at least one tab's width"
+        );
     }
 
     /// #311 review follow-up (second gap). `measure_text_inner` reduced a

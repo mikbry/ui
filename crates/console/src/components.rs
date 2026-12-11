@@ -234,6 +234,31 @@ pub struct ConsoleRadioGroup {
     pub scroll_area: Option<NodeId>,
 }
 
+/// Console-side projection of a `"tabs"` `NodeKind::Custom` bar node
+/// (#581) — same Left/Right-adjusts, Up/Down-navigates split
+/// [`ConsoleRadioGroup`]/[`ConsoleSegmentedSelect`] share. Unlike
+/// `ConsoleRadioGroup`, `selected` is never optional — same reason
+/// `mikui_core::headless::Tabs`' own doc gives: a `Tabs` always has an
+/// active tab, there is no "nothing selected" state to represent. The
+/// panel this bar switches to is a sibling `View` the tree's own
+/// `"hidden"` class already shows/hides (see
+/// `mikui_core::components::tabs`' doc) — this struct carries no panel
+/// reference at all, since `walk_children`'s existing `hidden`-class
+/// check (the same one every other backend's `Custom` leaf relies on)
+/// handles that for free once `select_next`/`select_previous` writes
+/// the new `selected` back and the layout rebuilds.
+#[derive(Clone, Debug)]
+pub struct ConsoleTabs {
+    pub node: NodeId,
+    pub labels: Vec<String>,
+    pub selected: usize,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc.
+    pub scroll_area: Option<NodeId>,
+}
+
 /// Console-side projection of a `"textarea"` `NodeKind::Custom` node
 /// (#581) — carries `node`, same reason [`ConsoleTextField`] does: every
 /// edit writes back through `mikui_core::components::textarea::edit`,
@@ -338,6 +363,7 @@ pub enum Selectable {
     Slider(ConsoleSlider),
     SegmentedSelect(ConsoleSegmentedSelect),
     RadioGroup(ConsoleRadioGroup),
+    Tabs(ConsoleTabs),
     Textarea(ConsoleTextarea),
 }
 
@@ -364,6 +390,7 @@ impl Selectable {
             Selectable::Slider(_) => None,
             Selectable::SegmentedSelect(_) => None,
             Selectable::RadioGroup(_) => None,
+            Selectable::Tabs(_) => None,
             Selectable::Textarea(_) => None,
         }
     }
@@ -386,6 +413,11 @@ impl Selectable {
                 .and_then(|i| group.options.get(i))
                 .map(String::as_str)
                 .unwrap_or(""),
+            Selectable::Tabs(tabs) => tabs
+                .labels
+                .get(tabs.selected)
+                .map(String::as_str)
+                .unwrap_or(""),
             Selectable::Textarea(field) => &field.value,
         }
     }
@@ -403,6 +435,9 @@ impl Selectable {
         ) || matches!(
             self,
             Selectable::RadioGroup(group) if !group.disabled
+        ) || matches!(
+            self,
+            Selectable::Tabs(tabs) if !tabs.disabled
         )
     }
 
@@ -421,6 +456,7 @@ impl Selectable {
             Selectable::SegmentedSelect(select) => select.scroll_area,
             Selectable::RadioGroup(group) => group.scroll_area,
             Selectable::Textarea(textarea) => textarea.scroll_area,
+            Selectable::Tabs(tabs) => tabs.scroll_area,
         }
     }
 
@@ -437,6 +473,7 @@ impl Selectable {
             Selectable::SegmentedSelect(select) => SelectableId::Node(select.node),
             Selectable::RadioGroup(group) => SelectableId::Node(group.node),
             Selectable::Textarea(textarea) => SelectableId::Node(textarea.node),
+            Selectable::Tabs(tabs) => SelectableId::Node(tabs.node),
         }
     }
 }
@@ -489,6 +526,13 @@ pub enum Line {
     /// split, plus the wrap-instead-of-clamp and optional-selection
     /// differences from [`Line::SegmentedSelect`].
     RadioGroup(usize),
+    /// A `Tabs` bar row (#581), referencing its [`Selectable::Tabs`] in
+    /// the same unified cursor space — see [`ConsoleTabs`]'s own doc for
+    /// the same Left/Right-adjusts split. The panel this bar switches
+    /// to is never its own `Line` — it's a sibling `View`'s ordinary
+    /// `Line`s, shown or skipped entirely by `walk_children`'s existing
+    /// `hidden`-class check.
+    Tabs(usize),
     /// One row of a `Textarea` box (#581): `.0` is its
     /// [`Selectable::Textarea`]'s index in the same unified cursor space
     /// every other row shares; `.1` is this row's own 0-based position
@@ -1104,6 +1148,24 @@ fn walk_children(
                     scroll_area: area_id,
                 }));
                 layout.push(Line::RadioGroup(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "tabs" => {
+                let index = selectables.len();
+                selectables.push(Selectable::Tabs(ConsoleTabs {
+                    node: *child_id,
+                    labels: props
+                        .get("labels")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default(),
+                    selected: props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::Tabs(index));
             }
             NodeKind::Custom { type_name, props } if type_name == "textarea" => {
                 let index = selectables.len();
@@ -2079,6 +2141,59 @@ mod tests {
     }
 
     #[test]
+    fn walk_tree_produces_a_tabs_selectable_and_skips_the_hidden_panel() {
+        use mikui_core::components::Tabs;
+        use mikui_core::prelude::{Text, View};
+
+        let app = Mikui::new().child(
+            Tabs::new()
+                .tab("Account", View::new().child(Text::new("account content")))
+                .tab("Password", View::new().child(Text::new("password content")))
+                .selected(1),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            1,
+            "only the tabs bar is selectable, not its panels' own content"
+        );
+        assert!(
+            matches!(
+                layout.as_slice(),
+                [Line::Tabs(0), Line::Body(_), Line::Spacer]
+            ),
+            "layout was {layout:?}, must show only the visible panel's content, \
+             not the hidden one's"
+        );
+        let Selectable::Tabs(tabs) = &selectables[0] else {
+            panic!("expected a Tabs selectable")
+        };
+        assert_eq!(tabs.labels, vec!["Account", "Password"]);
+        assert_eq!(tabs.selected, 1);
+        assert!(!tabs.disabled);
+        assert_eq!(
+            selectables[0].label(),
+            "Password",
+            "label() reports the selected tab"
+        );
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a Tabs bar never has a precomputed action to fire"
+        );
+        assert!(app.tree().get(tabs.node).is_some());
+    }
+
+    #[test]
     fn walk_tree_produces_a_radio_group_selectable_with_no_selection() {
         use mikui_core::components::RadioGroup;
 
@@ -2188,6 +2303,7 @@ mod tests {
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
                 Selectable::RadioGroup(_) => panic!("expected only menu items"),
+                Selectable::Tabs(_) => panic!("expected only menu items"),
                 Selectable::Textarea(_) => panic!("expected only menu items"),
             })
             .collect();
@@ -2227,6 +2343,7 @@ mod tests {
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
                 Selectable::RadioGroup(_) => panic!("expected only menu items"),
+                Selectable::Tabs(_) => panic!("expected only menu items"),
                 Selectable::Textarea(_) => panic!("expected only menu items"),
             })
             .collect();

@@ -1904,6 +1904,30 @@ impl WgpuTheme {
         }
     }
 
+    /// Default `Tabs` bar look (#581): same track-plus-sliding-highlight
+    /// shape as [`Self::segmented_select`] — both widgets reuse
+    /// `crate::components::segmented_select`'s paint pass — but a
+    /// distinct palette: real shadcn/Radix `TabsList` sits on a *muted*
+    /// track and lifts the active trigger onto `--background` with no
+    /// primary tint at all (`crates/web/styles.css`'s own `.tabs-list`/
+    /// `.tabs-trigger-active` rule carries the same split), unlike
+    /// `ToggleGroup`'s flat, background-less track with a primary-tinted
+    /// active segment `segmented_select` paints.
+    pub fn tabs_list(&self) -> SegmentedStyle {
+        SegmentedStyle {
+            track_fill: self.tokens.muted,
+            track_stroke: Color::TRANSPARENT,
+            track_stroke_width: 0.0,
+            track_corner_radius: self.tokens.spacing.radius_compact,
+            highlight_fill: self.tokens.card_fill,
+            highlight_inset: 3.0,
+            segment_corner_radius: self.tokens.spacing.radius_tight,
+            label_idle: self.tokens.muted_foreground.with_alpha(0.85),
+            label_active: self.tokens.surface_foreground,
+            label_style: self.body_style(),
+        }
+    }
+
     /// Default progress-bar look. Shares its track tone + fill tint with
     /// [`Self::slider`] so a panel that mixes both widgets reads as one
     /// family.

@@ -328,6 +328,9 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "radio_group" => {
             render_radio_group(node, id, props, document, owner)?
         }
+        NodeKind::Custom { type_name, props } if type_name == "tabs" => {
+            render_tabs(node, id, props, document, owner)?
+        }
         NodeKind::Custom { type_name, props } if type_name == "textarea" => {
             render_textarea(node, id, props, document, owner)?
         }
@@ -1516,6 +1519,234 @@ fn sync_radio_group(
         owner.borrow_mut().mark_dirty();
     }
     ctx.drain_emitted();
+}
+
+/// Render a `"tabs"` `NodeKind::Custom` node (#581) as a row of real
+/// `<button role="tab">` triggers (`role="tablist"` on the row itself) —
+/// same "lean on a native primitive where real ARIA semantics exist,
+/// hand-roll the rest" choice [`render_segmented_select`] makes, since
+/// there is no native HTML tab-strip element to delegate to.
+///
+/// The panels this bar switches between are **not** this element's
+/// children — see [`mikui_core::components::Tabs`]'s own doc for why
+/// `Tabs` lowers to a wrapper `View` containing this bar as one child and
+/// one panel `View` per tab as its siblings, not a single node owning
+/// them directly. That means this function cannot capture the panel
+/// elements at construction time (the wrapper's own children loop that
+/// calls this function for the bar hasn't built the panel siblings yet
+/// when it does — they come later in the same loop). [`apply_tabs_
+/// selection`] below resolves them fresh from the live DOM instead, every
+/// time a trigger fires, by walking from this bar's own `group` element
+/// (captured directly, not re-derived from the event) up to its parent
+/// (the wrapper) and reading that parent's later children. This is
+/// `mikui-web`'s one genuinely new wiring requirement for #581 — every
+/// other backend keeps its own "toggle panel visibility" logic entirely
+/// inside `mikui_core::components::tabs::activate_with`'s single write
+/// path — because there is still no general tree-dirty-triggers-a-full-
+/// DOM-rerender mechanism in this crate for *any* interactive node
+/// (`high_level::Mikui::run`'s own doc: "full re-render is a Sprint 5+
+/// follow-up"), so every write-back here, like every other one in this
+/// file, must patch its own already-rendered DOM by hand.
+fn render_tabs(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let labels: Vec<String> = props
+        .get("labels")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let group = document.create_element("div")?;
+    let class = if node.class.raw().is_empty() {
+        "tabs-list".to_string()
+    } else {
+        format!("tabs-list {}", node.class.raw())
+    };
+    group.set_class_name(&class);
+    group.set_attribute("role", "tablist")?;
+
+    let mut buttons = Vec::with_capacity(labels.len());
+    for (tab_index, label) in labels.iter().enumerate() {
+        let button = document
+            .create_element("button")?
+            .dyn_into::<web_sys::HtmlButtonElement>()?;
+        button.set_type("button");
+        button.set_class_name(tabs_trigger_class(tab_index == selected));
+        button.set_text_content(Some(label));
+        button.set_attribute("role", "tab")?;
+        button.set_attribute(
+            "aria-selected",
+            if tab_index == selected {
+                "true"
+            } else {
+                "false"
+            },
+        )?;
+        button.set_disabled(disabled);
+        group.append_child(&button)?;
+        buttons.push(button);
+    }
+
+    if !disabled {
+        let buttons = Rc::new(buttons);
+        let node_index = id.index();
+        let node_generation = id.generation();
+        for (tab_index, button) in buttons.iter().enumerate() {
+            let owner_click = Rc::clone(owner);
+            let buttons_click = Rc::clone(&buttons);
+            let group_click = group.clone();
+            let onclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                let new_selected = sync_tabs(
+                    &owner_click,
+                    node_index,
+                    node_generation,
+                    TabsAction::Select(tab_index),
+                );
+                apply_tabs_selection(&group_click, &buttons_click, new_selected);
+            }) as Box<dyn FnMut(_)>);
+            button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
+            onclick.forget();
+
+            let owner_key = Rc::clone(owner);
+            let buttons_key = Rc::clone(&buttons);
+            let group_key = group.clone();
+            let onkeydown = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
+                let action = match event.key().as_str() {
+                    "ArrowRight" | "ArrowDown" => TabsAction::Next,
+                    "ArrowLeft" | "ArrowUp" => TabsAction::Previous,
+                    "Home" => TabsAction::First,
+                    "End" => TabsAction::Last,
+                    _ => return,
+                };
+                event.prevent_default();
+                let new_selected = sync_tabs(&owner_key, node_index, node_generation, action);
+                apply_tabs_selection(&group_key, &buttons_key, new_selected);
+                // #581: Radix/shadcn Tabs defaults to "automatic"
+                // activation — moving focus with an arrow key both
+                // selects *and* moves the real DOM focus onto the newly
+                // active trigger, matching the W3C APG "Tabs" pattern
+                // (unlike `render_slider`'s keydown, which keeps focus on
+                // the control the user is already on).
+                if let Some(next_button) = buttons_key.get(new_selected) {
+                    let _ = next_button.focus();
+                }
+            }) as Box<dyn FnMut(_)>);
+            button.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
+            onkeydown.forget();
+        }
+    }
+
+    Ok(group)
+}
+
+fn tabs_trigger_class(active: bool) -> &'static str {
+    if active {
+        "tabs-trigger tabs-trigger-active"
+    } else {
+        "tabs-trigger"
+    }
+}
+
+/// What a `Tabs` trigger's `onclick`/`onkeydown` handler asks
+/// [`sync_tabs`] to do — one `mikui_core::components::tabs` entry point
+/// per variant.
+enum TabsAction {
+    Select(usize),
+    Next,
+    Previous,
+    First,
+    Last,
+}
+
+/// Drive the matching `mikui_core::components::tabs` entry point for the
+/// `"tabs"` node at `(index, generation)` in `owner`, fire whichever
+/// action it returns, and report the tab actually ending up selected —
+/// the write-back half of [`render_tabs`]'s wiring, mirroring
+/// [`sync_segmented_select`]/[`sync_radio_group`]. Unlike those two, the
+/// caller still needs the *resulting* index back (not just whether an
+/// action fired) to patch sibling buttons/panels correctly, since
+/// `Next`/`Previous`/`First`/`Last` wrap/clamp inside
+/// `mikui_core::headless::Tabs` itself — the JS-side handler has no way
+/// to compute the post-move index on its own.
+fn sync_tabs(
+    owner: &Rc<RefCell<AppTree>>,
+    index: u32,
+    generation: u32,
+    action: TabsAction,
+) -> usize {
+    let id = NodeId::from_raw(index, generation);
+    let fired = {
+        let mut tree = owner.borrow_mut();
+        match action {
+            TabsAction::Select(tab_index) => {
+                mikui_core::components::tabs::select(&mut tree, id, tab_index)
+            }
+            TabsAction::Next => mikui_core::components::tabs::select_next(&mut tree, id),
+            TabsAction::Previous => mikui_core::components::tabs::select_previous(&mut tree, id),
+            TabsAction::First => mikui_core::components::tabs::select_first(&mut tree, id),
+            TabsAction::Last => mikui_core::components::tabs::select_last(&mut tree, id),
+        }
+    };
+    if let Some(action_id) = fired {
+        let mut ctx = owner.borrow().actions().fire(action_id);
+        if ctx.is_dirty() {
+            owner.borrow_mut().mark_dirty();
+        }
+        ctx.drain_emitted();
+    }
+    let tree = owner.borrow();
+    let Some(node) = tree.get(id) else {
+        return 0;
+    };
+    let mikui_runtime::NodeKind::Custom { props, .. } = &node.kind else {
+        return 0;
+    };
+    props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize
+}
+
+/// Patches every trigger's `aria-selected`/class and every panel's
+/// `"hidden"` class so only `new_selected` reads as active — the DOM-side
+/// half of [`sync_tabs`]'s write-back. `group` is the `"tabs-list"` bar
+/// element itself; its panels are its *parent's* later children (see
+/// [`render_tabs`]'s own doc for why they can't be captured up front).
+fn apply_tabs_selection(
+    group: &Element,
+    buttons: &[web_sys::HtmlButtonElement],
+    new_selected: usize,
+) {
+    for (index, button) in buttons.iter().enumerate() {
+        let active = index == new_selected;
+        button.set_class_name(tabs_trigger_class(active));
+        let _ = button.set_attribute("aria-selected", if active { "true" } else { "false" });
+    }
+    let Some(wrapper) = group.parent_element() else {
+        return;
+    };
+    let panels = wrapper.children();
+    // Index 0 is `group` itself (the bar) — every panel is one of
+    // `wrapper`'s later children, in tab order (`Tabs::lower_to_tree`'s
+    // own push order).
+    for panel_index in 1..panels.length() {
+        let Some(panel) = panels.item(panel_index) else {
+            continue;
+        };
+        let active = (panel_index - 1) as usize == new_selected;
+        // `""`/`"hidden"` — matches `Tabs::lower_to_tree`'s own panel
+        // class exactly (see that function's doc for why there is no
+        // `"tabs-panel"` marker token: nothing reads one, and
+        // `mikui_runtime::style`'s parser would flag it as unrecognized
+        // on every lower *and* every later switch).
+        let class = if active { "" } else { "hidden" };
+        panel.set_class_name(class);
+    }
 }
 
 /// Render a `"textarea"` `NodeKind::Custom` node (#581) as a real

@@ -287,7 +287,7 @@ pub fn cursor_for_hit(
 fn is_dynamically_activated_custom(type_name: &str) -> bool {
     matches!(
         type_name,
-        "toggle" | "checkbox" | "segmented_select" | "radio_group" | "slider"
+        "toggle" | "checkbox" | "segmented_select" | "radio_group" | "tabs" | "slider"
     )
 }
 
@@ -378,6 +378,22 @@ pub fn dispatch_custom_click(
             };
             let index = row_index_at(hit_rect, cursor.y, option_count);
             mikui_core::components::radio_group::select(tree, node, index)
+        }
+        // #581: `Tabs`' bar is a horizontal track exactly like
+        // `"segmented_select"` above — same `segment_index_at` resolution,
+        // just reading the `"labels"` prop and writing back through
+        // `mikui_core::components::tabs::select` instead.
+        "tabs" => {
+            let tab_count = match tree.get(node).map(|n| &n.kind) {
+                Some(NodeKind::Custom { props, .. }) => props
+                    .get("labels")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0),
+                _ => 0,
+            };
+            let index = segment_index_at(hit_rect, cursor.x, tab_count);
+            mikui_core::components::tabs::select(tree, node, index)
         }
         // #580/#598: click-to-position for a `Slider` — the only
         // interaction a host with no drag-tracking of its own (`mikui-
@@ -1481,6 +1497,48 @@ mod tests {
             serde_json::json!(2),
             "a release at x=250 of a 300-wide, 3-option track must land on the third segment"
         );
+    }
+
+    #[test]
+    fn dispatch_custom_click_resolves_a_tabs_tab_from_the_cursor() {
+        use mikui_core::components::{Mikui as CoreMikui, Tabs};
+        use mikui_core::prelude::View;
+
+        let mut app = CoreMikui::new().child(
+            Tabs::new()
+                .tab("A", View::new())
+                .tab("B", View::new())
+                .tab("C", View::new()),
+        );
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let wrapper = root.children[0];
+        let bar = app.tree().get(wrapper).unwrap().children[0];
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(300.0, 32.0));
+
+        let result = dispatch_custom_click(app.tree_mut(), bar, rect, Point::new(250.0, 16.0));
+        assert!(result.is_some(), "tabs must be dynamically activated");
+        assert_eq!(result.unwrap(), None, "no on_change was registered");
+
+        let NodeKind::Custom { props, .. } = &app.tree().get(bar).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(
+            props["selected"],
+            serde_json::json!(2),
+            "a release at x=250 of a 300-wide, 3-tab track must land on the third tab"
+        );
+        let panels: Vec<_> = app
+            .tree()
+            .get(wrapper)
+            .unwrap()
+            .children
+            .iter()
+            .skip(1)
+            .copied()
+            .collect();
+        assert_eq!(app.tree().get(panels[0]).unwrap().class.raw(), "hidden");
+        assert_eq!(app.tree().get(panels[1]).unwrap().class.raw(), "hidden");
+        assert_eq!(app.tree().get(panels[2]).unwrap().class.raw(), "");
     }
 
     #[test]

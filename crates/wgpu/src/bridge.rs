@@ -288,6 +288,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::CheckboxRenderer);
         registry.register(builtins::SegmentedSelectRenderer);
         registry.register(builtins::RadioGroupRenderer);
+        registry.register(builtins::TabsRenderer);
         registry.register(builtins::SliderRenderer);
         registry.register(builtins::SeparatorRenderer);
         registry.register(builtins::TextareaRenderer);
@@ -1134,6 +1135,114 @@ pub mod builtins {
             border: style.border.multiply_alpha(factor),
             indicator_fill: style.indicator_fill.multiply_alpha(factor),
             ..style
+        }
+    }
+
+    /// Built-in `Tabs` bar renderer (#581). Paints only the `"tabs-list"`
+    /// bar itself — the panels `mikui_core::components::Tabs::
+    /// lower_to_tree` lowers as this node's *siblings* (see that type's
+    /// own doc for why: no backend's `Custom` node owns real children)
+    /// are plain `View`s the walker already recurses into generically,
+    /// toggled visible/hidden by the `"hidden"` class
+    /// `mikui_core::components::tabs::activate_with` writes — nothing
+    /// this renderer needs to touch. Reuses `crate::components::
+    /// segmented_select`'s exact paint pass (same track-plus-sliding-
+    /// highlight shape, see [`WgpuTheme::tabs_list`]'s own doc for the
+    /// palette split) and, like [`SegmentedSelectRenderer`], pushes one
+    /// whole-bar `HitTestEntry` with `action: None` — which tab was
+    /// clicked is resolved from the release position at click time (see
+    /// `crate::pointer::dispatch_custom_click`'s `"tabs"` arm), not
+    /// stored on the hit entry. Props:
+    ///
+    /// - `labels` (array of string, required) — one per tab
+    /// - `selected` (number, default `0`)
+    /// - `disabled` (bool, default `false`)
+    /// - `x`, `y` (number, optional) — absolute origin; defaults to the
+    ///   walker's current `(content_x, cursor_y)`
+    /// - `width` (number, optional) — defaults to
+    ///   `labels.len() * SEGMENTED_SELECT_SEGMENT_WIDTH_PX` (the same
+    ///   equal-width-segment simplification `SegmentedSelectRenderer`
+    ///   uses — real shadcn `TabsTrigger` is fit-content-width, not
+    ///   equal-width; left as a known, documented divergence rather than
+    ///   a new measurement primitive)
+    /// - `height` (number, optional) — defaults to
+    ///   `SEGMENTED_SELECT_HEIGHT_PX`
+    pub struct TabsRenderer;
+
+    impl WgpuRenderable for TabsRenderer {
+        fn type_name(&self) -> &str {
+            "tabs"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let labels: Vec<String> = props
+                .get("labels")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let default_width = labels.len().max(1) as f32 * SEGMENTED_SELECT_SEGMENT_WIDTH_PX;
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(default_width);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(SEGMENTED_SELECT_HEIGHT_PX);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let style = ctx.theme.tabs_list();
+            let style = if disabled {
+                dim_segmented_style(style, DISABLED_ALPHA_FACTOR)
+            } else {
+                style
+            };
+
+            let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+            let mut scratch_layout: PanelLayout<usize> = PanelLayout::default();
+            crate::components::segmented_select(
+                ctx.scene,
+                &mut scratch_layout,
+                rect,
+                &label_refs,
+                selected,
+                &style,
+                |i| i,
+            );
+
+            ctx.hits.push(HitTestEntry {
+                rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(style.track_corner_radius),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
         }
     }
 
@@ -2432,6 +2541,96 @@ mod tests {
         assert!(
             hits[0].disabled,
             "a disabled radio_group's hit entry must block, not activate"
+        );
+        assert_eq!(hits[0].action, None);
+    }
+
+    // ---- #581: Tabs paints a track+triggers and registers a single
+    // whole-bar hit entry, exactly like SegmentedSelect above ----
+
+    #[test]
+    fn tabs_renderer_registers_one_whole_bar_hit_entry_with_no_fixed_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "tabs");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({
+            "labels": ["Account", "Password"], "selected": 1, "x": 5.0, "y": 10.0
+        });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("tabs", &node, &props, &mut ctx)
+            .expect("tabs dispatch ok");
+        let cursor_y = ctx.cursor_y;
+
+        assert_eq!(
+            hits.len(),
+            1,
+            "tabs must register exactly one whole-bar hit entry"
+        );
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None);
+        assert!(!hits[0].disabled);
+        assert_eq!(
+            hits[0].rect.size.width,
+            2.0 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+            "default width must cover every tab"
+        );
+        for label in ["Account", "Password"] {
+            assert!(
+                scene
+                    .primitives
+                    .iter()
+                    .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == label)),
+                "every tab label must be painted, missing {label:?}"
+            );
+        }
+        assert_eq!(
+            cursor_y,
+            10.0 + crate::components::SEGMENTED_SELECT_HEIGHT_PX,
+            "tabs must advance the cursor past itself"
+        );
+    }
+
+    #[test]
+    fn tabs_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "tabs");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "labels": ["A", "B"], "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("tabs", &node, &props, &mut ctx)
+            .expect("tabs dispatch ok");
+
+        assert!(
+            hits[0].disabled,
+            "a disabled tabs bar's hit entry must block, not activate"
         );
         assert_eq!(hits[0].action, None);
     }
