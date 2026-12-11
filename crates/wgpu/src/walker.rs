@@ -2299,7 +2299,7 @@ fn render_scroll_area(
     Ok(())
 }
 
-/// #513 review follow-up: re-insets any full-width hairline divider among
+/// #513 review follow-up: re-insets any hairline divider among
 /// `primitives` that lands inside `inner_rect`'s own top/bottom
 /// rounded-corner band, by the same analytic rounded-rect boundary a true
 /// per-pixel clip would have cut it to — see [`render_scroll_area`]'s own
@@ -2307,13 +2307,31 @@ fn render_scroll_area(
 /// divider-shaped fix rather than #511's general rounded-clip pipeline
 /// change.
 ///
-/// Matches `render_text_borders`'s own hairline signature exactly — no
-/// stroke, square corners, thinner than two hairlines, and (#513 review
-/// round 9) spanning `inner_rect`'s full width flush with both its edges
-/// — so a content quad that merely *overlaps* that footprint (rather than
-/// matching it exactly) is left untouched; this is deliberately narrower
-/// than "any quad near a corner" to avoid clipping something this fix was
-/// never meant to touch.
+/// Matches `render_text_borders`'s own hairline signature — no stroke,
+/// square corners, thinner than two hairlines (#536 finding 2 dropped the
+/// earlier "must additionally span `inner_rect`'s exact full width"
+/// clause this doc comment used to describe — see this function's own
+/// inline comment, below, for why: that exact-width gate always failed
+/// for a `px-*`-padded container's own narrower rows, silently turning
+/// this whole function into a no-op for them).
+///
+/// #519: called once per `ScrollArea`, over `ctx.scene.primitives
+/// [primitives_start..]` — the *entire* subtree that `ScrollArea` just
+/// painted, including any nested inner `ScrollArea`'s own output, not
+/// just this box's immediate children. That's what makes nested
+/// `ScrollArea`s compose correctly with no ancestor clip/radius stack:
+/// an outer box's own call here re-examines a divider an inner box's
+/// call already (potentially) trimmed, against the outer's own
+/// `inner_rect`/`inner_radius`, and the `.max`/`.min` trim below only
+/// ever narrows further, never re-widens past whatever the inner pass
+/// already did. Don't reintroduce an exact-width (or any other) gate
+/// that checks a quad's position against *this* `inner_rect` before
+/// deciding whether to touch it at all — a nested inner box's own
+/// divider is flush with *its own* (different) rect, never this one's,
+/// so a gate like that reads `false` for every nested divider and
+/// silently regresses this composition (see
+/// `nested_scroll_area_divider_clearing_the_inner_top_corner_still_clears_the_outer_ones`
+/// and its bottom-corner mirror, below).
 fn reinset_hairline_dividers_to_rounded_corners(
     primitives: &mut [Primitive],
     inner_rect: Rect,
@@ -6393,6 +6411,372 @@ mod tests {
                      ([{bound_top}, {bound_bottom}]), not just the inner one"
                 );
             }
+        }
+    }
+
+    /// #519: two nested `ScrollArea`s, each individually re-insetting its
+    /// own hairline dividers against its own rounded corners
+    /// (#513/#536) — but a divider painted by the *inner* box that
+    /// already clears the *inner* box's own corner can still land inside
+    /// the *outer* box's own corner band, since the inner box's whole
+    /// position shifts along with the outer's own scroll (an inner
+    /// `ScrollArea`'s box can extend past its ancestor's, the same as any
+    /// other scrolled content can).
+    ///
+    /// Filed against round 9's `spans_full_width` gate in
+    /// `reinset_hairline_dividers_to_rounded_corners` (removed by #536
+    /// finding 2, two commits before this one): that gate required a
+    /// divider to span its own `inner_rect`'s *exact* full width before
+    /// trimming it at all. True for a divider painted by the *same*
+    /// `ScrollArea` whose own pass is running — but never true for one
+    /// painted by a nested inner `ScrollArea`, which is flush with the
+    /// *inner* box's own (narrower-than-outer) width, so the outer box's
+    /// pass always read `false` and silently no-op'd on every inner
+    /// divider. #536 replaced that exact-width gate with an
+    /// intersect-with-safe-bounds trim to fix an unrelated, non-nested
+    /// case (a padded container's own narrower rows) — which, as a side
+    /// effect neither finding's own tests exercised, also fixed this one:
+    /// every `ScrollArea`'s pass still runs over its *entire* painted
+    /// subtree (`ctx.scene.primitives[primitives_start..]`, captured
+    /// before `walk_children`), so the outer box's pass sees the inner
+    /// box's already inner-trimmed dividers too and re-trims them against
+    /// its own rect/radius — composing correctly with no ancestor
+    /// clip/radius stack needed, contrary to this issue's own "Fix"
+    /// section (filed before #536 landed).
+    ///
+    /// This pins that composition down directly rather than relying on it
+    /// as an unexercised side effect: two `h-48 w-80` (320×192)
+    /// `ScrollArea`s, the inner one nested inside a `View` alongside a
+    /// trailing sibling (so the outer box has real content of its own to
+    /// scroll), outer scrolled to 6px and inner to 31px — chosen so the
+    /// inner box's own top lands 5px *above* the outer box's own top, and
+    /// a row divider sits exactly 7px below the inner box's own top
+    /// (clearing its own ~7px radius) but only 2px below the *outer*
+    /// box's own top, squarely inside its corner band.
+    #[test]
+    fn nested_scroll_area_divider_clearing_the_inner_top_corner_still_clears_the_outer_ones() {
+        fn rows() -> ScrollArea {
+            let mut area = ScrollArea::new().class("h-48 w-80");
+            for n in 1..=10 {
+                let class = if n < 10 {
+                    "text-sm py-2 px-3 border-b"
+                } else {
+                    "text-sm py-2 px-3"
+                };
+                area = area.child(CoreText::new(format!("Item {n:02}")).class(class));
+            }
+            area
+        }
+        fn dividers_of(out: &WalkOutput, border_color: Color) -> Vec<Quad> {
+            out.scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q)
+                        if q.fill == border_color
+                            && q.stroke.is_none()
+                            && q.rect.size.height <= 1.5 =>
+                    {
+                        Some(*q)
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
+        let core = CoreMikui::new().child(
+            ScrollArea::new().class("h-48 w-80").child(
+                View::new()
+                    .child(rows())
+                    .child(CoreText::new("Footer").class("h-12")),
+            ),
+        );
+        let outer_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let view_id = core.tree().get(outer_id).unwrap().children[0];
+        let inner_id = core.tree().get(view_id).unwrap().children[0];
+
+        let offsets = HashMap::from([(outer_id, 6.0_f32), (inner_id, 31.0_f32)]);
+        let out = walk_with_scroll_offsets(&core, &offsets);
+        let outer_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == outer_id)
+            .unwrap()
+            .rect;
+        let inner_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == inner_id)
+            .unwrap()
+            .rect;
+
+        let theme = WgpuTheme::default();
+        let border_color = theme.tokens.border;
+        let border_width = theme.scroll_area_container().stroke_width;
+        let radius = (theme.scroll_area_container().corner_radius - border_width).max(0.0);
+        let outer_viewport = outer_rect.inset(Insets::all(border_width));
+
+        let near_top = *dividers_of(&out, border_color)
+            .iter()
+            .min_by(|a, b| a.rect.origin.y.partial_cmp(&b.rect.origin.y).unwrap())
+            .expect("at least one divider painted");
+
+        // Precondition 1: it clears the *inner* box's own corner — the
+        // inner `ScrollArea`'s own pass must have left it untouched.
+        let dist_from_inner_top = near_top.rect.origin.y - inner_rect.origin.y;
+        assert!(
+            dist_from_inner_top >= radius - 0.01,
+            "precondition: the nearest-top divider must clear the inner \
+             box's own {radius}px corner, or this test doesn't exercise \
+             the #519 scenario at all: got {dist_from_inner_top}"
+        );
+
+        // Precondition 2: it still lands inside the *outer* box's own
+        // corner band — the outer pass has real work to do here.
+        let dist_from_outer_top = near_top.rect.origin.y - outer_viewport.origin.y;
+        assert!(
+            dist_from_outer_top < radius,
+            "precondition: the divider must land inside the outer box's \
+             own {radius}px corner band, or the outer pass has nothing \
+             to trim here: got {dist_from_outer_top}"
+        );
+
+        // Precondition 3 (discriminates against round 9's dropped
+        // `spans_full_width` gate): the *inner* `ScrollArea`'s own pass,
+        // run with no outer box above it at all, leaves this same row's
+        // divider at an inset that would genuinely bleed past the outer
+        // box's rounded corner at this row's vertical position — proving
+        // the outer pass has to do real work, not just confirming a
+        // no-op already looked fine.
+        let standalone_core = CoreMikui::new().child(rows());
+        let standalone_id = standalone_core
+            .tree()
+            .get(standalone_core.tree().root())
+            .unwrap()
+            .children[0];
+        let standalone_out = walk_with_scroll_offsets(
+            &standalone_core,
+            &HashMap::from([(standalone_id, 31.0_f32)]),
+        );
+        let standalone_rect = standalone_out
+            .layouts
+            .iter()
+            .find(|l| l.node == standalone_id)
+            .unwrap()
+            .rect;
+        let standalone_near_top = *dividers_of(&standalone_out, border_color)
+            .iter()
+            .min_by(|a, b| a.rect.origin.y.partial_cmp(&b.rect.origin.y).unwrap())
+            .expect("standalone divider painted");
+        let inner_only_inset = standalone_near_top.rect.origin.x - standalone_rect.origin.x;
+        let would_be_point = Point::new(
+            inner_rect.origin.x + inner_only_inset + 0.01,
+            near_top.rect.origin.y + 0.01,
+        );
+        assert!(
+            !crate::types::rect_contains_rounded(
+                outer_viewport,
+                CornerRadii::all(radius),
+                would_be_point
+            ),
+            "precondition: the inner-only inset must genuinely bleed past \
+             the outer box's rounded corner at {would_be_point:?}, or \
+             this test can't tell a fixed outer pass from a no-op one"
+        );
+
+        // The real, composed result must clear the outer box's rounded
+        // corner on both edges.
+        for point in [
+            Point::new(near_top.rect.origin.x + 0.01, near_top.rect.origin.y + 0.01),
+            Point::new(
+                near_top.rect.width_end() - 0.01,
+                near_top.rect.origin.y + 0.01,
+            ),
+        ] {
+            assert!(
+                crate::types::rect_contains_rounded(
+                    outer_viewport,
+                    CornerRadii::all(radius),
+                    point
+                ),
+                "the nested divider must clear the outer box's own \
+                 rounded corner at {point:?}: divider {near_top:?}, outer \
+                 viewport {outer_viewport:?}, radius {radius}"
+            );
+        }
+    }
+
+    /// #519 mirror of the test above: the bottom-corner case. Same
+    /// `h-48 w-80` boxes, with a tall (`h-40`, 160px) empty `View` ahead
+    /// of the inner `ScrollArea` inside the outer one (instead of a
+    /// trailing sibling, so the inner box's own *bottom* is the edge that
+    /// shifts relative to the outer box's), outer scrolled to 155px and
+    /// inner to 121px — chosen the same way as the top case, mirrored:
+    /// a row divider sits exactly 8px above the inner box's own bottom
+    /// (clearing its own ~7px radius) but only 2px above the *outer*
+    /// box's own bottom.
+    #[test]
+    fn nested_scroll_area_divider_clearing_the_inner_bottom_corner_still_clears_the_outer_ones() {
+        fn rows() -> ScrollArea {
+            let mut area = ScrollArea::new().class("h-48 w-80");
+            for n in 1..=10 {
+                let class = if n < 10 {
+                    "text-sm py-2 px-3 border-b"
+                } else {
+                    "text-sm py-2 px-3"
+                };
+                area = area.child(CoreText::new(format!("Item {n:02}")).class(class));
+            }
+            area
+        }
+        fn dividers_of(out: &WalkOutput, border_color: Color) -> Vec<Quad> {
+            out.scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q)
+                        if q.fill == border_color
+                            && q.stroke.is_none()
+                            && q.rect.size.height <= 1.5 =>
+                    {
+                        Some(*q)
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
+        let core = CoreMikui::new().child(
+            ScrollArea::new()
+                .class("h-48 w-80")
+                .child(View::new().child(View::new().class("h-40")).child(rows())),
+        );
+        let outer_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let view_id = core.tree().get(outer_id).unwrap().children[0];
+        let inner_id = core.tree().get(view_id).unwrap().children[1];
+
+        let offsets = HashMap::from([(outer_id, 155.0_f32), (inner_id, 121.0_f32)]);
+        let out = walk_with_scroll_offsets(&core, &offsets);
+        let outer_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == outer_id)
+            .unwrap()
+            .rect;
+        let inner_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == inner_id)
+            .unwrap()
+            .rect;
+
+        let theme = WgpuTheme::default();
+        let border_color = theme.tokens.border;
+        let border_width = theme.scroll_area_container().stroke_width;
+        let radius = (theme.scroll_area_container().corner_radius - border_width).max(0.0);
+        let outer_viewport = outer_rect.inset(Insets::all(border_width));
+
+        // The closest-to-the-bottom divider that's still inside the outer
+        // box at all — a row scrolled fully past the outer box's own
+        // bottom (negative distance) is clipped away by the hard
+        // rectangular scissor regardless of this function, so it's not
+        // the row this test is about.
+        let near_bottom = *dividers_of(&out, border_color)
+            .iter()
+            .filter(|q| outer_rect.height_end() - q.rect.height_end() >= 0.0)
+            .min_by(|a, b| {
+                (outer_rect.height_end() - a.rect.height_end())
+                    .partial_cmp(&(outer_rect.height_end() - b.rect.height_end()))
+                    .unwrap()
+            })
+            .expect("at least one on-screen divider painted");
+
+        // Precondition 1: it clears the *inner* box's own corner.
+        let dist_from_inner_bottom = inner_rect.height_end() - near_bottom.rect.height_end();
+        assert!(
+            dist_from_inner_bottom >= radius - 0.01,
+            "precondition: the nearest-bottom divider must clear the \
+             inner box's own {radius}px corner, or this test doesn't \
+             exercise the #519 scenario at all: got {dist_from_inner_bottom}"
+        );
+
+        // Precondition 2: it still lands inside the *outer* box's own
+        // corner band.
+        let dist_from_outer_bottom = outer_viewport.height_end() - near_bottom.rect.height_end();
+        assert!(
+            dist_from_outer_bottom < radius,
+            "precondition: the divider must land inside the outer box's \
+             own {radius}px corner band, or the outer pass has nothing \
+             to trim here: got {dist_from_outer_bottom}"
+        );
+
+        // Precondition 3 (same discriminator as the top-corner test): the
+        // inner `ScrollArea`'s own pass, run standalone, leaves this same
+        // row's divider at an inset that would genuinely bleed past the
+        // outer box's rounded corner at this row's vertical position.
+        let standalone_core = CoreMikui::new().child(rows());
+        let standalone_id = standalone_core
+            .tree()
+            .get(standalone_core.tree().root())
+            .unwrap()
+            .children[0];
+        let standalone_out = walk_with_scroll_offsets(
+            &standalone_core,
+            &HashMap::from([(standalone_id, 121.0_f32)]),
+        );
+        let standalone_rect = standalone_out
+            .layouts
+            .iter()
+            .find(|l| l.node == standalone_id)
+            .unwrap()
+            .rect;
+        let standalone_near_bottom = *dividers_of(&standalone_out, border_color)
+            .iter()
+            .filter(|q| standalone_rect.height_end() - q.rect.height_end() >= 0.0)
+            .min_by(|a, b| {
+                (standalone_rect.height_end() - a.rect.height_end())
+                    .partial_cmp(&(standalone_rect.height_end() - b.rect.height_end()))
+                    .unwrap()
+            })
+            .expect("standalone on-screen divider painted");
+        let inner_only_inset = standalone_near_bottom.rect.origin.x - standalone_rect.origin.x;
+        let would_be_point = Point::new(
+            inner_rect.origin.x + inner_only_inset + 0.01,
+            near_bottom.rect.origin.y + 0.01,
+        );
+        assert!(
+            !crate::types::rect_contains_rounded(
+                outer_viewport,
+                CornerRadii::all(radius),
+                would_be_point
+            ),
+            "precondition: the inner-only inset must genuinely bleed past \
+             the outer box's rounded corner at {would_be_point:?}, or \
+             this test can't tell a fixed outer pass from a no-op one"
+        );
+
+        // The real, composed result must clear the outer box's rounded
+        // corner on both edges.
+        for point in [
+            Point::new(
+                near_bottom.rect.origin.x + 0.01,
+                near_bottom.rect.origin.y + 0.01,
+            ),
+            Point::new(
+                near_bottom.rect.width_end() - 0.01,
+                near_bottom.rect.origin.y + 0.01,
+            ),
+        ] {
+            assert!(
+                crate::types::rect_contains_rounded(
+                    outer_viewport,
+                    CornerRadii::all(radius),
+                    point
+                ),
+                "the nested divider must clear the outer box's own \
+                 rounded corner at {point:?}: divider {near_bottom:?}, \
+                 outer viewport {outer_viewport:?}, radius {radius}"
+            );
         }
     }
 
