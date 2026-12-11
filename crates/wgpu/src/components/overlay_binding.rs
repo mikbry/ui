@@ -60,17 +60,23 @@ impl OverlayBinding {
     /// outside press, a non-modal Tab boundary) back onto the headless
     /// state. `Some(trigger)` when this binding's own entry was the one
     /// dismissed: the caller must close its headless state and restore
-    /// focus/cursor to the returned node. `None` otherwise — including
-    /// when something *else* was dismissed, since [`InputRouter::take_dismissed`]
-    /// is drained unconditionally either way (its own doc explains why:
-    /// an explicit `pop_overlay`/`pop_overlay_with_trigger` call elsewhere
-    /// never clears it, so a caller that skipped a drain could act on a
-    /// stale dismissal from several events ago).
+    /// focus/cursor to the returned node. `None` otherwise: nothing of
+    /// this binding's was dismissed this event.
+    ///
+    /// Claims only this binding's own node via
+    /// [`InputRouter::take_dismissed_for`] — a cascading Tab press (two
+    /// stacked non-modal entries, each with nothing focusable) can
+    /// dismiss more than one entry in a single event, each belonging to a
+    /// *different* `OverlayBinding`; this must not drain or answer for
+    /// some other binding's own queued entry, or that binding's own later
+    /// call here would wrongly see nothing even though its own entry
+    /// really was dismissed. [`InputRouter`]'s own queue still bounds
+    /// staleness (cleared every event a caller doesn't claim from), so a
+    /// skipped sync still can't resurface several events later.
     pub fn sync_after_route(&self, router: &mut InputRouter) -> Option<NodeId> {
-        match router.take_dismissed() {
-            Some((node, trigger)) if node == self.node => Some(trigger.unwrap_or(self.trigger)),
-            _ => None,
-        }
+        router
+            .take_dismissed_for(self.node)
+            .map(|trigger| trigger.unwrap_or(self.trigger))
     }
 
     /// Call after forwarding a key into the headless state closed it on
@@ -175,6 +181,77 @@ mod tests {
             false,
         );
         assert_eq!(binding.sync_after_route(&mut router), None);
+    }
+
+    #[test]
+    fn syncing_the_wrong_binding_first_does_not_eat_the_right_ones_dismissal() {
+        // Regression guard: the old single-slot `last_dismissed` let
+        // whichever binding called `sync_after_route` first drain the
+        // *one* queued dismissal regardless of whose node it actually
+        // belonged to — so even though only `upper`'s entry was ever
+        // dismissed here, `lower.sync_after_route` (called first, same as
+        // a host syncing bindings in some arbitrary order) would eat it,
+        // and `upper.sync_after_route`'s own later call would then find
+        // nothing. Each binding must claim only its own node now.
+        let mut router = InputRouter::new();
+        let lower = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        let upper = OverlayBinding::new(NodeId::from_raw(2, 0), NodeId::from_raw(6, 0));
+        lower.open(&mut router, rect(), vec![]);
+        upper.open(&mut router, rect(), vec![]);
+
+        // Escape only ever dismisses the topmost entry (`upper`) — not a
+        // cascade, just two bindings sharing one router.
+        router.route_key(
+            winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
+            winit::event::ElementState::Pressed,
+            false,
+        );
+
+        assert_eq!(
+            lower.sync_after_route(&mut router),
+            None,
+            "lower's own entry was never dismissed"
+        );
+        assert_eq!(
+            upper.sync_after_route(&mut router),
+            Some(NodeId::from_raw(6, 0)),
+            "upper's dismissal must still be there after lower's own \
+             (non-matching) sync call"
+        );
+    }
+
+    #[test]
+    fn a_tab_cascade_through_two_empty_entries_notifies_both_bindings() {
+        // Both entries have nothing focusable in their `owned` set — the
+        // exact shape a real `Dropdown`/`Select`/`Combobox` binding opens
+        // with (`open(..., vec![])`, since keyboard nav is driven by
+        // `handle_key_down`, not Tab-focusable rows). One Tab press pops
+        // both in `decide_tab_press`'s own cascade loop; the old
+        // single-slot `last_dismissed` kept only the last hop, so
+        // `lower`'s own menu would never learn it was dismissed.
+        let mut router = InputRouter::new();
+        let lower = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        let upper = OverlayBinding::new(NodeId::from_raw(2, 0), NodeId::from_raw(6, 0));
+        lower.open(&mut router, rect(), vec![]);
+        upper.open(&mut router, rect(), vec![]);
+
+        router.route_key(
+            winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Tab),
+            winit::event::ElementState::Pressed,
+            false,
+        );
+
+        assert_eq!(
+            upper.sync_after_route(&mut router),
+            Some(NodeId::from_raw(6, 0)),
+            "upper was dismissed first in the cascade"
+        );
+        assert_eq!(
+            lower.sync_after_route(&mut router),
+            Some(NodeId::from_raw(5, 0)),
+            "lower's own hop must survive upper's own sync call"
+        );
+        assert!(router.top_modal().is_none());
     }
 
     #[test]

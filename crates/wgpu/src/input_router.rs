@@ -204,17 +204,36 @@ pub struct InputRouter {
     /// (review P2#1). `CursorMoved`/`CursorLeft`/the eventual release all
     /// consult this flag instead of `armed()`.
     gesture_owned: bool,
-    /// The node and trigger popped by the most recent *internal*
-    /// dismissal — Escape, an outside press, or a non-modal entry's Tab
-    /// boundary (#271's "focus returns to the trigger"). These paths only
-    /// report a [`RouteOutcome`] to their caller, unlike
+    /// The nodes and triggers popped by *internal* dismissals this event
+    /// and not yet claimed — Escape, an outside press, or a non-modal
+    /// entry's Tab boundary (#271's "focus returns to the trigger"). These
+    /// paths only report a [`RouteOutcome`] to their caller, unlike
     /// [`InputRouter::pop_overlay_with_trigger`], which a caller already
     /// gets this from directly on an explicit pop — so `route` stashes it
-    /// here instead, for [`InputRouter::take_dismissed`] to retrieve right
-    /// after. Overwritten, not accumulated: a single keypress that cascades
-    /// through more than one empty non-modal entry (see
-    /// `decide_tab_press`'s doc) keeps only the last hop's trigger.
-    last_dismissed: Option<(NodeId, Option<NodeId>)>,
+    /// here instead, for [`InputRouter::take_dismissed`]/
+    /// [`InputRouter::take_dismissed_for`] to retrieve right after.
+    ///
+    /// A queue, not one slot: a single Tab press can cascade through more
+    /// than one empty non-modal entry (`decide_tab_press`'s doc), and each
+    /// hop may belong to a *different*
+    /// [`crate::components::OverlayBinding`] — one slot let whichever
+    /// binding called `take_dismissed`/`sync_after_route` first drain an
+    /// entry that was never its own, leaving the rightful binding's own
+    /// call empty even though its entry really was dismissed. Pushed in
+    /// pop order (oldest hop first); [`InputRouter::take_dismissed_for`]
+    /// removes only the entry matching its node, leaving the rest queued
+    /// for other bindings' own sync calls.
+    ///
+    /// Bounded the same way the old single slot was, just at event
+    /// granularity instead of per-dismissal: every [`InputRouter::route`]
+    /// call (and the `route_key`/`route_key_with_hits` test entry points,
+    /// which bypass it) clears whatever the *previous* event's callers
+    /// never claimed, so a skipped sync can't resurface a stale dismissal
+    /// several events later. Re-pushing an entry under the same node
+    /// (`push_overlay`/`push_overlay_with_trigger`, e.g. the same menu
+    /// reopening) also drops any queued dismissal for that node — the new
+    /// life was never actually dismissed.
+    last_dismissed: Vec<(NodeId, Option<NodeId>)>,
 }
 
 impl InputRouter {
@@ -281,6 +300,10 @@ impl InputRouter {
         modal: bool,
         trigger: Option<NodeId>,
     ) {
+        // A still-queued dismissal for this exact node, from some earlier
+        // life of it, must not resurface once it's pushed again — the new
+        // life was never actually dismissed (see `last_dismissed`'s doc).
+        self.last_dismissed.retain(|(n, _)| *n != node);
         self.modal_stack.push(OverlayEntry {
             node,
             rect: to_core_rect(rect),
@@ -341,29 +364,53 @@ impl InputRouter {
     }
 
     /// Pops the topmost overlay the same way [`InputRouter::pop_overlay`]
-    /// does, but also records the result into `last_dismissed` for
-    /// [`InputRouter::take_dismissed`] — every *internal* dismissal path
-    /// (`decide_escape_press`, `decide_tab_press`, the outside-press leg of
-    /// `route_mouse_input`) goes through this instead of calling
-    /// `pop_overlay` directly, since their own return value is a
-    /// `RouteOutcome`/`bool`/`Option<bool>` with nowhere to carry the
-    /// trigger through to the host.
+    /// does, but also queues the result onto `last_dismissed` for
+    /// [`InputRouter::take_dismissed`]/[`InputRouter::take_dismissed_for`]
+    /// — every *internal* dismissal path (`decide_escape_press`,
+    /// `decide_tab_press`, the outside-press leg of `route_mouse_input`)
+    /// goes through this instead of calling `pop_overlay` directly, since
+    /// their own return value is a `RouteOutcome`/`bool`/`Option<bool>`
+    /// with nowhere to carry the trigger through to the host.
     fn dismiss_top(&mut self) -> Option<NodeId> {
         let popped = self.pop_overlay_with_trigger();
-        self.last_dismissed = popped;
+        if let Some(entry) = popped {
+            self.last_dismissed.push(entry);
+        }
         popped.map(|(node, _trigger)| node)
     }
 
-    /// Takes (clearing) the node and its trigger from the most recent
-    /// internal dismissal — see `last_dismissed`'s doc. `None` when
+    /// Takes (clearing) the node and its trigger from the oldest not-yet-
+    /// claimed internal dismissal — see `last_dismissed`'s doc. `None` when
     /// nothing was dismissed since the last call, or the dismissed entry
     /// never tracked a trigger ([`InputRouter::push_overlay_with_trigger`]
     /// is the only way to set one). A host calls this right after `route`
     /// reports an Escape/outside-press/Tab key as `Consumed`, to restore
     /// focus or cursor to the trigger (#271's cross-backend conformance
-    /// fixture's "focus return to the trigger").
+    /// fixture's "focus return to the trigger"). A single Tab press can
+    /// queue more than one dismissal (a cascade through empty non-modal
+    /// entries); this drains them oldest-first, one call at a time — a
+    /// caller juggling several overlay nodes by identity wants
+    /// [`InputRouter::take_dismissed_for`] instead, so draining one
+    /// binding's entry doesn't also consume another's.
     pub fn take_dismissed(&mut self) -> Option<(NodeId, Option<NodeId>)> {
-        self.last_dismissed.take()
+        if self.last_dismissed.is_empty() {
+            None
+        } else {
+            Some(self.last_dismissed.remove(0))
+        }
+    }
+
+    /// Same as [`InputRouter::take_dismissed`], but claims only the queued
+    /// dismissal belonging to `node`, leaving any other node's own queued
+    /// dismissal untouched — the fix for two stacked
+    /// [`crate::components::OverlayBinding`]s each syncing against the
+    /// same router after one event dismissed both: each binding claims
+    /// only its own entry, in whichever order they happen to sync in.
+    /// `None` when `node` has nothing queued (nothing was dismissed, it
+    /// already claimed it, or it was never this node's turn).
+    pub fn take_dismissed_for(&mut self, node: NodeId) -> Option<Option<NodeId>> {
+        let index = self.last_dismissed.iter().position(|(n, _)| *n == node)?;
+        Some(self.last_dismissed.remove(index).1)
     }
 
     pub fn top_modal(&self) -> Option<NodeId> {
@@ -494,6 +541,10 @@ impl InputRouter {
         hit_entries: &[HitTestEntry],
         scale_factor: f64,
     ) -> RouteOutcome {
+        // Whatever the *previous* event's dismissals a caller never
+        // claimed are gone now — see `last_dismissed`'s doc on why this
+        // event-granularity bound replaces the old single-slot one.
+        self.last_dismissed.clear();
         match event {
             WindowEvent::CursorMoved { position, .. } => self.route_cursor_moved(*position),
             WindowEvent::CursorLeft { .. } => self.route_cursor_left(),
@@ -666,6 +717,12 @@ impl InputRouter {
         repeat: bool,
         hit_entries: &[HitTestEntry],
     ) -> RouteOutcome {
+        // Redundant with `route`'s own clear when reached through it (both
+        // run before anything of this event's own is queued, so neither
+        // loses the other's data) — needed here too since this crate's
+        // own tests (and `route_key`) call this directly, bypassing
+        // `route`; production always goes through `route`.
+        self.last_dismissed.clear();
         match state {
             ElementState::Pressed => {
                 if repeat {
@@ -766,6 +823,13 @@ impl InputRouter {
     fn decide_tab_press(&mut self, hit_entries: &[HitTestEntry]) -> Option<bool> {
         loop {
             let modal = self.modal_stack.top()?.modal;
+            // A non-modal entry that opted *out* of focus-loss dismissal
+            // (`DismissOn::none()` — currently no production caller, but
+            // part of the contract `decide_tab_press`'s own doc above
+            // claims to implement) must not be dismissed by Tab either:
+            // `focus_loss_dismisses(None)` is exactly "focus left the
+            // owned set", which crossing this entry's Tab boundary is.
+            let focus_loss_dismisses = self.modal_stack.focus_loss_dismisses(None);
             let owned = self.top_modal_owned();
             let focusable: Vec<NodeId> = hit_entries
                 .iter()
@@ -774,9 +838,13 @@ impl InputRouter {
                 .collect();
 
             if focusable.is_empty() {
-                if modal {
-                    // Nothing focusable yet, but Tab is still the modal's
-                    // to consume — it must not leak past an open dialog.
+                if modal || !focus_loss_dismisses {
+                    // Nothing focusable yet, but Tab is still this
+                    // entry's to consume — it must not leak past an open
+                    // modal, and (opted out of focus-loss dismissal)
+                    // must not leak past a still-open non-modal entry
+                    // either, since there's nothing below it to hand the
+                    // key to without popping it first.
                     self.trap_focus = None;
                     return Some(true);
                 }
@@ -823,6 +891,14 @@ impl InputRouter {
                     return Some(true);
                 }
                 None => {
+                    if !focus_loss_dismisses {
+                        // Opted out of focus-loss dismissal: stays open,
+                        // same reasoning as the empty-focusable case
+                        // above — consume rather than cycle back onto
+                        // itself or leak past.
+                        self.trap_focus = None;
+                        return Some(true);
+                    }
                     // Non-modal, and this Tab crossed its boundary:
                     // dismiss and let whatever is newly topmost take it,
                     // same as the empty-focusable case above.
@@ -2272,6 +2348,102 @@ mod tests {
     }
 
     #[test]
+    fn tab_does_not_dismiss_a_non_modal_overlay_that_opted_out_of_focus_loss() {
+        // `DismissOn::none()` has no production caller today, but
+        // `decide_tab_press`'s own doc claims to implement the general
+        // "Tab crossing the owned set is a focus-loss" contract, not a
+        // `DismissOn::popover`-only special case — this is the regression
+        // guard for that claim.
+        let mut router = InputRouter::new();
+        router.push_overlay(
+            NodeId::from_raw(1, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::none(),
+        );
+        let tab = router.route_key(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+        );
+        assert!(
+            tab.routed.is_consumed(),
+            "still open, so Tab must not leak past it to the host"
+        );
+        assert_eq!(
+            router.top_modal(),
+            Some(NodeId::from_raw(1, 0)),
+            "opted out of focus-loss dismissal: stays on the stack"
+        );
+        assert_eq!(router.take_dismissed(), None);
+    }
+
+    #[test]
+    fn tab_does_not_dismiss_past_the_last_control_when_focus_loss_is_opted_out() {
+        let entries = [button_at(
+            10,
+            Rect::new(Point::new(220.0, 220.0), Size::new(40.0, 20.0)),
+        )];
+        let mut router = InputRouter::new();
+        router.push_overlay(
+            NodeId::from_raw(1, 0),
+            popover_rect(),
+            vec![NodeId::from_raw(10, 0)],
+            DismissOn::none(),
+        );
+        router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert_eq!(router.trapped_focus_node(), Some(NodeId::from_raw(10, 0)));
+
+        let past_last = router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert!(past_last.routed.is_consumed());
+        assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
+        assert_eq!(router.take_dismissed(), None);
+    }
+
+    #[test]
+    fn shift_tab_does_not_dismiss_past_the_first_control_when_focus_loss_is_opted_out() {
+        let entries = [button_at(
+            10,
+            Rect::new(Point::new(220.0, 220.0), Size::new(40.0, 20.0)),
+        )];
+        let mut router = InputRouter::new();
+        router.push_overlay(
+            NodeId::from_raw(1, 0),
+            popover_rect(),
+            vec![NodeId::from_raw(10, 0)],
+            DismissOn::none(),
+        );
+        router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert_eq!(router.trapped_focus_node(), Some(NodeId::from_raw(10, 0)));
+
+        router.route(&modifiers_changed(true), &entries, 1.0);
+        let shift_tab = router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert!(shift_tab.routed.is_consumed());
+        assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
+        assert_eq!(router.take_dismissed(), None);
+    }
+
+    #[test]
     fn a_modal_still_wraps_tab_forever_unlike_a_non_modal_overlay() {
         // Regression guard for the fix above: a *modal* entry's Tab trap
         // must still wrap at both ends rather than ever dismissing.
@@ -2417,6 +2589,75 @@ mod tests {
             router.take_dismissed(),
             Some((NodeId::from_raw(1, 0), Some(trigger)))
         );
+    }
+
+    #[test]
+    fn an_unclaimed_dismissal_does_not_survive_past_the_event_that_produced_it() {
+        // `last_dismissed`'s own bound: a caller that skips a drain must
+        // not be able to act on a stale dismissal several events later —
+        // the same guarantee the old single-slot design gave "for free"
+        // by unconditionally overwriting; a queue needs this spelled out.
+        let mut router = InputRouter::new();
+        let trigger = NodeId::from_raw(5, 0);
+        router.push_overlay_with_trigger(
+            NodeId::from_raw(1, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            trigger,
+        );
+        router.route_key(
+            PhysicalKey::Code(KeyCode::Escape),
+            ElementState::Pressed,
+            false,
+        ); // dismissed, never claimed
+
+        router.route(&cursor_moved(1.0, 1.0), &[], 1.0); // an unrelated later event
+
+        assert_eq!(
+            router.take_dismissed_for(NodeId::from_raw(1, 0)),
+            None,
+            "the unclaimed dismissal must not resurface in a later event"
+        );
+    }
+
+    #[test]
+    fn reopening_a_node_drops_its_own_unclaimed_dismissal() {
+        // Same `NodeId` dismissed, then reused for a fresh open (the real
+        // pattern: a `Dropdown`/`Select`/`Combobox` binding's node is a
+        // fixed identity reused every time it opens) — the new life was
+        // never actually dismissed, so it must not inherit the old one's
+        // stale queued entry.
+        let mut router = InputRouter::new();
+        let node = NodeId::from_raw(1, 0);
+        let trigger = NodeId::from_raw(5, 0);
+        router.push_overlay_with_trigger(
+            node,
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            trigger,
+        );
+        router.route_key(
+            PhysicalKey::Code(KeyCode::Escape),
+            ElementState::Pressed,
+            false,
+        ); // dismissed, never claimed
+
+        router.push_overlay_with_trigger(
+            node,
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            trigger,
+        );
+
+        assert_eq!(
+            router.take_dismissed_for(node),
+            None,
+            "the reopened entry was never itself dismissed"
+        );
+        assert_eq!(router.top_modal(), Some(node));
     }
 
     #[test]
