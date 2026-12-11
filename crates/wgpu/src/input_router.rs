@@ -485,6 +485,26 @@ impl InputRouter {
         {
             self.pointer.cancel();
         }
+        // A text control inside the popped entry can hold `text_focus`
+        // (composing into it claims every key — `decide_key_press`'s own
+        // final fallback) without that ever showing up in `trap_focus` or
+        // `armed`, since text composition is tracked independently of
+        // both. Nothing else clears it once this entry is gone: the host
+        // only calls `blur_text` on its own blur/click-elsewhere paths,
+        // never because the router autonomously dismissed the entry the
+        // control lived in (Escape, an outside press, a Tab boundary) —
+        // from the host's perspective, the entry closing *is* what
+        // should have released it. Left set, the stale claim keeps
+        // `decide_key_press`'s fallback reporting every subsequent key
+        // (Tab included) as consumed even once the stack is empty,
+        // silently swallowing the Tab that should have reached native
+        // traversal.
+        if self
+            .text_focus
+            .is_some_and(|node| popped.owned.contains(&node))
+        {
+            self.text_focus = None;
+        }
         Some((popped.node, popped.trigger))
     }
 
@@ -1090,15 +1110,35 @@ impl InputRouter {
     /// leak past an open modal underneath a dismissed popover (the #188
     /// invariant, generalized). Only once the stack is completely empty
     /// does this return `None` for the caller to fall through on.
+    ///
+    /// A non-modal entry that opted out of focus-loss dismissal
+    /// altogether ([`mikui_core::overlay::DismissOn::none`]) is the one
+    /// exception to "dismisses": it stays open, but — since `modal` is
+    /// what actually traps Tab, not `focus_loss_dismisses` — doesn't
+    /// consume the key either, returning `Some(false)` so it reaches the
+    /// host's own native traversal while the entry itself remains on the
+    /// stack, unlike every other case above. Unless a modal is stacked
+    /// somewhere beneath it ([`mikui_core::overlay::OverlayStack::has_modal`]):
+    /// the #188 invariant above still applies to *that* modal even
+    /// though it isn't the one deciding this, so the key is consumed
+    /// (absorbed, not handed to the modal either) instead of leaking
+    /// past it.
     fn decide_tab_press(&mut self, hit_entries: &[HitTestEntry]) -> Option<bool> {
         loop {
             let modal = self.modal_stack.top()?.modal;
             // A non-modal entry that opted *out* of focus-loss dismissal
             // (`DismissOn::none()` — currently no production caller, but
             // part of the contract `decide_tab_press`'s own doc above
-            // claims to implement) must not be dismissed by Tab either:
+            // claims to implement) must not be *dismissed* by Tab either:
             // `focus_loss_dismisses(None)` is exactly "focus left the
             // owned set", which crossing this entry's Tab boundary is.
+            // It must also not *trap* Tab the way a modal does, though —
+            // `OverlayEntry::modal` already separates "traps focus" from
+            // "closes on focus loss" as two independent axes, and this
+            // field only ever speaks to the second one. Staying open
+            // while letting focus leave (consumed: false, nothing
+            // dismissed) is the one combination that keeps both axes
+            // independent.
             let focus_loss_dismisses = self.modal_stack.focus_loss_dismisses(None);
             let owned = self.top_modal_owned();
             let focusable: Vec<NodeId> = hit_entries
@@ -1108,19 +1148,35 @@ impl InputRouter {
                 .collect();
 
             if focusable.is_empty() {
-                if modal || !focus_loss_dismisses {
+                if modal {
                     // Nothing focusable yet, but Tab is still this
-                    // entry's to consume — it must not leak past an open
-                    // modal, and (opted out of focus-loss dismissal)
-                    // must not leak past a still-open non-modal entry
-                    // either, since there's nothing below it to hand the
-                    // key to without popping it first.
+                    // modal's to consume — it must not leak past an open
+                    // modal, since there's nothing below it to hand the
+                    // key to without popping it first (and a modal never
+                    // pops on its own).
                     self.trap_focus = None;
                     return Some(true);
                 }
-                // Non-modal with nothing to cycle through: dismiss and
-                // let whatever is newly topmost (if anything) take this
-                // same Tab.
+                if !focus_loss_dismisses {
+                    self.trap_focus = None;
+                    if self.modal_stack.has_modal() {
+                        // A modal is stacked somewhere beneath this
+                        // entry — letting Tab leak past *this* entry
+                        // would let it leak past that modal too, which
+                        // the #188 invariant never allows regardless of
+                        // what's directly on top. Absorb it here instead
+                        // of handing it further down: this entry isn't
+                        // going to pop itself to make way, and the modal
+                        // below is covered, not topmost, so it never
+                        // gets its own turn to claim the key either.
+                        return Some(true);
+                    }
+                    return Some(false);
+                }
+                // Non-modal with nothing to cycle through, and it does
+                // want to dismiss on focus loss: dismiss and let
+                // whatever is newly topmost (if anything) take this same
+                // Tab.
                 self.dismiss_top();
                 continue;
             }
@@ -1161,17 +1217,27 @@ impl InputRouter {
                     return Some(true);
                 }
                 None => {
+                    // Only reachable non-modal (a modal always wraps
+                    // above instead of producing `None` here).
                     if !focus_loss_dismisses {
-                        // Opted out of focus-loss dismissal: stays open,
-                        // same reasoning as the empty-focusable case
-                        // above — consume rather than cycle back onto
-                        // itself or leak past.
+                        // Opted out of focus-loss dismissal: stays open
+                        // (this Tab crossing its boundary is exactly the
+                        // "focus left the owned set" it declined to
+                        // close on), but doesn't trap Tab the way a
+                        // modal does either — let it fall through, same
+                        // reasoning as the empty-focusable case above
+                        // (including respecting a modal stacked
+                        // beneath).
                         self.trap_focus = None;
-                        return Some(true);
+                        if self.modal_stack.has_modal() {
+                            return Some(true);
+                        }
+                        return Some(false);
                     }
-                    // Non-modal, and this Tab crossed its boundary:
-                    // dismiss and let whatever is newly topmost take it,
-                    // same as the empty-focusable case above.
+                    // Opted into focus-loss dismissal, and this Tab
+                    // crossed its boundary: dismiss and let whatever is
+                    // newly topmost take it, same as the empty-focusable
+                    // case above.
                     self.dismiss_top();
                 }
             }
@@ -3056,6 +3122,60 @@ mod tests {
     }
 
     #[test]
+    fn tab_dismissing_a_non_modal_overlay_also_clears_a_dangling_text_focus_claim() {
+        // A text control inside a popover (e.g. a combobox's own filter
+        // input) holding `text_focus` — composing into it claims every
+        // key, same as any other text field (`decide_key_press`'s own
+        // final fallback). When Tab crosses this popover's own boundary
+        // and dismisses it, the control the host's `focus_text` call
+        // named is gone right along with it; nothing else clears the
+        // claim, since the host only calls `blur_text` on its own
+        // blur/click-elsewhere paths, never because the router
+        // autonomously dismissed the entry the control lived in.
+        let entries = [button_at(
+            10,
+            Rect::new(Point::new(220.0, 220.0), Size::new(40.0, 20.0)),
+        )];
+        let mut router = InputRouter::new();
+        router.push_overlay(
+            NodeId::from_raw(1, 0),
+            popover_rect(),
+            vec![NodeId::from_raw(10, 0)],
+            DismissOn::popover(),
+        );
+        router.focus_text(NodeId::from_raw(10, 0));
+
+        let first = router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert!(first.routed.is_consumed());
+        assert_eq!(router.trapped_focus_node(), Some(NodeId::from_raw(10, 0)));
+
+        let second = router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert!(
+            router.top_modal().is_none(),
+            "the popover must have dismissed"
+        );
+        assert!(
+            !router.is_text_focused(),
+            "the dismissed control's own text-focus claim must not linger"
+        );
+        assert!(
+            !second.routed.is_consumed(),
+            "a stale text-focus claim on a now-gone control must not swallow \
+             the Tab that should fall through to native traversal"
+        );
+    }
+
+    #[test]
     fn shift_tab_dismisses_a_non_modal_overlay_past_its_first_control() {
         let entries = [button_at(
             10,
@@ -3094,6 +3214,11 @@ mod tests {
         // "Tab crossing the owned set is a focus-loss" contract, not a
         // `DismissOn::popover`-only special case — this is the regression
         // guard for that claim.
+        //
+        // Not consumed: `modal` is what traps Tab, not
+        // `focus_loss_dismisses` — those are [`DismissOn`]'s two
+        // independent axes, and an entry that only opted out of the
+        // second one must not start acting like a modal on the first.
         let mut router = InputRouter::new();
         router.push_overlay(
             NodeId::from_raw(1, 0),
@@ -3107,8 +3232,9 @@ mod tests {
             false,
         );
         assert!(
-            tab.routed.is_consumed(),
-            "still open, so Tab must not leak past it to the host"
+            !tab.routed.is_consumed(),
+            "opted out of dismissal, but not modal either — Tab must reach \
+             native traversal, not be trapped"
         );
         assert_eq!(
             router.top_modal(),
@@ -3145,7 +3271,11 @@ mod tests {
             false,
             &entries,
         );
-        assert!(past_last.routed.is_consumed());
+        assert!(
+            !past_last.routed.is_consumed(),
+            "opted out of dismissal, but not modal either — Tab past the \
+             last control must reach native traversal, not be trapped"
+        );
         assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
         assert_eq!(router.take_dismissed(), None);
     }
@@ -3178,9 +3308,61 @@ mod tests {
             false,
             &entries,
         );
-        assert!(shift_tab.routed.is_consumed());
+        assert!(
+            !shift_tab.routed.is_consumed(),
+            "opted out of dismissal, but not modal either — Shift+Tab past \
+             the first control must reach native traversal, not be trapped"
+        );
         assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
         assert_eq!(router.take_dismissed(), None);
+    }
+
+    #[test]
+    fn tab_is_consumed_rather_than_leaking_past_a_modal_stacked_beneath_a_dismiss_on_none_overlay()
+    {
+        // `p`'s own `DismissOn::none()` doesn't want to dismiss, and
+        // isn't modal, so by itself it would let Tab fall through — but
+        // a modal `m` is stacked *beneath* it, and the #188 invariant
+        // (Tab never leaks past an open modal) applies to `m` even
+        // though `p` is the one deciding this, not `m` itself.
+        let entries = [button_at(
+            20,
+            Rect::new(Point::new(220.0, 220.0), Size::new(40.0, 20.0)),
+        )];
+        let mut router = InputRouter::new();
+        router.push_modal(
+            NodeId::from_raw(1, 0),
+            dialog_panel_rect(),
+            vec![NodeId::from_raw(20, 0)],
+        );
+        router.push_overlay(
+            NodeId::from_raw(2, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::none(),
+        );
+
+        let tab = router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert!(
+            tab.routed.is_consumed(),
+            "a modal is stacked beneath this entry — Tab must not leak past it"
+        );
+        assert_eq!(
+            router.top_modal(),
+            Some(NodeId::from_raw(2, 0)),
+            "the DismissOn::none() entry itself still doesn't dismiss"
+        );
+        assert_eq!(router.pop_overlay(), Some(NodeId::from_raw(2, 0)));
+        assert_eq!(
+            router.top_modal(),
+            Some(NodeId::from_raw(1, 0)),
+            "the modal underneath must still be there"
+        );
     }
 
     #[test]

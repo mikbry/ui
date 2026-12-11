@@ -90,7 +90,7 @@ mod tests {
     }
 
     #[test]
-    fn tab_and_back_tab_reach_the_same_dismissal_path_across_four_scenarios() {
+    fn tab_and_back_tab_reach_the_same_dismissal_path_across_five_scenarios() {
         // Table-driven coverage across every scenario this layer can
         // express. Unlike `mikui-wgpu`'s own `InputRouter`, this
         // simpler, caller-drives-everything binding has no
@@ -107,6 +107,7 @@ mod tests {
             NestedPopovers,
             ModalDialogAlone,
             FocusLossPrimitive,
+            NonModalOptedOut,
         }
 
         for scenario in [
@@ -114,6 +115,7 @@ mod tests {
             Scenario::NestedPopovers,
             Scenario::ModalDialogAlone,
             Scenario::FocusLossPrimitive,
+            Scenario::NonModalOptedOut,
         ] {
             for key_code in [KeyCode::Tab, KeyCode::BackTab] {
                 let key = to_core_key(key_code).expect("Tab and BackTab must both map to a Key");
@@ -238,6 +240,38 @@ mod tests {
                             0,
                             "{key_code:?}: must not touch the now-empty stack"
                         );
+                    }
+                    Scenario::NonModalOptedOut => {
+                        // The one case neither this entry's own `modal`
+                        // nor `focus_loss_dismisses` says to trap or
+                        // dismiss on: `DismissOn::none()` (not reachable
+                        // through `OverlayBinding::open`, so pushed
+                        // directly), non-modal, no modal anywhere else
+                        // in the stack either.
+                        let mut stack = OverlayStack::new();
+                        let mut menu = Dropdown::builder().item("x").build();
+                        menu.open();
+                        stack.push(OverlayEntry {
+                            node: NodeId::from_raw(1, 0),
+                            rect: rect(),
+                            owned: vec![],
+                            dismiss: DismissOn::none(),
+                            modal: false,
+                            trigger: Some(popover_trigger),
+                        });
+                        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), popover_trigger);
+
+                        let outcome = binding.handle_key(&mut stack, &mut menu, key);
+                        assert!(
+                            !outcome.consumed,
+                            "{key_code:?}: opted out of dismissal, but not modal either \
+                             — must reach native traversal, not be trapped"
+                        );
+                        assert!(
+                            menu.is_open(),
+                            "{key_code:?}: the entry stays open; it never asked to close"
+                        );
+                        assert_eq!(stack.len(), 1, "{key_code:?}: nothing was popped");
                     }
                 }
             }

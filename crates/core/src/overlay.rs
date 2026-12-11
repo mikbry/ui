@@ -313,6 +313,18 @@ impl OverlayStack {
         self.entries.len()
     }
 
+    /// Whether any entry anywhere in the stack — not only the topmost
+    /// one — is modal. A non-modal entry deciding whether it's safe to
+    /// let a key leave it unconsumed (letting Tab fall through past an
+    /// entry that opted out of focus-loss dismissal, say) needs this:
+    /// the entry it's checking from is never itself modal in that case
+    /// (a modal is handled before this question is even asked), so any
+    /// modal this finds is necessarily stacked *beneath* it, and letting
+    /// the key leak past would let it leak past that modal too.
+    pub fn has_modal(&self) -> bool {
+        self.entries.iter().any(|entry| entry.modal)
+    }
+
     /// Escape always targets the topmost entry, and only that entry — a
     /// lower, covered overlay is inert while anything sits on top of it,
     /// which is exactly how only one dismissal scope stays live at a time.
@@ -424,15 +436,20 @@ pub trait OverlayMenu {
 /// What handling one key decided, from [`OverlayBinding::handle_key`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyOutcome {
-    /// Whether this key belonged to the overlay. `false` means either
-    /// "Escape, but it wasn't actually this entry's turn" or "Tab, and
-    /// this entry doesn't dismiss on focus loss" — every other key this
-    /// method sees is already known to belong to an open menu. Tab that
-    /// *does* dismiss is the one exception in the other direction: it
-    /// reports `false` even though it belonged to this entry, so the
-    /// caller's own native Tab-focus-traversal still runs immediately
-    /// afterward instead of being swallowed (see [`OverlayBinding::
-    /// handle_key`]'s own Tab branch).
+    /// Whether this key belonged to the overlay. `false` means "Escape,
+    /// but it wasn't actually this entry's turn" — every other key this
+    /// method sees is already known to belong to an open menu. Tab is
+    /// the one key where `false` can also mean the key *did* belong to
+    /// this entry: either it dismissed on focus loss (reports `false`
+    /// anyway, so the caller's own native Tab-focus-traversal still runs
+    /// immediately afterward instead of being swallowed), or it opted
+    /// out of dismissal and isn't modal, with no modal entry anywhere
+    /// else in the stack either ([`OverlayStack::has_modal`]) — stays
+    /// open, but doesn't trap Tab, so native traversal runs just the
+    /// same even though nothing closed. A modal (this entry, or one
+    /// stacked beneath an opted-out one) always reports `true` instead,
+    /// regardless of dismissal (see [`OverlayBinding::handle_key`]'s own
+    /// Tab branch).
     pub consumed: bool,
     /// `Some(index)` the one time this key caused the menu to confirm and
     /// close on its own (an activation key — see
@@ -586,10 +603,22 @@ impl OverlayBinding {
                 };
             }
             // Opted out of focus-loss dismissal (not reachable through
-            // `Self::open`) — same "consumed, no reaction" shape as the
-            // Escape branch above.
+            // `Self::open`, which always requests `DismissOn::popover()`
+            // — reachable only by pushing an `OverlayEntry` some other
+            // way, same as `Self::open`'s own doc note on the Escape
+            // branch above). `modal`, not `focus_loss_dismisses`, is
+            // what decides whether Tab traps here:
+            // [`OverlayEntry::modal`] already separates "traps focus"
+            // from "closes on focus loss" as two independent axes. A
+            // modal entry anywhere in the stack — this one, or one
+            // stacked beneath it ([`OverlayStack::has_modal`]) — still
+            // needs Tab to never leak past it even when it isn't the
+            // one making this decision; a stack with no modal in it at
+            // all lets the key fall through to native traversal
+            // instead, same "consumed: false" shape as the dismissing
+            // branch above, just without closing anything.
             return KeyOutcome {
-                consumed: true,
+                consumed: stack.has_modal(),
                 confirmed: None,
                 refocus: None,
             };
@@ -1029,6 +1058,67 @@ mod tests {
         assert_eq!(outcome.refocus, None);
         assert!(menu.is_open(), "the lower entry's menu must stay untouched");
         assert_eq!(stack.len(), 2, "neither entry was popped");
+    }
+
+    #[test]
+    fn handle_key_tab_lets_a_non_modal_opted_out_entry_fall_through_when_nothing_else_needs_to_trap_it(
+    ) {
+        // `DismissOn::none()` isn't reachable through `Self::open`
+        // (always requests `DismissOn::popover()`), so this pushes the
+        // `OverlayEntry` directly under the binding's own node, the same
+        // way the Escape-side tests above cover entries `Self::open`
+        // can't produce.
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        menu.open();
+        stack.push(OverlayEntry {
+            node: node(1),
+            rect: rect(0.0, 0.0, 10.0, 10.0),
+            owned: vec![],
+            dismiss: DismissOn::none(),
+            modal: false,
+            trigger: Some(node(5)),
+        });
+        let binding = OverlayBinding::new(node(1), node(5));
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Tab);
+        assert!(
+            !outcome.consumed,
+            "opted out of dismissal, but not modal either — Tab must reach \
+             native traversal, not be trapped"
+        );
+        assert_eq!(outcome.refocus, None);
+        assert!(
+            menu.is_open(),
+            "the entry stays open; it never asked to close"
+        );
+        assert_eq!(stack.len(), 1, "nothing was popped");
+    }
+
+    #[test]
+    fn handle_key_tab_is_consumed_rather_than_leaking_past_a_modal_stacked_beneath_an_opted_out_entry(
+    ) {
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        menu.open();
+        stack.push(modal_entry(node(1), rect(0.0, 0.0, 300.0, 200.0), vec![]));
+        stack.push(OverlayEntry {
+            node: node(2),
+            rect: rect(0.0, 0.0, 10.0, 10.0),
+            owned: vec![],
+            dismiss: DismissOn::none(),
+            modal: false,
+            trigger: Some(node(5)),
+        });
+        let binding = OverlayBinding::new(node(2), node(5));
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Tab);
+        assert!(
+            outcome.consumed,
+            "a modal is stacked beneath this entry — Tab must not leak past it"
+        );
+        assert!(menu.is_open(), "the entry itself still doesn't dismiss");
+        assert_eq!(stack.len(), 2, "nothing was popped");
     }
 
     #[test]
