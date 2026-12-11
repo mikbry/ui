@@ -726,9 +726,24 @@ impl WgpuLeafMeasure<'_> {
             variations: VariationSettings::empty(),
             synthesis_flags: 0,
         };
-        let runs = self
-            .text_system
-            .layout(content, &spec, max_width_px.map(|w| w.max(1.0)));
+        // #453: no floor here — `self.text_system.layout`'s own wrap path
+        // (`wrap_paragraph_by_width`/`wrap_width_based` in
+        // `mikui_text::composite`) already filters out any non-finite or
+        // non-positive width as "unconstrained" (`w.is_finite() && *w > 0.0`).
+        // A degenerate leaf whose padding alone consumes its entire offered
+        // width reaches this call with `max_width_px == Some(0.0)` (`flex.rs`'s
+        // `Text` arm clamps `inner_avail_width` at `0.0`, never negative) —
+        // flooring that to `Some(1.0)` used to make *this* call wrap
+        // aggressively (many single-character lines) while `tessellate_text`'s
+        // own re-layout of the same stored width took the unfloored `Some(0.0)`
+        // straight to the same filter and got the *other* answer (one
+        // unconstrained line), so the box reserved far more height than the
+        // single line actually painted ever used. Passing `max_width_px`
+        // through unfloored makes this call hit the identical filter
+        // `tessellate_text` hits, so both agree on "no room at all" meaning
+        // one unconstrained line, not a many-line wrap neither side's
+        // rendering ever produces.
+        let runs = self.text_system.layout(content, &spec, max_width_px);
 
         // A single visual line can be split into multiple `LayoutRun`s when
         // a Slug run and a bitmap-fallback run alternate within it (e.g.
@@ -4444,6 +4459,126 @@ mod tests {
              leaving a blank line before whatever follows)",
             t.rect.size.width
         );
+    }
+
+    /// #453: a `Text` leaf whose `px-*`/`border` padding alone exceeds its
+    /// offered width — `mikui_layout::flex`'s `Text` arm clamps
+    /// `inner_avail_width` at `WIDTH_RECOVERY_EPSILON_PX`'s own `.max(0.0)`
+    /// floor, landing at exactly `0.0` once padding has fully consumed the
+    /// box. Before this fix, `measure_sized_text` floored that `Some(0.0)`
+    /// up to `Some(1.0)` before handing it to `self.text_system.layout`,
+    /// which `mikui_text::composite`'s `w.is_finite() && *w > 0.0` filter
+    /// treats as a real (if tiny) constraint — wrapping onto many
+    /// single-character lines and reserving that much height — while
+    /// `tessellate_text`'s own re-layout of the same stored `Some(0.0)`
+    /// (never floored) hit the identical filter and got `None` instead: one
+    /// long unconstrained line. Layout reserved far more vertical space than
+    /// render ever painted into. Scans the whole band from "padding alone
+    /// consumes several times the offered width" up through the boundary
+    /// where `inner_avail_width` stops being clamped at exactly `0.0`, to
+    /// confirm layout's reserved line count and render's re-derived line
+    /// count agree everywhere, not just at one width.
+    #[test]
+    fn a_text_leafs_layout_and_render_time_line_counts_must_agree_at_a_padding_only_width() {
+        use mikui_text::CompositeTextSystem;
+
+        const LATO: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+
+        // `px-6` is 24px of padding per side (48px total) — any viewport
+        // width at or below that leaves `inner_avail_width` clamped at
+        // exactly `0.0` (`mikui_layout::flex::WIDTH_RECOVERY_EPSILON_PX`'s
+        // `.max(0.0)` floor).
+        const PAD_X_TOTAL_PX: f32 = 48.0;
+
+        let check_width = |w: f32, text_system: &CompositeTextSystem| -> (usize, usize) {
+            let core = CoreMikui::new().child(CoreText::new("hello world").class("px-6"));
+            let registry = WgpuRendererRegistry::with_defaults();
+            let options = WalkOptions {
+                viewport: Size::new(w, 600.0),
+                theme: WgpuTheme::default(),
+                text_system,
+                slug_font_id: Some(font_id),
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &HashMap::new(),
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
+            };
+            let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+            let texts = text_primitives(&out.scene);
+            let t = texts[0];
+            let line_height = t.style.line_height_px;
+            let layout_lines = (t.rect.size.height / line_height).round() as usize;
+
+            // Mirrors `tessellate_text`'s own re-layout call exactly: same
+            // spec, same content, same primitive width it was actually given.
+            let spec = LayoutSpec {
+                font_id,
+                font_generation: 0,
+                font_size_px: t.style.font_size_px,
+                line_height_px: line_height,
+                align: map_align(t.style.align),
+                max_lines: None,
+                hinting: HintingMode::None,
+                variations: VariationSettings::empty(),
+                synthesis_flags: 0,
+            };
+            let runs = text_system.layout(&t.content, &spec, Some(t.rect.size.width));
+            let mut baselines: Vec<f32> = Vec::new();
+            for run in &runs {
+                if !baselines
+                    .iter()
+                    .any(|b: &f32| (*b - run.line_y_baseline_px).abs() < f32::EPSILON)
+                {
+                    baselines.push(run.line_y_baseline_px);
+                }
+            }
+            (layout_lines, baselines.len().max(1))
+        };
+
+        // The issue's own repro: a ~40px-wide container, well under `px-6`'s
+        // 48px of total horizontal padding.
+        let (layout_lines, render_lines) = check_width(40.0, &text_system);
+        assert_eq!(
+            render_lines, layout_lines,
+            "at the reported repro width, render's re-layout ({render_lines} \
+             lines) must agree with what layout already reserved \
+             ({layout_lines} lines)"
+        );
+        assert_eq!(
+            layout_lines, 1,
+            "padding alone consuming the whole box (`inner_avail_width == \
+             0.0`) must be treated as unconstrained on both the layout and \
+             render side — one overflowing line, not a many-line wrap \
+             neither side's rendering ever produces"
+        );
+
+        // A band spanning from well below `PAD_X_TOTAL_PX` (padding several
+        // times the offered width) up through the boundary where
+        // `inner_avail_width` stops being clamped at exactly `0.0`.
+        let mut w = 1.0_f32;
+        while w <= PAD_X_TOTAL_PX + 5.0 {
+            let (layout_lines, render_lines) = check_width(w, &text_system);
+            assert_eq!(
+                render_lines, layout_lines,
+                "at viewport width {w}, render-time re-layout decided a \
+                 different line count ({render_lines}) than the layout pass \
+                 already reserved ({layout_lines}) — #453: a `Text` leaf \
+                 whose padding alone exceeds its offered width must agree \
+                 on wrap count between measurement and render"
+            );
+            w += 0.137; // irrational-ish step to hit many fractional widths
+        }
     }
 
     /// #287 acceptance: `mikui_layout` actually understands `flex`/`gap-*`,
