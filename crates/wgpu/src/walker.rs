@@ -2349,25 +2349,30 @@ fn reinset_hairline_dividers_to_rounded_corners(
         let Primitive::Quad(quad) = primitive else {
             continue;
         };
-        // "Spans full width" is `render_text_borders`'s own painted
-        // signature — flush with the row's full leaf width. #513 review
-        // round 9: checked against `inner_rect` (the border-inset
-        // viewport), not the outer `rect` — `LeafMeasure::scroll_area_inset`
-        // now lays a `ScrollArea`'s children out against the viewport's
-        // own width, so a full-width row's divider is flush with
-        // `inner_rect`'s edges, not `rect`'s. Checking the outer `rect`
-        // here (round 8's original formula, correct for that round, since
-        // children still spanned the outer width then) would now always
-        // read `false` — a divider quad narrower than `rect` by `2 *
-        // hairline_px` never matches it — silently turning this whole
-        // function into a no-op and letting round 3's corner-bleed fix
-        // regress.
-        let spans_full_width = (quad.rect.origin.x - inner_rect.origin.x).abs() < 0.5
-            && (quad.rect.width_end() - inner_rect.width_end()).abs() < 0.5;
+        // #536 finding 2: this used to require the quad to *span
+        // `inner_rect`'s full width* before trimming it at all — correct
+        // only when the `ScrollArea` itself has no horizontal padding, so
+        // a row's `border-b` divider is flush with `inner_rect`'s own
+        // edges (round 9's fix, above). A `px-*` container lays its rows
+        // out narrower than `inner_rect` (inset by that padding on top of
+        // the border), so a divider flush with the *padded* content's
+        // edges fails the exact-width match and the whole function
+        // silently no-ops for it — even though, at a scrolled-near
+        // corner, it still reaches well inside the unsafe band.
+        //
+        // Trimming by intersecting the quad's own existing horizontal
+        // span with the safe interior bounds (below) subsumes the old
+        // full-width case instead of special-casing it: a full-width
+        // divider's span already equals `inner_rect`'s, so intersecting
+        // shrinks it exactly as before; a padded, already-narrower
+        // divider only loses whatever sliver of *its own* span still
+        // overlaps the unsafe band, never widening back out to
+        // `inner_rect`'s edges the way re-deriving the rect from
+        // `inner_rect` outright (the old `quad.rect.origin.x =
+        // inner_rect.origin.x + inset` below) would have.
         if quad.stroke.is_some()
             || quad.corner_radii != CornerRadii::all(0.0)
             || quad.rect.size.height > hairline_px * 1.5
-            || !spans_full_width
         {
             continue;
         }
@@ -2389,8 +2394,12 @@ fn reinset_hairline_dividers_to_rounded_corners(
         if inset <= 0.0 {
             continue;
         }
-        quad.rect.origin.x = inner_rect.origin.x + inset;
-        quad.rect.size.width = (inner_rect.size.width - inset * 2.0).max(0.0);
+        let safe_left = inner_rect.origin.x + inset;
+        let safe_right = inner_rect.width_end() - inset;
+        let new_left = quad.rect.origin.x.max(safe_left);
+        let new_right = quad.rect.width_end().min(safe_right);
+        quad.rect.origin.x = new_left;
+        quad.rect.size.width = (new_right - new_left).max(0.0);
     }
 }
 
@@ -5257,6 +5266,184 @@ mod tests {
         );
     }
 
+    /// #536 finding 2: `reinset_hairline_dividers_to_rounded_corners` used
+    /// to require a divider to span `inner_rect`'s *full* width before
+    /// trimming it at all — true for the bare `w-80 h-48` fixture above,
+    /// but a horizontally padded container (`px-1`) lays its rows out
+    /// narrower than `inner_rect` (inset by that padding on top of the
+    /// border), so a divider flush with the *padded* content's own edges
+    /// never matched the exact-width check and the whole function
+    /// silently no-op'd for every quad — even though, at a scrolled-near
+    /// corner, the divider still reaches well inside the unsafe band.
+    /// Mirrors the bare fixture above at the same 35px offset, just with
+    /// `px-1` added to the `ScrollArea` itself.
+    #[test]
+    fn scroll_area_divider_in_a_horizontally_padded_container_no_longer_bleeds_into_the_rounded_corner(
+    ) {
+        let mut area = ScrollArea::new().class("h-48 w-80 px-1");
+        for n in 1..=10 {
+            let class = if n < 10 {
+                "text-sm py-2 border-b"
+            } else {
+                "text-sm py-2"
+            };
+            area = area.child(CoreText::new(format!("Item {n:02}")).class(class));
+        }
+        let core = CoreMikui::new().child(area);
+        let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
+
+        let mut offsets = HashMap::new();
+        offsets.insert(scroll_id, 35.0);
+        let out = walk_with_scroll_offsets(&core, &offsets);
+
+        let scroll_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == scroll_id)
+            .expect("ScrollArea has a layout rect")
+            .rect;
+        let theme = WgpuTheme::default();
+        let border_color = theme.tokens.border;
+
+        let dividers: Vec<_> = out
+            .scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) if q.fill == border_color && q.stroke.is_none() => Some(*q),
+                _ => None,
+            })
+            .collect();
+
+        // Precondition: with `px-1` (4px/side), a row's own divider must
+        // be narrower than the box by more than the hairline-only inset
+        // the bare fixture gets — otherwise this test isn't exercising
+        // the padded case at all, and would pass even with the old,
+        // exact-full-width-only gate still in place.
+        let padded_divider = dividers
+            .iter()
+            .find(|q| q.rect.origin.y - scroll_rect.origin.y < 8.0)
+            .expect(
+                "precondition: at this 35px offset at least one row divider \
+                 must land inside the top 8px corner band",
+            );
+        assert!(
+            padded_divider.rect.origin.x - scroll_rect.origin.x > 1.5,
+            "precondition: the px-1 padding must inset the divider's own \
+             left edge well past the bare hairline-only inset, or this \
+             test doesn't actually exercise a narrower-than-`inner_rect` \
+             divider: {padded_divider:?}, box {scroll_rect:?}"
+        );
+
+        for divider in dividers
+            .iter()
+            .filter(|q| q.rect.origin.y - scroll_rect.origin.y < 8.0)
+        {
+            assert!(
+                divider.rect.origin.x > scroll_rect.origin.x + 1.5,
+                "a divider inside the top corner band must stay clear of \
+                 the box's rounded left corner even though it never \
+                 touched the box's left edge in the first place: \
+                 {divider:?} vs box {scroll_rect:?}"
+            );
+            assert!(
+                divider.rect.width_end() < scroll_rect.width_end() - 1.5,
+                "a divider inside the top corner band must stay clear of \
+                 the box's rounded right corner even though it never \
+                 touched the box's right edge in the first place: \
+                 {divider:?} vs box {scroll_rect:?}"
+            );
+            // #536 finding 2's "never widened" guarantee: the fix must
+            // only ever shrink a divider's own span, never re-derive it
+            // out past whatever (already padding-narrowed) edges it
+            // started at.
+            assert!(
+                divider.rect.origin.x >= scroll_rect.origin.x + 4.0 - 0.01,
+                "the trimmed divider must never start to the left of the \
+                 px-1-padded content's own left edge: {divider:?} vs box \
+                 {scroll_rect:?}"
+            );
+            assert!(
+                divider.rect.width_end() <= scroll_rect.width_end() - 4.0 + 0.01,
+                "the trimmed divider must never end to the right of the \
+                 px-1-padded content's own right edge: {divider:?} vs box \
+                 {scroll_rect:?}"
+            );
+        }
+    }
+
+    /// #536 finding 2, direct unit coverage: a divider narrower than
+    /// `inner_rect` (as a `px-*` container's rows are) only has the one
+    /// edge that actually overlaps the unsafe corner band trimmed —
+    /// never the other, already-safe one, and never re-derived out past
+    /// either of its own original edges. A divider entirely inside the
+    /// safe interior (far from both the top and bottom edge) comes back
+    /// byte-for-byte unchanged.
+    #[test]
+    fn reinset_hairline_dividers_only_trims_the_edge_that_overlaps_the_corner_band() {
+        let inner_rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 50.0));
+        let inner_radius = 8.0;
+        let hairline = 1.0;
+
+        // Flush with the top edge, narrower than `inner_rect` on both
+        // sides (a `px-*`-padded row's own divider) — its left edge (at
+        // x=5) overlaps the unsafe band (`rounded_corner_inset(0, 8) ==
+        // 8`, so the safe interior only starts at x=8), but its right
+        // edge (at x=85) sits well inside it (safe interior ends at
+        // x=92).
+        let padded_divider = Quad {
+            rect: Rect::new(Point::new(5.0, 0.0), Size::new(80.0, hairline)),
+            fill: Color::TRANSPARENT,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        };
+        // Comfortably inside the safe interior both vertically (25px
+        // from either edge, past the 8px `max_radius`) and horizontally
+        // — must not move at all.
+        let interior_divider = Quad {
+            rect: Rect::new(Point::new(10.0, 25.0), Size::new(50.0, hairline)),
+            fill: Color::TRANSPARENT,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        };
+        let interior_before = interior_divider.rect;
+
+        let mut primitives = vec![
+            Primitive::Quad(padded_divider),
+            Primitive::Quad(interior_divider),
+        ];
+        reinset_hairline_dividers_to_rounded_corners(
+            &mut primitives,
+            inner_rect,
+            inner_radius,
+            hairline,
+        );
+
+        let Primitive::Quad(trimmed) = &primitives[0] else {
+            panic!("expected a Quad primitive");
+        };
+        assert!(
+            trimmed.rect.origin.x > 5.0 + 0.01,
+            "the left edge overlaps the unsafe band and must be trimmed \
+             inward: {trimmed:?}"
+        );
+        assert!(
+            (trimmed.rect.width_end() - 85.0).abs() < 0.01,
+            "the right edge already sits inside the safe interior and \
+             must stay exactly where it started, never re-derived out to \
+             a different edge: {trimmed:?}"
+        );
+
+        let Primitive::Quad(unchanged) = &primitives[1] else {
+            panic!("expected a Quad primitive");
+        };
+        assert_eq!(
+            unchanged.rect, interior_before,
+            "a divider entirely inside the safe interior must come back \
+             byte-for-byte unchanged"
+        );
+    }
+
     /// #513 review round 8: content layout and the scroll limit used to
     /// each separately read the outer `rect`'s own height while the
     /// content clip read the border-inset one — at offset `0.0`, the
@@ -5574,6 +5761,157 @@ mod tests {
             bottom_right_corner_center,
             inner_radius,
             thumb_radius,
+            "bottom",
+        );
+    }
+
+    /// #536 finding 1: a `w-80 h-6` `ScrollArea`'s 22px content viewport
+    /// (24px minus the 1px hairline border on each side) is shorter than
+    /// this crate's own 24px `min_thumb_len` default — the bug this round
+    /// found zeroed the corner-clearance margin outright whenever that
+    /// happened, regardless of `corner_radius`, letting the compact
+    /// thumb cover a point like (315.5, 1.5), inside the container's own
+    /// rounded border band. The fix shrinks the thumb below
+    /// `min_thumb_len` instead, preserving real corner clearance.
+    ///
+    /// Containment is checked by sampling points all the way around the
+    /// thumb's own rendered rounded corner against [`rect_contains_rounded`]
+    /// (the same point-in-rounded-rect test real hit-testing uses) —
+    /// not a simplified circle-in-circle distance check: once the margin
+    /// is more than the bare *minimal* amount (as #536's own fix
+    /// intentionally allows, trading a little travel for safety margin
+    /// via a conservative lower-bound estimate — see `scroll_area.rs`'s
+    /// own margin derivation), the thumb's corner center sits past the
+    /// container's own corner center, which a plain distance check would
+    /// wrongly flag even though every point on that corner is still
+    /// provably inside the real rounded-rect boundary.
+    #[test]
+    fn compact_height_scroll_area_scrollbar_thumb_still_clears_rounded_corners() {
+        use crate::types::rect_contains_rounded;
+
+        fn thumb_quad(out: &WalkOutput, theme: &WgpuTheme) -> Quad {
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q)
+                        if q.fill == theme.tokens.border
+                            && q.corner_radii != CornerRadii::all(0.0) =>
+                    {
+                        Some(*q)
+                    }
+                    _ => None,
+                })
+                .expect("a scrollable ScrollArea must paint a thumb quad")
+        }
+
+        fn assert_thumb_corner_clears_inner_boundary(
+            inner_rect: Rect,
+            inner_radius: f32,
+            thumb_rect: Rect,
+            thumb_radius: f32,
+            at_top: bool,
+            label: &str,
+        ) {
+            let corner_center = if at_top {
+                Point::new(
+                    thumb_rect.width_end() - thumb_radius,
+                    thumb_rect.origin.y + thumb_radius,
+                )
+            } else {
+                Point::new(
+                    thumb_rect.width_end() - thumb_radius,
+                    thumb_rect.height_end() - thumb_radius,
+                )
+            };
+            let samples = 400;
+            for i in 0..samples {
+                let theta = i as f32 / samples as f32 * std::f32::consts::TAU;
+                let point = Point::new(
+                    corner_center.x + thumb_radius * theta.cos(),
+                    corner_center.y + thumb_radius * theta.sin(),
+                );
+                assert!(
+                    rect_contains_rounded(inner_rect, CornerRadii::all(inner_radius), point),
+                    "at the {label} scroll extreme the thumb's own rounded \
+                     corner pokes outside the container's inner rounded \
+                     boundary at sampled point {point:?} (corner circle \
+                     center {corner_center:?}, thumb radius {thumb_radius}, \
+                     inner radius {inner_radius}, inner rect {inner_rect:?})"
+                );
+            }
+        }
+
+        let fixture = || {
+            CoreMikui::new().child(
+                ScrollArea::new().class("w-80 h-6").child(
+                    View::new()
+                        .child(CoreText::new("line one"))
+                        .child(CoreText::new("line two"))
+                        .child(CoreText::new("line three"))
+                        .child(CoreText::new("line four"))
+                        .child(CoreText::new("line five")),
+                ),
+            )
+        };
+        let theme = WgpuTheme::default();
+        let corner_radius = theme.scroll_area_container().corner_radius;
+        let hairline = theme.tokens.spacing.stroke_width_hairline;
+        let inner_radius = (corner_radius - hairline).max(0.0);
+
+        let core_top = fixture();
+        let scroll_id = core_top
+            .tree()
+            .get(core_top.tree().root())
+            .unwrap()
+            .children[0];
+        let out_top = walk(&core_top);
+        let scroll_rect = out_top
+            .layouts
+            .iter()
+            .find(|l| l.node == scroll_id)
+            .expect("ScrollArea has a layout rect")
+            .rect;
+        assert!(
+            (scroll_rect.size.height - 24.0).abs() < 0.01,
+            "precondition: h-6 must lay out at 24px, got {}",
+            scroll_rect.size.height
+        );
+        let inner_rect = scroll_rect.inset(Insets::all(hairline));
+        let thumb_top = thumb_quad(&out_top, &theme);
+        assert!(
+            thumb_top.rect.size.height < 24.0 - 2.0 * hairline,
+            "precondition: the thumb must actually be shorter than the full \
+             viewport, or this test isn't exercising a scrollable ScrollArea \
+             at all: {thumb_top:?}"
+        );
+        let thumb_radius_top = SCROLLBAR_TRACK_WIDTH_PX.min(thumb_top.rect.size.height) * 0.5;
+        assert_thumb_corner_clears_inner_boundary(
+            inner_rect,
+            inner_radius,
+            thumb_top.rect,
+            thumb_radius_top,
+            true,
+            "top",
+        );
+
+        let core_bottom = fixture();
+        let scroll_id_bottom = core_bottom
+            .tree()
+            .get(core_bottom.tree().root())
+            .unwrap()
+            .children[0];
+        let mut offsets = HashMap::new();
+        offsets.insert(scroll_id_bottom, 10_000.0);
+        let out_bottom = walk_with_scroll_offsets(&core_bottom, &offsets);
+        let thumb_bottom = thumb_quad(&out_bottom, &theme);
+        let thumb_radius_bottom = SCROLLBAR_TRACK_WIDTH_PX.min(thumb_bottom.rect.size.height) * 0.5;
+        assert_thumb_corner_clears_inner_boundary(
+            inner_rect,
+            inner_radius,
+            thumb_bottom.rect,
+            thumb_radius_bottom,
+            false,
             "bottom",
         );
     }
