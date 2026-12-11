@@ -12,6 +12,50 @@
    instead of drifting from it independently; `crates/web/src/lib.rs`'s
    `styles_css_fallbacks_match_mikui_style_light` test asserts this. */
 @layer mikui-defaults {
+  /* #534: `color-scheme` was never declared anywhere in this file, so a
+     page rendering the dark theme (`.dark` on `<body>`, `WebApp`'s own
+     toggle — see `:where(.dark .text-field)` below) still got the
+     browser's default *light* assumption for native UI chrome it doesn't
+     paint itself: text-selection highlight, scrollbars (where
+     `scrollbar-color` above isn't themed per-element), and native
+     form-control chrome. `:where(.dark)` keys off the exact same ancestor
+     class every other `.dark`-scoped rule in this file already does, so it
+     applies wherever `WebApp` (or a consumer following the same
+     convention) puts that class — body is the documented case, not a
+     requirement this rule hardcodes. No light-mode counterpart: the
+     browser's own un-annotated default already is light, so there's
+     nothing to correct there.
+  */
+  :where(.dark) {
+    color-scheme: dark;
+  }
+
+  /* #534 review: the rule above alone doesn't reach the *viewport's own*
+     scrollbar/UA-chrome color-scheme. The CSS Color Adjustment spec
+     resolves the top-level viewport's used color-scheme from the
+     document's ROOT element (`<html>`), not from `<body>` — unlike
+     `background-color`, which `<body>` propagates to the canvas as a
+     special case, `color-scheme` has no such propagation. `WebApp::
+     apply_theme` (`crates/web/src/app.rs`) only ever toggles `.dark` on
+     `<body>` — `<html>` only ever gets a `ColorTheme` class (an unrelated
+     accent-palette concept), never a light/dark one — so without this,
+     `<html>` stayed `color-scheme: normal` regardless of body's theme,
+     and the page's own outermost scrollbar (when content overflows the
+     viewport) kept rendering light-themed even with the rest of the page
+     dark. `:has()` lets this rule reach `<html>` from `<body>`'s own
+     class without changing where `WebApp` puts it (`:has()` is already an
+     assumed baseline here — shadcn's own `has-[>svg]:px-3` recipe,
+     reproduced verbatim in `examples/shadcn-parity/shadcn.html`, compiles
+     to the same selector). Kept alongside the `:where(.dark)` rule above,
+     not instead of it: `color-scheme` is inherited, so this is redundant
+     with it for ordinary body-dark descendants, but a consumer that puts
+     `.dark` on some other element entirely (no `<body>` ancestor carrying
+     it) still gets this file's component-level coverage from that rule
+     alone. */
+  :where(html:has(body.dark)) {
+    color-scheme: dark;
+  }
+
   :where(.card) {
     background-color: var(--card, oklch(1 0 0));
     color: var(--card-foreground, oklch(0.145 0 0));
