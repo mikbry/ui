@@ -4,6 +4,7 @@ use bevy::app::ScheduleRunnerPlugin;
 use bevy::camera::RenderTarget;
 use bevy::core_pipeline::upscaling::upscaling;
 use bevy::core_pipeline::Core3d;
+use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
@@ -11,15 +12,17 @@ use bevy::render::renderer::{RenderContext, RenderQueue, ViewQuery};
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::render::view::ViewTarget;
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
-use bevy::window::{ExitCondition, PrimaryWindow};
+use bevy::window::{ExitCondition, PrimaryWindow, WindowEvent};
 use bevy::winit::WinitPlugin;
 use mikui_text::CompositeTextSystem;
 use mikui_wgpu::{EmbeddedColorSpace, EmbeddedRenderer, Point, Size, WgpuTheme};
 
 use std::sync::{Arc, Mutex};
 
-use crate::hud::{build_scene, resolve_viewport, HudKey, HudState};
-use crate::smoke::{scene_rendered, verify_artifact, CaptureOutcome, Frame, Smoke, SmokeAction};
+use crate::hud::{build_scene, resolve_viewport, HudEvent, HudKey, HudState};
+use crate::smoke::{
+    hud_rendered, scene_rendered, verify_artifact, CaptureOutcome, Frame, Smoke, SmokeAction,
+};
 
 /// HUD state plus the logical viewport it is laid out for; extracted to the
 /// render world every frame.
@@ -169,17 +172,45 @@ const SMOKE_SIZE: (u32, u32) = (1280, 720);
 const LIGHT_BRIGHT: f32 = 12_000.0;
 const LIGHT_DIM: f32 = 2_500.0;
 
-/// Feed Bevy's input state to the engine-independent HUD module.
+/// Decode one Bevy window event into the engine-independent HUD vocabulary.
+/// `None` for everything the HUD does not care about.
+fn decode(event: &WindowEvent) -> Option<HudEvent> {
+    match event {
+        WindowEvent::CursorMoved(m) => Some(HudEvent::PointerMoved(Point::new(
+            m.position.x,
+            m.position.y,
+        ))),
+        WindowEvent::CursorLeft(_) => Some(HudEvent::PointerLeft),
+        WindowEvent::MouseButtonInput(b)
+            if b.button == MouseButton::Left && b.state == ButtonState::Pressed =>
+        {
+            Some(HudEvent::PrimaryPressed)
+        }
+        WindowEvent::KeyboardInput(k) if k.state == ButtonState::Pressed && !k.repeat => {
+            let key = match k.key_code {
+                KeyCode::ArrowUp => HudKey::Up,
+                KeyCode::ArrowDown => HudKey::Down,
+                KeyCode::Enter => HudKey::Activate,
+                KeyCode::Tab => HudKey::TogglePanel,
+                _ => return None,
+            };
+            Some(HudEvent::Key(key))
+        }
+        _ => None,
+    }
+}
+
+/// Feed Bevy's window events, in arrival order, to the engine-independent
+/// HUD module.
 fn hud_input(
     mut hud: ResMut<Hud>,
+    mut events: MessageReader<WindowEvent>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     smoke: Option<Res<SmokeTarget>>,
 ) {
-    let window = windows.single().ok();
     let offscreen = smoke.is_some().then_some(SMOKE_SIZE);
+    let window = windows.single().ok();
     let Some(viewport) =
         resolve_viewport(window.map(|w| Size::new(w.width(), w.height())), offscreen)
     else {
@@ -187,28 +218,8 @@ fn hud_input(
     };
     hud.viewport = viewport;
     hud.state.elapsed_secs = time.elapsed_secs();
-
-    let pointer = window
-        .and_then(|w| w.cursor_position())
-        .map(|p| Point::new(p.x, p.y));
-    match pointer {
-        Some(p) => {
-            hud.state.pointer_moved(viewport, p);
-            if mouse.just_pressed(MouseButton::Left) {
-                hud.state.pointer_pressed(viewport, p);
-            }
-        }
-        None => hud.state.hovered = None,
-    }
-    for (code, key) in [
-        (KeyCode::ArrowUp, HudKey::Up),
-        (KeyCode::ArrowDown, HudKey::Down),
-        (KeyCode::Enter, HudKey::Activate),
-        (KeyCode::Tab, HudKey::TogglePanel),
-    ] {
-        if keys.just_pressed(code) {
-            hud.state.key(key);
-        }
+    for event in events.read().filter_map(decode) {
+        hud.state.apply(viewport, event);
     }
 }
 
@@ -322,8 +333,12 @@ fn screenshot_smoke(
                         .map_err(|e| format!("convert screenshot: {e}"))
                         .and_then(|img| {
                             let rgba = img.to_rgba8();
-                            if !scene_rendered(rgba.as_raw(), rgba.width(), rgba.height()) {
+                            let (px, w, h) = (rgba.as_raw(), rgba.width(), rgba.height());
+                            if !scene_rendered(px, w, h) {
                                 return Ok(Frame::SceneMissing);
+                            }
+                            if !hud_rendered(px, w, h) {
+                                return Ok(Frame::HudMissing);
                             }
                             img.save(&path)
                                 .map_err(|e| format!("save {path}: {e}"))
@@ -341,5 +356,68 @@ fn screenshot_smoke(
             eprintln!("host-embed-bevy smoke failed: {msg}");
             exit.write(AppExit::error());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    use bevy::input::mouse::MouseButtonInput;
+    use bevy::window::CursorMoved;
+
+    fn key(code: KeyCode, state: ButtonState, repeat: bool) -> WindowEvent {
+        WindowEvent::KeyboardInput(KeyboardInput {
+            key_code: code,
+            logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
+            state,
+            text: None,
+            repeat,
+            window: Entity::PLACEHOLDER,
+        })
+    }
+
+    #[test]
+    fn decodes_window_events_into_hud_events_in_order() {
+        let stream = [
+            WindowEvent::CursorMoved(CursorMoved {
+                window: Entity::PLACEHOLDER,
+                position: Vec2::new(10.0, 20.0),
+                delta: None,
+            }),
+            WindowEvent::MouseButtonInput(MouseButtonInput {
+                button: MouseButton::Left,
+                state: ButtonState::Pressed,
+                window: Entity::PLACEHOLDER,
+            }),
+            key(KeyCode::Enter, ButtonState::Pressed, false),
+            key(KeyCode::ArrowDown, ButtonState::Pressed, false),
+        ];
+        let decoded: Vec<_> = stream.iter().filter_map(decode).collect();
+        assert_eq!(
+            decoded,
+            [
+                HudEvent::PointerMoved(Point::new(10.0, 20.0)),
+                HudEvent::PrimaryPressed,
+                HudEvent::Key(HudKey::Activate),
+                HudEvent::Key(HudKey::Down),
+            ]
+        );
+    }
+
+    #[test]
+    fn releases_repeats_and_other_keys_are_ignored() {
+        assert_eq!(
+            decode(&key(KeyCode::Enter, ButtonState::Released, false)),
+            None
+        );
+        assert_eq!(
+            decode(&key(KeyCode::Enter, ButtonState::Pressed, true)),
+            None
+        );
+        assert_eq!(
+            decode(&key(KeyCode::KeyA, ButtonState::Pressed, false)),
+            None
+        );
     }
 }

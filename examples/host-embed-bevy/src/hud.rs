@@ -40,6 +40,9 @@ pub struct HudState {
     pub panel_visible: bool,
     /// Seconds since start; drives the health-bar bob.
     pub elapsed_secs: f32,
+    /// Last known pointer position (logical px), tracked in event order so a
+    /// press is resolved against where the pointer was *when it happened*.
+    pub pointer: Option<Point>,
 }
 
 impl Default for HudState {
@@ -51,8 +54,20 @@ impl Default for HudState {
             dimmed: false,
             panel_visible: true,
             elapsed_secs: 0.0,
+            pointer: None,
         }
     }
+}
+
+/// One input fact, decoded by the host from its own event stream and applied
+/// strictly in arrival order via [`HudState::apply`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HudEvent {
+    PointerMoved(Point),
+    PointerLeft,
+    /// Primary button pressed at the last known pointer position.
+    PrimaryPressed,
+    Key(HudKey),
 }
 
 /// A keyboard action the host decoded from its own event stream. mikui has
@@ -133,6 +148,28 @@ impl HudState {
             0 => self.spinning = !self.spinning,
             1 => self.dimmed = !self.dimmed,
             _ => {}
+        }
+    }
+
+    /// Apply one event. Hosts feed every event of a frame through this in
+    /// arrival order; batching never changes which row a press or key hits.
+    /// Returns whether the HUD consumed the event.
+    pub fn apply(&mut self, viewport: Size, event: HudEvent) -> bool {
+        match event {
+            HudEvent::PointerMoved(p) => {
+                self.pointer = Some(p);
+                self.pointer_moved(viewport, p)
+            }
+            HudEvent::PointerLeft => {
+                self.pointer = None;
+                self.hovered = None;
+                false
+            }
+            HudEvent::PrimaryPressed => match self.pointer {
+                Some(p) => self.pointer_pressed(viewport, p),
+                None => false,
+            },
+            HudEvent::Key(key) => self.key(key),
         }
     }
 
@@ -387,6 +424,70 @@ mod tests {
         assert!(hud.spinning);
         assert!(hud.key(HudKey::TogglePanel));
         assert!(hud.panel_visible);
+    }
+
+    #[test]
+    fn press_then_move_in_one_batch_activates_the_pressed_row() {
+        let mut hud = HudState::default();
+        let l = HudLayout::new(VIEWPORT);
+        for e in [
+            HudEvent::PointerMoved(center(l.rows[0])),
+            HudEvent::PrimaryPressed,
+            HudEvent::PointerMoved(center(l.rows[1])),
+        ] {
+            hud.apply(VIEWPORT, e);
+        }
+        assert!(!hud.spinning, "row 0 (pressed) toggled");
+        assert!(!hud.dimmed, "row 1 (only hovered afterwards) untouched");
+        assert_eq!(hud.selected, 0);
+        assert_eq!(hud.hovered, Some(1));
+    }
+
+    #[test]
+    fn move_then_press_in_one_batch_activates_the_new_row() {
+        let mut hud = HudState::default();
+        let l = HudLayout::new(VIEWPORT);
+        for e in [
+            HudEvent::PointerMoved(center(l.rows[0])),
+            HudEvent::PointerMoved(center(l.rows[1])),
+            HudEvent::PrimaryPressed,
+        ] {
+            hud.apply(VIEWPORT, e);
+        }
+        assert!(hud.dimmed);
+        assert!(hud.spinning);
+    }
+
+    #[test]
+    fn press_without_a_known_pointer_does_nothing() {
+        let mut hud = HudState::default();
+        assert!(!hud.apply(VIEWPORT, HudEvent::PrimaryPressed));
+        hud.apply(
+            VIEWPORT,
+            HudEvent::PointerMoved(center(HudLayout::new(VIEWPORT).rows[0])),
+        );
+        hud.apply(VIEWPORT, HudEvent::PointerLeft);
+        assert!(!hud.apply(VIEWPORT, HudEvent::PrimaryPressed));
+        assert!(hud.spinning);
+    }
+
+    #[test]
+    fn activate_then_down_in_one_batch_activates_the_old_row() {
+        let mut hud = HudState::default();
+        hud.apply(VIEWPORT, HudEvent::Key(HudKey::Activate));
+        hud.apply(VIEWPORT, HudEvent::Key(HudKey::Down));
+        assert!(!hud.spinning, "Enter hit row 0 before Down moved on");
+        assert!(!hud.dimmed);
+        assert_eq!(hud.selected, 1);
+    }
+
+    #[test]
+    fn down_then_activate_in_one_batch_activates_the_new_row() {
+        let mut hud = HudState::default();
+        hud.apply(VIEWPORT, HudEvent::Key(HudKey::Down));
+        hud.apply(VIEWPORT, HudEvent::Key(HudKey::Activate));
+        assert!(hud.dimmed);
+        assert!(hud.spinning);
     }
 
     #[test]
