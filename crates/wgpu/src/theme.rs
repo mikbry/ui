@@ -2307,12 +2307,20 @@ impl WgpuTheme {
                 focus_ring_color: self.tokens.primary_ring,
                 disabled_backdrop: self.tokens.card_fill,
             },
+            // #529: shadcn's real Destructive button has no border in any
+            // state, same as Default (#506 round 7) — `.btn.parity-btn {
+            // border: none; ... }` is the base rule for every variant,
+            // only `.btn-outline.parity-btn` adds one. `idle_stroke`/
+            // `active_stroke` previously painted a visible destructive-
+            // colored border anyway (`render_button`/`button_with` draw
+            // `style.*_stroke` unconditionally). `Color::TRANSPARENT`
+            // mirrors `Default`'s/`Link`'s own borderless convention.
             ButtonVariant::Destructive => ButtonStyle {
                 idle_fill: self.tokens.destructive.multiply_alpha(0.6),
-                idle_stroke: self.tokens.destructive,
+                idle_stroke: Color::TRANSPARENT,
                 idle_label: self.tokens.destructive_foreground,
                 active_fill: self.tokens.destructive,
-                active_stroke: self.tokens.destructive_foreground,
+                active_stroke: Color::TRANSPARENT,
                 active_label: self.tokens.destructive_foreground,
                 corner_radius,
                 stroke_width,
@@ -2398,9 +2406,16 @@ impl WgpuTheme {
                     disabled_backdrop: self.tokens.card_fill,
                 }
             }
+            // #529: shadcn's real Secondary button has no border in any
+            // state, same as Default (#506 round 7) — `.btn.parity-btn {
+            // border: none; ... }` is the base rule for every variant,
+            // only `.btn-outline.parity-btn` adds one. `idle_stroke`/
+            // `active_stroke` previously painted a visible border-colored
+            // ring anyway. `Color::TRANSPARENT` mirrors `Default`'s/
+            // `Link`'s own borderless convention.
             ButtonVariant::Secondary => ButtonStyle {
                 idle_fill: self.tokens.button_secondary_idle_fill,
-                idle_stroke: self.tokens.border.with_alpha(0.24),
+                idle_stroke: Color::TRANSPARENT,
                 idle_label: self.tokens.surface_foreground,
                 // #509: real shadcn's own `Secondary` recipe, verified
                 // against the pinned SHA's actual source, is `bg-secondary
@@ -2423,7 +2438,7 @@ impl WgpuTheme {
                 // *and*, in light theme specifically, #504's silently-
                 // inherited-dark-palette value on top of that.
                 active_fill: self.tokens.button_secondary_idle_fill.multiply_alpha(0.8),
-                active_stroke: self.tokens.border.with_alpha(0.24),
+                active_stroke: Color::TRANSPARENT,
                 active_label: self.tokens.surface_foreground,
                 corner_radius: corner_radius.max(self.tokens.spacing.radius_compact),
                 stroke_width,
@@ -2431,12 +2446,23 @@ impl WgpuTheme {
                 focus_ring_color: self.tokens.primary_ring,
                 disabled_backdrop: self.tokens.card_fill,
             },
+            // #529: shadcn's real Ghost button has no border in any state,
+            // same as Default (#506 round 7) — `.btn.parity-btn { border:
+            // none; ... }` is the base rule for every variant, only
+            // `.btn-outline.parity-btn` adds one. `idle_stroke` previously
+            // painted a visible border-colored ring, and `active_stroke`
+            // painted `primary_ring` (the same wrong token family #506
+            // round 7 fixed for `Default`'s own `active_stroke`) anyway.
+            // `Color::TRANSPARENT` mirrors `Default`'s/`Link`'s own
+            // borderless convention; `focus_ring_color` (still
+            // `primary_ring`, unchanged) is the separate field that paints
+            // the real focus ring, so this loses no focus-visible affordance.
             ButtonVariant::Ghost => ButtonStyle {
                 idle_fill: self.tokens.button_ghost_idle_fill,
-                idle_stroke: self.tokens.border.with_alpha(0.22),
+                idle_stroke: Color::TRANSPARENT,
                 idle_label: self.tokens.muted_foreground.with_alpha(1.0),
                 active_fill: self.tokens.button_ghost_active_fill,
-                active_stroke: self.tokens.primary_ring,
+                active_stroke: Color::TRANSPARENT,
                 // Ghost keeps a dark active fill, so the label must stay on
                 // a light token — `surface` would collapse to dark-on-dark
                 // (the collapsed explorer toggle's "+" becomes unreadable).
@@ -2870,6 +2896,54 @@ mod tests {
         assert_ne!(
             default.idle_fill, outline.idle_fill,
             "Default and Outline should resolve to different idle fills"
+        );
+    }
+
+    /// #529: real shadcn's `.btn.parity-btn { border: none; ... }` is the
+    /// base rule for every variant — only `.btn-outline.parity-btn` adds
+    /// `border: 1px solid var(--border)`. `Default` and `Link` already got
+    /// this right (`Color::TRANSPARENT`, #506 round 7); `Destructive`/
+    /// `Secondary`/`Ghost` each painted a visible `idle_stroke`/
+    /// `active_stroke` anyway, relying on the color's own alpha to make it
+    /// invisible instead of being an actual sentinel.
+    #[test]
+    fn button_style_borderless_variants_have_transparent_strokes() {
+        let theme = WgpuTheme::default();
+        for variant in [
+            ButtonVariant::Default,
+            ButtonVariant::Destructive,
+            ButtonVariant::Secondary,
+            ButtonVariant::Ghost,
+            ButtonVariant::Link,
+        ] {
+            let style = theme.button_style(variant, ButtonSize::Default);
+            assert_eq!(
+                style.idle_stroke,
+                Color::TRANSPARENT,
+                "button_style({variant:?})'s idle_stroke must be transparent — \
+                 real shadcn paints no border on this variant"
+            );
+            assert_eq!(
+                style.active_stroke,
+                Color::TRANSPARENT,
+                "button_style({variant:?})'s active_stroke must be transparent — \
+                 real shadcn paints no border on this variant"
+            );
+        }
+    }
+
+    /// #529: `Outline` is the one variant real shadcn *does* give a
+    /// border (`.btn-outline.parity-btn { border: 1px solid var(--border);
+    /// }`) — the borderless-variant sweep just above must not have swept
+    /// this one up too.
+    #[test]
+    fn button_style_outline_still_has_a_visible_stroke() {
+        let theme = WgpuTheme::default();
+        let outline = theme.button_style(ButtonVariant::Outline, ButtonSize::Default);
+        assert_ne!(
+            outline.idle_stroke,
+            Color::TRANSPARENT,
+            "Outline's idle_stroke must stay visible, unlike the borderless variants"
         );
     }
 
