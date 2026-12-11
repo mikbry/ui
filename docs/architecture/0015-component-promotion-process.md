@@ -398,31 +398,42 @@ reaches this backend at all, so there is no other size signal to use),
 each followed by a `[page/total_pages]` `Line::ScrollIndicator`, with
 PageUp/PageDown stepping between pages.
 
-Scroll position (`ConsoleApp::scroll_page`) is host-side view state,
+Scroll position (`ConsoleApp::scroll_pages`) is host-side view state,
 never tree data — same `NodeKind::ScrollArea` doc-comment rule
-`mkui-wgpu`'s own `HashMap<NodeId, f32>` offsets already follow — but
-unlike `mkui-wgpu`'s per-`NodeId` map, it is a single global page index
-every `ScrollArea` in the tree pages through in lockstep. The console
-has no focus/hit-testing model to route PageUp/PageDown to one
-`ScrollArea` among several the way a mouse-wheel event's hit test
-does for `mkui-wgpu`, and designing one is meaningfully bigger than
-this issue (`mkui-wgpu`'s own equivalent per-area routing design is
-still only partially done — drag/keyboard/gamepad on the promoted
-component is #335). A single global cursor is exactly right for the
-common case this issue and #328 both ship against — the whole page
-wrapped in one root-spanning `ScrollArea` — and a defensible default
-otherwise; independent per-area console scroll focus is deferred,
-tracked as #345.
+`mkui-wgpu`'s own `HashMap<NodeId, f32>` offsets already follow.
+#337 shipped it as a single global page index every `ScrollArea` in
+the tree paged through in lockstep — exactly right for the common case
+this issue and #328 both ship against, the whole page wrapped in one
+root-spanning `ScrollArea`, and a defensible default otherwise, but
+wrong once a tree has more than one: two siblings advanced together,
+with no way to reach a later page of one without also paging every
+other. #345 replaces the single cursor with one page per top-level
+`ScrollArea` (indexed by its ordinal tree-walk position) plus a
+`focused_scroll_area` index PageUp/PageDown route to exclusively.
+Rather than a separate hit-testing model the way `mkui-wgpu`'s own
+mouse-wheel routing works, scroll focus extends the console's existing
+unified selection cursor: every `Selectable` carries the ordinal of
+the top-level `ScrollArea` it lives inside (`None` outside every one),
+and moving the cursor onto one via Up/Down/Left/Right moves scroll
+focus there too, so navigation and PageUp/PageDown never disagree
+about which area is "current." Tab/Shift-Tab cycle focus explicitly,
+independent of the cursor — the only way to reach a `ScrollArea` with
+no interactive controls of its own (`mkui-wgpu`'s own equivalent
+per-area routing design is still only partially done — drag/keyboard/
+gamepad on the promoted component is the separately-tracked #335).
 
 A `Button`/`MenuList` item/`TextField` on a page that isn't currently
 shown is excluded from the console's unified keyboard-selection cursor
 entirely (`crate::components::push_scroll_area_lines` only copies a
 window's own controls into the real `selectables` list, remapping
 their indices) — a hidden control must not be reachable by Up/Down any
-more than a hidden `Line` is visible. `Mkui::build_layout` clamps both
-`ConsoleApp::scroll_page` and `selected_index` back into range against
-the just-rebuilt content every time, since paging can shrink either
-bound out from under an already-advanced cursor.
+more than a hidden `Line` is visible. `Mkui::build_layout` clamps
+every tracked `ScrollArea`'s own page (`ConsoleApp::
+clamp_all_scroll_pages`, not just the focused one), the focus index
+itself, and `selected_index` back into range against the just-rebuilt
+content every time, since paging — or the tree's own `ScrollArea`
+count changing — can shrink any of those bounds out from under an
+already-advanced cursor.
 
 A `ScrollArea` nested inside another one's window renders its full
 flattened content transparently — exactly the plain-`View` pass-

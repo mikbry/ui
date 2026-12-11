@@ -37,6 +37,12 @@ pub struct Mikui {
     /// (#337 review follow-up) rather than re-derived from `self.layout`'s
     /// `Line`s on demand.
     has_scroll_area: bool,
+    /// How many top-level `ScrollArea`s the last `build_layout()` walked
+    /// (#345) — `has_scroll_area` alone can't tell "one" from "several,"
+    /// but Tab/Shift-Tab (scroll-focus cycling) and the footer's own hint
+    /// for them only make sense once there is more than one to switch
+    /// between.
+    scroll_area_count: usize,
     /// #312: whether the currently-selected row is in typed-input edit
     /// mode. A `TextField` can't just read arrow keys as "type into
     /// me" — Up/Down/Left/Right are this loop's existing navigation
@@ -69,6 +75,7 @@ impl Mikui {
             layout: Vec::new(),
             selectables: Vec::new(),
             has_scroll_area: false,
+            scroll_area_count: 0,
             editing: false,
         })
     }
@@ -84,6 +91,7 @@ impl Mikui {
             layout: Vec::new(),
             selectables: Vec::new(),
             has_scroll_area: false,
+            scroll_area_count: 0,
             editing: false,
         })
     }
@@ -122,6 +130,9 @@ impl Mikui {
             .position(|s| matches!(s, Selectable::MenuItem(item) if item.initial))
             .unwrap_or(0);
         self.app.set_selected_index(seed);
+        // #345: start scroll focus on whichever top-level `ScrollArea` (if
+        // any) the seeded selection lands in, rather than always area 0.
+        self.sync_focused_scroll_area();
 
         self.app.renderer().enter_alt_screen()?;
 
@@ -173,9 +184,15 @@ impl Mikui {
                     }
                     KeyCode::Left | KeyCode::Up => {
                         self.app.select_prev(self.selectables.len());
+                        // #345: arrow-key navigation moves scroll focus
+                        // along with the cursor once it lands inside a
+                        // different top-level `ScrollArea` — see this
+                        // method's own doc.
+                        self.sync_focused_scroll_area();
                     }
                     KeyCode::Right | KeyCode::Down => {
                         self.app.select_next(self.selectables.len());
+                        self.sync_focused_scroll_area();
                     }
                     KeyCode::Enter => match self.selectables.get(self.app.selected_index()) {
                         Some(Selectable::TextField(field)) if !field.disabled => {
@@ -190,6 +207,21 @@ impl Mikui {
                     }
                     KeyCode::PageUp => {
                         self.app.scroll_page_up();
+                        self.build_layout();
+                    }
+                    // #345: explicit scroll-focus cycling, independent of
+                    // the selection cursor — the only way to reach a
+                    // `ScrollArea` with no interactive controls of its own
+                    // (e.g. a scrollable log/text pane), and a quick jump
+                    // between areas without walking every control in
+                    // between. Tab was free: this run loop never read it
+                    // before #345.
+                    KeyCode::Tab => {
+                        self.app.focus_next_scroll_area(self.scroll_area_count);
+                        self.build_layout();
+                    }
+                    KeyCode::BackTab => {
+                        self.app.focus_prev_scroll_area(self.scroll_area_count);
                         self.build_layout();
                     }
                     KeyCode::Char('q') | KeyCode::Esc => break,
@@ -268,6 +300,30 @@ impl Mikui {
         // itself lives in `self.app`, not in the rebuilt `self.selectables`,
         // so this refresh does not reset it.
         self.build_layout();
+    }
+
+    /// Move the console's per-area scroll focus (#345) onto whichever
+    /// top-level `ScrollArea` the currently-selected control lives inside,
+    /// extending the existing unified selection cursor to double as the
+    /// `ScrollArea` focus model: PageUp/PageDown already target whatever
+    /// `ConsoleApp::focused_scroll_area` says, so moving the cursor onto a
+    /// control inside a *different* `ScrollArea` must move that too, or
+    /// Up/Down navigation and PageUp/PageDown scrolling would silently
+    /// disagree about which area is "current." A no-op when the selection
+    /// sits outside every `ScrollArea` (`Selectable::scroll_area` is
+    /// `None`) — scroll focus then simply stays wherever it last was,
+    /// rather than resetting to some arbitrary default; Tab/Shift-Tab (see
+    /// `run`'s own `KeyCode::Tab`/`KeyCode::BackTab` arms) are the explicit
+    /// way to reach an area the cursor can't, e.g. one with no interactive
+    /// controls of its own.
+    fn sync_focused_scroll_area(&mut self) {
+        if let Some(area) = self
+            .selectables
+            .get(self.app.selected_index())
+            .and_then(Selectable::scroll_area)
+        {
+            self.app.set_focused_scroll_area(area);
+        }
     }
 
     /// Whether Left/Right should adjust the currently-selected row's own
@@ -384,13 +440,23 @@ impl Mikui {
 
     fn build_layout(&mut self) {
         let (_, height) = self.app.renderer().size();
-        let (layout, selectables, stats) =
-            build_layout_for_height(self.core.tree(), self.app.scroll_page(), height);
-        self.app.clamp_scroll_page(stats.max_total_pages);
+        let (layout, selectables, stats) = build_layout_for_height(
+            self.core.tree(),
+            self.app.scroll_pages(),
+            self.app.focused_scroll_area(),
+            height,
+        );
+        // #345: clamp every tracked area's own page (not just the focused
+        // one — `clamp_scroll_page` alone would let a non-focused area's
+        // page run away) and the focus index itself, in case the tree's
+        // own `ScrollArea` count shrank out from under it.
+        self.app.clamp_all_scroll_pages(&stats.total_pages_per_area);
+        self.app.clamp_focused_scroll_area(stats.scroll_area_count);
         self.app.clamp_selected_index(selectables.len());
         self.layout = layout;
         self.selectables = selectables;
         self.has_scroll_area = stats.scroll_area_count > 0;
+        self.scroll_area_count = stats.scroll_area_count;
     }
 
     /// React to the terminal having resized since the last frame (#337
@@ -579,6 +645,12 @@ impl Mikui {
                 }
                 if self.has_scroll_area() {
                     parts.push("PgUp/PgDn: Scroll");
+                    // #345: Tab/Shift-Tab only mean anything once there is
+                    // more than one top-level `ScrollArea` to switch scroll
+                    // focus between.
+                    if self.scroll_area_count > 1 {
+                        parts.push("Tab: Switch area");
+                    }
                 }
                 parts.push("q: Quit");
                 parts.join(" | ")
@@ -652,7 +724,12 @@ fn scroll_window_lines(height: u16, non_scroll_lines: usize, scroll_area_count: 
 /// stole rows a fixed-size page assumed it had, overflowing the terminal.
 fn build_layout_for_height(
     tree: &mikui_runtime::AppTree,
-    scroll_page: usize,
+    // One entry per top-level `ScrollArea`, in tree-walk order (#345) — the
+    // page each independently shows. An index missing an entry (a brand
+    // new area this walk, or a single-area tree's index 0 before the first
+    // page-down) falls back to page 0, same as `ScrollWindow`'s own doc.
+    scroll_pages: &[usize],
+    focused_scroll_area: usize,
     height: u16,
 ) -> (Vec<Line>, Vec<Selectable>, crate::components::ScrollStats) {
     let mut probe_layout = Vec::new();
@@ -664,6 +741,7 @@ fn build_layout_for_height(
         ScrollWindow {
             page: 0,
             page_lines: usize::MAX,
+            ..ScrollWindow::default()
         },
     );
     let non_scroll_lines = probe_layout
@@ -675,8 +753,10 @@ fn build_layout_for_height(
     let mut layout = Vec::new();
     let mut selectables = Vec::new();
     let scroll = ScrollWindow {
-        page: scroll_page,
+        page: 0,
         page_lines,
+        pages: scroll_pages,
+        focused_area: focused_scroll_area,
     };
     let stats = walk_tree(tree, &mut layout, &mut selectables, scroll);
     (layout, selectables, stats)
@@ -706,8 +786,18 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         Line::Muted(text) => Some(text.clone().dark_grey()),
         Line::CardTop => Some(card_border_row(true).dark_grey()),
         Line::CardBottom => Some(card_border_row(false).dark_grey()),
-        Line::ScrollIndicator { page, total_pages } => {
-            Some(format!("[{page}/{total_pages}]").dark_grey())
+        Line::ScrollIndicator {
+            page,
+            total_pages,
+            focused,
+        } => {
+            // #345: the same "> "/"  " leading-marker convention
+            // `Line::MenuListItem` already uses for the selection cursor —
+            // legible without relying on color, and truthful even in a
+            // tree with just one `ScrollArea` (it's trivially always the
+            // focused one there).
+            let marker = if *focused { "> " } else { "  " };
+            Some(format!("{marker}[{page}/{total_pages}]").dark_grey())
         }
         // Documented stub (#196): no sixel/kitty-graphics support here, so
         // an `Image` node's terminal-native visual cue is a bracketed
@@ -1433,6 +1523,7 @@ mod tests {
             style: mikui_runtime::ResolvedStyle::default(),
             disabled: false,
             dimmed: true,
+            scroll_area: None,
         };
 
         let plain = button_styled_content(&button, true);
@@ -1455,6 +1546,7 @@ mod tests {
             style: mikui_runtime::ResolvedStyle::default(),
             disabled: false,
             dimmed: false,
+            scroll_area: None,
         };
         let plain = button_styled_content(&button, false);
         let content = dim_if(plain.clone(), button.dimmed);
@@ -1820,6 +1912,7 @@ mod tests {
             disabled: true,
             invalid: false,
             dimmed: false,
+            scroll_area: None,
         };
         for selected in [true, false] {
             let styled = text_field_styled_content(&field, selected, false);
@@ -1838,6 +1931,7 @@ mod tests {
             disabled: false,
             invalid: true,
             dimmed: false,
+            scroll_area: None,
         };
         let styled = text_field_styled_content(&field, false, false);
         assert!(
@@ -1857,6 +1951,7 @@ mod tests {
             disabled: false,
             invalid: false,
             dimmed: false,
+            scroll_area: None,
         };
         let styled = text_field_styled_content(&field, false, false);
         assert!(styled.content().contains("Email"));
@@ -1872,6 +1967,7 @@ mod tests {
             disabled: false,
             invalid: false,
             dimmed: false,
+            scroll_area: None,
         };
         let editing = text_field_styled_content(&field, true, true);
         let not_editing = text_field_styled_content(&field, true, false);
@@ -1891,6 +1987,7 @@ mod tests {
             disabled: false,
             invalid: false,
             dimmed: false,
+            scroll_area: None,
         };
         let editing = text_field_styled_content(&field, true, true);
         assert_eq!(editing.content(), "[a\u{2588}c]");
@@ -2098,7 +2195,8 @@ mod tests {
         );
 
         let height: u16 = 24;
-        let (layout, _selectables, _stats) = build_layout_for_height(app.core.tree(), 0, height);
+        let (layout, _selectables, _stats) =
+            build_layout_for_height(app.core.tree(), &[], 0, height);
 
         // `render()` starts printing content at row 2 (the top margin);
         // every `Line` after that takes exactly one row (none of
@@ -2109,6 +2207,211 @@ mod tests {
             "content rows ({content_rows}) must not exceed the terminal's \
              {height} rows once the 2-line heading above the ScrollArea is \
              accounted for in its page budget"
+        );
+    }
+
+    // ---- #345: per-area console scroll focus ----
+
+    /// Every `Line::ScrollIndicator` in `app.layout`, in tree-walk order, as
+    /// `(page, total_pages, focused)` — sees through `Line::Dimmed` the same
+    /// way `scroll_indicator_total_pages` does.
+    fn scroll_indicators(app: &Mikui) -> Vec<(usize, usize, bool)> {
+        app.layout
+            .iter()
+            .filter_map(|l| {
+                let indicator = match l {
+                    Line::Dimmed(inner) => inner.as_ref(),
+                    other => other,
+                };
+                match indicator {
+                    Line::ScrollIndicator {
+                        page,
+                        total_pages,
+                        focused,
+                    } => Some((*page, *total_pages, *focused)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    fn two_sibling_scroll_areas_with_25_rows_each() -> Mikui {
+        let mut area_a = mikui_core::components::ScrollArea::new();
+        let mut area_b = mikui_core::components::ScrollArea::new();
+        for i in 0..25 {
+            area_a = area_a.child(CoreButton::new(format!("A{i}")));
+            area_b = area_b.child(CoreButton::new(format!("B{i}")));
+        }
+        Mikui::new()
+            .expect("init mikui-console")
+            .child(area_a)
+            .child(area_b)
+    }
+
+    #[test]
+    fn page_down_only_advances_the_focused_top_level_scroll_area() {
+        let mut app = two_sibling_scroll_areas_with_25_rows_each();
+        app.build_layout();
+        assert_eq!(
+            app.scroll_area_count, 2,
+            "both sibling ScrollAreas must be detected"
+        );
+
+        let indicators = scroll_indicators(&app);
+        assert_eq!(
+            indicators
+                .iter()
+                .map(|(page, ..)| *page)
+                .collect::<Vec<_>>(),
+            vec![1, 1],
+            "both areas start on their own page 1"
+        );
+        assert_eq!(
+            indicators
+                .iter()
+                .map(|(.., focused)| *focused)
+                .collect::<Vec<_>>(),
+            vec![true, false],
+            "scroll focus defaults to the first top-level ScrollArea (ordinal 0), \
+             matching #337's old single-area assumption"
+        );
+
+        let area_b_labels_before: Vec<String> = app
+            .selectables
+            .iter()
+            .filter(|s| s.scroll_area() == Some(1))
+            .map(|s| s.label().to_string())
+            .collect();
+
+        // PageDown with no selection change: focus is still on area 0, so
+        // only its page must move — area 1's own page (and content) must
+        // stay exactly where it was, the whole point of #345 over #337's
+        // lockstep paging.
+        app.app.scroll_page_down();
+        app.build_layout();
+        let indicators = scroll_indicators(&app);
+        assert_eq!(
+            indicators
+                .iter()
+                .map(|(page, ..)| *page)
+                .collect::<Vec<_>>(),
+            vec![2, 1],
+            "PageDown must advance only the focused area's page"
+        );
+        let area_b_labels_after: Vec<String> = app
+            .selectables
+            .iter()
+            .filter(|s| s.scroll_area() == Some(1))
+            .map(|s| s.label().to_string())
+            .collect();
+        assert_eq!(
+            area_b_labels_before, area_b_labels_after,
+            "the non-focused sibling area's own content must not have paged at all"
+        );
+    }
+
+    #[test]
+    fn tab_and_shift_tab_cycle_scroll_focus_and_page_down_follows_it() {
+        let mut app = two_sibling_scroll_areas_with_25_rows_each();
+        app.build_layout();
+
+        app.app.focus_next_scroll_area(app.scroll_area_count);
+        app.build_layout();
+        assert_eq!(
+            scroll_indicators(&app)
+                .iter()
+                .map(|(.., focused)| *focused)
+                .collect::<Vec<_>>(),
+            vec![false, true],
+            "Tab must move scroll focus to the next top-level ScrollArea"
+        );
+
+        // With focus now on area 1, PageDown must advance *its* page, not
+        // area 0's (which stays parked on page 1 the whole test).
+        app.app.scroll_page_down();
+        app.build_layout();
+        assert_eq!(
+            scroll_indicators(&app)
+                .iter()
+                .map(|(page, ..)| *page)
+                .collect::<Vec<_>>(),
+            vec![1, 2],
+            "PageDown must follow Tab's focus change onto area 1"
+        );
+
+        app.app.focus_prev_scroll_area(app.scroll_area_count);
+        app.build_layout();
+        assert_eq!(
+            scroll_indicators(&app)
+                .iter()
+                .map(|(.., focused)| *focused)
+                .collect::<Vec<_>>(),
+            vec![true, false],
+            "Shift-Tab must move scroll focus back to the previous ScrollArea"
+        );
+    }
+
+    #[test]
+    fn moving_the_selection_cursor_into_a_different_scroll_area_moves_focus_there_too() {
+        // Small enough that every control fits on one page — this test is
+        // about cursor-driven focus-follow, not pagination.
+        let app = Mikui::new()
+            .expect("init mikui-console")
+            .child(mikui_core::components::ScrollArea::new().child(CoreButton::new("A")));
+        let mut app =
+            app.child(mikui_core::components::ScrollArea::new().child(CoreButton::new("B")));
+        app.build_layout();
+        assert_eq!(app.selectables.len(), 2, "one Button per ScrollArea");
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            0,
+            "starts on area 0's default"
+        );
+
+        app.app.set_selected_index(1);
+        app.sync_focused_scroll_area();
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            1,
+            "moving the cursor onto area 1's own Button must move scroll focus there"
+        );
+
+        app.app.set_selected_index(0);
+        app.sync_focused_scroll_area();
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            0,
+            "moving back onto area 0's Button must move focus back"
+        );
+    }
+
+    #[test]
+    fn a_control_outside_every_scroll_area_leaves_scroll_focus_where_it_was() {
+        let app = Mikui::new()
+            .expect("init mikui-console")
+            .child(mikui_core::components::ScrollArea::new().child(CoreButton::new("Inside")));
+        let mut app = app.child(CoreButton::new("Outside"));
+        app.build_layout();
+
+        let outside_index = app
+            .selectables
+            .iter()
+            .position(|s| s.label() == "Outside")
+            .expect("the outside Button must be a selectable");
+        assert_eq!(
+            app.selectables[outside_index].scroll_area(),
+            None,
+            "a Button outside every ScrollArea must not be tagged with one"
+        );
+
+        app.app.set_focused_scroll_area(0);
+        app.app.set_selected_index(outside_index);
+        app.sync_focused_scroll_area();
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            0,
+            "landing on a control outside every ScrollArea must not reset scroll \
+             focus — it has nowhere sensible to reset it to"
         );
     }
 
