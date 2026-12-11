@@ -344,10 +344,11 @@ int main() {
 ```
 
 ✅ Declarative parent-child wiring and utility-class styling (`px-4 py-2 rounded-lg`)
-in one call — no separate widget-reparenting or `show()` step. Qt's own
-boilerplate (QObject-derived classes, moc, signal/slot setup) grows sharply
-past a one-off lambda; this snapshot isn't claiming fewer lines, just an
-honest side-by-side.
+in one call — no separate widget-reparenting or `show()` step. Qt keeps this
+particular example lean since `connect()` accepts a plain lambda; the
+QObject-derived-class + moc boilerplate only shows up once you need a
+*custom* signal, not for consuming existing ones. This snapshot isn't
+claiming fewer lines, just an honest side-by-side.
 
 ---
 
