@@ -592,6 +592,20 @@ struct CacheKey {
     /// it after `WalkOptions::blend_space` changes would replay colors
     /// baked for the wrong renderer.
     blend_space: BlendSpace,
+    /// #558 vibrancy review round 11: a disabled control over a
+    /// translucent backdrop emits different primitives depending on
+    /// [`WalkOptions::supports_disabled_layers`] — a `Primitive::PushLayer`
+    /// span when `true`, independently CPU-dimmed primitives when `false`
+    /// (see `render_button`/`render_text_field`'s own `use_layer` gate).
+    /// Without this in the key, a cache entry built while `true` could
+    /// replay its stale `PushLayer` markers after a caller flips the flag
+    /// to `false` (e.g. switching from a native windowed `Renderer` to an
+    /// `EmbeddedRenderer`, which has no offscreen-layer capability at all
+    /// — see `DisabledLayerMarker`'s own doc) — that renderer skips both
+    /// markers as a no-op and draws the children at their real *enabled*
+    /// colors, since the independent CPU-dimming this `false` path relies
+    /// on was never applied when the subtree was actually walked.
+    supports_disabled_layers: bool,
 }
 
 /// One cached subtree: the exact context it was built under (`CacheKey`)
@@ -1736,6 +1750,7 @@ fn walk_node_or_cached(
         foreground: ctx.current_foreground,
         background: ctx.current_background,
         blend_space: ctx.blend_space,
+        supports_disabled_layers: ctx.supports_disabled_layers,
     };
 
     if let Some(entry) = cache.entries.get(&node.id) {
@@ -9025,6 +9040,82 @@ mod tests {
             thumb_x(&out_10, &theme) > x_0,
             "a second cached walk after set_value(10.0) must repaint the \
              thumb at the new position, not replay a stale frame"
+        );
+    }
+
+    /// #558 vibrancy review round 11: `CacheKey` used to omit
+    /// `supports_disabled_layers`, even though it changes which primitives
+    /// a disabled control over a translucent backdrop emits —
+    /// `Primitive::PushLayer`/`PopLayer` when `true` (`render_button`'s own
+    /// `use_layer` gate), independently CPU-dimmed primitives when
+    /// `false`. Two consecutive walks of the *same* unchanged tree that
+    /// differ only in this one `WalkOptions` field must not share a cache
+    /// entry — this is the direct regression guard on that key, mirroring
+    /// `walk_app_tree_cached_repaints_a_toggle_after_activate_not_a_stale_frame`'s
+    /// own "second walk must not replay the first" shape, just driven by a
+    /// `WalkOptions` change instead of a tree mutation.
+    #[test]
+    fn walk_app_tree_cached_repaints_a_disabled_button_after_supports_disabled_layers_changes_not_a_stale_frame(
+    ) {
+        let core = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .disabled(true),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let mut cache = WalkCache::new();
+        let scroll_offsets = HashMap::new();
+        let mut options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            // A genuinely transparent window backdrop, same as
+            // `disabled_button_over_a_transparent_backdrop_brackets_its_
+            // chrome_in_a_layer_at_enabled_colors` — the other half of
+            // `use_layer`'s own gate alongside `supports_disabled_layers`.
+            root_backdrop: Some(Color::rgba(0.0, 0.0, 0.0, 0.0)),
+            supports_disabled_layers: true,
+            blend_space: BlendSpace::Linear,
+        };
+
+        let has_push_layer = |out: &WalkOutput| {
+            out.scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, Primitive::PushLayer(_)))
+        };
+
+        let (out_layer, _) = walk_app_tree_cached(core.tree(), &registry, &options, &mut cache)
+            .expect("walk with layers supported");
+        assert!(
+            has_push_layer(&out_layer),
+            "the first walk, with supports_disabled_layers: true over a \
+             translucent backdrop, must push a layer"
+        );
+
+        options.supports_disabled_layers = false;
+
+        let (out_no_layer, _) = walk_app_tree_cached(core.tree(), &registry, &options, &mut cache)
+            .expect("walk with layers unsupported");
+        assert!(
+            !has_push_layer(&out_no_layer),
+            "a second cached walk of the same unchanged tree, after only \
+             supports_disabled_layers flips to false, must not replay the \
+             first walk's stale PushLayer markers — an EmbeddedRenderer \
+             (or any other supports_disabled_layers: false consumer) has \
+             no offscreen-layer capability and would skip them as a \
+             no-op, drawing the button's chrome at its real enabled \
+             colors instead of dimmed"
         );
     }
 

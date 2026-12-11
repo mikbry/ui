@@ -146,6 +146,28 @@ fn main() {
         height: CGFloat,
     }
 
+    // Same arch split `mikui_native::macos`'s own private `send0_rect`
+    // documents: a 4-`f64` struct return is a Homogeneous Floating-point
+    // Aggregate on arm64 (plain `objc_msgSend` is correct), but needs the
+    // indirect-return `objc_msgSend_stret` entry point everywhere else.
+    #[cfg(target_arch = "aarch64")]
+    unsafe fn send0_rect(receiver: Id, selector: Sel) -> NSRect {
+        send0(receiver, selector)
+    }
+
+    #[cfg(not(target_arch = "aarch64"))]
+    unsafe fn send0_rect(receiver: Id, selector: Sel) -> NSRect {
+        extern "C" {
+            fn objc_msgSend_stret();
+        }
+        let imp = std::mem::transmute::<*const (), unsafe extern "C" fn(*mut NSRect, Id, Sel)>(
+            objc_msgSend_stret as *const (),
+        );
+        let mut out = std::mem::MaybeUninit::<NSRect>::uninit();
+        imp(out.as_mut_ptr(), receiver, selector);
+        out.assume_init()
+    }
+
     let mut failures: Vec<String> = Vec::new();
     macro_rules! check {
         ($cond:expr, $msg:expr) => {
@@ -301,6 +323,102 @@ fn main() {
         content_view_still_there == original_content_view,
         "resizing the window after vibrancy install must not disturb contentView identity"
     );
+
+    // --- Finding 3 regression (#558 round 11): the vibrancy view must
+    // track its *target*'s own frame on resize, not the target's
+    // superview's. A fixed-width sidebar inside a window that otherwise
+    // grows is exactly the case the old autoresizing-mask recipe (width
+    // + height both flexible, relative to the common superview) got
+    // wrong: the sidebar itself stays the same width (its own
+    // autoresizing mask has no width-flexible bit), but the old recipe's
+    // effect view stretched with the superview regardless, drifting the
+    // blur into the content beside the sidebar. ---
+    const NS_VIEW_HEIGHT_SIZABLE: NSUInteger = 1 << 4;
+
+    let sidebar: Id = unsafe { send0(class("NSView"), sel("alloc")) };
+    let sidebar_frame = NSRect {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 400.0,
+    };
+    let sidebar: Id = unsafe { send1(sidebar, sel("initWithFrame:"), sidebar_frame) };
+    unsafe {
+        // Height-flexible only — never width-flexible — so this sidebar
+        // keeps its own 100pt width no matter how much wider the window
+        // (and so `original_content_view`, its own superview) grows.
+        send1::<NSUInteger, ()>(sidebar, sel("setAutoresizingMask:"), NS_VIEW_HEIGHT_SIZABLE);
+        send1::<Id, ()>(original_content_view, sel("addSubview:"), sidebar);
+        mikui_native::install_vibrancy(
+            sidebar,
+            mikui_native::VibrancyMaterial::Sidebar,
+            mikui_native::VibrancyState::Active,
+        );
+    }
+
+    let sidebar_effect_view: Id = {
+        let siblings: Id = unsafe { send0(original_content_view, sel("subviews")) };
+        let count: NSUInteger = unsafe { send0(siblings, sel("count")) };
+        let mut found: Id = std::ptr::null_mut();
+        for i in 0..count {
+            let candidate: Id = unsafe { send1(siblings, sel("objectAtIndex:"), i) };
+            if candidate != sidebar && class_name_of(candidate) == "NSVisualEffectView" {
+                found = candidate;
+            }
+        }
+        found
+    };
+    check!(
+        !sidebar_effect_view.is_null(),
+        "install_vibrancy against the sidebar must install its own NSVisualEffectView \
+         sibling inside the sidebar's own superview"
+    );
+
+    let wider_frame = NSRect {
+        x: 0.0,
+        y: 0.0,
+        width: 900.0,
+        height: 400.0,
+    };
+    unsafe {
+        send2::<NSRect, ObjcBool, ()>(
+            window,
+            sel("setFrame:display:"),
+            wider_frame,
+            to_objc_bool(true),
+        );
+        // `setFrame:display:` schedules a redraw but not necessarily a
+        // synchronous Auto Layout pass — force one now so the frames
+        // read back below reflect the resize, not a stale pre-resize
+        // layout (Apple's own recommended pattern for reading geometry
+        // right after a resize in a test).
+        send0::<()>(original_content_view, sel("layoutSubtreeIfNeeded"));
+    }
+
+    let sidebar_frame_after: NSRect = unsafe { send0_rect(sidebar, sel("frame")) };
+    // `check!`'s own `if !($cond)` would otherwise negate a `<` comparison
+    // directly (`clippy::neg_cmp_op_on_partial_ord`, since `f64` is only
+    // `PartialOrd`) — pre-computing the bool here sidesteps that, since
+    // negating an already-`bool` value isn't the same pattern.
+    let sidebar_kept_its_width = (sidebar_frame_after.width - 100.0).abs() < 0.5;
+    check!(
+        sidebar_kept_its_width,
+        "the sidebar's own fixed-width autoresizing mask must keep its width at ~100pt \
+         after the window widens — this is the test's own precondition, not the fix \
+         under test"
+    );
+
+    if !sidebar_effect_view.is_null() {
+        let effect_frame_after: NSRect = unsafe { send0_rect(sidebar_effect_view, sel("frame")) };
+        let effect_view_tracked_the_sidebars_width =
+            (effect_frame_after.width - sidebar_frame_after.width).abs() < 0.5;
+        check!(
+            effect_view_tracked_the_sidebars_width,
+            "after the window widens, the vibrancy view's own width must track the \
+             sidebar's real (still ~100pt) width, not grow with the window — got \
+             effect width vs sidebar width"
+        );
+    }
 
     if failures.is_empty() {
         println!("macos_vibrancy: all checks passed");

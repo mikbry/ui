@@ -828,13 +828,6 @@ pub fn __debug_trigger_status_item_menu(handle: &crate::StatusItemHandle, item_i
 // simpler `NSVisualEffectView` (macOS 10.10+).
 // ---------------------------------------------------------------------
 
-/// `NSAutoresizingMaskOptions`: width + height both flexible, so the
-/// vibrancy view keeps filling `ns_view`'s own area on every resize
-/// without this crate needing to observe `NSView` frame-change
-/// notifications itself.
-const NS_VIEW_WIDTH_SIZABLE: NSUInteger = 1 << 1;
-const NS_VIEW_HEIGHT_SIZABLE: NSUInteger = 1 << 4;
-
 /// `NSWindowOrderingMode.NSWindowBelow` (`AppKit/NSApplication.h`) — used
 /// with `addSubview:positioned:relativeTo:` to insert the vibrancy view
 /// behind (not above) the view it's being installed alongside.
@@ -951,16 +944,15 @@ pub(crate) fn install_vibrancy(
          own root/frame view)"
     );
 
+    // Only this call's own initial frame, before Auto Layout's first
+    // pass snaps `effect_view` to track `ns_view` exactly (see
+    // `pin_edges_to_target`'s own doc) — avoids one visible frame at
+    // `NSVisualEffectView`'s own zero-size default before that happens.
     let frame: NSRect = unsafe { send0_rect(ns_view, sel("frame")) };
 
     let effect_view: Id = unsafe { send0(class("NSVisualEffectView"), sel("alloc")) };
     let effect_view: Id = unsafe { send1(effect_view, sel("initWithFrame:"), frame) };
     unsafe {
-        send1::<NSUInteger, ()>(
-            effect_view,
-            sel("setAutoresizingMask:"),
-            NS_VIEW_WIDTH_SIZABLE | NS_VIEW_HEIGHT_SIZABLE,
-        );
         send1::<NSInteger, ()>(
             effect_view,
             sel("setMaterial:"),
@@ -978,7 +970,52 @@ pub(crate) fn install_vibrancy(
             NS_WINDOW_BELOW,
             ns_view,
         );
+        pin_edges_to_target(effect_view, ns_view);
         send0::<()>(effect_view, sel("release"));
+    }
+}
+
+/// Keep `effect_view`'s own frame exactly equal to `target`'s, on every
+/// future resize, with no further Rust-side involvement needed (#558
+/// vibrancy review round 11, Finding 3). The previous recipe instead gave
+/// `effect_view` an `NSAutoresizingMaskOptions` of width+height both
+/// flexible — which resizes *relative to the common superview*, not
+/// relative to `target`. That's only equivalent to tracking `target`
+/// when `target` itself always fills its superview; a `target` with its
+/// own fixed-width autoresizing mask or Auto Layout constraints (e.g. a
+/// fixed-width sidebar in a window that otherwise grows) would desync:
+/// `effect_view` keeps stretching with the superview while `target`
+/// stays put, so the blur drifts into whatever content sits next to
+/// `target`.
+///
+/// Auto Layout constraints pinned directly to `target`'s own anchors
+/// have no such assumption — AppKit's layout engine re-evaluates them
+/// against `target`'s real, current frame on every layout pass,
+/// regardless of *how* `target` itself got resized (its own autoresizing
+/// mask, its own constraints, or an explicit `setFrame:`). `effect_view`
+/// must first opt out of the legacy autoresizing-mask-to-constraints
+/// bridge (`setTranslatesAutoresizingMaskIntoConstraints:NO`) — without
+/// that, AppKit raises an auto-generated, conflicting set of constraints
+/// alongside these explicit ones. `effect_view` and `target` are
+/// guaranteed to share a common superview here (the caller just inserted
+/// `effect_view` as `target`'s own sibling), which is all
+/// `constraintEqualToAnchor:` requires.
+unsafe fn pin_edges_to_target(effect_view: Id, target: Id) {
+    send1::<ObjcBool, ()>(
+        effect_view,
+        sel("setTranslatesAutoresizingMaskIntoConstraints:"),
+        to_objc_bool(false),
+    );
+    for (view_anchor, target_anchor) in [
+        ("leadingAnchor", "leadingAnchor"),
+        ("trailingAnchor", "trailingAnchor"),
+        ("topAnchor", "topAnchor"),
+        ("bottomAnchor", "bottomAnchor"),
+    ] {
+        let view_anchor: Id = send0(effect_view, sel(view_anchor));
+        let target_anchor: Id = send0(target, sel(target_anchor));
+        let constraint: Id = send1(view_anchor, sel("constraintEqualToAnchor:"), target_anchor);
+        send1::<ObjcBool, ()>(constraint, sel("setActive:"), to_objc_bool(true));
     }
 }
 

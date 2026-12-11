@@ -1367,12 +1367,27 @@ impl WgpuApp {
     /// `apply_theme`'s own `self.state.as_mut()` guard), so callers pass
     /// `self.wants_transparent_surface()` there as a harmless intent-only
     /// stand-in.
+    ///
+    /// `transparent: false` forces the result's alpha to `1.0`, even if
+    /// `self.theme.tokens.surface` itself carries a different one (#558
+    /// vibrancy review round 11, Finding 2) — a custom theme's `surface`
+    /// token isn't contractually opaque the way the library default's is,
+    /// and `Renderer::set_clear_color`'s own `premultiply_clear` already
+    /// forces the *real* clear to `1.0` on a non-transparent renderer
+    /// regardless of what `color` says. Returning the token's own,
+    /// possibly-translucent alpha here instead would desync this
+    /// function's two consumers from that real clear: `root_backdrop`
+    /// would tell the walker the window is genuinely translucent when it
+    /// is not (routing disabled controls through the layer-compositing
+    /// path, and keeping `DisabledLayerCompositor`'s scratch textures
+    /// allocated, for a window that never actually shows anything through
+    /// its backdrop), while the renderer's own clear stays fully opaque.
     #[cfg(not(target_arch = "wasm32"))]
     fn clear_color_for_theme(&self, transparent: bool) -> crate::types::Color {
         if transparent {
             self.theme.tokens.surface.with_alpha(0.0)
         } else {
-            self.theme.tokens.surface
+            self.theme.tokens.surface.with_alpha(1.0)
         }
     }
 
@@ -9143,6 +9158,33 @@ mod tests {
             app.theme.tokens.surface.a
         );
         assert_eq!(app.clear_color_for_theme(true).a, 0.0);
+    }
+
+    // #558 vibrancy review round 11, Finding 2: an opaque window could
+    // report a translucent backdrop to the scene walker. A custom theme's
+    // `surface` token isn't contractually opaque the way the library
+    // default's is — `clear_color_for_theme(false)` used to return that
+    // token's own alpha verbatim (`0.5` here), while `Renderer::
+    // set_clear_color`'s own `premultiply_clear` already forces the real
+    // clear to `1.0` whenever `transparent` is `false`. That mismatch
+    // sent disabled controls through the translucent layer-compositing
+    // path (and kept `DisabledLayerCompositor`'s scratch textures
+    // allocated) for a window that never actually showed anything
+    // through its backdrop.
+    #[test]
+    fn clear_color_for_theme_forces_alpha_to_one_when_not_transparent_even_with_a_custom_translucent_surface_token(
+    ) {
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        let mut theme = app.theme;
+        theme.tokens.surface = theme.tokens.surface.with_alpha(0.5);
+        app.apply_theme(theme);
+        assert_eq!(
+            app.clear_color_for_theme(false).a,
+            1.0,
+            "a non-transparent clear must always be fully opaque, matching \
+             Renderer::set_clear_color's own forced alpha, regardless of \
+             whatever alpha the theme's own surface token happens to carry"
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
