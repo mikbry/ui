@@ -198,7 +198,10 @@ fn read_trigger_state(tree: &AppTree, id: NodeId) -> Option<TriggerState> {
     }
     Some(TriggerState {
         open: props.get("open").and_then(|v| v.as_bool()).unwrap_or(false),
-        highlighted: props.get("highlighted").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+        highlighted: props
+            .get("highlighted")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize,
         disabled: props
             .get("disabled")
             .and_then(|v| v.as_bool())
@@ -559,7 +562,10 @@ mod tests {
     fn disabled_trigger_ignores_open() {
         let mut app = Mikui::new().child(ContextMenu::new("Trigger").item("Copy").disabled(true));
         let id = trigger_id(&app);
-        assert_eq!(apply_trigger_key(app.tree_mut(), id, ContextMenuKey::Open), Some(false));
+        assert_eq!(
+            apply_trigger_key(app.tree_mut(), id, ContextMenuKey::Open),
+            Some(false)
+        );
         assert!(!is_context_menu_open(app.tree(), id));
     }
 
@@ -567,8 +573,14 @@ mod tests {
     fn apply_trigger_key_open_then_open_again_moves_the_highlight() {
         let mut app = Mikui::new().child(ContextMenu::new("Trigger").item("Copy").item("Paste"));
         let id = trigger_id(&app);
-        assert_eq!(apply_trigger_key(app.tree_mut(), id, ContextMenuKey::Open), Some(true));
-        assert_eq!(apply_trigger_key(app.tree_mut(), id, ContextMenuKey::Open), Some(true));
+        assert_eq!(
+            apply_trigger_key(app.tree_mut(), id, ContextMenuKey::Open),
+            Some(true)
+        );
+        assert_eq!(
+            apply_trigger_key(app.tree_mut(), id, ContextMenuKey::Open),
+            Some(true)
+        );
         let props = {
             let node = app.tree().get(id).unwrap();
             let NodeKind::Custom { props, .. } = &node.kind else {

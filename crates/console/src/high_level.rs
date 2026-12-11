@@ -654,10 +654,8 @@ impl Mikui {
     fn is_item_highlighted(&self, node: mikui_runtime::NodeId) -> bool {
         match self.selectables.get(self.app.selected_index()) {
             Some(Selectable::CommandQuery(query)) if self.editing => {
-                mikui_core::components::command::highlighted_button_id(
-                    self.core.tree(),
-                    query.node,
-                ) == Some(node)
+                mikui_core::components::command::highlighted_button_id(self.core.tree(), query.node)
+                    == Some(node)
             }
             Some(Selectable::ContextMenuTrigger(trigger)) if trigger.open => {
                 mikui_core::components::command::highlighted_button_id(
@@ -702,10 +700,8 @@ impl Mikui {
             return;
         }
         let node = trigger.node;
-        let outcome = mikui_core::components::context_menu::confirm_highlighted(
-            self.core.tree(),
-            node,
-        );
+        let outcome =
+            mikui_core::components::context_menu::confirm_highlighted(self.core.tree(), node);
         if let Some(Some(action_id)) = outcome {
             let mut ctx = self.core.tree().actions().fire(action_id);
             if ctx.is_dirty() {
@@ -2509,7 +2505,11 @@ mod tests {
 
         assert!(matches!(
             app.layout.as_slice(),
-            [Line::ContextMenuTrigger(0), Line::Button(1), Line::Button(2)]
+            [
+                Line::ContextMenuTrigger(0),
+                Line::Button(1),
+                Line::Button(2)
+            ]
         ));
     }
 

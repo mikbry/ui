@@ -78,8 +78,8 @@ pub use command::*;
 // command::`/`context_menu::` path, never through this crate's flat
 // `components::` glob.
 pub use context_menu::{
-    ContextMenu, ContextMenuItem, ContextMenuKey, apply_trigger_key, close_context_menu,
-    is_context_menu_open, open_context_menu, open_trigger_ids, trigger_for,
+    apply_trigger_key, close_context_menu, is_context_menu_open, open_context_menu,
+    open_trigger_ids, trigger_for, ContextMenu, ContextMenuItem, ContextMenuKey,
 };
 pub use image::*;
 pub use input_otp::*;

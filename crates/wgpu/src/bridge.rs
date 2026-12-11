@@ -393,10 +393,10 @@ pub mod builtins {
         SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_HEIGHT_PX, SLIDER_TRACK_HEIGHT_PX,
         SLIDER_WIDTH_PX, TOOLTIP_GAP_PX,
     };
+    use crate::theme::ButtonSize;
     use crate::theme::{
         BadgeSize, BadgeVariant, DotSize, DotVariant, SegmentedStyle, SliderStyle, ToggleStyle,
     };
-    use crate::theme::ButtonSize;
     use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Quad, Rect, Size, Stroke};
     use crate::walker::HitTestEntry;
     use mikui_runtime::ButtonVariant;
