@@ -1760,7 +1760,7 @@ impl Renderer {
                         match primitive {
                             crate::types::Primitive::PushLayer(marker) => {
                                 lane_draws.push(LaneDraw::PushLayer(
-                                    marker.rect,
+                                    transform_layer_rect(marker.rect, transform_stack.last()),
                                     marker.opacity,
                                     clip_stack.last().copied(),
                                     mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
@@ -1954,9 +1954,11 @@ impl Renderer {
                         // their real *enabled* colors — into the scratch
                         // layer instead of `self.intermediate_view`, in one
                         // fresh pass that clears to transparent.
+                        let (intermediate_view, msaa_color_view) =
+                            self.disabled_layer.layer_views(&self.device);
                         let layer_target = UiPassTarget {
-                            intermediate_view: self.disabled_layer.layer_view(),
-                            msaa_color_view: self.disabled_layer.layer_msaa_view(),
+                            intermediate_view,
+                            msaa_color_view,
                             clear: wgpu::Color::TRANSPARENT,
                         };
                         let mut layer_cleared = false;
@@ -2556,6 +2558,32 @@ pub(crate) fn resolved_scissor(
     }
 }
 
+/// Apply whatever transform was active when a `Primitive::PushLayer` marker
+/// was recorded to its own `rect` (#558 vibrancy review round 9) — the
+/// `Layer` lane's own counterpart to [`apply_clip_primitive`]'s own
+/// `transform_rect` closure for `PushClip`/`PushClipRounded`/
+/// `PushSelectionPass`. A disabled control's own children (ordinary
+/// `Triangles`/`Image`/`Shadow` draws) already bake the active transform
+/// into their own vertices by the time they land in the scratch layer —
+/// same as every other primitive under a `Primitive::PushTransform` scope —
+/// so a scaled-up or rotated disabled `Button`/`TextField` can paint well
+/// past its own untransformed `rect`. Without this, [`layer_scissor`]'s own
+/// composite-time scissor would still narrow to the *original*,
+/// pre-transform box, silently clipping away exactly the part the
+/// transform grew — reproduced directly: a disabled control scaled to
+/// twice its width loses everything past its original (unscaled) right
+/// edge. `transform_rect_bounds` is exact under a pure scale (the common
+/// case); under rotation it's the same documented axis-aligned-bounding-box
+/// fallback every other scissor-bound lane here already accepts, since a
+/// GPU scissor rect can never itself be rotated.
+#[cfg(not(target_arch = "wasm32"))]
+fn transform_layer_rect(rect: Rect, transform: Option<&crate::types::ActiveTransform>) -> Rect {
+    match transform {
+        Some(transform) => transform.affine.transform_rect_bounds(rect),
+        None => rect,
+    }
+}
+
 /// [`resolved_scissor`], further intersected with `rect` (#558 vibrancy
 /// review round 8) — used only for a [`LaneDraw::PushLayer`] span's own
 /// composite draw, which (unlike `Backdrop`'s own rounded-rect composite
@@ -2564,7 +2592,9 @@ pub(crate) fn resolved_scissor(
 /// no-op everywhere outside the widget's real footprint, so skipping this
 /// intersection would still be *correct*, just wasteful — recomputing the
 /// whole viewport's worth of pixels for every disabled widget instead of
-/// only its own rect.
+/// only its own rect. `rect` has already been transformed by
+/// [`transform_layer_rect`] at `PushLayer`-recording time, same as every
+/// other lane's own geometry.
 ///
 /// `rect` is logical-pixel scene space like every other geometry value
 /// here (ADR 0006 §"Viewport units contract"), so it's rounded to physical
@@ -3914,6 +3944,49 @@ mod tests {
     fn pick_surface_format_empty_capabilities_is_none() {
         assert_eq!(pick_surface_format(&[], false), None);
         assert_eq!(pick_surface_format(&[], true), None);
+    }
+
+    // #558 vibrancy review round 9, Finding 1: a disabled control under an
+    // active scale/rotation transform used to have its own `PushLayer`
+    // scissor computed from its *untransformed* `rect`, clipping away
+    // whatever the transform grew past that original box — reproduced
+    // directly: a control scaled to twice its width lost everything past
+    // its original, unscaled right edge. `transform_layer_rect` is the
+    // extracted fix, mirroring `apply_clip_primitive`'s own `transform_rect`
+    // closure for `PushClip`/`PushClipRounded`.
+    #[test]
+    fn transform_layer_rect_passes_the_rect_through_unchanged_with_no_active_transform() {
+        let rect = Rect::new(
+            crate::types::Point::new(10.0, 20.0),
+            crate::types::Size::new(30.0, 40.0),
+        );
+        assert_eq!(transform_layer_rect(rect, None), rect);
+    }
+
+    #[test]
+    fn transform_layer_rect_applies_an_active_scale_around_its_own_pivot() {
+        // A 2x scale around (0, 0): a control's own rect at (10, 10)..(20,
+        // 20) must land at (20, 20)..(40, 40) — twice as wide/tall, its
+        // near corner twice as far from the pivot. The pre-fix behavior
+        // (ignoring the transform entirely) would have returned the
+        // original, untransformed rect here instead.
+        let rect = Rect::new(
+            crate::types::Point::new(10.0, 10.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        let transform = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(
+                crate::types::Point::new(0.0, 0.0),
+                0.0,
+                2.0,
+            ),
+            opacity: 1.0,
+        };
+        let transformed = transform_layer_rect(rect, Some(&transform));
+        assert_eq!(transformed.origin.x, 20.0);
+        assert_eq!(transformed.origin.y, 20.0);
+        assert_eq!(transformed.width_end(), 40.0);
+        assert_eq!(transformed.height_end(), 40.0);
     }
 
     // #558 vibrancy review round 2, Finding 1: `premultiply_clear`'s own

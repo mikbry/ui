@@ -30,14 +30,17 @@ struct LayerParams {
     _pad: [f32; 3],
 }
 
-/// Real offscreen-layer-compositing GPU resources (#558 vibrancy review
-/// round 8). See this module's own doc.
+/// The three target-size-scaled scratch textures a `PushLayer`/`PopLayer`
+/// span actually needs — split out from [`DisabledLayerCompositor`] itself
+/// so they can be allocated lazily (review round 9: a window that never
+/// disables a control under vibrancy — the overwhelming majority of
+/// real frames — used to pay for these at full window resolution anyway,
+/// just from `Renderer::new`/`resize` running; at 3840×2160 with 4×MSAA
+/// the scratch target, its MSAA attachment, and the backdrop snapshot
+/// together cost roughly 190 MiB per window before allocator overhead).
+/// See [`DisabledLayerCompositor::ensure_resources`].
 #[derive(Debug)]
-pub(crate) struct DisabledLayerCompositor {
-    format: wgpu::TextureFormat,
-    composite_pipeline: wgpu::RenderPipeline,
-    bind_group_layout: wgpu::BindGroupLayout,
-    sampler: wgpu::Sampler,
+struct LayerResources {
     /// Transparent scratch target the layer's own children (ordinary
     /// `Triangles`/`Image`/`Shadow`/`Slug` draws, at their real *enabled*
     /// colors) render into — same size as the main intermediate, like
@@ -61,6 +64,19 @@ pub(crate) struct DisabledLayerCompositor {
     /// into directly.
     backdrop_snapshot: wgpu::Texture,
     backdrop_snapshot_view: wgpu::TextureView,
+}
+
+/// Real offscreen-layer-compositing GPU resources (#558 vibrancy review
+/// round 8). See this module's own doc.
+#[derive(Debug)]
+pub(crate) struct DisabledLayerCompositor {
+    format: wgpu::TextureFormat,
+    composite_pipeline: wgpu::RenderPipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    /// `None` until the first `PushLayer` this instance ever actually
+    /// draws — see [`Self::ensure_resources`]'s own doc for why.
+    resources: Option<LayerResources>,
     width: u32,
     height: u32,
     sample_count: u32,
@@ -182,27 +198,26 @@ impl DisabledLayerCompositor {
         });
 
         let (width, height) = (width.max(1), height.max(1));
-        let layer_view = create_layer_view(device, format, width, height);
-        let layer_msaa_view = super::create_msaa_color_view(device, width, height, sample_count);
-        let (backdrop_snapshot, backdrop_snapshot_view) =
-            create_backdrop_snapshot(device, format, width, height);
 
         Self {
             format,
             composite_pipeline,
             bind_group_layout,
             sampler,
-            layer_view,
-            layer_msaa_view,
-            backdrop_snapshot,
-            backdrop_snapshot_view,
+            resources: None,
             width,
             height,
             sample_count,
         }
     }
 
-    /// Recreate every scratch texture for a new target size. No-op if the
+    /// Record a new target size for the *next* allocation. If the scratch
+    /// textures already exist (some earlier frame actually drew a layer),
+    /// rebuild them now at the new size, same as every pre-round-9 resize —
+    /// an already-paid-for allocation should track the window, not shrink
+    /// to nothing and silently reappear at the old size. If they don't
+    /// exist yet, there is nothing to rebuild: just remember the new size
+    /// for whenever [`Self::ensure_resources`] first runs. No-op if the
     /// (clamped) size is unchanged — mirrors
     /// [`super::backdrop::BackdropBlur::resize`].
     pub(crate) fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
@@ -210,29 +225,92 @@ impl DisabledLayerCompositor {
         if width == self.width && height == self.height {
             return;
         }
-        self.layer_view = create_layer_view(device, self.format, width, height);
-        self.layer_msaa_view =
-            super::create_msaa_color_view(device, width, height, self.sample_count);
-        let (backdrop_snapshot, backdrop_snapshot_view) =
-            create_backdrop_snapshot(device, self.format, width, height);
-        self.backdrop_snapshot = backdrop_snapshot;
-        self.backdrop_snapshot_view = backdrop_snapshot_view;
         self.width = width;
         self.height = height;
+        if self.resources.is_some() {
+            self.resources = Some(Self::build_resources(
+                device,
+                self.format,
+                width,
+                height,
+                self.sample_count,
+            ));
+        }
+    }
+
+    /// Test-only: whether the lazy scratch textures ([`LayerResources`])
+    /// have been allocated yet — see [`Self::ensure_resources`]'s own doc
+    /// (#558 review round 9, Finding 2). Only `gpu-tests`-gated tests use
+    /// this (constructing a real `DisabledLayerCompositor` needs a real
+    /// `wgpu::Device`), so it's gated the same way as its only callers,
+    /// not plain `#[cfg(test)]` — a `cfg(test)` build without the
+    /// `gpu-tests` feature would otherwise compile this with no caller at
+    /// all, which `-D warnings` rejects as dead code.
+    #[cfg(all(test, feature = "gpu-tests"))]
+    fn has_allocated_resources(&self) -> bool {
+        self.resources.is_some()
+    }
+
+    fn build_resources(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+        sample_count: u32,
+    ) -> LayerResources {
+        let layer_view = create_layer_view(device, format, width, height);
+        let layer_msaa_view = super::create_msaa_color_view(device, width, height, sample_count);
+        let (backdrop_snapshot, backdrop_snapshot_view) =
+            create_backdrop_snapshot(device, format, width, height);
+        LayerResources {
+            layer_view,
+            layer_msaa_view,
+            backdrop_snapshot,
+            backdrop_snapshot_view,
+        }
+    }
+
+    /// Lazily allocate the three target-size-scaled scratch textures (see
+    /// [`LayerResources`]'s own doc for why this is lazy rather than
+    /// eager) on the first `PushLayer` this instance ever actually draws,
+    /// then return them. A no-op past the first call — `self.resources`
+    /// stays `Some` for the rest of this instance's life once anything
+    /// has ever used it, same "pay once, keep paying" shape
+    /// [`super::backdrop::BackdropBlur`] already has for its own
+    /// lazily-nothing-special-but-eagerly-built scratch (that one has no
+    /// lazy path to mirror because every window always needs it; this one
+    /// does, since vibrancy + a disabled control under it is the
+    /// exception, not the rule).
+    fn ensure_resources(&mut self, device: &wgpu::Device) -> &LayerResources {
+        self.resources.get_or_insert_with(|| {
+            Self::build_resources(
+                device,
+                self.format,
+                self.width,
+                self.height,
+                self.sample_count,
+            )
+        })
     }
 
     /// The scratch layer a `PushLayer`/`PopLayer` span's own children
-    /// render into, in place of the real target — see this struct's own
-    /// `layer_view` field doc.
-    pub(crate) fn layer_view(&self) -> &wgpu::TextureView {
-        &self.layer_view
-    }
-
-    /// The MSAA attachment [`Self::layer_view`]'s own draws resolve from,
-    /// when the main UI pass is itself multisampled — see this struct's
-    /// own `layer_msaa_view` field doc.
-    pub(crate) fn layer_msaa_view(&self) -> Option<&wgpu::TextureView> {
-        self.layer_msaa_view.as_ref()
+    /// render into, in place of the real target, together with its MSAA
+    /// attachment (see [`LayerResources`]'s own field docs) — from a
+    /// single [`Self::ensure_resources`] call, since a caller building a
+    /// [`super::UiPassTarget`] needs both views at once, and two separate
+    /// accessor calls one after another would need two overlapping
+    /// `&mut self` reborrows live at the same time (the first call's
+    /// returned `&TextureView` still in use when the second call needs
+    /// its own `&mut self`), which the borrow checker rejects. One call
+    /// here, immutably re-borrowing both views out of the same
+    /// `&LayerResources`, avoids that entirely. Allocates on first call
+    /// (see [`Self::ensure_resources`]).
+    pub(crate) fn layer_views(
+        &mut self,
+        device: &wgpu::Device,
+    ) -> (&wgpu::TextureView, Option<&wgpu::TextureView>) {
+        let resources = self.ensure_resources(device);
+        (&resources.layer_view, resources.layer_msaa_view.as_ref())
     }
 
     /// Composite [`Self::layer_view`] — already holding the layer's own
@@ -277,22 +355,34 @@ impl DisabledLayerCompositor {
         scissor: (u32, u32, u32, u32),
         clip_mask_bind_group: &wgpu::BindGroup,
     ) {
+        let resources = self.resources.as_ref().expect(
+            "composite is only ever called after layer_views already allocated the scratch \
+             resources for this same PushLayer span (#558 review round 9)",
+        );
+        let (x, y, width, height) = scissor;
+        // Review round 9: snapshot only the composite's own scissor
+        // footprint, not the whole target — a disabled control is
+        // typically a small fraction of the window, so copying the full
+        // `self.width`×`self.height` every composite wastes most of the
+        // copy on pixels `fs_composite` will never even sample (the
+        // layer's own per-pixel alpha is already zero there, same reason
+        // the scissor is set at all).
         encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: source,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
+                origin: wgpu::Origin3d { x, y, z: 0 },
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyTextureInfo {
-                texture: &self.backdrop_snapshot,
+                texture: &resources.backdrop_snapshot,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
+                origin: wgpu::Origin3d { x, y, z: 0 },
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::Extent3d {
-                width: self.width,
-                height: self.height,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
         );
@@ -313,11 +403,11 @@ impl DisabledLayerCompositor {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&self.layer_view),
+                    resource: wgpu::BindingResource::TextureView(&resources.layer_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&self.backdrop_snapshot_view),
+                    resource: wgpu::BindingResource::TextureView(&resources.backdrop_snapshot_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -349,7 +439,6 @@ impl DisabledLayerCompositor {
         pass.set_pipeline(&self.composite_pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
         pass.set_bind_group(1, clip_mask_bind_group, &[]);
-        let (x, y, width, height) = scissor;
         pass.set_scissor_rect(x, y, width, height);
         pass.draw(0..3, 0..1);
     }
@@ -532,7 +621,7 @@ mod tests {
         #[test]
         fn composite_scales_layer_alpha_by_opacity_over_a_transparent_backdrop() {
             let host = host(4, 4);
-            let compositor = DisabledLayerCompositor::new(
+            let mut compositor = DisabledLayerCompositor::new(
                 host.device(),
                 host.format(),
                 4,
@@ -541,10 +630,11 @@ mod tests {
                 &noop_clip_mask(host.device()).0,
             );
             // Premultiplied white at alpha 0.1: (0.1, 0.1, 0.1, 0.1).
+            let (layer_view, _) = compositor.layer_views(host.device());
             clear_view(
                 host.device(),
                 host.queue(),
-                compositor.layer_view(),
+                layer_view,
                 wgpu::Color {
                     r: 0.1,
                     g: 0.1,
@@ -589,6 +679,131 @@ mod tests {
                 "composite must scale the layer's own alpha (0.1) by the \
                  opacity factor (0.5) to ~{expected_alpha}, not replace it \
                  with 0.5 (127) outright — got alpha {}",
+                pixel[3]
+            );
+        }
+
+        /// #558 vibrancy review round 9, Finding 2: every native window
+        /// used to allocate the three target-size-scaled scratch textures
+        /// (the layer's own scratch target, its MSAA attachment, and the
+        /// backdrop snapshot) the moment `Renderer::new` ran, even for a
+        /// window that never draws a single disabled control under
+        /// vibrancy — the overwhelming majority of real frames. At
+        /// 3840×2160 with 4×MSAA that was roughly 190 MiB per window,
+        /// paid up front regardless of use. `DisabledLayerCompositor::new`
+        /// must not allocate them at all.
+        #[test]
+        fn new_does_not_allocate_scratch_resources_eagerly() {
+            let host = host(4, 4);
+            let compositor = DisabledLayerCompositor::new(
+                host.device(),
+                host.format(),
+                4,
+                4,
+                1,
+                &noop_clip_mask(host.device()).0,
+            );
+            assert!(
+                !compositor.has_allocated_resources(),
+                "DisabledLayerCompositor::new must not allocate its \
+                 target-size-scaled scratch textures eagerly (#558 review \
+                 round 9, Finding 2) — only on first actual use"
+            );
+        }
+
+        /// The other half of the round-9 Finding 2 fix: allocation must
+        /// still happen, exactly once, on first real use, and stay
+        /// allocated afterward — otherwise a window that *does* draw a
+        /// disabled control under vibrancy would never get scratch
+        /// resources at all.
+        #[test]
+        fn layer_views_allocates_lazily_on_first_use_and_stays_allocated() {
+            let host = host(4, 4);
+            let mut compositor = DisabledLayerCompositor::new(
+                host.device(),
+                host.format(),
+                4,
+                4,
+                1,
+                &noop_clip_mask(host.device()).0,
+            );
+            assert!(!compositor.has_allocated_resources());
+            let _ = compositor.layer_views(host.device());
+            assert!(
+                compositor.has_allocated_resources(),
+                "the first layer_views call must allocate the scratch resources"
+            );
+            // A second call must not panic or rebuild — same instance,
+            // still allocated.
+            let _ = compositor.layer_views(host.device());
+            assert!(compositor.has_allocated_resources());
+        }
+
+        /// #558 vibrancy review round 9, Finding 2's other half: the
+        /// backdrop snapshot copy inside `composite` is now limited to the
+        /// composite's own scissor rect, not the whole target (previously
+        /// a plain perf cost, now also exercised directly here) — this
+        /// must not change the composited *result* within that scissor.
+        /// An 8×8 canvas with a 4×4 scissor in one corner: the composited
+        /// pixel inside the scissor must still land on `layer.a * opacity`
+        /// exactly as the full-canvas case above does.
+        #[test]
+        fn composite_with_a_scissor_smaller_than_the_canvas_still_scales_correctly_inside_it() {
+            let host = host(8, 8);
+            let mut compositor = DisabledLayerCompositor::new(
+                host.device(),
+                host.format(),
+                8,
+                8,
+                1,
+                &noop_clip_mask(host.device()).0,
+            );
+            let (layer_view, _) = compositor.layer_views(host.device());
+            clear_view(
+                host.device(),
+                host.queue(),
+                layer_view,
+                wgpu::Color {
+                    r: 0.2,
+                    g: 0.2,
+                    b: 0.2,
+                    a: 0.2,
+                },
+            );
+            clear_view(
+                host.device(),
+                host.queue(),
+                host.view(),
+                wgpu::Color::TRANSPARENT,
+            );
+
+            let mut encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("disabled_layer scissor test composite encoder"),
+                    });
+            let (_layout, mask_bind_group) = noop_clip_mask(host.device());
+            // Scissor only the top-left 4x4 quadrant of the 8x8 canvas.
+            compositor.composite(
+                host.device(),
+                &mut encoder,
+                host.texture(),
+                host.view(),
+                None,
+                0.5,
+                (0, 0, 4, 4),
+                &mask_bind_group,
+            );
+            host.queue().submit(Some(encoder.finish()));
+
+            let rgba = host.read_rgba().expect("readback must succeed");
+            let pixel = pixel_at(&rgba, 8, 2, 2);
+            let expected_alpha = (0.2_f32 * 0.5 * 255.0).round() as u8;
+            assert!(
+                (pixel[3] as i32 - expected_alpha as i32).abs() <= 1,
+                "a pixel inside the scissor must still scale the layer's \
+                 alpha (0.2) by the opacity factor (0.5) to ~{expected_alpha} \
+                 — got alpha {}",
                 pixel[3]
             );
         }
