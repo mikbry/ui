@@ -325,6 +325,26 @@ impl OverlayStack {
         self.entries.iter().any(|entry| entry.modal)
     }
 
+    /// The owned set of the nearest modal entry, scanning from the top
+    /// of the stack downward. A non-modal entry that doesn't trap Tab
+    /// on its own (it isn't modal, and either opted out of dismissal or
+    /// has nothing left of its own to cycle through) still must not let
+    /// Tab leak past a modal stacked beneath it ([`Self::has_modal`]'s
+    /// own doc) — but "must not leak past" needs a *reachable*
+    /// destination, not just a refusal to let go, so a caller cycling
+    /// Tab through that non-modal entry's own controls folds this
+    /// modal's controls into the very same cycle rather than stopping
+    /// at a dead end. Empty slice when no modal exists anywhere in the
+    /// stack.
+    pub fn nearest_modal_owned(&self) -> &[NodeId] {
+        self.entries
+            .iter()
+            .rev()
+            .find(|entry| entry.modal)
+            .map(|entry| entry.owned.as_slice())
+            .unwrap_or(&[])
+    }
+
     /// Escape always targets the topmost entry, and only that entry — a
     /// lower, covered overlay is inert while anything sits on top of it,
     /// which is exactly how only one dismissal scope stays live at a time.
