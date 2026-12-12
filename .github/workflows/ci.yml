@@ -1200,6 +1200,10 @@ jobs:
         run: |
           npm ci --prefix examples/shadcn-parity/reference
           examples/shadcn-parity/build.sh
+      - name: Checkbox reference readiness, late mount and failure paths
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox
+        run: node examples/shadcn-parity/verify-checkbox-readiness.mjs
       - name: Screenshot capture self-check (capture.mjs, #278) — non-gating smoke, no pixel diff
         env:
           CHROME_EXTRA_ARGS: --no-sandbox

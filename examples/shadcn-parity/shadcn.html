@@ -214,7 +214,6 @@
 
   <pre id="result">RUNNING</pre>
   <div id="checkbox-reference"></div>
-  <script type="module" src="./dist/checkbox-reference.js"></script>
   <script type="application/json" id="computed-report"></script>
   <script type="module">
     // #406: compare-computed-styles.mjs's own query param — see mikui.html's
@@ -232,6 +231,28 @@
     const result = document.querySelector('#result');
     const assert = (ok, message) => { if (!ok) throw new Error(message); };
     try {
+      // Import failure and a missing React commit must both fail the pane.
+      // The CDP harness's animation settling wait is not reference readiness.
+      let referenceTimer;
+      try {
+        await Promise.race([
+          import('./dist/checkbox-reference.js').then(module => module.mountCheckboxReference()),
+          new Promise((_, reject) => {
+            referenceTimer = setTimeout(() => reject(new Error('Checkbox reference readiness timed out')), 10000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(referenceTimer);
+      }
+      const checkboxes = [...document.querySelectorAll('#checkbox-reference [data-slot="checkbox"]')];
+      assert(checkboxes.length === 4, 'four mounted React/Radix Checkboxes');
+      for (const [index, checkbox] of checkboxes.entries()) {
+        const bounds = checkbox.getBoundingClientRect();
+        assert(checkbox.matches('button[role="checkbox"]'), 'reference uses Radix Checkbox buttons');
+        assert(checkbox.getAttribute('aria-checked') === ['false', 'true', 'mixed', 'false'][index], 'reference initial state');
+        assert(checkbox.disabled === (index === 3), 'reference disabled state');
+        assert(bounds.width > 0 && bounds.height > 0, 'reference Checkbox is visible');
+      }
       // #353: `?focus=input` moves the programmatic keyboard focus onto the
       // input row's fourth field instead of the button row's fourth button
       // — exactly one element is ever focused per page load (never both).

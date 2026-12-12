@@ -1,6 +1,6 @@
 # Local validation — Checkbox parity
 
-All final required checks passed on macOS with rustc/cargo 1.100.1, Node 22.14.0 and Chromium Headless Shell 159.0.8154.59.
+The original implementation checks below passed on macOS with rustc/cargo 1.100.1, Node 22.14.0 and Chromium Headless Shell 159.0.8154.59. Fresh P2 follow-up results are recorded at the end of this file.
 
 | Check | Final result |
 |---|---|
@@ -100,3 +100,65 @@ Detailed local logs and the 24 screenshot capture manifest are retained under th
 The sandbox also prevented signalling two diagnostic Chromium processes from failed CLI attempts. Their verified local cleanup details are in `target/checkbox-parity-work/cleanup-note.txt`; the local driver and attached test browser were closed through their supported protocols.
 
 Workflow syntax also passed `actionlint -shellcheck='' .github/workflows/ci.yml`. Full actionlint additionally reports five existing ShellCheck findings in unchanged workflow scripts; none are in the added steps.
+
+## PR #756 P2 follow-up
+
+Fresh validation on 2026-12-12 used the final uncommitted source on expected
+head `9ed2ec948eb392e4eb87f0e34d4efff14fad16fe`, in this same worktree.
+Only this worktree's existing ignored tools and Cargo targets were reused.
+Tool versions and SwiftShader arguments are unchanged from the original
+run. Public PR comments, reviews, and exact-head check output contained no
+available Miky report. No existing test was removed, skipped, filtered out
+of its declared runtime, or given a weaker threshold.
+
+| Fresh check | Result |
+|---|---|
+| Locked workspace tests, backend showcases excluded | 3,277 passed; 10 existing ignored |
+| Locked workspace release build | Passed |
+| Locked workspace strict Clippy, all targets, `-D warnings` | Passed |
+| Locked workspace rustdoc with `RUSTDOCFLAGS=-D warnings` | Passed |
+| All 34 separate showcase / package-aware commands listed above | Passed |
+| All 5 optional gamepad / Bevy commands listed above | Passed |
+| Additional strict Wasm Clippy for mikui-web, all targets | Passed |
+| All browser-configured DOM Wasm suites in Chrome | 143 passed; 2 existing doc examples ignored |
+| Complete reduced_motion browser suite with system reduction forced | 8 passed |
+| WebGPU-feature library tests in their configured Node runtime | 147 passed |
+| Reference readiness in actual Chrome | Late mount succeeds; missing module, throwing module, absent commit, and blank mount all fail the pane as expected |
+| compare-lib unit tests | Passed |
+| All 24 capture screenshot / page self-check combinations | Passed |
+| Computed-style gate | Zero unallowed mismatches; allowlist unchanged |
+| Complete WebGPU smoke | 44 PASS checks and success footer |
+| Fresh production Checkbox gate | 18 DOM visual comparisons and all 6 pane/theme trusted input conditions passed |
+| Source / Wasm / bundle / filmstrip hashes | Verified against the final production manifest |
+| Formatting, diff whitespace, JS / shell / workflow syntax | Passed |
+
+The new focus regression runs under both verified system media values
+(`false` and `true` for `prefers-reduced-motion: reduce`). With the shared
+preference off, it requires the real focus transition to be running; with
+it on, it requires zero animations and the exact settled focus shadow.
+It also verifies that shared preference changes leave the system media
+value and an unmanaged host Checkbox unchanged. System reduction used
+Chrome's `--force-prefers-reduced-motion`; the explicit runtime preference
+was toggled through `set_reduced_motion` inside the Wasm test.
+
+An exploratory iframe variant of the new regression encountered the
+existing Checkbox renderer's realm-bound input conversion. The final new
+regression exercises the supported main-document mount. All pre-existing
+iframe and other motion tests still run unchanged. An initial local run
+also selected Homebrew Cargo without the Wasm target; subsequent runs used
+the existing rustup toolchain and matching worktree-local wasm-bindgen
+tools. No dependency or lockfile change was required.
+
+Additional commands:
+
+```sh
+cargo clippy -p mikui-web --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
+node examples/shadcn-parity/verify-checkbox-readiness.mjs
+```
+
+Fresh logs, command results, browser launcher settings, and the 24-shot
+capture manifest are retained under `target/checkbox-parity-work/p2-*`.
+The source and screenshot hashes in `production/measurements.json` identify
+the final measured uncommitted source; historical baseline, candidate and
+pre-review production records are retained separately. No commit, push,
+issue, public comment, or publication was performed.

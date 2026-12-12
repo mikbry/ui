@@ -12,6 +12,19 @@ const candidate = process.env.CHECKBOX_CSS ? await readFile(process.env.CHECKBOX
 const hash = data => createHash('sha256').update(data).digest('hex');
 const report = {
   status: 'incomplete', revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+  measurementLabel: candidate ? 'isolated CSS candidate' : 'production after PR #756 P2 fixes (uncommitted source)',
+  generatedAt: new Date().toISOString(),
+  sourceSha256: Object.fromEntries(await Promise.all([
+    'crates/web/styles.css', 'crates/web/tests/reduced_motion.rs',
+    'examples/shadcn-parity/shadcn.html', 'examples/shadcn-parity/mikui.html',
+    'examples/shadcn-parity/webgpu.html', 'examples/shadcn-parity/src/lib.rs',
+    'examples/shadcn-parity/mikui.css', 'examples/shadcn-parity/tokens.css',
+    'examples/shadcn-parity/shadcn-source.css', 'examples/shadcn-parity/build.sh',
+    'examples/shadcn-parity/reference/checkbox-entry.tsx',
+    'examples/shadcn-parity/measure-checkbox.mjs', 'examples/shadcn-parity/measure-input-text.mjs',
+    'examples/shadcn-parity/verify-checkbox-readiness.mjs',
+    'examples/shadcn-parity/dist/checkbox-reference.js', 'examples/shadcn-parity/dist/shadcn.css',
+  ].map(async path => [path, hash(await readFile(new URL(`../../${path}`, import.meta.url)))]))),
   reference: 'shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 new-york-v4',
   referenceSha256: hash(await readFile(new URL('./reference/checkbox.tsx', import.meta.url))),
   dependencyLockSha256: hash(await readFile(new URL('./reference/package-lock.json', import.meta.url))),
@@ -164,7 +177,11 @@ try {
       assert(afterDisabled.events.length > 0 && afterDisabled.events.every(e => e.trusted), 'all input is trusted');
       assert(afterDisabled.events.some(e => e.type === 'keydown' && e.key === ' ' && e.repeat), 'repeat actually delivered');
       const sheet = await evaluate(cdp, `(${filmstrip})(${JSON.stringify(frames.map(({ state, png }) => ({ state, png })))})`, { awaitPromise: true });
-      await writeFile(resolve(out, `${pane}-${theme}.png`), Buffer.from(sheet, 'base64'));
+      const name = `${pane}-${theme}.png`;
+      const png = Buffer.from(sheet, 'base64');
+      await writeFile(resolve(out, name), png);
+      report.filmstripSha256 ??= {};
+      report.filmstripSha256[name] = hash(png);
       return { pane, theme, centers, inputEvents: afterDisabled.events, samples: frames.map(({ png, ...f }) => f) };
     });
     report.records.push(record); await save();

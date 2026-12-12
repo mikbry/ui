@@ -65,8 +65,42 @@ hashes, pinned source/dependency-lock hashes, browser version, coordinates,
 observed state and input events:
 [baseline](baseline/measurements.json),
 [isolated candidate](candidate/measurements.json),
+[production before P2 review](production-before-p2/measurements.json),
 [final production](production/measurements.json).
 The measured [candidate CSS](candidate.css) is retained for reproduction.
+
+### PR #756 P2 follow-up
+
+The follow-up starts from expected head
+`9ed2ec948eb392e4eb87f0e34d4efff14fad16fe`. The shared runtime preference's
+CSS selector now includes Checkbox, so enabling reduced motion removes an
+active focus shadow transition. The Chrome regression uses the rendered
+Checkbox and its actual `:focus-visible` recipe: it first verifies a running
+transition, then zero animations and the exact settled shadow after the
+preference changes. It also checks restored motion and an unmanaged host
+Checkbox. The regression passes with both system motion settings. There is
+no existing system-media binding in this renderer; the explicit shared
+preference remains authoritative.
+
+The React reference now exports a mount promise resolved by its layout
+effect after commit. The page awaits import and commit with a ten-second
+deadline, validates four visible Radix buttons and their initial states,
+and only then proceeds to its existing self-check and `data-smoke="pass"`.
+Import failure, a missing commit, and an empty reference enter the page's
+failure path. The CDP harness's existing animation settling delay is no
+longer used to establish reference readiness. The new CI browser check
+serves the real fixture and compiled bundle with a 1.5-second module delay,
+then independently exercises HTTP absence, module failure, no commit, and
+an empty successful mount. All five cases pass their expected outcomes.
+
+Baseline and candidate files remain byte-for-byte historical evidence.
+The prior production files are preserved unchanged under
+`production-before-p2/`; their recorded revision is the pre-commit base,
+and their CSS hash matches the expected PR head's stylesheet. `production/`
+is a fresh capture of the uncommitted P2 fixes on that head, explicitly
+labeled in the manifest. In addition to the existing hashes, it records
+the measured fixture, test, source and compiled bundle hashes and all six
+filmstrip hashes. See [fresh validation](validation.md#pr-756-p2-follow-up).
 
 ## DOM results
 
@@ -88,8 +122,8 @@ in dark**. Every one of the 18 final state/theme comparisons passes.
 | light | mixed-to-checked | 15.228 | 0.023 | 0.023 | 252 → 0 |
 | light | disabled-click | 2.271 | 0.052 | 0.052 | 100 → 0 |
 | dark | unchecked | 7.607 | 0.005 | 0.005 | 250 → 0 |
-| dark | checked | 12.244 | 0.011 | 0.011 | 124 → 0 |
-| dark | mixed | 20.299 | 0.019 | 0.014 | 250 → 0 |
+| dark | checked | 12.244 | 0.011 | 0.009 | 124 → 0 |
+| dark | mixed | 20.299 | 0.019 | 0.019 | 250 → 0 |
 | dark | disabled | 6.437 | 0.115 | 0.115 | 223 → 0 |
 | dark | focus-unchecked | 21.141 | 0.020 | 0.020 | 452 → 0 |
 | dark | space-checked | 21.278 | 0.018 | 0.018 | 324 → 0 |
@@ -111,10 +145,9 @@ Dark: real reference, baseline DOM, production DOM:
 
 ## WebGPU result and deliberate limit
 
-All trusted interaction checks pass. Its nine visual metrics are unchanged
-between baseline and final production in both themes. Its 18px box, idle
-and filled tones, inset-square checked marker, filled dash for mixed, and
-focus treatment still differ from the 16px reference. The largest mean
+All trusted interaction checks pass. Its 18px box, idle and filled tones,
+inset-square checked marker, filled dash for mixed, and focus treatment
+still differ from the 16px reference. The largest mean
 crop error remains 31.344 in light / 33.056 in dark for mixed. This change
 advances DOM parity and does not claim complete Checkbox backend parity.
 Native Metal, other browsers, DPR >1 and custom theme overrides were not
