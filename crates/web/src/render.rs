@@ -620,18 +620,14 @@ fn render_node(
     Ok(element)
 }
 
-/// `window().inner_width()`, with the same fallback [`FALLBACK_VIEWPORT_
-/// WIDTH_PX`]'s own doc explains — the one place this is computed, so a
-/// `Table`'s initial render and its later `resize`-triggered [`apply_
-/// table_plan`] call can't drift onto two different notions of "the
-/// viewport."
-fn viewport_width_px() -> f32 {
-    crate::utils::window()
-        .inner_width()
-        .ok()
+/// The viewport of the document containing the Table, with a fallback for
+/// documents without a browsing context.
+fn viewport_width_px(window: Option<&web_sys::Window>) -> f32 {
+    window
+        .and_then(|window| window.inner_width().ok())
         .and_then(|v| v.as_f64())
         .map(|v| v as f32)
-        .filter(|v| v.is_finite() && *v > 0.0)
+        .filter(|v| v.is_finite() && *v >= 0.0)
         .unwrap_or(FALLBACK_VIEWPORT_WIDTH_PX)
 }
 
@@ -664,14 +660,15 @@ const ROOT_MARKER_ATTR: &str = "data-mikui-root";
 /// all (no `closest` match yet) or if `wrapper`'s measured content width
 /// isn't positive — callers fall back to a whole-viewport guess either
 /// way, same as before this table had anything real to measure.
-fn mikui_root_available_width_px(table_el: &Element) -> Option<f32> {
+fn mikui_root_available_width_px(
+    table_el: &Element,
+    window: Option<&web_sys::Window>,
+) -> Option<f32> {
     let selector = format!("[{ROOT_MARKER_ATTR}]");
     let root = table_el.closest(&selector).ok().flatten()?;
     let client_width = root.client_width() as f32;
-    let horizontal_padding = crate::utils::window()
-        .get_computed_style(&root)
-        .ok()
-        .flatten()
+    let horizontal_padding = window
+        .and_then(|window| window.get_computed_style(&root).ok().flatten())
         .map(|style| computed_px(&style, "padding-left") + computed_px(&style, "padding-right"))
         .unwrap_or(0.0);
     let available = client_width - horizontal_padding;
@@ -789,8 +786,9 @@ fn apply_table_plan(
     // itself — so `compute_layout`'s walk still resolves every
     // tree-internal ancestor exactly once, same as the pre-attachment
     // case, just against a real number instead of a guess.
-    let viewport_width = viewport_width_px();
-    let root_width = mikui_root_available_width_px(table_el);
+    let window = document.default_view();
+    let viewport_width = viewport_width_px(window.as_ref());
+    let root_width = mikui_root_available_width_px(table_el, window.as_ref());
 
     let section_els: Vec<Element> = element_children(table_el)
         .into_iter()
@@ -833,12 +831,7 @@ fn apply_table_plan(
     }
     let root_font_size = document
         .document_element()
-        .and_then(|root| {
-            crate::utils::window()
-                .get_computed_style(&root)
-                .ok()
-                .flatten()
-        })
+        .and_then(|root| window.as_ref()?.get_computed_style(&root).ok().flatten())
         .and_then(|style| style.get_property_value("font-size").ok())
         .and_then(|size| size.trim().strip_suffix("px")?.parse::<f32>().ok())
         .filter(|size| size.is_finite() && *size >= 0.0)
@@ -880,11 +873,12 @@ fn apply_table_plan(
 }
 
 type ResizeObserverCallback = Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>;
+type WindowResizeCallback = Closure<dyn FnMut(web_sys::Event)>;
 
 struct TableResizeSubscription {
     table: Element,
     observer: Option<(web_sys::ResizeObserver, ResizeObserverCallback)>,
-    window_listener: Option<Closure<dyn FnMut(web_sys::Event)>>,
+    window_listener: Option<(web_sys::Window, WindowResizeCallback)>,
 }
 
 impl Drop for TableResizeSubscription {
@@ -892,8 +886,8 @@ impl Drop for TableResizeSubscription {
         if let Some((observer, _callback)) = &self.observer {
             observer.disconnect();
         }
-        if let Some(listener) = &self.window_listener {
-            let _ = crate::utils::window()
+        if let Some((window, listener)) = &self.window_listener {
+            let _ = window
                 .remove_event_listener_with_callback("resize", listener.as_ref().unchecked_ref());
         }
     }
@@ -961,27 +955,30 @@ fn observe_table_resize(
     };
 
     // Viewport breakpoints can change while the table's parent has a fixed width.
-    let on_window_resize = Closure::<dyn FnMut(web_sys::Event)>::new({
-        let owner = Rc::clone(owner);
-        let table = table_el.clone();
-        let document = document.clone();
-        move |_event: web_sys::Event| {
-            if table.is_connected() {
-                let _ = apply_table_plan(&owner.borrow(), table_id, &table, &document);
+    let window_listener = document.default_view().and_then(|window| {
+        let on_window_resize = WindowResizeCallback::new({
+            let owner = Rc::clone(owner);
+            let table = table_el.clone();
+            let document = document.clone();
+            move |_event: web_sys::Event| {
+                if table.is_connected() {
+                    let _ = apply_table_plan(&owner.borrow(), table_id, &table, &document);
+                }
+            }
+        });
+        match window
+            .add_event_listener_with_callback("resize", on_window_resize.as_ref().unchecked_ref())
+        {
+            Ok(()) => Some((window, on_window_resize)),
+            Err(err) => {
+                web_sys::console::warn_1(
+                    &format!("mikui-web: window resize listener unavailable for Table: {err:?}")
+                        .into(),
+                );
+                None
             }
         }
     });
-    let window_listener = match crate::utils::window()
-        .add_event_listener_with_callback("resize", on_window_resize.as_ref().unchecked_ref())
-    {
-        Ok(()) => Some(on_window_resize),
-        Err(err) => {
-            web_sys::console::warn_1(
-                &format!("mikui-web: window resize listener unavailable for Table: {err:?}").into(),
-            );
-            None
-        }
-    };
 
     if observer.is_some() || window_listener.is_some() {
         TABLE_RESIZE_SUBSCRIPTIONS.with_borrow_mut(|subscriptions| {

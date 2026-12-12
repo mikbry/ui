@@ -4,7 +4,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use mikui_core::animation::set_reduced_motion;
-use mikui_core::components::{Mikui, SegmentedSelect, Table, TableCell, TableRow, TextField};
+use mikui_core::components::{
+    Mikui, SegmentedSelect, Select, Table, TableCell, TableRow, Tabs, Text, TextField, Textarea,
+};
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
 use wasm_bindgen::{JsCast, JsValue};
@@ -50,6 +52,69 @@ fn shared_preference_cancels_running_transitions_in_a_same_origin_iframe() {
     assert_shared_preference_controls_transitions(&iframe_doc);
 
     iframe.remove();
+}
+
+#[wasm_bindgen_test]
+fn reduced_motion_cancels_textarea_tabs_and_select_transitions() {
+    let doc = document();
+    let style = doc.create_element("style").unwrap();
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    doc.head().unwrap().append_child(&style).unwrap();
+    let body = doc.body().unwrap();
+    let host = doc.create_element("textarea").unwrap();
+    host.set_class_name("textarea");
+    body.append_child(&host).unwrap();
+
+    let (tree, _) = Mikui::new()
+        .child(Textarea::new("Example"))
+        .child(
+            Tabs::new()
+                .tab("First", Text::new("First panel"))
+                .tab("Second", Text::new("Second panel")),
+        )
+        .child(Select::new().option("First").option("Second"))
+        .into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let wrapper = render_tree(
+        &owner.borrow(),
+        &doc,
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    body.append_child(&wrapper).unwrap();
+
+    let controls = ["textarea.textarea", "button.tabs-trigger", "select.select"]
+        .map(|selector| wrapper.query_selector(selector).unwrap().unwrap());
+    set_reduced_motion(true);
+    for control in &controls {
+        assert_eq!(computed(control, "transition-property"), "none");
+        let style = control.unchecked_ref::<HtmlElement>().style();
+        style.set_property("color", "black").unwrap();
+        assert_eq!(computed(control, "color"), "rgb(0, 0, 0)");
+    }
+    let host_properties = computed(&host, "transition-property");
+    assert_eq!(host_properties, "color, border-color, box-shadow, opacity");
+
+    set_reduced_motion(false);
+    for control in &controls {
+        assert!(computed(control, "transition-property").contains("color"));
+        let style = control.unchecked_ref::<HtmlElement>().style();
+        style.set_property("color", "white").unwrap();
+        assert_eq!(transition_count(control), 1);
+    }
+
+    set_reduced_motion(true);
+    for control in &controls {
+        assert_eq!(computed(control, "color"), "rgb(255, 255, 255)");
+        assert_eq!(transition_count(control), 0);
+    }
+    assert_eq!(computed(&host, "transition-property"), host_properties);
+    set_reduced_motion(false);
+    wrapper.remove();
+    host.remove();
+    style.remove();
 }
 
 fn mount_iframe() -> HtmlIFrameElement {
@@ -130,10 +195,97 @@ async fn table_renders_with_controls_and_cancels_row_transitions_in_a_same_origi
     assert_eq!(transition_count(&row), 0);
 
     set_reduced_motion(false);
-    assert_eq!(computed(&row, "transition-duration"), "0.15s");
+    assert_eq!(computed(&row, "transition-property"), "background-color");
+    row_style.set_property("background-color", "white").unwrap();
+    assert_eq!(transition_count(&row), 1);
 
     // Allow the existing Table observer to see attachment and then removal.
     wait_for_layout().await;
+    wrapper.remove();
+    wait_for_layout().await;
+    iframe.remove();
+}
+
+#[wasm_bindgen_test]
+async fn table_uses_the_iframe_viewport_and_resize_events() {
+    let host = web_sys::window().unwrap();
+    let host_is_wide = host.inner_width().unwrap().as_f64().unwrap() >= 768.0;
+    let iframe = mount_iframe();
+    let set_frame_width = |wide| {
+        iframe
+            .set_attribute("width", if wide { "1000" } else { "400" })
+            .unwrap();
+    };
+    let initial_frame_is_wide = !host_is_wide;
+    set_frame_width(initial_frame_is_wide);
+    let doc = iframe.content_document().unwrap();
+    let frame = doc.default_view().unwrap();
+    assert_eq!(
+        frame.inner_width().unwrap().as_f64().unwrap() >= 768.0,
+        initial_frame_is_wide
+    );
+    let (tree, _) = Mikui::new()
+        .child(
+            Table::new().row(
+                TableRow::new()
+                    .cell(TableCell::text("Always visible").class("w-20"))
+                    .cell(TableCell::text("Visible below md").class("w-24 md:hidden")),
+            ),
+        )
+        .into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let wrapper = render_tree(
+        &owner.borrow(),
+        &doc,
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    // Keep the Table's parent the same size across viewport changes.
+    wrapper.set_attribute("style", "width: 300px").unwrap();
+    doc.body().unwrap().append_child(&wrapper).unwrap();
+    let find = |selector| wrapper.query_selector(selector).unwrap().unwrap();
+    let columns = || find("table > colgroup");
+    let responsive_cell = find("td:last-child");
+    let assert_layout = |wide| {
+        let cols = columns().children();
+        assert_eq!(cols.length(), if wide { 1 } else { 2 });
+        assert_eq!(
+            cols.item(0).unwrap().get_attribute("style").as_deref(),
+            Some("width: 80px;")
+        );
+        if !wide {
+            assert_eq!(
+                cols.item(1).unwrap().get_attribute("style").as_deref(),
+                Some("width: 96px;")
+            );
+        }
+        assert_eq!(
+            computed(&responsive_cell, "display"),
+            if wide { "none" } else { "table-cell" }
+        );
+    };
+    assert_layout(initial_frame_is_wide);
+    wait_for_layout().await;
+
+    // A window resize rebuilds the column plan synchronously, before any
+    // ResizeObserver notification can run.
+    let initial_columns = columns();
+    host.dispatch_event(&Event::new("resize").unwrap()).unwrap();
+    assert_eq!(columns(), initial_columns);
+    frame
+        .dispatch_event(&Event::new("resize").unwrap())
+        .unwrap();
+    assert_ne!(columns(), initial_columns);
+    assert_layout(initial_frame_is_wide);
+
+    for frame_is_wide in [host_is_wide, initial_frame_is_wide] {
+        set_frame_width(frame_is_wide);
+        wait_for_layout().await;
+        assert_layout(frame_is_wide);
+    }
+
     wrapper.remove();
     wait_for_layout().await;
     iframe.remove();
