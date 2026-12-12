@@ -1858,6 +1858,30 @@ fn walk_node_dispatch(
             cache,
             stats,
         )?,
+        // #274: `Table`/`TableSection`/`TableCell` are plain flex
+        // containers with no chrome of their own (same as `View`) — the
+        // table's only visual cue beyond its children is the per-row
+        // border rule `render_table_row` paints.
+        NodeKind::Table(_) | NodeKind::TableSection(_) | NodeKind::TableCell(_) => render_view(
+            tree,
+            node,
+            ctx,
+            layout,
+            rect.unwrap_or_else(fallback_rect),
+            layouts,
+            cache,
+            stats,
+        )?,
+        NodeKind::TableRow(_) => render_table_row(
+            tree,
+            node,
+            ctx,
+            layout,
+            rect.unwrap_or_else(fallback_rect),
+            layouts,
+            cache,
+            stats,
+        )?,
         NodeKind::Text(t) => render_text(
             node,
             t,
@@ -2125,6 +2149,94 @@ pub(crate) fn resolve_card_colors(
         |role| color_role_foreground(role, theme),
     );
     (CardStyle { fill, ..style }, foreground)
+}
+
+/// Renders [`mikui_runtime::NodeKind::TableRow`] (#274): the shadcn-
+/// equivalent `<tr>` — a flex-row container (`crates/layout/src/flex.rs`'s
+/// `direction()` treats this `NodeKind` as row-direction intrinsically, no
+/// `flex` class needed on the node itself) that always paints a themed
+/// bottom border rule, `mikui-wgpu`'s own native cue for row separation. Unlike
+/// `Card`/`ScrollArea`, `Table` "had no prior `mikui-wgpu`-local existence
+/// at all" (see [`mikui_runtime::NodeKind::Table`]'s doc comment) — there
+/// is no pre-existing `components::table` chrome function to call into, so
+/// this pushes a single hairline [`Quad`] directly, the same primitive
+/// [`render_view`]'s own `bg-card` escape hatch already pushes for a
+/// background fill.
+///
+/// Real shadcn/CSS drops the border on `tbody tr:last-child`/`tfoot`'s
+/// last row; this backend paints every row's border uniformly regardless
+/// of position — ADR 0015 point 6's "some backend-native visual cue, not
+/// pixel parity" bar doesn't ask for the extra last-row bookkeeping a
+/// section-aware exception would cost, and a uniform grid of rules reads
+/// at least as clearly as a table.
+#[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
+fn render_table_row(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    ctx: &mut WgpuRenderCtx<'_>,
+    layout: &mikui_layout::LayoutResult,
+    rect: Rect,
+    layouts: &mut Vec<NodeLayout>,
+    cache: Option<&mut WalkCache>,
+    stats: &mut WalkStats,
+) -> Result<(), MikuiError> {
+    let style = &node.resolved;
+
+    // Same `bg-*` background-fill escape hatch `render_view` has — a row
+    // marked e.g. `bg-muted` (shadcn's `data-[state=selected]:bg-muted`
+    // equivalent, applied statically rather than from live selection
+    // state, which is out of this issue's scope) paints its own fill.
+    if let Some(role) = style.background {
+        let fill = color_role_fill(role, ctx.theme);
+        ctx.scene.primitives.push(Primitive::Quad(Quad {
+            rect,
+            fill,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        }));
+    }
+
+    let saved_foreground = ctx.current_foreground;
+    if let Some(role) = style.foreground {
+        ctx.current_foreground = color_role_foreground(role, ctx.theme);
+    }
+    let saved_background = ctx.current_background;
+    if let Some(role) = style.background {
+        let fill = color_role_fill(role, ctx.theme);
+        ctx.current_background = composite_over(fill, ctx.current_background, ctx.blend_space);
+    }
+
+    walk_children(
+        tree,
+        &node.children,
+        ctx,
+        layout,
+        rect.origin.x,
+        layouts,
+        cache,
+        stats,
+    )?;
+
+    ctx.current_foreground = saved_foreground;
+    ctx.current_background = saved_background;
+
+    let hairline = ctx.theme.tokens.spacing.stroke_width_hairline;
+    ctx.scene.primitives.push(Primitive::Quad(Quad {
+        rect: Rect::new(
+            Point::new(rect.origin.x, rect.origin.y + rect.size.height - hairline),
+            Size::new(rect.size.width, hairline),
+        ),
+        fill: ctx.theme.card().stroke,
+        corner_radii: CornerRadii::all(0.0),
+        stroke: None,
+    }));
+
+    layouts.push(NodeLayout {
+        node: node.id,
+        rect,
+    });
+
+    Ok(())
 }
 
 /// Renders [`mikui_runtime::NodeKind::Card`] (#270): `mikui-wgpu` as a
@@ -13292,5 +13404,119 @@ mod tests {
             "no node needed a real re-walk — only the root's own, cache-exempt bracket \
              changed"
         );
+    }
+
+    #[test]
+    fn table_columns_stay_aligned_across_rows_when_cells_share_a_width_class() {
+        // #274 review round 2 (fixture discipline) / round 3
+        // (`mikui_layout::flex::layout_table` now negotiates every
+        // column's width once, across every row, before any row is laid
+        // out — see `Table`'s own doc comment). This pins both halves:
+        // the matching cell in every row still needs the same width
+        // class (`w-40`/`w-24` here), and once it has one, every row's
+        // matching column must land at the exact same x.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let core = CoreMikui::new().child(
+            Table::new()
+                .header(
+                    CoreTableRow::new()
+                        .cell(TableCell::header_text("Name").class("w-40"))
+                        .cell(TableCell::header_text("Status").class("w-24")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Ada").class("w-40"))
+                        .cell(TableCell::text("Active").class("w-24")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Alexandria Hopkins").class("w-40"))
+                        .cell(TableCell::text("Invited").class("w-24")),
+                ),
+        );
+        let out = walk(&core);
+        let texts = text_primitives(&out.scene);
+
+        let x_of = |content: &str| -> f32 {
+            texts
+                .iter()
+                .find(|t| t.content == content)
+                .unwrap_or_else(|| panic!("no text primitive with content {content:?}"))
+                .rect
+                .origin
+                .x
+        };
+
+        let name_col_x = x_of("Name");
+        let status_col_x = x_of("Status");
+        for (name, status) in [("Ada", "Active"), ("Alexandria Hopkins", "Invited")] {
+            assert!(
+                (x_of(name) - name_col_x).abs() < 0.01,
+                "{name:?}'s column must align with the header's \"Name\" column"
+            );
+            assert!(
+                (x_of(status) - status_col_x).abs() < 0.01,
+                "{status:?}'s column must align with the header's \"Status\" column"
+            );
+        }
+        assert!(
+            status_col_x > name_col_x,
+            "the Status column must sit to the right of the Name column"
+        );
+    }
+
+    #[test]
+    fn table_columns_stay_aligned_across_rows_even_when_the_table_must_shrink() {
+        // #274 review round 3 (P1): the round-2 test above only exercised
+        // an *ample*-space viewport, where every row's `w-*` cells never
+        // have to shrink below their own basis — the review's own
+        // reproduction showed alignment breaking specifically once a
+        // narrow viewport forces a shrink (matching `w-24` cells landed
+        // at x=50 in one row and x=80 in another). Same fixture, narrow
+        // enough (120px) that `w-40`+`w-24` (224px of content) must
+        // shrink, with rows whose content width differs ("Ada" vs.
+        // "Alexandria Hopkins") so a per-row shrink floor would diverge.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let core = CoreMikui::new().child(
+            Table::new()
+                .header(
+                    CoreTableRow::new()
+                        .cell(TableCell::header_text("Name").class("w-40"))
+                        .cell(TableCell::header_text("Status").class("w-24")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Ada").class("w-40"))
+                        .cell(TableCell::text("Active").class("w-24")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Alexandria Hopkins").class("w-40"))
+                        .cell(TableCell::text("Invited").class("w-24")),
+                ),
+        );
+        let out = walk_with_viewport(&core, Size::new(120.0, 600.0));
+        let texts = text_primitives(&out.scene);
+
+        let x_of = |content: &str| -> f32 {
+            texts
+                .iter()
+                .find(|t| t.content == content)
+                .unwrap_or_else(|| panic!("no text primitive with content {content:?}"))
+                .rect
+                .origin
+                .x
+        };
+
+        let status_col_x = x_of("Status");
+        for status in ["Active", "Invited"] {
+            assert!(
+                (x_of(status) - status_col_x).abs() < 0.01,
+                "{status:?}'s column must stay aligned with the header's \"Status\" column even while the table shrinks, got {} vs {status_col_x}",
+                x_of(status)
+            );
+        }
     }
 }

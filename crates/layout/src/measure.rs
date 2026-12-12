@@ -104,6 +104,24 @@ pub trait LeafMeasure {
         false
     }
 
+    /// An `Image`'s own width (#274 review round 8), for backends whose
+    /// rendered representation of an image isn't its real decoded pixel
+    /// dimensions — a terminal, which has no pixels to paint, substitutes
+    /// a `"[image WxH]"` text stub instead (see `mikui-console`'s
+    /// `ConsoleMeasure`). Default: the real `width` unchanged — every
+    /// backend that *does* paint real image pixels (`mikui-wgpu`,
+    /// `mikui-web`) needs no override at all, since `width` is already
+    /// correct for them. A default method (rather than, say, folding
+    /// this into `natural_width`/`min_content_width`'s `NodeKind::Image`
+    /// arm as a new required parameter) is additive — it can't break an
+    /// existing `LeafMeasure` implementor's build the way adding a
+    /// required parameter to an existing *public function* did (#274
+    /// review round 7's `walk_tree` finding).
+    fn measure_image(&self, width: u32, height: u32, style: &ResolvedStyle) -> f32 {
+        let _ = (height, style);
+        width as f32
+    }
+
     /// Extra padding (px) a [`mikui_runtime::NodeKind::ScrollArea`] box
     /// gets on every side, on top of whatever `padding`/`padding_x`/
     /// `padding_y` class it was given — this crate has no border/padding-
@@ -119,6 +137,12 @@ pub trait LeafMeasure {
     /// Default `0.0`: every other measurer (every test fake in this
     /// crate) is unaffected.
     fn scroll_area_inset(&self) -> f32 {
+        0.0
+    }
+
+    /// Default horizontal padding in pixels per side for a table cell
+    /// with no explicit horizontal padding. Used for intrinsic column sizing.
+    fn table_cell_padding(&self) -> f32 {
         0.0
     }
 }
