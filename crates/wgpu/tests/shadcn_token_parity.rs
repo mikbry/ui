@@ -812,24 +812,23 @@ fn measure() -> Vec<Measured> {
     measure_report(&report)
 }
 
-/// Every (theme, row) measurement at each viewport declared by the capture.
-fn measure_report(report: &Value) -> Vec<Measured> {
-    struct Reset(f32);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            VIEWPORT_W.with(|c| c.set(self.0));
-        }
-    }
-    let _reset = Reset(vp());
+fn for_each_capture(
+    report: &Value,
+    mut visit: impl FnMut(
+        &'static str,
+        &str,
+        f32,
+        &serde_json::Map<String, Value>,
+        &serde_json::Map<String, Value>,
+    ),
+) {
     let viewports = capture_viewports(report);
     let raw = report["shadcn_raw"]
         .as_object()
         .expect("shadcn_raw must be an object");
     let mut checked = HashSet::new();
-    let mut out = Vec::new();
-    for (scheme, theme) in [("light", WgpuTheme::light()), ("dark", WgpuTheme::dark())] {
+    for scheme in ["light", "dark"] {
         for &(name, width) in &viewports {
-            VIEWPORT_W.with(|c| c.set(width));
             let mut capture = |focus| {
                 let key = format!("{scheme}-{name}-{focus}");
                 let entry = raw
@@ -839,52 +838,61 @@ fn measure_report(report: &Value) -> Vec<Measured> {
                 assert!(checked.insert(key), "duplicate capture viewport: {name}");
                 entry
             };
-            let combo = capture("button");
-            let input_combo = capture("input");
-            for row in MAPPING {
-                let props = combo
-                    .get(row.target)
-                    .or_else(|| input_combo.get(row.target))
-                    .unwrap_or_else(|| {
-                        panic!(
-                            "{scheme}-{name}: target {} missing from fixture",
-                            row.target
-                        )
-                    });
-                out.push(Measured {
-                    scheme,
-                    id: measurement_id(row.id, name),
-                    theme_px: (row.theme)(&theme),
-                    shadcn_px: shadcn_px(
-                        props,
-                        row.prop,
-                        &format!("{scheme}-{name}:{}", row.target),
-                    ),
-                });
-            }
-            for row in VP_MAPPING {
-                let props = input_combo.get(row.target).unwrap_or_else(|| {
-                    panic!(
-                        "{scheme}-{name}: target {} missing from fixture",
-                        row.target
-                    )
-                });
-                out.push(Measured {
-                    scheme,
-                    id: measurement_id(row.id, name),
-                    theme_px: (row.theme)(&theme, width),
-                    shadcn_px: shadcn_px(
-                        props,
-                        row.prop,
-                        &format!("{scheme}-{name}:{}", row.target),
-                    ),
-                });
-            }
+            visit(scheme, name, width, capture("button"), capture("input"));
         }
     }
     for key in raw.keys() {
         assert!(checked.contains(key), "orphan shadcn_raw capture: {key}");
     }
+}
+
+/// Every (theme, row) measurement at each viewport declared by the capture.
+fn measure_report(report: &Value) -> Vec<Measured> {
+    struct Reset(f32);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            VIEWPORT_W.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(vp());
+    let light = WgpuTheme::light();
+    let dark = WgpuTheme::dark();
+    let mut out = Vec::new();
+    for_each_capture(report, |scheme, name, width, combo, input_combo| {
+        let theme = if scheme == "light" { &light } else { &dark };
+        VIEWPORT_W.with(|c| c.set(width));
+        for row in MAPPING {
+            let props = combo
+                .get(row.target)
+                .or_else(|| input_combo.get(row.target))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{scheme}-{name}: target {} missing from fixture",
+                        row.target
+                    )
+                });
+            out.push(Measured {
+                scheme,
+                id: measurement_id(row.id, name),
+                theme_px: (row.theme)(theme),
+                shadcn_px: shadcn_px(props, row.prop, &format!("{scheme}-{name}:{}", row.target)),
+            });
+        }
+        for row in VP_MAPPING {
+            let props = input_combo.get(row.target).unwrap_or_else(|| {
+                panic!(
+                    "{scheme}-{name}: target {} missing from fixture",
+                    row.target
+                )
+            });
+            out.push(Measured {
+                scheme,
+                id: measurement_id(row.id, name),
+                theme_px: (row.theme)(theme, width),
+                shadcn_px: shadcn_px(props, row.prop, &format!("{scheme}-{name}:{}", row.target)),
+            });
+        }
+    });
     out
 }
 
@@ -1162,41 +1170,53 @@ fn asymmetric_padding_moves_the_expected_insets() {
     assert_eq!(shadcn_px(&bordered, INSET_Y_BOTTOM, "t"), 8.0);
 }
 
-// Regression: every MAPPING row (not just selected Input properties) is
-// measured at every declared width, in both themes, including a new viewport.
+fn synthetic_capture_report() -> Value {
+    serde_json::json!({
+        "oracle": {
+            "viewports": [
+                { "name": "desktop", "width": 1200 },
+                { "name": "compact", "width": 400 }
+            ]
+        },
+        "shadcn_raw": {
+            "light-desktop-button": { "id": 1 },
+            "light-desktop-input": { "id": 2 },
+            "light-compact-button": { "id": 3 },
+            "light-compact-input": { "id": 4 },
+            "dark-desktop-button": { "id": 5 },
+            "dark-desktop-input": { "id": 6 },
+            "dark-compact-button": { "id": 7 },
+            "dark-compact-input": { "id": 8 }
+        }
+    })
+}
+
 #[test]
-fn every_mapping_row_is_measured_at_every_captured_width() {
-    let mut report: Value = serde_json::from_str(REPORT).unwrap();
-    report["oracle"]["viewports"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::json!({ "name": "compact", "width": 400 }));
-    for scheme in ["light", "dark"] {
-        for focus in ["button", "input"] {
-            let capture = report["shadcn_raw"][format!("{scheme}-narrow-{focus}")].clone();
-            report["shadcn_raw"][format!("{scheme}-compact-{focus}")] = capture;
-        }
-    }
+fn captures_visit_every_declared_viewport_in_both_schemes() {
+    let report = synthetic_capture_report();
+    let mut visited = Vec::new();
+    for_each_capture(&report, |scheme, name, width, button, input| {
+        visited.push((
+            scheme,
+            name.to_owned(),
+            width,
+            button["id"].as_u64().unwrap(),
+            input["id"].as_u64().unwrap(),
+        ));
+    });
+    assert_eq!(
+        visited,
+        [
+            ("light", "desktop".to_owned(), 1200.0, 1, 2),
+            ("light", "compact".to_owned(), 400.0, 3, 4),
+            ("dark", "desktop".to_owned(), 1200.0, 5, 6),
+            ("dark", "compact".to_owned(), 400.0, 7, 8),
+        ]
+    );
+}
 
-    let ms = measure_report(&report);
-    let viewports = capture_viewports(&report);
-    for row_id in MAPPING
-        .iter()
-        .map(|r| r.id)
-        .chain(VP_MAPPING.iter().map(|r| r.id))
-    {
-        for scheme in ["light", "dark"] {
-            for &(name, _) in &viewports {
-                let id = measurement_id(row_id, name);
-                assert!(
-                    ms.iter().any(|m| m.scheme == scheme && m.id == id),
-                    "{scheme}:{id} not measured"
-                );
-            }
-        }
-    }
-    assert!(problems(&ms, KNOWN_GAPS).is_empty());
-
+#[test]
+fn viewport_gap_reports_a_changed_deviation() {
     // A narrow-only deviation needs its own pinned entry: a desktop gap only
     // covers the narrow twin when the values are identical.
     let g = [Gap {
@@ -1221,10 +1241,9 @@ fn every_mapping_row_is_measured_at_every_captured_width() {
 #[test]
 #[should_panic(expected = "orphan shadcn_raw capture: light-undeclared-button")]
 fn orphan_capture_is_rejected() {
-    let mut report: Value = serde_json::from_str(REPORT).unwrap();
-    report["shadcn_raw"]["light-undeclared-button"] =
-        report["shadcn_raw"]["light-desktop-button"].clone();
-    measure_report(&report);
+    let mut report = synthetic_capture_report();
+    report["shadcn_raw"]["light-undeclared-button"] = serde_json::json!({});
+    for_each_capture(&report, |_, _, _, _, _| {});
 }
 
 // Regression: `width.min(height)` used to swallow a NaN width (f32::min
