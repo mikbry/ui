@@ -367,6 +367,29 @@ fn render_node(
     if apply_generic_aria {
         apply_aria_attributes(&element, node)?;
     }
+    // Review (#672 round 4): an `AlertDialog`'s content `View` had no
+    // dialog semantics at all — a screen reader could announce "Cancel"
+    // the moment focus landed there without ever having announced the
+    // prompt. Must run *after* `apply_aria_attributes` above, not
+    // before: that call owns (and would strip) a bare `View`'s `role`/
+    // `aria-labelledby` the moment it runs, since `access_semantics`'
+    // `NodeKind::View(_)` arm always derives the `Generic` role (no
+    // `role`, no `aria-labelledby` pair at all) — see that function's
+    // own `None if element.has_attribute(name) => element.remove_
+    // attribute(name)` branch. There is no hook to ask for `Generic`'s
+    // own derivation to be overridden here: `access_semantics` only
+    // reads a `"a11y"` hint from a `NodeKind::Custom` node's `props`,
+    // and this is a plain `View` (`AlertDialog`'s content can't be a
+    // `Custom` leaf itself — a `Custom` node's children never get a
+    // layout pass of their own, see `Collapsible`'s own doc on exactly
+    // this). So this is recognized here instead, directly from tree
+    // shape: `AlertDialog::lower_to_tree` always places this content
+    // `View` immediately after its own `"alert_dialog_trigger"` node,
+    // the same fixed-adjacency assumption [`content_id_of`]/
+    // [`alert_dialog_buttons`] already rely on.
+    if let Some(trigger_id) = alert_dialog_content_views_own_trigger(tree, node, id) {
+        apply_alert_dialog_content_aria(&element, trigger_id)?;
+    }
     // #582: a bare `hidden` class (no `sm:`/`md:` override touching
     // `hidden` at all) must be as invisible here as it already is in
     // `mikui-wgpu`'s and `mikui-console`'s own tree walkers — DOM mode
@@ -2108,12 +2131,113 @@ fn render_context_menu_trigger(
     Ok(button.into())
 }
 
+/// If `node` (at `id`) is an `AlertDialog`'s content `View`, its own
+/// trigger's `NodeId` — otherwise `None`. Recognized by tree shape, not
+/// node kind: a content `View` is indistinguishable from any other
+/// `View` except by checking whether its immediately preceding sibling
+/// is an `"alert_dialog_trigger"` node, the exact fixed-adjacency
+/// `AlertDialog::lower_to_tree` always builds. Called from [`render_
+/// node`]'s shared post-match step for *every* `View` it renders, so
+/// this is deliberately a single, cheap position lookup — no tree-wide
+/// search — rather than something that could cost more the deeper a
+/// real page nests unrelated `View`s.
+fn alert_dialog_content_views_own_trigger(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    id: NodeId,
+) -> Option<NodeId> {
+    if !matches!(node.kind, NodeKind::View(_)) {
+        return None;
+    }
+    let parent = tree.get(node.parent?)?;
+    let position = parent.children.iter().position(|&child| child == id)?;
+    let trigger_id = *parent.children.get(position.checked_sub(1)?)?;
+    matches!(
+        tree.get(trigger_id).map(|n| &n.kind),
+        Some(NodeKind::Custom { type_name, .. }) if type_name == "alert_dialog_trigger"
+    )
+    .then_some(trigger_id)
+}
+
+/// Gives `content`'s element proper modal-dialog semantics (review,
+/// #672 round 4) — `role="alertdialog"`, `aria-modal`, and an
+/// `aria-labelledby`/`aria-describedby` association with its own fixed
+/// `[title, description, …]` children (`AlertDialog`'s own doc on the
+/// fixed child order [`alert_dialog_buttons`] already relies on).
+/// Stamps an `id` on each of those two children rather than assuming
+/// one already exists — neither `Text` node this backend renders ever
+/// gets one. `aria-modal`/`aria-describedby` aren't attributes `apply_
+/// aria_attributes` manages (only `role`/`aria-label`/`aria-labelledby`/
+/// `aria-disabled`/`tabindex` are, see that function's own fixed list),
+/// so only `role`/`aria-labelledby` strictly needed to run after it;
+/// kept together here for one place that owns this whole association.
+/// Derives each `id` from `trigger_id` (not a counter or a fixed
+/// string) so two `AlertDialog`s on the same page never collide.
+fn apply_alert_dialog_content_aria(content: &Element, trigger_id: NodeId) -> Result<(), JsValue> {
+    content.set_attribute("role", "alertdialog")?;
+    content.set_attribute("aria-modal", "true")?;
+    // Deriving the id from `trigger_id` alone (its tree-local index +
+    // generation) isn't actually globally unique: every `AppTree` hands
+    // out indices starting back at 0, so two *separate* trees mounted
+    // on the same page (not just two dialogs in the same tree — the
+    // common single-tree case `trigger_id` alone would cover fine) can
+    // collide on the exact same id, and `get_element_by_id` would then
+    // silently resolve to whichever one happens to come first in the
+    // document. A page-wide monotonic counter has no such collision,
+    // regardless of how many independent trees end up sharing a page.
+    let unique = next_alert_dialog_aria_id();
+    let children = content.children();
+    if let Some(title) = children.item(0) {
+        let title_id = format!(
+            "alert-dialog-title-{}-{}-{}",
+            trigger_id.index(),
+            trigger_id.generation(),
+            unique
+        );
+        title.set_attribute("id", &title_id)?;
+        content.set_attribute("aria-labelledby", &title_id)?;
+    }
+    if let Some(description) = children.item(1) {
+        let description_id = format!(
+            "alert-dialog-description-{}-{}-{}",
+            trigger_id.index(),
+            trigger_id.generation(),
+            unique
+        );
+        description.set_attribute("id", &description_id)?;
+        content.set_attribute("aria-describedby", &description_id)?;
+    }
+    Ok(())
+}
+
+/// A page-wide counter backing [`apply_alert_dialog_content_aria`]'s own
+/// id uniqueness — see that function's doc for why `trigger_id` alone
+/// isn't enough. wasm is single-threaded, so a plain `Cell` is enough;
+/// no atomics needed.
+fn next_alert_dialog_aria_id() -> u64 {
+    thread_local! {
+        static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    NEXT.with(|next| {
+        let id = next.get();
+        next.set(id + 1);
+        id
+    })
+}
+
 /// Toggles `trigger_element`'s next sibling (the content `View`
 /// `AlertDialog::lower_to_tree` always pushes right after the trigger)
 /// between `display: none` and shown — same mechanism
 /// [`sync_context_menu_visibility`]/[`sync_hover_card_visibility`] use.
+/// Also keeps the trigger's own `aria-expanded` in sync (review, #672
+/// round 4, same "dialog semantics" finding — cheap alongside the
+/// content's own `role`/`aria-modal`, since this function already reads
+/// `is_open` and already has the trigger element in hand) — not managed
+/// by `apply_aria_attributes`, so safe to set directly here same as
+/// [`apply_alert_dialog_content_aria`]'s own attributes are.
 fn sync_alert_dialog_visibility(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
     let is_open = mikui_core::components::alert_dialog::is_alert_dialog_open(tree, trigger_id);
+    let _ = trigger_element.set_attribute("aria-expanded", if is_open { "true" } else { "false" });
     if let Some(content_element) = trigger_element.next_element_sibling() {
         if let Ok(content_element) = content_element.dyn_into::<web_sys::HtmlElement>() {
             let _ = content_element
@@ -2255,6 +2379,7 @@ fn render_alert_dialog_trigger(
         .get("disabled")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
 
     let button = document
         .create_element("button")?
@@ -2268,6 +2393,13 @@ fn render_alert_dialog_trigger(
         format!("btn btn-ghost alert-dialog-trigger {}", node.class.raw())
     };
     button.set_class_name(&class);
+    // Review (#672 round 4, same "dialog semantics" finding): a real
+    // dialog trigger advertises what it opens and whether it already
+    // has, same convention a real `<button aria-haspopup="dialog">`
+    // uses. `sync_alert_dialog_visibility` keeps `aria-expanded` current
+    // from here on; this is only this element's own starting value.
+    button.set_attribute("aria-haspopup", "dialog")?;
+    button.set_attribute("aria-expanded", if open { "true" } else { "false" })?;
 
     if !disabled {
         let node_index = id.index();

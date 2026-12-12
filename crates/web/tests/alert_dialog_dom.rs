@@ -595,3 +595,128 @@ fn a_right_click_on_a_background_context_menu_trigger_does_not_open_it() {
     let (cancel, _action) = buttons_of(&trigger);
     dispatch_keydown(&cancel, "Escape");
 }
+
+#[wasm_bindgen_test]
+fn open_content_has_role_alertdialog_aria_modal_and_text_associations() {
+    // Review round 4: the content `View` had no dialog semantics at all
+    // — a screen reader could land on Cancel without ever having
+    // announced the dialog's own title/description.
+    let (trigger, _tree) = mount_alert_dialog(
+        AlertDialog::new("Delete")
+            .title("Are you sure?")
+            .description("This cannot be undone."),
+    );
+    dispatch_click(&trigger);
+
+    let content = trigger
+        .next_element_sibling()
+        .expect("content sibling");
+    assert_eq!(content.get_attribute("role").as_deref(), Some("alertdialog"));
+    assert_eq!(content.get_attribute("aria-modal").as_deref(), Some("true"));
+
+    let labelledby = content
+        .get_attribute("aria-labelledby")
+        .expect("aria-labelledby must be set");
+    let title_element = document()
+        .get_element_by_id(&labelledby)
+        .expect("aria-labelledby must resolve to a real element");
+    assert_eq!(title_element.text_content(), Some("Are you sure?".to_string()));
+
+    let describedby = content
+        .get_attribute("aria-describedby")
+        .expect("aria-describedby must be set");
+    let description_element = document()
+        .get_element_by_id(&describedby)
+        .expect("aria-describedby must resolve to a real element");
+    assert_eq!(
+        description_element.text_content(),
+        Some("This cannot be undone.".to_string())
+    );
+
+    let (cancel, _action) = buttons_of(&trigger);
+    dispatch_keydown(&cancel, "Escape");
+}
+
+#[wasm_bindgen_test]
+fn two_alert_dialogs_on_the_same_page_get_distinct_title_and_description_ids() {
+    let core = CoreMikui::new()
+        .child(
+            AlertDialog::new("Delete A")
+                .title("Title A")
+                .description("Description A"),
+        )
+        .child(
+            AlertDialog::new("Delete B")
+                .title("Title B")
+                .description("Description B"),
+        );
+    let (tree, _unused_registry) = core.into_parts();
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    doc.body()
+        .expect("document body")
+        .append_child(&wrapper)
+        .expect("append wrapper");
+
+    // Each `AlertDialog` lowers to its own top-level wrapper `View` —
+    // `wrapper`'s direct children here — so finding each trigger inside
+    // its own wrapper (rather than `query_selector_all`, a `web-sys`
+    // feature this crate doesn't otherwise need) still unambiguously
+    // picks out one trigger per dialog.
+    let dialog_wrappers = wrapper.children();
+    assert_eq!(dialog_wrappers.length(), 2);
+    let find_trigger = |wrapper: web_sys::Element| {
+        wrapper
+            .query_selector("button.alert-dialog-trigger")
+            .unwrap()
+            .unwrap()
+            .dyn_into::<web_sys::HtmlButtonElement>()
+            .unwrap()
+    };
+    let trigger_a = find_trigger(dialog_wrappers.item(0).unwrap());
+    let trigger_b = find_trigger(dialog_wrappers.item(1).unwrap());
+
+    // Neither dialog is ever opened here: `apply_alert_dialog_content_
+    // aria` stamps every `id` at render/mount time, unconditionally of
+    // open state (same reasoning `role`/`aria-modal` don't depend on it
+    // either) — and opening both at once would violate `AlertDialog`'s
+    // own documented "at most one open at a time" scope decision, which
+    // every backend's input handling assumes (the DOM capture-phase
+    // listeners this crate's own test-isolation convention relies on
+    // included — see `mount_alert_dialog`'s sibling tests' own comment
+    // on why a dialog left open leaks into every later test in this
+    // file).
+    let labelledby_a = trigger_a
+        .next_element_sibling()
+        .unwrap()
+        .get_attribute("aria-labelledby")
+        .unwrap();
+    let labelledby_b = trigger_b
+        .next_element_sibling()
+        .unwrap()
+        .get_attribute("aria-labelledby")
+        .unwrap();
+    assert_ne!(
+        labelledby_a, labelledby_b,
+        "two AlertDialogs on the same page must not collide on the same id"
+    );
+}
+
+#[wasm_bindgen_test]
+fn trigger_advertises_haspopup_dialog_and_tracks_aria_expanded() {
+    let (trigger, _tree) = mount_alert_dialog(AlertDialog::new("Delete"));
+    assert_eq!(trigger.get_attribute("aria-haspopup").as_deref(), Some("dialog"));
+    assert_eq!(trigger.get_attribute("aria-expanded").as_deref(), Some("false"));
+
+    dispatch_click(&trigger);
+    assert_eq!(trigger.get_attribute("aria-expanded").as_deref(), Some("true"));
+
+    let (cancel, _action) = buttons_of(&trigger);
+    dispatch_keydown(&cancel, "Escape");
+    assert_eq!(trigger.get_attribute("aria-expanded").as_deref(), Some("false"));
+}
