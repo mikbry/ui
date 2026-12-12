@@ -3170,6 +3170,260 @@ fn fs_solid_color() -> @location(0) vec4<f32> {{
             );
         }
 
+        // Read live samples before the hardware averages them. The scale makes
+        // half-float values below the RGBA8 range visible in the readback.
+        fn read_samples(
+            host: &OffscreenRenderer,
+            view: &wgpu::TextureView,
+            samples: u32,
+            scale: f32,
+        ) -> Vec<[u8; 4]> {
+            let device = host.device();
+            let (texture_type, load) = if samples == 1 {
+                ("texture_2d<f32>", "textureLoad(src, vec2<i32>(0), 0)")
+            } else {
+                (
+                    "texture_multisampled_2d<f32>",
+                    "textureLoad(src, vec2<i32>(0), i32(pos.x))",
+                )
+            };
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("disabled layer sample readback"),
+                source: wgpu::ShaderSource::Wgsl(
+                    format!(
+                        r"
+@group(0) @binding(0) var src: {texture_type};
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {{
+    let points = array(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+    return vec4(points[i], 0.0, 1.0);
+}}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
+    return {load} * {scale};
+}}"
+                    )
+                    .into(),
+                ),
+            });
+            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("disabled layer sample readback"),
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(host.format().into())],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                }],
+            });
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: host.view(),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &bind_group, &[]);
+                pass.set_scissor_rect(0, 0, samples, 1);
+                pass.draw(0..3, 0..1);
+            }
+            host.queue().submit(Some(encoder.finish()));
+            let pixels = host.read_rgba().expect("sample readback");
+            let (width, _) = host.size();
+            (0..samples)
+                .map(|x| pixel_at(&pixels, width, x, 0))
+                .collect()
+        }
+
+        #[test]
+        fn disabled_layer_is_continuous_across_opaque_backdrop_alpha() {
+            use crate::types::linear_to_srgb;
+
+            const SIZE: u32 = 8;
+            let host = host(SIZE, SIZE);
+            let device = host.device();
+            let queue = host.queue();
+            let scissor = (0, 0, SIZE, SIZE);
+            let present = |[r, _, _, a]: [u8; 4]| {
+                (linear_to_srgb(f32::from(r) / f32::from(a)) * f32::from(a)).round() as u8
+            };
+            for samples in [1, 4] {
+                let msaa = crate::render::create_msaa_color_view(device, SIZE, SIZE, samples);
+                let view = msaa.as_ref().unwrap_or_else(|| host.view());
+                let mut compositor =
+                    DisabledLayerCompositor::new(device, host.format(), SIZE, SIZE, samples);
+                compositor.ensure_layer_target(device);
+                compositor.ensure_backdrop_snapshot(device, scissor);
+                if samples == 1 {
+                    clear_view(
+                        device,
+                        queue,
+                        compositor.layer_view().unwrap(),
+                        wgpu::Color {
+                            a: 0.5,
+                            ..wgpu::Color::TRANSPARENT
+                        },
+                    );
+                } else {
+                    draw_touching_only_samples_two_and_three(
+                        device,
+                        queue,
+                        host.format(),
+                        compositor.layer_msaa_view().unwrap(),
+                        samples,
+                        [0.0, 0.0, 0.0, 1.0],
+                        false,
+                    );
+                }
+
+                for (alpha_byte, mixed) in [(255, false), (254, false), (254, true)] {
+                    if samples == 1 && mixed {
+                        continue;
+                    }
+                    let alpha = f64::from(alpha_byte) / 255.0;
+                    let gray = wgpu::Color {
+                        r: alpha,
+                        g: alpha,
+                        b: alpha,
+                        a: alpha,
+                    };
+                    clear_view(
+                        device,
+                        queue,
+                        view,
+                        if mixed { wgpu::Color::WHITE } else { gray },
+                    );
+                    if mixed {
+                        let alpha = alpha as f32;
+                        draw_touching_only_samples_two_and_three(
+                            device,
+                            queue,
+                            host.format(),
+                            view,
+                            samples,
+                            [alpha; 4],
+                            true,
+                        );
+                    }
+                    let mut encoder = device.create_command_encoder(&Default::default());
+                    compositor.composite(device, &mut encoder, host.texture(), view, scissor, 0.5);
+                    queue.submit(Some(encoder.finish()));
+                    let pixel = if samples == 1 {
+                        pixel_at(&host.read_rgba().unwrap(), SIZE, 0, 0)
+                    } else {
+                        resolve_and_read(device, queue, view, host.format(), SIZE)
+                    };
+                    assert!(
+                        present(pixel).abs_diff(221) <= 2,
+                        "{samples}x backdrop {alpha_byte}, mixed={mixed}: {pixel:?} presents as {}",
+                        present(pixel),
+                    );
+                    assert!(pixel[3].abs_diff(alpha_byte) <= 1, "{pixel:?}");
+                    if mixed {
+                        let live = read_samples(&host, view, samples, 1.0);
+                        assert_eq!(live[..2], [[255; 4]; 2]);
+                        for sample in &live[2..] {
+                            // An opaque black layer covers these two samples.
+                            // The resolved linear target is about 184/255, so
+                            // with two white samples each changed sample is ~113/255.
+                            assert!(sample[3].abs_diff(255) <= 1, "{live:?}");
+                            for channel in &sample[..3] {
+                                assert!(channel.abs_diff(113) <= 2, "{live:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn disabled_layer_preserves_color_at_sub_epsilon_backdrop_alpha() {
+            const SIZE: u32 = 8;
+            const ALPHA: f64 = 1.0 / (1 << 22) as f64;
+            let host = host(SIZE, SIZE);
+            let device = host.device();
+            let queue = host.queue();
+            let scissor = (0, 0, SIZE, SIZE);
+            for samples in [1, 4] {
+                let format = wgpu::TextureFormat::Rgba16Float;
+                let target = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("low-alpha disabled layer test target"),
+                    size: wgpu::Extent3d {
+                        width: SIZE,
+                        height: SIZE,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: samples,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | if samples == 1 {
+                            wgpu::TextureUsages::COPY_SRC
+                        } else {
+                            wgpu::TextureUsages::empty()
+                        },
+                    view_formats: &[],
+                });
+                let view = target.create_view(&Default::default());
+                let mut compositor =
+                    DisabledLayerCompositor::new(device, format, SIZE, SIZE, samples);
+                compositor.ensure_layer_target(device);
+                compositor.ensure_backdrop_snapshot(device, scissor);
+                let layer = compositor
+                    .layer_view()
+                    .or_else(|| compositor.layer_msaa_view())
+                    .unwrap();
+                let green = wgpu::Color {
+                    r: 0.0,
+                    g: ALPHA,
+                    b: 0.0,
+                    a: ALPHA,
+                };
+                clear_view(device, queue, &view, green);
+                clear_view(device, queue, layer, green);
+                let mut encoder = device.create_command_encoder(&Default::default());
+                compositor.composite(device, &mut encoder, &target, &view, scissor, 0.5);
+                queue.submit(Some(encoder.finish()));
+                // Same straight green at 1.5 * ALPHA, scaled to 0.75.
+                // Allow one half-float subnormal step in the stored value.
+                for pixel in read_samples(&host, &view, samples, (0.5 / ALPHA) as f32) {
+                    assert!(pixel[3].abs_diff(191) <= 32, "{samples}x: {pixel:?}");
+                    assert_eq!(pixel, [0, pixel[3], 0, pixel[3]], "{samples}x");
+                }
+            }
+        }
+
         #[test]
         fn translucent_msaa_layer_keeps_the_source_over_alpha_after_resolve() {
             const SIZE: u32 = 8;

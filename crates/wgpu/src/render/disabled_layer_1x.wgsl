@@ -26,8 +26,7 @@
 // blend (`ui_triangles.wgsl`'s `ALPHA_BLENDING` target) naturally leaves
 // behind once drawn onto a transparent (0,0,0,0)-cleared scratch target:
 // linear-light, alpha-*premultiplied* color (`rgb = straight_rgb * a`) —
-// this shader relies on exactly that shape and never un-premultiplies it,
-// since the first step below needs it premultiplied.
+// the enabled-appearance calculation uses that representation directly.
 //
 // `backdrop_tex` is a snapshot of whatever was already painted into the
 // live target before this ran (copied, never sampled live — see
@@ -110,22 +109,31 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, cutoff);
 }
 
-// Compose translucent destinations in straight sRGB, then return to the
-// linear-premultiplied representation shared by the UI and present passes.
-fn composite_translucent(layer: vec4<f32>, backdrop: vec4<f32>, opacity: f32) -> vec4<f32> {
-    let source_alpha = layer.a * opacity;
-    let retained_alpha = backdrop.a * (1.0 - source_alpha);
-    let alpha = source_alpha + retained_alpha;
-    let source_srgb = linear_to_srgb(layer.rgb / max(layer.a, 1e-6));
-    let backdrop_srgb = linear_to_srgb(backdrop.rgb / max(backdrop.a, 1e-6));
-    let srgb = (source_srgb * source_alpha + backdrop_srgb * retained_alpha) / max(alpha, 1e-6);
-    return vec4<f32>(srgb_to_linear(srgb) * alpha, alpha);
-}
+fn composite_sample(layer: vec4<f32>, backdrop: vec4<f32>, opacity: f32) -> vec4<f32> {
+    if (opacity == 0.0) {
+        return backdrop;
+    }
+    if (backdrop.a == 0.0) {
+        return layer * opacity;
+    }
 
-fn composite_opaque(layer: vec4<f32>, backdrop: vec3<f32>, opacity: f32) -> vec4<f32> {
-    let enabled_lin = layer.rgb + backdrop * (1.0 - layer.a);
-    let mixed_srgb = mix(linear_to_srgb(backdrop), linear_to_srgb(enabled_lin), opacity);
-    return vec4<f32>(srgb_to_linear(mixed_srgb), 1.0);
+    // Interpolate the backdrop and the enabled appearance in premultiplied
+    // sRGB, then decode the resulting straight color. Each endpoint contributes
+    // in proportion to its alpha. With an opaque backdrop the weight is opacity.
+    let enabled_rgb = layer.rgb + backdrop.rgb * (1.0 - layer.a);
+    if (backdrop.a == 1.0) {
+        let mixed_srgb = mix(linear_to_srgb(backdrop.rgb), linear_to_srgb(enabled_rgb), opacity);
+        return vec4<f32>(srgb_to_linear(mixed_srgb), 1.0);
+    }
+
+    let enabled_alpha = backdrop.a + layer.a * (1.0 - backdrop.a);
+    let alpha = backdrop.a + (layer.a * opacity) * (1.0 - backdrop.a);
+    let keep = (backdrop.a / enabled_alpha) * (1.0 - opacity);
+    let mixed_srgb = (
+        linear_to_srgb(backdrop.rgb / backdrop.a) * keep
+        + linear_to_srgb(enabled_rgb / enabled_alpha) * opacity
+    ) / (keep + opacity);
+    return vec4<f32>(min(srgb_to_linear(mixed_srgb), vec3<f32>(1.0)) * alpha, alpha);
 }
 
 // No-MSAA path (`DisabledLayerCompositor`'s own `sample_count == 1`):
@@ -138,10 +146,7 @@ fn fs_composite_1x(in: FullscreenVsOut) -> @location(0) vec4<f32> {
         discard;
     }
     let backdrop = textureSample(backdrop_tex, tex_sampler, in.uv);
-    if (backdrop.a < 1.0) {
-        return composite_translucent(layer, backdrop, params.opacity);
-    }
-    return composite_opaque(layer, backdrop.rgb, params.opacity);
+    return composite_sample(layer, backdrop, params.opacity);
 }
 
 // The encoded layer and embedded target already share the CSS blend space.

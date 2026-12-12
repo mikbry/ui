@@ -114,23 +114,40 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
 // `composite_sample` (applying its 50%-sRGB group-opacity mix to one sample
 // at a time, before the hardware's own linear-space MSAA resolve) — see
 // `fs_composite_msaa`'s own doc below for why that was wrong, and what
-// replaces it. `disabled_layer_1x.wgsl` still has its own `composite_sample`
-// unchanged: the 1x path never resolves multiple samples, so the ordering
-// problem below cannot arise there.
-// Compose translucent destinations in straight sRGB, then return to the
-// linear-premultiplied representation shared by the UI and present passes.
-fn composite_translucent(layer: vec4<f32>, backdrop: vec4<f32>, opacity: f32) -> vec4<f32> {
-    let source_alpha = layer.a * opacity;
-    let retained_alpha = backdrop.a * (1.0 - source_alpha);
-    let alpha = source_alpha + retained_alpha;
-    let source_srgb = linear_to_srgb(layer.rgb / max(layer.a, 1e-6));
-    let backdrop_srgb = linear_to_srgb(backdrop.rgb / max(backdrop.a, 1e-6));
-    let srgb = (source_srgb * source_alpha + backdrop_srgb * retained_alpha) / max(alpha, 1e-6);
-    return vec4<f32>(srgb_to_linear(srgb) * alpha, alpha);
+// replaces it. The 1x path can interpolate the two appearances directly.
+// Slope of the sRGB decoder between two encoded colors. For close endpoints
+// use the midpoint derivative to avoid subtracting nearly equal decoded values.
+fn decode_slope(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
+    let delta = b - a;
+    let midpoint = (a + b) * 0.5;
+    let derivative = select(
+        (2.4 / 1.055) * pow((midpoint + vec3<f32>(0.055)) / 1.055, vec3<f32>(1.4)),
+        vec3<f32>(1.0 / 12.92),
+        midpoint <= vec3<f32>(0.04045),
+    );
+    let distinct = abs(delta) > vec3<f32>(1e-4);
+    let safe_delta = select(vec3<f32>(1.0), delta, distinct);
+    return select(derivative, (srgb_to_linear(b) - srgb_to_linear(a)) / safe_delta, distinct);
 }
 
-fn enabled_lin(layer: vec4<f32>, backdrop_lin: vec3<f32>) -> vec3<f32> {
-    return layer.rgb + backdrop_lin * (1.0 - layer.a);
+fn composite_translucent(
+    backdrop: vec4<f32>, enabled: vec4<f32>,
+    resolved_backdrop: vec4<f32>, resolved_enabled: vec4<f32>, opacity: f32,
+) -> vec4<f32> {
+    let b = linear_to_srgb(resolved_backdrop.rgb / resolved_backdrop.a);
+    let e = linear_to_srgb(resolved_enabled.rgb / resolved_enabled.a);
+    let backdrop_weight = (resolved_backdrop.a / resolved_enabled.a) * (1.0 - opacity);
+    let m = (b * backdrop_weight + e * opacity) / (backdrop_weight + opacity);
+
+    // Decoding the sRGB mix scales each endpoint's weight by the slope
+    // measured from the opposite endpoint. Apply those same scales to this
+    // sample's own alpha-weighted contributions, then restore its real alpha.
+    // Keeping both weights avoids cancellation as either endpoint fades out.
+    let keep = (backdrop.a / enabled.a) * (1.0 - opacity) * decode_slope(m, e);
+    let add = opacity * decode_slope(b, m);
+    let straight = (backdrop.rgb / backdrop.a * keep + enabled.rgb / enabled.a * add) / (keep + add);
+    let alpha = mix(backdrop.a, enabled.a, opacity);
+    return vec4<f32>(min(straight, vec3<f32>(1.0)) * alpha, alpha);
 }
 
 // #533 review round 5: fills `backdrop_tex_ms` (scissor-local, one sample
@@ -242,7 +259,7 @@ fn fs_copy_backdrop_sample(
 // forced once every sample already carries the same enabled appearance —
 // see that test's own updated doc for the full derivation.
 //
-// Derivation: let `backdrop_lin`/`enabled_lin` be each sample's own real
+// For an opaque backdrop, let `backdrop_lin`/`enabled_lin` be each sample's own real
 // backdrop and (undimmed) enabled-appearance color (`enabled_lin` happens
 // to equal `backdrop_lin` wherever `layer.a == 0`, i.e. every uncovered
 // sample, which this function still never writes at all — see the
@@ -279,31 +296,36 @@ fn fs_composite_msaa(
         discard;
     }
     let this_backdrop = textureLoad(backdrop_tex_ms, coord - origin, i32(sample_index));
+    let opacity = composite_origin.opacity;
+    if (this_backdrop.a == 0.0 || opacity == 0.0) {
+        return this_layer * opacity + this_backdrop;
+    }
+    let this_enabled = this_layer + this_backdrop * (1.0 - this_layer.a);
 
     // Average every sample's own real backdrop/enabled-appearance pair —
     // not just this invocation's own `sample_index` — so `k` below is the
     // same, correct value in every one of this pixel's invocations
     // (covered or not; only the covered ones ever write it).
     let sample_total = i32(textureNumSamples(layer_tex_ms));
-    var sum_backdrop = vec3<f32>(0.0);
-    var sum_enabled = vec3<f32>(0.0);
+    var sum_backdrop = vec4<f32>(0.0);
+    var sum_enabled = vec4<f32>(0.0);
     var opaque_backdrop = true;
     for (var s = 0; s < sample_total; s = s + 1) {
         let l = textureLoad(layer_tex_ms, coord, s);
         let b = textureLoad(backdrop_tex_ms, coord - origin, s);
         opaque_backdrop = opaque_backdrop && b.a >= 1.0;
-        sum_backdrop += b.rgb;
-        sum_enabled += enabled_lin(l, b.rgb);
-    }
-    let opacity = composite_origin.opacity;
-    if (!opaque_backdrop) {
-        // Keep each live sample premultiplied through later draws and the
-        // final resolve. Uncovered samples are preserved by the discard above.
-        return composite_translucent(this_layer, this_backdrop, opacity);
+        sum_backdrop += b;
+        sum_enabled += l + b * (1.0 - l.a);
     }
     let sample_total_f = f32(sample_total);
-    let resolved_backdrop = sum_backdrop / sample_total_f;
-    let resolved_enabled = sum_enabled / sample_total_f;
+    let backdrop = sum_backdrop / sample_total_f;
+    let enabled = sum_enabled / sample_total_f;
+    if (!opaque_backdrop) {
+        return composite_translucent(this_backdrop, this_enabled, backdrop, enabled, opacity);
+    }
+
+    let resolved_backdrop = backdrop.rgb;
+    let resolved_enabled = enabled.rgb;
     let css_target = srgb_to_linear(mix(
         linear_to_srgb(resolved_backdrop),
         linear_to_srgb(resolved_enabled),
@@ -318,6 +340,5 @@ fn fs_composite_msaa(
         vec3<f32>(1.0),
     );
 
-    let this_enabled = enabled_lin(this_layer, this_backdrop.rgb);
-    return vec4<f32>(mix(this_backdrop.rgb, this_enabled, k), 1.0);
+    return vec4<f32>(mix(this_backdrop.rgb, this_enabled.rgb, k), 1.0);
 }
