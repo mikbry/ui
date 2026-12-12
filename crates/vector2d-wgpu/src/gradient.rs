@@ -87,6 +87,7 @@ fn linear_rgba(color: Color) -> [f32; 4] {
     [linear(color.r), linear(color.g), linear(color.b), color.a]
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct MappedGradient<'a> {
     radial: bool,
     rows: [[f32; 3]; 2],
@@ -120,8 +121,7 @@ impl PlacedGradientPath {
 }
 
 impl MappedGradient<'_> {
-    /// Append paint words to the curve index buffer so gradients use the same
-    /// bind group as solids. The layout mirrors `slug_paint` in slug.wgsl:
+    /// Append paint words to the per-batch paint stream. The layout mirrors `slug_paint` in slug.wgsl:
     /// radial flag, stop count, two affine rows, then (offset, RGBA) per stop.
     /// The returned offset is one-based, reserving zero for solid paint.
     pub(crate) fn pack(&self, words: &mut Vec<u32>) -> u32 {
@@ -320,7 +320,7 @@ mod tests {
                 };
                 assert!(glyph.gradient_base > 0);
                 let base = glyph.gradient_base as usize - 1;
-                assert_eq!(&packed.indices[base..base + 2], &[radial, 2]);
+                assert_eq!(&packed.paint[base..base + 2], &[radial, 2]);
             }
         }
     }
@@ -373,12 +373,12 @@ mod tests {
         assert_eq!(stroke_gpu.fill_rule, 0);
         assert_eq!(solid_gpu.gradient_base, 0);
         assert_eq!(solid_gpu.color, solid.color);
-        for (glyph, next) in [(fill_gpu, stroke_gpu), (stroke_gpu, solid_gpu)] {
+        for (glyph, expected_base) in [(fill_gpu, 0), (stroke_gpu, 18)] {
             let base = glyph.gradient_base as usize - 1;
-            assert_eq!(next.index_base as usize, base + 18);
-            assert_eq!(&packed.indices[base..base + 2], &[0, 2]);
-            assert_eq!(f32::from_bits(packed.indices[base + 4]), 1.0);
-            let stops: Vec<_> = packed.indices[base + 8..base + 18]
+            assert_eq!(base, expected_base);
+            assert_eq!(&packed.paint[base..base + 2], &[0, 2]);
+            assert_eq!(f32::from_bits(packed.paint[base + 4]), 1.0);
+            let stops: Vec<_> = packed.paint[base + 8..base + 18]
                 .iter()
                 .copied()
                 .map(f32::from_bits)
