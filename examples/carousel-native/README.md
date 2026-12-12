@@ -42,6 +42,12 @@ rebuilds regions after resize, cancels incomplete activation on focus loss,
 and returns focus to navigation when host selection or removal replaces a
 focused slide. Pointer release outside the pressed control cancels activation.
 Leaving the window cancels the pointer press while retaining keyboard focus.
+The host reconciles the associated node and ancestor visibility at the current
+logical viewport before input and after rebuilding. Hiding or removing that
+mount clears its hits, focus, and pending keyboard/pointer activation. Showing
+it again needs fresh paint regions and a new press. This is a singleton bound
+to the original generational node ID: additional matching nodes paint nothing
+and cannot replace its hits or inherit its state after removal.
 The example suppresses its controls below 700×700 logical pixels; the scene
 helper itself documents smaller supported bounds and rejects invalid geometry.
 
@@ -64,7 +70,8 @@ the normal recipe's host adapter for keyboard and pointer actions, retained
 focus, disabled/empty/single states, descendant isolation, host controls,
 structural focus recovery, and logical resize/scale handling. These are adapter
 calls, not trusted OS input injection or assistive-technology acceptance.
-Evidence is written locally under `target/carousel-native-acceptance/`.
+The same acceptance also checks duplicate suppression, hide/remount and removal
+with no stale activation. Evidence is written locally under `target/carousel-native-acceptance/`.
 
 Workspace tests/build/strict Clippy must separate `console-showcase`,
 `web-showcase`, and `native-showcase` because their bridge backend features
@@ -91,8 +98,11 @@ default configuration, not the embedded-interpreter parity/smoke features.
 Strict WGPU/recipe rustdoc, formatting and whitespace checks passed.
 
 Actual Metal acceptance passed on Apple M4 Max for both Slug and triangulated
-chrome, including GPU readback of seven states per lane. PNGs and JSON traces
+chrome, including GPU readback of twelve states per lane. PNGs and JSON traces
 are under `target/carousel-native-acceptance/{slug,triangles}/`. The normal
-window smoke also passed three redraws. GPU adapter checks use the normal
+window smoke also passed three redraws in both lanes. GPU adapter checks use the normal
 host routing methods; no trusted OS input injection or screen-reader check
-is claimed. Local command logs are under `target/carousel-validation/`.
+is claimed. The P2 fix round reran the full matrix with dedicated
+`target/pr749-fix` build artifacts, two Cargo jobs, and incremental compilation
+disabled. Local command logs and the final per-check summary are under
+`target/pr749-validation/` (`latest-results.json`).

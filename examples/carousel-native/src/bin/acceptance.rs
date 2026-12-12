@@ -16,8 +16,16 @@ fn snapshot(
     evidence: &mut Vec<serde_json::Value>,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     app.rebuild_scene_from_tree();
+    recipe.borrow_mut().sync_mount(app);
     let pixels = capture_scene_rgba(gpu, app.scene(), app.text_system().as_ref(), None)?;
-    assert!(pixels.iter().any(|channel| *channel != 255));
+    if app.scene().primitives.is_empty() {
+        assert!(
+            pixels.iter().all(|channel| *channel == 255),
+            "unmounted scene must stay blank"
+        );
+    } else {
+        assert!(pixels.iter().any(|channel| *channel != 255));
+    }
     let file = fs::File::create(out.join(format!("{name}.png")))?;
     let (width, height) = gpu.size();
     let mut encoder = png::Encoder::new(file, width, height);
@@ -34,6 +42,7 @@ fn snapshot(
 }
 
 fn click(app: &mut WgpuApp, recipe: &Rc<RefCell<Recipe>>, target: Target) {
+    recipe.borrow_mut().sync_mount(app);
     let point = recipe
         .borrow()
         .target_rect(target)
@@ -42,6 +51,7 @@ fn click(app: &mut WgpuApp, recipe: &Rc<RefCell<Recipe>>, target: Target) {
     recipe.borrow_mut().pointer_down(point);
     recipe.borrow_mut().pointer_up(point);
     app.rebuild_scene_from_tree();
+    recipe.borrow_mut().sync_mount(app);
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -181,6 +191,75 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(recipe.borrow().target_rect(Target::Slide(0, 0)).is_none());
     recipe.borrow_mut().pointer_down(Point::new(-1.0, -1.0));
     recipe.borrow_mut().pointer_up(Point::new(-1.0, -1.0));
+    // Exercise mount teardown and singleton identity through the same tree,
+    // renderer and host reconciliation used by the interactive window.
+    let node = {
+        let core = app.core().unwrap().borrow();
+        core.tree().get(core.tree().root()).unwrap().children[0]
+    };
+    let singleton = snapshot(&mut app, &recipe, &gpu, out, "08-singleton", &mut evidence)?;
+    let duplicate = {
+        let mut core = app.core().unwrap().borrow_mut();
+        let tree = core.tree_mut();
+        tree.push_custom(
+            tree.root(),
+            "carousel-native-recipe",
+            serde_json::json!({}),
+            "h-175",
+        )?
+    };
+    let duplicated = snapshot(&mut app, &recipe, &gpu, out, "09-duplicate", &mut evidence)?;
+    assert_eq!(singleton, duplicated, "duplicate must not paint");
+    let actions = recipe.borrow().host_actions;
+    click(&mut app, &recipe, Target::Before);
+    assert_eq!(recipe.borrow().host_actions, actions + 1);
+    let after = recipe.borrow().target_rect(Target::After).unwrap().center();
+    recipe.borrow_mut().pointer_down(after);
+    recipe.borrow_mut().key_down("Enter", false, false, false);
+    app.core()
+        .unwrap()
+        .borrow_mut()
+        .tree_mut()
+        .set_class(node, "hidden")?;
+    snapshot(&mut app, &recipe, &gpu, out, "10-hidden", &mut evidence)?;
+    assert!(recipe.borrow().focus.is_none());
+    assert!(recipe.borrow().target_rect(Target::After).is_none());
+    app.core()
+        .unwrap()
+        .borrow_mut()
+        .tree_mut()
+        .set_class(node, "h-175")?;
+    snapshot(&mut app, &recipe, &gpu, out, "11-remounted", &mut evidence)?;
+    recipe.borrow_mut().key_up("Enter");
+    recipe.borrow_mut().pointer_up(after);
+    assert_eq!(recipe.borrow().host_actions, actions + 1);
+    click(&mut app, &recipe, Target::After);
+    assert_eq!(recipe.borrow().host_actions, actions + 2);
+    // Removal with another matching node still present must not transfer state.
+    recipe.borrow_mut().key_down(" ", false, false, false);
+    app.core()
+        .unwrap()
+        .borrow_mut()
+        .tree_mut()
+        .remove_node(node)
+        .unwrap();
+    snapshot(&mut app, &recipe, &gpu, out, "12-removed", &mut evidence)?;
+    recipe.borrow_mut().key_up(" ");
+    recipe.borrow_mut().pointer_down(after);
+    recipe.borrow_mut().pointer_up(after);
+    assert_eq!(recipe.borrow().host_actions, actions + 2);
+    assert!(recipe.borrow().focus.is_none());
+    assert!(recipe.borrow().focus_order().is_empty());
+    assert!(app.scene().primitives.is_empty());
+    app.core()
+        .unwrap()
+        .borrow_mut()
+        .tree_mut()
+        .remove_node(duplicate)
+        .unwrap();
+
+    // Use a fresh registered composition for the independent resize checks.
+    let (mut app, recipe) = carousel_native::app();
     // Retina-sized surface and logical viewport; fresh geometry after resize.
     app.set_surface_size(1920, 1440, 2.0);
     app.rebuild_scene_from_tree();
@@ -196,6 +275,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "adapter": format!("{:?}", gpu.adapter_info()),
         "slug_chrome": cfg!(feature = "slug"),
             "input": "normal host adapter calls; no OS input injection", "steps": evidence,
+            "mount_lifecycle_and_singleton": "passed",
             "resize_and_scale": "passed", "result": "passed"
         }))?,
     )?;

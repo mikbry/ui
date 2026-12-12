@@ -1,11 +1,14 @@
 //! Host input/focus recipe, deliberately outside the renderer and shared tree.
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
 
 use mikui_core::{
     error::MikuiError,
     headless::{Carousel, CarouselOrientation, Focusable},
 };
-use mikui_runtime::{AppTree, Node};
+use mikui_runtime::{AppTree, Node, NodeId, NodeKind};
 use mikui_wgpu::{
     components::{button, carousel, label, CarouselControl},
     rect_contains, ButtonSize, ButtonState, ButtonVariant, Point, Rect, Scene, Size, TextVariant,
@@ -23,7 +26,14 @@ pub enum Target {
     After,
 }
 
+struct Mount {
+    node: NodeId,
+    core: Weak<RefCell<mikui_core::components::Mikui>>,
+    viewport: Size,
+}
+
 pub struct Recipe {
+    mount: Option<Mount>,
     pub models: [Carousel; 2],
     pub focus: Option<Target>,
     pub host_actions: usize,
@@ -36,6 +46,7 @@ pub struct Recipe {
 impl Default for Recipe {
     fn default() -> Self {
         Self {
+            mount: None,
             models: [
                 Carousel::builder().slide_count(3).build(),
                 Carousel::builder()
@@ -55,7 +66,51 @@ impl Default for Recipe {
 }
 
 impl Recipe {
+    // Paint is never called for hidden/removed nodes. Check the associated
+    // generational ID and its ancestors independently of paint before input.
+    fn mounted(&self) -> bool {
+        let Some(mount) = &self.mount else {
+            return false;
+        };
+        let Some(core) = mount.core.upgrade() else {
+            return false;
+        };
+        let core = core.borrow();
+        let tree = core.tree();
+        tree.get(mount.node).is_some_and(|node| {
+            matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "carousel-native-recipe")
+        }) && !tree.is_hidden_at_viewport(mount.node, mount.viewport.width)
+            && mount.viewport.width >= 700.0
+            && mount.viewport.height >= 700.0
+    }
+
+    fn reconcile_mount(&mut self) -> bool {
+        if !self.mounted() {
+            self.hits.clear();
+            self.cancel();
+            return false;
+        }
+        !self.hits.is_empty()
+    }
+
+    /// Reconcile against the current logical viewport before routing a host
+    /// event and after rebuilding. Teardown clears hits, focus and both presses;
+    /// showing the same node again requires fresh regions from the renderer.
+    pub fn sync_mount(&mut self, app: &WgpuApp) {
+        if let Some(mount) = &mut self.mount {
+            mount.viewport = app.scene().viewport;
+        }
+        self.reconcile_mount();
+    }
+
     pub fn set_focus(&mut self, target: Option<Target>) {
+        if !self.reconcile_mount() {
+            return;
+        }
+        self.update_focus(target);
+    }
+
+    fn update_focus(&mut self, target: Option<Target>) {
         self.armed_key = None;
         self.focus = target;
         for (i, model) in self.models.iter_mut().enumerate() {
@@ -67,6 +122,9 @@ impl Recipe {
     }
 
     pub fn focus_order(&self) -> Vec<Target> {
+        if !self.mounted() || self.hits.is_empty() {
+            return Vec::new();
+        }
         let mut order = vec![Target::Before];
         for (i, model) in self.models.iter().enumerate() {
             order.extend([
@@ -85,12 +143,15 @@ impl Recipe {
     fn recover_focus(&mut self) {
         if let Some(Target::Slide(i, selected)) = self.focus {
             if self.models[i].selected() != Some(selected) {
-                self.set_focus(Some(Target::Control(i, CarouselControl::Navigation)));
+                self.update_focus(Some(Target::Control(i, CarouselControl::Navigation)));
             }
         }
     }
 
     pub fn activate(&mut self, target: Target) {
+        if !self.reconcile_mount() {
+            return;
+        }
         match target {
             Target::Control(i, CarouselControl::Previous) => self.models[i].previous(),
             Target::Control(i, CarouselControl::Next) => self.models[i].next(),
@@ -124,7 +185,7 @@ impl Recipe {
     /// Called only on key presses. Modified keys bypass the recipe except
     /// Shift+Tab. Enter/Space activate on matching release, never on repeat.
     pub fn key_down(&mut self, key: &str, shift: bool, modified: bool, repeat: bool) -> bool {
-        if modified || (shift && key != "Tab") {
+        if !self.reconcile_mount() || modified || (shift && key != "Tab") {
             return false;
         }
         if key == "Tab" {
@@ -154,6 +215,9 @@ impl Recipe {
     }
 
     pub fn key_up(&mut self, key: &str) {
+        if !self.reconcile_mount() {
+            return;
+        }
         if self
             .armed_key
             .as_ref()
@@ -167,11 +231,17 @@ impl Recipe {
     }
 
     pub fn pointer_down(&mut self, point: Point) {
+        if !self.reconcile_mount() {
+            return;
+        }
         self.pressed = self.hit(point);
         self.set_focus(self.pressed);
     }
 
     pub fn pointer_up(&mut self, point: Point) {
+        if !self.reconcile_mount() {
+            return;
+        }
         if let Some(target) = self.pressed.take() {
             if self.hit(point) == Some(target) {
                 self.activate(target);
@@ -181,7 +251,11 @@ impl Recipe {
 
     pub fn cancel(&mut self) {
         self.pressed = None;
-        self.set_focus(None);
+        self.armed_key = None;
+        self.focus = None;
+        for model in &mut self.models {
+            model.blur();
+        }
     }
 
     pub fn cancel_pointer(&mut self) {
@@ -197,6 +271,9 @@ impl Recipe {
     }
 
     pub fn target_rect(&self, target: Target) -> Option<Rect> {
+        if !self.mounted() {
+            return None;
+        }
         self.hits
             .iter()
             .find(|(t, _)| *t == target)
@@ -340,7 +417,10 @@ impl Recipe {
     }
 }
 
-struct RecipeRenderer(Rc<RefCell<Recipe>>);
+struct RecipeRenderer {
+    recipe: Rc<RefCell<Recipe>>,
+    node: NodeId,
+}
 impl WgpuRenderable for RecipeRenderer {
     fn type_name(&self) -> &str {
         "carousel-native-recipe"
@@ -350,11 +430,16 @@ impl WgpuRenderable for RecipeRenderer {
     }
     fn render(
         &self,
-        _: &Node,
+        node: &Node,
         _: &serde_json::Value,
         ctx: &mut WgpuRenderCtx<'_>,
     ) -> Result<WgpuRenderOutcome, MikuiError> {
-        self.0.borrow_mut().paint(
+        // This is a singleton host composition, not a component factory.
+        // Ignore additional matching nodes without painting or replacing hits.
+        if node.id != self.node {
+            return Ok(WgpuRenderOutcome::ChildrenHandled);
+        }
+        self.recipe.borrow_mut().paint(
             ctx.scene,
             Rect::new(
                 Point::new(ctx.content_x, ctx.cursor_y),
@@ -380,17 +465,26 @@ impl WgpuRenderable for RecipeRenderer {
 pub fn app() -> (WgpuApp, Rc<RefCell<Recipe>>) {
     let recipe = Rc::new(RefCell::new(Recipe::default()));
     let mut tree = AppTree::new();
-    tree.push_custom(
-        tree.root(),
-        "carousel-native-recipe",
-        serde_json::json!({}),
-        "h-175",
-    )
-    .unwrap();
+    let node = tree
+        .push_custom(
+            tree.root(),
+            "carousel-native-recipe",
+            serde_json::json!({}),
+            "h-175",
+        )
+        .unwrap();
     let core = mikui_core::components::Mikui::with_tree(tree);
     let mut registry = WgpuRendererRegistry::with_defaults();
-    registry.register(RecipeRenderer(recipe.clone()));
+    registry.register(RecipeRenderer {
+        recipe: recipe.clone(),
+        node,
+    });
     let mut app = WgpuApp::with_app_tree(core, registry);
+    recipe.borrow_mut().mount = Some(Mount {
+        node,
+        core: Rc::downgrade(app.core().unwrap()),
+        viewport: app.scene().viewport,
+    });
     app.rebuild_scene_from_tree();
     (
         app.with_window_title("Carousel native recipe — #583"),
@@ -475,5 +569,217 @@ mod tests {
         assert_eq!(r.host_actions, 1);
         drop(r);
         app.rebuild_scene_from_tree();
+    }
+
+    fn registered_node(recipe: &Rc<RefCell<Recipe>>) -> NodeId {
+        recipe.borrow().mount.as_ref().unwrap().node
+    }
+
+    fn rebuild_host(app: &mut WgpuApp, recipe: &Rc<RefCell<Recipe>>) {
+        app.rebuild_scene_from_tree();
+        recipe.borrow_mut().sync_mount(app);
+    }
+
+    fn assert_torn_down(recipe: &Rc<RefCell<Recipe>>) {
+        let r = recipe.borrow();
+        assert!(r.hits.is_empty());
+        assert!(r.focus.is_none());
+        assert!(r.pressed.is_none());
+        assert!(r.armed_key.is_none());
+        assert!(r.models.iter().all(|model| !model.is_focused()));
+        assert!(r.focus_order().is_empty());
+    }
+
+    #[test]
+    fn hidden_mount_cancels_keyboard_and_pointer_before_release_and_remount() {
+        for key in ["Enter", " "] {
+            for ancestor in [false, true] {
+                let (mut app, recipe) = app();
+                let node = registered_node(&recipe);
+                let hidden = if ancestor {
+                    app.core().unwrap().borrow().tree().root()
+                } else {
+                    node
+                };
+                let after = recipe.borrow().target_rect(Target::After).unwrap().center();
+                {
+                    let mut r = recipe.borrow_mut();
+                    r.pointer_down(after);
+                    r.key_down(key, false, false, false);
+                }
+                app.core()
+                    .unwrap()
+                    .borrow_mut()
+                    .tree_mut()
+                    .set_class(hidden, "hidden")
+                    .unwrap();
+                // The normal walker skips the renderer entirely for this subtree.
+                rebuild_host(&mut app, &recipe);
+                assert_torn_down(&recipe);
+                assert!(recipe.borrow().target_rect(Target::After).is_none());
+                {
+                    let mut r = recipe.borrow_mut();
+                    assert!(!r.key_down("Tab", false, false, false));
+                    r.key_up(key);
+                    r.pointer_up(after);
+                    r.pointer_down(after);
+                    r.pointer_up(after);
+                    r.activate(Target::After);
+                    assert_eq!(r.host_actions, 0);
+                }
+                app.core()
+                    .unwrap()
+                    .borrow_mut()
+                    .tree_mut()
+                    .set_class(hidden, if ancestor { "" } else { "h-175" })
+                    .unwrap();
+                rebuild_host(&mut app, &recipe);
+                let mut r = recipe.borrow_mut();
+                assert!(r.target_rect(Target::After).is_some());
+                assert!(r.focus.is_none());
+                // A late release after remount must not resurrect the old press.
+                r.key_up(key);
+                r.pointer_up(after);
+                assert_eq!(r.host_actions, 0);
+                r.pointer_down(after);
+                r.pointer_up(after);
+                assert_eq!(r.host_actions, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn release_checks_live_mount_with_or_without_a_rebuild() {
+        for rebuild in [false, true] {
+            let (mut app, recipe) = app();
+            let node = registered_node(&recipe);
+            let after = recipe.borrow().target_rect(Target::After).unwrap().center();
+            recipe.borrow_mut().pointer_down(after);
+            recipe.borrow_mut().key_down("Enter", false, false, false);
+            app.core()
+                .unwrap()
+                .borrow_mut()
+                .tree_mut()
+                .set_class(node, "hidden")
+                .unwrap();
+            if rebuild {
+                app.rebuild_scene_from_tree();
+            }
+            // Exactly the reported press/hide/rebuild/release sequence, plus
+            // a pre-paint mutation: neither needs explicit host synchronization.
+            recipe.borrow_mut().key_up("Enter");
+            recipe.borrow_mut().pointer_up(after);
+            assert_torn_down(&recipe);
+            assert_eq!(recipe.borrow().host_actions, 0);
+        }
+    }
+
+    #[test]
+    fn removal_and_reused_slot_never_adopt_the_old_recipe_or_press() {
+        let (mut app, recipe) = app();
+        let node = registered_node(&recipe);
+        let after = recipe.borrow().target_rect(Target::After).unwrap().center();
+        recipe.borrow_mut().pointer_down(after);
+        recipe.borrow_mut().key_down(" ", false, false, false);
+        let replacement = {
+            let mut core = app.core().unwrap().borrow_mut();
+            let tree = core.tree_mut();
+            tree.remove_node(node).unwrap();
+            tree.push_custom(
+                tree.root(),
+                "carousel-native-recipe",
+                serde_json::json!({}),
+                "h-175",
+            )
+            .unwrap()
+        };
+        assert_eq!(replacement.index(), node.index());
+        assert_ne!(replacement, node);
+        rebuild_host(&mut app, &recipe);
+        assert_torn_down(&recipe);
+        let mut r = recipe.borrow_mut();
+        r.key_up(" ");
+        r.pointer_up(after);
+        r.pointer_down(after);
+        r.pointer_up(after);
+        assert_eq!(r.host_actions, 0);
+        assert!(r.target_rect(Target::After).is_none());
+        assert!(app.scene().primitives.is_empty());
+    }
+
+    #[test]
+    fn duplicate_nodes_do_not_paint_or_replace_the_associated_nodes_hits() {
+        let (mut app, recipe) = app();
+        let node = registered_node(&recipe);
+        let before = recipe.borrow().target_rect(Target::Before).unwrap();
+        let primitives = app.scene().primitives.len();
+        let duplicate = {
+            let mut core = app.core().unwrap().borrow_mut();
+            let tree = core.tree_mut();
+            tree.push_custom(
+                tree.root(),
+                "carousel-native-recipe",
+                serde_json::json!({}),
+                "h-175",
+            )
+            .unwrap()
+        };
+        rebuild_host(&mut app, &recipe);
+        assert_eq!(app.scene().primitives.len(), primitives);
+        assert_eq!(recipe.borrow().target_rect(Target::Before), Some(before));
+        {
+            let mut r = recipe.borrow_mut();
+            r.pointer_down(before.center());
+            r.pointer_up(before.center());
+            assert_eq!(r.host_actions, 1);
+        }
+        // A visible duplicate must not keep the singleton alive when its
+        // associated node disappears, even when it occupies the same bounds.
+        recipe.borrow_mut().key_down("Enter", false, false, false);
+        app.core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_class(node, "hidden")
+            .unwrap();
+        rebuild_host(&mut app, &recipe);
+        assert_torn_down(&recipe);
+        recipe.borrow_mut().key_up("Enter");
+        assert_eq!(recipe.borrow().host_actions, 1);
+        app.core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .remove_node(duplicate)
+            .unwrap();
+    }
+
+    #[test]
+    fn responsive_ancestor_hide_blurs_navigation_and_blocks_input() {
+        let (mut app, recipe) = app();
+        let root = app.core().unwrap().borrow().tree().root();
+        app.core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_class(root, "hidden md:block")
+            .unwrap();
+        rebuild_host(&mut app, &recipe);
+        recipe
+            .borrow_mut()
+            .set_focus(Some(Target::Control(0, CarouselControl::Navigation)));
+        assert!(recipe.borrow().models[0].is_focused());
+        app.set_surface_size(720, 720, 1.0);
+        rebuild_host(&mut app, &recipe);
+        assert_torn_down(&recipe);
+        assert!(!recipe
+            .borrow_mut()
+            .key_down("ArrowRight", false, false, false));
+        assert_eq!(recipe.borrow().models[0].selected(), Some(0));
+        app.set_surface_size(1280, 720, 1.0);
+        rebuild_host(&mut app, &recipe);
+        assert!(recipe.borrow().focus.is_none());
+        assert!(recipe.borrow_mut().key_down("Tab", false, false, false));
+        assert_eq!(recipe.borrow().focus, Some(Target::Before));
     }
 }
