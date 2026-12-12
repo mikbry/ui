@@ -17,6 +17,9 @@ use crossterm::{
 };
 use std::io::{self, stdout, Write};
 
+mod retained;
+pub use retained::RetainedPresenter;
+
 /// Console output surface.
 ///
 /// Wraps the small slice of `crossterm` the backend needs (raw-mode
