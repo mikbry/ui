@@ -1305,17 +1305,8 @@ pub struct DotStyle {
     pub diameter: f32,
 }
 
-/// Toast/banner severity variant (#193). No size axis — a toast stack is
-/// single-size by design (the issue's acceptance criteria are about
-/// stacking/dismiss/minimise behavior, not a size ladder).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ToastVariant {
-    Info,
-    Success,
-    Warning,
-    Destructive,
-}
+/// Shared toast severity; WGPU resolves it to theme tokens.
+pub use mikui_core::headless::toast::ToastVariant;
 
 /// Concrete, resolved toast look-and-feel. Mirrors [`BadgeStyle`]'s shape:
 /// `variant` picks the colour tokens, resolved through [`WgpuTheme::toast_style`].
@@ -2949,12 +2940,13 @@ impl WgpuTheme {
     /// adds no new [`ThemeTokens`] field.
     pub fn toast_style(&self, variant: ToastVariant) -> ToastStyle {
         let (fill, label_color) = match variant {
-            ToastVariant::Info => (self.tokens.surface, self.tokens.surface_foreground),
             ToastVariant::Success => (self.tokens.success, self.tokens.success_foreground),
             ToastVariant::Warning => (self.tokens.warning, self.tokens.warning_foreground),
             ToastVariant::Destructive => {
                 (self.tokens.destructive, self.tokens.destructive_foreground)
             }
+            // Future shared severities retain a readable neutral fallback.
+            _ => (self.tokens.surface, self.tokens.surface_foreground),
         };
         ToastStyle {
             fill,
