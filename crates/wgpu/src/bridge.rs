@@ -180,13 +180,11 @@ pub struct WgpuRenderCtx<'a> {
     /// blend in to match what this frame's real render pipeline actually
     /// does.
     pub blend_space: crate::components::BlendSpace,
-    /// Mirrors [`crate::walker::WalkOptions::supports_disabled_layers`]
-    /// (#558 vibrancy review round 8) — whether `render_button`/
-    /// `render_text_field` may push a `Primitive::PushLayer`/`PopLayer`
-    /// span for a disabled node's own chrome instead of emitting
-    /// pre-dimmed colors directly. `true` only when this frame's real
-    /// render pipeline can act on those markers (today: only the native
-    /// windowed [`crate::render::Renderer`]).
+    /// Whether `render_button` may push a
+    /// `Primitive::PushLayer`/`PopLayer` span for a disabled node's own
+    /// chrome instead of emitting pre-dimmed colors directly. `true` only
+    /// when this frame's real render pipeline can act on those markers
+    /// (today: only the native windowed [`crate::render::Renderer`]).
     pub supports_disabled_layers: bool,
     /// The text system `render_text` measures wrapped line counts against
     /// (#179 review follow-up) — the same one the later render pass

@@ -107,19 +107,20 @@ pub use button::{button, button_with, ButtonRegions, MIN_TOUCH_TARGET_PX};
 // by this same nominal factor (#245/#270) — unaffected by #506's
 // sRGB-correct `disabled_dim` fix below, which only `Button` uses.
 pub(crate) use button::DISABLED_ALPHA_FACTOR;
-// Crate-private: `walker::render_button` needs the real constant two
-// ways now — #558 vibrancy review round 6's `walker.rs` regression test
-// references it rather than re-deriving `0.5` by hand (so a future
-// change to the CSS group-opacity factor can't silently desync the test
-// from what `disabled_dim` actually applies), and round 8's own
-// `Scene::push_layer` call needs the same factor as the *opacity* a
-// disabled button's offscreen layer composites at — both must stay the
-// one real constant, never two copies that could drift apart.
-pub(crate) use button::DISABLED_CSS_ALPHA_FACTOR;
 // Crate-private: `walker::render_button` reuses the exact same disabled-dim
 // helper `components::button::button_with` applies (#506), instead of a
 // second, independently-drifting copy of the correction.
 pub(crate) use button::disabled_dim;
+// Crate-private: `walker::render_button` resolves its border through this
+// instead of a bare `disabled_dim` call (#533) — see that function's own
+// doc for why the border needs its own, non-`slug`/`slug`-forked path.
+pub(crate) use button::disabled_stroke_color;
+pub(crate) use button::StrokeDrawShape;
+// Crate-private: `walker::render_button` (#533 review round 2) reuses this
+// exact nominal alpha — shadcn's own `disabled:opacity-50` — for the
+// `SrgbDirect`-blend-space group-opacity trick (see that function's own
+// doc), instead of a second, independently-drifting `0.5` literal.
+pub(crate) use button::DISABLED_CSS_ALPHA_FACTOR;
 // Crate-private: `walker::render_card`/`render_view` need this to keep
 // `WgpuRenderCtx::current_background` (#506 review round 5) opaque at
 // every ancestor transition — a Card's own fill is itself translucent in

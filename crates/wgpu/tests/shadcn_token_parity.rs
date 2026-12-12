@@ -151,7 +151,6 @@ fn paint_badge(t: &WgpuTheme, variant: BadgeVariant) -> (Quad, Text) {
         armed_node: None,
         focused_node: None,
         root_backdrop: None,
-        supports_disabled_layers: false,
         blend_space: BlendSpace::Linear,
     };
     let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
@@ -198,7 +197,6 @@ fn paint_button_with(t: &WgpuTheme, variant: CoreButtonVariant, label: &str) -> 
         armed_node: None,
         focused_node: None,
         root_backdrop: None,
-        supports_disabled_layers: false,
         blend_space: BlendSpace::Linear,
     };
     let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");

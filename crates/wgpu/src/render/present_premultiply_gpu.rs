@@ -21,15 +21,23 @@ const W: u32 = 8;
 const H: u32 = 8;
 
 fn harness() -> OffscreenRenderer {
-    let renderer = OffscreenRenderer::new(W, H)
-        .expect("offscreen adapter/device must be available on the CI Vulkan/Lavapipe runner");
+    let renderer = if cfg!(target_os = "macos") {
+        OffscreenRenderer::with_backends(wgpu::Backends::METAL, W, H)
+    } else {
+        OffscreenRenderer::new(W, H)
+    }
+    .expect("offscreen present tests need an adapter and device");
     let info = renderer.adapter_info();
     eprintln!(
         "present-premultiply offscreen adapter: name={:?} backend={:?} device_type={:?}",
         info.name, info.backend, info.device_type
     );
-    assert_eq!(info.backend, wgpu::Backend::Vulkan);
-    assert_eq!(info.device_type, wgpu::DeviceType::Cpu);
+    if cfg!(target_os = "macos") {
+        assert_eq!(info.backend, wgpu::Backend::Metal);
+    } else {
+        assert_eq!(info.backend, wgpu::Backend::Vulkan);
+        assert_eq!(info.device_type, wgpu::DeviceType::Cpu);
+    }
     // Non-sRGB target — `format.is_srgb()` must be false here so
     // `present_flags_bytes`/`create_present_flags_buffer` picks
     // `encode_srgb == 1`, the branch under test.

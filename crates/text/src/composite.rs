@@ -309,7 +309,7 @@ fn sfnt_to_text_error(err: SfntError) -> TextError {
 /// face maps stay in a `Primary` Slug run; consecutive characters it lacks are
 /// emitted as an adjacent `Fallback` run targeting the registry-validated
 /// bitmap face, with cluster order, advances, and absolute positions preserved.
-/// It also applies the face's `kern` table (#181) between consecutive
+/// It also applies the face's SFNT kerning between consecutive
 /// Slug-mapped glyph pairs as it walks the pen position — a fallback-lane
 /// character resets the kerning context, since neither the bitmap face nor a
 /// cross-lane pair has kerning data.
@@ -754,7 +754,7 @@ impl FontProvider for SfntProvider {
             .map(|&ch| self.classify(ch, sfnt_scale, bmp_advance))
             .collect();
 
-        // Fold kerning (#181) between every consecutive pair of Slug-mapped
+        // Fold kerning between every consecutive pair of Slug-mapped
         // glyphs into the *leading* glyph's advance — the shaping convention
         // used throughout this codebase ("a kern pair's adjustment is
         // recorded on the glyph it trails") — so wrapping, ellipsizing, and

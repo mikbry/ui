@@ -136,57 +136,54 @@ pub struct Backdrop {
     pub tint: Color,
 }
 
-/// Open an offscreen-layer-compositing scope (#558 vibrancy review round
-/// 8): everything pushed after this, up to the matching
-/// [`Primitive::PopLayer`], paints into a transparent scratch layer
-/// instead of the live target; at the matching `PopLayer` that whole
-/// already-rendered layer composites over the real backdrop in one step
-/// — exactly what CSS `opacity` does to an element's own (opaque)
-/// subtree, and the fix the round-8 review's own design hint proposes
-/// for a disabled control's chrome, instead of baking a dimmed color into
-/// each overlapping primitive independently (which compounds coverage
-/// wherever two of them overlap — a disabled `Button`'s label over its
-/// own fill, a disabled `TextField`'s value text over its own fill — and
-/// double-counts the real backdrop whenever that backdrop is itself
-/// translucent, e.g. a vibrant window).
+/// Open an offscreen-layer-compositing scope (#533): everything pushed after
+/// this, up to the matching [`Primitive::PopLayer`], paints into a
+/// transparent scratch layer instead of the live target; at the matching
+/// `PopLayer` that whole already-rendered layer composites over the real
+/// backdrop in one step — exactly what CSS `opacity: 0.5` does to an
+/// element's own (opaque) subtree, and the structural fix issue #533's own
+/// "Corrected model" section proposes for a disabled widget's bake, instead
+/// of patching each layer's dimming formula against a CPU-predicted
+/// backdrop one at a time.
 ///
 /// A marker, not a container (mirrors [`Primitive::PushClip`]/
 /// [`Primitive::PopClip`]'s own shape) — the primitives between the two
-/// markers are ordinary `Quad`/`Text`/etc. primitives at their real,
-/// *enabled*-looking colors, so they classify and tessellate through
-/// every existing path unchanged; only the render pipeline's own pass
-/// target is redirected for that span. Native-only: `render::embedded::
-/// EmbeddedRenderer` has no offscreen-texture/frame-sampling capability
-/// to run this with, so it treats both markers as a no-op and draws the
-/// primitives between them directly, at their enabled look, with no
-/// dimming applied — callers must not push this pair for a scene an
-/// `EmbeddedRenderer`-backed host will draw; see
-/// `crate::walker::WalkOptions::supports_disabled_layers`.
+/// markers are ordinary `Quad`/`Text`/`VectorPath`/etc. primitives at their
+/// real, *enabled*-looking colors, so they classify, Slug-expand, and
+/// tessellate through every existing path unchanged; only the render
+/// pipeline's own pass target is redirected for that span. The standalone
+/// renderer supports layers in its linear pipeline. The encoded-UNORM
+/// embedded pipeline blends the premultiplied layer over the live target.
 ///
-/// Layer spans must be balanced and flat. Both [`Primitive::Backdrop`]
-/// and [`Primitive::BackdropWithShadow`] must be outside any layer span
-/// because the scratch layer cannot sample the live target. The scene
-/// helpers check the active span during append construction, and the
-/// native renderer validates the complete stream before dispatch.
+/// **Flat and backdrop-free, by contract** (#533 review round 3): a
+/// `PushLayer`/`PopLayer` span must never contain another `PushLayer`
+/// (no nesting), and must never contain a [`Primitive::Backdrop`] or
+/// [`Primitive::BackdropWithShadow`]. Both
+/// of `render::Renderer::render`'s own composite passes (the real backdrop
+/// blur, and this layer's own) need to simultaneously *sample* and
+/// *write* `self.intermediate_view`, so neither can run while the other's
+/// own pass is still open, and the dispatch loop that splits `lane_draws`
+/// at every such boundary assumes exactly one, un-nested span at a time.
+/// Every caller in this crate (`walker::render_button` is the only one
+/// today) only ever wraps one flat, backdrop-free `Quad`/`Text` pair, so
+/// this is never a real limitation for an actual disabled widget's own
+/// chrome — but `Scene::push_layer`/`pop_layer` are public API, so
+/// `Renderer::render` validates this contract up front
+/// (`validate_layer_primitives`) and returns `MikuiError::rendering`
+/// instead of reaching the dispatch loop's own `unreachable!` panics on a
+/// scene that violates it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DisabledLayerMarker {
-    /// The layer's own bounding rect, logical-pixel scene space like
-    /// every other geometry value here (ADR 0006 §"Viewport units
-    /// contract") — what [`Primitive::PopLayer`]'s composite draw is
-    /// scissored to (intersected with whatever clip scope is already
-    /// active, same rule [`Primitive::PushClip`] follows). Must contain
-    /// every primitive pushed between the two markers; a primitive
-    /// painting outside it is clipped away by the composite step even
-    /// though it drew into the scratch layer fine.
+    /// The layer's own bounding rect, logical-pixel scene space like every
+    /// other geometry value here (ADR 0006 §"Viewport units contract") —
+    /// what [`Primitive::PopLayer`]'s composite draw is scissored to
+    /// (intersected with whatever clip scope is already active, same rule
+    /// [`Primitive::PushClip`] follows). Must contain every primitive pushed
+    /// between the two markers; a primitive painting outside it is clipped
+    /// away by the composite step even though it drew into the scratch
+    /// layer fine.
     pub rect: Rect,
-    /// The CSS group-opacity factor this layer's children are dimmed by
-    /// at composite time — carried per-call rather than a single shared
-    /// renderer-side constant, since different disabled controls author
-    /// different factors (e.g. a disabled `Button`'s own
-    /// `DISABLED_CSS_ALPHA_FACTOR`, `0.5`, vs. a disabled `TextField`'s
-    /// own `DISABLED_ALPHA_FACTOR`, `0.45`) — baking one in at the
-    /// render-pipeline level would silently apply the wrong factor to
-    /// whichever caller didn't happen to match it.
+    /// Group opacity applied to the composited layer.
     pub opacity: f32,
 }
 
@@ -370,13 +367,13 @@ pub enum Primitive {
     PushTransform(NodeTransform),
     /// End the most recently opened [`Primitive::PushTransform`] scope.
     PopTransform,
-    /// Open an offscreen-layer-compositing scope (#558 vibrancy review
-    /// round 8). See [`DisabledLayerMarker`]'s own doc for the full
-    /// contract.
+    /// Open an offscreen-layer-compositing scope (#533). See
+    /// [`DisabledLayerMarker`]'s own doc for the full contract.
     PushLayer(DisabledLayerMarker),
     /// Close the most recently opened [`Primitive::PushLayer`] scope,
     /// compositing everything painted since over the real backdrop at
-    /// group opacity. See [`DisabledLayerMarker`]'s own doc.
+    /// shadcn's `disabled:opacity-50` group opacity. See
+    /// [`DisabledLayerMarker`]'s own doc.
     PopLayer,
 }
 
@@ -622,35 +619,11 @@ pub struct DotAnimationInstance {
     pub kind: DotAnimation,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
     pub viewport: Size,
     pub primitives: Vec<Primitive>,
     pub animations: Vec<DotAnimationInstance>,
-    /// Caches `Scene::in_layer`'s own last answer plus how much of
-    /// `primitives` it had already scanned to reach it (#558 vibrancy
-    /// review round 15, Finding 3) — purely an internal bookkeeping
-    /// optimization, deliberately excluded from this type's own
-    /// hand-written [`PartialEq`] impl below (two scenes with identical
-    /// `viewport`/`primitives`/`animations` must compare equal regardless
-    /// of whether either one happens to have already primed this cache).
-    in_layer: bool,
-    in_layer_scanned_len: usize,
-}
-
-/// Compares only the fields that describe this scene's actual rendered
-/// content — never `Scene::in_layer`/`Scene::in_layer_scanned_len`, which
-/// are a pure performance cache with no semantic meaning of their own
-/// (#558 vibrancy review round 15, Finding 3's own fix: deriving
-/// `PartialEq` across every field, as this type used to, would make two
-/// otherwise-identical scenes compare unequal purely because one of them
-/// happened to call a layer-helper method first and the other didn't).
-impl PartialEq for Scene {
-    fn eq(&self, other: &Self) -> bool {
-        self.viewport == other.viewport
-            && self.primitives == other.primitives
-            && self.animations == other.animations
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1214,6 +1187,19 @@ impl Rect {
             Size::new((x1 - x0).max(0.0), (y1 - y0).max(0.0)),
         )
     }
+
+    /// The smallest rect containing both `self` and `other` — [`Self::intersect`]'s
+    /// counterpart (#533 review round 9). Used to grow a disabled widget's
+    /// own offscreen-layer bounds to cover everything it actually paints,
+    /// not just its own layout rect — see `walker::render_button`'s own
+    /// `push_layer` call site.
+    pub fn union(self, other: Rect) -> Rect {
+        let x0 = self.origin.x.min(other.origin.x);
+        let y0 = self.origin.y.min(other.origin.y);
+        let x1 = self.width_end().max(other.width_end());
+        let y1 = self.height_end().max(other.height_end());
+        Rect::new(Point::new(x0, y0), Size::new(x1 - x0, y1 - y0))
+    }
 }
 
 impl Insets {
@@ -1330,53 +1316,11 @@ impl Scene {
             viewport,
             primitives: Vec::new(),
             animations: Vec::new(),
-            in_layer: false,
-            in_layer_scanned_len: 0,
         }
     }
 
     pub fn push(&mut self, primitive: Primitive) {
-        if matches!(
-            primitive,
-            Primitive::Backdrop(_) | Primitive::BackdropWithShadow { .. }
-        ) {
-            assert!(
-                !self.in_layer() || !self.in_layer_rescan(),
-                "Scene::backdrop cannot be called inside an active Scene::push_layer span"
-            );
-        }
         self.primitives.push(primitive);
-    }
-
-    /// Track the active layer by scanning only the newly appended suffix.
-    /// Each primitive is scanned at most once during append-only
-    /// construction. A shorter stream resets the cache.
-    ///
-    /// Editing an already-scanned prefix can leave this answer stale.
-    /// The append guards rescan before rejecting a call, and the native
-    /// renderer validates the final stream directly.
-    fn in_layer(&mut self) -> bool {
-        if self.primitives.len() < self.in_layer_scanned_len {
-            self.in_layer_scanned_len = 0;
-            self.in_layer = false;
-        }
-        for primitive in &self.primitives[self.in_layer_scanned_len..] {
-            match primitive {
-                Primitive::PushLayer(_) => self.in_layer = true,
-                Primitive::PopLayer => self.in_layer = false,
-                _ => {}
-            }
-        }
-        self.in_layer_scanned_len = self.primitives.len();
-        self.in_layer
-    }
-
-    /// Recheck the active layer before a construction guard panics, so
-    /// edits to the public primitive stream cannot cause a spurious panic.
-    fn in_layer_rescan(&mut self) -> bool {
-        self.in_layer_scanned_len = 0;
-        self.in_layer = false;
-        self.in_layer()
     }
 
     /// Open a clip scope (#336): see [`Primitive::PushClip`].
@@ -1412,39 +1356,19 @@ impl Scene {
         self.push(Primitive::PopTransform);
     }
 
-    /// Open an offscreen-layer-compositing scope (#558 vibrancy review
-    /// round 8): see [`Primitive::PushLayer`]/[`DisabledLayerMarker`].
-    /// `opacity` is the CSS group-opacity factor this layer's children
-    /// are dimmed by.
-    ///
-    /// # Panics
-    ///
-    /// If a layer span is already open (nested `push_layer` calls aren't
-    /// supported — see [`DisabledLayerMarker`]'s own doc, #558 vibrancy
-    /// review round 10, Finding 2). Close the active one with
-    /// [`Scene::pop_layer`] first.
-    pub fn push_layer(&mut self, rect: Rect, opacity: f32) {
-        assert!(
-            !self.in_layer() || !self.in_layer_rescan(),
-            "Scene::push_layer cannot nest — close the active layer with \
-             Scene::pop_layer before opening another one (#558 vibrancy \
-             review round 10, Finding 2: the renderer finds a layer's \
-             matching PopLayer by scanning forward for the next one and \
-             has no support for a nested span inside it)"
-        );
+    /// Open an offscreen-layer-compositing scope (#533): see
+    /// [`Primitive::PushLayer`]/[`DisabledLayerMarker`].
+    pub fn push_layer(&mut self, rect: Rect) {
+        self.push_layer_with_opacity(rect, crate::components::DISABLED_CSS_ALPHA_FACTOR);
+    }
+
+    /// Open a layer using an explicit group opacity in the range `0.0..=1.0`.
+    pub fn push_layer_with_opacity(&mut self, rect: Rect, opacity: f32) {
         self.push(Primitive::PushLayer(DisabledLayerMarker { rect, opacity }));
     }
 
     /// Close the most recently opened [`Scene::push_layer`] scope.
-    ///
-    /// # Panics
-    ///
-    /// If no layer span is currently open.
     pub fn pop_layer(&mut self) {
-        assert!(
-            self.in_layer() || self.in_layer_rescan(),
-            "Scene::pop_layer called with no active Scene::push_layer scope to close"
-        );
         self.push(Primitive::PopLayer);
     }
 
@@ -1456,13 +1380,6 @@ impl Scene {
         self.push(Primitive::Quad(quad));
     }
 
-    /// # Panics
-    ///
-    /// If a [`Scene::push_layer`] span is currently open — a layer's own
-    /// scratch target has nothing of its own painted yet for a `Backdrop`
-    /// to sample (#558 vibrancy review round 10, Finding 2). Call this
-    /// before [`Scene::push_layer`] or after [`Scene::pop_layer`]
-    /// instead.
     pub fn backdrop(&mut self, backdrop: Backdrop) {
         self.push(Primitive::Backdrop(backdrop));
     }
@@ -2115,321 +2032,5 @@ mod tests {
             opacity: 0.5,
         };
         assert_eq!(ancestor.compose_local(local).opacity, 0.25);
-    }
-
-    // #558 vibrancy review round 10, Finding 2: a nested `push_layer`
-    // used to silently build a scene that panicked much later, deep in
-    // the renderer's own `LaneDraw::clip` (`unreachable!`), with no
-    // indication of which scene construction caused it. `Scene::
-    // push_layer` must now reject the second, nested call immediately,
-    // at the actual misuse site.
-    #[test]
-    #[should_panic(expected = "Scene::push_layer cannot nest")]
-    fn push_layer_panics_on_a_nested_layer_span() {
-        let mut scene = Scene::new(Size::new(100.0, 100.0));
-        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
-        scene.push_layer(rect, 0.5);
-        scene.push_layer(rect, 0.5);
-    }
-
-    #[test]
-    fn push_layer_then_pop_layer_then_push_layer_again_does_not_panic() {
-        // Two sequential (never nested) layer spans must stay legal —
-        // only *nesting* is forbidden.
-        let mut scene = Scene::new(Size::new(100.0, 100.0));
-        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
-        scene.push_layer(rect, 0.5);
-        scene.pop_layer();
-        scene.push_layer(rect, 0.5);
-        scene.pop_layer();
-    }
-
-    #[test]
-    #[should_panic(expected = "Scene::pop_layer called with no active")]
-    fn pop_layer_panics_with_no_open_layer_span() {
-        let mut scene = Scene::new(Size::new(100.0, 100.0));
-        scene.pop_layer();
-    }
-
-    // #558 vibrancy review round 14, Finding 1: a caller that pairs
-    // `push_layer` with a raw `push(Primitive::PopLayer)` instead of
-    // the matching `pop_layer` produced a *balanced primitive stream*
-    // (a real PushLayer/PopLayer pair) but left the old separately
-    // tracked `in_layer` flag stuck at `true` — the stream itself said
-    // "closed", but the flag disagreed, so the very next `push_layer`
-    // call panicked incorrectly. `Scene::in_layer` is now derived
-    // directly from `self.primitives`, so there is no separate flag
-    // left to desync: the mixed-API sequence below must produce the
-    // exact same result as always calling `pop_layer` would.
-    #[test]
-    fn push_layer_then_raw_push_pop_layer_then_push_layer_again_does_not_panic() {
-        let mut scene = Scene::new(Size::new(100.0, 100.0));
-        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
-        scene.push_layer(rect, 0.5);
-        // The exact reviewer repro: close the span via the raw `push`
-        // API instead of `pop_layer`. The primitive stream this
-        // produces is indistinguishable from calling `pop_layer`
-        // itself — `in_layer` must treat it identically.
-        scene.push(Primitive::PopLayer);
-        scene.push_layer(rect, 0.5);
-        scene.pop_layer();
-    }
-
-    // The public `primitives` field is just as reachable as `push` —
-    // directly appending a `PushLayer`/`PopLayer` primitive (bypassing
-    // every `Scene` method entirely) must be tracked identically, for
-    // the same "the stream is the only state" reason.
-    #[test]
-    fn push_layer_then_direct_primitives_pop_layer_then_push_layer_again_does_not_panic() {
-        let mut scene = Scene::new(Size::new(100.0, 100.0));
-        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
-        scene.push_layer(rect, 0.5);
-        scene.primitives.push(Primitive::PopLayer);
-        scene.push_layer(rect, 0.5);
-        scene.pop_layer();
-    }
-
-    // #558 vibrancy review round 10, Finding 2: a `Backdrop` inside a
-    // single layer hit a similar unreachable-deep-in-the-renderer panic
-    // — `Scene::backdrop` must now reject it immediately too.
-    #[test]
-    #[should_panic(expected = "Scene::backdrop cannot be called inside an active")]
-    fn backdrop_panics_inside_an_open_layer_span() {
-        let mut scene = Scene::new(Size::new(100.0, 100.0));
-        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
-        scene.push_layer(rect, 0.5);
-        scene.backdrop(Backdrop {
-            rect,
-            corner_radii: CornerRadii::all(0.0),
-            blur_radius: 8.0,
-            tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
-        });
-    }
-
-    #[test]
-    fn backdrop_outside_any_layer_span_does_not_panic() {
-        let mut scene = Scene::new(Size::new(100.0, 100.0));
-        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
-        scene.backdrop(Backdrop {
-            rect,
-            corner_radii: CornerRadii::all(0.0),
-            blur_radius: 8.0,
-            tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
-        });
-        scene.push_layer(rect, 0.5);
-        scene.pop_layer();
-        scene.backdrop(Backdrop {
-            rect,
-            corner_radii: CornerRadii::all(0.0),
-            blur_radius: 8.0,
-            tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
-        });
-    }
-
-    #[test]
-    #[should_panic(expected = "Scene::backdrop cannot be called inside an active")]
-    fn backdrop_with_shadow_panics_inside_an_open_layer_span() {
-        let mut scene = Scene::new(Size::new(100.0, 100.0));
-        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
-        let corner_radii = CornerRadii::all(2.0);
-        scene.push_layer(rect, 0.5);
-        scene.push(Primitive::BackdropWithShadow {
-            backdrop: Backdrop {
-                rect,
-                corner_radii,
-                blur_radius: 8.0,
-                tint: Color::TRANSPARENT,
-            },
-            shadow: Shadow {
-                rect,
-                corner_radii,
-                blur_radius: 4.0,
-                spread: 0.0,
-                color: Color::rgb(0.0, 0.0, 0.0),
-                offset_x: 0.0,
-                offset_y: 1.0,
-            },
-        });
-    }
-
-    // #558 vibrancy review round 15, Finding 3: round 14's own first fix
-    // re-scanned the *entire* `primitives` vec backward on every single
-    // `Scene::backdrop`/`push_layer`/`pop_layer` call — `O(n)` per call,
-    // `O(n²)` total for `N` consecutive `backdrop` calls on a scene with
-    // no layer markers at all (the common case, since most scenes never
-    // use `push_layer`). The amortized-cache fix makes each call only
-    // scan the primitives added since the *previous* call, so the total
-    // cost across any sequence of calls is `O(n)`, not `O(n²)`.
-    //
-    // A real duration threshold, not just a correctness assertion,
-    // because the defect this pins is specifically about *cost*, not
-    // about any wrong value — a quadratic version of this loop still
-    // returns the right answer, it just takes dramatically longer to.
-    // `100_000` consecutive calls: comfortably sub-second under the
-    // `O(n)` fix (each call only ever scans ~1 new primitive), but
-    // `O(n²)` would mean on the order of 10 billion comparisons — many
-    // minutes, not milliseconds, on any real machine. `5` seconds is a
-    // wide enough margin to never flake on a loaded CI runner while
-    // still being hopelessly short for the quadratic behavior this test
-    // exists to catch.
-    #[test]
-    fn many_consecutive_backdrops_on_a_scene_with_no_layer_markers_stays_fast() {
-        let mut scene = Scene::new(Size::new(100.0, 100.0));
-        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
-        let start = std::time::Instant::now();
-        for _ in 0..100_000 {
-            scene.backdrop(Backdrop {
-                rect,
-                corner_radii: CornerRadii::all(0.0),
-                blur_radius: 8.0,
-                tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
-            });
-        }
-        let elapsed = start.elapsed();
-        assert!(
-            elapsed < std::time::Duration::from_secs(5),
-            "100,000 consecutive Scene::backdrop calls on a scene with no \
-             layer markers took {elapsed:?} — Scene::in_layer's own cache \
-             must make each call O(1) amortized, not re-scan the whole \
-             (ever-growing) primitive stream from scratch every time"
-        );
-    }
-
-    // The same amortized cache must still give the exact right answer
-    // when it's actually exercised by real layer spans interleaved with
-    // plain primitives, not just stay fast on a scene that never uses
-    // one at all.
-    #[test]
-    fn in_layer_cache_stays_correct_across_many_interleaved_layer_spans() {
-        let mut scene = Scene::new(Size::new(100.0, 100.0));
-        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
-        for _ in 0..1_000 {
-            scene.backdrop(Backdrop {
-                rect,
-                corner_radii: CornerRadii::all(0.0),
-                blur_radius: 8.0,
-                tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
-            });
-            scene.push_layer(rect, 0.5);
-            scene.quad(Quad {
-                rect,
-                fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
-                corner_radii: CornerRadii::all(0.0),
-                stroke: None,
-            });
-            scene.pop_layer();
-        }
-        // Still open to another `backdrop` immediately after the loop's
-        // last `pop_layer` — proves the cache's final state tracks the
-        // real stream, not just whatever it answered partway through.
-        scene.backdrop(Backdrop {
-            rect,
-            corner_radii: CornerRadii::all(0.0),
-            blur_radius: 8.0,
-            tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
-        });
-    }
-
-    // #558 vibrancy review round 15, advisor-caught follow-up to
-    // Finding 3: `Scene::in_layer`'s suffix-cache shrink check only
-    // catches a `primitives` that is *smaller* than the last recorded
-    // `in_layer_scanned_len` — a direct `primitives.clear()` followed
-    // by a refill back up to the same (or greater) length never trips
-    // it, so the stale cached `true` left over from before the clear
-    // would otherwise survive and wrongly fail the `backdrop` below.
-    // `Scene::in_layer_rescan` exists specifically to recover from
-    // this: the exact repro `in_layer_rescan`'s own doc comment works
-    // through by hand.
-    #[test]
-    fn push_layer_then_clear_then_refill_then_backdrop_does_not_panic() {
-        let mut scene = Scene::new(Size::new(100.0, 100.0));
-        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
-        scene.push_layer(rect, 0.5);
-        scene.quad(Quad {
-            rect,
-            fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
-            corner_radii: CornerRadii::all(0.0),
-            stroke: None,
-        });
-        scene.pop_layer();
-        // Bypasses every `Scene` method, same as the two round-14
-        // bypass tests above — this is the only way to desync the
-        // cache from the real stream at all.
-        scene.primitives.clear();
-        scene.quad(Quad {
-            rect,
-            fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
-            corner_radii: CornerRadii::all(0.0),
-            stroke: None,
-        });
-        scene.quad(Quad {
-            rect,
-            fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
-            corner_radii: CornerRadii::all(0.0),
-            stroke: None,
-        });
-        scene.quad(Quad {
-            rect,
-            fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
-            corner_radii: CornerRadii::all(0.0),
-            stroke: None,
-        });
-        // The real stream now has no `PushLayer`/`PopLayer` at all —
-        // this must succeed, not panic on a stale cached `true` from
-        // before the clear.
-        scene.backdrop(Backdrop {
-            rect,
-            corner_radii: CornerRadii::all(0.0),
-            blur_radius: 8.0,
-            tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
-        });
-    }
-
-    // Same desync, reached by directly reassigning `primitives` wholesale
-    // (`scene.primitives = vec![...]`) rather than clearing and refilling
-    // it in place — just as reachable through the public field, and a
-    // simpler way to land on a *shorter* replacement that still isn't
-    // shorter than the stale `in_layer_scanned_len`, as long as a few
-    // more primitives get pushed afterward before the next check.
-    #[test]
-    fn push_layer_then_reassign_primitives_then_backdrop_does_not_panic() {
-        let mut scene = Scene::new(Size::new(100.0, 100.0));
-        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
-        scene.push_layer(rect, 0.5);
-        scene.quad(Quad {
-            rect,
-            fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
-            corner_radii: CornerRadii::all(0.0),
-            stroke: None,
-        });
-        scene.pop_layer();
-
-        scene.primitives = vec![
-            Primitive::Quad(Quad {
-                rect,
-                fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
-                corner_radii: CornerRadii::all(0.0),
-                stroke: None,
-            }),
-            Primitive::Quad(Quad {
-                rect,
-                fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
-                corner_radii: CornerRadii::all(0.0),
-                stroke: None,
-            }),
-            Primitive::Quad(Quad {
-                rect,
-                fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
-                corner_radii: CornerRadii::all(0.0),
-                stroke: None,
-            }),
-        ];
-
-        scene.backdrop(Backdrop {
-            rect,
-            corner_radii: CornerRadii::all(0.0),
-            blur_radius: 8.0,
-            tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
-        });
     }
 }

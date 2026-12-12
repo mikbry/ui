@@ -8,7 +8,16 @@ license.workspace = true
 [dependencies]
 mikui-core = { path = "../core" }
 mikui-runtime = { path = "../runtime" }
+# `Table` (#274 review round 8) column-width negotiation routed through
+# the shared layout engine (F1) — see `measure.rs`'s own doc comment.
+mikui-layout = { path = "../layout" }
 crossterm = { workspace = true }
 thiserror = { workspace = true }
 # `"menu_list"` `NodeKind::Custom` props decoding (#189).
 serde_json = { workspace = true }
+# `Table` (#274) column-width negotiation — see the workspace manifest's
+# own comment on this dependency.
+unicode-width = { workspace = true }
+# `Table` (#274 review round 6) grapheme-cluster-aware truncation — see
+# the workspace manifest's own comment on this dependency.
+unicode-segmentation = { workspace = true }

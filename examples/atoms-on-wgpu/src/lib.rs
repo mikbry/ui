@@ -215,7 +215,6 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
-            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -286,7 +285,6 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
-            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");

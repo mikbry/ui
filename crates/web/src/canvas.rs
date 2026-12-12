@@ -938,14 +938,6 @@ impl CanvasApp {
             // actually built `self.renderer` with (`surface_format.
             // is_srgb()`, below) — not a hardcoded assumption.
             blend_space: self.renderer.color_space().into(),
-            // #558 vibrancy review round 8: `self.renderer` is always an
-            // `EmbeddedRenderer` here (ADR 0007 "borrowed, never owned") —
-            // it has no offscreen-texture capability for
-            // `render::disabled_layer::DisabledLayerCompositor` to run
-            // against, so this stays `false` unconditionally, unlike
-            // `WgpuApp`'s own native path (`app.rs`'s `self.state.
-            // is_some()` gate).
-            supports_disabled_layers: false,
         };
         let output = match walk_app_tree(self.core.tree(), &self.registry, &options) {
             Ok(output) => output,
@@ -6381,7 +6373,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
-            supports_disabled_layers: false,
         };
         walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/Button/TextField tree must always walk")
@@ -6974,7 +6965,6 @@ mod tests {
             focused_node,
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
-            supports_disabled_layers: false,
         };
         walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/ScrollArea/Button tree must always walk")
