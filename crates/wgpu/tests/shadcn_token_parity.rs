@@ -20,10 +20,16 @@
 //! until its entry is removed (same anti-rot discipline as
 //! `conformance_known_gaps.rs`).
 
+use mikui_core::components::{Badge, Button, Mikui};
+use mikui_core::headless::ButtonVariant as CoreButtonVariant;
+use mikui_core::prelude::BadgeVariant as CoreBadgeVariant;
 use mikui_runtime::style::ResolvedStyle;
 use mikui_wgpu::theme::{BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, WgpuTheme};
+use mikui_wgpu::types::{Primitive, Quad, Text};
 use mikui_wgpu::walker::WgpuLeafMeasure;
+use mikui_wgpu::{walk_app_tree, BlendSpace, Size, WalkOptions, WgpuRendererRegistry};
 use serde_json::Value;
+use std::collections::HashMap;
 
 const REPORT: &str = include_str!("../../../examples/shadcn-parity/oracle/web-report.json");
 
@@ -63,10 +69,11 @@ struct Row {
     theme: fn(&WgpuTheme) -> f32,
 }
 
-/// The default badge's laid-out height, measured through the real layout
-/// path (`WgpuLeafMeasure::measure_custom`, what `walk_app_tree` sizes a
-/// `Badge` node with) rather than re-deriving walker.rs's formula here.
-fn badge_layout_height(t: &WgpuTheme) -> f32 {
+/// The default badge's *reserved* (layout) height, measured through
+/// `WgpuLeafMeasure::measure_custom` — what `walk_app_tree` sizes a `Badge`
+/// node with. Compared against the painted rect in
+/// `badge_layout_and_paint_agree`, since `BadgeRenderer` computes its own.
+fn badge_measured_height(t: &WgpuTheme) -> f32 {
     use mikui_layout::LeafMeasure;
     let text_system = mikui_text::BitmapTextSystem::new();
     let measure = WgpuLeafMeasure {
@@ -88,12 +95,105 @@ fn badge_layout_height(t: &WgpuTheme) -> f32 {
         .height
 }
 
-/// Effective corner radius of `variant`'s badge at the measured height.
+fn core_badge_variant(v: BadgeVariant) -> CoreBadgeVariant {
+    match v {
+        BadgeVariant::Default => CoreBadgeVariant::Default,
+        BadgeVariant::Secondary => CoreBadgeVariant::Secondary,
+        BadgeVariant::Destructive => CoreBadgeVariant::Destructive,
+        BadgeVariant::Outline => CoreBadgeVariant::Outline,
+        BadgeVariant::Ghost => CoreBadgeVariant::Ghost,
+        BadgeVariant::Link => CoreBadgeVariant::Link,
+        other => panic!("unmapped badge variant {other:?}"),
+    }
+}
+
+/// What the real renderer paints for a badge: walks a one-badge tree through
+/// `walk_app_tree` and returns the emitted fill `Quad` and label `Text`, so
+/// the parity rows below measure *painted* geometry (the renderer computes
+/// its own rect, independent of layout's reserved size).
+fn paint_badge(t: &WgpuTheme, variant: BadgeVariant) -> (Quad, Text) {
+    let text_system = mikui_text::BitmapTextSystem::new();
+    let registry = WgpuRendererRegistry::with_defaults();
+    let app = Mikui::new().child(Badge::new("New").variant(core_badge_variant(variant)));
+    let options = WalkOptions {
+        viewport: Size::new(1280.0, 800.0),
+        theme: *t,
+        text_system: &text_system,
+        slug_font_id: None,
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        caret_visible: true,
+        focus_ring_fade_delta: 1.0,
+        scroll_offsets: &HashMap::new(),
+        hovered_node: None,
+        armed_node: None,
+        focused_node: None,
+        root_backdrop: None,
+        blend_space: BlendSpace::Linear,
+    };
+    let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
+    let quad = out
+        .scene
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            Primitive::Quad(q) => Some(*q),
+            _ => None,
+        })
+        .expect("badge paints a fill quad");
+    let text = out
+        .scene
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            Primitive::Text(x) => Some(x.clone()),
+            _ => None,
+        })
+        .expect("badge paints a label");
+    (quad, text)
+}
+
+/// The fill `Quad` the real renderer paints for a button of `variant`.
+fn paint_button(t: &WgpuTheme, variant: CoreButtonVariant) -> Quad {
+    let text_system = mikui_text::BitmapTextSystem::new();
+    let registry = WgpuRendererRegistry::with_defaults();
+    let app = Mikui::new().child(Button::new("Button").variant(variant));
+    let options = WalkOptions {
+        viewport: Size::new(1280.0, 800.0),
+        theme: *t,
+        text_system: &text_system,
+        slug_font_id: None,
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        caret_visible: true,
+        focus_ring_fade_delta: 1.0,
+        scroll_offsets: &HashMap::new(),
+        hovered_node: None,
+        armed_node: None,
+        focused_node: None,
+        root_backdrop: None,
+        blend_space: BlendSpace::Linear,
+    };
+    let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
+    out.scene
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            Primitive::Quad(q) => Some(*q),
+            _ => None,
+        })
+        .expect("button paints a fill quad")
+}
+
+/// Painted effective corner radius of `variant`'s badge.
 fn badge_radius(t: &WgpuTheme, variant: BadgeVariant) -> f32 {
-    effective_radius(
-        t.badge_style(variant, BadgeSize::Default).corner_radius,
-        badge_layout_height(t),
-    )
+    let (q, _) = paint_badge(t, variant);
+    effective_radius(q.corner_radii.top_left, q.rect.size.height)
+}
+
+/// Painted height of the default badge.
+fn badge_painted_height(t: &WgpuTheme) -> f32 {
+    paint_badge(t, BadgeVariant::Default).0.rect.size.height
 }
 
 const MAPPING: &[Row] = &[
@@ -104,20 +204,29 @@ const MAPPING: &[Row] = &[
         target: "button-default",
         prop: "borderTopLeftRadius",
         theme: |t| {
-            t.button_style(ButtonVariant::Default, ButtonSize::Default)
-                .corner_radius
+            paint_button(t, CoreButtonVariant::Primary)
+                .corner_radii
+                .top_left
         },
     },
     Row {
         id: "button-default.height",
         target: "button-default",
         prop: "height",
-        theme: |t| t.tokens.spacing.button_height,
+        theme: |t| paint_button(t, CoreButtonVariant::Primary).rect.size.height,
     },
     Row {
         id: "button-default.inset-x",
         target: "button-default",
         prop: INSET_X,
+        theme: |t| t.tokens.spacing.button_padding_x,
+    },
+    Row {
+        id: "button-outline.inset-x",
+        target: "button-outline",
+        prop: INSET_X,
+        // Layout reserves `button_padding_x` per side for every variant
+        // (walker.rs `measure_button`); the outline border is not extra space.
         theme: |t| t.tokens.spacing.button_padding_x,
     },
     Row {
@@ -230,17 +339,16 @@ const MAPPING: &[Row] = &[
         // walker.rs: ceil(line_height + padding.top + padding.bottom). Checked
         // directly — a taller label line grows the badge while leaving the
         // centered inset and the effective radius unchanged.
-        theme: |t| badge_layout_height(t),
+        theme: badge_painted_height,
     },
     Row {
         id: "badge-default.inset-x",
         target: "badge-default",
         prop: INSET_X,
+        // Painted label origin relative to the painted badge rect.
         theme: |t| {
-            let b = t.badge_style(BadgeVariant::Default, BadgeSize::Default);
-            // badge.rs offsets the label by `padding.left`; stroke width is
-            // not layout space there.
-            b.padding.left
+            let (q, x) = paint_badge(t, BadgeVariant::Default);
+            x.rect.origin.x - q.rect.origin.x
         },
     },
     Row {
@@ -248,11 +356,8 @@ const MAPPING: &[Row] = &[
         target: "badge-default",
         prop: INSET_Y,
         theme: |t| {
-            let lh = t
-                .badge_style(BadgeVariant::Default, BadgeSize::Default)
-                .label_style
-                .line_height_px;
-            (badge_layout_height(t) - lh) / 2.0
+            let (q, x) = paint_badge(t, BadgeVariant::Default);
+            x.rect.origin.y - q.rect.origin.y
         },
     },
     Row {
@@ -277,6 +382,8 @@ struct Gap {
 }
 
 const KNOWN_GAPS: &[Gap] = &[
+    Gap { id: "button-outline.inset-x", theme_px: 16.0, shadcn_px: 17.0,
+        reason: "shadcn reserves 16px padding + 1px border per side on the outline button; walker.rs measure_button adds only button_padding_x (16px) around the label for every variant." },
     Gap { id: "badge-secondary.radius", theme_px: 6.0, shadcn_px: 11.0,
         reason: "BadgeStyle uses radius_compact (6px); shadcn's Badge is rounded-full (effective 11px on the 22px badge)." },
     Gap { id: "badge-destructive.radius", theme_px: 6.0, shadcn_px: 11.0,
@@ -513,14 +620,32 @@ fn invalid_radius_never_becomes_a_pill() {
     assert_eq!(effective_radius(1000.0, 22.0), 11.0);
 }
 
-// Regression: the height row measures through `WgpuLeafMeasure` (the real
-// layout path), not a copy of walker.rs's formula, so a pixel added anywhere
-// in that path moves the parity row. Here: the measurer's own `height` prop
-// override is the one input the helper must not hand it, and the label text
-// must not change the height.
+// Regression: layout reserves a badge height via `measure_custom`, but
+// `BadgeRenderer` computes its own painted rect. The parity rows read the
+// painted quad/label, and this pins layout and paint to the same height so
+// neither can drift alone.
 #[test]
-fn badge_height_comes_from_the_layout_measurer() {
+fn badge_layout_and_paint_agree() {
+    for t in [WgpuTheme::light(), WgpuTheme::dark()] {
+        assert_eq!(badge_measured_height(&t), badge_painted_height(&t));
+        let (q, x) = paint_badge(&t, BadgeVariant::Default);
+        // Label rect is vertically centered in the painted badge rect.
+        let top = x.rect.origin.y - q.rect.origin.y;
+        let bottom =
+            (q.rect.origin.y + q.rect.size.height) - (x.rect.origin.y + x.rect.size.height);
+        assert!((top - bottom).abs() < 0.01, "{top} vs {bottom}");
+    }
+    let p = problems(&[m("light", "badge-default.height", 23.0, 22.0)], &[]);
+    assert_eq!(p.len(), 1, "{p:?}");
+}
+
+// Regression: the outline button's 1px border isn't extra layout space — the
+// measured button width is identical for every variant, so the 17px shadcn
+// inset can't be reached by the border alone.
+#[test]
+fn button_width_is_variant_independent() {
     use mikui_layout::LeafMeasure;
+    use mikui_runtime::ButtonVariant as RtButtonVariant;
     let t = WgpuTheme::light();
     let text_system = mikui_text::BitmapTextSystem::new();
     let measure = WgpuLeafMeasure {
@@ -531,24 +656,11 @@ fn badge_height_comes_from_the_layout_measurer() {
         slug_font_id_medium: None,
         viewport_width: 1280.0,
     };
-    let h = |props: serde_json::Value| {
+    let w = |v| {
         measure
-            .measure_custom("badge", &props, &ResolvedStyle::default(), None)
+            .measure_button("Outline", v, &ResolvedStyle::default(), None)
             .size
-            .height
+            .width
     };
-    assert_eq!(
-        badge_layout_height(&t),
-        h(serde_json::json!({"label": "New"}))
-    );
-    assert_eq!(
-        h(serde_json::json!({"label": "New"})),
-        h(serde_json::json!({"label": "Destructive"}))
-    );
-    assert_ne!(
-        badge_layout_height(&t),
-        h(serde_json::json!({"label": "New", "height": 99.0}))
-    );
-    let p = problems(&[m("light", "badge-default.height", 23.0, 22.0)], &[]);
-    assert_eq!(p.len(), 1, "{p:?}");
+    assert_eq!(w(RtButtonVariant::Primary), w(RtButtonVariant::Outline));
 }
