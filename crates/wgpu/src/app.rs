@@ -1892,6 +1892,20 @@ impl WgpuApp {
         self.try_rebuild_scene_from_tree()
     }
 
+    /// Schedule a repaint from an owner-thread event handler, including a
+    /// host's winit user-event handler after applying application data with
+    /// tracked tree setters. Repeated requests coalesce until `about_to_wait`.
+    /// That callback requests the window redraw; `RedrawRequested` rebuilds
+    /// a dirty tree before painting. A clean tree simply repaints its scene.
+    ///
+    /// This does not wake a sleeping event loop itself. A producer on another
+    /// thread must first wake the owner (for example with `EventLoopProxy`).
+    /// Hosts that own their GPU frame continue to use [`Self::update_frame`].
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn request_redraw(&mut self) {
+        self.redraw_requested = true;
+    }
+
     /// Push a surface-size update from a host that owns its own
     /// window/surface and drives mikui through [`WgpuApp::update_frame`]
     /// rather than letting this app own a winit window (#179, the
@@ -7939,7 +7953,8 @@ mod tests {
         // same as every other test in this module — only the flag's
         // one-shot consumption and the frame counter are asserted.
         let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
-        app.redraw_requested = true;
+        app.request_redraw();
+        app.request_redraw();
         let before_frame_counter = app.frame_counter;
 
         let _ = app.on_about_to_wait_tick();
