@@ -22,6 +22,9 @@
 //! stacking the bubble above later content is a layering concern for #192,
 //! not something this atom tries to solve on its own.
 //!
+//! With `slug`, the pill and inline bubble use the shared rounded Slug paths
+//! (#281). Bitmap builds retain their original quads.
+//!
 //! The bubble is clamped to stay inside `scene.viewport`: it flips to below
 //! the chip when there isn't room above (e.g. a HUD counter pinned to the
 //! screen's top edge), and its x-position clamps so it never runs off the
@@ -32,7 +35,11 @@ use mikui_text::{bitmap_scale, measure_line_width, GLYPH_ADVANCE_PX, GLYPH_CELL_
 use crate::theme::CounterChipStyle;
 use crate::types::{CornerRadii, Icon, IconId, Point, Quad, Rect, Scene, Size, Stroke, TextStyle};
 
-use super::label;
+use super::{label, rounded_chrome::emit_rounded_chrome};
+
+#[cfg(test)]
+#[path = "counter_chip_chrome_tests.rs"]
+mod chrome_tests;
 
 /// Horizontal gap between the icon and the count label.
 const ICON_COUNT_GAP: f32 = 4.0;
@@ -104,15 +111,18 @@ pub fn counter_chip(
     focused: bool,
     style: &CounterChipStyle,
 ) -> CounterChipRegions {
-    scene.quad(Quad {
-        rect: chip_rect,
-        fill: style.chip_fill,
-        corner_radii: CornerRadii::all(style.corner_radius),
-        stroke: Some(Stroke {
-            color: style.chip_stroke,
-            width: style.chip_stroke_width,
-        }),
-    });
+    emit_rounded_chrome(
+        scene,
+        Quad {
+            rect: chip_rect,
+            fill: style.chip_fill,
+            corner_radii: CornerRadii::all(style.corner_radius),
+            stroke: Some(Stroke {
+                color: style.chip_stroke,
+                width: style.chip_stroke_width,
+            }),
+        },
+    );
 
     let icon_diameter = (chip_rect.size.height - style.padding.top - style.padding.bottom).max(0.0);
     let icon_rect = Rect::new(
@@ -184,15 +194,18 @@ pub fn counter_chip(
             Point::new(bubble_x, bubble_y),
             Size::new(bubble_width, bubble_height),
         );
-        scene.quad(Quad {
-            rect: bubble_rect,
-            fill: style.tooltip_fill,
-            corner_radii: CornerRadii::all(style.tooltip_corner_radius),
-            stroke: Some(Stroke {
-                color: style.tooltip_stroke,
-                width: style.tooltip_stroke_width,
-            }),
-        });
+        emit_rounded_chrome(
+            scene,
+            Quad {
+                rect: bubble_rect,
+                fill: style.tooltip_fill,
+                corner_radii: CornerRadii::all(style.tooltip_corner_radius),
+                stroke: Some(Stroke {
+                    color: style.tooltip_stroke,
+                    width: style.tooltip_stroke_width,
+                }),
+            },
+        );
         // Built directly from `text_width`, never by inset-subtracting the
         // padding back out of `bubble_width` — on a `bubble_width` built by
         // *adding* that same padding to `text_width`, that round trip loses
@@ -235,13 +248,15 @@ mod tests {
         Scene::new(Size::new(200.0, 120.0))
     }
 
-    fn quads(scene: &Scene) -> Vec<&Quad> {
+    fn chrome(scene: &Scene) -> Vec<&Primitive> {
         scene
             .primitives
             .iter()
-            .filter_map(|p| match p {
-                Primitive::Quad(q) => Some(q),
-                _ => None,
+            .filter(|p| match p {
+                Primitive::Quad(_) => true,
+                #[cfg(feature = "slug")]
+                Primitive::VectorPath(_) | Primitive::VectorPathWithBorder { .. } => true,
+                _ => false,
             })
             .collect()
     }
@@ -289,7 +304,11 @@ mod tests {
             &style,
         );
 
-        assert_eq!(quads(&s).len(), 1, "idle: chip pill only, no tooltip quad");
+        assert_eq!(
+            chrome(&s).len(),
+            1,
+            "idle: chip pill only, no tooltip chrome"
+        );
         assert_eq!(icons(&s).len(), 1);
         assert_eq!(icons(&s)[0].icon, IconId(1));
         let count_texts = texts(&s);
@@ -315,11 +334,7 @@ mod tests {
             &style,
         );
 
-        assert_eq!(
-            quads(&s).len(),
-            2,
-            "hovered: chip pill + tooltip bubble quad"
-        );
+        assert_eq!(chrome(&s).len(), 2, "hovered: chip pill + tooltip bubble");
         let tooltip_texts: Vec<_> = texts(&s)
             .into_iter()
             .filter(|t| t.content == "7 collected items")
@@ -377,7 +392,7 @@ mod tests {
 
         let regions = counter_chip(&mut s, chip_rect(), IconId(1), 7, "", true, false, &style);
 
-        assert_eq!(quads(&s).len(), 1, "no tooltip content: no bubble quad");
+        assert_eq!(chrome(&s).len(), 1, "no tooltip content: no bubble");
         assert!(regions.tooltip_rect.is_none());
     }
 
