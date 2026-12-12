@@ -186,7 +186,7 @@ fn render_vector(rect: Rect, style: &CardStyle) -> Vec<u8> {
         2,
         "card must emit a fill path and a separate border annulus path"
     );
-    let paints = vector_path_paints(&paths, None);
+    let (paints, _) = vector_path_paints(&paths, None);
 
     render_to_offscreen(|renderer, encoder| {
         let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
@@ -235,16 +235,17 @@ fn render_vector_with_transform(
     let mut scene = Scene::new(Size::new(W as f32, H as f32));
     components::card(&mut scene, rect, *style);
     let paths = scene_vector_paths(&scene.primitives);
-    let paints = vector_path_paints(&paths, transform);
+    let (paints, rotation) = vector_path_paints(&paths, transform);
 
     render_to_offscreen(|renderer, encoder| {
         let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
-        let prepared = adapter.prepare_path_paints(
+        let prepared = adapter.prepare_rotated_path_paints(
             renderer.device(),
             renderer.queue(),
             [W as f32, H as f32],
             1.0,
             &paints,
+            rotation,
         );
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("card-vector-transform test pass"),

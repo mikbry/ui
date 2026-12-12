@@ -132,6 +132,23 @@ fn render_pixels(
         1.0,
         glyphs,
     );
+    renderer.queue().submit([record_slug_draw(
+        renderer,
+        adapter,
+        prepared.as_ref(),
+        draw,
+        clear,
+    )]);
+    renderer.read_rgba().expect("readback must succeed")
+}
+
+fn record_slug_draw(
+    renderer: &OffscreenRenderer,
+    adapter: &SlugAdapter,
+    prepared: Option<&mikui_vector2d_wgpu::PreparedSlug>,
+    draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    clear: wgpu::Color,
+) -> wgpu::CommandBuffer {
     let mut encoder = renderer
         .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -155,7 +172,7 @@ fn render_pixels(
             multiview_mask: None,
         });
         let draw_slug = |pass: &mut wgpu::RenderPass<'_>| {
-            if let Some(prepared) = prepared.as_ref() {
+            if let Some(prepared) = prepared {
                 adapter.draw(pass, prepared);
             }
         };
@@ -163,8 +180,143 @@ fn render_pixels(
         draw(&mut pass);
         draw_slug(&mut pass);
     }
-    renderer.queue().submit(Some(encoder.finish()));
-    renderer.read_rgba().expect("readback must succeed")
+    encoder.finish()
+}
+
+#[test]
+fn resident_slug_geometry_survives_eviction_with_submitted_and_recorded_draws() {
+    let renderer = harness();
+    let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
+    let prepare = |glyphs: &[PlacedSlugGlyph]| {
+        adapter
+            .prepare(
+                renderer.device(),
+                renderer.queue(),
+                [W as f32, H as f32],
+                1.0,
+                glyphs,
+            )
+            .unwrap()
+    };
+    let green = placed_square([0.0, 1.0, 0.0, 1.0]);
+    let cold = prepare(&[green.clone(), green.clone()]);
+    assert_eq!(cold.geometry_uploaded_bytes(), 4 * 24 + 2 * 16 + 4 * 4);
+    assert_eq!(cold.instance_count(), 2);
+    let warm = prepare(std::slice::from_ref(&green));
+    assert_eq!(warm.geometry_uploaded_bytes(), 0);
+
+    let record = |prepared: &mikui_vector2d_wgpu::PreparedSlug| {
+        record_slug_draw(
+            &renderer,
+            &adapter,
+            Some(prepared),
+            |_| {},
+            wgpu::Color::BLACK,
+        )
+    };
+    let recorded = record(&cold);
+    renderer.queue().submit([record(&warm)]);
+    drop((cold, warm));
+
+    let mut blue = placed_square([0.0, 0.0, 1.0, 1.0]);
+    let blob = Arc::make_mut(&mut blue.blob);
+    // Keep the referenced curves, but narrow their footprint and fill all
+    // curve slots so this prepare must replace the original arena.
+    for curve in &mut blob.curves {
+        for point in [&mut curve.p0, &mut curve.p1, &mut curve.p2] {
+            point.x *= 0.25;
+        }
+    }
+    blob.curves.resize(8192, blob.curves[0]);
+    let replacement = prepare(&[blue.clone(), blue.clone()]);
+    let stats = adapter.geometry_cache_stats();
+    assert_eq!(stats.gpu_evictions, 1);
+    assert_eq!(stats.gpu_entries, 1);
+    assert_eq!(stats.gpu_allocated_bytes, 448 * 1024);
+    assert!(stats.gpu_used_bytes <= stats.gpu_allocated_bytes);
+    assert_eq!(replacement.geometry_uploaded_bytes(), stats.gpu_used_bytes);
+    assert_eq!(
+        texel(&renderer.read_rgba().unwrap(), 32, 32),
+        [0, 255, 0, 255]
+    );
+
+    renderer.queue().submit([recorded]);
+    assert_eq!(
+        texel(&renderer.read_rgba().unwrap(), 32, 32),
+        [0, 255, 0, 255]
+    );
+
+    let mut oversized = blue.clone();
+    let blob = Arc::make_mut(&mut oversized.blob);
+    blob.curves.push(blob.curves[0]);
+    let fallback = prepare(&[oversized.clone(), oversized]);
+    assert_eq!(
+        fallback.geometry_uploaded_bytes(),
+        stats.gpu_used_bytes + 24
+    );
+    assert_eq!(adapter.geometry_cache_stats(), stats);
+    renderer.queue().submit([record(&fallback)]);
+    let fallback_pixels = renderer.read_rgba().unwrap();
+
+    renderer.queue().submit([record(&replacement)]);
+    let pixels = renderer.read_rgba().unwrap();
+    assert_eq!(pixels, fallback_pixels);
+    assert_eq!(texel(&pixels, 12, 32), [0, 0, 255, 255]);
+    assert_eq!(texel(&pixels, 32, 32), [0, 0, 0, 255]);
+    assert_eq!(prepare(&[blue]).geometry_uploaded_bytes(), 0);
+}
+
+#[test]
+fn dropped_preparations_charge_arena_rollovers_until_submission_completes() {
+    let renderer = harness();
+    let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
+    let prepare = |mut glyph: PlacedSlugGlyph| {
+        let blob = Arc::make_mut(&mut glyph.blob);
+        blob.curves.resize(8192, blob.curves[0]);
+        adapter
+            .prepare(
+                renderer.device(),
+                renderer.queue(),
+                [W as f32, H as f32],
+                1.0,
+                &[glyph],
+            )
+            .unwrap()
+    };
+    let green = [0.0, 1.0, 0.0, 1.0];
+    assert_eq!(
+        prepare(placed_square(green)).resident_geometry_arena(),
+        Some((0, 448 * 1024))
+    );
+    assert_eq!(
+        prepare(placed_square(green)).resident_geometry_arena(),
+        Some((1, 448 * 1024))
+    );
+    for _ in 0..4 {
+        let fallback = prepare(placed_square(green));
+        assert_eq!(fallback.resident_geometry_arena(), None);
+        drop(fallback);
+    }
+    assert_eq!(adapter.geometry_cache_stats().gpu_evictions, 1);
+
+    let fallback = prepare(placed_square(green));
+    let recorded = record_slug_draw(
+        &renderer,
+        &adapter,
+        Some(&fallback),
+        |_| {},
+        wgpu::Color::BLACK,
+    );
+    drop(fallback);
+    renderer.queue().submit([recorded]);
+    assert_eq!(
+        texel(&renderer.read_rgba().unwrap(), 32, 32),
+        [0, 255, 0, 255]
+    );
+    assert_eq!(
+        prepare(placed_square(green)).resident_geometry_arena(),
+        Some((2, 448 * 1024))
+    );
 }
 
 /// Number of texels that differ between two equal-length RGBA byte buffers.
@@ -415,7 +567,7 @@ fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
     let renderer = harness();
     let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
 
-    let render_scene = |primitives: [Primitive; 2]| -> Vec<u8> {
+    let render_scene = |primitives: [Primitive; 2], warm: bool| -> Vec<u8> {
         let mut scene = Scene::new(Size::new(W as f32, H as f32));
         for primitive in primitives {
             scene.push(primitive);
@@ -445,13 +597,14 @@ fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
                 }
                 RenderCommand::VectorPath(_) => {
                     let paths = super::scene_vector_paths(&scene.primitives[range]);
-                    let paints = super::vector_path_paints(&paths, None);
-                    if let Some(prepared) = adapter.prepare_path_paints(
+                    let (paints, rotation) = super::vector_path_paints(&paths, None);
+                    if let Some(prepared) = adapter.prepare_rotated_path_paints(
                         renderer.device(),
                         renderer.queue(),
                         [W as f32, H as f32],
                         1.0,
                         &paints,
+                        rotation,
                     ) {
                         prepared_in_order.push(prepared);
                     }
@@ -467,6 +620,10 @@ fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
                     panic!("test scene carries only Slug-pipeline primitives");
                 }
             }
+        }
+
+        for prepared in &prepared_in_order {
+            assert_eq!(prepared.geometry_uploaded_bytes() == 0, warm);
         }
 
         let mut encoder =
@@ -503,15 +660,22 @@ fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
     };
 
     // Order A: VectorPath (blue) first, SlugGlyph (green) second → green wins.
-    let vp_then_slug = render_scene([
-        Primitive::VectorPath(square_path()),
-        Primitive::SlugGlyph(placed_square([0.0, 1.0, 0.0, 1.0])),
-    ]);
+    let glyph = placed_square([0.0, 1.0, 0.0, 1.0]);
+    let vp_then_slug = render_scene(
+        [
+            Primitive::VectorPath(square_path()),
+            Primitive::SlugGlyph(glyph.clone()),
+        ],
+        false,
+    );
     // Order B: SlugGlyph (green) first, VectorPath (blue) second → blue wins.
-    let slug_then_vp = render_scene([
-        Primitive::SlugGlyph(placed_square([0.0, 1.0, 0.0, 1.0])),
-        Primitive::VectorPath(square_path()),
-    ]);
+    let slug_then_vp = render_scene(
+        [
+            Primitive::SlugGlyph(glyph.clone()),
+            Primitive::VectorPath(square_path()),
+        ],
+        true,
+    );
 
     assert_eq!(
         texel(&vp_then_slug, 32, 32),
