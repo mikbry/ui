@@ -291,6 +291,9 @@ pub struct WgpuRenderCtx<'a> {
 pub struct WgpuRendererRegistry {
     custom: HashMap<String, Box<dyn WgpuRenderable>>,
     fallback: Option<Box<dyn WgpuRenderable>>,
+    // The test-only #253 probe must not trust a replaceable type name.
+    #[cfg(test)]
+    probe_builtin_separator: bool,
 }
 
 impl WgpuRendererRegistry {
@@ -298,6 +301,8 @@ impl WgpuRendererRegistry {
         Self {
             custom: HashMap::new(),
             fallback: None,
+            #[cfg(test)]
+            probe_builtin_separator: false,
         }
     }
 
@@ -342,6 +347,11 @@ impl WgpuRendererRegistry {
     /// previous entry for that `type_name`.
     pub fn register<T: WgpuRenderable>(&mut self, component: T) -> &mut Self {
         let type_name = component.type_name().to_string();
+        #[cfg(test)]
+        if type_name == "separator" {
+            self.probe_builtin_separator = std::any::TypeId::of::<T>()
+                == std::any::TypeId::of::<builtins::SeparatorRenderer>();
+        }
         self.custom.insert(type_name, Box::new(component));
         self
     }
@@ -361,6 +371,11 @@ impl WgpuRendererRegistry {
 
     pub fn has_fallback(&self) -> bool {
         self.fallback.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn probe_has_builtin_separator(&self) -> bool {
+        self.probe_builtin_separator
     }
 
     pub(crate) fn renderer_for(&self, type_name: &str) -> Option<&dyn WgpuRenderable> {

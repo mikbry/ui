@@ -145,6 +145,8 @@ use crate::types::{
 // Isolated #253 diagnostic; no production cache policy is changed by the probe.
 #[cfg(test)]
 mod cache_probe;
+#[cfg(test)]
+mod custom_cache_probe;
 
 /// Every active `ScrollArea` ancestor's own rounded clip shape (#511
 /// second review round 3). The innermost ancestor's own entry lands
@@ -524,6 +526,9 @@ struct WalkTraversal<'a> {
     counts: WalkStats,
     saw_custom: bool,
     preedit: Option<PreeditPaint<'a>>,
+    // Private diagnostic admission, absent from production builds.
+    #[cfg(test)]
+    probe_separator: bool,
 }
 
 pub(crate) struct PreeditPaint<'a> {
@@ -619,6 +624,8 @@ pub struct WalkCache {
     last_font_registry_revision: Option<FontRegistryRevision>,
     last_text_faces: TextFaces,
     last_highlighted_node: Option<NodeId>,
+    #[cfg(test)]
+    custom_probe: Option<custom_cache_probe::Probe>,
 }
 
 impl WalkCache {
@@ -2311,6 +2318,11 @@ fn walk_app_tree_inner(
     let mut layouts: Vec<NodeLayout> = Vec::new();
     let mut stats = WalkTraversal {
         preedit,
+        #[cfg(test)]
+        probe_separator: cache
+            .as_ref()
+            .is_some_and(|cache| cache.custom_probe.is_some())
+            && registry.probe_has_builtin_separator(),
         ..WalkTraversal::default()
     };
 
@@ -2352,6 +2364,15 @@ fn walk_app_tree_inner(
         .focused_node
         .and_then(|id| mikui_core::components::command::highlighted_button_id(tree, id));
     let cache = cache.and_then(|cache| {
+        #[cfg(test)]
+        if let Some(probe) = &mut cache.custom_probe {
+            probe.eligible_hits = 0;
+            let builtin = registry.probe_has_builtin_separator();
+            if probe.builtin != builtin {
+                cache.entries.clear();
+                probe.builtin = builtin;
+            }
+        }
         cache.invalidate_if_stale(
             tree.epoch(),
             options.viewport,
@@ -2584,6 +2605,10 @@ fn walk_node_or_cached(
 
     if let Some(entry) = cache.entries.get(&node.id) {
         if entry.key == key {
+            #[cfg(test)]
+            if let Some(probe) = &mut cache.custom_probe {
+                probe.eligible_hits += u32::from(probe.roots.contains(&node.id));
+            }
             ctx.scene
                 .primitives
                 .extend(entry.primitives.iter().cloned());
@@ -2807,7 +2832,20 @@ fn walk_node_dispatch(
             // Custom renderers may read state that lives outside the tree
             // (#229 — see the module docs): poison this subtree for caching
             // purposes regardless of what it does with its children below.
-            stats.saw_custom = true;
+            #[cfg(not(test))]
+            {
+                stats.saw_custom = true;
+            }
+            #[cfg(test)]
+            {
+                // Only the closed diagnostic fixture installs the actual
+                // stateless SeparatorRenderer and enables this per-cache
+                // switch. Never infer production purity from a type name.
+                if !(stats.probe_separator && type_name == "separator" && node.children.is_empty())
+                {
+                    stats.saw_custom = true;
+                }
+            }
             // Keep the full node rect for focus navigation and scroll-into-view
             // even when a scroll area clips or removes its hit-test entry.
             layouts.push(NodeLayout {
