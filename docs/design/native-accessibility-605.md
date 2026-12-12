@@ -2,16 +2,25 @@
 
 ## Disposition
 
-Audit dated 2026-12-12 against `f72ef8307bcc9b1723bc317e93d119e9e4d2a5fb`.
+Audit refreshed 2026-12-12 against `4ab210af9ae2ade53bc5651aef5ecdbe178cdcf2`.
 [#605](https://github.com/mikbry/ui/issues/605) tracks implementation and
 live screen-reader verification.
 
 [#56](https://github.com/mikbry/ui/issues/56) is closed as completed
-(2026-05-28). Its bridge landed in ancestor `316f7bfa` (#60).
+(2026-05-28). Public [PR #60](https://github.com/mikbry/ui/pull/60) merged as
+`316f7bfac858d45b6095e0f82b06f7055319ff4a`; this checkout contains the
+rebased equivalent `89d546b51a0766bc9150609d0ecbc628f2dc07f0` as an ancestor
+(independently checked with `git merge-base --is-ancestor`). The public merge
+SHA itself is not an ancestor here; closure alone was not used as proof.
 `WgpuApp::with_app_tree`, the renderer registry, walker and input handling
 exist here. The closed bridge satisfies the prerequisite recorded in
 [ADR 0016](../architecture/0016-backend-neutral-accessibility-tree.md).
 The AppKit attachment and teardown paths require a separate runtime proof.
+
+This step implements the dependency-free `mikui_a11y::native` projection
+seam described below. It does not attach an OS adapter. No dependency,
+feature, lockfile, advisory ignore or license exception is added. Native
+dependency adoption remains gated; #605 remains open.
 
 ## Existing contracts
 
@@ -101,10 +110,86 @@ and existing ignores; it is not a fresh online security audit. No policy
 exception or ignore was added. A new enabled dependency graph must be
 checked again before integration, especially if Unix support is enabled.
 
+### Published releases, provenance and vendoring
+
+The public, versioned release notes were inspected independently of the
+lockfile and package manifests:
+
+- [accesskit 0.24.1](https://github.com/AccessKit/accesskit/releases/tag/accesskit-v0.24.1)
+  updates its optional PyO3 dependency to 0.29. The common crate has no
+  default feature set; `pyo3`, `serde`, `schemars` and `enumn` are optional.
+  A native mapper needs none of those optional integrations. `uuid` remains
+  a mandatory dependency; common-only does not mean dependency-free.
+- [accesskit_winit 0.33.2](https://github.com/AccessKit/accesskit/releases/tag/accesskit_winit-v0.33.2)
+  updates the platform adapter family; [macOS 0.26.3](https://github.com/AccessKit/accesskit/releases/tag/accesskit_macos-v0.26.3)
+  updates its consumer from 0.37 to 0.38. These notes substantiate the locked
+  family rather than assuming matching version numbers across packages.
+- [winit adapter 0.34.0](https://github.com/AccessKit/accesskit/releases/tag/accesskit_winit-v0.34.0)
+  is a newer release with common 0.25, macOS 0.27, Windows 0.35 and Unix
+  0.23. Its release is not an authorization to upgrade this lockfile or
+  reuse the older family's vetting for that changed graph.
+
+All six cached AccessKit-family `.crate` archives were SHA-256 checked
+against their `Cargo.lock` checksums. Their `.cargo_vcs_info.json` records
+the public revisions linked above. Their normalized manifests declare
+`build = false` and no custom build target. This checks package provenance
+and declared build surface; it is not a full unsafe-code or transitive
+source audit. The macOS platform crate uses unsafe Objective-C integration.
+
+No AccessKit source is vendored or copied by this change. No Cargo source
+replacement or mandatory-vendoring rule was found in the inspected public
+checkout. The
+applicable policy is ADR 0016's dependency-vetting requirement,
+[`deny.toml`](../../deny.toml)'s license/source/bans/advisory rules and
+[`.cargo/audit.toml`](../../.cargo/audit.toml)'s existing advisory ignores.
+The cached AccessKit archives do not bundle LICENSE/NOTICE files; before
+any source vendoring or binary redistribution, preserve the applicable
+upstream license and source copyright notices and check attribution for the
+selected transitive graph. Public upstream texts are
+[MIT](https://github.com/AccessKit/accesskit/blob/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT)
+and [Apache-2.0](https://github.com/AccessKit/accesskit/blob/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-APACHE).
+Metadata acceptance by cargo-deny alone does not establish notice packaging.
+
+For this refresh, `cargo deny --offline --all-features check licenses
+advisories sources bans` passed with existing duplicate, unused-allowance
+and yanked-crate warnings. `cargo audit --no-fetch --stale --json` returned
+zero vulnerabilities but reported informational
+[RUSTSEC-2026-0486](https://rustsec.org/advisories/RUSTSEC-2026-0486.html)
+for locked `rustix 1.0.8` (xattr uninitialized bytes), plus the two yanked
+versions noted above. It used 1,641 cached advisories and reported no cache
+timestamp/commit, so freshness is unproven. No ignore was added for that
+warning, and this result is not a clean online supply-chain audit.
+
+### Native dependency decision
+
+Defer the dependency. The locked family's declared Rust 1.85 floor and
+licenses fit project metadata, but the production platform boundary and
+attachment have not been implemented or verified. The following must travel
+with an eventual dependency change rather than being inferred from Bevy:
+
+| Boundary | Required decision or evidence |
+| --- | --- |
+| Common mapper | Separate adapter dependency, no native types in runtime/layout/a11y; explicit role/action mapping, real AccessKit-consumer update tests, Rust 1.87 build of the selected graph |
+| Native winit shell | Default-off native feature, target-isolated dependencies and `default-features = false`; select `rwh_06` to match winit, never both raw-handle versions |
+| Unix | Wrapper defaults enable `accesskit_unix`, `async-io`, X11 and Wayland. Choose exactly one supported async executor (`async-io` or `tokio`), vet the newly resolved AT-SPI graph, and verify it on the target; the current Bevy graph omits it |
+| macOS/AppKit | Audit view attachment, callback threading and teardown. Direct `accesskit_macos` retains `objc2`; ADR 0017 is still proposed and does not approve that dependency decision |
+| Other targets | Show feature-off native and Wasm graphs stay free of native adapters; cross-compile both Darwin architectures and explicitly selected Windows/Unix targets before claiming support |
+
+The [published winit adapter source](https://github.com/AccessKit/accesskit/blob/c88605b96d04431f9c3c792464a0f2f253480e94/platforms/winit/src/lib.rs)
+enforces mutually exclusive raw-handle features and, on Unix with the
+adapter enabled, exactly one executor. Its platform dependency tables
+alone do not prevent an unconditional wrapper/common dependency from
+entering a Wasm graph. Nothing is enabled merely to obtain a passing local
+build. `deny.toml` and `audit.toml` remain unchanged because this seam adds
+no external graph, not because future AccessKit integration is exempt.
+
 ## Target graph observed locally
 
 Commands used `cargo tree --offline --locked`, selecting the package and
 target explicitly; these are resolution checks, not cross compilation.
+The refresh rechecked both Darwin WGPU and Bevy graphs, the Bevy Windows
+and Linux graphs, and `mikui-a11y` on Wasm (no AccessKit). The web and Bevy
+Wasm rows below are retained earlier evidence; no browser work was done.
 
 | Selected package/features and target | Observation |
 | --- | --- |
@@ -129,10 +214,76 @@ cargo tree --offline --locked -p host-embed-bevy --features bevy --target aarch6
 cargo tree --offline --locked -p host-embed-bevy --features bevy --target x86_64-unknown-linux-gnu -i accesskit_unix
 ```
 
-The second and fourth commands currently report an unmatched package;
-that absence is the expected evidence, not a passing compilation check.
+An empty inverse tree or unmatched-package diagnostic establishes absence
+in that selected graph, not a passing compilation check. The refresh used
+full forward trees as well, avoiding reliance on those diagnostics.
 
-## Isolated opt-in scope proposed for a later implementation
+## Implemented backend-neutral native projection seam
+
+[`mikui_a11y::native`](../../crates/a11y/src/native.rs) consumes the existing
+`AccessTree`. It has no WGPU, winit, OS or AccessKit types or dependencies.
+It does not replace runtime semantics, perform another layout pass, or
+invent platform role mappings. This is the bounded executable step toward
+the future adapter, outside #601/#253's shared app, walker and cache paths.
+No renderer, native windowing or web implementation is edited.
+
+`NativeProjection::update` returns an owned-data full `NativeSnapshot`
+(borrowed from the projection; cloneable for retention). A distinct window
+root carries the host title and ordered top-level children. Source nodes
+preserve roles, names, descriptions and supplied rectangles verbatim,
+including translated coordinates. Root geometry is absent and belongs to
+the window owner. The projection cannot prove clipping, transforms, scale
+or screen coordinates.
+
+The per-window map keys the complete runtime ID and allocates monotonic
+native IDs above the reserved root. Surviving included nodes keep IDs;
+removal or layout omission retires IDs, so restored nodes receive fresh
+native IDs even when their runtime IDs survive. Current map storage is
+bounded by the included tree; retired IDs cannot wrap or be reused.
+Exhaustion returns an error without replacing the advertised snapshot.
+Every snapshot rebuilds child lists, including an empty window root.
+
+The host supplies actual current focus separately. Absent, stale, disabled
+or non-focusable focus falls back to the window; traversal order never
+selects current focus. Enabled semantic focusability is preserved even if
+the host has not installed a Focus request route.
+
+`HostActions::default()` advertises no actions. A Focus or Press request is
+advertised only if both current semantics and that node's host route allow
+it. Disabled custom hints cannot override that gate; Press need not imply
+focusability. `resolve_request` checks the latest advertised snapshot,
+fresh source semantics and fresh host route availability and returns only a
+runtime ID. It never invokes a handler. The UI owner must validate the
+window/session envelope, obtain current source data from the same tree,
+drop borrows and revalidate before execution. IDs are intentionally local
+to a projection; this API cannot detect a caller passing an unrelated tree
+with coincident runtime IDs. Drop the projection on window close and reject
+that closed session's requests before a new window can receive them.
+
+Six tests in [`native/tests.rs`](../../crates/a11y/src/native/tests.rs) use
+real `AppTree` mutation, `compute_layout` and `compute_accessibility_tree`:
+
+- Multiple roots, reciprocal hierarchy, source order, metadata/title
+  updates, translated bounds, owned earlier snapshots and explicit focus
+  on a later tab stop.
+- Subtree removal, arena-slot reuse with changed generations, empty output
+  and repopulation without native ID reuse.
+- Responsive omission/restoration and overlay pruning, including rejection
+  of an omitted node before the next projection update and retired IDs
+  after restoration.
+- Default-off host actions, inconsistent disabled/custom hints, independent
+  Press eligibility, stale live semantics, lost host routes, unsupported
+  requests and unknown/root request IDs.
+- Missing/non-focusable focus fallback and allocation exhaustion preserving
+  the last advertised tree.
+
+Run the new tests with `cargo test --locked -p mikui-a11y native::tests`;
+all 25 accessibility tests run with `cargo test --locked -p mikui-a11y`.
+These are projection and request-resolution proofs only. They neither
+apply AccessKit consumer updates nor execute a host route or attach to an
+OS accessibility service.
+
+## Platform integration proposed for a later implementation
 
 Keep [ADR 0017](../architecture/0017-macos-native-windowing-and-input.md)
 proposed. A mapper can live in a separate adapter crate depending on
@@ -140,14 +291,12 @@ proposed. A mapper can live in a separate adapter crate depending on
 `AccessTree`; it must not replace the runtime semantics or construct a
 parallel application tree. A native-only, default-off feature can then
 attach a window-specific implementation. No feature or manifest is added
-by this evidence change.
+by this projection change.
 
-The first mapper should accept a consistent snapshot plus explicit window
-root ID/title and current focus. Allocate native IDs in an adapter-owned,
-per-window map keyed by the **complete** runtime ID, reserve a distinct
-synthetic window root, and retain a reverse map for requests. Never assume
-that zero or an arbitrary packed `u64` cannot collide with a runtime node.
-Preserve preorder and children. Use the root when focus is absent or stale.
+The first AccessKit mapper can consume `NativeSnapshot`'s consistent tree,
+reserved root/title and explicit current focus, converting its native IDs
+without repacking runtime IDs. Preserve preorder and children, and the
+window fallback when focus is absent or stale.
 Map only supported metadata; unknown future roles/actions need an explicit
 fallback. Candidate role mapping includes StaticText to Label, Generic to
 GenericContainer, TextField to TextInput, and corresponding button, group,
@@ -179,18 +328,19 @@ threads; queue requests to the UI owner rather than capturing its
 snapshots, window identity, dropped-window request rejection, and teardown
 while the view still exists before enabling this in a live window.
 
-After #693/#690 settle, add the smallest shell/walker seam for the actual
-post-scroll snapshot, current focus and host actions. Their public changed
-file lists both include `crates/wgpu/src/app.rs`, `lib.rs` and `walker.rs`;
-#693 also changes TextField/IME, while #690 changes shared layout/runtime
-and DOM windowing. This documentation touches none of those files and
-does not preempt their focus, text, or scroll-state ownership.
+After shared focus/collection/cache ownership work settles, add the
+smallest shell/walker seam for the actual post-scroll snapshot, current
+focus and host actions. In particular, [#601](https://github.com/mikbry/ui/issues/601)
+owns native Toggle/MenuList focus/dispatch and
+[#253](https://github.com/mikbry/ui/issues/253) concerns shared walker cache
+behavior. This change touches none of their shared walker/app paths and
+does not preempt their focus, text, scroll-state or cache ownership.
 
 ## Validation and remaining gates
 
-### Projection conformance prerequisite (2026-12-12, after #699/#707)
+### Earlier projection conformance prerequisite (after #699/#707)
 
-The isolated next step is executable conformance coverage of the existing
+The previous step added executable conformance coverage of the existing
 production `compute_accessibility_tree`, in
 [`crates/a11y/src/lib.rs`](../../crates/a11y/src/lib.rs). It implements no
 native attachment or new adapter API and adds no dependencies. The tests
@@ -215,8 +365,9 @@ is a deterministic fixture, with an explicit overlay exclusion callback.
   consumption of a supplied snapshot, not delivery of the walker's actual
   snapshot, native coordinates, clipping, transforms or DPI conversion.
 
-Run all nineteen accessibility tests with `cargo test --locked -p mikui-a11y`.
-Each new test can also run individually using its `tests::`-qualified name
+That step had nineteen accessibility tests; the native seam brings the
+total to 25. Each conformance test can run individually using its
+`tests::`-qualified name
 and `-- --exact`; verify that the output reports one executed test.
 These tests establish the canonical projection prerequisite only. They
 do not apply AccessKit updates to a consumer or validate platform lifecycle
@@ -234,40 +385,64 @@ Check text input, open overlays and virtualized collections separately as
 their semantics become available. Pure projection tests and native builds
 provide no evidence of VoiceOver announcements or successful OS attachment.
 
-Conformance validation passed on macOS 15.7.3 arm64 with stable Rust 1.100.1:
+### Native seam validation (2026-12-12)
 
-- `cargo fmt --all --check`.
-- Workspace tests (including doctests), build, strict all-target Clippy and
-  strict rustdoc with `--no-deps`. Aggregate commands use `--workspace
-  --exclude console-showcase --exclude web-showcase --exclude native-showcase
-  --exclude mikui-py`, matching the package-aware macOS scope.
-- Separate tests, builds and strict all-target Clippy for `console-showcase`,
-  `web-showcase`, `native-showcase` and default-feature `mikui-py`.
-- Separate `mikui-wgpu --no-default-features` tests and strict all-target
-  Clippy, and all nineteen `mikui-a11y` tests. Each new conformance test also
-  passed individually with `--exact`, reporting one executed test.
+Passed on macOS 15.7.3 arm64 with stable Rust 1.100.1. Aggregate commands
+use `--workspace --exclude console-showcase --exclude web-showcase
+--exclude native-showcase --exclude mikui-py`, matching the CI macOS
+package/feature boundaries. No global `--all-features` compilation combines
+mutually exclusive primary backends.
 
-All Cargo compilation commands used `--offline --locked`; Clippy used
-`--all-targets -- -D warnings`, and rustdoc used `RUSTDOCFLAGS="-D warnings"`.
-Cargo emitted existing unused-dependency manifest warnings; no manifest or
-lockfile was changed. The sandbox blocked the default Xcode SDK lookup,
-including an escalated retry. Validation succeeded using the equipped host's
-stable toolchain with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`,
-`SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk`, writable
-temporary/target directories and a Git excludes override.
-Existing ignored tests remain ignored. Native execution does not run
-wasm-only browser tests; no browser, optional GPU suite, interpreter-embedded
-Python suite, other platform/architecture or MSRV execution is claimed.
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all --check`, `git diff --check` | Pass |
+| Workspace `test --all-targets` | 3,262 passed, zero failed, one existing ignored |
+| Workspace `test --doc` | 10 passed, zero failed, eight existing ignored |
+| Workspace `build`, `build --release` | Pass in both profiles |
+| Workspace `clippy --all-targets -- -D warnings` | Pass |
+| Workspace `doc --no-deps`, `RUSTDOCFLAGS="-D warnings"` | Pass |
+| Each of console/web/native showcases and default-feature Python, separately | Tests, debug/release builds and strict all-target Clippy pass |
+| `mikui-wgpu --no-default-features` and `native-showcase --no-default-features --features wgpu`, separately | Tests, debug builds and strict all-target Clippy pass |
+| All 25 accessibility tests | Pass on stable debug, stable release and Rust **1.87.0**; final focused strict Clippy passes |
+| Existing release Metal HUD profiling test | One explicitly selected ignored test executed and passed; 122 frame rows, ordered advancing timestamps and no warm Slug geometry uploads |
+
+All Cargo compilation commands used `--offline --locked`. Final focused
+checks include the translated-bounds test refinement. Cargo emitted
+existing unused-dependency manifest warnings; no manifest or lockfile
+changed. Local `target` and temporary paths, CommandLineTools SDK and
+direct compiler/linker paths avoided the environment's restricted system
+temporary/Xcode cache paths. Validation logs and commands are retained
+locally under `target/605-validation/` (untracked build output).
+
+The profile command was `WGPU_BACKEND=metal cargo test --release --locked
+-p host-embed-wgpu profile_embedded_hud_geometry -- --ignored --nocapture
+--test-threads=1`. This is the existing offscreen renderer correctness and
+profiling gate, not a benchmark of the unwired accessibility seam or a
+physical accessibility test. It does not establish #230's representative
+hardware/windowed acceptance. Other ignored tests remain ignored.
+
+In this single profile process, Open/QuitConfirm cold UI CPU times were
+3.594/1.236 ms and warm maxima were 0.551/1.262 ms. Maximum HUD GPU time was
+0.158 ms and maximum frame-accounted UI memory was 573,512 bytes. The
+timestamp/upload test passed, while the 1 ms UI CPU target was not met by
+every sample. No general performance acceptance is inferred from this run.
+
+No browser, Wasm test execution, full optional GPU suite,
+interpreter-embedded Python suite, Intel/Windows/Linux compilation or
+workspace-wide MSRV run is claimed. The 1.87 test executes only the
+backend-neutral accessibility crate and its selected dependency graph.
 
 ### Adapter promotion gates
 
-This audit checked source, dependency metadata, licenses and cached advisory
-data. Compilation and screen-reader testing are pending for the adapter.
+This step validates the neutral projection and request lookup. Real
+AccessKit mapping/consumer updates, native attachment compilation and
+screen-reader testing remain pending for the adapter.
 
-Before code promotion, run the full package-aware workspace checks and
+Before promoting a platform adapter, run the full package-aware workspace checks and
 explicitly cover the optional adapter feature, feature-off native builds,
 Wasm without native dependencies, both macOS architectures and the declared
-MSRV. Mapper tests must cover multiple/empty roots, generation reuse,
+MSRV. AccessKit mapper tests must retain the seam's multiple/empty roots,
+generation reuse,
 removal, hidden/overlay omission, focus fallback, disabled/custom actions
 and metadata updates. Consumer validation should apply successive updates
 to a real AccessKit consumer tree. Host tests must cover activation,
