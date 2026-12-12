@@ -304,6 +304,37 @@ pub fn move_highlight(tree: &mut AppTree, trigger_id: NodeId, delta: i32) -> boo
     write_trigger_props(tree, trigger_id, state.open, next)
 }
 
+/// Sets the highlighted item directly to `item_id`'s own position among
+/// the menu's items — the absolute-index counterpart to [`move_highlight`]'s
+/// relative one. Review (request-changes): `mikui-web`'s DOM backend lets
+/// real keyboard Tab move focus onto any item `<button>` directly, which
+/// never goes through [`apply_trigger_key`]/`move_highlight` at all (Tab is
+/// native browser behavior, not a keypress this component's own code ever
+/// sees) — before that backend acts on an `Enter`/arrow keydown whose own
+/// target is a specific item, it calls this to bring the highlight back in
+/// sync with wherever real focus actually landed, so [`confirm_highlighted`]
+/// reads the item the user is actually looking at rather than whichever one
+/// was highlighted before Tab moved focus away from it. `false` if
+/// `trigger_id` isn't a `"context_menu_trigger"` node, the menu is closed,
+/// `item_id` isn't one of its own items, or it was already the highlighted
+/// one.
+pub fn set_highlighted(tree: &mut AppTree, trigger_id: NodeId, item_id: NodeId) -> bool {
+    let Some(state) = read_trigger_state(tree, trigger_id) else {
+        return false;
+    };
+    if !state.open {
+        return false;
+    }
+    let items = item_ids(tree, trigger_id);
+    let Some(index) = items.iter().position(|&id| id == item_id) else {
+        return false;
+    };
+    if index == state.highlighted {
+        return false;
+    }
+    write_trigger_props(tree, trigger_id, state.open, index)
+}
+
 /// Fire the currently-highlighted item's `on_press`, if any. `None` means
 /// `trigger_id` isn't a `"context_menu_trigger"` node; `Some(None)` means
 /// the menu is closed or empty; `Some(Some(action))` is the action the
@@ -496,6 +527,44 @@ mod tests {
             props.clone()
         };
         assert_eq!(props["highlighted"], json!(0));
+    }
+
+    #[test]
+    fn set_highlighted_moves_to_the_given_items_own_position() {
+        let mut app = Mikui::new().child(
+            ContextMenu::new("Trigger")
+                .item("Copy")
+                .item("Paste")
+                .item("Delete"),
+        );
+        let id = trigger_id(&app);
+        open_context_menu(app.tree_mut(), id);
+        let items = item_ids(app.tree(), id);
+        assert!(set_highlighted(app.tree_mut(), id, items[2]));
+        let props = {
+            let node = app.tree().get(id).unwrap();
+            let NodeKind::Custom { props, .. } = &node.kind else {
+                panic!("expected Custom")
+            };
+            props.clone()
+        };
+        assert_eq!(props["highlighted"], json!(2));
+    }
+
+    #[test]
+    fn set_highlighted_is_a_no_op_while_closed() {
+        let mut app = Mikui::new().child(ContextMenu::new("Trigger").item("Copy").item("Paste"));
+        let id = trigger_id(&app);
+        let items = item_ids(app.tree(), id);
+        assert!(!set_highlighted(app.tree_mut(), id, items[1]));
+    }
+
+    #[test]
+    fn set_highlighted_rejects_a_node_that_is_not_one_of_this_menus_items() {
+        let mut app = Mikui::new().child(ContextMenu::new("Trigger").item("Copy").item("Paste"));
+        let id = trigger_id(&app);
+        open_context_menu(app.tree_mut(), id);
+        assert!(!set_highlighted(app.tree_mut(), id, id));
     }
 
     #[test]

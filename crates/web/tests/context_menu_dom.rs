@@ -39,6 +39,25 @@
 //!    action too. Fixed by scoping those three keys (not `Escape`,
 //!    which is deliberately still document-wide) to keydowns actually
 //!    originating within the trigger or its content.
+//! 6. Tabbing from one open item directly to another (bypassing
+//!    `ArrowUp`/`ArrowDown` entirely — Tab is native browser behavior,
+//!    not something this component's own code runs on) left the
+//!    tree's own `highlighted` index pointing at whichever item it last
+//!    was, not wherever real focus actually moved to. Pressing Enter
+//!    then confirmed the stale highlighted item instead of the one the
+//!    user actually Tabbed to and pressed Enter on. Fixed by
+//!    reconciling the highlight to match `event`'s own target first,
+//!    whenever it names a specific item, before `ArrowUp`/`ArrowDown`/
+//!    `Enter` act on it.
+//! 7. Holding Enter down on a closed trigger opened the menu on the
+//!    initial keydown, then the first OS auto-repeat keydown (still
+//!    the same physical key-hold, before any release) immediately
+//!    confirmed the highlighted first item too — collapsing "open" and
+//!    "confirm the default item" into a single continuous hold, with
+//!    no chance for the user to look at the menu before it closed.
+//!    Fixed by ignoring `Enter` in the document-level listener's own
+//!    confirm arm whenever `event.repeat()` is true, requiring an
+//!    actual fresh press (key released and pressed again) to confirm.
 //!
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
@@ -93,9 +112,17 @@ fn trigger_node_id(tree: &Rc<RefCell<AppTree>>) -> NodeId {
 }
 
 fn dispatch_keydown(target: &web_sys::EventTarget, key: &str) {
+    dispatch_keydown_with_repeat(target, key, false);
+}
+
+/// `repeat: true` is what the OS actually sends for every auto-repeat
+/// keydown while a key stays physically held — distinct from a second,
+/// genuine press.
+fn dispatch_keydown_with_repeat(target: &web_sys::EventTarget, key: &str, repeat: bool) {
     let init = web_sys::KeyboardEventInit::new();
     init.set_key(key);
     init.set_bubbles(true);
+    init.set_repeat(repeat);
     let event = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)
         .expect("KeyboardEvent::new_with_keyboard_event_init_dict");
     target
@@ -284,36 +311,44 @@ fn opening_focuses_the_first_item_and_arrow_keys_still_navigate_once_tabbed_onto
     item(2).focus().expect("focus the third item");
 
     // ArrowDown, dispatched from the ITEM that now has focus (not the
-    // still-highlighted item, and not the trigger) — must still move
-    // the highlight forward from wherever it actually was (item 0),
-    // and pull real focus back to match it, exactly as it would if the
-    // trigger still had focus.
+    // still-highlighted item, and not the trigger) — review (request-
+    // changes, finding 1's own class): must first reconcile the stale
+    // highlight (item 0) to match where focus actually is (item 2),
+    // THEN move from there — wrapping from the last item back to the
+    // first — not move relative to the stale highlighted index as if
+    // Tab had never happened. A reconciliation bug here would move to
+    // item 1 (one past the *stale* highlight) instead of item 0 (one
+    // past where focus actually was).
     dispatch_keydown(&item(2), "ArrowDown");
 
     assert!(
-        !item(0).class_list().contains("command-item-highlighted"),
-        "the previously-highlighted item must lose the highlight"
+        !item(2).class_list().contains("command-item-highlighted"),
+        "the item focus had just been reconciled onto must not still \
+         be highlighted after moving on from it"
     );
     assert!(
-        item(1).class_list().contains("command-item-highlighted"),
-        "ArrowDown must move the highlight forward from wherever it \
-         actually was, regardless of which item Tab had focused"
+        item(0).class_list().contains("command-item-highlighted"),
+        "ArrowDown must move the highlight forward from wherever real \
+         focus actually was (item 2, wrapping to item 0), not from the \
+         stale highlighted index (item 0, which would land on item 1)"
     );
     assert_eq!(
         active(),
-        Some(item(1).into()),
-        "real DOM focus must follow the new highlight, not stay on the \
-         item Tab last landed on"
+        Some(item(0).into()),
+        "real DOM focus must follow the new highlight"
     );
 
-    dispatch_keydown(&item(1), "ArrowDown");
-    assert!(!item(1).class_list().contains("command-item-highlighted"));
-    assert!(item(2).class_list().contains("command-item-highlighted"));
-    assert_eq!(active(), Some(item(2).into()));
+    // From here on, highlight and focus stay in lockstep (every move
+    // already re-focuses), so a plain ArrowDown dispatched from the
+    // now-actually-focused item advances normally.
+    dispatch_keydown(&item(0), "ArrowDown");
+    assert!(!item(0).class_list().contains("command-item-highlighted"));
+    assert!(item(1).class_list().contains("command-item-highlighted"));
+    assert_eq!(active(), Some(item(1).into()));
 
     // Enter, dispatched from the focused item, must confirm it and
     // close the menu, same as it already did from the trigger.
-    dispatch_keydown(&item(2), "Enter");
+    dispatch_keydown(&item(1), "Enter");
     assert!(!mikui_core::components::is_context_menu_open(
         &tree.borrow(),
         trigger_id
@@ -435,4 +470,104 @@ fn an_unrelated_focused_buttons_enter_does_not_confirm_this_menus_highlighted_it
     );
 
     unrelated.remove();
+}
+
+/// Review (request-changes, finding 6): Tab moved real DOM focus from
+/// one open item directly to another without ever touching the tree's
+/// own `highlighted` index — Enter then confirmed the stale highlighted
+/// item, not the one the user had actually Tabbed to and pressed Enter
+/// on.
+#[wasm_bindgen_test]
+fn pressing_enter_after_tabbing_to_a_different_item_confirms_that_item_not_the_stale_highlight() {
+    let selected = Rc::new(Cell::new(None));
+    let selected_in = Rc::clone(&selected);
+    let (trigger, tree) = mount_context_menu(
+        ContextMenu::new("Options")
+            .item("Copy")
+            .item("Paste")
+            .on_select(move |index| selected_in.set(Some(index))),
+    );
+    let trigger_id = trigger_node_id(&tree);
+
+    let open_event = web_sys::MouseEvent::new("contextmenu").expect("MouseEvent::new");
+    trigger
+        .dispatch_event(&open_event)
+        .expect("dispatch_event should succeed");
+    assert!(mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+
+    let content = trigger.next_element_sibling().expect("content sibling");
+    let items = content.children();
+    let second_item = items
+        .item(1)
+        .unwrap()
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap();
+
+    // Opening highlighted the first item; Tab past it to the second
+    // without ever pressing ArrowDown.
+    second_item.focus().expect("focus the second item");
+
+    dispatch_keydown(&second_item, "Enter");
+
+    assert_eq!(
+        selected.get(),
+        Some(1),
+        "Enter must confirm the item Tab actually landed on (index 1), \
+         not the stale highlighted index left over from opening \
+         (index 0)"
+    );
+    assert!(!mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+}
+
+/// Review (request-changes, finding 7): holding Enter down on a closed
+/// trigger opened the menu on the real keydown, then the first OS
+/// auto-repeat keydown (same physical hold, no release in between)
+/// immediately confirmed the first item too.
+#[wasm_bindgen_test]
+fn holding_enter_does_not_also_confirm_the_first_item_without_a_fresh_press() {
+    let selected = Rc::new(Cell::new(None));
+    let selected_in = Rc::clone(&selected);
+    let (trigger, tree) = mount_context_menu(
+        ContextMenu::new("Options")
+            .item("Delete")
+            .on_select(move |index| selected_in.set(Some(index))),
+    );
+    let trigger_id = trigger_node_id(&tree);
+
+    // The real, non-repeat keydown that opens the menu.
+    dispatch_keydown_with_repeat(&trigger, "Enter", false);
+    assert!(mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+
+    // The OS's own auto-repeat keydown, fired while Enter is still
+    // physically held — not a second press.
+    dispatch_keydown_with_repeat(&trigger, "Enter", true);
+
+    assert_eq!(
+        selected.get(),
+        None,
+        "an auto-repeat Enter must not confirm the first item — only a \
+         fresh press, after releasing the key, may do that"
+    );
+    assert!(
+        mikui_core::components::is_context_menu_open(&tree.borrow(), trigger_id),
+        "the menu must still be open — an auto-repeat Enter must not \
+         close it either"
+    );
+
+    // A genuine fresh press, after releasing, must still confirm.
+    dispatch_keydown_with_repeat(&trigger, "Enter", false);
+    assert_eq!(selected.get(), Some(0));
+    assert!(!mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        trigger_id
+    ));
 }

@@ -1987,6 +1987,61 @@ fn context_menu_keydown_originates_within(
         .unwrap_or(false)
 }
 
+/// `event`'s own target's `NodeId`, if it's one of `trigger_id`'s own
+/// menu items — position-matched against the content element's real DOM
+/// children, the same way [`focus_highlighted_context_menu_item`] maps
+/// the other direction. Review (request-changes): real keyboard Tab can
+/// move DOM focus directly onto any item `<button>`, entirely bypassing
+/// [`mikui_core::components::context_menu::move_highlight`] (Tab is
+/// native browser behavior this component's own code never sees), so
+/// the tree's own `highlighted` index can silently fall behind wherever
+/// focus actually is. Called right before acting on `ArrowUp`/
+/// `ArrowDown`/`Enter` to resync the highlight to this, when `event`'s
+/// own target names a specific item — see `reconcile_context_menu_
+/// highlight_with_focus`'s own doc for the actual resync step.
+fn context_menu_event_target_item_id(
+    tree: &AppTree,
+    trigger_id: NodeId,
+    trigger: &web_sys::HtmlButtonElement,
+    event: &web_sys::KeyboardEvent,
+) -> Option<NodeId> {
+    let target = event.target()?;
+    let target_node = target.dyn_into::<web_sys::Node>().ok()?;
+    let content = trigger.next_element_sibling()?;
+    let dom_children = content.children();
+    let index = (0..dom_children.length()).find(|&i| {
+        dom_children
+            .item(i)
+            .map(|child| child.is_same_node(Some(&target_node)))
+            .unwrap_or(false)
+    })?;
+    let item_ids = context_menu_item_ids(tree, trigger_id)?;
+    item_ids.get(index as usize).copied()
+}
+
+/// Review (request-changes): a real keyboard user can Tab from one
+/// already-open menu item directly to another, never going through
+/// `ArrowUp`/`ArrowDown` at all — the tree's own `highlighted` index
+/// (last set by whichever arrow key or open/mouse action happened
+/// before that Tab) then names the *wrong* item, and confirming (or
+/// navigating further) acted on that stale index instead of the one
+/// the user is actually looking at and pressed the key on. Called at
+/// the top of the document-level navigation listener's `ArrowUp`/
+/// `ArrowDown`/`Enter` handling, before any of them read or move the
+/// highlight: if `event`'s own target names a specific item, brings the
+/// tree's highlight back in sync with it first.
+fn reconcile_context_menu_highlight_with_focus(
+    tree: &mut AppTree,
+    trigger_id: NodeId,
+    trigger: &web_sys::HtmlButtonElement,
+    event: &web_sys::KeyboardEvent,
+) {
+    if let Some(focused_item) = context_menu_event_target_item_id(tree, trigger_id, trigger, event)
+    {
+        mikui_core::components::context_menu::set_highlighted(tree, trigger_id, focused_item);
+    }
+}
+
 /// Installs a document-level listener that silently detaches itself —
 /// dropping its own `Closure` and releasing whatever it captured, in
 /// particular the `Rc<RefCell<AppTree>>` every one of these listeners
@@ -2306,6 +2361,12 @@ fn render_context_menu_trigger(
                     "ArrowUp" | "ArrowDown"
                         if context_menu_keydown_originates_within(&button_for_doc_nav, event) =>
                     {
+                        reconcile_context_menu_highlight_with_focus(
+                            &mut owner_for_doc_nav.borrow_mut(),
+                            id,
+                            &button_for_doc_nav,
+                            event,
+                        );
                         mikui_core::components::apply_trigger_key(
                             &mut owner_for_doc_nav.borrow_mut(),
                             id,
@@ -2330,8 +2391,18 @@ fn render_context_menu_trigger(
                         event.prevent_default();
                     }
                     "Enter"
-                        if context_menu_keydown_originates_within(&button_for_doc_nav, event) =>
+                        if !event.repeat()
+                            && context_menu_keydown_originates_within(
+                                &button_for_doc_nav,
+                                event,
+                            ) =>
                     {
+                        reconcile_context_menu_highlight_with_focus(
+                            &mut owner_for_doc_nav.borrow_mut(),
+                            id,
+                            &button_for_doc_nav,
+                            event,
+                        );
                         let tree = owner_for_doc_nav.borrow();
                         let outcome =
                             mikui_core::components::context_menu::confirm_highlighted(&tree, id);

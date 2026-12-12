@@ -4878,8 +4878,20 @@ impl WgpuApp {
     /// `KeyCode::Escape` branch. Reads `self.focused_node`, same
     /// convention [`Self::apply_focused_command_key`] uses for its own
     /// `Custom` leaf.
+    ///
+    /// Review (request-changes): `repeat` (the window event's own
+    /// `event.repeat`, same field the `F6` theme-toggle handler already
+    /// reads) must be checked for `Enter` specifically — without it,
+    /// holding Enter down opened the menu on the real keydown, then the
+    /// very next OS auto-repeat keydown (the same physical hold, no
+    /// release in between) immediately confirmed the highlighted item
+    /// too, collapsing "open" and "confirm the default item" into one
+    /// continuous hold. `ArrowUp`/`ArrowDown`/`ContextMenu`/`Shift+F10`
+    /// don't need this: holding one of those only keeps navigating or
+    /// re-opening an already-open menu (a no-op), never confirms
+    /// anything by itself.
     #[cfg(not(target_arch = "wasm32"))]
-    fn apply_focused_context_menu_key(&mut self, physical_key: PhysicalKey) -> bool {
+    fn apply_focused_context_menu_key(&mut self, physical_key: PhysicalKey, repeat: bool) -> bool {
         use mikui_core::components::ContextMenuKey;
 
         let Some(core) = self.core.as_ref() else {
@@ -4900,6 +4912,9 @@ impl WgpuApp {
         }
 
         if physical_key == PhysicalKey::Code(KeyCode::Enter) {
+            if repeat {
+                return false;
+            }
             let core = Rc::clone(core);
             if !mikui_core::components::is_context_menu_open(core.borrow().tree(), id) {
                 return mikui_core::components::open_context_menu(core.borrow_mut().tree_mut(), id);
@@ -4962,8 +4977,24 @@ impl WgpuApp {
     /// key-down shape [`Self::apply_focused_alert_dialog_key`]/[`Self::
     /// apply_focused_context_menu_key`] already use for every other
     /// `Custom`-leaf trigger.
+    ///
+    /// Review (request-changes adversarial self-review, same class as
+    /// [`Self::apply_focused_context_menu_key`]'s own `Enter`-repeat
+    /// finding): unlike [`Self::handle_activation_key`]'s own `Button`
+    /// path (which already checks `repeat` — see its own `if repeat ||
+    /// ... return false`), this toggles unconditionally on every
+    /// keydown, including the OS's own auto-repeat ones fired while
+    /// Enter/Space stays physically held. Since a toggle (unlike
+    /// `ContextMenu`'s idempotent "already open" open step) flips state
+    /// every single call, holding the key down made the content flap
+    /// open/closed repeatedly instead of toggling once per genuine
+    /// press. `repeat` now suppresses exactly that, requiring an actual
+    /// release-then-press to toggle again.
     #[cfg(not(target_arch = "wasm32"))]
-    fn apply_focused_disclosure_key(&mut self, physical_key: PhysicalKey) -> bool {
+    fn apply_focused_disclosure_key(&mut self, physical_key: PhysicalKey, repeat: bool) -> bool {
+        if repeat {
+            return false;
+        }
         if !matches!(
             physical_key,
             PhysicalKey::Code(KeyCode::Enter) | PhysicalKey::Code(KeyCode::Space)
@@ -5842,9 +5873,9 @@ impl ApplicationHandler for WgpuApp {
                         .apply_focused_input_otp_key(event.physical_key, event.text.as_deref())
                         || self
                             .apply_focused_command_key(event.physical_key, event.text.as_deref())
-                        || self.apply_focused_context_menu_key(event.physical_key)
+                        || self.apply_focused_context_menu_key(event.physical_key, event.repeat)
                         || self.apply_focused_alert_dialog_key(event.physical_key)
-                        || self.apply_focused_disclosure_key(event.physical_key)
+                        || self.apply_focused_disclosure_key(event.physical_key, event.repeat)
                         || self.apply_focused_text_field_key(
                             event.physical_key,
                             event.text.as_deref(),
@@ -13051,11 +13082,66 @@ mod tests {
         let id = context_menu_trigger_node(&app);
         app.focused_node = Some(id);
 
-        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::ArrowDown)));
-        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::ArrowDown)));
-        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::Enter)));
+        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::ArrowDown), false));
+        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::ArrowDown), false));
+        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::Enter), false));
 
         assert_eq!(picked.get(), Some(1));
+        assert!(!mikui_core::components::is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            id
+        ));
+    }
+
+    /// Review (request-changes): holding Enter down on a closed trigger
+    /// opened the menu on the real keydown, then the first OS
+    /// auto-repeat keydown (`event.repeat == true`, same physical hold,
+    /// no release in between) immediately confirmed the highlighted
+    /// first item too — same defect `crates/web/src/render.rs`'s own
+    /// document-level navigation listener had.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn holding_enter_does_not_also_confirm_the_first_item_without_a_fresh_press() {
+        let picked = Rc::new(Cell::new(None));
+        let picked_in = Rc::clone(&picked);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::ContextMenu::new("Open menu")
+                .item("Delete")
+                .on_select(move |index| picked_in.set(Some(index))),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = context_menu_trigger_node(&app);
+        app.focused_node = Some(id);
+
+        // The real, non-repeat keydown that opens the menu.
+        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::Enter), false));
+        assert!(mikui_core::components::is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            id
+        ));
+
+        // The OS's own auto-repeat keydown, fired while Enter is still
+        // physically held — not a second press.
+        assert!(!app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::Enter), true));
+
+        assert_eq!(
+            picked.get(),
+            None,
+            "an auto-repeat Enter must not confirm the first item"
+        );
+        assert!(
+            mikui_core::components::is_context_menu_open(
+                app.core.as_ref().unwrap().borrow().tree(),
+                id
+            ),
+            "the menu must still be open — an auto-repeat Enter must not \
+             close it either"
+        );
+
+        // A genuine fresh press, after releasing, must still confirm.
+        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::Enter), false));
+        assert_eq!(picked.get(), Some(0));
         assert!(!mikui_core::components::is_context_menu_open(
             app.core.as_ref().unwrap().borrow().tree(),
             id
@@ -14472,13 +14558,54 @@ mod tests {
         let trigger_id = disclosure_trigger_nodes(&app)[0];
         app.focused_node = Some(trigger_id);
 
-        assert!(app.apply_focused_disclosure_key(PhysicalKey::Code(KeyCode::Enter)));
+        assert!(app.apply_focused_disclosure_key(PhysicalKey::Code(KeyCode::Enter), false));
         assert!(mikui_core::components::disclosure::is_disclosure_open(
             app.core.as_ref().unwrap().borrow().tree(),
             trigger_id
         ));
 
-        assert!(app.apply_focused_disclosure_key(PhysicalKey::Code(KeyCode::Space)));
+        assert!(app.apply_focused_disclosure_key(PhysicalKey::Code(KeyCode::Space), false));
+        assert!(!mikui_core::components::disclosure::is_disclosure_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    /// Review (request-changes adversarial self-review): holding Enter
+    /// down on a focused, closed trigger must open it once and not keep
+    /// flapping open/closed on every OS auto-repeat keydown — the same
+    /// `repeat`-must-require-a-fresh-press defect the review's own
+    /// Context Menu finding named, just not yet noticed here.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn holding_enter_does_not_flap_the_trigger_open_and_closed() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Collapsible::new("Section"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let trigger_id = disclosure_trigger_nodes(&app)[0];
+        app.focused_node = Some(trigger_id);
+
+        // The real, non-repeat keydown that opens it.
+        assert!(app.apply_focused_disclosure_key(PhysicalKey::Code(KeyCode::Enter), false));
+        assert!(mikui_core::components::disclosure::is_disclosure_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+
+        // The OS's own auto-repeat keydown, fired while Enter is still
+        // physically held — not a second press.
+        assert!(!app.apply_focused_disclosure_key(PhysicalKey::Code(KeyCode::Enter), true));
+        assert!(
+            mikui_core::components::disclosure::is_disclosure_open(
+                app.core.as_ref().unwrap().borrow().tree(),
+                trigger_id
+            ),
+            "an auto-repeat Enter must not close it back again"
+        );
+
+        // A genuine fresh press, after releasing, must still toggle it.
+        assert!(app.apply_focused_disclosure_key(PhysicalKey::Code(KeyCode::Enter), false));
         assert!(!mikui_core::components::disclosure::is_disclosure_open(
             app.core.as_ref().unwrap().borrow().tree(),
             trigger_id
