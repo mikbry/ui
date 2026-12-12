@@ -10037,6 +10037,7 @@ mod tests {
                     }
                     #[cfg(feature = "slug")]
                     Primitive::VectorPath(path)
+                    | Primitive::VectorPathWithBorder { fill: path, .. }
                         if path.fill_color == Some(style.thumb_fill)
                             && (path.path.bounds.width() * path.scale_px_per_unit
                                 - style.thumb_diameter)

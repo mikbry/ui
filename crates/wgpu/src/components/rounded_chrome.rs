@@ -9,7 +9,7 @@ pub(super) fn emit_rounded_chrome(scene: &mut Scene, quad: Quad) {
     #[cfg(feature = "slug")]
     {
         use super::card::{rounded_rect_border_path, rounded_rect_path};
-        use crate::types::PlacedVectorPath;
+        use crate::types::{PlacedVectorPath, Primitive};
 
         let rect = quad.rect;
         let width = rect.size.width;
@@ -25,26 +25,29 @@ pub(super) fn emit_rounded_chrome(scene: &mut Scene, quad: Quad) {
         }
         let half_short_side = width.min(height) * 0.5;
         let radius = quad.corner_radii.top_left.max(0.0).min(half_short_side);
-        let mut emit = |path, color| {
-            scene.vector_path(PlacedVectorPath {
-                path,
-                stroke: None,
-                stroke_color: color,
-                fill_color: Some(color),
-                origin_px: [rect.origin.x, rect.origin.y],
-                scale_px_per_unit: 1.0,
-            });
+        let placed = |path, color| PlacedVectorPath {
+            path,
+            stroke: None,
+            stroke_color: color,
+            fill_color: Some(color),
+            origin_px: [rect.origin.x, rect.origin.y],
+            scale_px_per_unit: 1.0,
         };
-        if quad.fill.a > 0.0 {
-            emit(rounded_rect_path(width, height, radius), quad.fill);
-        }
         if let Some(stroke) = quad.stroke.filter(|stroke| stroke.color.a > 0.0) {
             // Match the quad tessellator's minimum stroke and inset clamp.
             let inset = stroke.width.max(1.0).min(half_short_side);
-            emit(
-                rounded_rect_border_path(width, height, radius, inset),
-                stroke.color,
-            );
+            let border = rounded_rect_border_path(width, height, radius, inset);
+            if quad.fill.a > 0.0 {
+                scene.push(Primitive::VectorPathWithBorder {
+                    fill: placed(rounded_rect_path(width, height, radius), quad.fill),
+                    border,
+                    border_color: stroke.color,
+                });
+            } else {
+                scene.vector_path(placed(border, stroke.color));
+            }
+        } else if quad.fill.a > 0.0 {
+            scene.vector_path(placed(rounded_rect_path(width, height, radius), quad.fill));
         }
     }
 }

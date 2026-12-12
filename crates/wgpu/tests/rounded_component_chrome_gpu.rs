@@ -6,6 +6,7 @@
 use mikui_text::BitmapTextSystem;
 use mikui_wgpu::components::{progress_bar, slider};
 use mikui_wgpu::theme::WgpuTheme;
+use mikui_wgpu::types::NodeTransform;
 use mikui_wgpu::{
     Color, CornerRadii, EmbeddedColorSpace, EmbeddedRenderer, OffscreenRenderer, Point, Primitive,
     Quad, Rect, Scene, Size, Stroke,
@@ -68,10 +69,11 @@ fn assert_chrome(actual: &Scene, legacy: &Scene, vector_count: usize) {
     #[cfg(feature = "slug")]
     {
         assert_eq!(actual.primitives.len(), vector_count);
-        assert!(actual
-            .primitives
-            .iter()
-            .all(|p| matches!(p, Primitive::VectorPath(path) if path.fill_color.is_some())));
+        assert!(actual.primitives.iter().all(|p| matches!(
+            p,
+            Primitive::VectorPath(path) | Primitive::VectorPathWithBorder { fill: path, .. }
+                if path.fill_color.is_some()
+        )));
         assert!(legacy
             .primitives
             .iter()
@@ -151,7 +153,7 @@ fn progress_bar_preserves_track_border_and_fill_at_empty_partial_and_full_progre
                 stroke: None,
             });
         }
-        assert_chrome(&actual, &legacy, 2 + usize::from(fill_width > 0.0));
+        assert_chrome(&actual, &legacy, 1 + usize::from(fill_width > 0.0));
         let actual = gpu.render(&actual);
         let legacy = gpu.render(&legacy);
         assert_coverage(&actual, &legacy);
@@ -170,6 +172,69 @@ fn progress_bar_preserves_track_border_and_fill_at_empty_partial_and_full_progre
             let border = pixel(&actual, 46, 12);
             assert!(border[0] > 95 && border[2] > 95, "inset border: {border:?}");
             assert_eq!(pixel(&actual, 46, 11), [0; 4], "stroke stays inside track");
+        }
+    }
+}
+
+#[test]
+fn progress_track_composites_border_before_transform_opacity() {
+    let mut gpu = Harness::new();
+    let mut style = WgpuTheme::default().progress_bar();
+    style.track_fill = Color::rgb(0.0, 0.0, 1.0);
+    style.corner_radius = 6.0;
+    let track = rect(8.0, 12.25, 48.0, 12.0);
+
+    for (width, stroke_alpha) in [(2.0, 1.0), (2.0, 0.5), (12.0, 1.0)] {
+        style.track_stroke = Color::rgba(1.0, 0.0, 0.0, stroke_alpha);
+        style.track_stroke_width = width;
+        let render = |gpu: &mut Harness, legacy, opacity, rotation, scale| {
+            let mut scene = scene();
+            scene.push_transform(NodeTransform {
+                pivot: Point::new(32.0, 18.25),
+                rotation,
+                scale,
+                opacity,
+            });
+            if legacy {
+                scene.quad(Quad {
+                    rect: track,
+                    fill: style.track_fill,
+                    corner_radii: CornerRadii::all(style.corner_radius),
+                    stroke: Some(Stroke {
+                        color: style.track_stroke,
+                        width,
+                    }),
+                });
+            } else {
+                progress_bar(&mut scene, track, 0.0, &style);
+            }
+            scene.pop_transform();
+            gpu.render(&scene)
+        };
+        let faded = render(&mut gpu, false, 0.5, 0.0, 1.0);
+        let legacy = render(&mut gpu, true, 0.5, 0.0, 1.0);
+        for (y, alpha) in [(11, 0), (12, 96), (13, 128), (14, 128), (18, 128)] {
+            let actual = pixel(&faded, 32, y);
+            let expected = pixel(&legacy, 32, y);
+            assert!(actual[3].abs_diff(alpha) <= 1, "alpha at y={y}: {actual:?}");
+            for (actual, expected) in actual.into_iter().zip(expected) {
+                assert!(
+                    actual.abs_diff(expected) <= 2,
+                    "width {width}, stroke alpha {stroke_alpha}, y={y}: {actual} vs {expected}"
+                );
+            }
+        }
+
+        let rotation = std::f32::consts::FRAC_PI_2;
+        let full = render(&mut gpu, false, 1.0, rotation, 0.75);
+        let faded = render(&mut gpu, false, 0.5, rotation, 0.75);
+        assert_eq!(pixel(&full, 32, 18)[3], 255);
+        assert_eq!(pixel(&full, 46, 18), [0; 4]);
+        for (full, faded) in full.into_iter().zip(faded) {
+            assert!(
+                (u16::from(faded) * 2).abs_diff(u16::from(full)) <= 2,
+                "rotation and scale: {faded} vs half of {full}"
+            );
         }
     }
 }
@@ -217,7 +282,7 @@ fn slider_preserves_track_fill_and_thumb_paint_order() {
             width: 1.0,
         }),
     });
-    assert_chrome(&actual, &legacy, 5);
+    assert_chrome(&actual, &legacy, 3);
     let actual = gpu.render(&actual);
     let legacy = gpu.render(&legacy);
     assert_coverage(&actual, &legacy);
@@ -227,7 +292,8 @@ fn slider_preserves_track_fill_and_thumb_paint_order() {
         (24, 24, [0; 4]), // The thumb's rounded corner.
         (20, 32, [0, 255, 0, 255]),
         (43, 32, [0, 0, 255, 255]),
-        (32, 32, [255; 4]), // The thumb covers the track and progress fill.
+        (28, 32, [255; 4]), // The thumb covers the filled track.
+        (32, 32, [255; 4]), // The thumb also covers the unfilled track.
         (32, 23, [0; 4]),   // The thumb border stays inside its rect.
     ] {
         assert_eq!(pixel(&actual, x, y), expected, "pixel ({x}, {y})");

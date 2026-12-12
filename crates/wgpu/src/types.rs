@@ -289,6 +289,14 @@ pub enum Primitive {
     /// pipeline, on the ordered command stream (see [`crate::render_command`]).
     #[cfg(feature = "slug")]
     VectorPath(PlacedVectorPath),
+    /// A solid vector fill and its inset border, composited before applying
+    /// the transform scope's opacity. Both paths use the fill's placement.
+    #[cfg(feature = "slug")]
+    VectorPathWithBorder {
+        fill: PlacedVectorPath,
+        border: Arc<mikui_vector2d_wgpu::VectorPath>,
+        border_color: Color,
+    },
     /// Begin a clip scope (#336): every primitive pushed after this one, up
     /// to the matching [`Primitive::PopClip`], must be scissored to `rect`
     /// — intersected with whatever clip scope is already active, so a

@@ -3310,7 +3310,8 @@ mod tests {
                 let height = match p {
                     Primitive::Quad(q) => q.rect.size.height,
                     #[cfg(feature = "slug")]
-                    Primitive::VectorPath(path) => {
+                    Primitive::VectorPath(path)
+                    | Primitive::VectorPathWithBorder { fill: path, .. } => {
                         path.path.bounds.height() * path.scale_px_per_unit
                     }
                     _ => return false,
