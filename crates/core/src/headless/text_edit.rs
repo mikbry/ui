@@ -402,14 +402,19 @@ impl TextEditState {
     /// caret position *within* `preedit`, in bytes, defaulting to
     /// `preedit.len()` when the host doesn't supply one.
     ///
-    /// `cursor_hidden` (#317 review round 9, P2) is a *separate* flag from
-    /// `cursor` on purpose, mirroring `winit::event::Ime::Preedit`'s own
-    /// doc ("When it's `None`, the cursor should be hidden") without
-    /// overloading `cursor`'s existing "no explicit position, default to
-    /// the end" meaning. Read back through
-    /// [`Self::composing_cursor_hidden`], which also checks
-    /// [`Self::is_composing`].
-    pub fn set_composing(&mut self, preedit: &str, cursor: Option<usize>, cursor_hidden: bool) {
+    /// #317 review round 10, finding 3: kept at its original two-argument
+    /// signature on purpose — this is a `pub fn` on a `pub` type, so a
+    /// third required argument here would have broken every downstream
+    /// crate calling it, not just this workspace's own call sites. A
+    /// caller that cares whether the composing cursor should render as
+    /// hidden sets that *separately*, via [`Self::set_composing_cursor_hidden`],
+    /// right after this call — see that method's own doc for why it's
+    /// additive rather than a new parameter here. Resets
+    /// [`Self::composing_cursor_hidden`] to `false` on every call,
+    /// matching what every pre-existing caller of this two-argument
+    /// signature already implicitly expected (visible, unless told
+    /// otherwise) before that flag existed at all.
+    pub fn set_composing(&mut self, preedit: &str, cursor: Option<usize>) {
         // `cursor` is a byte offset into the *unstripped* `preedit` the host
         // handed us, so it must be clamped and remapped against that string
         // before stripping — remapping against the already-stripped string
@@ -417,7 +422,7 @@ impl TextEditState {
         // that offset post-strip, which isn't a char boundary in general
         // (e.g. `cursor` landing inside a multi-byte char that shifted left
         // to fill the gap left by a removed `\n`).
-        self.composing_cursor_hidden = cursor_hidden;
+        self.composing_cursor_hidden = false;
         let cursor = cursor.unwrap_or(preedit.len()).min(preedit.len());
         let (preedit, cursor) = strip_line_breaks_with_cursor(preedit, cursor);
         let start = if let Some((start, end)) = self.composing.take() {
@@ -438,6 +443,24 @@ impl TextEditState {
         self.composing = Some((start, end));
         self.caret = start + cursor;
         self.normalize();
+    }
+
+    /// Mark whether the composing cursor should render as hidden (#317
+    /// review round 9, P2, re-landed in round 10 as its own additive
+    /// method — see [`Self::set_composing`]'s own doc for why it isn't a
+    /// parameter there instead). Mirrors `winit::event::Ime::Preedit`'s
+    /// own doc: "When it's `None`, the cursor should be hidden." Call
+    /// right after [`Self::set_composing`], which always resets this to
+    /// `false` first — calling it in the other order would have this
+    /// overwritten right back to `false`.
+    ///
+    /// A no-op bookkeeping-wise while [`Self::is_composing`] is `false`
+    /// — nothing currently renders a composing cursor to hide — but
+    /// still recorded rather than rejected, since a caller may legitimately
+    /// call this once right after `set_composing` establishes a
+    /// composition, with no way to have called it in a different order.
+    pub fn set_composing_cursor_hidden(&mut self, hidden: bool) {
+        self.composing_cursor_hidden = hidden;
     }
 
     /// Commit the in-progress composition as final text — or, for an IME
@@ -956,14 +979,14 @@ mod tests {
     fn ime_composition_lifecycle_commit() {
         let mut state = TextEditState::new("ab");
         state.move_left(false); // caret between 'a' and 'b'
-        state.set_composing("n", None, false);
+        state.set_composing("n", None);
         assert_eq!(state.text(), "anb");
         assert!(state.is_composing());
         assert_eq!(state.composing(), Some((1, 2)));
 
         // IME updates the preedit as the user keeps typing — must replace,
         // not append.
-        state.set_composing("ni", None, false);
+        state.set_composing("ni", None);
         assert_eq!(state.text(), "anib");
         assert_eq!(state.composing(), Some((1, 3)));
 
@@ -978,7 +1001,7 @@ mod tests {
     fn ime_composition_cancel_removes_preedit_and_restores_caret() {
         let mut state = TextEditState::new("ab");
         state.move_left(false);
-        state.set_composing("xyz", None, false);
+        state.set_composing("xyz", None);
         assert_eq!(state.text(), "axyzb");
         state.cancel_composing();
         assert_eq!(state.text(), "ab");
@@ -993,7 +1016,7 @@ mod tests {
         for _ in 0..5 {
             state.move_right(true);
         }
-        state.set_composing("n", None, false);
+        state.set_composing("n", None);
         assert_eq!(state.text(), "n");
         assert_eq!(state.composing(), Some((0, 1)));
     }
@@ -1017,7 +1040,7 @@ mod tests {
         }
         assert_eq!(state.selection(), Some((1, 4)));
 
-        state.set_composing("x", None, false);
+        state.set_composing("x", None);
         assert_eq!(state.text(), "hxo");
 
         state.cancel_composing();
@@ -1049,7 +1072,7 @@ mod tests {
         }
         assert_eq!(state.selection(), Some((1, 4)));
 
-        state.set_composing("x", None, false);
+        state.set_composing("x", None);
         state.commit_composing("x");
         assert_eq!(state.text(), "hxo");
 
@@ -1063,7 +1086,7 @@ mod tests {
     #[test]
     fn ime_preedit_cursor_places_caret_within_preedit() {
         let mut state = TextEditState::new("");
-        state.set_composing("abc", Some(1), false);
+        state.set_composing("abc", Some(1));
         assert_eq!(state.caret(), 1);
     }
 
@@ -1105,7 +1128,7 @@ mod tests {
         // composing must not leave a stale `composing` range pointing past
         // the now-shorter text, or a later cancel/commit panics slicing it.
         let mut state = TextEditState::new("");
-        state.set_composing("x", None, false);
+        state.set_composing("x", None);
         assert_eq!(state.text(), "x");
         state.backspace();
         assert_eq!(state.text(), "");
@@ -1120,7 +1143,7 @@ mod tests {
     fn insert_during_composition_resolves_composing_before_edit() {
         let mut state = TextEditState::new("ab");
         state.move_left(false);
-        state.set_composing("x", None, false);
+        state.set_composing("x", None);
         assert_eq!(state.text(), "axb");
         state.insert_char('y');
         assert_eq!(state.text(), "axyb");
@@ -1143,7 +1166,7 @@ mod tests {
     #[test]
     fn ime_composing_and_commit_strip_line_breaks() {
         let mut state = TextEditState::new("");
-        state.set_composing("a\nb", None, false);
+        state.set_composing("a\nb", None);
         assert_eq!(state.text(), "ab");
         state.commit_composing("c\r\nd");
         assert_eq!(state.text(), "cd");
@@ -1161,7 +1184,8 @@ mod tests {
             "nothing is composing yet, so nothing can be hidden"
         );
 
-        state.set_composing("候補", None, true);
+        state.set_composing("候補", None);
+        state.set_composing_cursor_hidden(true);
         assert!(state.is_composing());
         assert!(
             state.composing_cursor_hidden(),
@@ -1175,7 +1199,7 @@ mod tests {
 
         // A later preedit update in the same session can un-hide the
         // cursor again.
-        state.set_composing("候補2", Some(3), false);
+        state.set_composing("候補2", Some(3));
         assert!(
             !state.composing_cursor_hidden(),
             "a later update with an explicit position must clear the \
@@ -1197,7 +1221,8 @@ mod tests {
     #[test]
     fn set_composing_cursor_hidden_with_an_explicit_position_still_hides() {
         let mut state = TextEditState::new("");
-        state.set_composing("ab", Some(1), true);
+        state.set_composing("ab", Some(1));
+        state.set_composing_cursor_hidden(true);
         assert!(state.composing_cursor_hidden());
         assert_eq!(state.caret(), 1);
     }
@@ -1211,7 +1236,7 @@ mod tests {
         // valid char boundary), not byte 1 (which would be the middle of
         // é's 2-byte UTF-8 encoding).
         let mut state = TextEditState::new("");
-        state.set_composing("\néx", Some(1), false);
+        state.set_composing("\néx", Some(1));
         assert_eq!(state.text(), "éx");
         assert_eq!(
             state.caret(),
@@ -1232,7 +1257,7 @@ mod tests {
     fn set_composing_cursor_remap_counts_only_breaks_before_the_cursor() {
         // A line break *after* the cursor must not affect the remap.
         let mut state = TextEditState::new("");
-        state.set_composing("ab\ncd", Some(1), false);
+        state.set_composing("ab\ncd", Some(1));
         assert_eq!(state.text(), "abcd");
         assert_eq!(state.caret(), 1);
     }
@@ -1240,7 +1265,7 @@ mod tests {
     #[test]
     fn set_composing_cursor_remap_handles_crlf_before_cursor() {
         let mut state = TextEditState::new("");
-        state.set_composing("ab\r\ncd", Some(5), false);
+        state.set_composing("ab\r\ncd", Some(5));
         assert_eq!(state.text(), "abcd");
         // Both \r and \n (2 bytes) were before the original cursor (5), so
         // the remapped cursor is 5 - 2 = 3, landing right before 'd'.
@@ -1257,7 +1282,7 @@ mod tests {
     #[test]
     fn delete_during_composition_resolves_composing_before_edit() {
         let mut state = TextEditState::new("");
-        state.set_composing("x", None, false);
+        state.set_composing("x", None);
         state.move_home(false); // caret before the preedit, so delete() hits it
         state.delete();
         assert_eq!(state.text(), "");
@@ -1270,7 +1295,7 @@ mod tests {
     #[test]
     fn paste_during_composition_resolves_composing_before_edit() {
         let mut state = TextEditState::new("");
-        state.set_composing("xx", None, false);
+        state.set_composing("xx", None);
         state.paste("y");
         // The preedit "xx" is already live in `text`; resolving composing
         // in place leaves it as ordinary text, so "y" lands after it.
@@ -1288,7 +1313,7 @@ mod tests {
         // not have the side effect of silently ending an unrelated
         // in-progress composition.
         let mut state = TextEditState::new("");
-        state.set_composing("x", None, false);
+        state.set_composing("x", None);
         state.paste("");
         assert_eq!(state.text(), "x");
         assert!(state.is_composing(), "empty paste must not end composing");
@@ -1300,7 +1325,7 @@ mod tests {
         // selection) must not have the side effect of silently ending an
         // unrelated in-progress composition.
         let mut state = TextEditState::new("");
-        state.set_composing("x", None, false);
+        state.set_composing("x", None);
         state.move_home(false);
         state.backspace();
         assert_eq!(state.text(), "x");
@@ -1313,7 +1338,7 @@ mod tests {
     #[test]
     fn delete_at_end_during_composition_does_not_disturb_composing() {
         let mut state = TextEditState::new("");
-        state.set_composing("x", None, false);
+        state.set_composing("x", None);
         state.move_end(false);
         state.delete();
         assert_eq!(state.text(), "x");
@@ -1326,7 +1351,7 @@ mod tests {
         // exclusive — the composition owns the caret while it's active.
         let mut state = TextEditState::new("ab");
         state.move_left(false);
-        state.set_composing("x", None, false);
+        state.set_composing("x", None);
         state.select_all();
         assert_eq!(
             state.selection(),
@@ -1340,7 +1365,7 @@ mod tests {
     fn shift_arrow_while_composing_does_not_create_a_selection() {
         let mut state = TextEditState::new("ab");
         state.move_left(false);
-        state.set_composing("x", None, false);
+        state.set_composing("x", None);
         state.move_left(true);
         assert_eq!(
             state.selection(),
@@ -1357,7 +1382,7 @@ mod tests {
         // edit, so it must not end the composition as a side effect.
         let mut state = TextEditState::new("ab");
         state.move_left(false);
-        state.set_composing("x", None, false);
+        state.set_composing("x", None);
         state.select_all(); // still no selection — composing excludes it
         assert_eq!(state.copy(), None);
         assert_eq!(state.cut(), None);

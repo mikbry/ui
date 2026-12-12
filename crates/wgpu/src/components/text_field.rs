@@ -1376,7 +1376,7 @@ mod tests {
         let text_system = BitmapTextSystem::new();
         let mut state = TextEditState::new("ab");
         state.move_left(false);
-        state.set_composing("n", None, false);
+        state.set_composing("n", None);
         text_field_editable(
             &mut scene,
             editable_rect(),
