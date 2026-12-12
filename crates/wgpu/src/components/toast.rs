@@ -240,6 +240,47 @@ mod tests {
     }
 
     #[test]
+    fn shared_lifecycle_survives_host_expiry_between_rendered_frames() {
+        use mikui_core::headless::toast::{ToastStack as SharedStack, ToastTarget as SharedTarget};
+
+        let (mut scene, region) = scene_and_region();
+        let theme = WgpuTheme::default();
+        let mut stack = SharedStack::new();
+        let older = stack.push(ToastVariant::Info, "older");
+        let newer = stack.push(ToastVariant::Success, "newer");
+        let mut layout = PanelLayout::default();
+        let rows = toast_stack(&mut scene, &mut layout, region, &stack, &theme, |t| t);
+        assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), [newer, older]);
+        let minimise = layout
+            .hit_regions
+            .iter()
+            .find(|r| r.target == SharedTarget::ToggleMinimise(newer))
+            .unwrap()
+            .target;
+
+        // A host-owned expiry fires after targets were captured. The newer
+        // row's action still addresses that same ID after the older row leaves.
+        assert!(stack.apply(SharedTarget::Dismiss(older)));
+        assert!(stack.apply(minimise));
+        assert!(!stack.apply(SharedTarget::Dismiss(older)));
+        let (mut scene, _) = scene_and_region();
+        let mut layout = PanelLayout::default();
+        let rows = toast_stack(&mut scene, &mut layout, region, &stack, &theme, |t| t);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, newer);
+        assert_eq!(rows[0].1.size.height, MINIMISED_HEIGHT);
+        assert_eq!(stack.unread_count(), 1);
+        assert!(stack.apply(SharedTarget::MarkRead(newer)));
+        assert!(stack.apply(SharedTarget::Dismiss(newer)));
+        assert_eq!(stack.unread_count(), 0);
+        assert_eq!(
+            stack.history().iter().map(|t| t.id).collect::<Vec<_>>(),
+            [newer, older]
+        );
+        assert!(stack.history().iter().all(|t| t.read && !t.minimised));
+    }
+
+    #[test]
     fn multiple_toasts_stack_without_overlapping() {
         let (mut scene, region) = scene_and_region();
         let theme = WgpuTheme::default();
