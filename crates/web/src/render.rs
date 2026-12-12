@@ -212,9 +212,11 @@ pub fn render_tree(
     Ok(wrapper)
 }
 
+const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
+
 fn create_html_element<T: JsCast>(document: &Document, tag: &str) -> Result<T, JsValue> {
     let element = document.create_element(tag)?;
-    if element.namespace_uri().as_deref() != Some("http://www.w3.org/1999/xhtml") {
+    if element.namespace_uri().as_deref() != Some(HTML_NAMESPACE) {
         return Err(element.into());
     }
     // The HTML tag determines the interface, even in a different window
@@ -585,15 +587,20 @@ fn element_children(el: &Element) -> Vec<Element> {
         .collect()
 }
 
+fn table_element_style(el: &Element) -> Result<web_sys::CssStyleDeclaration, JsValue> {
+    if el.namespace_uri().as_deref() != Some(HTML_NAMESPACE) {
+        return Err(JsValue::from_str("table element is not an HtmlElement"));
+    }
+    // The HTML namespace guarantees HTMLElement's style interface across realms.
+    Ok(el.unchecked_ref::<web_sys::HtmlElement>().style())
+}
+
 /// Toggles `display: none` on `el` without disturbing any other inline
 /// style it may carry (same "append/reconcile, never replace wholesale"
 /// posture as [`merge_style`]'s own callers) — [`apply_table_plan`]'s own
 /// visibility half.
 fn set_hidden_display(el: &Element, hidden: bool) -> Result<(), JsValue> {
-    let style = el
-        .dyn_ref::<web_sys::HtmlElement>()
-        .ok_or_else(|| JsValue::from_str("table descendant is not an HtmlElement"))?
-        .style();
+    let style = table_element_style(el)?;
     if hidden {
         style.set_property("display", "none")
     } else {
@@ -728,19 +735,14 @@ fn apply_table_plan(
         root_width.unwrap_or(viewport_width),
         root_font_size,
     );
-    let table_html_el = table_el
-        .dyn_ref::<web_sys::HtmlElement>()
-        .ok_or_else(|| JsValue::from_str("table element is not an HtmlElement"))?;
+    let table_style = table_element_style(table_el)?;
     if widths.is_empty() {
-        table_html_el.style().remove_property("width").map(|_| ())?;
+        table_style.remove_property("width")?;
     } else {
         let colgroup = document.create_element("colgroup")?;
         for width in &widths {
             let col = document.create_element("col")?;
-            col.dyn_ref::<web_sys::HtmlElement>()
-                .ok_or_else(|| JsValue::from_str("col is not an HtmlElement"))?
-                .style()
-                .set_property("width", &format!("{width}px"))?;
+            table_element_style(&col)?.set_property("width", &format!("{width}px"))?;
             colgroup.append_child(&col)?;
         }
         // Must be inserted *before* any `TableSection` child — a
@@ -757,9 +759,7 @@ fn apply_table_plan(
         // sum. Pinning the table's own width to that exact sum leaves
         // nothing left over to redistribute.
         let total_width: f32 = widths.iter().sum();
-        table_html_el
-            .style()
-            .set_property("width", &format!("{total_width}px"))?;
+        table_style.set_property("width", &format!("{total_width}px"))?;
     }
     Ok(())
 }

@@ -487,7 +487,7 @@
   }
 
   /* Removing the transition properties also cancels transitions already running. */
-  :where(:root[data-mikui-reduced-motion] :is(.scroll-area, .text-field, .segmented-select-option)) {
+  :where(:root[data-mikui-reduced-motion] :is(.scroll-area, .text-field, .segmented-select-option, .table-row)) {
     transition-property: none;
   }
 }

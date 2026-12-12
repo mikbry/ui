@@ -4,12 +4,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use mikui_core::animation::set_reduced_motion;
-use mikui_core::components::{Mikui, SegmentedSelect, TextField};
+use mikui_core::components::{Mikui, SegmentedSelect, Table, TableCell, TableRow, TextField};
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
-use web_sys::{Document, Element, Event, HtmlButtonElement, HtmlIFrameElement, HtmlInputElement};
+use web_sys::{
+    Document, Element, Event, HtmlButtonElement, HtmlElement, HtmlIFrameElement, HtmlInputElement,
+};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -59,6 +61,92 @@ fn mount_iframe() -> HtmlIFrameElement {
         .unwrap();
     doc.body().unwrap().append_child(&iframe).unwrap();
     iframe
+}
+
+#[wasm_bindgen_test]
+async fn table_renders_with_controls_and_cancels_row_transitions_in_a_same_origin_iframe() {
+    let iframe = mount_iframe();
+    let doc = iframe.content_document().unwrap();
+    let style = doc.create_element("style").unwrap();
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    doc.head().unwrap().append_child(&style).unwrap();
+    let (tree, _) = Mikui::new()
+        .child(SegmentedSelect::new().option("First").option("Second"))
+        .child(
+            Table::new().row(
+                TableRow::new()
+                    .cell(TableCell::text("Visible").class("w-20"))
+                    .cell(TableCell::text("Hidden").class("hidden")),
+            ),
+        )
+        .child(TextField::new("Example"))
+        .into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let wrapper = render_tree(
+        &owner.borrow(),
+        &doc,
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .expect("render mixed Table and controls in the iframe");
+    doc.body().unwrap().append_child(&wrapper).unwrap();
+
+    let find = |selector| wrapper.query_selector(selector).unwrap().unwrap();
+    assert_eq!(
+        find("table > colgroup > col")
+            .get_attribute("style")
+            .as_deref(),
+        Some("width: 80px;")
+    );
+    assert_eq!(computed(&find("td.hidden"), "display"), "none");
+    let row = find("tr.table-row");
+    let row_style = row.unchecked_ref::<HtmlElement>().style();
+
+    set_reduced_motion(true);
+    // Change the property that :hover changes without relying on pointer position.
+    row_style.set_property("background-color", "black").unwrap();
+    assert_eq!(computed(&row, "background-color"), "rgb(0, 0, 0)");
+    set_reduced_motion(false);
+    assert_eq!(computed(&row, "transition-property"), "background-color");
+    assert_eq!(computed(&row, "transition-duration"), "0.15s");
+    row_style.set_property("background-color", "white").unwrap();
+    assert_eq!(transition_count(&row), 1);
+
+    set_reduced_motion(true);
+    assert_eq!(computed(&row, "transition-property"), "none");
+    assert_eq!(computed(&row, "background-color"), "rgb(255, 255, 255)");
+    assert_eq!(transition_count(&row), 0);
+    assert_eq!(
+        computed(&find(".segmented-select-option"), "transition-property"),
+        "none"
+    );
+    assert_eq!(
+        computed(&find("input.text-field"), "transition-property"),
+        "none"
+    );
+    row_style.set_property("background-color", "black").unwrap();
+    assert_eq!(computed(&row, "background-color"), "rgb(0, 0, 0)");
+    assert_eq!(transition_count(&row), 0);
+
+    set_reduced_motion(false);
+    assert_eq!(computed(&row, "transition-duration"), "0.15s");
+
+    // Allow the existing Table observer to see attachment and then removal.
+    wait_for_layout().await;
+    wrapper.remove();
+    wait_for_layout().await;
+    iframe.remove();
+}
+
+async fn wait_for_layout() {
+    let window = web_sys::window().unwrap();
+    for _ in 0..2 {
+        let frame = js_sys::Promise::new(&mut |resolve, _| {
+            window.request_animation_frame(&resolve).unwrap();
+        });
+        wasm_bindgen_futures::JsFuture::from(frame).await.unwrap();
+    }
 }
 
 #[wasm_bindgen_test]
