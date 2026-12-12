@@ -32,11 +32,19 @@
 //! [`tooltip`] pushes no [`crate::walker::HitTestEntry`] — the bubble is
 //! display-only and must never itself be hoverable (a hoverable tooltip
 //! could never close once the real cursor left the anchor).
+//!
+//! With `slug`, supported bubble chrome uses the shared rounded fill/inset
+//! border path; text stays in its existing lane. Without `slug`, or for
+//! unsupported geometry, the original Quad is retained. Tooltip has no shadow.
 
 use mikui_core::overlay::{self, Anchor};
 
 use crate::theme::WgpuTheme;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, Text, TextStyle};
+
+#[cfg(test)]
+#[path = "tooltip_chrome_tests.rs"]
+mod chrome_tests;
 
 /// Which side of the anchor the bubble prefers to render on. [`tooltip_rect`]
 /// flips to the opposite side when the preferred side would run off the
@@ -115,7 +123,7 @@ pub fn tooltip_rect(
 pub fn tooltip(scene: &mut Scene, rect: Rect, content: impl Into<String>, theme: &WgpuTheme) {
     let style = theme.tooltip_style();
 
-    scene.quad(Quad {
+    let chrome = Quad {
         rect,
         fill: style.fill,
         corner_radii: CornerRadii::all(style.corner_radius),
@@ -123,7 +131,25 @@ pub fn tooltip(scene: &mut Scene, rect: Rect, content: impl Into<String>, theme:
             color: style.stroke,
             width: style.stroke_width,
         }),
-    });
+    };
+    // Keep the original quad for geometry the rounded path cannot represent.
+    // This guard is local to Tooltip; other components keep their own policy.
+    #[cfg(feature = "slug")]
+    let supported = rect.origin.x.is_finite()
+        && rect.origin.y.is_finite()
+        && rect.size.width.is_finite()
+        && rect.size.height.is_finite()
+        && rect.size.width > 0.0
+        && rect.size.height > 0.0
+        && style.corner_radius.is_finite()
+        && style.stroke_width.is_finite();
+    #[cfg(not(feature = "slug"))]
+    let supported = true;
+    if supported {
+        super::rounded_chrome::emit_rounded_chrome(scene, chrome);
+    } else {
+        scene.quad(chrome);
+    }
 
     let label_style = TextStyle {
         color: style.label_color,
@@ -157,24 +183,21 @@ mod tests {
     }
 
     #[test]
-    fn emits_one_quad_and_one_text() {
+    fn emits_chrome_then_text_without_a_shadow() {
         let theme = WgpuTheme::default();
         let mut s = scene();
         let rect = Rect::new(Point::new(10.0, 10.0), Size::new(80.0, 24.0));
         tooltip(&mut s, rect, "Save", &theme);
 
-        let quads = s
-            .primitives
-            .iter()
-            .filter(|p| matches!(p, Primitive::Quad(_)))
-            .count();
-        let texts = s
-            .primitives
-            .iter()
-            .filter(|p| matches!(p, Primitive::Text(_)))
-            .count();
-        assert_eq!(quads, 1);
-        assert_eq!(texts, 1);
+        assert_eq!(s.primitives.len(), 2);
+        #[cfg(not(feature = "slug"))]
+        assert!(matches!(s.primitives[0], Primitive::Quad(_)));
+        #[cfg(feature = "slug")]
+        assert!(matches!(
+            s.primitives[0],
+            Primitive::VectorPathWithBorder { .. }
+        ));
+        assert!(matches!(s.primitives[1], Primitive::Text(_)));
     }
 
     #[test]
