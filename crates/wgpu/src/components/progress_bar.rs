@@ -17,7 +17,9 @@ use super::rounded_chrome::emit_rounded_chrome;
 
 /// Horizontal progress bar — a track with a proportionally filled portion.
 /// `fraction` is clamped to `[0.0, 1.0]`; the caller supplies the outer
-/// `track_rect`.
+/// `track_rect`. With `slug`, the existing rounded-chrome helper paints the
+/// track and fill as paths; without it, both retain their original Quads.
+/// This component emits no shadow, label, focus paint, or hit region.
 pub fn progress_bar(scene: &mut Scene, track_rect: Rect, fraction: f32, style: &ProgressBarStyle) {
     let fraction = fraction.clamp(0.0, 1.0);
 
@@ -171,3 +173,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "progress_bar_chrome_tests.rs"]
+mod chrome_tests;
