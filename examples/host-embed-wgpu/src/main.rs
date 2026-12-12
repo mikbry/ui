@@ -1950,6 +1950,27 @@ fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTh
     }
 }
 
+const MIN_HOST_SIZE: Size = Size::new(560.0, 420.0);
+
+/// Window constraints are advisory on some platforms. Fit only the pause
+/// overlay into the actual render viewport if the host is smaller; never
+/// inflate the surface size or change the gameplay camera/base HUD.
+fn pause_overlay_scale(viewport: Size) -> f32 {
+    (viewport.width / MIN_HOST_SIZE.width)
+        .min(viewport.height / MIN_HOST_SIZE.height)
+        .clamp(f32::MIN_POSITIVE, 1.0)
+}
+
+fn pause_overlay_viewport(viewport: Size) -> Size {
+    let scale = pause_overlay_scale(viewport);
+    // Keep roundoff from putting the virtual viewport just below the minimum
+    // and applying a second fit when collection layout asks for its bounds.
+    Size::new(
+        (viewport.width / scale).max(MIN_HOST_SIZE.width),
+        (viewport.height / scale).max(MIN_HOST_SIZE.height),
+    )
+}
+
 fn pause_panel_rect(viewport: Size) -> Rect {
     Rect::new(
         Point::new(
@@ -1972,6 +1993,7 @@ fn pause_menu_rect(content: Rect, title_height: f32) -> Rect {
 }
 
 fn field_guide_rect(viewport: Size, theme: &WgpuTheme) -> Rect {
+    let viewport = pause_overlay_viewport(viewport);
     let content = pause_panel_rect(viewport).inset(theme.glass_panel_style().padding);
     let menu = pause_menu_rect(content, theme.title_style().line_height_px);
     Rect::new(menu.origin, Size::new(content.size.width, menu.size.height))
@@ -1988,6 +2010,30 @@ fn field_guide_rect(viewport: Size, theme: &WgpuTheme) -> Rect {
 /// outline with no visible chrome at all. `Solid` is the documented
 /// fallback for exactly this case — "no blur cost," by construction.
 fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: &WgpuTheme) {
+    if viewport.width <= 0.0 || viewport.height <= 0.0 {
+        return; // A minimized/zero-sized surface cannot paint visible focus.
+    }
+    let scale = pause_overlay_scale(viewport);
+    if scale < 1.0 {
+        scene.push_transform(mikui_wgpu::types::NodeTransform {
+            pivot: Point::new(0.0, 0.0),
+            rotation: 0.0,
+            scale,
+            opacity: 1.0,
+        });
+    }
+    draw_pause_overlay_content(scene, pause_overlay_viewport(viewport), hud, theme);
+    if scale < 1.0 {
+        scene.pop_transform();
+    }
+}
+
+fn draw_pause_overlay_content(
+    scene: &mut Scene,
+    viewport: Size,
+    hud: &HudState,
+    theme: &WgpuTheme,
+) {
     let content = glass_panel(
         scene,
         pause_panel_rect(viewport),
@@ -2180,6 +2226,18 @@ impl HostApp {
         self.hud.composed.sync_rect(to_core_rect(rect));
     }
 
+    fn resize_hud(&mut self, size: winit::dpi::PhysicalSize<u32>, scale: f64) {
+        // Match Gpu::resize: a minimized surface retains its last valid geometry.
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        self.viewport = logical_viewport(size, scale);
+        self.hud
+            .field_guide
+            .sync_viewport(field_guide_rect(self.viewport, &self.theme));
+        self.sync_composed_rect();
+    }
+
     /// `WindowEvent::CursorMoved`'s own handling, pulled out of
     /// `window_event` so it's callable (and testable) with no
     /// `ActiveEventLoop`/live window. `position` is already converted to
@@ -2234,8 +2292,11 @@ impl HostApp {
             && !self.hud.composed.is_open();
         let hovered = active
             && self.cursor_pos.is_some_and(|point| {
+                let viewport = pause_overlay_viewport(self.viewport);
+                let scale = pause_overlay_scale(self.viewport);
+                let point = Point::new(point.x / scale, point.y / scale);
                 let content =
-                    pause_panel_rect(self.viewport).inset(self.theme.glass_panel_style().padding);
+                    pause_panel_rect(viewport).inset(self.theme.glass_panel_style().padding);
                 let menu = pause_menu_rect(content, self.theme.title_style().line_height_px);
                 mikui_wgpu::rect_contains(pause_menu_row_rect(menu, QUIT_ROW), point)
             });
@@ -2432,7 +2493,11 @@ impl ApplicationHandler for HostApp {
         let window = match event_loop.create_window(
             Window::default_attributes()
                 .with_title("host-embed-wgpu — host-owned 3D + mikui HUD (#175)")
-                .with_inner_size(winit::dpi::LogicalSize::new(960.0, 720.0)),
+                .with_inner_size(winit::dpi::LogicalSize::new(960.0, 720.0))
+                .with_min_inner_size(winit::dpi::LogicalSize::new(
+                    MIN_HOST_SIZE.width,
+                    MIN_HOST_SIZE.height,
+                )),
         ) {
             Ok(window) => Arc::new(window),
             Err(error) => {
@@ -2456,6 +2521,7 @@ impl ApplicationHandler for HostApp {
         }
         self.gpu = Some(gpu);
         self.window = Some(window.clone());
+        self.resize_hud(window.inner_size(), window.scale_factor());
         window.request_redraw();
     }
 
@@ -2483,15 +2549,11 @@ impl ApplicationHandler for HostApp {
                     .as_ref()
                     .map(|window| window.scale_factor())
                     .unwrap_or(1.0);
-                self.viewport = logical_viewport(size, scale);
-                self.hud
-                    .field_guide
-                    .sync_viewport(field_guide_rect(self.viewport, &self.theme));
                 // The anchor point `composed_menu_rect` places the panel
                 // against depends on `viewport` — re-register it so a
                 // resize while the composed demo is open can't leave a
                 // stale rect behind for the next outside-press check.
-                self.sync_composed_rect();
+                self.resize_hud(size, scale);
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed && !event.repeat {

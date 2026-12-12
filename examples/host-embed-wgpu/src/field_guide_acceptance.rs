@@ -1,7 +1,7 @@
 //! Host adapter and optional real offscreen acceptance for the bounded journey.
 use super::*;
 use field_guide::{FieldGuide, ENTRIES, FOCUS_FILL};
-use mikui_wgpu::Primitive;
+use mikui_wgpu::{types::Affine2, Primitive};
 
 fn scene(app: &HostApp) -> Scene {
     build_hud_scene(
@@ -29,6 +29,72 @@ fn highlights(scene: &Scene) -> Vec<Rect> {
         .collect()
 }
 
+/// Observe the emitted transform scopes, independently of the host's fit math.
+fn painted_rects(scene: &Scene) -> Vec<(&Primitive, Rect)> {
+    let mut stack = vec![Affine2::IDENTITY];
+    let mut clips = Vec::new();
+    let mut rects = Vec::new();
+    for primitive in &scene.primitives {
+        let transform = *stack.last().unwrap();
+        let rect = match primitive {
+            Primitive::PushTransform(t) => {
+                stack.push(transform.compose(&Affine2::around_pivot(t.pivot, t.rotation, t.scale)));
+                continue;
+            }
+            Primitive::PopTransform => {
+                assert!(stack.len() > 1);
+                stack.pop();
+                continue;
+            }
+            Primitive::PushClip(rect) => {
+                let mut clip = transform.transform_rect_bounds(*rect);
+                if let Some(parent) = clips.last() {
+                    clip = intersect(clip, *parent);
+                }
+                clips.push(clip);
+                continue;
+            }
+            Primitive::PopClip => {
+                assert!(clips.pop().is_some());
+                continue;
+            }
+            Primitive::Quad(q) => q.rect,
+            Primitive::Text(t) => t.rect,
+            _ => continue,
+        };
+        let mut painted = transform.transform_rect_bounds(rect);
+        if let Some(clip) = clips.last() {
+            painted = intersect(painted, *clip);
+        }
+        if painted.size.width > 0.0 && painted.size.height > 0.0 {
+            rects.push((primitive, painted));
+        }
+    }
+    assert_eq!(stack.len(), 1, "balanced transform scopes");
+    assert!(clips.is_empty(), "balanced clip scopes");
+    rects
+}
+
+fn intersect(a: Rect, b: Rect) -> Rect {
+    let origin = Point::new(a.origin.x.max(b.origin.x), a.origin.y.max(b.origin.y));
+    Rect::new(
+        origin,
+        Size::new(
+            (a.width_end().min(b.width_end()) - origin.x).max(0.0),
+            (a.height_end().min(b.height_end()) - origin.y).max(0.0),
+        ),
+    )
+}
+
+fn painted_highlights(scene: &Scene) -> Vec<Rect> {
+    painted_rects(scene)
+        .into_iter()
+        .filter_map(|(p, rect)| {
+            matches!(p, Primitive::Quad(q) if q.fill == FOCUS_FILL).then_some(rect)
+        })
+        .collect()
+}
+
 fn assert_focus(app: &HostApp, index: usize, detail: bool) -> Scene {
     assert_eq!(app.hud.overlay, OverlayState::Collection);
     assert_eq!(app.hud.field_guide.menu.selected_index(), Some(index));
@@ -39,6 +105,11 @@ fn assert_focus(app: &HostApp, index: usize, detail: bool) -> Scene {
         focus.len(),
         1,
         "exactly one visible focus in the active scope"
+    );
+    assert_eq!(
+        painted_highlights(&scene).len(),
+        1,
+        "focus survives transforms and clips"
     );
     let rect = field_guide_rect(app.viewport, &app.theme);
     let bounds = if detail {
@@ -84,18 +155,21 @@ fn assert_focus(app: &HostApp, index: usize, detail: bool) -> Scene {
             "collection is longer than its window"
         );
     }
-    for primitive in &scene.primitives {
-        if let Primitive::Text(t) = primitive {
+    // Test actual screen bounds of the entire pause chrome, including detail
+    // text and Back. Base/world HUD geometry is owned by gameplay, not this fit.
+    let mut overlay = Scene::new(app.viewport);
+    draw_pause_overlay(&mut overlay, app.viewport, &app.hud, &app.theme);
+    for (primitive, painted) in painted_rects(&overlay) {
+        if matches!(primitive, Primitive::Text(_) | Primitive::Quad(_)) {
             assert!(
-                t.rect.origin.x >= 0.0 && t.rect.origin.y >= 0.0,
-                "{}",
-                t.content
+                painted.origin.x >= -0.001 && painted.origin.y >= -0.001,
+                "{primitive:?} -> {painted:?}"
             );
             assert!(
-                t.rect.width_end() <= app.viewport.width
-                    && t.rect.height_end() <= app.viewport.height,
-                "{}",
-                t.content
+                painted.width_end() <= app.viewport.width + 0.001
+                    && painted.height_end() <= app.viewport.height + 0.001,
+                "{primitive:?} -> {painted:?} in {:?}",
+                app.viewport
             );
         }
     }
@@ -310,6 +384,73 @@ fn collection_overlay_and_blur_gate_navigation_without_losing_state() {
     }
 }
 
+// Around the advertised minimum, the old zero-row/detail-Back boundaries,
+// hostile host sizes, and physical sizes whose DPI makes logical space smaller.
+const RESIZE_CASES: [(u32, u32, f64); 19] = [
+    (1280, 800, 1.0),
+    (560, 420, 1.0),
+    (559, 420, 1.0),
+    (560, 419, 1.0),
+    (559, 419, 1.0),
+    (960, 159, 1.0),
+    (960, 160, 1.0),
+    (960, 167, 1.0),
+    (960, 168, 1.0),
+    (960, 169, 1.0),
+    (960, 200, 1.0),
+    (960, 227, 1.0),
+    (960, 228, 1.0),
+    (960, 229, 1.0),
+    (320, 200, 1.0),
+    (1120, 840, 2.0),
+    (1118, 838, 2.0),
+    (1280, 800, 2.0),
+    (1, 1, 1.0),
+];
+
+#[test]
+fn collection_resize_boundaries_preserve_active_list_and_detail_focus() {
+    let mut app = HostApp::new();
+    app.resize_hud(winit::dpi::PhysicalSize::new(1280, 800), 1.0);
+    enter(&mut app, &mut intent);
+    for index in 0..=ENTRIES.len() {
+        for (width, height, dpi) in RESIZE_CASES {
+            app.resize_hud(winit::dpi::PhysicalSize::new(width, height), dpi);
+            assert_focus(&app, index, false);
+            let before = scene(&app);
+            if index < ENTRIES.len() {
+                intent(&mut app, NavigationIntent::Activate);
+                assert_focus(&app, index, true);
+                // Resize while the detail Back control owns focus, then return.
+                app.resize_hud(winit::dpi::PhysicalSize::new(960, 200), 1.0);
+                assert_focus(&app, index, true);
+                app.resize_hud(winit::dpi::PhysicalSize::new(width, height), dpi);
+                assert_focus(&app, index, true);
+                intent(&mut app, NavigationIntent::Activate);
+                assert_focus(&app, index, false);
+                assert_eq!(scene(&app).primitives, before.primitives);
+            }
+            // Minimize reports preserve the last valid scene and selection.
+            for size in [(0, height), (width, 0), (0, 0)] {
+                app.resize_hud(winit::dpi::PhysicalSize::new(size.0, size.1), dpi);
+                assert_eq!(scene(&app).primitives, before.primitives);
+            }
+        }
+        intent(&mut app, NavigationIntent::Next);
+    }
+    assert_focus(&app, 0, false); // Wrapped focus still works after all resizes.
+    app.resize_hud(winit::dpi::PhysicalSize::new(1280, 800), 1.0);
+    assert_eq!(pause_overlay_scale(app.viewport), 1.0);
+    assert!(!scene(&app)
+        .primitives
+        .iter()
+        .any(|p| matches!(p, Primitive::PushTransform(_))));
+    assert_focus(&app, 0, false);
+    intent(&mut app, NavigationIntent::Back);
+    intent(&mut app, NavigationIntent::Back);
+    assert_eq!(app.hud.overlay, OverlayState::Closed);
+}
+
 #[cfg(feature = "resolution-probe")]
 mod optical {
     use super::*;
@@ -354,29 +495,71 @@ mod optical {
         #[cfg(feature = "slug")]
         renderer.set_slug_font(Some(app.hud_font_id));
         enter(&mut app, &mut intent);
-        let mut capture = |app: &HostApp, name: &str| {
+        let mut capture = |app: &HostApp, name: &str, target_size: (u32, u32)| {
             let frame = scene(app);
-            let focus = highlights(&frame);
+            let focus = painted_highlights(&frame);
             assert_eq!(focus.len(), 1);
-            let pixels = render(&device, &queue, &mut renderer, app, &frame);
+            let pixels = render(&device, &queue, &mut renderer, app, &frame, target_size);
             let mut plain = frame.clone();
             plain
                 .primitives
                 .retain(|p| !matches!(p, Primitive::Quad(q) if q.fill == FOCUS_FILL));
-            let unfocused = render(&device, &queue, &mut renderer, app, &plain);
+            let unfocused = render(&device, &queue, &mut renderer, app, &plain, target_size);
             let mut changed = 0;
             for (index, (a, b)) in pixels.chunks(4).zip(unfocused.chunks(4)).enumerate() {
                 if a != b {
                     changed += 1;
-                    let x = (index as u32 % WIDTH) as f32;
-                    let y = (index as u32 / WIDTH) as f32;
+                    let x = (index as u32 % target_size.0) as f32 * app.viewport.width
+                        / target_size.0 as f32;
+                    let y = (index as u32 / target_size.0) as f32 * app.viewport.height
+                        / target_size.1 as f32;
                     assert!(x >= focus[0].origin.x.floor() && x < focus[0].width_end().ceil());
                     assert!(y >= focus[0].origin.y.floor() && y < focus[0].height_end().ceil());
                 }
             }
             assert!(
-                changed as f32 > focus[0].size.width * focus[0].size.height * 0.75,
+                changed as f32
+                    > focus[0].size.width * focus[0].size.height * target_size.0 as f32
+                        / app.viewport.width
+                        * target_size.1 as f32
+                        / app.viewport.height
+                        * 0.75,
                 "painted focus is visible and unclipped"
+            );
+            // Prove the selected label reaches pixels too, including the detail
+            // Back control under the fallback scale (both text/chrome lanes).
+            let selected_label = if app.hud.field_guide.detail {
+                "Back to field guide"
+            } else {
+                app.hud.field_guide.menu.items()[app.hud.field_guide.menu.selected_index().unwrap()]
+                    .label()
+            };
+            let mut no_label = frame.clone();
+            no_label
+                .primitives
+                .retain(|p| !matches!(p, Primitive::Text(t) if t.content == selected_label));
+            let unlabelled = render(&device, &queue, &mut renderer, app, &no_label, target_size);
+            let mut label_pixels = 0;
+            for (index, (a, b)) in pixels.chunks(4).zip(unlabelled.chunks(4)).enumerate() {
+                if a != b {
+                    label_pixels += 1;
+                    let x = (index as u32 % target_size.0) as f32 * app.viewport.width
+                        / target_size.0 as f32;
+                    let y = (index as u32 / target_size.0) as f32 * app.viewport.height
+                        / target_size.1 as f32;
+                    assert!(
+                        x >= focus[0].origin.x.floor() && x < focus[0].width_end().ceil(),
+                        "label outside focus: {name}"
+                    );
+                    assert!(
+                        y >= focus[0].origin.y.floor() && y < focus[0].height_end().ceil(),
+                        "label outside focus: {name}"
+                    );
+                }
+            }
+            assert!(
+                label_pixels > 8,
+                "selected label must paint visible pixels: {name}"
             );
             #[cfg(feature = "slug")]
             assert!(renderer.last_frame_slug_bytes() > 0);
@@ -385,7 +568,8 @@ mod optical {
                 let output = std::path::PathBuf::from(output);
                 std::fs::create_dir_all(&output).unwrap();
                 let file = std::fs::File::create(output.join(format!("{name}.png"))).unwrap();
-                let mut png = png::Encoder::new(std::io::BufWriter::new(file), WIDTH, HEIGHT);
+                let mut png =
+                    png::Encoder::new(std::io::BufWriter::new(file), target_size.0, target_size.1);
                 png.set_color(png::ColorType::Rgba);
                 png.set_depth(png::BitDepth::Eight);
                 png.write_header()
@@ -393,19 +577,19 @@ mod optical {
                     .write_image_data(&pixels)
                     .unwrap();
             }
-            println!("collection_optical frame={name} focus_pixels={changed}");
+            println!("collection_optical frame={name} target={target_size:?} logical={:?} focus_pixels={changed} label_pixels={label_pixels}", app.viewport);
             pixels
         };
-        capture(&app, "01-list-top");
+        capture(&app, "01-list-top", (WIDTH, HEIGHT));
         for _ in 1..ENTRIES.len() {
             intent(&mut app, NavigationIntent::Next);
         }
-        let list = capture(&app, "02-list-scrolled");
+        let list = capture(&app, "02-list-scrolled", (WIDTH, HEIGHT));
         intent(&mut app, NavigationIntent::Activate);
-        capture(&app, "03-detail");
+        capture(&app, "03-detail", (WIDTH, HEIGHT));
         intent(&mut app, NavigationIntent::Back);
         assert_eq!(
-            capture(&app, "04-detail-back"),
+            capture(&app, "04-detail-back", (WIDTH, HEIGHT)),
             list,
             "restored list pixels"
         );
@@ -413,7 +597,7 @@ mod optical {
         assert!(highlights(&scene(&app)).is_empty());
         intent(&mut app, NavigationIntent::Back);
         assert_eq!(
-            capture(&app, "05-overlay-back"),
+            capture(&app, "05-overlay-back", (WIDTH, HEIGHT)),
             list,
             "overlay restores list pixels"
         );
@@ -427,10 +611,37 @@ mod optical {
         }
         app.window_focused = true;
         assert_eq!(
-            capture(&app, "06-refocused"),
+            capture(&app, "06-refocused", (WIDTH, HEIGHT)),
             list,
             "blur preserves list pixels"
         );
+        for (width, height, dpi) in RESIZE_CASES
+            .into_iter()
+            .filter(|(w, h, _)| *w > 1 && *h > 1)
+        {
+            app.resize_hud(winit::dpi::PhysicalSize::new(width, height), dpi);
+            assert_focus(&app, ENTRIES.len() - 1, false);
+            let name = format!("resize-{width}x{height}-dpi{dpi}");
+            let list = capture(&app, &format!("{name}-list"), (width, height));
+            intent(&mut app, NavigationIntent::Activate);
+            assert_focus(&app, ENTRIES.len() - 1, true);
+            capture(&app, &format!("{name}-detail"), (width, height));
+            app.resize_hud(winit::dpi::PhysicalSize::new(WIDTH, HEIGHT), 1.0);
+            assert_focus(&app, ENTRIES.len() - 1, true);
+            capture(&app, &format!("{name}-detail-grown"), (WIDTH, HEIGHT));
+            app.resize_hud(winit::dpi::PhysicalSize::new(width, height), dpi);
+            assert_focus(&app, ENTRIES.len() - 1, true);
+            // Confirming the still-focused Back must restore exact list pixels.
+            intent(&mut app, NavigationIntent::Activate);
+            assert_eq!(
+                capture(&app, &format!("{name}-back"), (width, height)),
+                list
+            );
+            intent(&mut app, NavigationIntent::Next);
+            assert_focus(&app, ENTRIES.len(), false);
+            capture(&app, &format!("{name}-list-back"), (width, height));
+            intent(&mut app, NavigationIntent::Previous);
+        }
     }
 
     fn render(
@@ -439,10 +650,11 @@ mod optical {
         renderer: &mut EmbeddedRenderer,
         app: &HostApp,
         scene: &Scene,
+        (width, height): (u32, u32),
     ) -> Vec<u8> {
         let extent = wgpu::Extent3d {
-            width: WIDTH,
-            height: HEIGHT,
+            width,
+            height,
             depth_or_array_layers: 1,
         };
         let target = device.create_texture(&wgpu::TextureDescriptor {
@@ -456,10 +668,11 @@ mod optical {
             view_formats: &[],
         });
         let view = target.create_view(&Default::default());
-        // 1280 * 4 is already aligned to COPY_BYTES_PER_ROW_ALIGNMENT.
+        let padded_row = (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Collection acceptance pixels"),
-            size: u64::from(WIDTH * HEIGHT * 4),
+            size: u64::from(padded_row) * u64::from(height),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -481,7 +694,7 @@ mod optical {
             queue,
             &mut encoder,
             &view,
-            (WIDTH, HEIGHT),
+            (width, height),
             scene,
             &app.text_system,
         );
@@ -491,8 +704,8 @@ mod optical {
                 buffer: &readback,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(WIDTH * 4),
-                    rows_per_image: Some(HEIGHT),
+                    bytes_per_row: Some(padded_row),
+                    rows_per_image: Some(height),
                 },
             },
             extent,
@@ -506,7 +719,13 @@ mod optical {
             });
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         receiver.recv().unwrap().unwrap();
-        let pixels = readback.slice(..).get_mapped_range().unwrap().to_vec();
+        let pixels = readback
+            .slice(..)
+            .get_mapped_range()
+            .unwrap()
+            .chunks(padded_row as usize)
+            .flat_map(|row| row[..width as usize * 4].iter().copied())
+            .collect();
         readback.unmap();
         pixels
     }

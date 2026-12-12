@@ -237,6 +237,64 @@ and diff whitespace checks passed. Existing Cargo unused-dependency manifest
 warnings remain; strict Rust/Clippy diagnostics passed. This follow-up adds no
 shared library, dependency, lockfile or retained-resolution-helper changes.
 
+## Resize boundary correction for PR #760
+
+The host now requests a 560×420 logical inner-size minimum, enough for the
+existing 560×420 pause panel, including the collection viewport and detail
+Back control. Window constraints can be ignored by a window manager or an
+embedding host. Startup and resize therefore use the actual reported physical
+size and DPI. Below the minimum, only the pause overlay is uniformly scaled
+into that actual viewport; surface dimensions, the gameplay camera and base
+HUD keep their existing coordinates. Layout, scrolling, focus, text and clip
+scopes share the same fitted coordinate space. Pointer hover is converted
+back into that space. Zero-size minimize reports retain the last valid
+geometry, matching the GPU resize path.
+
+This fallback keeps the selected row and detail Back inside smaller render
+targets, including 960×160 and 960×200, without relying on the OS honoring the
+minimum. Text gets smaller below the supported window minimum; the fallback
+is a containment safeguard, not a readability claim at arbitrarily small
+sizes. At 1280×800 and other sizes at or above the minimum, no fit transform
+is emitted and the original panel geometry is preserved.
+
+`collection_resize_boundaries_preserve_active_list_and_detail_focus` uses
+the startup/resize handler's geometry path across nineteen physical-size/DPI
+cases and all seventeen list selections. It includes exact/minus-one minimum
+boundaries, both reported failures, the old row-rounding and detail-Back
+boundaries, 2× DPI, a 1×1 containment case, zero-size reports, forward wrap,
+and repeated resizing while detail Back owns focus. It checks unique focus,
+selected labels, clipped overscan, restoration and return to gameplay.
+
+The existing opt-in Metal readback test now supports arbitrary target widths
+with padded copy rows. In each text mode it captures the original six frames
+plus five frames for each of eighteen nontrivial resize/DPI cases: scrolled
+list, detail, detail resized back to 1280×800, restored list and the list's
+final Back row. Each capture compares real focus pixels against a scene with
+the highlight removed and verifies that removing the selected label changes
+pixels. Detail confirmation restores byte-identical list pixels after
+resizing. The same reproduction commands above run the expanded test.
+
+Validation on 2026-12-12: the expanded test passed on Apple M4 Max / Metal
+in game + Slug and game + bitmap modes, producing 96 captures per mode.
+Selected-label differences stayed inside the focus control. The six existing
+1280×800 captures per mode were byte-identical to their pre-fix captures.
+The 960×160 list and 960×200 detail captures were visually inspected in both
+modes. Controller inventory reported zero connected devices; physical input
+was not exercised.
+
+The fresh locked workspace all-target run passed 3,305 tests (two opt-in GPU
+tests ignored), build and strict Clippy. Workspace doctests and rustdoc with
+warnings denied passed. The separated showcases, feature matrix, binding
+splits, Python default and interpreter-linked paths, gamepad-scroll game
+feature, and atoms/text/vector Slug and bitmap tests/build/strict Clippy passed.
+Host game + Slug passed 63 tests with two opt-in GPU tests ignored; game +
+bitmap passed 62 with one ignored, plus their builds and strict Clippy. The
+expanded collection GPU test was run explicitly as described above; the
+unchanged retained-resolution helper also passed all sixteen cases per mode.
+All checks reused the same worktree-local target with two jobs, no incremental
+compilation and zero dev/test/release debug information. Existing Cargo unused
+manifest-dependency warnings remain; strict Rust/Clippy diagnostics passed.
+
 ## Reproduce verification
 
 ```sh
