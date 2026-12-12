@@ -6,7 +6,10 @@ mod aspect_ratio;
 mod contrast;
 mod forced_colors;
 mod phone_flow;
+#[cfg(all(target_arch = "wasm32", feature = "worker-webgpu"))]
+mod worker_canvas;
 mod worker_ingress;
+mod worker_ingress_model;
 
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
