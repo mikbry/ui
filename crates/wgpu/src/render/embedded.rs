@@ -3036,94 +3036,20 @@ mod tests {
             use mikui_core::components::{Button, Mikui as CoreMikui};
             use mikui_runtime::ButtonVariant;
 
-            let size = 160;
-            let viewport = Size::new(size as f32, size as f32);
-            let black = Color::rgba(0.0, 0.0, 0.0, 1.0);
-            let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
-            let stroke_width = 4.0;
-            let text_system = BitmapTextSystem::new();
-            let registry = WgpuRendererRegistry::with_defaults();
-            let mut theme = WgpuTheme::light();
-            theme.tokens.input = white;
-            theme.tokens.surface_foreground = black;
-            theme.tokens.spacing.stroke_width_hairline = stroke_width;
-            let options = WalkOptions {
-                viewport,
-                theme,
-                text_system: &text_system,
-                slug_font_id: None,
-                slug_font_id_bold: None,
-                slug_font_id_medium: None,
-                caret_visible: true,
-                focus_ring_fade_delta: 1.0,
-                scroll_offsets: &Default::default(),
-                hovered_node: None,
-                armed_node: None,
-                focused_node: None,
-                root_backdrop: Some(white),
-                blend_space: BlendSpace::SrgbDirect,
-            };
-            let button_scene = |disabled| {
-                let app = CoreMikui::new().child(
-                    Button::new("Save")
-                        .variant(ButtonVariant::Outline)
-                        .on_press(|| {})
-                        .disabled(disabled),
-                );
-                walk_app_tree(app.tree(), &registry, &options)
-                    .expect("walk")
-                    .scene
-            };
-
-            let enabled = button_scene(false);
-            let rect = enabled
-                .primitives
-                .iter()
-                .find_map(|primitive| match primitive {
-                    Primitive::Quad(quad) if quad.stroke.is_some() => Some(quad.rect),
-                    _ => None,
-                })
-                .expect("Outline quad");
-            let mut disabled = button_scene(true);
-            // The host paints black under the button on a white page, outside
-            // the walker's ambient background calculation.
-            let mut backdrop = Scene::new(viewport);
-            backdrop.quad(Quad {
-                rect: Rect::new(
-                    Point::new(0.0, 0.0),
-                    Size::new(viewport.width, rect.origin.y + rect.size.height + 2.0),
-                ),
-                fill: black,
-                corner_radii: CornerRadii::all(0.0),
-                stroke: None,
-            });
-
-            // Mark glyph coverage in the enabled reference so black-on-black
-            // cannot pass merely because the renderer dropped the glyph.
-            let mut coverage = enabled.clone();
-            for primitive in &mut coverage.primitives {
-                if let Primitive::Text(text) = primitive {
-                    text.style.color = white;
-                }
-            }
-
+            // At 3x, a bitmap cell's 0.2 logical-pixel halo reaches adjacent
+            // physical pixel centers. At 1x it overlaps only the solid cell.
+            let viewport = Size::new(128.0, 128.0);
+            let size = 384;
             let host = host(size, size);
             let mut embedded = EmbeddedRenderer::new(
                 host.device(),
                 host.format(),
                 EmbeddedColorSpace::EncodedUnorm,
             );
-            // An even backdrop byte gives the black glyph an exact UNORM
-            // midpoint without depending on the GPU's half-byte rounding.
-            let near_white = 254.0 / 255.0;
-            let clear = wgpu::Color {
-                r: near_white,
-                g: near_white,
-                b: near_white,
-                a: 1.0,
-            };
+            let text_system = BitmapTextSystem::new();
+            let registry = WgpuRendererRegistry::with_defaults();
             let mut read = |scene: &Scene| {
-                host.clear(clear);
+                host.clear(wgpu::Color::TRANSPARENT);
                 let mut encoder = host.device().create_command_encoder(&Default::default());
                 embedded.render_into(
                     host.device(),
@@ -3137,70 +3063,127 @@ mod tests {
                 host.queue().submit(Some(encoder.finish()));
                 host.read_rgba().expect("readback")
             };
-            let background = read(&backdrop);
-            let light_background = read(&Scene::new(viewport));
-            let enabled_on_light = read(&enabled);
-            let disabled_on_light = read(&disabled);
 
-            let black_patch = backdrop.primitives[0].clone();
-            coverage.primitives.insert(0, black_patch.clone());
-            let mut enabled_on_black = enabled;
-            enabled_on_black.primitives.insert(0, black_patch.clone());
-            let enabled_on_black = read(&enabled_on_black);
-            disabled.primitives.insert(0, black_patch);
-            let coverage = read(&coverage);
-            let actual = read(&disabled);
+            for (name, theme) in [("light", WgpuTheme::light()), ("dark", WgpuTheme::dark())] {
+                let options = WalkOptions {
+                    viewport,
+                    theme,
+                    text_system: &text_system,
+                    slug_font_id: None,
+                    slug_font_id_bold: None,
+                    slug_font_id_medium: None,
+                    caret_visible: true,
+                    focus_ring_fade_delta: 1.0,
+                    scroll_offsets: &Default::default(),
+                    hovered_node: None,
+                    armed_node: None,
+                    focused_node: None,
+                    root_backdrop: None,
+                    blend_space: BlendSpace::SrgbDirect,
+                };
+                let button_scene = |disabled| {
+                    let app = CoreMikui::new().child(
+                        Button::new("Save")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|| {})
+                            .disabled(disabled),
+                    );
+                    walk_app_tree(app.tree(), &registry, &options)
+                        .expect("walk")
+                        .scene
+                };
+                let enabled = button_scene(false);
+                let disabled = button_scene(true);
+                let [Primitive::Quad(quad), Primitive::Text(_)] = enabled.primitives.as_slice()
+                else {
+                    panic!("expected enabled Outline chrome and label");
+                };
+                if name == "light" {
+                    assert_eq!(quad.fill.a, 0.0);
+                } else {
+                    assert!((0.0..1.0).contains(&quad.fill.a) && quad.fill.a > 0.0);
+                }
 
-            let border_x = (rect.origin.x + stroke_width * 0.5) as u32;
-            let border_y = (rect.origin.y + rect.size.height * 0.5) as u32;
-            assert_eq!(
-                pixel_at(&background, size, border_x, border_y),
-                [0, 0, 0, 255]
-            );
-            assert_eq!(
-                pixel_at(&background, size, size - 1, size - 1),
-                [254, 254, 254, 255]
-            );
-            assert_eq!(pixel_at(&coverage, size, border_x, border_y), [255; 4]);
-            assert_close(
-                pixel_at(&actual, size, border_x, border_y),
-                [128, 128, 128, 255],
-                4,
-                "disabled Outline border",
-            );
+                // Isolate the enabled label on a transparent target so alpha
+                // identifies solid glyph and halo-only pixels independently of
+                // their contrast against the button fill and backdrop.
+                let mut label_only = enabled.clone();
+                label_only.primitives.remove(0);
+                let coverage = read(&label_only);
 
-            let inner_left = (rect.origin.x + stroke_width + 1.0).ceil() as u32;
-            let inner_right = (rect.origin.x + rect.size.width - stroke_width - 1.0) as u32;
-            let inner_top = (rect.origin.y + stroke_width + 1.0).ceil() as u32;
-            let inner_bottom = (rect.origin.y + rect.size.height - stroke_width - 1.0) as u32;
-            let (glyph_x, glyph_y) = (inner_top..inner_bottom)
-                .flat_map(|y| (inner_left..inner_right).map(move |x| (x, y)))
-                .find(|&(x, y)| pixel_at(&coverage, size, x, y) == [255; 4])
-                .expect("a fully covered glyph pixel inside the Outline border");
-            assert_eq!(
-                pixel_at(&background, size, glyph_x, glyph_y),
-                [0, 0, 0, 255]
-            );
-            let glyph = |rgba: &[u8]| pixel_at(rgba, size, glyph_x, glyph_y);
-            let halfway = |enabled: [u8; 4], backdrop: [u8; 4]| {
-                std::array::from_fn(|channel| {
-                    let sum = u16::from(enabled[channel]) + u16::from(backdrop[channel]);
-                    assert_eq!(sum % 2, 0, "channel {channel} needs an exact midpoint");
-                    (sum / 2) as u8
-                })
-            };
-            assert_eq!(glyph(&light_background), [254, 254, 254, 255]);
-            assert_eq!(glyph(&enabled_on_light), [0, 0, 0, 255]);
-            assert_eq!(
-                glyph(&disabled_on_light),
-                halfway(glyph(&enabled_on_light), glyph(&light_background)),
-                "disabled Outline glyph over the light backdrop"
-            );
-            assert_eq!(
-                glyph(&actual),
-                halfway(glyph(&enabled_on_black), glyph(&background)),
-                "disabled Outline glyph over black"
-            );
+                for level in [48u8, 224] {
+                    let gray = f32::from(level) / 255.0;
+                    let mut backdrop = Scene::new(viewport);
+                    backdrop.quad(Quad {
+                        rect: Rect::new(Point::new(0.0, 0.0), viewport),
+                        fill: Color::rgba(gray, gray, gray, 1.0),
+                        corner_radii: CornerRadii::all(0.0),
+                        stroke: None,
+                    });
+                    let background = read(&backdrop);
+                    let mut chrome = backdrop.clone();
+                    chrome.quad(*quad);
+                    let chrome = read(&chrome);
+                    let mut enabled_live = backdrop.clone();
+                    enabled_live
+                        .primitives
+                        .extend_from_slice(&enabled.primitives);
+                    let enabled_live = read(&enabled_live);
+                    backdrop.primitives.extend_from_slice(&disabled.primitives);
+                    let disabled_live = read(&backdrop);
+
+                    let mut solid = 0;
+                    let mut halo = 0;
+                    let mut chrome_pixels = 0;
+                    for (i, (((bg, on), off), chrome)) in background
+                        .chunks_exact(4)
+                        .zip(enabled_live.chunks_exact(4))
+                        .zip(disabled_live.chunks_exact(4))
+                        .zip(chrome.chunks_exact(4))
+                        .enumerate()
+                    {
+                        let sample = match coverage[i * 4 + 3] {
+                            255 if on != chrome => {
+                                solid += 1;
+                                "solid glyph"
+                            }
+                            1..=254 if on != chrome => {
+                                halo += 1;
+                                "halo only"
+                            }
+                            0 if on != bg => {
+                                chrome_pixels += 1;
+                                "chrome"
+                            }
+                            _ => "background",
+                        };
+                        for channel in 0..4 {
+                            let sum = u16::from(bg[channel]) + u16::from(on[channel]);
+                            let doubled = 2 * u16::from(off[channel]);
+                            // Scratch and live blends each round to UNORM bytes.
+                            // Allow one output byte for fractional coverage.
+                            let tolerance = if sample == "solid glyph" && sum % 2 == 0 {
+                                0
+                            } else {
+                                2
+                            };
+                            assert!(
+                                doubled.abs_diff(sum) <= tolerance,
+                                "{name} Outline on {level}, {sample} at ({}, {}), channel {channel}: disabled {}, expected {sum}/2 from backdrop {} and enabled {}",
+                                i % size as usize,
+                                i / size as usize,
+                                off[channel],
+                                bg[channel],
+                                on[channel],
+                            );
+                        }
+                    }
+                    assert!(
+                        solid > 0 && halo > 0 && chrome_pixels > 0,
+                        "{name} Outline on {level}: {solid} solid glyph, {halo} halo, {chrome_pixels} chrome pixels"
+                    );
+                }
+            }
         }
     }
 }

@@ -3531,9 +3531,13 @@ fn render_button(
     // directly into the Quad/Text below — the structural fix issue #533's
     // own "Corrected model" section proposes, over continuing to patch
     // `disabled_dim`/`disabled_stroke_color`'s per-primitive formulas.
-    // Every other caller (no capability, or simply not disabled) keeps
-    // painting `fill`/`stroke_color`/`label_color` exactly as before.
-    let use_layer = button.disabled && ctx.supports_disabled_layers;
+    // Encoded targets support an Outline layer as well. Keep the label and
+    // its bitmap halo together with the fill and stroke so a single opacity
+    // blend sees the live backdrop behind all of them.
+    let use_layer = button.disabled
+        && (ctx.supports_disabled_layers
+            || (ctx.blend_space == BlendSpace::SrgbDirect
+                && variant == ThemeButtonVariant::Outline));
     // #533 review round 2 (Finding 1): a disabled button with no layer
     // capability still needs a *correct* group opacity — including at the
     // fill/stroke AA inner transition, where `quad_color` (`ui_triangles.wgsl`)
@@ -3618,8 +3622,6 @@ fn render_button(
     } else {
         (fill, stroke_color)
     };
-    // A transparent fill lets the label blend over the live backdrop. Isolate
-    // the label so overlapping glyph coverage is composited before dimming.
     let use_label_layer = use_shader_group_opacity && base_fill.a <= 0.0;
     let text_color = if use_layer || use_label_layer {
         base_label
@@ -10673,41 +10675,8 @@ mod tests {
         );
     }
 
-    /// #533 review round 8: a disabled Outline button on the `SrgbDirect`
-    /// (no-layer-capability) path must get the shader group-opacity fix
-    /// (`render_button`'s own `use_shader_group_opacity`) even when a
-    /// custom theme's `stroke_width_hairline` is `0.0` — the review's own
-    /// reported bug was the *opposite*: that gate used to read the
-    /// unclamped `style.stroke_width` (`0.0` here), while the Quad it
-    /// gated still painted a real, visible 1px border (the emitted
-    /// `Stroke.width` is clamped to at least `1.0`), so the visible
-    /// border silently fell back to the old, buggy CPU-pre-dimmed colors
-    /// at its own antialiased inner edge. Asserts the *fixed* shape
-    /// directly: a `PushTransform`/`PopTransform` pair at
-    /// `DISABLED_CSS_ALPHA_FACTOR` around a Quad painted at the real
-    /// *enabled*-look `base_fill`/`base_stroke` colors (never the old
-    /// CPU-dimmed `fill`/`stroke_color`), with a real, visible (non-zero)
-    /// stroke width — the shape `use_shader_group_opacity` produces, and
-    /// the old, unfixed gate would have skipped entirely for this exact
-    /// theme.
     #[test]
-    fn disabled_outline_button_gets_the_shader_group_opacity_fix_even_with_a_zero_hairline_theme() {
-        let mut theme = WgpuTheme::default();
-        theme.tokens.spacing.stroke_width_hairline = 0.0;
-        let idle_style = theme.button_style(ThemeButtonVariant::Outline, ButtonSize::Default);
-        assert_eq!(
-            idle_style.stroke_width, 0.0,
-            "sanity: this test only exercises the reported regression if Outline's \
-             own stroke_width really does track the zeroed hairline token"
-        );
-        assert!(
-            idle_style.idle_stroke.a > 0.0,
-            "sanity: Outline's own idle_stroke must still be a visible color even \
-             though stroke_width is zero — this is exactly the mismatch the review \
-             found (a real border color, painted at a clamped non-zero width, \
-             gated by an unclamped zero width)"
-        );
-
+    fn encoded_disabled_outline_groups_enabled_chrome_and_label() {
         let disabled = CoreMikui::new().child(
             Button::new("Save")
                 .variant(ButtonVariant::Outline)
@@ -10716,212 +10685,44 @@ mod tests {
         );
         let registry = WgpuRendererRegistry::with_defaults();
         let text_system = BitmapTextSystem::new();
-        let options = WalkOptions {
-            viewport: Size::new(800.0, 600.0),
-            theme,
-            text_system: &text_system,
-            slug_font_id: None,
-            slug_font_id_bold: None,
-            slug_font_id_medium: None,
-            caret_visible: true,
-            focus_ring_fade_delta: 1.0,
-            scroll_offsets: &HashMap::new(),
-            hovered_node: None,
-            armed_node: None,
-            focused_node: None,
-            root_backdrop: None,
-            blend_space: BlendSpace::SrgbDirect,
-        };
-        let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
-
-        let primitives = &out.scene.primitives;
-        let push_at = primitives
-            .iter()
-            .position(|p| matches!(p, Primitive::PushTransform(_)))
-            .expect(
-                "the fixed gate must emit a PushTransform even with a zero \
-                 hairline theme — the old, unclamped gate would have skipped this \
-                 branch entirely here",
+        for mut theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+            // A zero hairline token still paints a one-pixel stroke.
+            theme.tokens.spacing.stroke_width_hairline = 0.0;
+            let style = theme.button_style_for_blend_space(
+                ThemeButtonVariant::Outline,
+                ButtonSize::Default,
+                BlendSpace::SrgbDirect,
+                theme.tokens.surface,
             );
-        let Primitive::PushTransform(transform) = &primitives[push_at] else {
-            unreachable!("position() already matched a PushTransform here");
-        };
-        assert_eq!(
-            transform.opacity, DISABLED_CSS_ALPHA_FACTOR,
-            "the group-opacity push must use the CSS disabled factor, not some \
-             other scale"
-        );
-        let pop_at = primitives
-            .iter()
-            .position(|p| matches!(p, Primitive::PopTransform))
-            .expect("every PushTransform must have a matching PopTransform");
-        assert!(
-            push_at < pop_at,
-            "PushTransform must precede its own PopTransform, not the reverse"
-        );
-
-        let quad = primitives[push_at + 1..pop_at]
-            .iter()
-            .find_map(|p| match p {
-                Primitive::Quad(q) => Some(*q),
-                _ => None,
-            })
-            .expect("the opacity-pushed span must carry the button's own Quad");
-        assert_eq!(
-            quad.fill, idle_style.idle_fill,
-            "inside the fix's own opacity scope, the Quad must paint the real \
-             *enabled*-look fill (base_fill), not a CPU-pre-dimmed one — the \
-             shader's own opacity scaling does the dimming"
-        );
-        let stroke = quad
-            .stroke
-            .expect("an Outline button's Quad must carry a Stroke");
-        assert_eq!(
-            stroke.color, idle_style.idle_stroke,
-            "inside the fix's own opacity scope, the Quad's stroke must paint the \
-             real *enabled*-look stroke color (base_stroke), not a CPU-pre-dimmed \
-             one"
-        );
-        assert!(
-            stroke.width > 0.0,
-            "the Quad must still paint a real, visible border even though the \
-             theme's own stroke_width is zero — got width {}",
-            stroke.width
-        );
-    }
-
-    #[test]
-    fn disabled_outline_button_isolates_its_label_when_its_fill_is_transparent() {
-        let theme = WgpuTheme::light();
-        let idle_style = theme.button_style(ThemeButtonVariant::Outline, ButtonSize::Default);
-        assert_eq!(
-            idle_style.idle_fill.a, 0.0,
-            "sanity: this test only exercises the fixed branch if light-theme \
-             Outline's own idle fill really is fully transparent"
-        );
-
-        let disabled = CoreMikui::new().child(
-            Button::new("Save")
-                .variant(ButtonVariant::Outline)
-                .on_press(|| {})
-                .disabled(true),
-        );
-        let registry = WgpuRendererRegistry::with_defaults();
-        let text_system = BitmapTextSystem::new();
-        let options = WalkOptions {
-            viewport: Size::new(800.0, 600.0),
-            theme,
-            text_system: &text_system,
-            slug_font_id: None,
-            slug_font_id_bold: None,
-            slug_font_id_medium: None,
-            caret_visible: true,
-            focus_ring_fade_delta: 1.0,
-            scroll_offsets: &HashMap::new(),
-            hovered_node: None,
-            armed_node: None,
-            focused_node: None,
-            root_backdrop: None,
-            blend_space: BlendSpace::SrgbDirect,
-        };
-        let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
-
-        let primitives = &out.scene.primitives;
-        let border_pop = primitives
-            .iter()
-            .position(|p| matches!(p, Primitive::PopTransform))
-            .expect("the border has its own opacity transform");
-        assert!(matches!(
-            &primitives[border_pop + 1..],
-            [Primitive::PushLayer(_), Primitive::Text(text), Primitive::PopLayer]
-                if text.style.color == idle_style.idle_label
-        ));
-    }
-
-    /// #533 review round 10 (Finding 1), the excluded case: a disabled
-    /// Outline button's label must stay on the old, separately CPU-dimmed
-    /// `label_color` — *not* join the Quad's opacity scope — when the
-    /// Quad's own fill is *not* fully transparent (dark-theme Outline:
-    /// `input_idle_fill_opacity` is `1.0` there, giving a real, non-zero
-    /// `idle_fill.a`). Painting the label a second time inside the same
-    /// scope in that case would double-dim it against the Quad's own
-    /// already-dimmed fill rather than the real backdrop — the same class
-    /// of bug #533 fixed at the fill/stroke boundary, one layer up; see
-    /// `render_button`'s own `text_color` doc for the closed-form error
-    /// this exclusion avoids introducing.
-    #[test]
-    fn disabled_outline_buttons_label_keeps_the_old_cpu_dimmed_path_when_its_fill_is_not_transparent(
-    ) {
-        let theme = WgpuTheme::dark();
-        let idle_style = theme.button_style(ThemeButtonVariant::Outline, ButtonSize::Default);
-        assert!(
-            idle_style.idle_fill.a > 0.0,
-            "sanity: this test only exercises the excluded branch if dark-theme \
-             Outline's own idle fill really is non-transparent"
-        );
-
-        let disabled = CoreMikui::new().child(
-            Button::new("Save")
-                .variant(ButtonVariant::Outline)
-                .on_press(|| {})
-                .disabled(true),
-        );
-        let registry = WgpuRendererRegistry::with_defaults();
-        let text_system = BitmapTextSystem::new();
-        let options = WalkOptions {
-            viewport: Size::new(800.0, 600.0),
-            theme,
-            text_system: &text_system,
-            slug_font_id: None,
-            slug_font_id_bold: None,
-            slug_font_id_medium: None,
-            caret_visible: true,
-            focus_ring_fade_delta: 1.0,
-            scroll_offsets: &HashMap::new(),
-            hovered_node: None,
-            armed_node: None,
-            focused_node: None,
-            root_backdrop: None,
-            blend_space: BlendSpace::SrgbDirect,
-        };
-        let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
-
-        let primitives = &out.scene.primitives;
-        let push_at = primitives
-            .iter()
-            .position(|p| matches!(p, Primitive::PushTransform(_)))
-            .expect("the Quad's own opacity scope must still exist (its fill is transparent-or-not-irrelevant to that gate)");
-        let pop_at = primitives
-            .iter()
-            .position(|p| matches!(p, Primitive::PopTransform))
-            .expect("every PushTransform must have a matching PopTransform");
-        assert!(
-            primitives[push_at + 1..pop_at]
-                .iter()
-                .find_map(|p| match p {
-                    Primitive::Text(_) => Some(()),
-                    _ => None,
-                })
-                .is_none(),
-            "the label must NOT join the opacity scope when the fill is \
-             non-transparent — it must stay a separate draw outside it, on the \
-             old CPU-dimmed path, to avoid double-dimming against the Quad's \
-             own already-dimmed fill"
-        );
-        let text_style = primitives[..push_at]
-            .iter()
-            .chain(primitives[pop_at + 1..].iter())
-            .find_map(|p| match p {
-                Primitive::Text(t) => Some(t.style),
-                _ => None,
-            })
-            .expect("the label must still be painted, just outside the scope");
-        assert_ne!(
-            text_style.color, idle_style.idle_label,
-            "outside the scope, the label must stay on the old CPU-pre-dimmed \
-             label_color, not the real undimmed base_label (which would paint \
-             at full, undimmed brightness with no opacity scope around it)"
-        );
+            let options = WalkOptions {
+                viewport: Size::new(800.0, 600.0),
+                theme,
+                text_system: &text_system,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &HashMap::new(),
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::SrgbDirect,
+            };
+            let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
+            let [Primitive::PushLayer(layer), Primitive::Quad(quad), Primitive::Text(text), Primitive::PopLayer] =
+                out.scene.primitives.as_slice()
+            else {
+                panic!("expected one layer around the Outline quad and label");
+            };
+            assert_eq!(layer.rect, quad.rect.union(text.rect));
+            assert_eq!(quad.fill, style.idle_fill);
+            let stroke = quad.stroke.expect("Outline stroke");
+            assert_eq!(stroke.color, style.idle_stroke);
+            assert_eq!(stroke.width, 1.0);
+            assert_eq!(text.style.color, style.idle_label);
+        }
     }
 
     /// #294 acceptance criterion: `mikui-wgpu`'s real pointer hover feeds
