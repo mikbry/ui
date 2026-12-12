@@ -142,6 +142,24 @@
     const result = document.querySelector('#result');
     const params = new URLSearchParams(location.search);
 
+    // #672 round 4 review: this fixture's canvas pane's real Tab-stop
+    // count, used by `?testTabEscape=1`/`?testTabOutAndBackIn=1` below.
+    // `crates/web/src/canvas.rs`'s own `focus_order`/`is_focusable` —
+    // deliberately narrower than native's `custom_is_focus_targetable`,
+    // see that function's own doc — admits exactly: the three enabled
+    // `TextField`s, the trailing non-empty `ScrollArea` (#495, 4 stops
+    // total), `"alert_dialog_trigger"` (round 3, 5th stop), and now
+    // `"disclosure_trigger"` (this round) for all 4 Collapsible/
+    // Accordion triggers (every trigger is a real Tab stop whether its
+    // own content is open or closed — only the *content* is ever
+    // hidden), for 9 total. `"context_menu_trigger"`/
+    // `"hover_card_trigger"`/`"command_query"`/`"input_otp"` stay out of
+    // that allow-list (same doc, pre-existing debt), so they contribute
+    // none. Keep this in sync with `focus_order`'s own allow-list if it
+    // changes again — a `canvas.focus()` plus this many forward Tabs
+    // completes the cycle, and one more escapes it.
+    const REAL_TAB_STOP_COUNT = 9;
+
     // #518: `#result` is out of flow (`position: absolute`, see the
     // `#429`/`#518` comments above) so it has no normal in-flow way to
     // land at the mounted content's own bottom edge the way shadcn.html's
@@ -570,16 +588,12 @@
         }
 
         // `?testTabEscape=1` (webgpu-smoke.mjs only, #423 review,
-        // stop count updated by #495): the keyboard-trap regression.
-        // This fixture's canvas pane has exactly four real Tab stops —
-        // the three enabled `TextField`s (every `Button` here is
-        // decorative, see `fn buttons()`'s own doc) plus `fn
-        // scroll_area()`'s own non-empty `ScrollArea`, now a Tab stop in
-        // its own right (#495) and last in document order, after the
-        // input row. `canvas.focus()` (which, per `on_canvas_focus`,
-        // already lands on the first of the four) plus four more forward
-        // Tabs then move to the second, to the third, to the fourth (the
-        // cycle's end), and that fourth Tab must NOT wrap back to the
+        // stop count updated by #495, then again by #672 round 4 — see
+        // `REAL_TAB_STOP_COUNT`'s own comment above): the keyboard-trap
+        // regression. `canvas.focus()` (which, per `on_canvas_focus`,
+        // already lands on the first stop) plus `REAL_TAB_STOP_COUNT - 1`
+        // more forward Tabs then walks every remaining stop to the
+        // cycle's end, and one Tab past that must NOT wrap back to the
         // first: `CanvasApp::apply_tab_press` must decline to claim it,
         // so `event.prevent_default()` is never called and
         // `dispatchEvent` reports the event as *not* prevented (`true`),
@@ -597,12 +611,11 @@
           const tab = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
             key: 'Tab', bubbles: true, cancelable: true,
           }));
-          const secondStopNotPrevented = tab();
-          const thirdStopNotPrevented = tab();
-          const fourthStopNotPrevented = tab();
+          const withinCycle = [];
+          for (let i = 0; i < REAL_TAB_STOP_COUNT - 1; i++) withinCycle.push(tab());
           const pastLastStopNotPrevented = tab();
           document.documentElement.dataset.tabEscapeConsumedWithinCycle =
-            String(!secondStopNotPrevented && !thirdStopNotPrevented && !fourthStopNotPrevented);
+            String(withinCycle.every((notPrevented) => !notPrevented));
           document.documentElement.dataset.tabEscapeNotConsumedPastLastStop =
             String(pastLastStopNotPrevented);
         }
@@ -616,9 +629,9 @@
         // lost focus sits after the canvas), without needing the browser's
         // own Shift+Tab focus-order traversal itself (unreliable to drive
         // synthetically). `on_canvas_focus` must read this as a backward
-        // arrival and land on the *last* of this fixture's four Tab
-        // stops (#495: the trailing `ScrollArea`, not a `TextField`, is
-        // now the last one), not the first: a single Shift+Tab from
+        // arrival and land on the *last* of this fixture's real Tab
+        // stops (see `REAL_TAB_STOP_COUNT`'s own comment above for what
+        // that currently is and why), not the first: a single Shift+Tab from
         // there is still mid-cycle (not yet `at_tab_cycle_boundary`), so
         // it must be consumed — `dispatchEvent` returning `false` is
         // the proof. Were
@@ -654,8 +667,9 @@
         // every subsequent forward Tab, permanently trapping forward
         // progress at the last stop — the opposite of what #423's
         // original keyboard-trap fix was for. So (stop count updated by
-        // #495, now four — see `?testTabEscape=1` above): Tab to the
-        // fourth stop, Tab again (escapes, not consumed), simulate
+        // #495, then again by #672 round 4 — see `REAL_TAB_STOP_COUNT`'s
+        // own comment above): Tab all the way to the last stop, Tab
+        // again (escapes, not consumed), simulate
         // "focus returned with nothing before it" via a direct
         // `blur()`/`focus()` pair (indistinguishable, from here, from a
         // real window-switch return), then Tab once more — current,
@@ -667,9 +681,7 @@
             key: 'Tab', bubbles: true, cancelable: true,
           }));
           canvas.focus();
-          tab();
-          tab();
-          tab();
+          for (let i = 0; i < REAL_TAB_STOP_COUNT - 1; i++) tab();
           const escapedNotPrevented = tab();
           canvas.blur();
           canvas.focus();
@@ -690,7 +702,10 @@
         // wrong — this page has no scroll chrome of its own, see this
         // file's wheel-consumption checks above). Three forward Tabs from
         // `canvas.focus()` land on the fourth stop (the `ScrollArea`
-        // itself, same as `?testTabEscape=1` above). `debug_scroll_offset_
+        // itself) — still true regardless of `REAL_TAB_STOP_COUNT`'s own
+        // growth above, since every later-joining stop (see that
+        // constant's own comment) sits later in document order, after
+        // the `ScrollArea`, not before it. `debug_scroll_offset_
         // sum()` (test-only, see that function's own doc) is this
         // fixture's only live `ScrollArea`'s offset, so it stands in for
         // the pixel-unreliable WebGPU canvas the same way `?testWheel=…`'s

@@ -626,13 +626,16 @@ try {
   }
 
   // 10. No keyboard trap at the Tab cycle's boundary (`?testTabEscape=1`,
-  // #423 review, stop count updated by #495, see webgpu.html's own
-  // comment): this fixture's canvas pane has exactly four real Tab stops
-  // (the three `TextField`s plus the trailing `ScrollArea` itself). A
-  // fresh `canvas.focus()` lands on the first (per check 9); four more
-  // forward Tabs then move to the second, third, and fourth (the cycle's
-  // end), and the fourth Tab must not wrap back to the first —
-  // `apply_tab_press` must decline to consume that fourth Tab (no
+  // #423 review, stop count updated by #495, then again by #672 round
+  // 4 — see webgpu.html's own `REAL_TAB_STOP_COUNT` comment): this
+  // fixture's canvas pane's real Tab-stop count grew again once
+  // Collapsible/Accordion triggers joined Tab order this round, so
+  // webgpu.html measures it into a shared constant rather than this
+  // file hand-counting it a second time. A fresh `canvas.focus()` lands
+  // on the first (per check 9); `REAL_TAB_STOP_COUNT - 1` more forward
+  // Tabs then walk every remaining stop to the cycle's end, and the
+  // next Tab past that must not wrap back to the first —
+  // `apply_tab_press` must decline to consume that Tab (no
   // `event.prevent_default()`), so a real browser's own default Tab
   // action can move focus off the canvas instead of cycling forever.
   // `dispatchEvent`'s own return value (`true` unless `preventDefault()`
@@ -645,7 +648,7 @@ try {
     }
     const consumedWithinCycle = dataAttr(dom, 'tab-escape-consumed-within-cycle');
     if (consumedWithinCycle !== 'true') {
-      throw new Error(`expected the second, third, and fourth Tab (still within the 4-stop cycle) to be consumed, got data-tab-escape-consumed-within-cycle="${consumedWithinCycle}"\n${dom}`);
+      throw new Error(`expected every Tab still within the cycle to be consumed, got data-tab-escape-consumed-within-cycle="${consumedWithinCycle}"\n${dom}`);
     }
     const notConsumedPastLastStop = dataAttr(dom, 'tab-escape-not-consumed-past-last-stop');
     if (notConsumedPastLastStop !== 'true') {
@@ -661,8 +664,8 @@ try {
   // backward Shift+Tab-in — a `FocusEvent` carries no Shift-key state of
   // its own. A single Shift+Tab after that arrival being *consumed*
   // (`dispatchEvent` returning `false`) is only possible if it actually
-  // landed on the last of this fixture's four Tab stops (#495: the
-  // trailing `ScrollArea`, not a `TextField`), not the first.
+  // landed on the last of this fixture's real Tab stops (see
+  // webgpu.html's own `REAL_TAB_STOP_COUNT` comment), not the first.
   {
     const dom = await dumpDom(chrome, `${base}?testTabInBackward=1`);
     if (smokeState(dom) !== 'pass') {
@@ -693,7 +696,7 @@ try {
     }
     const escaped = dataAttr(dom, 'tab-out-and-back-in-escaped');
     if (escaped !== 'true') {
-      throw new Error(`expected the third forward Tab to escape the cycle (not be consumed), got data-tab-out-and-back-in-escaped="${escaped}"\n${dom}`);
+      throw new Error(`expected the forward Tab past the last stop to escape the cycle (not be consumed), got data-tab-out-and-back-in-escaped="${escaped}"\n${dom}`);
     }
     const reentryConsumed = dataAttr(dom, 'tab-out-and-back-in-reentry-consumed');
     if (reentryConsumed !== 'true') {
@@ -742,7 +745,7 @@ try {
   // sentinel itself) -- no cross-frame introspection needed at all. Both
   // assertions run off the same arrival: a Shift+Tab immediately after
   // must re-escape (boundary, proving this landed on the *first* of this
-  // fixture's four stops, not some middle one), and a plain Tab right
+  // fixture's real Tab stops, not some middle one), and a plain Tab right
   // after that must still be consumed (still mid-cycle) -- a dispatched
   // `keydown` that isn't consumed never actually moves real DOM focus for
   // a synthetic event, so the first assertion doesn't disturb the second.

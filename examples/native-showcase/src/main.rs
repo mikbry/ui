@@ -380,9 +380,12 @@ mod tests {
             assert!(matches!(fallback.kind, NodeKind::Text(_)));
         }
 
-        // #582: Collapsible is composition over View/Button — one open
-        // trigger (trigger + content = 2 children), one closed trigger
-        // (trigger only = 1 child).
+        // #672 round 4: Collapsible's content is now always present in
+        // the tree (toggled via the "hidden" class, not structurally
+        // added/removed — see `mikui_core::components::disclosure`'s own
+        // doc for why), so both an open and a closed Collapsible lower
+        // to the same trigger-plus-content shape; only the content's own
+        // `resolved.hidden` differs.
         let collapsible_row = app.tree().get(wrapper.children[12]).unwrap();
         assert_eq!(collapsible_row.children.len(), 2, "two collapsibles");
         let open_collapsible = app.tree().get(collapsible_row.children[0]).unwrap();
@@ -392,18 +395,58 @@ mod tests {
             "open: trigger + content"
         );
         let closed_collapsible = app.tree().get(collapsible_row.children[1]).unwrap();
-        assert_eq!(closed_collapsible.children.len(), 1, "closed: trigger only");
+        assert_eq!(
+            closed_collapsible.children.len(),
+            2,
+            "closed: trigger + content (content hidden, not absent)"
+        );
+        // The child-count assertions above no longer tell open from
+        // closed by shape alone (#672 round 4 review) — assert the
+        // actual `resolved.hidden` difference the comment above claims.
+        assert!(
+            !app.tree()
+                .get(open_collapsible.children[1])
+                .unwrap()
+                .resolved
+                .hidden,
+            "open collapsible's content must not be hidden"
+        );
+        assert!(
+            app.tree()
+                .get(closed_collapsible.children[1])
+                .unwrap()
+                .resolved
+                .hidden,
+            "closed collapsible's content must be hidden"
+        );
 
-        // #582: Accordion, same composition shape — one item open
-        // (trigger + content), one closed (trigger only): 3 children on
-        // the accordion's own View wrapper.
+        // #672 round 4: Accordion, same composition shape — every item's
+        // content is always present too, so both the open and the closed
+        // item contribute trigger + content: 4 children on the
+        // accordion's own View wrapper, not 3.
         let accordion_row = app.tree().get(wrapper.children[13]).unwrap();
         assert_eq!(accordion_row.children.len(), 1, "one Accordion in the row");
         let accordion = app.tree().get(accordion_row.children[0]).unwrap();
         assert_eq!(
             accordion.children.len(),
-            3,
-            "open item's trigger + content, closed item's trigger"
+            4,
+            "open item's trigger + content, closed item's trigger + content"
+        );
+        assert!(
+            !app.tree()
+                .get(accordion.children[1])
+                .unwrap()
+                .resolved
+                .hidden,
+            "first (open) accordion item's content must not be hidden"
+        );
+        assert!(
+            app.tree()
+                .get(accordion.children[3])
+                .unwrap()
+                .resolved
+                .hidden,
+            "second (closed) accordion item's content must be hidden"
         );
 
         // #582: Pagination, same composition shape — Previous + 5 page

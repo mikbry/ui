@@ -40,6 +40,12 @@ web-sys = { workspace = true, features = [
     "EventTarget",
     "DomTokenList",
     "HtmlCollection",
+    # `Element::query_selector_all` (#672 round 4, browser-test-only) —
+    # `crates/web/tests/disclosure_dom.rs`'s own `disclosure_triggers`
+    # helper finds every mounted trigger button in one call; its return
+    # type is a `NodeList`, not `web_sys`'s already-enabled
+    # `HtmlCollection`.
+    "NodeList",
     "CssStyleDeclaration",
     "Node",
     # `Document::create_text_node` (#672 round 4) — `render_disclosure_
