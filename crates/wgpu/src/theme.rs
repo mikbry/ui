@@ -421,6 +421,47 @@ fn elevation_shadow_color(surface: Color, alpha: f32) -> Color {
     }
 }
 
+/// Theme-aware color for the floating panel / glass panel / toast shadow
+/// (#463) — the sibling of [`elevation_shadow_color`] for `tokens.shadow`.
+///
+/// Light `surface`: the token's own black at `alpha`, verbatim. Dark
+/// `surface`: a **white** overlay (a black halo over near-black is
+/// invisible — real GPU readback of the old token over the default dark
+/// `surface` was byte-identical to the background on every row).
+///
+/// Unlike `card_shadow`, this token needs none of
+/// [`elevation_shadow_color`]'s near-zero dark calibration: that function's
+/// ceiling exists because `card_fill` is only 92% opaque and composites
+/// *over* the shadow's own fill, so a halo as bright as the card ties it.
+/// A panel / glass / toast fill is painted over the same `surface` the
+/// shadow sits on, and panel + toast fills are fully opaque, so there is
+/// no such coupling and the halo can be a real, readable tonal lift.
+///
+/// `DARK_NOMINAL_ALPHA` is the *display-space* (CSS-style) white alpha at
+/// full coverage for the reference token alpha `0.38`
+/// (`floating_shadow_tokens`); scaled linearly by `alpha / 0.38` so
+/// `alpha == 0.0` still disables the shadow. It is converted to this
+/// renderer's linear blend via [`linear_alpha_for_srgb_blend`] (#433) and
+/// divided by `emit_shadow`'s `0.6` blur-opacity fudge, like
+/// [`elevation_shadow_color`]. With blur 24 the edge coverage is about
+/// one half, so the halo peaks near `surface + ~0.03` display luminance
+/// at the panel edge and fades out over the blur extent. Measured with
+/// real GPU readback in `card_shadow_vector_gpu.rs`
+/// (`floating_shadow_is_measurably_visible_on_dark_*`).
+fn floating_shadow_color(surface: Color, alpha: f32) -> Color {
+    let luma = 0.2126 * surface.r + 0.7152 * surface.g + 0.0722 * surface.b;
+    if luma < 0.5 {
+        const DARK_NOMINAL_ALPHA: f32 = 0.09;
+        const REFERENCE_ALPHA: f32 = 0.38;
+        let nominal = (DARK_NOMINAL_ALPHA * (alpha / REFERENCE_ALPHA)).clamp(0.0, 1.0);
+        let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
+        let linear = linear_alpha_for_srgb_blend(white, surface, nominal);
+        Color::rgba(1.0, 1.0, 1.0, (linear / 0.6).min(1.0))
+    } else {
+        Color::rgba(0.0, 0.0, 0.0, alpha)
+    }
+}
+
 /// Glass panel/sheet chrome (#187): a translucent, backdrop-blurred panel
 /// with a solid-color fallback for "reduce transparency" and low-quality
 /// mode. Carries both the blur-mode tint and the fallback's opaque fill —
@@ -1532,7 +1573,7 @@ impl WgpuTheme {
                 color: self.tokens.border,
                 width: self.tokens.spacing.stroke_width_hairline,
             },
-            shadow: self.tokens.shadow,
+            shadow: self.floating_shadow(),
             corner_radius: self.tokens.spacing.radius_panel,
             padding: Insets::all(self.tokens.spacing.padding_panel),
         }
@@ -1564,6 +1605,19 @@ impl WgpuTheme {
         }
     }
 
+    /// #463: `tokens.shadow` (panel / glass panel / toast) with its hue
+    /// re-derived from `tokens.surface`'s own luma, exactly like
+    /// [`Self::card_elevated`] does for `card_shadow` (#442) — a literal
+    /// black halo is structurally invisible over a near-black `surface`.
+    /// Only `color.a`, `blur_radius`, `spread` and the offsets are taken
+    /// from the token verbatim; see `floating_shadow_color`.
+    fn floating_shadow(&self) -> ShadowStyle {
+        ShadowStyle {
+            color: floating_shadow_color(self.tokens.surface, self.tokens.shadow.color.a),
+            ..self.tokens.shadow
+        }
+    }
+
     /// Baseline panel chrome (inspector, explorer, hint bar, toolbar, and
     /// other surface containers). Callers override padding / corner_radius as
     /// needed.
@@ -1574,7 +1628,7 @@ impl WgpuTheme {
                 color: self.tokens.border,
                 width: self.tokens.spacing.stroke_width_hairline,
             },
-            shadow: self.tokens.shadow,
+            shadow: self.floating_shadow(),
             corner_radius: self.tokens.spacing.radius_panel_roomy,
             padding: Insets::all(self.tokens.spacing.padding_panel_roomy),
         }
@@ -1591,7 +1645,7 @@ impl WgpuTheme {
                 color: self.tokens.border,
                 width: self.tokens.spacing.stroke_width_hairline,
             },
-            shadow: self.tokens.shadow,
+            shadow: self.floating_shadow(),
             corner_radius: self.tokens.spacing.radius_panel_roomy,
             padding: Insets::all(self.tokens.spacing.padding_panel_roomy),
             blur_radius: self.tokens.spacing.blur_radius_glass,
@@ -2767,7 +2821,7 @@ impl WgpuTheme {
             label_color,
             corner_radius: self.tokens.spacing.radius_card,
             padding: Insets::symmetric(12.0, 8.0),
-            shadow: self.tokens.shadow,
+            shadow: self.floating_shadow(),
             label_style: TextStyle {
                 color: label_color,
                 ..self.body_style()
@@ -3650,6 +3704,44 @@ mod tests {
         for (shadow, token) in shadows.iter().zip(theme.tokens.card_shadow.iter()) {
             assert_eq!(shadow.color, Color::rgba(0.0, 0.0, 0.0, token.color.a));
         }
+    }
+
+    /// #463: panel/glass-panel/toast shadows share `tokens.shadow` and must
+    /// be theme-aware like `card_elevated`'s: white overlay on a dark
+    /// surface, literal black (token verbatim) on a light one.
+    #[test]
+    fn floating_shadow_is_theme_aware_for_panel_glass_and_toast() {
+        let dark = WgpuTheme::dark();
+        let token = dark.tokens.shadow;
+        let expected = floating_shadow_color(dark.tokens.surface, token.color.a);
+        assert!(
+            expected.a > 0.01,
+            "dark floating shadow must be a real overlay, got {}",
+            expected.a
+        );
+        assert_eq!((expected.r, expected.g, expected.b), (1.0, 1.0, 1.0));
+        for s in [
+            dark.panel_style().shadow,
+            dark.panel_compact().shadow,
+            dark.glass_panel_style().shadow,
+            dark.toast_style(ToastVariant::Info).shadow,
+        ] {
+            assert_eq!(s.color, expected);
+            assert_eq!(s.blur_radius, token.blur_radius);
+            assert_eq!(s.spread, token.spread);
+        }
+        let light = WgpuTheme::light();
+        for s in [
+            light.panel_style().shadow,
+            light.panel_compact().shadow,
+            light.glass_panel_style().shadow,
+            light.toast_style(ToastVariant::Info).shadow,
+        ] {
+            assert_eq!(s, light.tokens.shadow);
+        }
+        let mut off = WgpuTheme::dark();
+        off.tokens.shadow.color.a = 0.0;
+        assert_eq!(off.panel_style().shadow.color.a, 0.0);
     }
 
     /// Post-#465 regression (independent review, fast-follow): the dark
