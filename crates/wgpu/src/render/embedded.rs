@@ -892,22 +892,6 @@ impl EmbeddedRenderer {
                         }
                     }
                 }
-                RenderCommand::Backdrop(_) => {
-                    // Real backdrop blur (#187) is still not wired into the
-                    // embedded path (see the module docs) — flush any open
-                    // triangle run (same lane-flush invariant as the arms
-                    // above) and silently skip the backdrop primitive
-                    // itself, the same no-op this renderer has always given
-                    // it.
-                    if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(
-                            open,
-                            clip_stack.last().copied(),
-                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
-                            transform_stack.last().copied(),
-                        ));
-                    }
-                }
                 RenderCommand::Image(_) => {
                     // `Image` (#321) *is* wired into the embedded path,
                     // unlike `Backdrop` just above — same lane-flush
@@ -960,11 +944,9 @@ impl EmbeddedRenderer {
                         });
                     }
                 }
-                RenderCommand::Shadow(_) => {
-                    // Unlike `Image`/`Backdrop` just above, `Shadow` (#481
-                    // round 8) *is* wired into the embedded path — same
-                    // lane-flush invariant as the `SlugGlyphs`/`VectorPath`
-                    // arms above.
+                RenderCommand::Shadow(_) | RenderCommand::Backdrop(_) => {
+                    // Embedded rendering skips blur but still draws a glass
+                    // panel's shadow, in the same order as a plain shadow.
                     if let Some(open) = pending_triangles.take() {
                         lane_draws.extend(make_triangles(
                             open,
