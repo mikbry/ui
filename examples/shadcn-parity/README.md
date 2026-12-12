@@ -43,9 +43,11 @@ that path does and doesn't cover yet.
 
 ## Catalogue coverage index (#276)
 
-Source audit at `86db6d4c` (2026-12-12), for the existing public
+Historical source audit at `86db6d4c` (2026-12-12, before #687 and #689),
+documented in `c720a130`, for the existing public
 [tracker #276](https://github.com/mikbry/ui/issues/276). The table records
-feature coverage. The visual oracle measures selected rendering states.
+feature coverage at that snapshot, with a verified main update below.
+The visual oracle measures selected rendering states.
 WGPU, DOM and console are ADR 0013's three backends. WebGPU canvas shares
 WGPU's walker and has its own input dispatcher.
 
@@ -58,8 +60,9 @@ this table uses the same fixed reference as the visual fixture, rather
 than claiming to cover every current addition.
 
 `Yes` means a shared builder lowers to `AppTree` and the backend renders
-and handles its supported interaction. `Partial` requires the qualification
-in the row or notes below. `None` means no integrated catalogue component
+and handles its supported interaction. `Partial` means an integrated
+component or recipe with the limitation stated in the row or notes below.
+`None` means no integrated catalogue component
 was found; a headless state machine or drawing helper alone does not count.
 Shared components need not each have a dedicated `NodeKind`: registered
 `Custom` types and compositions of existing nodes also count.
@@ -79,10 +82,10 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | alert-dialog | `AlertDialog` (#672), in-flow modal content | Partial | Partial | Partial | Partial |
 | hover-card | `HoverCard` (#672), labelled trigger and in-flow content | Partial | Partial | Partial | Partial |
 | table | `Table`, `TableSection`, `TableRow`, `TableCell` (#274) | Yes | Yes | Yes | Yes |
-| dropdown-menu, combobox, popover | Headless `Dropdown`/`Combobox`, `PopoverState`, `OverlayStack`/`OverlayBinding`; host composition | Partial | Partial | Partial | Partial |
-| menubar | `MenuList` is a flat-list building block | Partial | Partial | Partial | Partial |
-| dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives | Partial | Partial | Partial | Partial |
-| progress, sonner, toast | WGPU `progress_bar`/`toast_stack` helpers | Partial | None | Partial | None |
+| dropdown-menu, combobox, popover | Headless `Dropdown`/`Combobox`, `PopoverState`, `OverlayStack`/`OverlayBinding`; host composition only | None | None | None | None |
+| menubar | `MenuList` is a flat-list building block, not a Menubar | None | None | None | None |
+| dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
+| progress, sonner, toast | WGPU `progress_bar`/`toast_stack` helpers; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
 | attachment, bubble, button-group, chart, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
 | Data Table (recipe) | Basic `Table` exists; sorting/filtering/selection/paging orchestration is caller work | Partial | Partial | Partial | Partial |
@@ -91,6 +94,37 @@ Shared components need not each have a dedicated `NodeKind`: registered
 
 Qualifications and evidence:
 
+- **Verified main update (2026-12-12):** merged
+  [#687](https://github.com/mikbry/ui/pull/687) (`f72ef830`) aligns WGPU
+  Destructive/Ghost Button hover colors in both themes and makes the
+  canvas fixture's Keyboard focus button actionable. Its conformance tests
+  cover hover/held colors; canvas tests and browser smoke cover forward /
+  reverse Tab order and keyboard activation. Merged
+  [#689](https://github.com/mikbry/ui/pull/689) (`0940e32b`) adds
+  `Text::from_markup` inline formatting for host-sanitized markup in DOM
+  and embedded WGPU, with DOM inline tests and WGPU layout/paint tests.
+  These changes retain Button's `Yes` and Typography's `Partial`: a safe
+  inline subset is not a complete typography recipe suite. This update
+  verifies merged source and test coverage; it does not claim a fresh
+  backend test run or change other rows to reflect in-flight PRs.
+- **Building blocks excluded from component coverage:** shared headless
+  [Dropdown](../../crates/core/src/headless/dropdown.rs) and
+  [Combobox](../../crates/core/src/headless/combobox.rs), plus
+  [PopoverState / overlay bindings](../../crates/core/src/overlay.rs),
+  require host composition on all four backend paths. The shared
+  [MenuList builder](../../crates/core/src/components/menu_list.rs) lowers
+  a flat selection list; its backend renderers do not make it a Menubar.
+  WGPU has [dialog](../../crates/wgpu/src/components/dialog.rs),
+  [tooltip](../../crates/wgpu/src/components/tooltip.rs),
+  [progress](../../crates/wgpu/src/components/progress_bar.rs) and
+  [toast](../../crates/wgpu/src/components/toast.rs) scene helpers.
+  Its registered `tooltip` renderer also requires caller-owned visibility
+  and anchor geometry; there is no shared Tooltip builder/interaction.
+  Canvas shares that registry/walker, but does not thereby integrate the
+  host scene helpers into catalogue components. DOM and console likewise
+  have no integrated equivalents for these entries. Thus all nine entries
+  are `None` per backend; the helpers, headless tests and overlay
+  conformance remain evidence of reusable building blocks.
 - **Shared source and dispatch:** [builders](../../crates/core/src/components/mod.rs),
   [runtime node kinds](../../crates/runtime/src/tree.rs),
   [WGPU built-in registry](../../crates/wgpu/src/bridge.rs),
@@ -158,7 +192,7 @@ Qualifications and evidence:
   [DOM cell tests](../../crates/web/tests/table_cells.rs), WGPU walker tests,
   and console `a_table_row_shows_toggle_slider_segmented_select_and_image_content_not_blank_cells`.
   This does not ship a full Data Table recipe or virtualized rows;
-  [#690](https://github.com/mikbry/ui/pull/690) remains unmerged.
+  [#690](https://github.com/mikbry/ui/pull/690) was unmerged at the snapshot.
 
 ### Example and verification routes
 
