@@ -2159,19 +2159,65 @@ pub(crate) fn card_ambient_foreground(resolved: &ResolvedStyle, theme: &WgpuThem
 /// rendered pixels, shadow included, at the real descendant's real
 /// position, every time — see `render::disabled_layer`'s own doc.
 ///
+/// #533 review round 7: a shadow layer's own `color.a` is never what
+/// actually paints — `render::shadow::tessellate_shadow` scales every
+/// shadow's alpha by a flat `0.6` blur-opacity fudge before it reaches the
+/// GPU (`render::shadow`'s own `effective_alpha = shadow.color.a * 0.6`
+/// doc, `components::shadow::emit_shadow`'s original fudge, preserved
+/// verbatim through every later rewrite — `theme.rs`'s
+/// `elevation_shadow_color` already has to *undo* this exact factor for
+/// its own, unrelated reason). This function folded `layer.color` in at
+/// its raw, pre-fudge alpha, so it predicted a strictly *darker* ambient
+/// than what the renderer actually paints underneath the card — the
+/// review's own worked example measured this as a disabled black
+/// descendant resolving to 0.4525 here against the renderer's real 0.4709.
+/// Scaling each layer's alpha by the same `0.6` before compositing is what
+/// fixes it; see this function's own tests for the exact match this gives
+/// against the review's worked example.
+///
+/// Folds both `card_elevated()` shadow layers into `inherited` as flat,
+/// full-coverage composites — the same shape `card_fill` itself already
+/// gets — before compositing `card_fill` on top. This is a deliberate
+/// **approximation**, not an exact fix: a real drop shadow is a blurred,
+/// offset, spatially-varying effect (strongest in a thin band near the
+/// card's edge, fading to ~nothing well inside the interior), while this
+/// function returns one `Color` for the WHOLE subtree, inherited uniformly
+/// by every descendant regardless of where in the card it actually sits —
+/// the same single-scalar-ambient shape [`view_ambient_background`] and
+/// every other `*_ambient_background` helper here share, which has no hook
+/// to re-derive per descendant position. A *correct*, per-position fix
+/// would need to thread each descendant's own rect (relative to the card's)
+/// down to wherever it resolves its own backdrop — architecturally a much
+/// larger change than #533's own border-blend-space scope, not attempted
+/// here (no caller of this function, or of
+/// [`WgpuRenderCtx::current_background`] generally, carries a descendant's
+/// position at the point the ambient value is set — `render_card` computes
+/// this once, before `walk_children` even begins, so no child's rect exists
+/// yet to scale by). The native windowed path doesn't share this
+/// limitation at all: its offscreen-layer compositor (#533) snapshots real
+/// rendered pixels, shadow included, at the real descendant's real
+/// position, every time — see `render::disabled_layer`'s own doc.
+///
 /// Verified against the #533 review's own worked example
-/// (`card_ambient_background_matches_the_533_review_worked_example_within_its_documented_error_bound`,
+/// (`card_ambient_background_matches_the_533_review_worked_example_exactly`,
 /// below): a 50%-opaque white `card_fill` over a white page, with this
 /// theme's real `card_shadow` tokens (two layers, black at 0.1 alpha
-/// each), should make a disabled opaque-black descendant resolve to
-/// ≈0.4709 (the review's own figure) — this flat fold instead gives
-/// ≈0.4525, a ~0.018 (≈2%) undercorrection versus that specific
-/// near-edge-equivalent figure, because treating the shadow as full-
-/// strength everywhere under the card (this function's own
-/// simplification) still isn't the same as sampling where the review's
-/// number was actually taken from. Closer than the pre-#533 behavior
-/// (ignoring the shadow entirely, which resolves to 0.5 — a ~0.029/6%
-/// error) in every case the shadow matters at all, never exact.
+/// each), makes a disabled opaque-black descendant resolve to exactly
+/// 0.4709 (the review's own figure) once the `0.6` blur-opacity fudge
+/// above is applied — not merely close to it. That this flat-fold
+/// approximation lands *exactly* on the review's figure for this specific
+/// worked example, despite the real per-position spatial variation this
+/// function's own doc above says it can't model, is not a contradiction:
+/// the round 7 review's own figure was itself derived under the same
+/// "uniform full-coverage shadow under the whole card" assumption this
+/// function makes (its repro explicitly treats the shadow as full-strength
+/// everywhere under the card, the same simplification), so the two match
+/// bit-for-bit once the only remaining discrepancy — the missing `0.6`
+/// fudge, a flat scalar bug independent of position — is fixed. A truly
+/// per-position-accurate figure (sampling where the review's example
+/// textually describes, near the card's edge) would still differ from
+/// both; that gap is the architectural limitation the doc above already
+/// discloses, unrelated to and not closed by this round's fix.
 pub(crate) fn card_ambient_background(
     fill: Color,
     shadow: Option<[ShadowStyle; 2]>,
@@ -2181,7 +2227,11 @@ pub(crate) fn card_ambient_background(
     let mut background = inherited;
     if let Some(shadows) = shadow {
         for layer in shadows {
-            background = composite_over(layer.color, background, blend_space);
+            // #533 review round 7: `render::shadow`'s own blur-opacity
+            // fudge, applied here so this prediction matches what the
+            // renderer actually paints — see this function's own doc.
+            let effective_color = layer.color.multiply_alpha(0.6);
+            background = composite_over(effective_color, background, blend_space);
         }
     }
     composite_over(fill, background, blend_space)
@@ -13871,20 +13921,23 @@ mod tests {
     }
 
     /// #533 review's own worked example (both review comments cite the
-    /// same figure): "a 50%-opaque white card over white and the default
-    /// shadows" should make a disabled, opaque-black descendant resolve to
-    /// ≈0.4709 — today's unconditional (pre-this-fix) behavior, ignoring
-    /// `card_elevated()`'s shadow entirely, gives 0.5. See
-    /// [`card_ambient_background`]'s own doc for why this flat-fold
-    /// approximation lands close but not exact, and why a per-position fix
-    /// is out of scope — this test exists specifically to pin the
-    /// *achieved* value against both the old (unfixed) and the review's
-    /// own (ideal, unreachable without per-position tracking) figures, so
-    /// a future regression here shows up as a number moving, not as a
+    /// same figure, and round 7's own comment re-derives it precisely):
+    /// "a 50%-opaque white card over white and the default shadows" should
+    /// make a disabled, opaque-black descendant resolve to exactly
+    /// 0.4709 — today's unconditional (pre-#533) behavior, ignoring
+    /// `card_elevated()`'s shadow entirely, gives 0.5; the pre-round-7 fix
+    /// (folding the shadow in at its raw, pre-blur-opacity-fudge alpha)
+    /// gave 0.4525, closer but still off by the exact size of the missing
+    /// `0.6` fudge (see [`card_ambient_background`]'s own doc). Round 7's
+    /// fix — scaling each shadow layer's alpha by that same `0.6` before
+    /// folding it in, mirroring `render::shadow`'s own real paint — makes
+    /// this land on the review's figure *exactly*, not merely within some
+    /// error bound: this test asserts that tight match directly, so a
+    /// future regression (e.g. the `0.6` scaling silently dropped again)
+    /// shows up as a clear number moving back toward 0.4525, not as a
     /// silently-passing "close enough" assertion.
     #[test]
-    fn card_ambient_background_matches_the_533_review_worked_example_within_its_documented_error_bound(
-    ) {
+    fn card_ambient_background_matches_the_533_review_worked_example_exactly() {
         let mut theme = WgpuTheme::default();
         // The review's own synthetic scenario: a 50%-opaque white card
         // fill — not necessarily this theme's real (opaque) `card_fill`
@@ -13912,23 +13965,57 @@ mod tests {
         let resolved = ambient.r * 0.5;
 
         let review_figure = 0.4709;
-        let pre_533_figure = 0.5;
-        let achieved_error = (resolved - review_figure).abs();
-        let pre_533_error = (pre_533_figure - review_figure).abs();
+        assert!(
+            (resolved - review_figure).abs() < 0.0001,
+            "flat-fold ambient background resolved to {resolved}, not the review's own \
+             exact worked-example figure {review_figure} — #533 review round 7's `0.6` \
+             blur-opacity fudge (see `card_ambient_background`'s own doc) has regressed"
+        );
+    }
+
+    /// Isolates round 7's own fix — unlike the test above (which depends
+    /// on this theme's real `card_shadow` tokens, and would also pass if a
+    /// future token change happened to compensate for a dropped `0.6`
+    /// factor), this pins the `0.6` scaling directly against synthetic,
+    /// round-number shadow layers, independent of any theme token.
+    /// `fill`'s own alpha is `0.0` (fully transparent) so the final
+    /// `composite_over(fill, ...)` step is a pure pass-through
+    /// (`blend_channel` with `fg_a == 0.0` always returns `bg_c`
+    /// unchanged) — isolating the shadow-folding loop's own two
+    /// iterations from the fill step entirely.
+    ///
+    /// Hand-derived: each layer is black at `color.a: 0.5`, so its real
+    /// effective alpha (after round 7's `* 0.6` fudge) is `0.3`. Starting
+    /// from white (`1.0`): layer 1 → `0.0 * 0.3 + 1.0 * 0.7 = 0.7`; layer 2
+    /// → `0.0 * 0.3 + 0.7 * 0.7 = 0.49`. Without the fudge (the round 7
+    /// bug) this would instead fold at the raw `0.5` alpha: `0.0 * 0.5 +
+    /// 1.0 * 0.5 = 0.5`, then `0.0 * 0.5 + 0.5 * 0.5 = 0.25` — far enough
+    /// from `0.49` that a dropped fudge can't pass by coincidence.
+    #[test]
+    fn card_ambient_background_scales_each_shadow_layer_by_the_renderers_own_blur_opacity_fudge() {
+        let shadow_layer = ShadowStyle {
+            color: Color::rgba(0.0, 0.0, 0.0, 0.5),
+            blur_radius: 0.0,
+            spread: 0.0,
+            offset_x: 0.0,
+            offset_y: 0.0,
+        };
+        let transparent_fill = Color::rgba(0.0, 0.0, 0.0, 0.0);
+        let white_page = Color::rgba(1.0, 1.0, 1.0, 1.0);
+
+        let ambient = card_ambient_background(
+            transparent_fill,
+            Some([shadow_layer, shadow_layer]),
+            white_page,
+            BlendSpace::SrgbDirect,
+        );
 
         assert!(
-            achieved_error < 0.03,
-            "flat-fold ambient background resolved to {resolved}, more than 0.03 away \
-             from the review's own worked-example figure {review_figure} — the \
-             documented ≈2% error bound (see `card_ambient_background`'s own doc) has \
-             regressed"
-        );
-        assert!(
-            achieved_error < pre_533_error,
-            "the flat-fold correction ({resolved}, error {achieved_error:.4}) must be \
-             strictly closer to the review's {review_figure} than the pre-#533, \
-             shadow-ignoring behavior ({pre_533_figure}, error {pre_533_error:.4}) was — \
-             otherwise this \"fix\" isn't actually an improvement"
+            (ambient.r - 0.49).abs() < 0.0001,
+            "two 0.5-alpha black shadow layers over white, folded at the renderer's real \
+             0.6-scaled alpha, must resolve to 0.49 (got {}) — resolving to 0.25 instead \
+             would mean the 0.6 blur-opacity fudge was dropped",
+            ambient.r
         );
     }
 }
