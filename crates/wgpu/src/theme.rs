@@ -1453,6 +1453,65 @@ impl Default for WgpuTheme {
 }
 
 impl WgpuTheme {
+    /// Apply the optional DOM semantic contrast colors to this theme (#204).
+    /// Keeps authored geometry, typography and unsupported material colors.
+    /// State alpha/compositing remains backend-owned; this is not a blanket
+    /// contrast guarantee for arbitrary controls, opacity or backdrops.
+    pub fn with_high_contrast(mut self) -> Self {
+        let color = |name| {
+            let (_, rgb) = mikui_style::HIGH_CONTRAST_COLORS
+                .iter()
+                .find(|(key, _)| *key == name)
+                .expect("shared contrast token");
+            Color::rgba(
+                rgb[0] as f32 / 255.0,
+                rgb[1] as f32 / 255.0,
+                rgb[2] as f32 / 255.0,
+                1.0,
+            )
+        };
+        let t = &mut self.tokens;
+        t.surface = color("background");
+        t.surface_foreground = color("foreground");
+        t.body_foreground = color("foreground");
+        t.card_fill = color("card");
+        t.card_border = color("border");
+        t.primary = color("primary");
+        t.primary_foreground = color("primary-foreground");
+        t.primary_ring = color("ring");
+        t.muted = color("muted");
+        t.muted_foreground = color("muted-foreground");
+        t.border = color("border");
+        t.input = color("input");
+        t.input_focus_stroke = color("ring");
+        t.input_selection_fill = color("primary");
+        t.secondary = color("secondary");
+        t.secondary_foreground = color("secondary-foreground");
+        t.accent = color("accent");
+        t.accent_foreground = color("accent-foreground");
+        t.destructive = color("destructive");
+        t.destructive_foreground = color("destructive-foreground");
+        t.button_default_idle_fill = color("primary");
+        t.button_default_idle_label = color("primary-foreground");
+        t.button_default_active_label = color("primary-foreground");
+        t.button_secondary_idle_fill = color("secondary");
+        t.button_ghost_idle_fill = color("background");
+        t.button_ghost_active_fill = color("secondary");
+        t.caption_on_primary = color("primary-foreground");
+        t.card_selected_fill = color("muted");
+        t.surface_sunken = color("background");
+        t.button_default_active_fill = t.primary.multiply_alpha(0.9);
+        // Transparent inputs expose the opaque app/card background. Outline
+        // hover uses accent + its matching foreground, independent of OS mode.
+        t.input_idle_fill_opacity = 0.0;
+        // The ordinary light invalid halo's 20% alpha would fall below 3:1
+        // on black. Reuse the DOM recipe's opaque-focus policy for this token.
+        t.input_invalid_focus_ring_alpha = 1.0;
+        self
+    }
+}
+
+impl WgpuTheme {
     /// shadcn/ui's real dark-mode palette (`examples/shadcn-parity/
     /// tokens.css`'s `.dark` block) — explicit opt-in as of #549, now that
     /// [`Self::light`] is the library default. The shadcn-mapped tokens

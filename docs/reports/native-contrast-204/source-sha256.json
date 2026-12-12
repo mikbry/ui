@@ -1,0 +1,16 @@
+{
+  "crates/style/src/lib.rs": "3c30e93b4a104b98fd8e70e7da285d4dd475d19311ab0ab78037568b07c61edf",
+  "crates/style/src/contrast.rs": "5ab093cb94af6eec167640f8e4444240485714046ac06da96ff128b1278574eb",
+  "crates/wgpu/src/app.rs": "47e4710332016eaa0bc40918dc45a5d1ccc6a873f119c9c60bdf7c49932bd4ba",
+  "crates/wgpu/src/app_contrast.rs": "98ee8e5fb76ea89ebc159b3fab0752547b9c81fcbd3727c4a53997d8c44c995e",
+  "crates/wgpu/src/app_contrast_tests.rs": "4389d764a04718c84a873858e9dabafda729677708070e72dedcec992fc381f8",
+  "crates/wgpu/src/theme.rs": "2eae16d7a5c81eafefef560f3581912922960d808ed7e0c5d07cabc0d2d18a96",
+  "crates/wgpu/examples/contrast.rs": "ba0194a1bbc334e6bdc68fd82b47870eb21d4485b46208bc2d12d2ea72d1fa8a",
+  "crates/wgpu/examples/contrast/fixture.rs": "b33d2951ea72a3630a16bb8b37cb626198736813dc00733812249c537839283b",
+  "crates/web/high-contrast.css": "aaba77466b63423b659926a4d5d5989a61709f2ab504712fc3d2044200262b72",
+  "crates/text/tests/fixtures/lato/Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+  "crates/text/tests/fixtures/abel/Abel-Regular.ttf": "8809dcad25318225052f88333e208c5aad4adcb7b2c934c135735ec19aa410b4",
+  "Cargo.toml": "58f8960d3bfca99b0558fbe91863068bcb37a01565c8356d4e0e79ee6ca9d1b8",
+  "Cargo.lock": "060994daa8954995adb2d3f480b4ba02dc0e5b3928d2ecb70bc8252dcef54347",
+  "docs/reports/native-contrast-204/run_checks.py": "7daa03a04f2f1415affab6e3172c061bd42e261ad7800e30958ff66bc2ec8bfa"
+}

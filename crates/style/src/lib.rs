@@ -14,7 +14,7 @@
 //! `mikui-style` is that shared layer, sitting conceptually between
 //! `mikui-core`'s abstract enums and each color-capable renderer — not a
 //! dependency of either, so a future `mikui-metal` can depend on it alone.
-//! It owns exactly three things:
+//! It owns these shared style values:
 //!
 //! - [`Oklch`] + [`ColorTokens`] — the literal oklch numbers from shadcn/ui's
 //!   pinned `tokens.css` `:root` (light) and `.dark` (dark) blocks, as plain
@@ -24,6 +24,9 @@
 //!   token data).
 //! - [`ColorTokensRefinement`] — an optional partial override of
 //!   [`ColorTokens`], mirroring Zed's `ThemeColorsRefinement` pattern.
+//! - [`HIGH_CONTRAST_COLORS`] — semantic sRGB bytes from the shipped optional
+//!   DOM palette, drift-tested against that recipe. Backends retain their
+//!   own component-state alpha and compositing.
 //! - [`SurfaceMaterial`] — a reserved, currently-unused extensibility slot
 //!   for future platform-adaptive surface work (not wired to anything yet).
 //!
@@ -36,10 +39,12 @@
 //!   (Liquid Glass, native `Dialog`/`Menu` chrome) — a separate, later
 //!   initiative; [`SurfaceMaterial`] only reserves the slot.
 
+mod contrast;
 mod material;
 mod oklch;
 mod tokens;
 
+pub use contrast::HIGH_CONTRAST_COLORS;
 pub use material::SurfaceMaterial;
 pub use oklch::Oklch;
 pub use tokens::{ColorTokens, ColorTokensRefinement, COLOR_TOKEN_FIELDS};
