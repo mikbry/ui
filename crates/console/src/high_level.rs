@@ -16,8 +16,8 @@ use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
 use crate::components::{
-    walk_tree, ConsoleBadgeVariant, ConsoleSegmentedSelect, ConsoleSlider, ConsoleToggle, Line,
-    ScrollWindow, Selectable,
+    walk_tree_with_width, ConsoleBadgeVariant, ConsoleSegmentedSelect, ConsoleSlider,
+    ConsoleToggle, Line, ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -455,7 +455,7 @@ impl Mikui {
     }
 
     fn build_layout(&mut self) {
-        let (_, height) = self.app.renderer().size();
+        let (width, height) = self.app.renderer().size();
         // Review follow-up to #345: capture which control is actually
         // selected, by persistent identity, before `self.selectables` is
         // thrown away and rebuilt below — neither a raw index nor a
@@ -475,8 +475,12 @@ impl Mikui {
         let selected_identity = previously_selected.map(Selectable::id);
         let selected_area = previously_selected.and_then(Selectable::scroll_area);
 
-        let (layout, selectables, stats) =
-            build_layout_for_height(self.core.tree(), self.app.scroll_pages(), height);
+        let (layout, selectables, stats) = build_layout_for_height(
+            self.core.tree(),
+            self.app.scroll_pages(),
+            height,
+            width as usize,
+        );
         let area_ids: Vec<mikui_runtime::NodeId> = stats
             .total_pages_per_area
             .iter()
@@ -683,6 +687,22 @@ impl Mikui {
                         current_row += 1;
                     }
                 }
+                Line::TableHeaderRow(text) => {
+                    renderer.print_styled(2, current_row, text.clone().white().bold())?;
+                    current_row += 1;
+                }
+                Line::TableRow(text) => {
+                    renderer.print_styled(2, current_row, text.clone().white())?;
+                    current_row += 1;
+                }
+                Line::TableFooterRow(text) => {
+                    renderer.print_styled(2, current_row, text.clone().dark_grey())?;
+                    current_row += 1;
+                }
+                Line::TableRule(text) => {
+                    renderer.print_styled(2, current_row, text.clone().dark_grey())?;
+                    current_row += 1;
+                }
                 Line::TextField(index) => {
                     if let Some(Selectable::TextField(field)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
@@ -827,10 +847,18 @@ fn build_layout_for_height(
     // (see `Line::ScrollIndicator::area`'s own doc).
     scroll_pages: &[(mikui_runtime::NodeId, usize)],
     height: u16,
+    width: usize,
 ) -> (Vec<Line>, Vec<Selectable>, crate::components::ScrollStats) {
+    // Every row (including a `Table`'s) prints starting at the same
+    // left-margin `x` offset `render()` uses (2) — budget a `Table`'s
+    // column-width negotiation (#274) against what's left after that
+    // margin plus a matching right-hand gutter, rather than the raw
+    // terminal width, so a maximally wide table row doesn't itself sit
+    // flush against the terminal's last column.
+    let table_width = width.saturating_sub(4);
     let mut probe_layout = Vec::new();
     let mut probe_selectables = Vec::new();
-    let probe_stats = walk_tree(
+    let probe_stats = walk_tree_with_width(
         tree,
         &mut probe_layout,
         &mut probe_selectables,
@@ -839,6 +867,7 @@ fn build_layout_for_height(
             page_lines: usize::MAX,
             ..ScrollWindow::default()
         },
+        table_width,
     );
     let non_scroll_lines = probe_layout
         .len()
@@ -853,7 +882,7 @@ fn build_layout_for_height(
         page_lines,
         pages: scroll_pages,
     };
-    let stats = walk_tree(tree, &mut layout, &mut selectables, scroll);
+    let stats = walk_tree_with_width(tree, &mut layout, &mut selectables, scroll, table_width);
     (layout, selectables, stats)
 }
 
@@ -908,6 +937,16 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         // line below it upward, since `render()`'s `if let Some(styled)`
         // guards both the print and the row-advance together.
         Line::Badge { label, variant } => Some(badge_styled_content(label, *variant)),
+        // #274: each of these already arrives as one fully-formatted,
+        // width-fitted row string from `push_table_lines` — no further
+        // column work happens here, just the plain native visual cue each
+        // row kind gets (bold for a header row, same as a `Heading`; a
+        // muted horizontal rule between the header and body, same as a
+        // `Card`'s own border rows).
+        Line::TableHeaderRow(text) => Some(text.clone().white().bold()),
+        Line::TableRow(text) => Some(text.clone().white()),
+        Line::TableFooterRow(text) => Some(text.clone().white()),
+        Line::TableRule(rule) => Some(rule.clone().dark_grey()),
         Line::Spacer
         | Line::Button(_)
         | Line::MenuListItem(_)
@@ -1158,9 +1197,17 @@ fn badge_styled_content(label: &str, variant: ConsoleBadgeVariant) -> StyledCont
 /// underlined while selected, so the keyboard cursor stays visible on a
 /// disabled row); otherwise selected highlights, matching `Primary`'s own
 /// inverse-video look.
+/// The plain (unstyled) text a `Toggle` row renders — factored out of
+/// [`toggle_styled_content`] so `components.rs`'s `cell_display_text`
+/// (#274 review round 3) can show the same representation inside a static
+/// table cell without duplicating the bracket convention.
+pub(crate) fn toggle_plain_text(checked: bool, label: &str) -> String {
+    let mark = if checked { 'x' } else { ' ' };
+    format!("[{mark}] {label}")
+}
+
 fn toggle_styled_content(toggle: &ConsoleToggle, is_selected: bool) -> StyledContent<String> {
-    let mark = if toggle.checked { 'x' } else { ' ' };
-    let text = format!("[{mark}] {}", toggle.label);
+    let text = toggle_plain_text(toggle.checked, &toggle.label);
 
     if toggle.disabled {
         return if is_selected {
@@ -1181,17 +1228,25 @@ fn toggle_styled_content(toggle: &ConsoleToggle, is_selected: bool) -> StyledCon
 /// `#`-filled bar (fraction of `[min, max]` `value` falls at) followed by
 /// the raw value — a no-color terminal still sees the fill level, the
 /// same reasoning `toggle_styled_content`'s bracketed mark follows.
-fn slider_styled_content(slider: &ConsoleSlider, is_selected: bool) -> StyledContent<String> {
+/// The plain (unstyled) text a `Slider` row renders — factored out of
+/// [`slider_styled_content`] for the same reason [`toggle_plain_text`] was
+/// (#274 review round 3): `cell_display_text` needs the identical
+/// fill-bar-plus-value representation, not a second copy of it.
+pub(crate) fn slider_plain_text(min: f32, max: f32, value: f32) -> String {
     const BAR_WIDTH: usize = 10;
-    let range = slider.max - slider.min;
+    let range = max - min;
     let fraction = if range > 0.0 {
-        ((slider.value - slider.min) / range).clamp(0.0, 1.0)
+        ((value - min) / range).clamp(0.0, 1.0)
     } else {
         0.0
     };
     let filled = (fraction * BAR_WIDTH as f32).round() as usize;
     let bar = "#".repeat(filled) + &"-".repeat(BAR_WIDTH - filled);
-    let text = format!("[{bar}] {}", slider.value);
+    format!("[{bar}] {value}")
+}
+
+fn slider_styled_content(slider: &ConsoleSlider, is_selected: bool) -> StyledContent<String> {
+    let text = slider_plain_text(slider.min, slider.max, slider.value);
 
     if slider.disabled {
         return if is_selected {
@@ -1208,6 +1263,40 @@ fn slider_styled_content(slider: &ConsoleSlider, is_selected: bool) -> StyledCon
     }
 }
 
+/// The plain (unstyled) text a `SegmentedSelect` row renders — factored
+/// out of [`segmented_select_styled_content`] for the same reason
+/// [`toggle_plain_text`] was (#274 review round 3).
+pub(crate) fn segmented_select_plain_text(options: &[String], selected: usize) -> String {
+    options
+        .iter()
+        .enumerate()
+        .map(|(i, option)| {
+            if i == selected {
+                format!("[{option}]")
+            } else {
+                option.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The plain (unstyled) text a `MenuList` renders inside a `Table` cell
+/// (#274 review round 8) — unlike `toggle_plain_text`/`slider_plain_text`/
+/// `segmented_select_plain_text` above, a `MenuList` has no standalone
+/// single-line representation of its own at all (its real rendering is
+/// one `Line::MenuListItem` per item, each a separate row with its own
+/// selection-cursor state — see `push_menu_list_lines`) — so there is
+/// nothing existing to factor out of here; this is the one and only
+/// place a `MenuList`'s items get flattened into a single line. Joined
+/// with the same `", "` convention `cell_display_text`'s generic
+/// children-fallback uses between a cell's (space-separated) child
+/// nodes, just with a comma so a multi-item menu reads as a list rather
+/// than running its item labels together.
+pub(crate) fn menu_list_plain_text(items: &[String]) -> String {
+    items.join(", ")
+}
+
 /// Decide the styled text for one `SegmentedSelect` row (#580/#598):
 /// every option label, space-separated, with the selected one bracketed
 /// — the same "this is the active choice" convention `toggle_styled_
@@ -1216,19 +1305,7 @@ fn segmented_select_styled_content(
     select: &ConsoleSegmentedSelect,
     is_selected: bool,
 ) -> StyledContent<String> {
-    let text = select
-        .options
-        .iter()
-        .enumerate()
-        .map(|(i, option)| {
-            if i == select.selected {
-                format!("[{option}]")
-            } else {
-                option.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
+    let text = segmented_select_plain_text(&select.options, select.selected);
 
     if select.disabled {
         return if is_selected {
@@ -2384,7 +2461,8 @@ mod tests {
         );
 
         let height: u16 = 24;
-        let (layout, _selectables, _stats) = build_layout_for_height(app.core.tree(), &[], height);
+        let (layout, _selectables, _stats) =
+            build_layout_for_height(app.core.tree(), &[], height, 80);
 
         // `render()` starts printing content at row 2 (the top margin);
         // every `Line` after that takes exactly one row (none of
@@ -3368,7 +3446,10 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        // #274 review round 7: exercises the preserved four-argument
+        // `walk_tree` entry point directly — this tree renders no
+        // `Table`, so it has no `term_width` to give at all.
+        crate::components::walk_tree(
             core.tree(),
             &mut layout,
             &mut selectables,

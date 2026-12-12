@@ -17,7 +17,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{ActionId, ActionRegistry, RuntimeCtx};
-use crate::props::{ButtonVariant, ImageFit, ImageFormat, TextVariant};
+use crate::props::{
+    ButtonVariant, ImageFit, ImageFormat, TableCellKind, TableSectionKind, TextVariant,
+};
 use crate::style::{ClassParseError, ResolvedStyle, StyleClass};
 
 /// Opaque handle to a node in the [`AppTree`].
@@ -186,6 +188,42 @@ pub enum NodeKind {
     /// all four per #194) is deferred — see issue #328's PR for the
     /// tracking follow-up.
     ScrollArea(ScrollAreaProps),
+    /// A table's root (#274) — promoted from nothing (this component had no
+    /// prior `mikui-wgpu`-local existence at all, unlike `Card`/`ScrollArea`/
+    /// `TextField`) following the same checklist ADR 0015 lays out. A flex
+    /// container, dispatched identically to `View`/`Card` in `mkui-layout`
+    /// (block-stacking its [`NodeKind::TableSection`] children top to
+    /// bottom) — there is no bespoke table-layout pass; see this variant's
+    /// own module docs (`crates/core/src/components/table.rs`) for how
+    /// column width is actually achieved. Carries no intrinsic data, same
+    /// reason [`CardProps`] doesn't: chrome (border, caption text sizing)
+    /// comes from each backend's own theme/recipe.
+    Table(TableProps),
+    /// One of a [`NodeKind::Table`]'s `<thead>`/`<tbody>`/`<tfoot>`-shaped
+    /// sections (#274), tagged by [`TableSectionKind`] so a backend (and
+    /// `mikui-web`'s real DOM emission) knows which semantic element and
+    /// default chrome (a header's bottom border, a footer's muted fill) to
+    /// use. A container, holding [`NodeKind::TableRow`] children, dispatched
+    /// identically to `View` in `mkui-layout`.
+    TableSection(TableSectionProps),
+    /// A single row within a [`NodeKind::TableSection`] (#274) — a container
+    /// holding [`NodeKind::TableCell`] children, laid out as a flex **row**
+    /// (its `mikui-core` builder seeds the class string with `flex` by
+    /// default, the same "block flow vs. row" switch every other container
+    /// already keys off — see `crates/layout/src/flex.rs`'s module docs).
+    /// Carries no intrinsic data — row striping/hover chrome is CSS-only on
+    /// every backend that has CSS, and host-driven selection state (shadcn's
+    /// `data-state="selected"`) is out of this issue's scope.
+    TableRow(TableRowProps),
+    /// A single cell within a [`NodeKind::TableRow`] (#274) — a container
+    /// whose children are **arbitrary** component nodes (the issue's own
+    /// "cell content as arbitrary child nodes, not just strings" framing),
+    /// not a string field the way [`ButtonProps::label`] is. `header`
+    /// mirrors shadcn/ui's distinct `TableHead`/`TableCell` components (`<th
+    /// scope="col">` vs `<td>`) — set by the cell itself, not derived from
+    /// which section it happens to sit in, matching how the two are
+    /// genuinely different component calls in React.
+    TableCell(TableCellProps),
     /// Extension slot. `type_name` identifies the component (`"test_widget"`,
     /// `"separator"`, …) and `props` is a renderer-readable JSON payload.
     Custom {
@@ -216,6 +254,42 @@ pub struct CardProps {}
 /// [`NodeKind::ScrollArea`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScrollAreaProps {}
+
+/// Payload for a `Table` node (#274). Empty for the same reason
+/// [`CardProps`] is — see [`NodeKind::Table`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableProps {}
+
+/// Payload for a `TableSection` node (#274) — see [`NodeKind::TableSection`].
+/// Not `Default` (unlike `CardProps`/`ScrollAreaProps`): there is no
+/// sensible default section, so every caller must say which one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableSectionProps {
+    pub kind: TableSectionKind,
+}
+
+/// Payload for a `TableRow` node (#274). Empty for the same reason
+/// [`CardProps`] is — see [`NodeKind::TableRow`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableRowProps {}
+
+/// Payload for a `TableCell` node (#274) — see [`NodeKind::TableCell`].
+/// `kind` replaced a plain `header: bool` in review round 2: a bool could
+/// only ever say "column header or not", with no way to represent a row
+/// header (`<th scope="row">`) even though this module's own doc always
+/// documented that use case — see [`TableCellKind`]'s own doc.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableCellProps {
+    #[serde(default)]
+    pub kind: TableCellKind,
+}
+
+impl TableCellProps {
+    /// `true` for either header kind — see [`TableCellKind::is_header`].
+    pub fn is_header(&self) -> bool {
+        self.kind.is_header()
+    }
+}
 
 /// Payload for a `TextField` node (#312): a single-line editable text
 /// input.
@@ -788,6 +862,89 @@ impl AppTree {
     pub fn push_scroll_area_unchecked(&mut self, parent: NodeId, class: StyleClass) -> NodeId {
         let kind = NodeKind::ScrollArea(ScrollAreaProps::default());
         self.alloc_and_attach(parent, kind, class)
+    }
+
+    /// Append a `Table` under `parent` (#274) — a flex container, same
+    /// shape as [`AppTree::push_card`].
+    pub fn push_table(
+        &mut self,
+        parent: NodeId,
+        class: impl Into<String>,
+    ) -> Result<NodeId, ClassParseError> {
+        let style = StyleClass::from_str(class);
+        let _ = style.parse()?;
+        Ok(self.push_table_unchecked(parent, style))
+    }
+
+    pub fn push_table_unchecked(&mut self, parent: NodeId, class: StyleClass) -> NodeId {
+        let kind = NodeKind::Table(TableProps::default());
+        self.alloc_and_attach(parent, kind, class)
+    }
+
+    /// Append a `TableSection` under `parent` (#274) — tagged `<thead>`/
+    /// `<tbody>`/`<tfoot>`-equivalent container, see [`NodeKind::TableSection`].
+    pub fn push_table_section(
+        &mut self,
+        parent: NodeId,
+        kind: TableSectionKind,
+        class: impl Into<String>,
+    ) -> Result<NodeId, ClassParseError> {
+        let style = StyleClass::from_str(class);
+        let _ = style.parse()?;
+        Ok(self.push_table_section_unchecked(parent, kind, style))
+    }
+
+    pub fn push_table_section_unchecked(
+        &mut self,
+        parent: NodeId,
+        kind: TableSectionKind,
+        class: StyleClass,
+    ) -> NodeId {
+        let node_kind = NodeKind::TableSection(TableSectionProps { kind });
+        self.alloc_and_attach(parent, node_kind, class)
+    }
+
+    /// Append a `TableRow` under `parent` (#274) — see
+    /// [`NodeKind::TableRow`].
+    pub fn push_table_row(
+        &mut self,
+        parent: NodeId,
+        class: impl Into<String>,
+    ) -> Result<NodeId, ClassParseError> {
+        let style = StyleClass::from_str(class);
+        let _ = style.parse()?;
+        Ok(self.push_table_row_unchecked(parent, style))
+    }
+
+    pub fn push_table_row_unchecked(&mut self, parent: NodeId, class: StyleClass) -> NodeId {
+        let kind = NodeKind::TableRow(TableRowProps::default());
+        self.alloc_and_attach(parent, kind, class)
+    }
+
+    /// Append a `TableCell` under `parent` (#274) — see
+    /// [`NodeKind::TableCell`]. `kind` distinguishes a shadcn `TableHead`
+    /// column header (`<th scope="col">`), a row header (`<th
+    /// scope="row">`), and a plain `TableCell` (`<td>`) — see
+    /// [`TableCellKind`]'s own doc.
+    pub fn push_table_cell(
+        &mut self,
+        parent: NodeId,
+        kind: TableCellKind,
+        class: impl Into<String>,
+    ) -> Result<NodeId, ClassParseError> {
+        let style = StyleClass::from_str(class);
+        let _ = style.parse()?;
+        Ok(self.push_table_cell_unchecked(parent, kind, style))
+    }
+
+    pub fn push_table_cell_unchecked(
+        &mut self,
+        parent: NodeId,
+        kind: TableCellKind,
+        class: StyleClass,
+    ) -> NodeId {
+        let node_kind = NodeKind::TableCell(TableCellProps { kind });
+        self.alloc_and_attach(parent, node_kind, class)
     }
 
     /// Append a `TextField` under `parent` (#312): a single-line editable

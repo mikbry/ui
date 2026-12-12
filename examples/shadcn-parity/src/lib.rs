@@ -510,6 +510,91 @@ pub fn toggle_groups(harness: bool) -> View {
         )
 }
 
+/// Table (#274): a header row, three data rows, and a footer total row —
+/// the pinned `table.tsx`'s real markup/classes (`shadcn-ui/ui@0e5b2e6…`,
+/// `apps/v4/registry/new-york-v4/ui/table.tsx`), mirrored in `shadcn.html`.
+/// `mikui-web`'s own `.table`/`.table-row`/`.table-head`/`.table-cell`
+/// recipe (`DEFAULT_COMPONENT_CSS`, applied per `NodeKind` by
+/// `crates/web/src/render.rs`) already reproduces every one of those
+/// classes' rules automatically, so this fixture needs no Tailwind utility
+/// classes of its own on the row/cell nodes for `mikui-web` (a real
+/// `<table>` auto-aligns columns from the browser's own table-layout
+/// algorithm) — only the `parity-table*` marker classes `shadcn.html`'s
+/// CSS pairs against (same `harness_class` convention every other row
+/// above uses).
+///
+/// Review round 2: `mikui-wgpu`/`mikui-console` have no such native table
+/// layout, so the matching cell in every row still needs the same width
+/// class for its column to mean anything (`Table`'s own doc comment). An
+/// earlier cut of this fixture skipped that discipline entirely, so every
+/// row's "Status"/"Role" columns landed at a different x position on
+/// those two backends (reproduced directly: "Status" at x=32 in one row,
+/// x=96 in the next). `NAME_COL`/`STATUS_COL`/`ROLE_COL` are applied to
+/// the matching cell in **every** row below — header, every body row, and
+/// the footer — so every backend's layout agrees column-for-column, not
+/// just `mikui-web`.
+///
+/// Review round 3: this discipline alone turned out not to be enough —
+/// even with matching classes, `mikui-wgpu`/`mikui-console` still
+/// diverged across rows once a column had to grow or shrink, because each
+/// row resolved its own cells independently of every other row's. Fixed
+/// at the `mikui-layout` level (`flex::layout_table` now negotiates every
+/// column's width once, across every row, before any row is laid out),
+/// not by asking this fixture to work around it — this doc comment (and
+/// the author discipline it describes) still holds, since the shared
+/// width class is now the *input* to that negotiation rather than a
+/// workaround for its absence.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn table(harness: bool) -> Table {
+    const NAME_COL: &str = "w-40";
+    const STATUS_COL: &str = "w-24";
+    const ROLE_COL: &str = "flex-1";
+
+    // `mt-6` = `mikui.css`'s `.parity-table-row { margin-top: 1.5rem }`
+    // (named after the fixture row, not `NodeKind::TableRow` — no relation).
+    Table::new()
+        .class(harness_class("parity-table mt-6", harness))
+        .header(
+            TableRow::new()
+                .cell(TableCell::header_text("Name").class(format!(
+                    "{NAME_COL} {}",
+                    harness_class("parity-table-head", harness)
+                )))
+                .cell(TableCell::header_text("Status").class(format!(
+                    "{STATUS_COL} {}",
+                    harness_class("parity-table-head", harness)
+                )))
+                .cell(TableCell::header_text("Role").class(format!(
+                    "{ROLE_COL} {}",
+                    harness_class("parity-table-head", harness)
+                ))),
+        )
+        .row(
+            TableRow::new()
+                .cell(TableCell::text("Ada Lovelace").class(NAME_COL))
+                .cell(TableCell::text("Active").class(STATUS_COL))
+                .cell(TableCell::text("Admin").class(ROLE_COL)),
+        )
+        .row(
+            TableRow::new()
+                .cell(TableCell::text("Grace Hopper").class(NAME_COL))
+                .cell(TableCell::text("Invited").class(STATUS_COL))
+                .cell(TableCell::text("Member").class(ROLE_COL)),
+        )
+        .row(
+            TableRow::new()
+                .cell(TableCell::text("Alan Turing").class(NAME_COL))
+                .cell(TableCell::text("Active").class(STATUS_COL))
+                .cell(TableCell::text("Member").class(ROLE_COL)),
+        )
+        .footer_row(
+            TableRow::new()
+                .cell(TableCell::text("Total").class(NAME_COL))
+                .cell(TableCell::text("").class(STATUS_COL))
+                .cell(TableCell::text("3 members").class(ROLE_COL)),
+        )
+}
+
 /// Closed-state-only trigger visuals for `Dropdown`/`Select`/`Combobox`
 /// (#271) — present so the three new components aren't invisible in the
 /// showcase, but **not** a pixel-parity or interaction claim: three plain
@@ -632,9 +717,9 @@ pub fn canvas_root(harness: bool) -> View {
         .child(toggles(harness))
         .child(sliders(harness))
         .child(toggle_groups(harness))
-        // #271: appended last, after #580's rows too, for the same reason
-        // — every pre-existing row's rect stays exactly where it was.
+        // Append #271's menu triggers and #274's Table in that order.
         .child(menu_triggers(harness))
+        .child(table(harness))
 }
 
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
@@ -645,7 +730,8 @@ pub fn canvas_root(harness: bool) -> View {
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
     use super::{
-        badges, buttons, card, inputs, menu_triggers, scroll_area, sliders, toggle_groups, toggles,
+        badges, buttons, card, inputs, menu_triggers, scroll_area, sliders, table, toggle_groups,
+        toggles,
     };
     use wasm_bindgen::prelude::*;
 
@@ -677,6 +763,7 @@ mod web {
             .child(sliders(true))
             .child(toggle_groups(true))
             .child(menu_triggers(true))
+            .child(table(true))
             .run()
     }
 }
@@ -2138,9 +2225,9 @@ mod tests {
                  rebuild_and_render`'s grow-the-canvas fix (#374 review \
                  round 5) has nothing to prove itself against"
             );
-            // #580/#271: the ScrollArea stopped being this fixture's
+            // #580/#271/#274: the ScrollArea stopped being this fixture's
             // bottommost top-level sibling once the Badge/Toggle/Slider/
-            // Toggle-Group rows and then the `menu_triggers` row were
+            // Toggle-Group rows, the menu triggers, and the Table were
             // appended after it (`canvas_root()`'s own doc comment) — the
             // correct natural content height is now whichever top-level
             // row's own box reaches furthest down, plus `canvas_root()`'s
@@ -2733,7 +2820,7 @@ mod tests {
             DomMatch(f32),
             KnownGap(f32),
         }
-        let expectations: [(&str, RowParity); 9] = [
+        let expectations: [(&str, RowParity); 10] = [
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
@@ -2750,6 +2837,14 @@ mod tests {
             // against — walker's own current value only, same convention
             // as `toggle-row`/`slider-row` above.
             ("menu-triggers", RowParity::KnownGap(36.0)),
+            // #274: `render_table_row`'s hairline border + `render_view`'s
+            // plain flex-column stacking of 5 rows (header + 3 body + 1
+            // footer) is the walker's own internally-consistent value, not
+            // verified against `mikui-web`'s real `.table-head`/
+            // `.table-cell` (`h-10 px-2` / `p-2`) CSS recipe — same
+            // "walker-only regression guard" posture as `toggle-row`/
+            // `slider-row` above, not a DOM-parity claim.
+            ("table-row", RowParity::KnownGap(100.0)),
         ];
 
         assert_eq!(
@@ -2784,11 +2879,9 @@ mod tests {
         // other amount (which would mean an unrelated row also shifted).
         let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 1026.0).abs() < 0.5,
-            "natural content height must reflect the post-#525-fix row \
-             heights above, plus #271's menu-triggers row (card 196 + 8 * \
-             mt-6 margins 192 + the 8 other rows' own heights \
-             36+180+192+22+24+64+36+36=590 + p-6 top/bottom 48 = 1026), \
+            (natural_height - 1150.0).abs() < 0.5,
+            "natural content height must reflect 886px of row heights, \
+             nine 24px row margins, and 48px of page padding, \
              got {natural_height}"
         );
     }

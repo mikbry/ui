@@ -27,6 +27,7 @@ struct NodeCounts {
     cards: usize,
     text_fields: usize,
     scroll_areas: usize,
+    tables: usize,
 }
 
 fn count_nodes(app: &Mikui) -> NodeCounts {
@@ -39,7 +40,13 @@ fn count_nodes(app: &Mikui) -> NodeCounts {
             NodeKind::Card(_) => counts.cards += 1,
             NodeKind::TextField(_) => counts.text_fields += 1,
             NodeKind::ScrollArea(_) => counts.scroll_areas += 1,
-            NodeKind::Root | NodeKind::Image(_) | NodeKind::Custom { .. } => {}
+            NodeKind::Table(_) => counts.tables += 1,
+            NodeKind::Root
+            | NodeKind::Image(_)
+            | NodeKind::Custom { .. }
+            | NodeKind::TableSection(_)
+            | NodeKind::TableRow(_)
+            | NodeKind::TableCell(_) => {}
         }
     }
     counts
@@ -100,6 +107,24 @@ fn scroll_area_counts_as_its_own_node_kind_during_traversal() {
     assert_eq!(counts.scroll_areas, 1);
     assert_eq!(counts.texts, 1);
     assert_eq!(counts.buttons, 1);
+}
+
+#[test]
+fn table_counts_as_its_own_node_kind_during_traversal() {
+    // #274: `Table` is a distinct `NodeKind`, following the same promotion
+    // pattern `Card`/`ScrollArea`/`TextField` proved (ADR 0015).
+    let app = Mikui::new().child(
+        View::new().child(
+            Table::new()
+                .header(TableRow::new().cell(TableCell::header_text("Name")))
+                .row(TableRow::new().cell(TableCell::text("Ada"))),
+        ),
+    );
+
+    let counts = count_nodes(&app);
+    assert_eq!(counts.views, 1);
+    assert_eq!(counts.tables, 1);
+    assert_eq!(counts.texts, 2, "header label + body cell text");
 }
 
 #[test]

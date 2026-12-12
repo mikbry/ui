@@ -58,6 +58,7 @@ pub mod app;
 pub mod canvas;
 pub mod components;
 pub mod high_level;
+pub mod measure;
 // Shared overlay contract (#271) key mapping + sync glue — not one of the
 // five modules above; see this module's own doc for why. Deliberately
 // not gated on wasm32/webgpu, unlike `canvas`, so its tests run under
@@ -137,6 +138,21 @@ mod tests {
     // the standard `scrollbar-color`/`scrollbar-width` rule plus the
     // `::-webkit-scrollbar*` fallback pair so the minimal CSS-only fix
     // (crates/web/styles.css) can't silently regress back to unstyled.
+    // #274: `Table` promoted into the shared contract (ADR 0015) — pins
+    // the row-separator rule and the shadcn `[&_tr:last-child]:border-0`
+    // equivalent on `<tbody>`, so the CSS-only fix can't silently regress.
+    #[test]
+    fn table_has_row_borders_and_drops_the_last_body_rows_border() {
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(.table-row) {"),
+            "DEFAULT_COMPONENT_CSS is missing a `.table-row` border rule"
+        );
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(.table tbody tr:last-child)"),
+            "DEFAULT_COMPONENT_CSS is missing the last-body-row border-drop rule"
+        );
+    }
+
     #[test]
     fn scroll_area_has_themed_scrollbar_rules() {
         assert!(
