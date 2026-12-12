@@ -75,3 +75,8 @@ The optional [header-to-Rust FFI proof](../../tools/ffi/README.md) uses selected
 signatures from this inventory to compare the installed SDK's aarch64 and
 x86_64 ABI metadata. It runs independently and does not generate this probe's
 implementation.
+
+The separate [wake/idle diagnostic](../run_loop_probe/README.md) exercises
+actual AppKit run/stop, blocked-loop wake, coalescing and owned callback
+teardown. Its scheduling checks do not use this window probe's interactive
+polling pump.
