@@ -87,6 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         scroll_offsets: &empty_scroll_offsets,
         hovered_node: None,
         armed_node: None,
+        highlighted_node: None,
         focused_node: None,
         root_backdrop: None,
         blend_space: mikui_wgpu::BlendSpace::Linear,
