@@ -671,6 +671,10 @@ mod linear_blend_gpu;
 #[cfg(all(test, feature = "gpu-tests"))]
 mod present_premultiply_gpu;
 
+// Isolated storage/present comparison for #464; never selects production formats.
+#[cfg(all(test, feature = "gpu-tests"))]
+mod precision_gpu;
+
 /// Cross-consumer GPU acceptance test for `Image` (#196): renders the real
 /// textured-quad pipeline on #106's Lavapipe harness and reads back pixels,
 /// proving both source paths render, both fit modes behave correctly, and
