@@ -913,12 +913,31 @@ impl InputRouter {
             // modal beneath it (`nearest_modal_owned()`), so `node`
             // landing on *that* modal's own control is just as real a
             // destination as one the surviving top entry owns outright.
+            //
+            // Review, a later round: this only ever had a branch for
+            // landing *inside* the surviving entry's scope — unlike
+            // the identical `landed_inside` check below, it never had
+            // an `else` for genuinely landing outside it. A persistent
+            // (`DismissOn::none()`) overlay surviving a popover's
+            // dismissal, with focus actually moving to a plain page
+            // control neither it nor any modal owns, left
+            // `boundary_crossed` exactly as it was — still `false` if
+            // nothing had crossed it yet — so `decide_key_press`'s "an
+            // open overlay claims every other key" gate kept consuming
+            // keystrokes meant for that page control. Mirror the same
+            // "nothing left to trap it" fallback: no modal anywhere
+            // means the overlay has nothing left to claim this
+            // destination *for*, the same as Tab falling all the way
+            // through on its own.
             if node.is_some_and(|n| {
                 self.modal_stack.top_owned().contains(&n)
                     || self.modal_stack.nearest_modal_owned().contains(&n)
             }) {
                 self.trap_focus = node;
                 self.boundary_crossed = false;
+            } else if !self.modal_stack.has_modal() {
+                self.trap_focus = None;
+                self.boundary_crossed = true;
             }
             // Review, this round: `trap_focus` above only updates when a
             // *surviving* entry owns `node` — right for `trap_focus`
@@ -3302,6 +3321,50 @@ mod tests {
             Some(btn),
             "the surviving persistent overlay delegates Tab into the \
              dialog beneath it — the destination lands there"
+        );
+    }
+
+    #[test]
+    fn notify_focus_moved_dismissing_a_popover_to_a_plain_page_control_releases_ordinary_keys() {
+        // Review (#271, this round): a persistent (`DismissOn::none()`)
+        // overlay sits alone (no modal anywhere); a popover opens from
+        // one of its own controls and dismisses when focus moves to a
+        // *plain page input* outside everything mikui owns.
+        // `last_dismissed`'s own destination already reports that page
+        // input correctly (`in_scope`'s `!has_modal()` leg) — but
+        // nothing told the surviving persistent overlay's own
+        // `trap_focus`/`boundary_crossed` that there's nothing left for
+        // *it* to trap either, so `decide_key_press`'s "an open overlay
+        // claims every other key" gate kept consuming keystrokes meant
+        // for that page input.
+        let overlay_control = NodeId::from_raw(20, 0);
+        let overlay = NodeId::from_raw(1, 0);
+        let popover = NodeId::from_raw(2, 0);
+        let mut router = InputRouter::new();
+        router.push_overlay(
+            overlay,
+            popover_rect(),
+            vec![overlay_control],
+            DismissOn::none(),
+        );
+        router.push_overlay_with_trigger(
+            popover,
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            overlay_control,
+        );
+
+        assert_eq!(
+            router.notify_focus_moved(Some(NodeId::from_raw(99, 0))),
+            Some(popover)
+        );
+        assert_eq!(
+            router.decide_key_press(&RouterKey::Other("KeyA".to_string()), &[]),
+            Routed::Ignored,
+            "focus genuinely left the surviving overlay for a plain page \
+             control — it has nothing left to trap a key for, and must \
+             release it to the host rather than consuming it"
         );
     }
 

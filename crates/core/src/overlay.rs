@@ -254,6 +254,27 @@ pub struct OverlayEntry {
 #[derive(Debug, Default)]
 pub struct OverlayStack {
     entries: Vec<OverlayEntry>,
+    /// Nodes whose own entry `trigger` was cleared because the control
+    /// it named vanished elsewhere (a parent's own removal, or a
+    /// shrinking push — [`OverlayStack::remove`]/[`OverlayStack::push`]
+    /// below), as opposed to one that simply never had a trigger to
+    /// begin with.
+    ///
+    /// Review (#271, this round): the two look identical as a bare
+    /// `Option<NodeId>` — both are `None` — but they need opposite
+    /// answers to "may a refresh of this same open entry replace it?"
+    /// A binding's own constant `self.trigger`
+    /// ([`crate::OverlayBinding`]'s wgpu equivalent, same idea) must
+    /// never resurrect a value this stack already decided was
+    /// dangling (a submenu refreshing after its parent closed, round
+    /// 14) — but a caller that genuinely never supplied one yet
+    /// (`push_overlay` before `push_overlay_with_trigger` for the same
+    /// still-open node, say) must still be able to establish one on a
+    /// later refresh. Tracked here, not on [`OverlayEntry`] itself, so
+    /// every one of its 18-odd construction sites across the crate
+    /// stays untouched by an invariant only this stack's own two
+    /// mutating methods need to maintain.
+    invalidated_triggers: Vec<NodeId>,
 }
 
 impl OverlayStack {
@@ -307,7 +328,7 @@ impl OverlayStack {
                 .filter(|node| !entry.owned.contains(node))
                 .copied()
                 .collect();
-            // Review, this round: once this entry's own `trigger` is
+            // Review, a prior round: once this entry's own `trigger` is
             // invalidated — right below, when a *parent* entry's
             // removal drops the control it named, say — a later
             // refresh of this same still-open entry must not resurrect
@@ -319,13 +340,23 @@ impl OverlayStack {
             // clearing the submenu's trigger, then the submenu itself
             // refreshing resurrected the parent's now-vanished control
             // as its own refocus destination right back.
-            let trigger = if existing.trigger.is_none() {
-                None
-            } else {
-                entry.trigger
-            };
+            //
+            // Review, this round: that guarded on `existing.trigger`
+            // simply *being* `None` — indistinguishable from a trigger
+            // that was never supplied in the first place
+            // (`push_overlay`, then a later refresh through
+            // `push_overlay_with_trigger` for the same still-open node,
+            // establishing one for the first time), and blocked that
+            // legitimate case from ever taking effect too. Only the
+            // entries `invalidated_triggers` actually names — cleared
+            // because something else made the control they pointed at
+            // vanish, not because nothing was ever provided — get this
+            // treatment now.
+            let trigger_invalidated = self.invalidated_triggers.contains(&entry.node);
             *existing = entry;
-            existing.trigger = trigger;
+            if trigger_invalidated {
+                existing.trigger = None;
+            }
             if !dropped.is_empty() {
                 for other in &mut self.entries {
                     if other
@@ -333,11 +364,18 @@ impl OverlayStack {
                         .is_some_and(|trigger| dropped.contains(&trigger))
                     {
                         other.trigger = None;
+                        self.invalidated_triggers.push(other.node);
                     }
                 }
             }
             dropped
         } else {
+            // A genuinely new life (this exact node wasn't anywhere on
+            // the stack, so any invalidation record for it describes a
+            // *previous* life, already gone) starts with no such
+            // baggage — whatever trigger the caller supplies here is
+            // trusted outright, same as it always was.
+            self.invalidated_triggers.retain(|node| *node != entry.node);
             self.entries.push(entry);
             Vec::new()
         }
@@ -384,6 +422,12 @@ impl OverlayStack {
                 .is_some_and(|trigger| removed.owned.contains(&trigger))
             {
                 entry.trigger = None;
+                // Review, a later round: recorded too, not just
+                // cleared, so a later refresh of this same still-open
+                // entry (`push`, above) can tell this apart from one
+                // that simply never had a trigger to begin with, and
+                // refuse to let it come back.
+                self.invalidated_triggers.push(entry.node);
             }
         }
         Some(removed)
@@ -1178,6 +1222,89 @@ mod tests {
             stack.top().map(|entry| entry.trigger),
             Some(None),
             "the submenu's own trigger must not survive its container's removal"
+        );
+    }
+
+    #[test]
+    fn push_refreshing_an_entry_does_not_resurrect_a_trigger_invalidated_by_a_removed_parent() {
+        // Review (#271, this round): same setup as the test above, but
+        // the submenu refreshes (a fresh `push` for the same still-open
+        // node 2, mirroring `OverlayBinding::open` re-pushing with its
+        // own constant trigger) *after* its parent's removal already
+        // invalidated it. Blindly overwriting `existing.trigger` with
+        // whatever the fresh push carries resurrected node 20 right
+        // back, undoing the very invalidation the test above exists to
+        // cover.
+        let item = node(20);
+        let mut stack = OverlayStack::new();
+        stack.push(OverlayEntry {
+            node: node(1),
+            rect: rect(0.0, 0.0, 80.0, 40.0),
+            owned: vec![item],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: None,
+        });
+        stack.push(OverlayEntry {
+            node: node(2),
+            rect: rect(0.0, 0.0, 80.0, 40.0),
+            owned: vec![],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: Some(item),
+        });
+        stack.remove(node(1));
+
+        stack.push(OverlayEntry {
+            node: node(2),
+            rect: rect(0.0, 0.0, 90.0, 40.0),
+            owned: vec![],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: Some(item),
+        });
+
+        assert_eq!(
+            stack.top().map(|entry| entry.trigger),
+            Some(None),
+            "the parent's own item is still gone — refreshing the submenu \
+             must not resurrect it as a refocus destination"
+        );
+    }
+
+    #[test]
+    fn push_establishing_a_trigger_on_refresh_is_not_mistaken_for_a_resurrection() {
+        // Review (#271, this round): a node first pushed with no
+        // trigger at all (`push_overlay`, say) is not the same thing
+        // as one whose trigger was invalidated — a later refresh that
+        // *establishes* a trigger for the first time (`push_overlay_
+        // with_trigger` for that same still-open node) must take
+        // effect, not be silently discarded as if it were a
+        // resurrection attempt.
+        let trigger = node(5);
+        let mut stack = OverlayStack::new();
+        stack.push(OverlayEntry {
+            node: node(2),
+            rect: rect(0.0, 0.0, 80.0, 40.0),
+            owned: vec![],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: None,
+        });
+
+        stack.push(OverlayEntry {
+            node: node(2),
+            rect: rect(0.0, 0.0, 90.0, 40.0),
+            owned: vec![],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: Some(trigger),
+        });
+
+        assert_eq!(
+            stack.top().map(|entry| entry.trigger),
+            Some(Some(trigger)),
+            "a trigger established on a refresh, never invalidated, must take effect"
         );
     }
 
