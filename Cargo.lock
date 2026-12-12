@@ -3143,6 +3143,7 @@ name = "mikui-wgpu"
 version = "0.10.0"
 dependencies = [
  "bytemuck",
+ "mikui-a11y",
  "mikui-conformance",
  "mikui-core",
  "mikui-layout",

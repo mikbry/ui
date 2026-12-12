@@ -113,6 +113,8 @@ pollster = { workspace = true }
 # #67's font-backed ones).
 
 [dev-dependencies]
+# Isolated native host snapshot/action fixture; no production adapter dependency.
+mikui-a11y = { path = "../a11y" }
 # PNG decoding for the `gpu-tests,slug` reference-parity self-check (#157
 # Phase 1): reads the ratified reference-harness's committed known-good
 # goldens for a byte-level comparison. Same pin as
@@ -151,3 +153,9 @@ path = "tests/macos_vibrancy.rs"
 name = "macos_appkit_input_probe"
 harness = false
 path = "tests/macos_appkit_input_probe.rs"
+
+# Reuses #782's owned AppKit FFI; all native work runs on process main.
+[[test]]
+name = "macos_a11y_host"
+harness = false
+path = "tests/macos_a11y_host.rs"
