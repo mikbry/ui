@@ -211,8 +211,30 @@ fn render_node(
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
             }
+            // Review (#672 round 4): `aria-controls` linking a disclosure
+            // trigger (`Collapsible`/`AccordionItem`) to its own content
+            // `View`. Must happen here, in the parent's own children loop
+            // — not inside either side's own render step — because
+            // `render_node`'s recursion builds each child's whole subtree
+            // independently and returns it fully detached; a trigger and
+            // its content `View` (`disclosure::push_disclosure_trigger`'s
+            // own fixed-adjacency shape) never see each other's DOM
+            // element until a shared parent, here, has both in hand.
+            let mut pending_disclosure_trigger: Option<Element> = None;
             for child_id in &node.children {
+                let is_disclosure_trigger = matches!(
+                    tree.get(*child_id).map(|n| &n.kind),
+                    Some(NodeKind::Custom { type_name, .. }) if type_name == "disclosure_trigger"
+                );
                 let child = render_node(tree, *child_id, document, registry, owner)?;
+                if let Some(trigger_element) = pending_disclosure_trigger.take() {
+                    let content_dom_id = disclosure_content_dom_id(*child_id);
+                    child.set_attribute("id", &content_dom_id)?;
+                    trigger_element.set_attribute("aria-controls", &content_dom_id)?;
+                }
+                if is_disclosure_trigger {
+                    pending_disclosure_trigger = Some(child.clone());
+                }
                 el.append_child(&child)?;
             }
             el
@@ -344,6 +366,12 @@ fn render_node(
         // the same `id`/`owner` reason `"hover_card_trigger"` above is.
         NodeKind::Custom { type_name, props } if type_name == "alert_dialog_trigger" => {
             render_alert_dialog_trigger(node, id, props, document, owner)?
+        }
+        // `"disclosure_trigger"` (#672 round 4, finding #1) is special-
+        // cased for the same `id`/`owner` reason `"alert_dialog_trigger"`
+        // above is.
+        NodeKind::Custom { type_name, props } if type_name == "disclosure_trigger" => {
+            render_disclosure_trigger(node, id, props, document, owner)?
         }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
@@ -2923,6 +2951,159 @@ fn update_hover_card_interaction(
             );
         }
     }
+}
+
+/// Globally unique `id` for a disclosure content `View`'s own DOM
+/// element — review (#672 round 4): deriving it from `content_id` alone
+/// (its tree-local index + generation) isn't actually globally unique,
+/// the same reason [`next_alert_dialog_aria_id`] exists — two separate
+/// trees mounted on the same page can otherwise collide. Called from
+/// `render_node`'s own `NodeKind::View(_)` children loop (see that
+/// loop's own doc for why the id/aria-controls handoff happens there,
+/// not inside either side's own render step).
+fn disclosure_content_dom_id(content_id: NodeId) -> String {
+    thread_local! {
+        static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    let unique = NEXT.with(|next| {
+        let id = next.get();
+        next.set(id + 1);
+        id
+    });
+    format!(
+        "disclosure-content-{}-{}-{}",
+        content_id.index(),
+        content_id.generation(),
+        unique
+    )
+}
+
+/// Re-syncs *every* disclosure trigger/content pair directly under
+/// `trigger_id`'s own wrapper — not just `trigger_id`'s own pair (review,
+/// #672 round 4): unlike [`sync_context_menu_visibility`]'s "next sibling
+/// only" shape, a single-mode `Accordion` toggle can close a *sibling*
+/// item whose own trigger/content pair this backend already mounted once
+/// — it also needs its glyph span, `aria-expanded` and `display` updated,
+/// or it goes stale the moment a different item is pressed. Tree
+/// children and DOM children stay in the same order ([`render_node`]'s
+/// `NodeKind::View(_)` loop builds and appends each child in tree order),
+/// so this zips the two by index — the same technique
+/// [`sync_context_menu_visibility`]'s own item-highlight loop uses.
+fn sync_disclosure_group(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
+    let Some(wrapper_id) = tree.get(trigger_id).and_then(|n| n.parent) else {
+        return;
+    };
+    let Some(wrapper_element) = trigger_element.parent_element() else {
+        return;
+    };
+    let Some(children) = tree.get(wrapper_id).map(|n| n.children.clone()) else {
+        return;
+    };
+    let dom_children = wrapper_element.children();
+    for (index, &child_id) in children.iter().enumerate() {
+        let is_trigger = matches!(
+            tree.get(child_id).map(|n| &n.kind),
+            Some(NodeKind::Custom { type_name, .. }) if type_name == "disclosure_trigger"
+        );
+        if !is_trigger {
+            continue;
+        }
+        let open = mikui_core::components::disclosure::is_disclosure_open(tree, child_id);
+        let Some(dom_trigger) = dom_children.item(index as u32) else {
+            continue;
+        };
+        let _ = dom_trigger.set_attribute("aria-expanded", if open { "true" } else { "false" });
+        if let Some(glyph_span) = dom_trigger.query_selector(".disclosure-trigger-glyph").ok().flatten() {
+            glyph_span.set_text_content(Some(if open { "v" } else { ">" }));
+        }
+        let Some(dom_content) = dom_children.item((index + 1) as u32) else {
+            continue;
+        };
+        if let Ok(dom_content) = dom_content.dyn_into::<web_sys::HtmlElement>() {
+            let _ = dom_content
+                .style()
+                .set_property("display", if open { "" } else { "none" });
+        }
+    }
+}
+
+/// Renders a `Collapsible`/`AccordionItem`'s trigger — the
+/// `"disclosure_trigger"` `NodeKind::Custom` node (#672 round 4, finding
+/// #1: closed Accordion/Collapsible content used to be structurally
+/// absent from the tree, with no default-component-API path that could
+/// ever re-open it). A plain `<button>`: native `click`/Enter/Space
+/// activation needs no explicit keyboard handling at all here, unlike
+/// [`render_context_menu_trigger`]'s own Enter-confirms-highlighted
+/// gesture — this trigger's only gesture *is* an ordinary click, which a
+/// `<button>` already turns Enter/Space into for free.
+///
+/// The glyph (`>`/`v`) renders inside its own `<span aria-hidden="true">`
+/// (review, same class as round 4's own DOM AlertDialog finding: setting
+/// the whole button's `textContent` would fold the glyph into the
+/// button's accessible name, e.g. `"v Section"`, which is redundant
+/// noise once `aria-expanded` already states the open/closed fact) —
+/// [`sync_disclosure_group`] only ever rewrites this span's own text,
+/// never the trigger's label.
+fn render_disclosure_trigger(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+    let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let button = document
+        .create_element("button")?
+        .dyn_into::<web_sys::HtmlButtonElement>()?;
+    button.set_type("button");
+    button.set_disabled(disabled);
+    let class = if node.class.raw().is_empty() {
+        "btn btn-ghost disclosure-trigger".to_string()
+    } else {
+        format!("btn btn-ghost disclosure-trigger {}", node.class.raw())
+    };
+    button.set_class_name(&class);
+    button.set_attribute("aria-expanded", if open { "true" } else { "false" })?;
+
+    let glyph_span = document.create_element("span")?;
+    glyph_span.set_class_name("disclosure-trigger-glyph");
+    glyph_span.set_attribute("aria-hidden", "true")?;
+    glyph_span.set_text_content(Some(if open { "v" } else { ">" }));
+    button.append_child(&glyph_span)?;
+    button.append_child(&document.create_text_node(&format!(" {label}")))?;
+
+    if !disabled {
+        let node_index = id.index();
+        let node_generation = id.generation();
+        let owner_for_click = Rc::clone(owner);
+        let button_for_click: Element = button.clone().into();
+        let onclick = Closure::wrap(Box::new(move |_event: web_sys::MouseEvent| {
+            let id = NodeId::from_raw(node_index, node_generation);
+            let Some(action) =
+                mikui_core::components::disclosure::toggle_disclosure(&mut owner_for_click.borrow_mut(), id)
+            else {
+                return;
+            };
+            if let Some(action) = action {
+                let mut ctx = owner_for_click.borrow().actions().fire(action);
+                if ctx.is_dirty() {
+                    owner_for_click.borrow_mut().mark_dirty();
+                }
+                ctx.drain_emitted();
+            }
+            sync_disclosure_group(&owner_for_click.borrow(), id, &button_for_click);
+        }) as Box<dyn FnMut(_)>);
+        button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
+        onclick.forget();
+    }
+
+    Ok(button.into())
 }
 
 /// Renders a `HoverCard`'s trigger — the `"hover_card_trigger"`

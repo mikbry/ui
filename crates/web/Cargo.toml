@@ -42,6 +42,10 @@ web-sys = { workspace = true, features = [
     "HtmlCollection",
     "CssStyleDeclaration",
     "Node",
+    # `Document::create_text_node` (#672 round 4) — `render_disclosure_
+    # trigger` appends the label as a plain text node, separate from its
+    # own `<span aria-hidden="true">` glyph.
+    "Text",
     "console",
     "Storage",
     "MediaQueryList",
