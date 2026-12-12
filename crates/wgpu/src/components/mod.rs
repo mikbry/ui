@@ -72,6 +72,7 @@ mod badge;
 mod breadcrumb;
 mod button;
 mod card;
+mod checkbox;
 mod chip_group;
 mod counter_chip;
 mod dialog;
@@ -88,9 +89,11 @@ mod overlay_binding;
 mod panel;
 mod popover;
 mod progress_bar;
+mod radio_group;
 mod scroll_area;
 mod scrollbar;
 mod segmented_select;
+mod select;
 mod skeleton;
 // `pub(crate)`, not private: `walker.rs`'s own test for the real `Card`
 // node's elevation shadow (#481) needs `shadow::layer_count_for` to compute
@@ -101,6 +104,7 @@ mod slider;
 mod swatch;
 mod text;
 mod text_field;
+mod textarea;
 mod toast;
 mod toggle;
 mod tooltip;
@@ -136,6 +140,7 @@ pub use button::BlendSpace;
 pub(crate) use button::FOCUS_RING_HALO_ALPHA;
 pub(crate) use button::{emit_focus_ring, emit_inset_focus_ring};
 pub use card::card;
+pub use checkbox::{checkbox, CheckboxRegions};
 pub use chip_group::chip_group;
 pub use counter_chip::{counter_chip, CounterChipRegions};
 pub use dialog::{dialog, titled_dialog};
@@ -148,11 +153,19 @@ pub use overlay_binding::{OverlayBinding, RouteDismissal};
 pub use panel::{glass_panel, glass_panel_with_exterior_halo, panel, titled_panel};
 pub use popover::{popover, popover_rect};
 pub use progress_bar::progress_bar;
+pub use radio_group::{
+    radio_group, DEFAULT_ROW_HEIGHT_PX as RADIO_GROUP_ROW_HEIGHT_PX,
+    DEFAULT_WIDTH_PX as RADIO_GROUP_WIDTH_PX,
+};
 pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions, ScrollAreaViewport};
 pub use scrollbar::scrollbar;
 pub use segmented_select::{
     segmented_select, DEFAULT_HEIGHT_PX as SEGMENTED_SELECT_HEIGHT_PX,
     SEGMENT_WIDTH_PX as SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+};
+pub use select::{
+    select, DEFAULT_OPTION_ROW_HEIGHT_PX as SELECT_OPTION_ROW_HEIGHT_PX,
+    DEFAULT_TRIGGER_HEIGHT_PX as SELECT_TRIGGER_HEIGHT_PX, DEFAULT_WIDTH_PX as SELECT_WIDTH_PX,
 };
 pub use skeleton::skeleton;
 pub use slider::{
@@ -162,8 +175,14 @@ pub use slider::{
 };
 pub use swatch::swatch;
 pub use text::{heading, label, text};
+pub(crate) use text_field::glyph_offsets;
 pub use text_field::{
     caret_for_x, text_field, text_field_editable, word_click_byte_at_x, word_range_at,
+};
+pub(crate) use textarea::line_and_column as textarea_line_and_column;
+pub use textarea::{
+    byte_offset_for_line_and_column, scroll_offset_x as textarea_scroll_offset_x,
+    scroll_offset_y as textarea_scroll_offset_y, textarea, DEFAULT_WIDTH_PX as TEXTAREA_WIDTH_PX,
 };
 pub use toast::{toast_history, toast_stack};
 pub(crate) use toggle::measure_label_width;

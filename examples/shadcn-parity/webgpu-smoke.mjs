@@ -652,7 +652,7 @@ try {
     }
     const notConsumedPastLastStop = dataAttr(dom, 'tab-escape-not-consumed-past-last-stop');
     if (notConsumedPastLastStop !== 'true') {
-      throw new Error(`expected the fourth Tab (past the last stop) to NOT be consumed, so the browser can move focus off the canvas -- got data-tab-escape-not-consumed-past-last-stop="${notConsumedPastLastStop}" (a keyboard trap)\n${dom}`);
+      throw new Error(`expected Tab past the last stop to leave the canvas -- got data-tab-escape-not-consumed-past-last-stop="${notConsumedPastLastStop}" (a keyboard trap)\n${dom}`);
     }
     console.log('PASS: Tab past the last focusable stop is left alone instead of wrapping -- no keyboard trap');
   }
@@ -1023,16 +1023,14 @@ try {
   }
 
   // 22. `#result`'s vertical position regression (#518): at a viewport
-  // taller than this fixture's actual content (900x1000 — shadcn.html's
-  // own reference measures its in-flow `#result` at y≈711 for this exact
-  // size), `#result` must land at the mounted content's own bottom edge
+  // taller than the combined fixture (900x3400), `#result` must land
+  // at the mounted content's own bottom edge
   // (`data-content-height`, CanvasApp::rebuild_and_render's write, CSS
   // px — see that method's own doc comment), not the viewport's/
   // `canvas.height`'s. `canvas.height` stays pinned to the *viewport*
   // whenever content is shorter than it (`growth_target`'s own doc) — the
   // exact bug #518 reports: positioning `#result` from that instead would
-  // leave it at the viewport's bottom, ~280px below where this check
-  // expects it. A viewport taller than the content (unlike check 5's
+  // leave it at the viewport's bottom. A viewport taller than the content (unlike check 5's
   // short-window growth check, which wants the opposite) is what actually
   // exercises this: at a viewport shorter than the content, `canvas.height`
   // and the real content height coincide, masking the bug entirely.
@@ -1046,9 +1044,9 @@ try {
   // measurement; this check only needs to tolerate it here instead of
   // asserting an exact match against the unadjusted `contentHeight`.
   {
-    const dom = await dumpDom(chrome, base, { windowSize: '900,1000' });
+    const dom = await dumpDom(chrome, base, { windowSize: '900,3400' });
     if (smokeState(dom) !== 'pass') {
-      throw new Error(`900x1000 run did not mount cleanly\n${dom}`);
+      throw new Error(`900x3400 run did not mount cleanly\n${dom}`);
     }
     const contentHeight = Number(dataAttr(dom, 'content-height'));
     if (!Number.isFinite(contentHeight) || contentHeight <= 0) {
@@ -1063,10 +1061,10 @@ try {
       throw new Error(`expected #result's top (${resultTop}px) to track the mounted content's own data-content-height (${contentHeight}px) minus canvas_root()'s ${canvasRootBottomPaddingPx}px bottom padding within a px, got a ${Math.abs(resultTop - (contentHeight - canvasRootBottomPaddingPx))}px gap\n${dom}`);
     }
     const size = canvasSize(dom);
-    if (!size || resultTop >= size.height - 1) {
-      throw new Error(`expected #result's top (${resultTop}px) to land well above the canvas's own backing-store height (${size?.height}px) -- content must be shorter than the viewport for this check to actually exercise #518's bug (a viewport-pinned canvas.height coinciding with the real content height otherwise)\n${dom}`);
+    if (!size || contentHeight >= size.height - 1) {
+      throw new Error(`expected content (${contentHeight}px) to be shorter than the viewport-sized backing store (${size?.height}px) to exercise #518\n${dom}`);
     }
-    console.log(`PASS: #result's vertical position (top: ${resultTop}px) tracks the mounted content's actual height (${contentHeight}px) minus the wrapper's bottom padding, not the viewport/canvas.height (${size.height}px), at a 900x1000 window with shorter-than-viewport content`);
+    console.log(`PASS: #result's top (${resultTop}px) tracks the mounted content height (${contentHeight}px) minus bottom padding in a 900x3400 window`);
   }
 
   // 23. `#result` must stay reachable by scroll once its `top` became a
@@ -1402,8 +1400,7 @@ try {
   // than the window) canvas height -- a dialog centered against the
   // full canvas can land below the fold with no way to scroll down to
   // it, since the open modal itself blocks wheel/keyboard scrolling. A
-  // short `windowSize` (`?testConfirmDialog=1` above uses the default
-  // 1280x800, comfortably taller than this fixture's own content) so
+  // short `windowSize` so
   // the canvas actually grows past the window, the real repro shape.
   {
     const dom = await dumpDom(chrome, `${base}?testConfirmDialogViewport=1`, { windowSize: '1280,400' });

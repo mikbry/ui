@@ -265,6 +265,10 @@ fn trigger_advertises_haspopup_menu_and_the_open_content_has_menu_roles() {
 /// fixed for Escape, just not yet fixed for navigation).
 #[wasm_bindgen_test]
 fn opening_focuses_the_first_item_and_arrow_keys_still_navigate_once_tabbed_onto_an_item() {
+    let doc = document();
+    let style = doc.create_element("style").unwrap();
+    style.set_text_content(Some("[role='menu'] { display: flex; }"));
+    doc.head().unwrap().append_child(&style).unwrap();
     let (trigger, tree) = mount_context_menu(
         ContextMenu::new("Options")
             .item("Copy")
@@ -272,6 +276,19 @@ fn opening_focuses_the_first_item_and_arrow_keys_still_navigate_once_tabbed_onto
             .item("Delete"),
     );
     let trigger_id = trigger_node_id(&tree);
+    let content = trigger.next_element_sibling().expect("content sibling");
+    let closed_display = web_sys::window()
+        .unwrap()
+        .get_computed_style(&content)
+        .unwrap()
+        .unwrap()
+        .get_property_value("display")
+        .unwrap();
+    style.remove();
+    assert_eq!(
+        closed_display, "none",
+        "host layout must keep the menu closed"
+    );
 
     let open_event = web_sys::MouseEvent::new("contextmenu").expect("MouseEvent::new");
     trigger
@@ -282,7 +299,6 @@ fn opening_focuses_the_first_item_and_arrow_keys_still_navigate_once_tabbed_onto
         trigger_id
     ));
 
-    let content = trigger.next_element_sibling().expect("content sibling");
     let items = content.children();
     let item = |i: u32| {
         items

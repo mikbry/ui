@@ -46,6 +46,7 @@ pub mod badge;
 pub mod breadcrumb;
 pub mod button;
 pub mod card;
+pub mod checkbox;
 pub mod collapsible;
 pub mod command;
 pub mod context_menu;
@@ -53,14 +54,21 @@ pub mod disclosure;
 pub mod hover_card;
 pub mod image;
 pub mod input_otp;
+pub mod label;
 pub mod menu_list;
 pub mod pagination;
+pub mod radio_group;
 pub mod scroll_area;
 pub mod segmented_select;
+pub mod select;
+pub mod separator;
 pub mod skeleton;
 pub mod slider;
+pub mod table;
+pub mod tabs;
 pub mod text;
 pub mod text_field;
+pub mod textarea;
 pub mod toggle;
 pub mod view;
 
@@ -79,6 +87,16 @@ pub use badge::*;
 pub use breadcrumb::*;
 pub use button::*;
 pub use card::*;
+// `checkbox`/`toggle` both name their write-back helper `activate`, and
+// `radio_group`/`segmented_select`/`select`/`tabs` all name theirs
+// `select`/`select_next`/`select_previous` (`select` additionally has
+// `open`/`close`/`toggle`/`confirm`/`highlight_next`/`highlight_previous`)
+// — every call site reaches these through the submodule path
+// (`components::checkbox::activate`, `components::radio_group::select`,
+// `components::tabs::select`, `components::select::open`, …), never the
+// flat `components::` glob, so only each builder type itself needs
+// re-exporting here.
+pub use checkbox::Checkbox;
 pub use collapsible::*;
 pub use command::*;
 // Not a glob re-export: `context_menu::move_highlight`/`confirm_highlighted`
@@ -109,15 +127,22 @@ pub use hover_card::{
 pub use disclosure::{is_disclosure_open, toggle_disclosure};
 pub use image::*;
 pub use input_otp::*;
+pub use label::*;
 pub use menu_list::*;
 pub use pagination::*;
+pub use radio_group::RadioGroup;
 pub use scroll_area::*;
 pub use segmented_select::*;
+pub use select::Select;
+pub use separator::*;
 pub use skeleton::*;
 pub use slider::*;
+pub use table::*;
+pub use tabs::Tabs;
 pub use text::*;
 pub use text_field::*;
-pub use toggle::*;
+pub use textarea::*;
+pub use toggle::Toggle;
 pub use view::*;
 
 /// Marker trait for every renderable component.
@@ -185,6 +210,7 @@ impl LoweringRegistry {
         let mut reg = Self::new();
         reg.register::<View>();
         reg.register::<Text>();
+        reg.register::<Label>();
         reg.register::<Button>();
         reg.register::<Card>();
         reg.register::<ScrollArea>();
@@ -193,8 +219,15 @@ impl LoweringRegistry {
         reg.register::<MenuList>();
         reg.register::<Badge>();
         reg.register::<Toggle>();
+        reg.register::<Checkbox>();
         reg.register::<Slider>();
         reg.register::<SegmentedSelect>();
+        reg.register::<RadioGroup>();
+        reg.register::<Separator>();
+        reg.register::<Textarea>();
+        reg.register::<Tabs>();
+        reg.register::<Select>();
+        reg.register::<Table>();
         reg.register::<Alert>();
         reg.register::<Skeleton>();
         reg.register::<Breadcrumb>();

@@ -9,19 +9,28 @@ license.workspace = true
 mikui-a11y = { path = "../a11y" }
 mikui-core = { path = "../core" }
 mikui-runtime = { path = "../runtime" }
+# Table (#274 review round 8) column-width negotiation routed through the
+# shared layout engine (F1) — see `measure.rs`'s own doc comment.
+mikui-layout = { path = "../layout" }
 serde_json = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
     "Document",
     "Element",
     "HtmlElement",
+    # `Element::children()` for Table column planning and Tabs panel traversal.
+    "HtmlCollection",
     "HtmlInputElement",
+    "HtmlTextAreaElement",
     "HtmlButtonElement",
+    # `Element::query_selector_all` for Tabs focusability and Disclosure tests.
+    "NodeList",
     "HtmlAnchorElement",
     "HtmlDivElement",
     "HtmlLabelElement",
     "HtmlHeadElement",
     "HtmlSelectElement",
+    "HtmlOptionElement",
     "HtmlCanvasElement",
     "Window",
     "Event",
@@ -39,13 +48,6 @@ web-sys = { workspace = true, features = [
     "MouseEventInit",
     "EventTarget",
     "DomTokenList",
-    "HtmlCollection",
-    # `Element::query_selector_all` (#672 round 4, browser-test-only) —
-    # `crates/web/tests/disclosure_dom.rs`'s own `disclosure_triggers`
-    # helper finds every mounted trigger button in one call; its return
-    # type is a `NodeList`, not `web_sys`'s already-enabled
-    # `HtmlCollection`.
-    "NodeList",
     "CssStyleDeclaration",
     "Node",
     # `Document::create_text_node` (#672 round 4) — `render_disclosure_
@@ -115,6 +117,7 @@ webgpu = [
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }
+web-sys = { workspace = true, features = ["Range"] }
 
 [dev-dependencies]
 # Drift test only (#550): proves `styles.css`'s baked-in `var(--token,

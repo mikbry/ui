@@ -69,10 +69,11 @@ pub mod prelude {
     // Components (high-level cross-platform components)
     pub use crate::components::{
         Accordion, AccordionItem, Alert, AlertDialog, AlertVariant, Avatar, Badge, BadgeSize,
-        BadgeVariant, Breadcrumb, Button, Card, Collapsible, Command, Component, ContextMenu,
-        HoverCard, Image, ImageFit, ImageSource, InputOtp, InputOtpKey, MenuList, Mikui,
-        Pagination, ScrollArea, SegmentedSelect, Skeleton, Slider, Text, TextField, TextureHandle,
-        Toggle, View,
+        BadgeVariant, Breadcrumb, Button, Card, Checkbox, Collapsible, Command, Component,
+        ContextMenu, HoverCard, Image, ImageFit, ImageSource, InputOtp, InputOtpKey, Label,
+        MenuList, Mikui, Pagination, RadioGroup, ScrollArea, SegmentedSelect,
+        Select as SelectComponent, Separator, SeparatorOrientation, Skeleton, Slider, Table,
+        TableCell, TableRow, Tabs, Text, TextField, Textarea, TextureHandle, Toggle, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half
@@ -82,12 +83,15 @@ pub mod prelude {
     // Headless components (logic-only, no rendering)
     pub use crate::headless::{
         pagination_items, Accordion as HeadlessAccordion, AccordionBuilder,
-        Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant, Combobox,
-        ComboboxBuilder, Dropdown, DropdownBuilder, Focusable, InputOtp as HeadlessInputOtp,
-        KeyboardInteractable, MenuList as HeadlessMenuList, MenuListBuilder, MenuListItem,
-        PaginationItem, SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder, Select,
-        SelectBuilder, Slider as HeadlessSlider, SliderBuilder, Text as HeadlessText, TextAlign,
-        TextBuilder, TextEditState, TextVariant, TextWeight, Toggle as HeadlessToggle,
+        Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant,
+        Checkbox as HeadlessCheckbox, CheckboxBuilder, Combobox, ComboboxBuilder, Dropdown,
+        DropdownBuilder, Focusable, InputOtp as HeadlessInputOtp, KeyboardInteractable,
+        MenuList as HeadlessMenuList, MenuListBuilder, MenuListItem, PaginationItem,
+        RadioGroup as HeadlessRadioGroup, RadioGroupBuilder,
+        SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder, Select,
+        Select as HeadlessSelect, SelectBuilder, Slider as HeadlessSlider, SliderBuilder,
+        Tabs as HeadlessTabs, TabsBuilder, Text as HeadlessText, TextAlign, TextBuilder,
+        TextEditState, TextVariant, TextWeight, TextareaEditState, Toggle as HeadlessToggle,
         ToggleBuilder,
     };
 

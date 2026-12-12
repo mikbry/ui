@@ -17,9 +17,10 @@ use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
 use crate::components::{
-    walk_tree, ConsoleAlertDialogTrigger, ConsoleBadgeVariant, ConsoleCommandQuery,
-    ConsoleContextMenuTrigger, ConsoleDisclosureTrigger, ConsoleHoverCardTrigger, ConsoleInputOtp,
-    ConsoleSegmentedSelect, ConsoleSlider, ConsoleToggle, Line, ScrollWindow, Selectable,
+    walk_tree_with_width, ConsoleAlertDialogTrigger, ConsoleBadgeVariant, ConsoleCheckbox,
+    ConsoleCommandQuery, ConsoleContextMenuTrigger, ConsoleDisclosureTrigger,
+    ConsoleHoverCardTrigger, ConsoleInputOtp, ConsoleRadioGroup, ConsoleSegmentedSelect,
+    ConsoleSelect, ConsoleSlider, ConsoleTabs, ConsoleToggle, Line, ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -261,6 +262,18 @@ impl Mikui {
                         _ => {}
                     }
                 }
+                // #581: a `Textarea` row in edit mode needs a different
+                // key vocabulary from a `TextField`'s — see
+                // `apply_textarea_editing_key`'s own doc comment.
+                Event::Key(KeyEvent { code, .. })
+                    if self.editing
+                        && matches!(
+                            self.selectables.get(self.app.selected_index()),
+                            Some(Selectable::Textarea(_))
+                        ) =>
+                {
+                    self.apply_textarea_editing_key(code);
+                }
                 Event::Key(KeyEvent { code, .. }) if self.editing => match code {
                     KeyCode::Enter | KeyCode::Esc => self.stop_editing(),
                     KeyCode::Backspace => self.edit_selected_text_field(|state| state.backspace()),
@@ -351,6 +364,11 @@ impl Mikui {
             Some(Selectable::TextField(field)) if !field.disabled => {
                 self.editing = true;
             }
+            Some(Selectable::Textarea(field)) if !field.disabled => {
+                self.editing = true;
+            }
+            // Native checkboxes activate on Space.
+            Some(Selectable::Checkbox(_)) => {}
             Some(Selectable::InputOtp(otp)) if !otp.disabled => {
                 self.editing = true;
             }
@@ -458,6 +476,27 @@ impl Mikui {
             return;
         }
 
+        if let Selectable::Checkbox(checkbox) = selectable {
+            if checkbox.disabled {
+                return;
+            }
+            let node = checkbox.node;
+            let action_id = mikui_core::components::checkbox::activate(self.core.tree_mut(), node);
+            // Same unconditional-rebuild reasoning as the `Toggle` arm
+            // above: `activate` already wrote the flipped `checked`/
+            // cleared `indeterminate` back to the tree even when
+            // `action_id` comes back `None`.
+            self.core.tree_mut().mark_dirty();
+            if let Some(action_id) = action_id {
+                let ctx = self.core.tree().actions().fire(action_id);
+                if ctx.is_dirty() {
+                    self.core.tree_mut().mark_dirty();
+                }
+            }
+            self.build_layout();
+            return;
+        }
+
         let Some(action_id) = selectable.on_activate() else {
             return;
         };
@@ -516,6 +555,19 @@ impl Mikui {
             .is_some_and(Selectable::is_adjustable)
     }
 
+    /// Whether the currently-selected row is a `Textarea` (#581) — its
+    /// edit-mode key vocabulary differs from `TextField`'s, since Enter
+    /// inserts a newline there instead of ending the edit session (see
+    /// `run`'s own matching `if self.editing && matches!(...,
+    /// Some(Selectable::Textarea(_)))` guard), so `footer_instructions`
+    /// needs to know which "Enter" hint to show while editing.
+    fn selected_is_textarea(&self) -> bool {
+        matches!(
+            self.selectables.get(self.app.selected_index()),
+            Some(Selectable::Textarea(_))
+        )
+    }
+
     /// Step the currently-selected `Slider`/`SegmentedSelect` row
     /// (`forward = true` for Right, `false` for Left) and unconditionally
     /// mark the tree dirty + rebuild — mirrors `activate_selected`'s own
@@ -554,6 +606,64 @@ impl Mikui {
                         self.core.tree_mut(),
                         node,
                     )
+                };
+                self.core.tree_mut().mark_dirty();
+                if let Some(action_id) = action_id {
+                    let ctx = self.core.tree().actions().fire(action_id);
+                    if ctx.is_dirty() {
+                        self.core.tree_mut().mark_dirty();
+                    }
+                }
+            }
+            Selectable::RadioGroup(group) => {
+                // Same write-back shape as the `SegmentedSelect` arm
+                // above — `select_next`/`select_previous` wrap instead
+                // of clamping here, see `ConsoleRadioGroup`'s own doc.
+                let node = group.node;
+                let action_id = if forward {
+                    mikui_core::components::radio_group::select_next(self.core.tree_mut(), node)
+                } else {
+                    mikui_core::components::radio_group::select_previous(self.core.tree_mut(), node)
+                };
+                self.core.tree_mut().mark_dirty();
+                if let Some(action_id) = action_id {
+                    let ctx = self.core.tree().actions().fire(action_id);
+                    if ctx.is_dirty() {
+                        self.core.tree_mut().mark_dirty();
+                    }
+                }
+            }
+            Selectable::Tabs(tabs) => {
+                // Same write-back shape as `RadioGroup`/`SegmentedSelect`
+                // above — `select_next`/`select_previous` wrap, and the
+                // unconditional `build_layout()` below is what actually
+                // picks up the newly (in)visible panel rows `select_*`'s
+                // own `update_panel_visibility` just toggled on the tree
+                // (see `mikui_core::components::tabs`' doc).
+                let node = tabs.node;
+                let action_id = if forward {
+                    mikui_core::components::tabs::select_next(self.core.tree_mut(), node)
+                } else {
+                    mikui_core::components::tabs::select_previous(self.core.tree_mut(), node)
+                };
+                self.core.tree_mut().mark_dirty();
+                if let Some(action_id) = action_id {
+                    let ctx = self.core.tree().actions().fire(action_id);
+                    if ctx.is_dirty() {
+                        self.core.tree_mut().mark_dirty();
+                    }
+                }
+            }
+            Selectable::Select(select) => {
+                // Same write-back shape as `RadioGroup`/`SegmentedSelect`
+                // above — `select_next`/`select_previous` wrap and
+                // commit directly, never opening a list on this backend
+                // at all (see `ConsoleSelect`'s own doc).
+                let node = select.node;
+                let action_id = if forward {
+                    mikui_core::components::select::select_next(self.core.tree_mut(), node)
+                } else {
+                    mikui_core::components::select::select_previous(self.core.tree_mut(), node)
                 };
                 self.core.tree_mut().mark_dirty();
                 if let Some(action_id) = action_id {
@@ -861,6 +971,67 @@ impl Mikui {
         self.build_layout();
     }
 
+    /// Apply `edit` to the currently-selected `Textarea`'s live edit
+    /// state (#581) — the textarea counterpart of
+    /// `edit_selected_text_field`, but simpler: it hands the whole
+    /// write-back to `mikui_core::components::textarea::edit`, which
+    /// already reads `value`/`caret`/`anchor`/`preferred_column` fresh
+    /// from the node's current props and writes all four back — the
+    /// same helper `mikui-wgpu`'s own `apply_focused_textarea_key` and
+    /// `mikui-web`'s `sync_textarea` drive, so there is no separate
+    /// `TextareaEditState::from_parts`/write-back dance to duplicate
+    /// here. A no-op if the selection isn't an enabled `Textarea` (same
+    /// defensive reasoning `edit_selected_text_field`'s own doc gives).
+    fn edit_selected_textarea(
+        &mut self,
+        edit: impl FnOnce(&mut mikui_core::headless::TextareaEditState),
+    ) {
+        let Some(Selectable::Textarea(field)) = self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if field.disabled {
+            return;
+        }
+        let node = field.node;
+        mikui_core::components::textarea::edit(self.core.tree_mut(), node, edit);
+        self.build_layout();
+    }
+
+    /// `run`'s own key dispatch while editing a selected `Textarea` row
+    /// (#581) — split out so it is directly testable (not just through
+    /// the blocking `crossterm::event::read()` loop `run` drives), the
+    /// same reason every other `run`-match-arm behavior in this file is
+    /// tested through a dedicated method instead of the loop itself.
+    ///
+    /// Needs a different key vocabulary from `TextField`'s own `if self.
+    /// editing` arm: Enter inserts a newline instead of ending the edit
+    /// session (`TextareaEditState::insert_newline`'s own doc: Enter is
+    /// not reserved for host submit/confirm the way it is on
+    /// `TextField`), and Up/Down drive the field's own sticky-column
+    /// vertical movement rather than meaning anything navigational,
+    /// since edit mode already exclusively owns every arrow key here
+    /// regardless of widget kind — there is no competing "move the
+    /// selection cursor" meaning for Up/Down to fall back to mid-edit
+    /// the way there could be on an always-live-keyboard-focus backend
+    /// (wgpu/web). Only Esc ends a `Textarea`'s edit session.
+    fn apply_textarea_editing_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Esc => self.editing = false,
+            KeyCode::Enter => self.edit_selected_textarea(|state| state.insert_newline()),
+            KeyCode::Backspace => self.edit_selected_textarea(|state| state.backspace()),
+            KeyCode::Delete => self.edit_selected_textarea(|state| state.delete()),
+            KeyCode::Left => self.edit_selected_textarea(|state| state.move_left(false)),
+            KeyCode::Right => self.edit_selected_textarea(|state| state.move_right(false)),
+            KeyCode::Up => self.edit_selected_textarea(|state| state.move_up(false)),
+            KeyCode::Down => self.edit_selected_textarea(|state| state.move_down(false)),
+            KeyCode::Home => self.edit_selected_textarea(|state| state.move_home(false)),
+            KeyCode::End => self.edit_selected_textarea(|state| state.move_end(false)),
+            KeyCode::Char(c) => self.edit_selected_textarea(|state| state.insert_char(c)),
+            _ => {}
+        }
+    }
+
     /// Whether the current layout contains a `ScrollArea` (#337). Review
     /// follow-up: this used to re-derive the answer on demand by scanning
     /// `self.layout` for a bare `Line::ScrollIndicator` — but `#267` can
@@ -896,7 +1067,7 @@ impl Mikui {
     }
 
     fn build_layout_pass(&mut self) {
-        let (_, height) = self.app.renderer().size();
+        let (width, height) = self.app.renderer().size();
         // Review follow-up to #345: capture which control is actually
         // selected, by persistent identity, before `self.selectables` is
         // thrown away and rebuilt below — neither a raw index nor a
@@ -916,8 +1087,12 @@ impl Mikui {
         let selected_identity = previously_selected.map(Selectable::id);
         let selected_area = previously_selected.and_then(Selectable::scroll_area);
 
-        let (layout, selectables, stats) =
-            build_layout_for_height(self.core.tree(), self.app.scroll_pages(), height);
+        let (layout, selectables, stats) = build_layout_for_height(
+            self.core.tree(),
+            self.app.scroll_pages(),
+            height,
+            width as usize,
+        );
         let area_ids: Vec<mikui_runtime::NodeId> = stats
             .total_pages_per_area
             .iter()
@@ -1036,7 +1211,8 @@ impl Mikui {
                 | Line::CardTop
                 | Line::CardBottom
                 | Line::Image { .. }
-                | Line::Badge { .. } => {
+                | Line::Badge { .. }
+                | Line::Separator => {
                     if let Some(styled) = simple_line_styled_content(line) {
                         renderer.print_styled(2, current_row, styled)?;
                         current_row += 1;
@@ -1149,6 +1325,22 @@ impl Mikui {
                         current_row += 1;
                     }
                 }
+                Line::TableHeaderRow(text) => {
+                    renderer.print_styled(2, current_row, text.clone().white().bold())?;
+                    current_row += 1;
+                }
+                Line::TableRow(text) => {
+                    renderer.print_styled(2, current_row, text.clone().white())?;
+                    current_row += 1;
+                }
+                Line::TableFooterRow(text) => {
+                    renderer.print_styled(2, current_row, text.clone().dark_grey())?;
+                    current_row += 1;
+                }
+                Line::TableRule(text) => {
+                    renderer.print_styled(2, current_row, text.clone().dark_grey())?;
+                    current_row += 1;
+                }
                 Line::TextField(index) => {
                     if let Some(Selectable::TextField(field)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
@@ -1171,6 +1363,20 @@ impl Mikui {
                             4,
                             current_row,
                             dim_if(toggle_styled_content(toggle, is_selected), toggle.dimmed),
+                        )?;
+                        current_row += 1;
+                    }
+                }
+                Line::Checkbox(index) => {
+                    if let Some(Selectable::Checkbox(checkbox)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                checkbox_styled_content(checkbox, is_selected),
+                                checkbox.dimmed,
+                            ),
                         )?;
                         current_row += 1;
                     }
@@ -1295,12 +1501,61 @@ impl Mikui {
                         current_row += 1;
                     }
                 }
+                Line::RadioGroup(index) => {
+                    if let Some(Selectable::RadioGroup(group)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(radio_group_styled_content(group, is_selected), group.dimmed),
+                        )?;
+                        current_row += 1;
+                    }
+                }
+                Line::Tabs(index) => {
+                    if let Some(Selectable::Tabs(tabs)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(tabs_styled_content(tabs, is_selected), tabs.dimmed),
+                        )?;
+                        current_row += 1;
+                    }
+                }
+                Line::Select(index) => {
+                    if let Some(Selectable::Select(select)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(select_styled_content(select, is_selected), select.dimmed),
+                        )?;
+                        current_row += 1;
+                    }
+                }
+                Line::Textarea(index, row) => {
+                    if let Some(Selectable::Textarea(field)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        let is_editing = is_selected && editing;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                textarea_styled_content(field, *row, is_selected, is_editing),
+                                field.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
             }
         }
 
         if interactive {
             let instructions = footer_instructions(
                 editing,
+                self.selected_is_textarea(),
                 !self.selectables.is_empty(),
                 self.selected_is_adjustable(),
                 self.has_scroll_area(),
@@ -1387,10 +1642,18 @@ fn build_layout_for_height(
     // (see `Line::ScrollIndicator::area`'s own doc).
     scroll_pages: &[(mikui_runtime::NodeId, usize)],
     height: u16,
+    width: usize,
 ) -> (Vec<Line>, Vec<Selectable>, crate::components::ScrollStats) {
+    // Every row (including a `Table`'s) prints starting at the same
+    // left-margin `x` offset `render()` uses (2) — budget a `Table`'s
+    // column-width negotiation (#274) against what's left after that
+    // margin plus a matching right-hand gutter, rather than the raw
+    // terminal width, so a maximally wide table row doesn't itself sit
+    // flush against the terminal's last column.
+    let table_width = width.saturating_sub(4);
     let mut probe_layout = Vec::new();
     let mut probe_selectables = Vec::new();
-    let probe_stats = walk_tree(
+    let probe_stats = walk_tree_with_width(
         tree,
         &mut probe_layout,
         &mut probe_selectables,
@@ -1399,6 +1662,7 @@ fn build_layout_for_height(
             page_lines: usize::MAX,
             ..ScrollWindow::default()
         },
+        table_width,
     );
     let non_scroll_lines = probe_layout
         .len()
@@ -1413,7 +1677,7 @@ fn build_layout_for_height(
         page_lines,
         pages: scroll_pages,
     };
-    let stats = walk_tree(tree, &mut layout, &mut selectables, scroll);
+    let stats = walk_tree_with_width(tree, &mut layout, &mut selectables, scroll, table_width);
     (layout, selectables, stats)
 }
 
@@ -1425,23 +1689,25 @@ fn build_layout_for_height(
 /// duplicating each variant's text/color decision a second time.
 ///
 /// `None` for `Line::Spacer` (prints nothing, just advances the row), for
-/// the seven `Selectable`-indexed, interactive variants (`Line::Button`/
-/// `Line::MenuListItem`/`Line::TextField`/`Line::Toggle`/`Line::Slider`/
-/// `Line::SegmentedSelect`/`Line::InputOtp`), and for `Line::ScrollIndicator`
-/// (#345) — all eight read live state (cursor/edit-mode, or scroll focus)
+/// the `Selectable`-indexed, interactive variants (`Line::Button`/
+/// `Line::MenuListItem`/`Line::TextField`/`Line::Toggle`/`Line::Checkbox`/
+/// `Line::Slider`/`Line::SegmentedSelect`/`Line::RadioGroup`/`Line::Tabs`/
+/// `Line::Select`/`Line::Textarea`), and for `Line::ScrollIndicator` (#345)
+/// — every one of them reads live state (cursor/edit-mode, or scroll focus)
 /// this helper has no access to, so `render()` handles each directly in its
 /// own dedicated match arm instead, comparing against `self.app` fresh on
 /// every call rather than anything baked into the `Line` at walk time (an
 /// earlier cut of #345 cached scroll focus in the `Line` itself and went
 /// stale the moment focus changed without a `build_layout()` rebuild —
 /// exactly the kind of bug this live-comparison pattern, already used for
-/// selection, avoids). `walk_children` never wraps any of these eight in
+/// selection, avoids). `walk_children` never wraps any of these in
 /// `Line::Dimmed` in the first place (see that variant's own doc comment),
 /// so `render()`'s `Line::Dimmed` arm never actually calls this with one of
 /// them nested inside — a dimmed `ScrollIndicator` gets its own matching
-/// special case there instead (see that arm's own doc), and the other seven
-/// dim through their own `ConsoleButton`/etc. struct's `dimmed` field and
-/// [`dim_if`] — see [`crate::components::ConsoleButton::dimmed`]'s doc.
+/// special case there instead (see that arm's own doc), and the rest dim
+/// through their own `ConsoleButton`/etc. struct's `dimmed` field and
+/// [`dim_if`] — see
+/// [`crate::components::ConsoleButton::dimmed`]'s doc.
 fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
     match line {
         Line::Heading(text) => Some(text.clone().white().bold()),
@@ -1468,13 +1734,35 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         // line below it upward, since `render()`'s `if let Some(styled)`
         // guards both the print and the row-advance together.
         Line::Badge { label, variant } => Some(badge_styled_content(label, *variant)),
+        // #581: a dashed full-width row — orientation is not representable
+        // here (see `Line::Separator`'s own doc), so horizontal and
+        // vertical render identically. Reuses `CARD_BORDER_WIDTH` for the
+        // same reason `card_border_row` does: a fixed-width row is simpler
+        // than threading the live terminal width through every `Line`
+        // variant for one cosmetic rule.
+        Line::Separator => Some("─".repeat(CARD_BORDER_WIDTH).dark_grey()),
+        // #274: each of these already arrives as one fully-formatted,
+        // width-fitted row string from `push_table_lines` — no further
+        // column work happens here, just the plain native visual cue each
+        // row kind gets (bold for a header row, same as a `Heading`; a
+        // muted horizontal rule between the header and body, same as a
+        // `Card`'s own border rows).
+        Line::TableHeaderRow(text) => Some(text.clone().white().bold()),
+        Line::TableRow(text) => Some(text.clone().white()),
+        Line::TableFooterRow(text) => Some(text.clone().white()),
+        Line::TableRule(rule) => Some(rule.clone().dark_grey()),
         Line::Spacer
         | Line::Button(_)
         | Line::MenuListItem(_)
         | Line::TextField(_)
         | Line::Toggle(_)
+        | Line::Checkbox(_)
         | Line::Slider(_)
         | Line::SegmentedSelect(_)
+        | Line::RadioGroup(_)
+        | Line::Tabs(_)
+        | Line::Select(_)
+        | Line::Textarea(_, _)
         | Line::ScrollIndicator { .. }
         | Line::InputOtp(_)
         | Line::CommandQuery(_)
@@ -1536,6 +1824,7 @@ fn scroll_indicator_styled_content(
 /// terminals.
 fn footer_instructions(
     editing: bool,
+    selected_is_textarea: bool,
     has_selectables: bool,
     selected_is_adjustable: bool,
     has_scroll_area: bool,
@@ -1543,7 +1832,15 @@ fn footer_instructions(
     width: usize,
 ) -> String {
     if editing {
-        return "Type to edit | Enter/Esc: Done editing".to_string();
+        // #581 review: see `selected_is_textarea`'s own doc for why this
+        // hint differs for a `Textarea` row — only Esc actually exits
+        // while one is selected, so the hint must say so rather than
+        // naming a key (Enter) that does something else entirely there.
+        return if selected_is_textarea {
+            "Type to edit | Enter: Newline | Esc: Done editing".to_string()
+        } else {
+            "Type to edit | Enter/Esc: Done editing".to_string()
+        };
     }
     let mut parts: Vec<&str> = Vec::new();
     if has_selectables {
@@ -1724,11 +2021,50 @@ fn badge_styled_content(label: &str, variant: ConsoleBadgeVariant) -> StyledCont
 /// underlined while selected, so the keyboard cursor stays visible on a
 /// disabled row); otherwise selected highlights, matching `Primary`'s own
 /// inverse-video look.
+/// The plain (unstyled) text a `Toggle` row renders — factored out of
+/// [`toggle_styled_content`] so `components.rs`'s `cell_display_text`
+/// (#274 review round 3) can show the same representation inside a static
+/// table cell without duplicating the bracket convention.
+pub(crate) fn toggle_plain_text(checked: bool, label: &str) -> String {
+    let mark = if checked { 'x' } else { ' ' };
+    format!("[{mark}] {label}")
+}
+
 fn toggle_styled_content(toggle: &ConsoleToggle, is_selected: bool) -> StyledContent<String> {
-    let mark = if toggle.checked { 'x' } else { ' ' };
-    let text = format!("[{mark}] {}", toggle.label);
+    let text = toggle_plain_text(toggle.checked, &toggle.label);
 
     if toggle.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue().bold()
+    } else {
+        text.white()
+    }
+}
+
+/// Decide the styled text for one `Checkbox` row (#581): a bracketed
+/// mark — `[x]` checked, `[~]` indeterminate, `[ ]` neither — same
+/// no-color-terminal-legible reasoning as `toggle_styled_content`'s own
+/// mark. No label text (unlike `Toggle`'s own inline label) — see
+/// `ConsoleCheckbox`'s own doc for why; the caller pairs this row with a
+/// separate `Label`/`Text` row.
+fn checkbox_styled_content(checkbox: &ConsoleCheckbox, is_selected: bool) -> StyledContent<String> {
+    let mark = if checkbox.indeterminate {
+        '~'
+    } else if checkbox.checked {
+        'x'
+    } else {
+        ' '
+    };
+    let text = format!("[{mark}]");
+
+    if checkbox.disabled {
         return if is_selected {
             text.dark_grey().underlined()
         } else {
@@ -1747,17 +2083,25 @@ fn toggle_styled_content(toggle: &ConsoleToggle, is_selected: bool) -> StyledCon
 /// `#`-filled bar (fraction of `[min, max]` `value` falls at) followed by
 /// the raw value — a no-color terminal still sees the fill level, the
 /// same reasoning `toggle_styled_content`'s bracketed mark follows.
-fn slider_styled_content(slider: &ConsoleSlider, is_selected: bool) -> StyledContent<String> {
+/// The plain (unstyled) text a `Slider` row renders — factored out of
+/// [`slider_styled_content`] for the same reason [`toggle_plain_text`] was
+/// (#274 review round 3): `cell_display_text` needs the identical
+/// fill-bar-plus-value representation, not a second copy of it.
+pub(crate) fn slider_plain_text(min: f32, max: f32, value: f32) -> String {
     const BAR_WIDTH: usize = 10;
-    let range = slider.max - slider.min;
+    let range = max - min;
     let fraction = if range > 0.0 {
-        ((slider.value - slider.min) / range).clamp(0.0, 1.0)
+        ((value - min) / range).clamp(0.0, 1.0)
     } else {
         0.0
     };
     let filled = (fraction * BAR_WIDTH as f32).round() as usize;
     let bar = "#".repeat(filled) + &"-".repeat(BAR_WIDTH - filled);
-    let text = format!("[{bar}] {}", slider.value);
+    format!("[{bar}] {value}")
+}
+
+fn slider_styled_content(slider: &ConsoleSlider, is_selected: bool) -> StyledContent<String> {
+    let text = slider_plain_text(slider.min, slider.max, slider.value);
 
     if slider.disabled {
         return if is_selected {
@@ -1774,6 +2118,40 @@ fn slider_styled_content(slider: &ConsoleSlider, is_selected: bool) -> StyledCon
     }
 }
 
+/// The plain (unstyled) text a `SegmentedSelect` row renders — factored
+/// out of [`segmented_select_styled_content`] for the same reason
+/// [`toggle_plain_text`] was (#274 review round 3).
+pub(crate) fn segmented_select_plain_text(options: &[String], selected: usize) -> String {
+    options
+        .iter()
+        .enumerate()
+        .map(|(i, option)| {
+            if i == selected {
+                format!("[{option}]")
+            } else {
+                option.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The plain (unstyled) text a `MenuList` renders inside a `Table` cell
+/// (#274 review round 8) — unlike `toggle_plain_text`/`slider_plain_text`/
+/// `segmented_select_plain_text` above, a `MenuList` has no standalone
+/// single-line representation of its own at all (its real rendering is
+/// one `Line::MenuListItem` per item, each a separate row with its own
+/// selection-cursor state — see `push_menu_list_lines`) — so there is
+/// nothing existing to factor out of here; this is the one and only
+/// place a `MenuList`'s items get flattened into a single line. Joined
+/// with the same `", "` convention `cell_display_text`'s generic
+/// children-fallback uses between a cell's (space-separated) child
+/// nodes, just with a comma so a multi-item menu reads as a list rather
+/// than running its item labels together.
+pub(crate) fn menu_list_plain_text(items: &[String]) -> String {
+    items.join(", ")
+}
+
 /// Decide the styled text for one `SegmentedSelect` row (#580/#598):
 /// every option label, space-separated, with the selected one bracketed
 /// — the same "this is the active choice" convention `toggle_styled_
@@ -1782,12 +2160,38 @@ fn segmented_select_styled_content(
     select: &ConsoleSegmentedSelect,
     is_selected: bool,
 ) -> StyledContent<String> {
-    let text = select
+    let text = segmented_select_plain_text(&select.options, select.selected);
+
+    if select.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue().bold()
+    } else {
+        text.white()
+    }
+}
+
+/// Decide the styled text for one `RadioGroup` row (#581): same
+/// bracket-the-selected-option convention as
+/// `segmented_select_styled_content`, except a `None` selection (unlike
+/// `SegmentedSelect`, which always has *some* option highlighted) brackets
+/// nothing — see [`ConsoleRadioGroup`]'s own doc.
+fn radio_group_styled_content(
+    group: &ConsoleRadioGroup,
+    is_selected: bool,
+) -> StyledContent<String> {
+    let text = group
         .options
         .iter()
         .enumerate()
         .map(|(i, option)| {
-            if i == select.selected {
+            if group.selected == Some(i) {
                 format!("[{option}]")
             } else {
                 option.clone()
@@ -1795,6 +2199,74 @@ fn segmented_select_styled_content(
         })
         .collect::<Vec<_>>()
         .join(" ");
+
+    if group.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue().bold()
+    } else {
+        text.white()
+    }
+}
+
+/// Decide the styled text for one `Tabs` bar row (#581): same bracket-
+/// the-selected-tab convention as `segmented_select_styled_content` —
+/// `selected` is never `None` here (see [`ConsoleTabs`]'s own doc), so
+/// unlike `radio_group_styled_content` there is no "nothing bracketed"
+/// case to handle.
+fn tabs_styled_content(tabs: &ConsoleTabs, is_selected: bool) -> StyledContent<String> {
+    let text = tabs
+        .labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| {
+            if i == tabs.selected {
+                format!("[{label}]")
+            } else {
+                label.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    if tabs.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue().bold()
+    } else {
+        text.white()
+    }
+}
+
+/// Decide the styled text for a `Select` row (#581) — unlike
+/// `tabs_styled_content`/`segmented_select_styled_content`'s space-
+/// joined-with-brackets convention, this shows **only** the committed
+/// option, flanked by cycle chevrons (`‹ Dark ›`), not every option on
+/// the row: a real `Select` exists precisely because its option list is
+/// often long (timezones, countries, …), where space-joining every
+/// option — fine for `Tabs`'/`SegmentedSelect`'s own handful of short
+/// labels — would overrun the terminal width. See [`ConsoleSelect`]'s
+/// own doc for why there's still no disclosure list to reveal here;
+/// Left/Right (the chevrons hint at) just cycles the shown value.
+fn select_styled_content(select: &ConsoleSelect, is_selected: bool) -> StyledContent<String> {
+    let value = select
+        .options
+        .get(select.selected)
+        .map(String::as_str)
+        .unwrap_or("");
+    let text = format!("\u{2039} {value} \u{203a}");
 
     if select.disabled {
         return if is_selected {
@@ -1867,6 +2339,132 @@ fn text_field_styled_content(
         } else {
             text.red()
         };
+    }
+
+    if is_selected {
+        text.white().on_blue()
+    } else {
+        text.white()
+    }
+}
+
+/// 0-based (line_index, column) of `byte_offset` within `value`, scanning
+/// for `\n` — this crate's own render-time duplicate of the byte-offset
+/// math `mikui_core::headless::TextareaEditState`'s private `column_of`
+/// uses internally. That helper isn't public (and this crate can't reach
+/// it anyway) — matches the "kept duplicated rather than shared"
+/// precedent `TextEditState`/`TextareaEditState` already set for each
+/// other's own char-boundary helpers.
+fn line_and_column(value: &str, byte_offset: usize) -> (usize, usize) {
+    let byte_offset = byte_offset.min(value.len());
+    let mut line_index = 0;
+    let mut line_start = 0;
+    for (i, b) in value.bytes().enumerate() {
+        if i >= byte_offset {
+            break;
+        }
+        if b == b'\n' {
+            line_index += 1;
+            line_start = i + 1;
+        }
+    }
+    let column = value[line_start..byte_offset].chars().count();
+    (line_index, column)
+}
+
+/// The byte offset of `column` chars into `line`, clamped to its own
+/// length — the inverse half `line_and_column` needs to place a caret
+/// marker within whichever row of the box it currently lands on.
+fn byte_at_column(line: &str, column: usize) -> usize {
+    line.char_indices()
+        .nth(column)
+        .map(|(i, _)| i)
+        .unwrap_or(line.len())
+}
+
+/// How many leading lines of `value` are scrolled out of view, so that
+/// `caret`'s own line stays inside the fixed `rows`-tall window
+/// [`textarea_styled_content`] paints — the console counterpart of
+/// `mikui-wgpu`'s own `components::textarea::scroll_offset_y` (#581
+/// review round 4). Only while `is_editing`: an unselected/not-editing
+/// box always shows from the top, same contract `scroll_offset_y`'s own
+/// `caret: Option<usize>` (`None` never scrolls) gives on that backend.
+/// Before this fix, a `Textarea` with more lines than `rows` always
+/// rendered from line zero regardless of where the caret actually was —
+/// confirmed via a four-line value in a three-row box showing only the
+/// first three lines, with the caret (on the fourth) never painted at
+/// all.
+fn textarea_visible_line_offset(value: &str, caret: usize, rows: u32, is_editing: bool) -> usize {
+    if !is_editing {
+        return 0;
+    }
+    let (caret_line, _) = line_and_column(value, caret);
+    let rows = rows.max(1) as usize;
+    caret_line.saturating_sub(rows.saturating_sub(1))
+}
+
+/// Decide the styled text for one row of a `Textarea` box (#581) — the
+/// multi-row counterpart of `text_field_styled_content`. A `Textarea`
+/// always reserves exactly `field.rows` rows on screen, even past the
+/// content's own last line — but while editing, [`textarea_visible_line_
+/// offset`] now scrolls which *lines* of `field.value` those rows show,
+/// keeping the caret's own line inside the fixed-height window the same
+/// way `mikui-wgpu`'s own Textarea paint module does (review round 4;
+/// round 3 already fixed that backend's equivalent horizontal/vertical
+/// scroll). The caret marker (the same block-cursor glyph
+/// `text_field_styled_content` uses) only ever appears on whichever
+/// single row its own line actually falls on once scrolled into view.
+fn textarea_styled_content(
+    field: &crate::components::ConsoleTextarea,
+    row: u32,
+    is_selected: bool,
+    is_editing: bool,
+) -> StyledContent<String> {
+    const CURSOR: &str = "\u{2588}";
+    // #581 review: an empty value shows the placeholder on row 0 — same
+    // "shows the placeholder only while empty" contract
+    // `text_field_styled_content`'s own doc gives, including its own
+    // cursor-before-placeholder-text ordering while editing an empty
+    // field. Every other row of an empty box has nothing to show either
+    // way (`"".split('\n')` is `[""]`, so `lines.get(row > 0)` is already
+    // `None` there), so only row 0 needs this branch.
+    let shown = if field.value.is_empty() && !field.placeholder.is_empty() && row == 0 {
+        if is_editing {
+            format!("{CURSOR}{}", field.placeholder)
+        } else {
+            field.placeholder.clone()
+        }
+    } else {
+        let scroll_offset =
+            textarea_visible_line_offset(&field.value, field.caret, field.rows, is_editing);
+        let line_index = row as usize + scroll_offset;
+        let lines: Vec<&str> = field.value.split('\n').collect();
+        let content = lines.get(line_index).copied().unwrap_or("");
+        if is_editing {
+            let (caret_line, caret_column) = line_and_column(&field.value, field.caret);
+            if caret_line == line_index {
+                let caret_byte = byte_at_column(content, caret_column);
+                let (before, after) = content.split_at(caret_byte);
+                format!("{before}{CURSOR}{after}")
+            } else {
+                content.to_string()
+            }
+        } else {
+            content.to_string()
+        }
+    };
+    let text = format!("| {shown}");
+
+    if field.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_editing {
+        return text.black().on_white().bold();
     }
 
     if is_selected {
@@ -3218,6 +3816,219 @@ mod tests {
         assert_eq!(field.value, "ab");
     }
 
+    // ---- #581: Textarea typed-input edit mode ----
+
+    #[test]
+    fn edit_selected_textarea_inserts_at_the_caret_through_the_tree() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Textarea::new("ab"));
+        app.build_layout();
+
+        app.edit_selected_textarea(|state| state.insert_char('c'));
+
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        assert_eq!(field.value, "abc");
+        assert_eq!(field.caret, 3);
+    }
+
+    #[test]
+    fn edit_selected_textarea_enter_inserts_a_newline_rather_than_ending_the_edit_session() {
+        // #581: unlike a `TextField`, Enter on a `Textarea` is content,
+        // not a mode toggle. This exercises the write-back
+        // `insert_newline` drives directly; `apply_textarea_editing_key_
+        // dispatches_enter_to_insert_newline_not_to_ending_edit_mode`
+        // below exercises the actual key-dispatch method `run` calls.
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Textarea::new("ab"));
+        app.build_layout();
+
+        app.edit_selected_textarea(|state| state.insert_newline());
+
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        assert_eq!(field.value, "ab\n");
+        assert_eq!(field.caret, 3);
+    }
+
+    #[test]
+    fn edit_selected_textarea_up_down_move_between_lines_with_a_sticky_column() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Textarea::new("abcd\nxy\nefgh"));
+        app.build_layout();
+        {
+            let Selectable::Textarea(field) = &app.selectables[0] else {
+                panic!("expected a Textarea selectable")
+            };
+            let node = field.node;
+            mikui_core::components::textarea::edit(app.core.tree_mut(), node, |state| {
+                *state =
+                    mikui_core::headless::TextareaEditState::from_parts("abcd\nxy\nefgh", 3, None);
+            });
+            app.build_layout();
+        }
+
+        app.edit_selected_textarea(|state| state.move_down(false));
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        // Line 1 ("xy") is shorter than column 3, so the caret clamps to
+        // its own end (byte 7).
+        assert_eq!(field.caret, 7);
+
+        app.edit_selected_textarea(|state| state.move_down(false));
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        // Back on a long-enough line, the remembered column (3) wins.
+        assert_eq!(field.caret, 11);
+    }
+
+    #[test]
+    fn edit_selected_textarea_is_a_no_op_on_a_disabled_field() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Textarea::new("ab").disabled(true));
+        app.build_layout();
+
+        app.edit_selected_textarea(|state| state.insert_char('c'));
+
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        assert_eq!(
+            field.value, "ab",
+            "a disabled textarea must not accept edits"
+        );
+    }
+
+    #[test]
+    fn enter_on_a_textarea_does_not_fire_any_action() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Textarea::new("ab"));
+        app.build_layout();
+
+        app.activate_selected(); // must not panic / must be a no-op
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        assert_eq!(field.value, "ab");
+    }
+
+    /// #581 review: exercises the actual key-dispatch method `run`'s own
+    /// `Event::Key` match arm calls while editing a selected `Textarea` —
+    /// `KeyCode::Enter` must insert a newline and leave `self.editing`
+    /// set, never fall through to the generic `editing = false` a
+    /// `TextField` row gets for the same key.
+    #[test]
+    fn apply_textarea_editing_key_dispatches_enter_to_insert_newline_not_to_ending_edit_mode() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Textarea::new("ab"));
+        app.build_layout();
+        app.editing = true;
+
+        app.apply_textarea_editing_key(KeyCode::Enter);
+
+        assert!(app.editing, "Enter must not end a Textarea's edit session");
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        assert_eq!(field.value, "ab\n");
+
+        app.apply_textarea_editing_key(KeyCode::Esc);
+        assert!(!app.editing, "Esc must end a Textarea's edit session");
+    }
+
+    /// #581 review: an empty `Textarea`'s row 0 shows its placeholder —
+    /// same "shows the placeholder only while empty" contract
+    /// `text_field_styled_content`'s own doc gives for `TextField` — and
+    /// a non-empty one must not show it at all.
+    #[test]
+    fn textarea_styled_content_shows_its_placeholder_only_when_the_value_is_empty() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Textarea::new(""));
+        app.build_layout();
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        let node = field.node;
+
+        let empty = crate::components::ConsoleTextarea {
+            node,
+            value: String::new(),
+            caret: 0,
+            rows: 2,
+            placeholder: "Type here".to_string(),
+            disabled: false,
+            dimmed: false,
+            scroll_area: None,
+        };
+        let styled = textarea_styled_content(&empty, 0, false, false);
+        assert!(styled.content().contains("Type here"));
+        let styled_row_1 = textarea_styled_content(&empty, 1, false, false);
+        assert!(!styled_row_1.content().contains("Type here"));
+
+        let filled = crate::components::ConsoleTextarea {
+            value: "hi".to_string(),
+            ..empty
+        };
+        let styled = textarea_styled_content(&filled, 0, false, false);
+        assert!(!styled.content().contains("Type here"));
+    }
+
+    /// #581 review round 4: a value with more lines than `rows` must
+    /// scroll so the caret's own line stays visible and keeps showing
+    /// the caret marker, instead of always rendering from line zero
+    /// (the review's own repro: `"a\nb\nc\nd"` in a 3-row box showed only
+    /// `a`/`b`/`c`, with the caret on `d` never painted at all). The
+    /// caret here sits at the very start of `"d"` (byte offset 6, after
+    /// `"a\nb\nc\n"`'s 6 bytes) — the fourth line.
+    #[test]
+    fn textarea_styled_content_scrolls_so_a_caret_past_the_last_visible_row_stays_in_view() {
+        let value = "a\nb\nc\nd".to_string();
+        let caret = value.len() - "d".len();
+        let field = crate::components::ConsoleTextarea {
+            node: mikui_runtime::NodeId::from_raw(0, 0),
+            value,
+            caret,
+            rows: 3,
+            placeholder: String::new(),
+            disabled: false,
+            dimmed: false,
+            scroll_area: None,
+        };
+
+        let row0 = textarea_styled_content(&field, 0, false, true);
+        let row1 = textarea_styled_content(&field, 1, false, true);
+        let row2 = textarea_styled_content(&field, 2, false, true);
+        assert_eq!(
+            row0.content(),
+            "| b",
+            "row 0 must scroll to show \"b\", not \"a\", once the caret's \
+             own line (the fourth) has scrolled past the 3-row window"
+        );
+        assert_eq!(row1.content(), "| c");
+        assert!(
+            row2.content().contains('d') && row2.content().contains('\u{2588}'),
+            "row 2 must show the caret's own line (\"d\") with the caret \
+             marker painted on it, not an unrelated earlier line with no \
+             caret at all: {:?}",
+            row2.content()
+        );
+
+        // Not editing: always shows from the top, same contract an
+        // unfocused `mikui-wgpu` Textarea already has (`caret: None`
+        // never scrolls there).
+        let row0_idle = textarea_styled_content(&field, 0, false, false);
+        assert_eq!(
+            row0_idle.content(),
+            "| a",
+            "a non-editing box must always show from line zero, \
+             regardless of where the caret happens to sit"
+        );
+    }
+
     #[test]
     fn space_on_a_toggle_flips_it_and_fires_on_change() {
         // #580: `activate_selected`'s `Toggle` special case drives
@@ -3294,6 +4105,75 @@ mod tests {
     }
 
     #[test]
+    fn space_on_a_checkbox_flips_it_and_fires_on_change() {
+        // #581: `activate_selected`'s `Checkbox` special case drives
+        // `mikui_core::components::checkbox::activate`, mirroring the
+        // `Toggle` special case right above.
+        let seen = Rc::new(RefCell::new(None));
+        let seen_in = Rc::clone(&seen);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Checkbox::new()
+                .checked(false)
+                .on_change(move |checked| *seen_in.borrow_mut() = Some(checked)),
+        );
+        app.build_layout();
+
+        app.activate_selected();
+
+        let Selectable::Checkbox(checkbox) = &app.selectables[0] else {
+            panic!("expected a Checkbox selectable")
+        };
+        assert!(checkbox.checked, "Space must check the box");
+        assert_eq!(*seen.borrow(), Some(true));
+
+        app.activate_selected();
+        let Selectable::Checkbox(checkbox) = &app.selectables[0] else {
+            panic!("expected a Checkbox selectable")
+        };
+        assert!(
+            !checkbox.checked,
+            "a second activation must flip it back off"
+        );
+        assert_eq!(*seen.borrow(), Some(false));
+    }
+
+    #[test]
+    fn activate_selected_on_a_disabled_checkbox_is_a_no_op() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Checkbox::new()
+                .checked(false)
+                .disabled(true),
+        );
+        app.build_layout();
+
+        app.activate_selected();
+
+        let Selectable::Checkbox(checkbox) = &app.selectables[0] else {
+            panic!("expected a Checkbox selectable")
+        };
+        assert!(!checkbox.checked, "a disabled checkbox must not flip");
+    }
+
+    #[test]
+    fn a_checkbox_with_no_on_change_still_rebuilds_selectables_on_activation() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Checkbox::new().checked(false));
+        app.build_layout();
+
+        app.activate_selected();
+
+        let Selectable::Checkbox(checkbox) = &app.selectables[0] else {
+            panic!("expected a Checkbox selectable")
+        };
+        assert!(
+            checkbox.checked,
+            "the rebuilt selectable must reflect the flip even with no on_change"
+        );
+    }
+
+    #[test]
     fn left_right_on_a_slider_adjusts_its_value_and_does_not_move_the_cursor() {
         // #580/#598: Left/Right are repurposed to adjust a Slider/
         // SegmentedSelect row instead of navigating, unlike every other
@@ -3329,6 +4209,95 @@ mod tests {
             panic!("expected a Slider selectable")
         };
         assert_eq!(slider.value, 3.0, "two Lefts must decrement by two steps");
+    }
+
+    #[test]
+    fn right_on_tabs_advances_the_selection_and_swaps_which_panel_renders() {
+        // #581 review: every other Tabs test checks the tree mutation
+        // (props/class strings) — this is the one that proves the
+        // *visible* outcome too: that `adjust_selected`'s unconditional
+        // `build_layout()` rebuild actually walks the tree again, sees
+        // the panel classes `select_next`'s own write-back just flipped,
+        // and the rendered `Line`s show tab 1's content, not tab 0's.
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_in = Rc::clone(&seen);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Tabs::new()
+                .tab(
+                    "Account",
+                    mikui_core::prelude::Text::new("account panel content"),
+                )
+                .tab(
+                    "Password",
+                    mikui_core::prelude::Text::new("password panel content"),
+                )
+                .on_change(move |index| seen_in.borrow_mut().push(index)),
+        );
+        app.build_layout();
+
+        assert!(
+            app.layout
+                .iter()
+                .any(|l| *l == Line::Body("account panel content".to_string())),
+            "tab 0 is selected by default, its panel must render"
+        );
+        assert!(
+            !app.layout
+                .iter()
+                .any(|l| *l == Line::Body("password panel content".to_string())),
+            "tab 1's panel must not render while hidden"
+        );
+
+        app.adjust_selected(true);
+
+        let Selectable::Tabs(tabs) = &app.selectables[0] else {
+            panic!("expected a Tabs selectable")
+        };
+        assert_eq!(tabs.selected, 1);
+        assert_eq!(*seen.borrow(), vec![1], "on_change must fire exactly once");
+        assert!(
+            !app.layout
+                .iter()
+                .any(|l| *l == Line::Body("account panel content".to_string())),
+            "tab 0's panel must stop rendering once it's no longer selected"
+        );
+        assert!(
+            app.layout
+                .iter()
+                .any(|l| *l == Line::Body("password panel content".to_string())),
+            "tab 1's panel must render now that it's selected"
+        );
+    }
+
+    #[test]
+    fn right_on_select_commits_the_next_option_directly() {
+        // #581: this backend never opens a disclosure list (see
+        // `ConsoleSelect`'s own doc) — Right just cycles straight to the
+        // next option and commits it, same as `RadioGroup`/
+        // `SegmentedSelect`'s own Left/Right handling.
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_in = Rc::clone(&seen);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Select::new()
+                .option("Light")
+                .option("Dark")
+                .option("System")
+                .on_change(move |index| seen_in.borrow_mut().push(index)),
+        );
+        app.build_layout();
+
+        assert_eq!(app.selectables[0].label(), "Light");
+
+        app.adjust_selected(true);
+
+        let Selectable::Select(select) = &app.selectables[0] else {
+            panic!("expected a Select selectable")
+        };
+        assert_eq!(select.selected, 1);
+        assert_eq!(*seen.borrow(), vec![1], "on_change must fire exactly once");
+        assert_eq!(app.selectables[0].label(), "Dark");
     }
 
     #[test]
@@ -3399,6 +4368,56 @@ mod tests {
         assert_eq!(
             select.selected, 1,
             "already at the last option, clamps in place"
+        );
+    }
+
+    #[test]
+    fn right_on_a_radio_group_advances_the_selection_and_fires_on_change_once() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_in = Rc::clone(&seen);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::RadioGroup::new()
+                .option("A")
+                .option("B")
+                .option("C")
+                .selected(0)
+                .on_change(move |index| seen_in.borrow_mut().push(index)),
+        );
+        app.build_layout();
+
+        app.adjust_selected(true);
+
+        let Selectable::RadioGroup(group) = &app.selectables[0] else {
+            panic!("expected a RadioGroup selectable")
+        };
+        assert_eq!(group.selected, Some(1));
+        assert_eq!(*seen.borrow(), vec![1], "on_change must fire exactly once");
+    }
+
+    #[test]
+    fn right_at_the_last_radio_option_wraps_to_the_first() {
+        // #581: unlike `SegmentedSelect`'s clamp (see
+        // `right_at_the_last_option_is_a_no_op_that_still_rebuilds`),
+        // `RadioGroup` wraps — see `ConsoleRadioGroup`'s own doc.
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::RadioGroup::new()
+                .option("A")
+                .option("B")
+                .selected(1),
+        );
+        app.build_layout();
+
+        app.adjust_selected(true);
+
+        let Selectable::RadioGroup(group) = &app.selectables[0] else {
+            panic!("expected a RadioGroup selectable")
+        };
+        assert_eq!(
+            group.selected,
+            Some(0),
+            "must wrap back to the first option"
         );
     }
 
@@ -3695,7 +4714,8 @@ mod tests {
         );
 
         let height: u16 = 24;
-        let (layout, _selectables, _stats) = build_layout_for_height(app.core.tree(), &[], height);
+        let (layout, _selectables, _stats) =
+            build_layout_for_height(app.core.tree(), &[], height, 80);
 
         // `render()` starts printing content at row 2 (the top margin);
         // every `Line` after that takes exactly one row (none of
@@ -4653,12 +5673,12 @@ mod tests {
         );
     }
 
-    /// The six interactive, `Selectable`-indexed variants, plus
+    /// The interactive, `Selectable`-indexed variants, plus
     /// `Line::ScrollIndicator` (#345), have no position-independent styled
     /// content to hand back — `render()`'s own `Line::Dimmed` arm relies on
     /// exactly this to know it can never receive one of these nested inside
     /// a `Line::Dimmed` in practice (`walk_children` never wraps one; the
-    /// six `Selectable`-indexed ones dim through their own struct's
+    /// `Selectable`-indexed ones dim through their own struct's
     /// `dimmed` field and `dim_if` instead — see
     /// [`crate::components::ConsoleButton::dimmed`]'s doc — and
     /// `ScrollIndicator` gets its own matching special case in that arm,
@@ -4670,8 +5690,10 @@ mod tests {
         assert!(simple_line_styled_content(&Line::MenuListItem(0)).is_none());
         assert!(simple_line_styled_content(&Line::TextField(0)).is_none());
         assert!(simple_line_styled_content(&Line::Toggle(0)).is_none());
+        assert!(simple_line_styled_content(&Line::Checkbox(0)).is_none());
         assert!(simple_line_styled_content(&Line::Slider(0)).is_none());
         assert!(simple_line_styled_content(&Line::SegmentedSelect(0)).is_none());
+        assert!(simple_line_styled_content(&Line::RadioGroup(0)).is_none());
         assert!(simple_line_styled_content(&Line::ScrollIndicator {
             page: 1,
             total_pages: 1,
@@ -4705,9 +5727,10 @@ mod tests {
     /// time. The fixed line must never exceed the terminal's width.
     #[test]
     fn footer_instructions_at_80_columns_with_the_switch_area_hint_present_never_overflows() {
-        // editing=false, has_selectables=true, selected_is_adjustable=false,
-        // has_scroll_area=true, scroll_area_count=2, width=80.
-        let instructions = footer_instructions(false, true, false, true, 2, 80);
+        // editing=false, selected_is_textarea=false, has_selectables=true,
+        // selected_is_adjustable=false, has_scroll_area=true,
+        // scroll_area_count=2, width=80.
+        let instructions = footer_instructions(false, false, true, false, true, 2, 80);
         assert!(
             instructions.chars().count() < 80,
             "footer line {:?} ({} columns) must fit an 80-column terminal, \
@@ -4722,7 +5745,7 @@ mod tests {
     /// the screen real estate for it isn't silently denied the feature.
     #[test]
     fn footer_instructions_includes_the_switch_area_hint_when_it_fits() {
-        let instructions = footer_instructions(false, true, false, true, 2, 120);
+        let instructions = footer_instructions(false, false, true, false, true, 2, 120);
         assert!(
             instructions.contains("Tab: Switch area"),
             "a 120-column terminal has ample room for the hint: {instructions:?}"
@@ -4736,10 +5759,10 @@ mod tests {
     /// must stay absent regardless of how wide the terminal is.
     #[test]
     fn footer_instructions_omits_the_switch_area_hint_with_at_most_one_scroll_area() {
-        let instructions = footer_instructions(false, true, false, true, 1, 200);
+        let instructions = footer_instructions(false, false, true, false, true, 1, 200);
         assert!(!instructions.contains("Tab: Switch area"));
 
-        let instructions_none = footer_instructions(false, true, false, false, 0, 200);
+        let instructions_none = footer_instructions(false, false, true, false, false, 0, 200);
         assert!(!instructions_none.contains("Tab: Switch area"));
     }
 
@@ -4750,7 +5773,7 @@ mod tests {
     /// bug trusted `"Tab: Switch area"` always fitting.
     #[test]
     fn footer_instructions_hard_truncates_rather_than_ever_exceeding_width() {
-        let instructions = footer_instructions(false, true, true, true, 2, 10);
+        let instructions = footer_instructions(false, false, true, true, true, 2, 10);
         assert!(
             instructions.chars().count() <= 9,
             "{instructions:?} must fit within width 10, one column of margin included"
@@ -4763,8 +5786,20 @@ mod tests {
     #[test]
     fn footer_instructions_editing_hint_is_unaffected_by_width() {
         assert_eq!(
-            footer_instructions(true, true, false, true, 2, 80),
+            footer_instructions(true, false, true, false, true, 2, 80),
             "Type to edit | Enter/Esc: Done editing"
+        );
+    }
+
+    /// #581 review: a selected `Textarea` row's own edit-mode hint says
+    /// "Enter: Newline" rather than folding Enter into the same "done
+    /// editing" key as every other editable row — see
+    /// `selected_is_textarea`'s own doc for why.
+    #[test]
+    fn footer_instructions_editing_hint_names_newline_for_a_selected_textarea() {
+        assert_eq!(
+            footer_instructions(true, true, true, false, true, 2, 80),
+            "Type to edit | Enter: Newline | Esc: Done editing"
         );
     }
 
@@ -4819,7 +5854,10 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(
+        // #274 review round 7: exercises the preserved four-argument
+        // `walk_tree` entry point directly — this tree renders no
+        // `Table`, so it has no `term_width` to give at all.
+        crate::components::walk_tree(
             core.tree(),
             &mut layout,
             &mut selectables,

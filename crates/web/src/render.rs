@@ -39,10 +39,19 @@ use std::rc::Rc;
 
 use mikui_runtime::{
     AppTree, ButtonVariant, ImageFit, ImageFormat, ImageSource, NodeId, NodeKind, RuntimeSignal,
+    TableCellKind, TableSectionKind, TextVariant,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{Document, Element};
+
+/// `window().inner_width()` fallback for #274 review round 8's Table
+/// column-width negotiation (see the `NodeKind::Table` branch below) —
+/// only reached if the browser's own `innerWidth` is somehow missing or
+/// non-finite, which `web_sys` models as `Result`/`JsValue` but never
+/// actually happens in a real browser. A typical desktop viewport width,
+/// not an attempt to guess the real one.
+const FALLBACK_VIEWPORT_WIDTH_PX: f32 = 1280.0;
 
 /// Backend-specific render trait for custom (`NodeKind::Custom`) node
 /// types. Built-in `View` / `Text` / `Button` rendering is hard-wired
@@ -158,6 +167,18 @@ impl Default for WebRendererRegistry {
 
 /// Render the [`AppTree`] under `document`, returning the wrapper element
 /// containing all top-level children of the runtime root.
+///
+/// #581 review round 11: a caller that attaches the returned `wrapper`
+/// to the live document itself, rather than going through
+/// [`crate::high_level::Mikui::run`], must also call
+/// [`recheck_tabs_panel_focusability_after_mount`] on it right
+/// afterward — see that function's own doc for why: a `Tabs` panel's
+/// `tabindex` decided here, before `wrapper` is attached to anything,
+/// can only ever see the bundled `.hidden` class convention, never a
+/// host's own CSS rule, no matter how carefully it's written.
+///
+/// The renderer installs capture-phase Tab reconciliation on the document
+/// so later host CSS changes are reflected before sequential focus moves.
 pub fn render_tree(
     tree: &AppTree,
     document: &Document,
@@ -169,11 +190,16 @@ pub fn render_tree(
     if !wrapper_class.is_empty() {
         wrapper.set_class_name(wrapper_class);
     }
+    // #274 review round 10: lets a `Table` anywhere in this tree, however
+    // deeply nested, find its own way back to this one element via
+    // `closest` — see `mikui_root_available_width_px`'s own doc.
+    wrapper.set_attribute(ROOT_MARKER_ATTR, "")?;
     let root = tree
         .get(tree.root())
         .ok_or_else(|| JsValue::from_str("AppTree root is missing"))?;
+    let mut tables = Vec::new();
     for child_id in &root.children {
-        let element = render_node(tree, *child_id, document, registry, owner)?;
+        let element = render_node(tree, *child_id, document, registry, owner, &mut tables)?;
         wrapper.append_child(&element)?;
     }
     // #267 review follow-up: the root's own `transform` was accepted by
@@ -191,6 +217,19 @@ pub fn render_tree(
         wrapper.set_attribute("style", &style)?;
         ensure_transformable_box(document, &wrapper, &root.transform)?;
     }
+    for (id, table) in tables {
+        observe_table_resize(owner, id, &table, document);
+    }
+    if wrapper.query_selector(TABS_PANEL_SELECTOR)?.is_some() {
+        TABS_KEYDOWN.with(|listener| {
+            // The browser de-duplicates the same callback on this document.
+            document.add_event_listener_with_callback_and_bool(
+                "keydown",
+                listener.as_ref().unchecked_ref(),
+                true,
+            )
+        })?;
+    }
     Ok(wrapper)
 }
 
@@ -200,6 +239,7 @@ fn render_node(
     document: &Document,
     registry: &WebRendererRegistry,
     owner: &Rc<RefCell<AppTree>>,
+    tables: &mut Vec<(NodeId, Element)>,
 ) -> Result<Element, JsValue> {
     let node = tree
         .get(id)
@@ -221,34 +261,74 @@ fn render_node(
             // own fixed-adjacency shape) never see each other's DOM
             // element until a shared parent, here, has both in hand.
             let mut pending_disclosure_trigger: Option<Element> = None;
+            let mut manages_next_sibling = false;
+            let mut manages_command_rows = false;
             for child_id in &node.children {
-                let is_disclosure_trigger = matches!(
-                    tree.get(*child_id).map(|n| &n.kind),
-                    Some(NodeKind::Custom { type_name, .. }) if type_name == "disclosure_trigger"
+                let custom_type = match tree.get(*child_id).map(|n| &n.kind) {
+                    Some(NodeKind::Custom { type_name, .. }) => type_name.as_str(),
+                    _ => "",
+                };
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
+                // Component-owned visibility must survive the host's layout
+                // rules, such as display:flex on a closed menu's content.
+                if (manages_next_sibling || manages_command_rows) && child.has_attribute("hidden") {
+                    set_hidden_display(&child, true)?;
+                }
+                manages_next_sibling = matches!(
+                    custom_type,
+                    "alert_dialog_trigger"
+                        | "context_menu_trigger"
+                        | "disclosure_trigger"
+                        | "hover_card_trigger"
                 );
-                let child = render_node(tree, *child_id, document, registry, owner)?;
+                manages_command_rows |= custom_type == "command_query";
                 if let Some(trigger_element) = pending_disclosure_trigger.take() {
                     let content_dom_id = disclosure_content_dom_id(*child_id);
                     child.set_attribute("id", &content_dom_id)?;
                     trigger_element.set_attribute("aria-controls", &content_dom_id)?;
                 }
-                if is_disclosure_trigger {
+                if custom_type == "disclosure_trigger" {
                     pending_disclosure_trigger = Some(child.clone());
                 }
                 el.append_child(&child)?;
             }
+            // #581 review round 6: a no-op for every `View` except the
+            // one wrapping a `"tabs"` bar plus its panels — see
+            // `wire_tabs_panel_aria`'s own doc for why this has to run
+            // here, as a separate pass over the now-fully-built `el`,
+            // rather than inside `render_tabs` itself.
+            wire_tabs_panel_aria(&el);
             el
         }
         NodeKind::Text(t) => {
-            let el = document.create_element("p")?;
+            // `Label` (#581) is the one `TextVariant` that gets a
+            // different *tag*, not just different styling — every other
+            // variant renders a `<p>` regardless of its own value (a
+            // pre-existing gap this issue doesn't otherwise touch: no
+            // other variant maps to a distinct element or class here).
+            // `TextVariant::Label` maps to a real `<label>` so the
+            // element carries correct semantics on its own. `for_id`
+            // (#581 review round 9) sets the matching real `for`
+            // attribute — see `mikui_core::components::Label::for_id`'s
+            // own doc for the full rationale and why this is the one
+            // backend it reaches.
+            let tag = if t.variant == TextVariant::Label {
+                "label"
+            } else {
+                "p"
+            };
+            let el = document.create_element(tag)?;
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
+            }
+            if let Some(for_id) = &t.for_id {
+                el.set_attribute("for", for_id)?;
             }
             el.set_text_content(Some(&t.content));
             // Children of a Text node are unusual but the schema permits
             // them — emit them so the DOM still mirrors the tree.
             for child_id in &node.children {
-                let child = render_node(tree, *child_id, document, registry, owner)?;
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
                 el.append_child(&child)?;
             }
             el
@@ -264,7 +344,7 @@ fn render_node(
             };
             el.set_class_name(&class);
             for child_id in &node.children {
-                let child = render_node(tree, *child_id, document, registry, owner)?;
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
                 el.append_child(&child)?;
             }
             el
@@ -284,7 +364,134 @@ fn render_node(
             };
             el.set_class_name(&class);
             for child_id in &node.children {
-                let child = render_node(tree, *child_id, document, registry, owner)?;
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
+                el.append_child(&child)?;
+            }
+            el
+        }
+        NodeKind::Table(_) => {
+            // #274: a real `<table>` — children are `TableSection` nodes,
+            // each of which emits its own `<thead>`/`<tbody>`/`<tfoot>`.
+            let el = document.create_element("table")?;
+            let class = if node.class.raw().is_empty() {
+                "table".to_string()
+            } else {
+                format!("table {}", node.class.raw())
+            };
+            el.set_class_name(&class);
+            // `apply_table_plan` (below) needs the section/row/cell DOM
+            // elements to already exist — it zips the tree's own
+            // section/row/cell `NodeId`s against `el`'s live DOM children
+            // positionally, so those children must be appended first.
+            for child_id in &node.children {
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
+                el.append_child(&child)?;
+            }
+            // #274 review round 8: "Route column width distribution for
+            // ALL backends through the shared layout engine (F1)... where
+            // the browser's native table algorithm is used on Web, make
+            // the DOM use the same computed widths (explicit col
+            // widths)". #274 review round 9 found three further gaps in
+            // this round-8 fix, all closed by `apply_table_plan`: (1)
+            // `styles.css`'s `.table` rule leaves the table's own width at
+            // `100%`, so CSS2.2's fixed-table-layout algorithm (§17.5.2.1,
+            // <https://www.w3.org/TR/CSS22/tables.html#fixed-table-layout>)
+            // redistributes whatever space is left over (the table's own
+            // used width minus the `<colgroup>`'s widths) proportionally
+            // across every column — silently overriding these very widths
+            // whenever the table's box is wider than their sum (reproduced:
+            // a 400px container with 40px/80px columns kept redistributing
+            // to larger, proportional ones). `apply_table_plan` pins the
+            // table's own inline `width` to the exact sum of its columns,
+            // leaving nothing for that algorithm to redistribute. (2) a
+            // `hidden`/responsive `TableSection`/`TableRow`/`TableCell`
+            // (round 8 recorded this as a known, not-yet-exercised
+            // limitation, now a real finding) is still emitted into the
+            // DOM — `table_column_pixel_widths` excludes it from the
+            // column plan the same way every other F1 computation's
+            // `visible_children` does, which used to leave the `<colgroup>`
+            // one column short of the row's real `<td>` count, shifting
+            // every later column's width one to the left. `apply_table_
+            // plan` sets `display: none` on exactly the section/row/cell
+            // elements F1 itself excludes — a `display: none` element
+            // contributes no column to the browser's own table-layout
+            // algorithm either, so the two can't desync. (3) none of this
+            // re-ran when the table's own available width changed
+            // (`render_tree` is only ever called once, at mount, and even
+            // that one call had no notion of this table's real container
+            // at all — see `apply_table_plan`'s own doc for the adversarial
+            // follow-up that found and fixed that). [`observe_table_resize`]
+            // installs the correction mechanism: see its own doc for why
+            // it watches this table's *parent*, not the table itself.
+            apply_table_plan(tree, id, &el, document)?;
+            tables.push((id, el.clone()));
+            el
+        }
+        NodeKind::TableSection(s) => {
+            // `TableSectionKind` is `#[non_exhaustive]` (cross-crate) — a
+            // future section kind degrades to `tbody`, the least surprising
+            // default (plain rows, no header/footer-specific semantics).
+            let tag = match s.kind {
+                TableSectionKind::Header => "thead",
+                TableSectionKind::Footer => "tfoot",
+                _ => "tbody",
+            };
+            let el = document.create_element(tag)?;
+            if !node.class.raw().is_empty() {
+                el.set_class_name(node.class.raw());
+            }
+            for child_id in &node.children {
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
+                el.append_child(&child)?;
+            }
+            el
+        }
+        NodeKind::TableRow(_) => {
+            let el = document.create_element("tr")?;
+            let class = if node.class.raw().is_empty() {
+                "table-row".to_string()
+            } else {
+                format!("table-row {}", node.class.raw())
+            };
+            el.set_class_name(&class);
+            for child_id in &node.children {
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
+                el.append_child(&child)?;
+            }
+            el
+        }
+        NodeKind::TableCell(c) => {
+            // shadcn's own `TableHead`/`TableCell` split, now three-way
+            // (review round 2 — `TableCellKind` replaced a plain `bool`
+            // that could only ever produce a column header): a data cell
+            // is a `<td>`; either header kind is a `<th>`, distinguished by
+            // its `scope` attribute — `"col"` for a column header sitting
+            // in the table's own header row, `"row"` for a row header like
+            // a leading identifying-label cell in a body/footer row.
+            // Decided by the cell itself (see `NodeKind::TableCell`'s own
+            // doc comment), not by which section it happens to sit in.
+            let (tag, default_class, scope) = match c.kind {
+                TableCellKind::Data => ("td", "table-cell", None),
+                TableCellKind::ColumnHeader => ("th", "table-head", Some("col")),
+                TableCellKind::RowHeader => ("th", "table-head", Some("row")),
+                // `TableCellKind` is `#[non_exhaustive]` (cross-crate) — a
+                // future kind degrades to a plain data cell, the least
+                // surprising default, same posture as `TableSectionKind`'s
+                // `_ => "tbody"` arm above.
+                _ => ("td", "table-cell", None),
+            };
+            let el = document.create_element(tag)?;
+            let class = if node.class.raw().is_empty() {
+                default_class.to_string()
+            } else {
+                format!("{default_class} {}", node.class.raw())
+            };
+            el.set_class_name(&class);
+            if let Some(scope) = scope {
+                el.set_attribute("scope", scope)?;
+            }
+            for child_id in &node.children {
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
                 el.append_child(&child)?;
             }
             el
@@ -325,6 +532,13 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "breadcrumb" => {
             render_breadcrumb(node, props, document, owner)?
         }
+        // `"separator"` (#581) is special-cased for the same reason
+        // `"badge"` above is: this closure needs `node` itself to merge
+        // the author's own class, and a separator has no children (same
+        // leaf shape as Badge), so it never recurses.
+        NodeKind::Custom { type_name, props } if type_name == "separator" => {
+            render_separator(node, props, document)?
+        }
         // `"toggle"` (#580) is special-cased for the same reason `"badge"`
         // above is, plus one more: unlike `Badge`, it needs `id` and
         // `owner` to install an `onchange` handler that writes back to
@@ -332,6 +546,9 @@ fn render_node(
         // `render_button`'s own `onclick` doc comment explains in full).
         NodeKind::Custom { type_name, props } if type_name == "toggle" => {
             render_toggle(node, id, props, document, owner)?
+        }
+        NodeKind::Custom { type_name, props } if type_name == "checkbox" => {
+            render_checkbox(node, id, props, document, owner)?
         }
         // `"slider"`/`"segmented_select"` (#580/#598) are special-cased for
         // the same `id`/`owner` reason `"toggle"` above is.
@@ -373,6 +590,18 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "disclosure_trigger" => {
             render_disclosure_trigger(node, id, props, document, owner)?
         }
+        NodeKind::Custom { type_name, props } if type_name == "radio_group" => {
+            render_radio_group(node, id, props, document, owner)?
+        }
+        NodeKind::Custom { type_name, props } if type_name == "tabs" => {
+            render_tabs(node, id, props, document, owner)?
+        }
+        NodeKind::Custom { type_name, props } if type_name == "select" => {
+            render_select(node, id, props, document, owner)?
+        }
+        NodeKind::Custom { type_name, props } if type_name == "textarea" => {
+            render_textarea(node, id, props, document, owner)?
+        }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
             // do not recurse automatically because a Custom may want to
@@ -380,6 +609,52 @@ fn render_node(
             registry.render_custom_node(document, type_name, props, tree)?
         }
     };
+    // #581 review round 6: "DOM Tabs show every panel when the host
+    // omits the opt-in stylesheet." `Tabs::lower_to_tree` marks every
+    // non-selected panel `View` with the bare `"hidden"` class token
+    // (see that function's own doc), but that token only ever hides
+    // anything via `mikui-web`'s own *opt-in* `DEFAULT_COMPONENT_CSS`
+    // (`lib.rs`'s own doc: consumers choose whether to include it at
+    // all) — a host that doesn't include it renders every panel visible
+    // at once, with every control inside an inactive one still
+    // reachable by Tab. The real `hidden` *attribute* (distinct from
+    // the class of the same name) has browser-default `display: none`
+    // styling from the HTML spec's own UA stylesheet, independent of
+    // any author CSS, and also pulls an inactive panel's contents out
+    // of the accessibility tree and the Tab order on its own. Mirrored
+    // on every later selection change by `apply_tabs_selection`'s own
+    // matching `set_attribute`/`remove_attribute` pair.
+    //
+    // #581 review round 9: "The bundled stylesheet hides the button's
+    // ancestor [classed `\"hidden flex-col\"`], but
+    // `panel_has_focusable_content` only checks for the `hidden` HTML
+    // attribute." The bundled stylesheet's own `:where(.hidden) {
+    // display: none }` rule matches *any* element carrying `\"hidden\"`
+    // among its space-separated class tokens, compound or not — this
+    // used to compare the whole class string for exact equality, so a
+    // real-world compound class like `\"hidden flex-col\"` got the CSS
+    // hiding but never the real attribute. [`class_has_token`] matches
+    // by token membership, the same way the CSS selector itself does.
+    //
+    // #581 review round 10: "DOM Tabs can skip a panel that contains
+    // visible text and a `Button::new(\"More\").class(\"hidden\")` as
+    // its only control. The bundled stylesheet hides the button, but
+    // only `View` nodes receive the `hidden` HTML attribute." Round 9's
+    // fix lived *inside* the `NodeKind::View` arm above, so it only
+    // ever reached a hidden `View` — a `Button` (or any other node
+    // kind) carrying the same class token directly got the CSS hiding
+    // but, just as before round 9's own fix, no real attribute at all.
+    // Applied uniformly here instead, after the match, the same way
+    // `apply_aria_attributes`/the transform CSS below already are
+    // (#267's own precedent for "independent of which `NodeKind` this
+    // is" concerns) — every node kind's own element now gets the real
+    // attribute whenever its *author* class (`node.class.raw()`, not
+    // whatever backend-specific class prefix an arm above composed onto
+    // the element, e.g. `render_checkbox`'s `"checkbox {class}"`)
+    // carries `"hidden"` as one of its tokens.
+    if class_has_token(node.class.raw(), "hidden") {
+        element.set_attribute("hidden", "")?;
+    }
     // #605 review: a `Custom` node whose props carry no explicit `"a11y"`
     // hint is managing its own semantics directly (e.g. a renderer that
     // sets `role="dialog"` itself) — `custom_access_semantics` only has a
@@ -430,25 +705,6 @@ fn render_node(
     } else if is_context_menu_item_button(tree, node) {
         element.set_attribute("role", "menuitem")?;
     }
-    // #582: a bare `hidden` class (no `sm:`/`md:` override touching
-    // `hidden` at all) must be as invisible here as it already is in
-    // `mikui-wgpu`'s and `mikui-console`'s own tree walkers — DOM mode
-    // has never had *any* handling of it before (no CSS rule, no Rust-
-    // side check), which `Command`'s own live-filtered item/empty-state
-    // rows exposed. Narrowed to the no-override case specifically so
-    // `hidden sm:block`'s existing (admittedly already-gap-y, #473-
-    // unaware-on-web) rendering doesn't change here — this fix is about
-    // the unconditional case, not a general media-query implementation.
-    if node.resolved.hidden
-        && node.resolved.sm.as_ref().and_then(|o| o.hidden).is_none()
-        && node.resolved.md.as_ref().and_then(|o| o.hidden).is_none()
-    {
-        let style = merge_style(
-            element.get_attribute("style").as_deref(),
-            "display: none".to_string(),
-        );
-        element.set_attribute("style", &style)?;
-    }
     // #267: applied uniformly after the `NodeKind` match (every arm's own
     // element, not re-derived per kind) rather than threaded into each arm
     // above — a node's rotation/scale/opacity is independent of what kind
@@ -472,6 +728,384 @@ fn render_node(
         ensure_transformable_box(document, &element, &node.transform)?;
     }
     Ok(element)
+}
+
+/// `window().inner_width()`, with the same fallback [`FALLBACK_VIEWPORT_
+/// WIDTH_PX`]'s own doc explains — the one place this is computed, so a
+/// `Table`'s initial render and its later `resize`-triggered [`apply_
+/// table_plan`] call can't drift onto two different notions of "the
+/// viewport."
+fn viewport_width_px() -> f32 {
+    crate::utils::window()
+        .inner_width()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .map(|v| v as f32)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(FALLBACK_VIEWPORT_WIDTH_PX)
+}
+
+/// The `data-*` attribute [`render_tree`] stamps on the one element it
+/// creates (its own `wrapper`) that owns every node the `AppTree` has —
+/// kept as a `const`, same precedent as [`TRANSFORM_MARKER_ATTR`], so
+/// [`mikui_root_available_width_px`]'s `closest` lookup can never drift
+/// from the attribute `render_tree` actually sets.
+const ROOT_MARKER_ATTR: &str = "data-mikui-root";
+
+/// `table_el`'s whole `AppTree`'s own real, already-rendered available
+/// width — the width `render_tree`'s own `wrapper` element (found by
+/// walking up from `table_el` to the nearest [`ROOT_MARKER_ATTR`]
+/// ancestor, since a `Table` may be nested arbitrarily deep) is actually
+/// given by whatever real host-page layout surrounds it, with `wrapper`'s
+/// own computed horizontal padding subtracted (`client_width` includes
+/// an element's own padding; what the `AppTree`'s root children are
+/// actually offered is `wrapper`'s *content* box).
+///
+/// This is the one thing the `AppTree` genuinely cannot see for itself —
+/// everything *inside* the tree (a `View`'s own `px-8`, `max-w-40`, …) is
+/// already resolved correctly by [`crate::measure::table_column_pixel_
+/// widths_with_root_width`]'s own `compute_layout` walk from the root,
+/// exactly once; feeding in anything measured *inside* that walk (a
+/// `Table`'s own immediate DOM parent, say) would resolve the same
+/// ancestor a second time (#274 review round 10's finding — see [`apply_
+/// table_plan`]'s own doc for the reproduction).
+///
+/// Returns `None` before `wrapper` has been attached to the document at
+/// all (no `closest` match yet) or if `wrapper`'s measured content width
+/// isn't positive — callers fall back to a whole-viewport guess either
+/// way, same as before this table had anything real to measure.
+fn mikui_root_available_width_px(table_el: &Element) -> Option<f32> {
+    let selector = format!("[{ROOT_MARKER_ATTR}]");
+    let root = table_el.closest(&selector).ok().flatten()?;
+    let client_width = root.client_width() as f32;
+    let horizontal_padding = crate::utils::window()
+        .get_computed_style(&root)
+        .ok()
+        .flatten()
+        .map(|style| computed_px(&style, "padding-left") + computed_px(&style, "padding-right"))
+        .unwrap_or(0.0);
+    let available = client_width - horizontal_padding;
+    (available > 0.0).then_some(available)
+}
+
+/// `style.get_property_value(property)`, parsed as a CSS pixel length —
+/// every computed `CssStyleDeclaration` padding/margin value is always
+/// returned already resolved to a `"<number>px"` string, never a
+/// percentage or other unit, so a plain `f32::parse` after stripping the
+/// suffix is exact, not a heuristic.
+fn computed_px(style: &web_sys::CssStyleDeclaration, property: &str) -> f32 {
+    style
+        .get_property_value(property)
+        .ok()
+        .and_then(|v| v.trim_end_matches("px").parse::<f32>().ok())
+        .unwrap_or(0.0)
+}
+
+/// `el`'s direct child elements, in document order — a thin adapter over
+/// `web_sys::HtmlCollection`'s index-based access, used by [`apply_table_
+/// plan`] to zip a `Table`'s own section/row/cell DOM structure against
+/// the `AppTree` nodes that produced it.
+fn element_children(el: &Element) -> Vec<Element> {
+    let collection = el.children();
+    (0..collection.length())
+        .filter_map(|i| collection.item(i))
+        .collect()
+}
+
+/// Synchronizes the DOM visibility markers used by the initial render,
+/// the bundled CSS, and the live renderer. Other inline styles and class
+/// tokens are preserved.
+fn set_hidden_display(el: &Element, hidden: bool) -> Result<(), JsValue> {
+    let style = el
+        .dyn_ref::<web_sys::HtmlElement>()
+        .ok_or_else(|| JsValue::from_str("visibility target is not an HtmlElement"))?
+        .style();
+    el.class_list().toggle_with_force("hidden", hidden)?;
+    if hidden {
+        el.set_attribute("hidden", "")?;
+        style.set_property("display", "none")
+    } else {
+        el.remove_attribute("hidden")?;
+        style.remove_property("display").map(|_| ())
+    }
+}
+
+/// Recomputes and reapplies `table_id`'s F1 column plan against the
+/// *current* `tree` and `table_el`'s current real available width (its
+/// parent's `client_width`, falling back to [`viewport_width_px`] only
+/// before this table has a parent at all — see the "available width"
+/// local variable's own doc, below, for why) — see the `NodeKind::Table`
+/// arm's own doc comment (above, in [`render_node`]) for why this exists
+/// and what each of its three jobs fixes (#274 review round 9). Called
+/// once, right after `table_el`'s section/row/cell children are all
+/// appended, and again from [`observe_table_resize`]'s `ResizeObserver`.
+///
+/// `table_el` must already have every section/row/cell child appended —
+/// this zips the tree's own structure against `table_el`'s live DOM
+/// children *positionally* (`element_children`), not by any `NodeId`-to-
+/// `Element` lookup, which only works because `render_node`'s own
+/// recursive construction makes the two exactly isomorphic: one DOM
+/// element per section/row/cell node, in the same order, always emitted
+/// regardless of visibility (visibility is expressed as `display: none`
+/// here, never by omitting the element) — so that correspondence survives
+/// every later call of this same function unchanged.
+fn apply_table_plan(
+    tree: &AppTree,
+    table_id: NodeId,
+    table_el: &Element,
+    document: &Document,
+) -> Result<(), JsValue> {
+    let Some(table_node) = tree.get(table_id) else {
+        return Ok(());
+    };
+    // #274 review round 10 found that review round 9's own fix (using
+    // the table's real parent `client_width` here in place of the
+    // browser window's width) was itself wrong, in two ways that share
+    // one root cause: this value's two jobs — breakpoint (`hidden`/
+    // `md:*`) resolution, and the "available width" fed to the
+    // whole-tree `compute_layout` run inside `table_column_pixel_widths`
+    // — need *different* inputs, not one shared one.
+    //
+    // Breakpoints are real CSS media queries (`md:` is Tailwind's own
+    // `@media (min-width: 768px)`), always resolved against the
+    // *viewport*, never a local container — reproduced directly: a
+    // `hidden md:block` cell inside a container narrower than 768px
+    // stayed hidden even on a 1024px-wide page, exactly backwards from
+    // what a real `@media` rule would do. `viewport_width` below is
+    // restored to always being the real window width for this reason.
+    //
+    // Sizing is different: `table_column_pixel_widths` resolves the
+    // table's own box width by walking the *whole tree* from its root
+    // with `compute_layout`, picking up every tree-internal ancestor's
+    // own padding/`w-*`/`max-w-*` class along the way (the only way to
+    // do that before this table is ever attached to the real DOM, when
+    // there is nothing yet to measure). An earlier version of this round
+    // substituted the table's own real DOM *parent*'s `client_width` in
+    // as if it were that *whole tree's* own root budget — wrong whenever
+    // that parent is itself inside the tree (not the tree's own outer
+    // boundary), because a tree-internal ancestor's padding/`max-width`
+    // class would then get applied twice: once by the real DOM producing
+    // that measurement, and again by `compute_layout`'s own walk from
+    // the root (reproduced: two `flex-1` cells inside a `px-8`-padded
+    // 400px outer container and an unpadded inner wrapper settled on
+    // 136px columns, not the correct ~168px — `336 - 64` from applying
+    // `px-8` twice). [`mikui_root_available_width_px`] instead measures
+    // at the whole *tree's* own outer boundary (the `render_tree`
+    // wrapper's real DOM parent, stamped `data-mikui-root` — see that
+    // function's own doc) — the one thing the tree genuinely cannot see
+    // itself — so `compute_layout`'s walk still resolves every
+    // tree-internal ancestor exactly once, same as the pre-attachment
+    // case, just against a real number instead of a guess.
+    let viewport_width = viewport_width_px();
+    let root_width = mikui_root_available_width_px(table_el);
+
+    let section_els: Vec<Element> = element_children(table_el)
+        .into_iter()
+        .filter(|el| el.tag_name().to_lowercase() != "colgroup")
+        .collect();
+    for (&section_id, section_el) in table_node.children.iter().zip(section_els.iter()) {
+        let Some(section_node) = tree.get(section_id) else {
+            continue;
+        };
+        set_hidden_display(
+            section_el,
+            section_node.resolved.at_viewport(viewport_width).hidden,
+        )?;
+        let row_els = element_children(section_el);
+        for (&row_id, row_el) in section_node.children.iter().zip(row_els.iter()) {
+            let Some(row_node) = tree.get(row_id) else {
+                continue;
+            };
+            set_hidden_display(row_el, row_node.resolved.at_viewport(viewport_width).hidden)?;
+            let cell_els = element_children(row_el);
+            for (&cell_id, cell_el) in row_node.children.iter().zip(cell_els.iter()) {
+                let Some(cell_node) = tree.get(cell_id) else {
+                    continue;
+                };
+                set_hidden_display(
+                    cell_el,
+                    cell_node.resolved.at_viewport(viewport_width).hidden,
+                )?;
+            }
+        }
+    }
+
+    // Rebuilt wholesale rather than having each `<col>`'s own width
+    // updated in place — the column *count* itself can change between
+    // calls (a responsive cell crossing its breakpoint changes how many
+    // columns `table_column_pixel_widths` reports), which an in-place
+    // update of a fixed-size `<col>` list can't express.
+    if let Some(existing) = table_el.query_selector(":scope > colgroup").ok().flatten() {
+        table_el.remove_child(&existing)?;
+    }
+    let root_font_size = document
+        .document_element()
+        .and_then(|root| {
+            crate::utils::window()
+                .get_computed_style(&root)
+                .ok()
+                .flatten()
+        })
+        .and_then(|style| style.get_property_value("font-size").ok())
+        .and_then(|size| size.trim().strip_suffix("px")?.parse::<f32>().ok())
+        .filter(|size| size.is_finite() && *size >= 0.0)
+        .unwrap_or(crate::measure::DEFAULT_ROOT_FONT_SIZE_PX);
+    let widths = crate::measure::table_column_pixel_widths_for_document(
+        tree,
+        viewport_width,
+        table_id,
+        root_width.unwrap_or(viewport_width),
+        root_font_size,
+    );
+    let table_html_el = table_el
+        .dyn_ref::<web_sys::HtmlElement>()
+        .ok_or_else(|| JsValue::from_str("table element is not an HtmlElement"))?;
+    if widths.is_empty() {
+        table_html_el.style().remove_property("width").map(|_| ())?;
+    } else {
+        let colgroup = document.create_element("colgroup")?;
+        for width in &widths {
+            let col = document.create_element("col")?;
+            col.dyn_ref::<web_sys::HtmlElement>()
+                .ok_or_else(|| JsValue::from_str("col is not an HtmlElement"))?
+                .style()
+                .set_property("width", &format!("{width}px"))?;
+            colgroup.append_child(&col)?;
+        }
+        // Must be inserted *before* any `TableSection` child — a
+        // `<colgroup>` is only a valid direct child of `<table>` in the
+        // position before `<thead>`/`<tbody>`/`<tfoot>`, and the browser
+        // silently drops it anywhere else.
+        table_el.insert_before(&colgroup, table_el.first_child().as_ref())?;
+        // #274 review round 9: CSS2.2's fixed-table-layout algorithm
+        // (§17.5.2.1) redistributes any leftover width — the table's own
+        // used width (left at `.table`'s `width: 100%` otherwise) minus
+        // the sum of its columns' widths — proportionally across every
+        // column, silently overriding the very widths the `<colgroup>`
+        // above just set whenever the table's box is wider than their
+        // sum. Pinning the table's own width to that exact sum leaves
+        // nothing left over to redistribute.
+        let total_width: f32 = widths.iter().sum();
+        table_html_el
+            .style()
+            .set_property("width", &format!("{total_width}px"))?;
+    }
+    Ok(())
+}
+
+type ResizeObserverCallback = Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>;
+
+struct TableResizeSubscription {
+    table: Element,
+    observer: Option<(web_sys::ResizeObserver, ResizeObserverCallback)>,
+    window_listener: Option<Closure<dyn FnMut(web_sys::Event)>>,
+}
+
+impl Drop for TableResizeSubscription {
+    fn drop(&mut self) {
+        if let Some((observer, _callback)) = &self.observer {
+            observer.disconnect();
+        }
+        if let Some(listener) = &self.window_listener {
+            let _ = crate::utils::window()
+                .remove_event_listener_with_callback("resize", listener.as_ref().unchecked_ref());
+        }
+    }
+}
+
+thread_local! {
+    // The host DOM can outlive a WebRenderer value (including across Mikui::run calls).
+    static TABLE_RESIZE_SUBSCRIPTIONS: RefCell<Vec<TableResizeSubscription>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn dispose_table_resize_subscriptions(root: &Element) {
+    TABLE_RESIZE_SUBSCRIPTIONS.with_borrow_mut(|subscriptions| {
+        subscriptions.retain(|subscription| !root.contains(Some(&subscription.table)));
+    });
+}
+
+fn observe_table_resize(
+    owner: &Rc<RefCell<AppTree>>,
+    table_id: NodeId,
+    table_el: &Element,
+    document: &Document,
+) {
+    let on_resize: ResizeObserverCallback = Closure::new({
+        let owner = Rc::clone(owner);
+        let table = table_el.clone();
+        let document = document.clone();
+        let mut observed_parent: Option<Element> = None;
+        move |_entries: js_sys::Array, observer: web_sys::ResizeObserver| {
+            if !table.is_connected() {
+                // Raw render_tree callers may remove the wrapper directly.
+                if observed_parent.is_some() {
+                    dispose_table_resize_subscriptions(&table);
+                }
+                return;
+            }
+
+            // Keep watching the table for attachment and detachment. Its fixed
+            // width can stay constant when the available width changes, so
+            // also observe its parent once it is in the document.
+            let parent = table.parent_element();
+            if parent != observed_parent {
+                if let Some(previous) = &observed_parent {
+                    observer.unobserve(previous);
+                }
+                if let Some(parent) = &parent {
+                    observer.observe(parent);
+                }
+                observed_parent = parent;
+            }
+            let _ = apply_table_plan(&owner.borrow(), table_id, &table, &document);
+        }
+    });
+    let observer = match web_sys::ResizeObserver::new(on_resize.as_ref().unchecked_ref()) {
+        Ok(observer) => {
+            observer.observe(table_el);
+            Some((observer, on_resize))
+        }
+        Err(err) => {
+            web_sys::console::warn_1(
+                &format!("mikui-web: ResizeObserver unavailable for Table: {err:?}").into(),
+            );
+            None
+        }
+    };
+
+    // Viewport breakpoints can change while the table's parent has a fixed width.
+    let on_window_resize = Closure::<dyn FnMut(web_sys::Event)>::new({
+        let owner = Rc::clone(owner);
+        let table = table_el.clone();
+        let document = document.clone();
+        move |_event: web_sys::Event| {
+            if table.is_connected() {
+                let _ = apply_table_plan(&owner.borrow(), table_id, &table, &document);
+            }
+        }
+    });
+    let window_listener = match crate::utils::window()
+        .add_event_listener_with_callback("resize", on_window_resize.as_ref().unchecked_ref())
+    {
+        Ok(()) => Some(on_window_resize),
+        Err(err) => {
+            web_sys::console::warn_1(
+                &format!("mikui-web: window resize listener unavailable for Table: {err:?}").into(),
+            );
+            None
+        }
+    };
+
+    if observer.is_some() || window_listener.is_some() {
+        TABLE_RESIZE_SUBSCRIPTIONS.with_borrow_mut(|subscriptions| {
+            subscriptions.push(TableResizeSubscription {
+                table: table_el.clone(),
+                observer,
+                window_listener,
+            });
+        });
+    }
 }
 
 /// Set the ARIA attributes [`mikui_a11y::aria_attributes_for_semantics`]
@@ -1155,6 +1789,50 @@ fn render_breadcrumb(
     Ok(nav)
 }
 
+/// Render a `"separator"` `NodeKind::Custom` node (#581) as a
+/// `<div class="separator separator-{orientation}">` carrying `role`/
+/// `aria-orientation` directly — the chrome (a 1px `border-top`/
+/// `border-left` line) is an application-level CSS concern, same posture
+/// `render_badge`'s own doc takes for `.badge-{variant}`.
+///
+/// `decorative` (Radix's own default: `true`) maps to `role="none"` —
+/// ARIA's own way to say "present but carries no semantic information" —
+/// rather than `role="separator"`, which is reserved for a divider that is
+/// itself the only cue marking a genuine thematic break.
+fn render_separator(
+    node: &mikui_runtime::Node,
+    props: &serde_json::Value,
+    document: &Document,
+) -> Result<Element, JsValue> {
+    let orientation = props
+        .get("orientation")
+        .and_then(|v| v.as_str())
+        .unwrap_or("horizontal");
+    let decorative = props
+        .get("decorative")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+
+    let orientation_class = if orientation == "vertical" {
+        "separator-vertical"
+    } else {
+        "separator-horizontal"
+    };
+    let mut class = format!("separator {orientation_class}");
+    if !node.class.raw().is_empty() {
+        class.push(' ');
+        class.push_str(node.class.raw());
+    }
+
+    let el = document.create_element("div")?;
+    el.set_class_name(&class);
+    el.set_attribute("role", if decorative { "none" } else { "separator" })?;
+    if !decorative {
+        el.set_attribute("aria-orientation", orientation)?;
+    }
+    Ok(el)
+}
+
 /// Render a `"toggle"` `NodeKind::Custom` node (#580) as a real
 /// `<input type="checkbox" role="switch">`, labeled `<label>` wrapper.
 ///
@@ -1237,6 +1915,94 @@ fn render_toggle(
 fn sync_toggle(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) {
     let id = NodeId::from_raw(index, generation);
     let action = mikui_core::components::toggle::activate(&mut owner.borrow_mut(), id);
+    let Some(action_id) = action else {
+        return;
+    };
+    let mut ctx = owner.borrow().actions().fire(action_id);
+    if ctx.is_dirty() {
+        owner.borrow_mut().mark_dirty();
+    }
+    ctx.drain_emitted();
+}
+
+/// Render a `"checkbox"` `NodeKind::Custom` node (#581) as a real
+/// `<input type="checkbox">` with no wrapper `<label>` — unlike
+/// [`render_toggle`], a checkbox is normally paired with a *separate*
+/// [`mikui_core::components::Label`] rather than carrying its own inline
+/// label text (see [`mikui_core::components::Checkbox`]'s own doc).
+///
+/// Leans on the browser's own native checkbox click-to-flip semantics,
+/// same choice [`render_toggle`] makes, with one addition: the native
+/// `indeterminate` property has no HTML *attribute* form (it only exists
+/// as a DOM property, unlike `checked`), so it is set imperatively via
+/// `set_indeterminate` right after construction. The `onchange` handler
+/// still calls [`mikui_core::components::checkbox::activate`] (via
+/// [`sync_checkbox`]) so the tree's own `checked`/`indeterminate` props
+/// and `on_change` firing go through the same single write-back path
+/// every other backend uses.
+fn render_checkbox(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let checked = props
+        .get("checked")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let indeterminate = props
+        .get("indeterminate")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let input = document
+        .create_element("input")?
+        .dyn_into::<web_sys::HtmlInputElement>()?;
+    input.set_type("checkbox");
+    let class = if node.class.raw().is_empty() {
+        "checkbox".to_string()
+    } else {
+        format!("checkbox {}", node.class.raw())
+    };
+    input.set_class_name(&class);
+    input.set_checked(checked);
+    input.set_indeterminate(indeterminate);
+    input.set_disabled(disabled);
+    // #581 review round 9: pairs with a sibling `Label::for_id` carrying
+    // the same token — see `mikui_core::components::Checkbox::id`'s own
+    // doc. A real native `<label for>`/`<input id>` association, not
+    // ARIA: the browser drives both click-to-toggle and the accessible
+    // name from this alone.
+    if let Some(html_id) = props.get("id").and_then(|v| v.as_str()) {
+        input.set_id(html_id);
+    }
+
+    if !disabled {
+        let owner = Rc::clone(owner);
+        let node_index = id.index();
+        let node_generation = id.generation();
+        let onchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_checkbox(&owner, node_index, node_generation);
+        }) as Box<dyn FnMut(_)>);
+        input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
+        onchange.forget();
+    }
+
+    Ok(input.into())
+}
+
+/// Drive `mikui_core::components::checkbox::activate` for the
+/// `"checkbox"` node at `(index, generation)` in `owner`, then fire
+/// whichever action it returns — the `onchange` half of
+/// [`render_checkbox`]'s write-back, mirroring [`sync_toggle`].
+fn sync_checkbox(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) {
+    let id = NodeId::from_raw(index, generation);
+    let action = mikui_core::components::checkbox::activate(&mut owner.borrow_mut(), id);
     let Some(action_id) = action else {
         return;
     };
@@ -1557,6 +2323,1111 @@ fn sync_segmented_select(
     ctx.drain_emitted();
 }
 
+/// Render a `"radio_group"` `NodeKind::Custom` node (#581) as a group of
+/// real `<input type="radio">` elements sharing one generated `name` (so
+/// the browser itself enforces "exactly one checked," unlike
+/// [`render_segmented_select`]'s hand-rolled `aria-checked` bookkeeping
+/// across its own button group — a native radio input already *is* the
+/// W3C APG radio-group pattern, so there is no `role="radio"` to fake).
+/// Each option is wrapped in its own `<label>` so clicking the option
+/// text also selects it, same "lean on a native primitive" choice
+/// [`render_toggle`]/[`render_checkbox`] make.
+///
+/// Review follow-up: the generated `name` used to be keyed only on this
+/// node's own tree-local `NodeId` (`index`/`generation`) — two
+/// independent `Mikui`/`WebApp` mounts on the same page (each with its
+/// own separate `AppTree`) can and do allocate the same `NodeId` for
+/// their own first radio group, since node-id allocation is scoped to
+/// one tree. The browser's own radio-grouping is purely `name`-based and
+/// document-wide, not scoped to either mount's own DOM subtree, so two
+/// unrelated groups sharing a generated name collided: checking an
+/// option in one mount silently unchecked the other mount's own
+/// selection without ever touching its tree. `owner`'s own heap address
+/// (`Rc::as_ptr`) is distinct for every currently-mounted `AppTree` —
+/// stable for this mount's whole lifetime and never shared with another
+/// live mount — so folding it into the name makes it unique per mount,
+/// not just per node.
+fn render_radio_group(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let options: Vec<String> = props
+        .get("options")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let selected = props
+        .get("selected")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let group = document.create_element("div")?;
+    let class = if node.class.raw().is_empty() {
+        "radio-group".to_string()
+    } else {
+        format!("radio-group {}", node.class.raw())
+    };
+    group.set_class_name(&class);
+    group.set_attribute("role", "radiogroup")?;
+
+    let mount_id = Rc::as_ptr(owner) as usize;
+    let group_name = format!(
+        "radio-group-{}-{}-{}",
+        mount_id,
+        id.index(),
+        id.generation()
+    );
+    for (option_index, option) in options.iter().enumerate() {
+        let label = document.create_element("label")?;
+        label.set_class_name("radio-group-option");
+
+        let input = document
+            .create_element("input")?
+            .dyn_into::<web_sys::HtmlInputElement>()?;
+        input.set_type("radio");
+        input.set_name(&group_name);
+        input.set_checked(selected == Some(option_index));
+        input.set_disabled(disabled);
+
+        if !disabled {
+            let owner = Rc::clone(owner);
+            let node_index = id.index();
+            let node_generation = id.generation();
+            let onchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                sync_radio_group(&owner, node_index, node_generation, option_index);
+            }) as Box<dyn FnMut(_)>);
+            input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
+            onchange.forget();
+        }
+
+        label.append_child(&input)?;
+        let text = document.create_element("span")?;
+        text.set_text_content(Some(option));
+        label.append_child(&text)?;
+        group.append_child(&label)?;
+    }
+
+    Ok(group)
+}
+
+/// Drive `mikui_core::components::radio_group::select` for the
+/// `"radio_group"` node at `(index, generation)` in `owner`, then fire
+/// whichever action it returns — the `onchange` half of
+/// [`render_radio_group`]'s write-back, mirroring [`sync_segmented_select`].
+/// Unlike that function, there is no sibling `aria-checked` bookkeeping to
+/// do here — the native radio inputs' own `checked` state already updated
+/// before this handler ran.
+fn sync_radio_group(
+    owner: &Rc<RefCell<AppTree>>,
+    index: u32,
+    generation: u32,
+    option_index: usize,
+) {
+    let id = NodeId::from_raw(index, generation);
+    let action =
+        mikui_core::components::radio_group::select(&mut owner.borrow_mut(), id, option_index);
+    let Some(action_id) = action else {
+        return;
+    };
+    let mut ctx = owner.borrow().actions().fire(action_id);
+    if ctx.is_dirty() {
+        owner.borrow_mut().mark_dirty();
+    }
+    ctx.drain_emitted();
+}
+
+/// Render a `"tabs"` `NodeKind::Custom` node (#581) as a row of real
+/// `<button role="tab">` triggers (`role="tablist"` on the row itself) —
+/// same "lean on a native primitive where real ARIA semantics exist,
+/// hand-roll the rest" choice [`render_segmented_select`] makes, since
+/// there is no native HTML tab-strip element to delegate to.
+///
+/// The panels this bar switches between are **not** this element's
+/// children — see [`mikui_core::components::Tabs`]'s own doc for why
+/// `Tabs` lowers to a wrapper `View` containing this bar as one child and
+/// one panel `View` per tab as its siblings, not a single node owning
+/// them directly. That means this function cannot capture the panel
+/// elements at construction time (the wrapper's own children loop that
+/// calls this function for the bar hasn't built the panel siblings yet
+/// when it does — they come later in the same loop). [`apply_tabs_
+/// selection`] below resolves them fresh from the live DOM instead, every
+/// time a trigger fires, by walking from this bar's own `group` element
+/// (captured directly, not re-derived from the event) up to its parent
+/// (the wrapper) and reading that parent's later children. This is
+/// `mikui-web`'s one genuinely new wiring requirement for #581 — every
+/// other backend keeps its own "toggle panel visibility" logic entirely
+/// inside `mikui_core::components::tabs::activate_with`'s single write
+/// path — because there is still no general tree-dirty-triggers-a-full-
+/// DOM-rerender mechanism in this crate for *any* interactive node
+/// (`high_level::Mikui::run`'s own doc: "full re-render is a Sprint 5+
+/// follow-up"), so every write-back here, like every other one in this
+/// file, must patch its own already-rendered DOM by hand.
+fn render_tabs(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let labels: Vec<String> = props
+        .get("labels")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let group = document.create_element("div")?;
+    let class = if node.class.raw().is_empty() {
+        "tabs-list".to_string()
+    } else {
+        format!("tabs-list {}", node.class.raw())
+    };
+    group.set_class_name(&class);
+    group.set_attribute("role", "tablist")?;
+
+    // #581 review round 6: "DOM Tabs expose `tab`/`tablist` roles, but
+    // their panels are plain `div`s with no accessible relationship to
+    // the triggers." Each trigger/panel pair gets a stable, unique `id`
+    // pair derived from this `"tabs"` node's own `NodeId` plus its tab
+    // index — set here on the trigger (`id` + `aria-controls`), and read
+    // back from the trigger by [`wire_tabs_panel_aria`] once the panel
+    // siblings exist to apply the matching half (`id` + `role="tabpanel"`
+    // + `aria-labelledby`) — see that function's own doc for why it has
+    // to run as a separate, later pass.
+    //
+    // Review round 7: a `NodeId` alone is only unique *within* one
+    // mounted `AppTree` — two independent `Mikui`/`WebApp` mounts on the
+    // same page can and do allocate the same `(index, generation)` for
+    // their own first `Tabs`, exactly the same collision
+    // `render_radio_group`'s own `mount_id` fix already documents for
+    // `name`. A second mount's `aria-controls`/`aria-labelledby` would
+    // then resolve into the *first* mount's DOM subtree. Folding in
+    // `owner`'s own heap address, stable for this mount's whole lifetime
+    // and never shared with another live mount, makes the id unique per
+    // mount, not just per node — see [`tabs_trigger_id`]'s own doc.
+    let mount_id = Rc::as_ptr(owner) as usize;
+    let node_index = id.index();
+    let node_generation = id.generation();
+
+    let mut buttons = Vec::with_capacity(labels.len());
+    for (tab_index, label) in labels.iter().enumerate() {
+        let button = document
+            .create_element("button")?
+            .dyn_into::<web_sys::HtmlButtonElement>()?;
+        button.set_type("button");
+        button.set_class_name(tabs_trigger_class(tab_index == selected));
+        button.set_text_content(Some(label));
+        button.set_attribute("role", "tab")?;
+        button.set_attribute(
+            "aria-selected",
+            if tab_index == selected {
+                "true"
+            } else {
+                "false"
+            },
+        )?;
+        button.set_id(&tabs_trigger_id(
+            mount_id,
+            node_index,
+            node_generation,
+            tab_index,
+        ));
+        button.set_attribute(
+            "aria-controls",
+            &tabs_panel_id(mount_id, node_index, node_generation, tab_index),
+        )?;
+        // Review follow-up: roving `tabindex` (W3C APG "Tabs" pattern)
+        // — only the active trigger is reachable via a plain Tab
+        // keystroke (`"0"`); every other trigger is `"-1"`, still
+        // focusable programmatically (`onkeydown`'s own `.focus()` call
+        // below relies on that) but skipped by the browser's normal tab
+        // sequence. Without this, every trigger stayed in the Tab
+        // sequence, so tabbing from a selected A onto B and pressing
+        // Right re-selected B (B was never actually focused by Tab in
+        // the first place) instead of advancing to C.
+        button.set_attribute("tabindex", if tab_index == selected { "0" } else { "-1" })?;
+        button.set_disabled(disabled);
+        group.append_child(&button)?;
+        buttons.push(button);
+    }
+
+    if !disabled {
+        let buttons = Rc::new(buttons);
+        for (tab_index, button) in buttons.iter().enumerate() {
+            let owner_click = Rc::clone(owner);
+            let buttons_click = Rc::clone(&buttons);
+            let group_click = group.clone();
+            let onclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                let new_selected = sync_tabs(
+                    &owner_click,
+                    node_index,
+                    node_generation,
+                    TabsAction::Select(tab_index),
+                );
+                apply_tabs_selection(&group_click, &buttons_click, new_selected);
+            }) as Box<dyn FnMut(_)>);
+            button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
+            onclick.forget();
+
+            let owner_key = Rc::clone(owner);
+            let buttons_key = Rc::clone(&buttons);
+            let group_key = group.clone();
+            let onkeydown = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
+                let action = match event.key().as_str() {
+                    "ArrowRight" | "ArrowDown" => TabsAction::Next,
+                    "ArrowLeft" | "ArrowUp" => TabsAction::Previous,
+                    "Home" => TabsAction::First,
+                    "End" => TabsAction::Last,
+                    _ => return,
+                };
+                event.prevent_default();
+                let new_selected = sync_tabs(&owner_key, node_index, node_generation, action);
+                apply_tabs_selection(&group_key, &buttons_key, new_selected);
+                // #581: Radix/shadcn Tabs defaults to "automatic"
+                // activation — moving focus with an arrow key both
+                // selects *and* moves the real DOM focus onto the newly
+                // active trigger, matching the W3C APG "Tabs" pattern
+                // (unlike `render_slider`'s keydown, which keeps focus on
+                // the control the user is already on).
+                if let Some(next_button) = buttons_key.get(new_selected) {
+                    let _ = next_button.focus();
+                }
+            }) as Box<dyn FnMut(_)>);
+            button.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
+            onkeydown.forget();
+        }
+    }
+
+    Ok(group)
+}
+
+fn tabs_trigger_class(active: bool) -> &'static str {
+    if active {
+        "tabs-trigger tabs-trigger-active"
+    } else {
+        "tabs-trigger"
+    }
+}
+
+/// Stable DOM `id` for a `"tabs"` node's trigger at `tab_index` (#581
+/// review round 6; mount-scoped in round 7) — derived from `mount_id`
+/// (the owning `AppTree`'s own heap address, [`render_radio_group`]'s
+/// own `mount_id` fix) plus the node's own `(index, generation)`, the
+/// same scoping [`sync_tabs`]'s own `node_index`/`node_generation`
+/// parameters already use. Unique across every `Tabs` instance in every
+/// currently-mounted tree on the page, not just within one tree — round
+/// 6 originally scoped this to `(index, generation)` alone, which two
+/// independent mounts can and do collide on for their own first `Tabs`.
+/// [`render_tabs`] sets this directly; it's also embedded (indirectly,
+/// via [`tabs_panel_id`]) in that same trigger's own `aria-controls`,
+/// read back from the live DOM by [`wire_tabs_panel_aria`].
+fn tabs_trigger_id(
+    mount_id: usize,
+    node_index: u32,
+    node_generation: u32,
+    tab_index: usize,
+) -> String {
+    format!("mikui-tabs-{mount_id}-{node_index}-{node_generation}-trigger-{tab_index}")
+}
+
+/// Stable DOM `id` for a `"tabs"` node's panel at `tab_index` (#581
+/// review round 6; mount-scoped in round 7) — see [`tabs_trigger_id`]'s
+/// own doc for the scoping this mirrors.
+fn tabs_panel_id(
+    mount_id: usize,
+    node_index: u32,
+    node_generation: u32,
+    tab_index: usize,
+) -> String {
+    format!("mikui-tabs-{mount_id}-{node_index}-{node_generation}-panel-{tab_index}")
+}
+
+const TABS_PANEL_SELECTOR: &str = "[data-mikui-tabpanel]";
+
+thread_local! {
+    static TABS_KEYDOWN: Closure<dyn FnMut(web_sys::KeyboardEvent)> =
+        Closure::new(|event: web_sys::KeyboardEvent| {
+            if event.key() != "Tab" {
+                return;
+            }
+            // Query the live document on both Tab and Shift+Tab. The listener
+            // holds no references to mounted trees or to removed panels.
+            let Some(document) = event.current_target().and_then(|target| target.dyn_into::<Document>().ok()) else {
+                return;
+            };
+            let (Some(window), Ok(panels)) = (
+                document.default_view(),
+                document.query_selector_all(TABS_PANEL_SELECTOR),
+            ) else {
+                return;
+            };
+            reconcile_tabpanels(&window, &panels);
+        });
+}
+
+/// Applies `role="tabpanel"` + `id` + `aria-labelledby` to every panel
+/// sibling of a `"tabs"` bar just mounted inside `wrapper` (#581 review
+/// round 6: "DOM Tabs expose `tab`/`tablist` roles, but their panels are
+/// plain `div`s with no accessible relationship to the triggers"). Must
+/// run as a pass *separate* from [`render_tabs`] itself, after `wrapper`'s
+/// full child list exists — [`render_tabs`]'s own doc explains why: the
+/// generic [`render_node`] loop that calls it for the bar hasn't built
+/// the panel siblings yet when it does. Reads each panel's matching
+/// trigger id straight back off the already-rendered `<button>` (via its
+/// `aria-controls`, which [`render_tabs`] already set to exactly this
+/// panel's own id) instead of recomputing `(node_index, node_generation)`
+/// here — `wrapper`'s caller has no NodeId of its own for the "tabs" node
+/// to recompute from at this point, only the live DOM.
+///
+/// No-op (not even a DOM query) unless `wrapper`'s first child is a real
+/// `"tabs"` bar (`role="tablist"`) — every other `View` this same generic
+/// caller mounts stays untouched.
+fn wire_tabs_panel_aria(wrapper: &Element) {
+    let children = wrapper.children();
+    let Some(group) = children.item(0) else {
+        return;
+    };
+    if group.get_attribute("role").as_deref() != Some("tablist") {
+        return;
+    }
+    let triggers = group.children();
+    for panel_index in 1..children.length() {
+        let Some(panel) = children.item(panel_index) else {
+            continue;
+        };
+        let tab_index = panel_index - 1;
+        let Some(trigger) = triggers.item(tab_index) else {
+            continue;
+        };
+        let Some(panel_id) = trigger.get_attribute("aria-controls") else {
+            continue;
+        };
+        let _ = panel.set_attribute("role", "tabpanel");
+        let _ = panel.set_attribute("data-mikui-tabpanel", "");
+        let _ = panel.set_attribute("id", &panel_id);
+        if let Some(trigger_id) = trigger.get_attribute("id") {
+            let _ = panel.set_attribute("aria-labelledby", &trigger_id);
+        }
+        // #581 review round 7: "Pressing Tab from a DOM tab trigger
+        // skips panels whose content is plain text." A `role="tabpanel"`
+        // this function just applied is still invisible to sequential
+        // Tab navigation unless *something* inside it (or the panel
+        // itself) is in the tab order — a panel whose content is e.g. a
+        // bare `Text` (no button/field/link of its own) left a keyboard
+        // user with no way to ever read it after landing on its trigger.
+        // W3C APG's own "Tabs" pattern: give the tabpanel itself
+        // `tabindex="0"` whenever it has no focusable content of its
+        // own. A panel that *does* contain a focusable control (a
+        // `TextField`, `Button`, etc.) is left alone — that control is
+        // already the panel's own Tab stop.
+        if !panel_has_focusable_content(&panel) {
+            let _ = panel.set_attribute("tabindex", "0");
+        }
+    }
+}
+
+/// The candidate selector [`panel_has_focusable_content`] and
+/// [`panel_has_focusable_content_after_mount`] both query against — one
+/// shared `const` so neither can drift from the other's idea of what
+/// counts as a real focusable candidate (#581 review round 11
+/// adversarial self-review: an earlier draft of the post-mount version
+/// duplicated this string by hand).
+///
+/// Mirrors the standard native-focusable-element list (anchors with an
+/// `href`, un-disabled form controls) plus anything this crate itself
+/// ever puts a non-negative `tabindex` on (e.g. a `Tabs` bar's own
+/// active trigger, nested inside a panel) — the bare `[tabindex]:not
+/// ([tabindex="-1"])` arm alone would also match `tabindex="0"`, so
+/// it's written as `:not` rather than `[tabindex="0"]` to still catch
+/// any explicit non-`-1`, non-`0` value.
+///
+/// Round 11 adversarial self-review: every other arm now *also*
+/// excludes `[tabindex="-1"]`, not just the bare-`[tabindex]` one — a
+/// `Button` with no `on_press` handler (`mikui_runtime::access_
+/// semantics`'s own `focusable: !button.disabled && button.on_press.
+/// is_some()`) is `focusable: false`, so `apply_aria_attributes` gives
+/// its real `<button>` element `tabindex="-1"` on purpose: it has
+/// nothing a Press action could ever fire, so it's correctly removed
+/// from the Tab sequence. A plain `button:not([disabled])` arm doesn't
+/// know that — it matches *any* enabled `<button>` regardless of its
+/// own `tabindex`, so a panel whose only candidate is one of these
+/// intentionally-inert buttons was wrongly read as "already has a real
+/// Tab stop," leaving the panel at its `"-1"` baseline with nothing
+/// inside it the user could ever actually reach — the exact same
+/// "focusability check misses a real reachability signal" class as
+/// this round's own two named findings, just triggered by an
+/// intentionally non-interactive control instead of CSS.
+///
+/// The disabled check also applies to controls with an explicit tabindex,
+/// such as the active trigger of a disabled nested Tabs.
+const FOCUSABLE_CANDIDATE_SELECTOR: &str = r#":is(a[href], button, input, select, textarea, [tabindex]):not(:disabled):not([tabindex="-1"])"#;
+
+/// Whether `panel` contains at least one element a plain Tab keystroke
+/// can actually land on — used by [`wire_tabs_panel_aria`] (#581 review
+/// round 7) to decide whether the panel itself needs `tabindex="0"`.
+/// See [`FOCUSABLE_CANDIDATE_SELECTOR`]'s own doc for the selector
+/// itself and why every arm excludes an explicit `tabindex="-1"`.
+///
+/// Review round 8: "A panel with visible text and a button inside a
+/// hidden View matches `panel_has_focusable_content`, so the panel
+/// gets no Tab stop even though the browser skips the hidden button."
+/// `query_selector` alone matches by DOM structure, blind to whether a
+/// match is actually reachable — a candidate nested inside a `View`
+/// carrying the real `hidden` attribute (round 6's own fix, which
+/// applies to *any* `View` whose class is exactly `"hidden"`, not just
+/// a `Tabs` panel's own) is never really focusable, since the browser
+/// drops it (and everything inside it) from the tab order along with
+/// the hidden subtree. [`candidate_is_reachable`] walks each match's
+/// own ancestor chain back up to (but *not* past) `panel` itself,
+/// checking for a `hidden` attribute at each step — deliberately
+/// stopping at `panel`'s own boundary rather than checking `panel`
+/// too, since an inactive `Tabs` panel is *itself* `hidden` at the
+/// point this runs (mount time, before any tab has ever been
+/// switched), which would otherwise make every panel but the active
+/// one report "nothing focusable" regardless of its real content —
+/// moot in practice (an already-`hidden` panel is already out of the
+/// tab order wholesale), but wrong on its own terms regardless.
+///
+/// (Round 11 update: this decision *is* now revisited — not here, but
+/// by `apply_tabs_selection`, every time a selection change actually
+/// attaches a panel to the live, reachable document; see its own doc.
+/// This detached, mount-time pass is still exactly as blind to a
+/// `hidden` ancestor's real reachability as it always was, since
+/// nothing here can read live CSS at all.)
+///
+/// Review round 9: "Put visible text in the active panel and its only
+/// button inside `View::new().class("hidden flex-col")`. The bundled
+/// stylesheet hides the button's ancestor, but
+/// `panel_has_focusable_content` only checks for the `hidden` HTML
+/// attribute." That attribute itself used to only ever get set for a
+/// class string that was *exactly* `"hidden"` — a compound class like
+/// `"hidden flex-col"` matches the bundled stylesheet's `:where(.hidden)
+/// { display: none }` rule (CSS class selectors match by *token
+/// membership*, not exact string equality) but never got the real
+/// attribute at all, leaving nothing for [`candidate_is_reachable`] to
+/// see. Fixed at the root — `render_node` sets the attribute whenever
+/// `"hidden"` is *any* one of the class's whitespace-separated tokens
+/// ([`class_has_token`]), matching the CSS selector's own semantics —
+/// rather than trying to read the resolved `getComputedStyle` here: this
+/// whole subtree is still detached from the live document at the point
+/// this runs (every `render_node`/`render_tree` call builds bottom-up
+/// before the caller ever attaches the result), so a computed style
+/// read here would not reliably see any author CSS rule matched against
+/// it regardless of whether the attribute fix existed.
+///
+/// Review round 10: "DOM Tabs can skip a panel that contains visible
+/// text and a `Button::new("More").class("hidden")` as its only
+/// control... only `View` nodes receive the `hidden` HTML attribute."
+/// Round 9's own fix lived *inside* `render_node`'s `NodeKind::View`
+/// arm, so a hidden `Button` (or any other node kind) still got no real
+/// attribute — the review's exact repro. `render_node` now applies the
+/// same [`class_has_token`] check once, uniformly, after its whole
+/// `NodeKind` match, independent of which kind produced the element.
+fn panel_has_focusable_content(panel: &Element) -> bool {
+    let Ok(matches) = panel.query_selector_all(FOCUSABLE_CANDIDATE_SELECTOR) else {
+        return false;
+    };
+    (0..matches.length()).any(|i| {
+        matches
+            .item(i)
+            .and_then(|node| node.dyn_into::<Element>().ok())
+            .is_some_and(|candidate| candidate_is_reachable(&candidate, panel))
+    })
+}
+
+/// Walks from `candidate` up to (but not past) `boundary`, returning
+/// `false` the moment any element strictly between them — `candidate`
+/// itself included, `boundary` itself excluded — carries the real
+/// `hidden` attribute. See [`panel_has_focusable_content`]'s own doc
+/// for why the walk stops *at* `boundary` rather than checking it too.
+fn candidate_is_reachable(candidate: &Element, boundary: &Element) -> bool {
+    let mut current = candidate.clone();
+    loop {
+        if current.is_same_node(Some(boundary.as_ref())) {
+            return true;
+        }
+        if current.has_attribute("hidden") {
+            return false;
+        }
+        let Some(parent) = current.parent_element() else {
+            // Walked off the top without ever reaching `boundary` --
+            // `candidate` wasn't actually inside it after all (should
+            // not happen for a `query_selector_all` match, but there's
+            // nothing left to check either way).
+            return true;
+        };
+        current = parent;
+    }
+}
+
+/// Whether `token` is one of `class`'s whitespace-separated tokens —
+/// the same membership test a CSS class selector (`.hidden`) itself
+/// uses, unlike a plain string-equality check against the whole class
+/// attribute (round 9 review: `render_node`'s own `NodeKind::View`
+/// arm used to compare the whole string, missing a compound class like
+/// `"hidden flex-col"` entirely).
+fn class_has_token(class: &str, token: &str) -> bool {
+    class.split_whitespace().any(|t| t == token)
+}
+
+/// #581 review round 11: "A panel with visible text and a button
+/// hidden by a host `display: none` rule has no reachable descendant,
+/// but `candidate_is_reachable` checks only the HTML `hidden`
+/// attribute... The focusability check needs to account for visibility
+/// after mount." `panel_has_focusable_content`'s own doc already
+/// explains why a `getComputedStyle` read can't run reliably during
+/// `render_tree`'s detached build — the whole subtree isn't attached to
+/// the live document yet, so no author CSS (bundled *or* a host's own)
+/// resolves against it there. `wire_tabs_panel_aria`'s attribute-only
+/// check stays exactly as it was for that reason; this is a *second*,
+/// post-mount pass over the identical decision, run once real CSS can
+/// finally answer it — a host's own arbitrary class (one this crate has
+/// never heard of, so `class_has_token`'s bundled-`"hidden"`-only
+/// convention can never catch it) hiding a candidate leaves no trace in
+/// the DOM at all for an attribute-based check to see, no matter how
+/// it's written.
+///
+/// Called once, by [`crate::high_level::Mikui::run`], right after the
+/// whole tree is actually appended to the live document — the one point
+/// `getComputedStyle` is guaranteed to resolve every author rule
+/// correctly. Mirrors `wire_tabs_panel_aria`'s own
+/// `if !panel_has_focusable_content(&panel) { set tabindex="0" }` shape,
+/// but *two-way* (via `reconcile_tabpanel_tabindex`) rather than
+/// "only ever add" — the detached pass can also be too *strict*, not
+/// just too lenient: a `View::new().class("hidden sm:block")` wrapping
+/// a real `Button` gets the real `hidden` attribute (`class_has_token`
+/// matches "hidden" regardless of the compound class), which
+/// `candidate_is_reachable`'s detached, attribute-only walk treats as
+/// unreachable — even though author CSS can and does override the UA's
+/// own `[hidden] { display: none }` default (that's the entire point of
+/// a breakpoint-conditional `sm:block` token) once a real stylesheet is
+/// actually in play, which only happens once this is attached. Setting
+/// only `"0"` here, as an earlier draft of this fix did, would leave a
+/// double Tab stop behind in exactly that case (a real button stop,
+/// plus a redundant panel-level one) for as long as the panel stays
+/// active without ever being switched away from and back — unlike
+/// `apply_tabs_selection`'s own identical reconcile call, this one does
+/// run for the initially active panel, so there would be no later
+/// correction to rely on either.
+///
+/// Deliberately does not skip an *inactive* panel either (one still
+/// carrying round 6's own real `hidden` attribute at mount) — review-
+/// advised fix: an inactive panel does get `apply_tabs_selection`'s own
+/// identical reconcile call eventually, but only once the user actually
+/// switches to it; skipping it here in the meantime would leave the
+/// stale, detached-pass decision in place until then, reintroducing
+/// this exact review finding for however long that is.
+pub fn recheck_tabs_panel_focusability_after_mount(wrapper: &Element) {
+    let window = crate::utils::window();
+    let Ok(panels) = wrapper.query_selector_all("[role=\"tabpanel\"]") else {
+        return;
+    };
+    reconcile_tabpanels(&window, &panels);
+}
+
+fn reconcile_tabpanels(window: &web_sys::Window, panels: &web_sys::NodeList) {
+    // Settle nested panels first so an enclosing panel sees their current
+    // fallback tab stops.
+    for i in (0..panels.length()).rev() {
+        let Some(panel) = panels
+            .item(i)
+            .and_then(|node| node.dyn_into::<Element>().ok())
+        else {
+            continue;
+        };
+        reconcile_tabpanel_tabindex(window, &panel);
+    }
+}
+
+/// Sets `panel`'s own `tabindex` from its *live* focusable content —
+/// `"-1"` (the same baseline [`apply_aria_attributes`]'s generic `View`
+/// semantics give every node) once something inside is really
+/// reachable, `"0"` (a real Tab stop of its own) once nothing is.
+/// Shared, two-way counterpart to [`wire_tabs_panel_aria`]'s own
+/// one-way, detached, mount-time decision — called both by
+/// [`recheck_tabs_panel_focusability_after_mount`] (every panel, right
+/// after the whole tree attaches) and by [`apply_tabs_selection`] (the
+/// one panel a real selection change just attached/un-hid), so neither
+/// site can drift from the other's idea of what "reachable" means.
+fn reconcile_tabpanel_tabindex(window: &web_sys::Window, panel: &Element) {
+    let tabindex = if panel_has_focusable_content_after_mount(window, panel) {
+        "-1"
+    } else {
+        "0"
+    };
+    if panel.get_attribute("tabindex").as_deref() != Some(tabindex) {
+        let _ = panel.set_attribute("tabindex", tabindex);
+    }
+}
+
+/// Post-mount counterpart to [`panel_has_focusable_content`] (#581
+/// review round 11) — identical candidate selector,
+/// [`candidate_is_reachable_after_mount`]'s real `getComputedStyle`
+/// walk in place of the detached pass's attribute-only one.
+fn panel_has_focusable_content_after_mount(window: &web_sys::Window, panel: &Element) -> bool {
+    let Ok(matches) = panel.query_selector_all(FOCUSABLE_CANDIDATE_SELECTOR) else {
+        return false;
+    };
+    (0..matches.length()).any(|i| {
+        matches
+            .item(i)
+            .and_then(|node| node.dyn_into::<Element>().ok())
+            .is_some_and(|candidate| candidate_is_reachable_after_mount(window, &candidate, panel))
+    })
+}
+
+/// Check the candidate's computed visibility so descendants can override
+/// inherited visibility. When `content-visibility: hidden` applies to an
+/// ancestor's box, it skips the contents while the ancestor can still receive focus.
+/// Boxless and non-atomic inline wrappers cannot skip their contents.
+fn candidate_is_reachable_after_mount(
+    window: &web_sys::Window,
+    candidate: &Element,
+    boundary: &Element,
+) -> bool {
+    let mut current = candidate.clone();
+    loop {
+        let is_boundary = current.is_same_node(Some(boundary.as_ref()));
+        if let Ok(Some(style)) = window.get_computed_style(&current) {
+            let display = style.get_property_value("display").ok();
+            // Measure the panel's contents even when the inactive panel has display: none.
+            if !is_boundary && display.as_deref() == Some("none") {
+                return false;
+            }
+            if current.is_same_node(Some(candidate.as_ref())) {
+                if matches!(
+                    style.get_property_value("visibility").as_deref(),
+                    Ok("hidden" | "collapse")
+                ) {
+                    return false;
+                }
+            } else if !matches!(display.as_deref(), Some("contents" | "inline"))
+                && style
+                    .get_property_value("content-visibility")
+                    .is_ok_and(|value| value == "hidden")
+            {
+                return false;
+            }
+        }
+        if is_boundary {
+            return true;
+        }
+        let Some(parent) = current.parent_element() else {
+            return true;
+        };
+        current = parent;
+    }
+}
+
+/// What a `Tabs` trigger's `onclick`/`onkeydown` handler asks
+/// [`sync_tabs`] to do — one `mikui_core::components::tabs` entry point
+/// per variant.
+enum TabsAction {
+    Select(usize),
+    Next,
+    Previous,
+    First,
+    Last,
+}
+
+/// Drive the matching `mikui_core::components::tabs` entry point for the
+/// `"tabs"` node at `(index, generation)` in `owner`, fire whichever
+/// action it returns, and report the tab actually ending up selected —
+/// the write-back half of [`render_tabs`]'s wiring, mirroring
+/// [`sync_segmented_select`]/[`sync_radio_group`]. Unlike those two, the
+/// caller still needs the *resulting* index back (not just whether an
+/// action fired) to patch sibling buttons/panels correctly, since
+/// `Next`/`Previous`/`First`/`Last` wrap/clamp inside
+/// `mikui_core::headless::Tabs` itself — the JS-side handler has no way
+/// to compute the post-move index on its own.
+fn sync_tabs(
+    owner: &Rc<RefCell<AppTree>>,
+    index: u32,
+    generation: u32,
+    action: TabsAction,
+) -> usize {
+    let id = NodeId::from_raw(index, generation);
+    let fired = {
+        let mut tree = owner.borrow_mut();
+        match action {
+            TabsAction::Select(tab_index) => {
+                mikui_core::components::tabs::select(&mut tree, id, tab_index)
+            }
+            TabsAction::Next => mikui_core::components::tabs::select_next(&mut tree, id),
+            TabsAction::Previous => mikui_core::components::tabs::select_previous(&mut tree, id),
+            TabsAction::First => mikui_core::components::tabs::select_first(&mut tree, id),
+            TabsAction::Last => mikui_core::components::tabs::select_last(&mut tree, id),
+        }
+    };
+    if let Some(action_id) = fired {
+        let mut ctx = owner.borrow().actions().fire(action_id);
+        if ctx.is_dirty() {
+            owner.borrow_mut().mark_dirty();
+        }
+        ctx.drain_emitted();
+    }
+    let tree = owner.borrow();
+    let Some(node) = tree.get(id) else {
+        return 0;
+    };
+    let mikui_runtime::NodeKind::Custom { props, .. } = &node.kind else {
+        return 0;
+    };
+    props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize
+}
+
+/// Patches every trigger's `aria-selected`/class and every panel's
+/// `"hidden"` class so only `new_selected` reads as active — the DOM-side
+/// half of [`sync_tabs`]'s write-back. `group` is the `"tabs-list"` bar
+/// element itself; its panels are its *parent's* later children (see
+/// [`render_tabs`]'s own doc for why they can't be captured up front).
+fn apply_tabs_selection(
+    group: &Element,
+    buttons: &[web_sys::HtmlButtonElement],
+    new_selected: usize,
+) {
+    for (index, button) in buttons.iter().enumerate() {
+        let active = index == new_selected;
+        button.set_class_name(tabs_trigger_class(active));
+        let _ = button.set_attribute("aria-selected", if active { "true" } else { "false" });
+        // Keep roving `tabindex` (see `render_tabs`'s own doc) in sync
+        // with the new selection — the active trigger alone stays in
+        // the Tab sequence.
+        let _ = button.set_attribute("tabindex", if active { "0" } else { "-1" });
+    }
+    let Some(wrapper) = group.parent_element() else {
+        return;
+    };
+    let panels = wrapper.children();
+    // Index 0 is `group` itself (the bar) — every panel is one of
+    // `wrapper`'s later children, in tab order (`Tabs::lower_to_tree`'s
+    // own push order).
+    for panel_index in 1..panels.length() {
+        let Some(panel) = panels.item(panel_index) else {
+            continue;
+        };
+        let active = (panel_index - 1) as usize == new_selected;
+        // `""`/`"hidden"` — matches `Tabs::lower_to_tree`'s own panel
+        // class exactly (see that function's doc for why there is no
+        // `"tabs-panel"` marker token: nothing reads one, and
+        // `mikui_runtime::style`'s parser would flag it as unrecognized
+        // on every lower *and* every later switch).
+        let class = if active { "" } else { "hidden" };
+        panel.set_class_name(class);
+        // Clear all visibility markers before checking focusable descendants.
+        let _ = set_hidden_display(&panel, !active);
+        if active {
+            // #581 review round 11 adversarial self-review of its own
+            // second finding: "visibility after mount" is exactly what
+            // a *later* selection change can break just as easily as
+            // the first mount — a host stylesheet that finishes
+            // loading after `run()`, or a class/media-query change made
+            // before the user ever switches to this tab, both leave the
+            // wrong `tabindex` in place until now. `panel` is
+            // definitely attached to the live document by the time a
+            // real click/keydown gets here, so the same
+            // `reconcile_tabpanel_tabindex` the mount-time pass uses is
+            // exactly as reliable here, and keeps this call site from
+            // drifting from that one's idea of what "reachable" means.
+            reconcile_tabpanel_tabindex(&crate::utils::window(), &panel);
+        }
+    }
+}
+
+/// Render a `"select"` `NodeKind::Custom` node (#581) as a real
+/// `<select>`/`<option>` pair — same "lean on a native primitive" choice
+/// [`render_text_field`]/[`render_radio_group`] make, and the strongest
+/// case for it of any #581 component: the browser's own `<select>`
+/// already *is* the W3C APG "Listbox" combo-box this component's headless
+/// state machine (`mikui_core::headless::Select`) models by hand for
+/// `mikui-wgpu`/`mikui-console` — open/close, highlight navigation,
+/// type-ahead, and outside-dismissal all come free, so this function
+/// never reads or writes the tree's `open`/`highlighted` props at all
+/// (unlike every other backend's `"select"` renderer). `onchange` only
+/// ever fires with the browser's own already-committed value, so this
+/// drives `mikui_core::components::select::select` directly — the same
+/// single-step "commit an index" entry point `render_radio_group`'s own
+/// `onchange` uses, not the open/highlight/confirm dance `mikui-wgpu`/
+/// `mikui-console`'s keyboard paths replay.
+///
+/// The browser handles the popup's placement and dismissal.
+fn render_select(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let options: Vec<String> = props
+        .get("options")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let select = document
+        .create_element("select")?
+        .dyn_into::<web_sys::HtmlSelectElement>()?;
+    let class = if node.class.raw().is_empty() {
+        "select".to_string()
+    } else {
+        format!("select {}", node.class.raw())
+    };
+    select.set_class_name(&class);
+    select.set_disabled(disabled);
+
+    for (index, option) in options.iter().enumerate() {
+        let option_el = document
+            .create_element("option")?
+            .dyn_into::<web_sys::HtmlOptionElement>()?;
+        option_el.set_value(&index.to_string());
+        option_el.set_text(option);
+        option_el.set_selected(index == selected);
+        select.append_child(&option_el)?;
+    }
+
+    if !disabled {
+        let owner = Rc::clone(owner);
+        let node_index = id.index();
+        let node_generation = id.generation();
+        let onchange = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let Some(target) = event.target() else {
+                return;
+            };
+            let Ok(target) = target.dyn_into::<web_sys::HtmlSelectElement>() else {
+                return;
+            };
+            let Ok(index) = target.value().parse::<usize>() else {
+                return;
+            };
+            sync_select(&owner, node_index, node_generation, index);
+        }) as Box<dyn FnMut(_)>);
+        select.set_onchange(Some(onchange.as_ref().unchecked_ref()));
+        onchange.forget();
+    }
+
+    Ok(select.into())
+}
+
+/// Drive `mikui_core::components::select::select` for the `"select"`
+/// node at `(index, generation)` in `owner`, then fire whichever action
+/// it returns — the `onchange` half of [`render_select`]'s write-back,
+/// mirroring [`sync_radio_group`].
+fn sync_select(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32, option_index: usize) {
+    let id = NodeId::from_raw(index, generation);
+    let action = mikui_core::components::select::select(&mut owner.borrow_mut(), id, option_index);
+    let Some(action_id) = action else {
+        return;
+    };
+    let mut ctx = owner.borrow().actions().fire(action_id);
+    if ctx.is_dirty() {
+        owner.borrow_mut().mark_dirty();
+    }
+    ctx.drain_emitted();
+}
+
+/// Render a `"textarea"` `NodeKind::Custom` node (#581) as a real
+/// `<textarea>`.
+///
+/// Unlike `mikui-wgpu`/`mikui-console`, which drive every keystroke
+/// through [`mikui_core::headless::TextareaEditState`] by hand (no native
+/// multi-line widget to lean on), this leans on the *browser's own*
+/// native `<textarea>` — typing, caret movement, visual word-wrap, and
+/// even arrow-key line navigation all come for free, the same choice
+/// [`render_text_field`] already makes for single-line fields. The
+/// `oninput`/`onfocus`/`onblur`/`selectionchange`/`keyup`/`mouseup`
+/// listeners (and the UTF-16↔byte conversion) mirror
+/// [`render_text_field`]'s own set exactly — see that function's doc for
+/// the full #329 reasoning on why `selectionchange` is needed alongside
+/// `input`/`blur`. Reuses the same singleton
+/// [`mikui_runtime::AppTree::focus_text_field`]/[`AppTree::blur_text_field`]
+/// `render_text_field` does — that method deliberately does not check the
+/// focused node's actual kind (see its own doc), so one slot already
+/// tracks "whichever field currently owns the caret," textarea included;
+/// `mikui-wgpu`/`mikui-console`'s own keyboard-dispatch loop reads the
+/// node's `NodeKind` back out of the tree to decide which editing path to
+/// drive, rather than this crate needing a second singleton.
+fn render_textarea(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let value = props.get("value").and_then(|v| v.as_str()).unwrap_or("");
+    let placeholder = props
+        .get("placeholder")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let rows = props.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as u32;
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let anchor = props
+        .get("anchor")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
+
+    let textarea = document
+        .create_element("textarea")?
+        .dyn_into::<web_sys::HtmlTextAreaElement>()?;
+    textarea.set_value(value);
+    textarea.set_placeholder(placeholder);
+    textarea.set_rows(rows);
+    textarea.set_disabled(disabled);
+
+    // Restore the supplied `caret`/`anchor` — see `render_text_field`'s
+    // own comment on why `set_value` alone isn't enough.
+    let caret_utf16 = byte_offset_to_utf16_offset(value, caret) as u32;
+    match anchor {
+        Some(anchor) => {
+            let anchor_utf16 = byte_offset_to_utf16_offset(value, anchor) as u32;
+            let (start, end, direction) = if caret <= anchor {
+                (caret_utf16, anchor_utf16, "backward")
+            } else {
+                (anchor_utf16, caret_utf16, "forward")
+            };
+            textarea.set_selection_range_with_direction(start, end, direction)?;
+        }
+        None => textarea.set_selection_range(caret_utf16, caret_utf16)?,
+    }
+
+    let class = if node.class.raw().is_empty() {
+        "textarea".to_string()
+    } else {
+        format!("textarea {}", node.class.raw())
+    };
+    textarea.set_class_name(&class);
+
+    if !disabled {
+        let node_idx = id.index();
+        let node_gen = id.generation();
+
+        let owner_for_input = Rc::clone(owner);
+        let textarea_for_input = textarea.clone();
+        let oninput = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_textarea(&owner_for_input, node_idx, node_gen, &textarea_for_input);
+        }) as Box<dyn FnMut(_)>);
+        textarea.set_oninput(Some(oninput.as_ref().unchecked_ref()));
+        oninput.forget();
+
+        let owner_for_focus = Rc::clone(owner);
+        let onfocus = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            focus_text_field(&owner_for_focus, node_idx, node_gen);
+        }) as Box<dyn FnMut(_)>);
+        textarea.set_onfocus(Some(onfocus.as_ref().unchecked_ref()));
+        onfocus.forget();
+
+        let owner_for_blur = Rc::clone(owner);
+        let textarea_for_blur = textarea.clone();
+        let onblur = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_textarea(&owner_for_blur, node_idx, node_gen, &textarea_for_blur);
+            blur_text_field(&owner_for_blur);
+        }) as Box<dyn FnMut(_)>);
+        textarea.set_onblur(Some(onblur.as_ref().unchecked_ref()));
+        onblur.forget();
+
+        let owner_for_selection = Rc::clone(owner);
+        let textarea_for_selection = textarea.clone();
+        let onselectionchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_textarea(
+                &owner_for_selection,
+                node_idx,
+                node_gen,
+                &textarea_for_selection,
+            );
+        }) as Box<dyn FnMut(_)>);
+        textarea.add_event_listener_with_callback(
+            "selectionchange",
+            onselectionchange.as_ref().unchecked_ref(),
+        )?;
+        onselectionchange.forget();
+
+        let owner_for_keyup = Rc::clone(owner);
+        let textarea_for_keyup = textarea.clone();
+        let onkeyup = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_textarea(&owner_for_keyup, node_idx, node_gen, &textarea_for_keyup);
+        }) as Box<dyn FnMut(_)>);
+        textarea.set_onkeyup(Some(onkeyup.as_ref().unchecked_ref()));
+        onkeyup.forget();
+
+        let owner_for_mouseup = Rc::clone(owner);
+        let textarea_for_mouseup = textarea.clone();
+        let onmouseup = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_textarea(
+                &owner_for_mouseup,
+                node_idx,
+                node_gen,
+                &textarea_for_mouseup,
+            );
+        }) as Box<dyn FnMut(_)>);
+        textarea.set_onmouseup(Some(onmouseup.as_ref().unchecked_ref()));
+        onmouseup.forget();
+    }
+
+    Ok(textarea.into())
+}
+
+/// Read `textarea`'s current value and selection and write them into
+/// `owner`'s `"textarea"` node at `(index, generation)` — the `"textarea"`
+/// counterpart of [`sync_text_field`]; see that function's own doc for the
+/// UTF-16↔byte conversion and directional-selection reasoning, identical
+/// here. Goes through [`mikui_core::components::textarea::edit`] (the one
+/// write-back path every backend's activation code drives) rather than a
+/// dedicated `AppTree` method: the browser's native `<textarea>` already
+/// performed the actual edit (typing, backspace, visual-wrap-aware arrow
+/// keys, …), so the closure below discards whatever stale state `edit`
+/// read out of the tree and substitutes the browser's own value/caret/
+/// anchor wholesale — there is no headless operation to replay. This also
+/// means a browser-driven change always resets `preferred_column`
+/// (`from_parts` never sets it): correct, since the sticky column only
+/// matters to `mikui-wgpu`/`mikui-console`'s own hand-rolled vertical
+/// navigation, which this value never came from.
+fn sync_textarea(
+    owner: &Rc<RefCell<AppTree>>,
+    index: u32,
+    generation: u32,
+    textarea: &web_sys::HtmlTextAreaElement,
+) -> bool {
+    let id = NodeId::from_raw(index, generation);
+    let value = textarea.value();
+    let start = textarea.selection_start().ok().flatten().unwrap_or(0) as usize;
+    let end = textarea
+        .selection_end()
+        .ok()
+        .flatten()
+        .map(|v| v as usize)
+        .unwrap_or(start);
+    let backward = textarea.selection_direction().ok().flatten().as_deref() == Some("backward");
+    let (caret_utf16, anchor_utf16) = if start == end {
+        (start, None)
+    } else if backward {
+        (start, Some(end))
+    } else {
+        (end, Some(start))
+    };
+    let caret = utf16_offset_to_byte_offset(&value, caret_utf16);
+    let anchor = anchor_utf16.map(|a| utf16_offset_to_byte_offset(&value, a));
+
+    mikui_core::components::textarea::edit(&mut owner.borrow_mut(), id, |state| {
+        *state = mikui_core::headless::TextareaEditState::from_parts(value, caret, anchor);
+    })
+}
+
 /// Render a `"input_otp"` `NodeKind::Custom` node (#582) as shadcn's own
 /// `input-otp` library shape: one real, typed-over `<input>` plus N
 /// painted, non-interactive slot `<span>`s that mirror it — the browser
@@ -1840,31 +3711,10 @@ fn render_command_query(
 /// clone of the trigger element, not the content one, for the same
 /// "don't hold a long-lived reference across tree rebuilds" reason
 /// every other `sync_*` helper in this file follows.
-/// Toggles `content_element`'s own `"hidden"` class token off/on, in
-/// addition to its inline `display` — review (#672 round 4, same-class
-/// self-review across every `sync_*_visibility` helper in this module):
-/// each of these used to touch only the inline style, leaving the
-/// content element's `class` attribute exactly as `render_node` first
-/// mounted it (`"hidden"` whenever the tree started closed). On a page
-/// whose own CSS defines a `.hidden { display: none }` rule — which
-/// Tailwind content-scanning naturally generates the moment `"hidden"`
-/// appears as a literal anywhere under `crates/web/src/**/*.rs`, as
-/// `examples/web-showcase/tailwind.config.js`'s own safelist already
-/// does — clearing just the inline `display` on open leaves that class
-/// rule in sole control of the element's computed `display`, and it
-/// wins (no inline override left to beat it), so the content never
-/// actually becomes visible again. Keeping the inline `display` too
-/// (not replacing it with the class toggle) keeps every stylesheet-less
-/// test in this crate passing exactly as before.
+/// Apply live open/closed state to component content, including the
+/// `hidden` attribute set at mount and the class used by host CSS.
 fn set_content_display(content_element: &Element, open: bool) {
-    if let Some(html_element) = content_element.dyn_ref::<web_sys::HtmlElement>() {
-        let _ = html_element
-            .style()
-            .set_property("display", if open { "" } else { "none" });
-    }
-    let _ = content_element
-        .class_list()
-        .toggle_with_force("hidden", !open);
+    let _ = set_hidden_display(content_element, !open);
 }
 
 /// `trigger_id`'s content item `NodeId`s, paired with `content_element`'s

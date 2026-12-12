@@ -261,9 +261,12 @@ mod tests {
     /// the exact function `main` calls) must carry `shadcn-parity`'s own
     /// canonical `canvas_root()` fixture (Card, then the Button row, then
     /// the Input row, then the ScrollArea, then the #580 Badge/Toggle/
-    /// Slider/Toggle-Group rows, then the #271 `menu_triggers` row and
-    /// #672's component rows) inside `showcase_root()`'s `ScrollArea` wrapper.
-    /// The test lowers the fixture into a backend-free `mikui_core::components::Mikui`
+    /// Slider/Toggle-Group rows, the #271 menu triggers, the #274 Table, the #581 rows, and the #582 rows,
+    /// in that order) inside `showcase_root()`'s `ScrollArea` wrapper, not a
+    /// separate, independently maintained component list — the whole
+    /// point of this crate's switch away from
+    /// `showcase-common::create_showcase_ui` (see this file's own module
+    /// doc). Lowers into a backend-free `mikui_core::components::Mikui`
     /// tree, same pattern `examples/showcase-common`'s and
     /// `examples/shadcn-parity`'s own tests already use, so this runs
     /// under the default `--workspace` test leg with no GPU/display
@@ -281,9 +284,8 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            20,
-            "canvas_root's fixture includes #580's four rows, #271's menu trigger row, \
-             and the eleven new component rows in #672"
+            28,
+            "canvas_root includes the #580, #271, #274, #581, and #582 rows"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -371,15 +373,76 @@ mod tests {
             );
         }
 
+        let table = app.tree().get(wrapper.children[9]).unwrap();
+        assert!(
+            matches!(table.kind, NodeKind::Table(_)),
+            "tenth section must be the Table"
+        );
+        assert_eq!(
+            table.children.len(),
+            3,
+            "header + body + footer TableSections"
+        );
+
+        // #581: Checkbox/RadioGroup/Separator/Textarea each lower through
+        // `NodeKind::Custom` the same way; `Label` does not (see
+        // `mikui_core::components::Label`'s own doc) — it reuses
+        // `NodeKind::Text` with `TextVariant::Label` instead, so it gets
+        // its own assertion below rather than going through
+        // `assert_custom_row`.
+        assert_custom_row(10, 4, "checkbox", "checkbox");
+        assert_custom_row(11, 2, "radio_group", "radio-group");
+        assert_custom_row(12, 1, "separator", "separator");
+
+        let label_row = app.tree().get(wrapper.children[13]).unwrap();
+        assert_eq!(label_row.children.len(), 2, "label row length");
+        for &id in &label_row.children {
+            let node = app.tree().get(id).unwrap();
+            let NodeKind::Text(text) = &node.kind else {
+                panic!("every label-row child must be a NodeKind::Text node")
+            };
+            assert_eq!(
+                text.variant,
+                mikui_runtime::TextVariant::Label,
+                "every label-row child must use TextVariant::Label"
+            );
+        }
+
+        assert_custom_row(14, 3, "textarea", "textarea");
+
+        // #581: `Tabs` lowers to a `View` wrapper (containing a Custom
+        // "tabs" bar as its first child, then one panel `View` per tab)
+        // rather than a bare `Custom` node directly (see
+        // `mikui_core::components::Tabs`' own doc) — so unlike every
+        // row above, this one can't go through `assert_custom_row`;
+        // each of its own two children is itself a wrapper `View` whose
+        // first child is the real "tabs" bar.
+        let tabs_row = app.tree().get(wrapper.children[15]).unwrap();
+        assert_eq!(tabs_row.children.len(), 2, "tabs row length");
+        for &id in &tabs_row.children {
+            let tabs_wrapper = app.tree().get(id).unwrap();
+            assert!(
+                matches!(tabs_wrapper.kind, NodeKind::View(_)),
+                "every tabs-row child must be Tabs' own View wrapper"
+            );
+            let bar = app.tree().get(tabs_wrapper.children[0]).unwrap();
+            let NodeKind::Custom { type_name, .. } = &bar.kind else {
+                panic!("the wrapper's first child must be the \"tabs\" bar")
+            };
+            assert_eq!(type_name, "tabs");
+        }
+
+        assert_custom_row(16, 2, "select", "select");
+
         // #582: Alert/Skeleton/Breadcrumb, same `NodeKind::Custom` shape.
-        assert_custom_row(9, 2, "alert", "alert");
-        assert_custom_row(10, 2, "skeleton", "skeleton");
-        assert_custom_row(11, 1, "breadcrumb", "breadcrumb");
+        assert_custom_row(17, 2, "alert", "alert");
+        assert_custom_row(18, 2, "skeleton", "skeleton");
+        assert_custom_row(19, 1, "breadcrumb", "breadcrumb");
 
         // #582: Avatar is pure composition (View wrapping a Text
         // fallback), not a Custom node — see
         // `mikui_core::components::Avatar`'s own doc.
-        let avatar_row = app.tree().get(wrapper.children[12]).unwrap();
+        let avatar_row = app.tree().get(wrapper.children[20]).unwrap();
         assert_eq!(avatar_row.children.len(), 2, "two avatars in the row");
         for &id in &avatar_row.children {
             let avatar = app.tree().get(id).unwrap();
@@ -399,7 +462,7 @@ mod tests {
         // doc for why), so both an open and a closed Collapsible lower
         // to the same trigger-plus-content shape; only the content's own
         // `resolved.hidden` differs.
-        let collapsible_row = app.tree().get(wrapper.children[13]).unwrap();
+        let collapsible_row = app.tree().get(wrapper.children[21]).unwrap();
         assert_eq!(collapsible_row.children.len(), 2, "two collapsibles");
         let open_collapsible = app.tree().get(collapsible_row.children[0]).unwrap();
         assert_eq!(
@@ -437,7 +500,7 @@ mod tests {
         // content is always present too, so both the open and the closed
         // item contribute trigger + content: 4 children on the
         // accordion's own View wrapper, not 3.
-        let accordion_row = app.tree().get(wrapper.children[14]).unwrap();
+        let accordion_row = app.tree().get(wrapper.children[22]).unwrap();
         assert_eq!(accordion_row.children.len(), 1, "one Accordion in the row");
         let accordion = app.tree().get(accordion_row.children[0]).unwrap();
         assert_eq!(
@@ -466,7 +529,7 @@ mod tests {
         // slots (page 5 of 20, sibling_count 1: 1, ..., 4, 5, 6, ..., 20)
         // + Next = 7 Button children on the pagination's own View
         // wrapper.
-        let pagination_row = app.tree().get(wrapper.children[15]).unwrap();
+        let pagination_row = app.tree().get(wrapper.children[23]).unwrap();
         assert_eq!(
             pagination_row.children.len(),
             1,
@@ -484,7 +547,7 @@ mod tests {
         // unlike every other #582 row above, there is no composed `View`
         // of child primitives underneath to assert on, only the one
         // Custom node itself.
-        let input_otp_row = app.tree().get(wrapper.children[16]).unwrap();
+        let input_otp_row = app.tree().get(wrapper.children[24]).unwrap();
         assert_eq!(input_otp_row.children.len(), 1, "one InputOtp in the row");
         let input_otp = app.tree().get(input_otp_row.children[0]).unwrap();
         assert!(
@@ -497,7 +560,7 @@ mod tests {
         // + a hidden empty-state `Text`) rather than lowering to a bare
         // leaf itself — see `mikui_core::components::Command`'s own doc
         // for why.
-        let command_row = app.tree().get(wrapper.children[17]).unwrap();
+        let command_row = app.tree().get(wrapper.children[25]).unwrap();
         assert_eq!(command_row.children.len(), 1, "one Command in the row");
         let command = app.tree().get(command_row.children[0]).unwrap();
         assert_eq!(
@@ -514,7 +577,7 @@ mod tests {
         // `context_menu_trigger` Custom leaf + a hidden content `View`
         // holding one `Button` per item — see
         // `mikui_core::components::ContextMenu::lower_to_tree` for why.
-        let context_menu_row = app.tree().get(wrapper.children[18]).unwrap();
+        let context_menu_row = app.tree().get(wrapper.children[26]).unwrap();
         assert_eq!(
             context_menu_row.children.len(),
             1,
@@ -536,5 +599,12 @@ mod tests {
             3,
             "3 item buttons (Copy/Paste/Delete)"
         );
+
+        let alert_dialog_row = app.tree().get(wrapper.children[27]).unwrap();
+        let dialog = app.tree().get(alert_dialog_row.children[0]).unwrap();
+        assert!(matches!(
+            &app.tree().get(dialog.children[0]).unwrap().kind,
+            NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger"
+        ));
     }
 }

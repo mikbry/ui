@@ -699,52 +699,286 @@ pub fn alert_dialogs(harness: bool) -> View {
         )
 }
 
-/// Closed-state-only trigger visuals for `Dropdown`/`Select`/`Combobox`
-/// (#271) — present so the three new components aren't invisible in the
-/// showcase, but **not** a pixel-parity or interaction claim: three plain
-/// closed-state trigger buttons, no `on_press`, no popover, no keyboard
-/// handling, no `parity-*` marker class.
+/// Checkbox row (#581): unchecked, checked, indeterminate, and disabled —
+/// the pinned `checkbox.tsx`'s `data-state="unchecked"|"checked"` pair
+/// plus the tri-state `indeterminate` visual (`[~]` on the console
+/// backend) `mikui_core::components::Checkbox` adds on top of what
+/// `checkbox.tsx` itself exposes.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn checkboxes(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-checkbox-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-checkbox-row flex flex-wrap items-center gap-4 mt-6",
+            harness,
+        ))
+        .child(
+            Checkbox::new()
+                .checked(false)
+                .class(harness_class("parity-checkbox", harness)),
+        )
+        .child(
+            Checkbox::new()
+                .checked(true)
+                .class(harness_class("parity-checkbox", harness)),
+        )
+        .child(
+            Checkbox::new()
+                .indeterminate(true)
+                .class(harness_class("parity-checkbox", harness)),
+        )
+        .child(
+            Checkbox::new()
+                .checked(false)
+                .disabled(true)
+                .class(harness_class("parity-checkbox-disabled", harness)),
+        )
+}
+
+/// RadioGroup row (#581): one group with a selection, and the same group
+/// disabled — the pinned `radio-group.tsx`'s `role="radiogroup"` wrapper
+/// with `role="radio"`/`data-state="checked"|"unchecked"` items, matching
+/// `mikui_core::components::RadioGroup`'s own `Option<usize>` selection
+/// (no option selected at all is also representable, unlike
+/// `SegmentedSelect`'s always-clamped-to-0 shape — not exercised in this
+/// row since shadcn's own demo always starts with one option picked).
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn radio_groups(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-radio-group-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-radio-group-row flex flex-wrap gap-8 mt-6",
+            harness,
+        ))
+        .child(
+            RadioGroup::new()
+                .option("Default")
+                .option("Comfortable")
+                .option("Compact")
+                .selected(0)
+                .class(harness_class("parity-radio-group", harness)),
+        )
+        .child(
+            RadioGroup::new()
+                .option("Default")
+                .option("Comfortable")
+                .option("Compact")
+                .selected(1)
+                .disabled(true)
+                .class(harness_class("parity-radio-group-disabled", harness)),
+        )
+}
+
+/// Separator row (#581): a single horizontal rule — the pinned
+/// `separator.tsx`'s `role="none"` (decorative) `<div>`. Orientation has
+/// no second pinned reference pane to diff a vertical rule against here
+/// (same "console may only meaningfully support a subset" gap
+/// `mikui-console`'s own `Line::Separator` doc documents), so only the
+/// default horizontal orientation is exercised.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn separators(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-separator-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class("parity-separator-row mt-6", harness))
+        .child(Separator::new().class(harness_class("parity-separator", harness)))
+}
+
+/// Label row (#581): two plain caption labels — the pinned `label.tsx`'s
+/// `<label>` element, reused here via `mikui_core::components::Label`'s
+/// thin wrap over the existing `TextVariant::Label` primitive rather than
+/// a new node schema (see that component's own doc). No `for`/`id`
+/// association is wired to a sibling control yet — a documented gap, not
+/// an oversight (see `Label`'s own doc comment).
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn labels(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-label-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-label-row flex flex-col gap-2 mt-6",
+            harness,
+        ))
+        .child(Label::new("Email").class(harness_class("parity-label", harness)))
+        .child(Label::new("Username").class(harness_class("parity-label", harness)))
+}
+
+/// Textarea row (#581): a filled multi-line value, a placeholder-only
+/// empty field, and a disabled field — the pinned `textarea.tsx`'s
+/// `data-slot="textarea"` element. `rows(3)` matches that element's own
+/// unset-`rows` browser default of 2 closely enough for this comparison
+/// (`mikui_core::components::Textarea`'s own default is 3, shadcn's own
+/// demo markup sets no explicit `rows` at all) — see
+/// `mikui_core::components::Textarea`'s own doc for why `rows` exists as
+/// a fixed box-height hint every backend reads instead of auto-growing.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn textareas(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-textarea-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-textarea-row flex flex-col gap-4 mt-6 max-w-80",
+            harness,
+        ))
+        .child(
+            Textarea::new("Type your message here.")
+                .class(harness_class("parity-textarea", harness)),
+        )
+        .child(
+            Textarea::new("")
+                .placeholder("Type your message here.")
+                .class(harness_class("parity-textarea", harness)),
+        )
+        .child(
+            Textarea::new("Disabled")
+                .disabled(true)
+                .class(harness_class("parity-textarea-disabled", harness)),
+        )
+}
+
+/// Tabs row (#581): one default bar with its first panel visible, and a
+/// disabled bar — the pinned `tabs.tsx`'s `role="tablist"`/`role="tab"`
+/// pair, matching `mikui_core::components::Tabs`' own "`View` wrapper
+/// plus one panel per tab, toggled by the bare `hidden` utility class"
+/// shape (see that component's own doc).
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn tabs(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-tabs-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-tabs-row flex flex-col gap-4 mt-6",
+            harness,
+        ))
+        .child(
+            Tabs::new()
+                .tab("Account", Text::new("Make changes to your account here."))
+                .tab("Password", Text::new("Change your password here."))
+                .class(harness_class("parity-tabs", harness)),
+        )
+        .child(
+            Tabs::new()
+                .tab("Account", Text::new("Make changes to your account here."))
+                .tab("Password", Text::new("Change your password here."))
+                .disabled(true)
+                .class(harness_class("parity-tabs-disabled", harness)),
+        )
+}
+
+/// Select row (#581): one default-selected trigger, and a disabled
+/// trigger — the pinned `select.tsx`'s `role="combobox"` trigger,
+/// matching `mikui_core::components::Select`'s own single `Custom` leaf
+/// shape. The fixture shows both triggers closed.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn selects(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-select-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-select-row flex flex-wrap gap-4 mt-6",
+            harness,
+        ))
+        .child(
+            SelectComponent::new()
+                .option("Light")
+                .option("Dark")
+                .option("System")
+                .selected(0)
+                .class(harness_class("parity-select", harness)),
+        )
+        .child(
+            SelectComponent::new()
+                .option("Light")
+                .option("Dark")
+                .option("System")
+                .selected(1)
+                .disabled(true)
+                .class(harness_class("parity-select-disabled", harness)),
+        )
+}
+
+/// Table (#274): a header row, three data rows, and a footer total row —
+/// the pinned `table.tsx`'s real markup/classes (`shadcn-ui/ui@0e5b2e6…`,
+/// `apps/v4/registry/new-york-v4/ui/table.tsx`), mirrored in `shadcn.html`.
+/// `mikui-web`'s own `.table`/`.table-row`/`.table-head`/`.table-cell`
+/// recipe (`DEFAULT_COMPONENT_CSS`, applied per `NodeKind` by
+/// `crates/web/src/render.rs`) already reproduces every one of those
+/// classes' rules automatically, so this fixture needs no Tailwind utility
+/// classes of its own on the row/cell nodes for `mikui-web` (a real
+/// `<table>` auto-aligns columns from the browser's own table-layout
+/// algorithm) — only the `parity-table*` marker classes `shadcn.html`'s
+/// CSS pairs against (same `harness_class` convention every other row
+/// above uses).
 ///
-/// Unlike `badges()`/`toggles()`/`sliders()`/`toggle_groups()` above
-/// (#580), this row is not given the same `NodeKind::Custom` + per-
-/// backend-renderer + vendored-markup treatment, even though that
-/// treatment doesn't strictly require a dedicated `NodeKind` either (see
-/// those four functions' own precedent) and a pinned shadcn/ui source
-/// does exist for all three — `select.tsx`/`dropdown-menu.tsx`/
-/// `combobox.tsx` are each single registry files at this fixture's
-/// pinned commit, confirmed directly via the GitHub API, not assumed.
-/// The reason is #580's own CHANGELOG entry: Dialog/Toast/Tooltip/Menu-
-/// Dropdown were its P0 tier too, deferred specifically because they
-/// "need #271's shared overlay/dismissal contract first" — i.e. this
-/// PR. Giving `Dropdown`/`Select`/`Combobox` that same full treatment is
-/// therefore the natural next increment *after* #271 lands, not inside
-/// it, matching #580's own call on the identical component family rather
-/// than second-guessing it.
+/// Review round 2: `mikui-wgpu`/`mikui-console` have no such native table
+/// layout, so the matching cell in every row still needs the same width
+/// class for its column to mean anything (`Table`'s own doc comment). An
+/// earlier cut of this fixture skipped that discipline entirely, so every
+/// row's "Status"/"Role" columns landed at a different x position on
+/// those two backends (reproduced directly: "Status" at x=32 in one row,
+/// x=96 in the next). `NAME_COL`/`STATUS_COL`/`ROLE_COL` are applied to
+/// the matching cell in **every** row below — header, every body row, and
+/// the footer — so every backend's layout agrees column-for-column, not
+/// just `mikui-web`.
 ///
-/// Decided, review (#271, this round): not buildable *inside* this PR
-/// regardless, confirmed rather than assumed from the earlier
-/// uncertainty above — `mikui::Mikui::new()...run()` (`crates/mikui/src/
-/// lib.rs`) is a terminal call with no callback/closure parameter of any
-/// kind, and grepping the runtime/renderer registry
-/// (`crates/runtime/src`, `crates/web/src/render.rs`,
-/// `crates/web/src/renderer.rs`) for anything key-handling-shaped
-/// (`on_key`/`KeyHandler`/`handle_key`) returns nothing: there is no
-/// hook anywhere in this showcase's own rendering path for a specific
-/// `NodeKind::Custom` instance to react to an arbitrary key (Escape,
-/// closing only *while its own* popover is open) the way
-/// `OverlayBinding`/`InputRouter` need. That hook is exactly what #601
-/// (promoting `Dropdown`/`Select`/`Combobox` to a `NodeKind` the walker
-/// produces) would add. Real interaction stays out of this showcase
-/// until #601 lands, not as an open question but as a verified
-/// architectural blocker.
-///
-/// The real *interactive* versions (keyboard nav, open/close, no DOM
-/// re-render loop required) live in `examples/host-embed-wgpu` instead —
-/// the one place in this codebase that already hand-wires a non-
-/// `NodeKind` headless component (its own `MenuList` pause menu) through
-/// its own event loop rather than through `mikui::Mikui::run()`'s managed
-/// one, which `examples/native-showcase` uses and which has no hook for
-/// custom key routing or overlay paint.
+/// Review round 3: this discipline alone turned out not to be enough —
+/// even with matching classes, `mikui-wgpu`/`mikui-console` still
+/// diverged across rows once a column had to grow or shrink, because each
+/// row resolved its own cells independently of every other row's. Fixed
+/// at the `mikui-layout` level (`flex::layout_table` now negotiates every
+/// column's width once, across every row, before any row is laid out),
+/// not by asking this fixture to work around it — this doc comment (and
+/// the author discipline it describes) still holds, since the shared
+/// width class is now the *input* to that negotiation rather than a
+/// workaround for its absence.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn table(harness: bool) -> Table {
+    const NAME_COL: &str = "w-40";
+    const STATUS_COL: &str = "w-24";
+    const ROLE_COL: &str = "flex-1";
+
+    // `mt-6` = `mikui.css`'s `.parity-table-row { margin-top: 1.5rem }`
+    // (named after the fixture row, not `NodeKind::TableRow` — no relation).
+    Table::new()
+        .class(harness_class("parity-table mt-6", harness))
+        .header(
+            TableRow::new()
+                .cell(TableCell::header_text("Name").class(format!(
+                    "{NAME_COL} {}",
+                    harness_class("parity-table-head", harness)
+                )))
+                .cell(TableCell::header_text("Status").class(format!(
+                    "{STATUS_COL} {}",
+                    harness_class("parity-table-head", harness)
+                )))
+                .cell(TableCell::header_text("Role").class(format!(
+                    "{ROLE_COL} {}",
+                    harness_class("parity-table-head", harness)
+                ))),
+        )
+        .row(
+            TableRow::new()
+                .cell(TableCell::text("Ada Lovelace").class(NAME_COL))
+                .cell(TableCell::text("Active").class(STATUS_COL))
+                .cell(TableCell::text("Admin").class(ROLE_COL)),
+        )
+        .row(
+            TableRow::new()
+                .cell(TableCell::text("Grace Hopper").class(NAME_COL))
+                .cell(TableCell::text("Invited").class(STATUS_COL))
+                .cell(TableCell::text("Member").class(ROLE_COL)),
+        )
+        .row(
+            TableRow::new()
+                .cell(TableCell::text("Alan Turing").class(NAME_COL))
+                .cell(TableCell::text("Active").class(STATUS_COL))
+                .cell(TableCell::text("Member").class(ROLE_COL)),
+        )
+        .footer_row(
+            TableRow::new()
+                .cell(TableCell::text("Total").class(NAME_COL))
+                .cell(TableCell::text("").class(STATUS_COL))
+                .cell(TableCell::text("3 members").class(ROLE_COL)),
+        )
+}
+
+/// Closed trigger visuals for the composed menus from #271. The interactive
+/// overlay examples live in the host-embedded wgpu showcase.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn menu_triggers(harness: bool) -> View {
     View::new()
@@ -821,7 +1055,17 @@ pub fn canvas_root(harness: bool) -> View {
         .child(toggles(harness))
         .child(sliders(harness))
         .child(toggle_groups(harness))
+        // Append #271's menu triggers and #274's Table in that order.
         .child(menu_triggers(harness))
+        .child(table(harness))
+        // Append #581's rows after the existing #580, #271, and #274 rows.
+        .child(checkboxes(harness))
+        .child(radio_groups(harness))
+        .child(separators(harness))
+        .child(labels(harness))
+        .child(textareas(harness))
+        .child(tabs(harness))
+        .child(selects(harness))
         // #582: appended after every pre-existing row, same convention
         // #580 established above.
         .child(alerts(harness))
@@ -845,9 +1089,10 @@ pub fn canvas_root(harness: bool) -> View {
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
     use super::{
-        accordions, alert_dialogs, alerts, avatars, badges, breadcrumbs, buttons, card,
-        collapsibles, commands, context_menus, input_otps, inputs, menu_triggers, paginations,
-        scroll_area, skeletons, sliders, toggle_groups, toggles,
+        accordions, alert_dialogs, alerts, avatars, badges, breadcrumbs, buttons, card, checkboxes,
+        collapsibles, commands, context_menus, input_otps, inputs, labels, menu_triggers,
+        paginations, radio_groups, scroll_area, selects, separators, skeletons, sliders, table,
+        tabs, textareas, toggle_groups, toggles,
     };
     use wasm_bindgen::prelude::*;
 
@@ -878,6 +1123,14 @@ mod web {
             .child(sliders(true))
             .child(toggle_groups(true))
             .child(menu_triggers(true))
+            .child(table(true))
+            .child(checkboxes(true))
+            .child(radio_groups(true))
+            .child(separators(true))
+            .child(labels(true))
+            .child(textareas(true))
+            .child(tabs(true))
+            .child(selects(true))
             .child(alerts(true))
             .child(skeletons(true))
             .child(breadcrumbs(true))
@@ -1922,7 +2175,7 @@ mod tests {
     }
 
     #[test]
-    fn fixture_has_one_card_and_six_buttons() {
+    fn fixture_has_one_card_and_nine_buttons() {
         let app = fixture();
         let mut cards = 0;
         let mut button_count = 0;
@@ -2357,9 +2610,9 @@ mod tests {
                  rebuild_and_render`'s grow-the-canvas fix (#374 review \
                  round 5) has nothing to prove itself against"
             );
-            // #580/#271: the ScrollArea stopped being this fixture's
+            // #580/#271/#274: the ScrollArea stopped being this fixture's
             // bottommost top-level sibling once the Badge/Toggle/Slider/
-            // Toggle-Group rows and then the `menu_triggers` row were
+            // Toggle-Group rows, the menu triggers, and the Table were
             // appended after it (`canvas_root()`'s own doc comment) — the
             // correct natural content height is now whichever top-level
             // row's own box reaches furthest down, plus `canvas_root()`'s
@@ -2952,7 +3205,7 @@ mod tests {
             DomMatch(f32),
             KnownGap(f32),
         }
-        let expectations: [(&str, RowParity); 20] = [
+        let expectations: [(&str, RowParity); 28] = [
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
@@ -2969,6 +3222,41 @@ mod tests {
             // against — walker's own current value only, same convention
             // as `toggle-row`/`slider-row` above.
             ("menu-triggers", RowParity::KnownGap(36.0)),
+            // #274: `render_table_row`'s hairline border + `render_view`'s
+            // plain flex-column stacking of 5 rows (header + 3 body + 1
+            // footer) is the walker's own internally-consistent value, not
+            // verified against `mikui-web`'s real `.table-head`/
+            // `.table-cell` (`h-10 px-2` / `p-2`) CSS recipe — same
+            // "walker-only regression guard" posture as `toggle-row`/
+            // `slider-row` above, not a DOM-parity claim.
+            ("table-row", RowParity::KnownGap(100.0)),
+            // #581 added seven new rows total (checkbox/radio-group/
+            // separator/label/textarea/tabs/select). Six of those seven
+            // (every one except separator, which gets its own `DomMatch`
+            // entry a few lines below) are pinned here as `KnownGap` (the
+            // walker's own current value, a regression guard only)
+            // rather than `DomMatch` — unlike the #580 batch above, no
+            // one has run `compare-computed-styles.mjs` against
+            // `shadcn.html`'s real `checkbox.tsx`/`radio-group.tsx`/
+            // `separator.tsx`/`label.tsx`/`textarea.tsx`/`tabs.tsx`/
+            // `select.tsx` markup yet to confirm these numbers actually
+            // equal that CSS recipe — see `mikui.css`'s own
+            // `.parity-checkbox-row` etc. doc comment for why this is a
+            // plain row-layout recipe, not a proven pixel-parity claim.
+            ("checkbox-row", RowParity::KnownGap(18.0)),
+            ("radio-group-row", RowParity::KnownGap(72.0)),
+            // shadcn's own `separator.tsx` is `h-px` (1px) for a
+            // horizontal rule — this one genuinely does match that CSS
+            // recipe, not just the walker's own current value.
+            ("separator-row", RowParity::DomMatch(1.0)),
+            ("label-row", RowParity::KnownGap(50.0)),
+            ("textarea-row", RowParity::KnownGap(260.0)),
+            // #581: same "no one has run compare-computed-styles.mjs
+            // against shadcn.html's real tabs.tsx/select.tsx markup yet"
+            // reasoning as the checkbox/radio-group/label/textarea rows
+            // above — pinned as a regression guard only.
+            ("tabs-row", RowParity::KnownGap(128.0)),
+            ("select-row", RowParity::KnownGap(36.0)),
             ("alert-row", RowParity::KnownGap(136.0)),
             ("skeleton-row", RowParity::KnownGap(44.0)),
             ("breadcrumb-row", RowParity::KnownGap(20.0)),
@@ -3016,16 +3304,22 @@ mod tests {
             );
         }
 
-        // `toggle-group-row`'s own fix closes #525's one real, CSS-
-        // governed gap — confirm the fixture's overall natural content
-        // height moved by exactly that row's own +4px (36 - 32), not some
-        // other amount (which would mean an unrelated row also shifted).
+        // `toggle-group-row`'s own fix closed #525's one real, CSS-
+        // governed gap (confirmed at 966.0 before #581's seven new rows
+        // below were appended). The first 5 of those 7 (checkbox/
+        // radio-group/separator/label/textarea), each with its own
+        // `mt-6` (24px) margin on top, brought the total to 966 + 521
+        // (401 own heights + 5*24 margins) = 1487. Tabs/Select (128 + 36
+        // own heights, + 2*24 margins = 212) bring the total to 1487 +
+        // 212 = 1699. The #271 menu-triggers row adds 36px plus its
+        // 24px top margin. The #274 Table adds its own 100px height and
+        // 24px top margin, and the #582 rows add 968px including their margins.
         let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 1994.0).abs() < 0.5,
-            "natural content height must include main's 1026px fixture, #582's ten rows \
-             (668px plus 240px in margins), and the alert dialog row (36px plus a 24px margin), \
-             got {natural_height}"
+            (natural_height - 2851.0).abs() < 0.5,
+            "natural content height must reflect every pinned row height \
+             above plus its own mt-6 margin, plus the #483 p-6 top/bottom \
+             page margin — got {natural_height}"
         );
     }
 
