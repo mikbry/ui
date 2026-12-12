@@ -111,7 +111,7 @@ use std::collections::HashMap;
 
 use mikui_runtime::{AppTree, Node, NodeId, NodeKind, ResolvedStyle};
 
-use crate::geometry::{Point, Rect, Size};
+use crate::geometry::{Insets, Point, Rect, Size};
 use crate::measure::LeafMeasure;
 
 /// Tailwind's spacing scale: 1 unit = 0.25rem = 4px at the standard 16px
@@ -176,6 +176,7 @@ pub struct LayoutResult {
     order: Vec<NodeId>,
     rects: HashMap<NodeId, Rect>,
     text_content_widths: HashMap<NodeId, f32>,
+    custom_content_offsets: HashMap<NodeId, Point>,
 }
 
 impl LayoutResult {
@@ -199,6 +200,14 @@ impl LayoutResult {
     /// from this layout.
     pub fn text_content_width_px(&self, id: NodeId) -> Option<f32> {
         self.text_content_widths.get(&id).copied()
+    }
+
+    /// The resolved content origin of an opted-in custom container.
+    /// Includes class padding, renderer insets, and any translation applied
+    /// to the container's border box.
+    pub fn custom_content_origin(&self, id: NodeId) -> Option<Point> {
+        let offset = *self.custom_content_offsets.get(&id)?;
+        Some(self.get(id)?.origin + offset)
     }
 
     /// Every laid-out node, pre-order (a node always precedes its
@@ -295,6 +304,9 @@ fn flatten(id: NodeId, computed: &ComputedNode, origin: Point, out: &mut LayoutR
     if let Some(w) = computed.text_content_width {
         out.text_content_widths.insert(id, w);
     }
+    if let Some(offset) = computed.custom_content_offset {
+        out.custom_content_offsets.insert(id, offset);
+    }
     for (child_id, rel_origin, child) in &computed.children {
         flatten(*child_id, child, origin + *rel_origin, out);
     }
@@ -315,6 +327,7 @@ struct ComputedNode {
     /// `size` — `size` stays whatever the measurer reported for that
     /// input, not `avail_width` substituted directly.
     text_content_width: Option<f32>,
+    custom_content_offset: Option<Point>,
 }
 
 impl ComputedNode {
@@ -323,6 +336,7 @@ impl ComputedNode {
             size,
             children: Vec::new(),
             text_content_width: None,
+            custom_content_offset: None,
         }
     }
 
@@ -331,6 +345,7 @@ impl ComputedNode {
             size,
             children: Vec::new(),
             text_content_width: Some(content_width),
+            custom_content_offset: None,
         }
     }
 }
@@ -457,11 +472,18 @@ fn scroll_area_inset_px(node: &Node, measure: &dyn LeafMeasure) -> f32 {
     }
 }
 
-fn intrinsic_padding_x_px(node: &Node, style: &ResolvedStyle, measure: &dyn LeafMeasure) -> f32 {
+fn intrinsic_horizontal_padding_px(
+    node: &Node,
+    style: &ResolvedStyle,
+    measure: &dyn LeafMeasure,
+    custom_insets: Option<Insets>,
+) -> f32 {
     if matches!(node.kind, NodeKind::TableCell(_)) && style.padding_x.or(style.padding).is_none() {
-        return measure.table_cell_padding();
+        return measure.table_cell_padding() * 2.0;
     }
-    padding_x_px(style) + scroll_area_inset_px(node, measure)
+    let padding = padding_x_px(style) + scroll_area_inset_px(node, measure);
+    let insets = custom_insets.unwrap_or_default();
+    (padding + insets.left) + (padding + insets.right)
 }
 
 fn margin_top_px(style: &ResolvedStyle) -> f32 {
@@ -514,18 +536,26 @@ fn max_width_px(style: &ResolvedStyle) -> Option<f32> {
     }
 }
 
-fn is_container(tree: &AppTree, id: NodeId) -> bool {
-    matches!(
-        tree.get(id).map(|n| &n.kind),
-        Some(NodeKind::View(_))
-            | Some(NodeKind::Card(_))
-            | Some(NodeKind::Root)
-            | Some(NodeKind::ScrollArea(_))
-            | Some(NodeKind::Table(_))
-            | Some(NodeKind::TableSection(_))
-            | Some(NodeKind::TableRow(_))
-            | Some(NodeKind::TableCell(_))
-    )
+fn custom_container_insets(node: &Node, measure: &dyn LeafMeasure) -> Option<Insets> {
+    let NodeKind::Custom { .. } = node.kind else {
+        return None;
+    };
+    measure.custom_container_insets(node)
+}
+
+fn is_container(node: &Node, measure: &dyn LeafMeasure) -> bool {
+    match node.kind {
+        NodeKind::View(_)
+        | NodeKind::Card(_)
+        | NodeKind::Root
+        | NodeKind::ScrollArea(_)
+        | NodeKind::Table(_)
+        | NodeKind::TableSection(_)
+        | NodeKind::TableRow(_)
+        | NodeKind::TableCell(_) => true,
+        NodeKind::Custom { .. } => measure.custom_container_insets(node).is_some(),
+        _ => false,
+    }
 }
 
 /// Whether `id` is a `ScrollArea` (#328) — the one container kind whose
@@ -590,19 +620,27 @@ fn natural_width(
     let Some(node) = tree.get(id) else {
         return 0.0;
     };
+    let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
         // #274 review round 4 (P1): a `Table`'s own intrinsic width must
         // come from the same per-column negotiation `layout_table` uses,
         // not the generic "widest single row" formula the arm below
         // would otherwise give it — see `TableColumnPlan`'s own doc.
         NodeKind::Table(_) => table_natural_width(tree, measure, viewport_width, node),
+        NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
+            measure
+                .measure_custom(type_name, props, &node.resolved, None)
+                .size
+                .width
+        }
         NodeKind::Root
         | NodeKind::View(_)
         | NodeKind::Card(_)
         | NodeKind::ScrollArea(_)
         | NodeKind::TableSection(_)
         | NodeKind::TableRow(_)
-        | NodeKind::TableCell(_) => {
+        | NodeKind::TableCell(_)
+        | NodeKind::Custom { .. } => {
             let style = &node.resolved;
             // An explicit `w-*` (#380) is this box's basis outright — same
             // as an explicit `h-*` on the column/height axis, it replaces
@@ -619,7 +657,7 @@ fn natural_width(
             // ScrollArea's intrinsic contribution to a Row parent stays at
             // its children's un-inset width, and the border clips into
             // content final layout correctly left room for.
-            let pad_x = intrinsic_padding_x_px(node, style, measure);
+            let padding = intrinsic_horizontal_padding_px(node, style, measure, custom_insets);
             let kids = visible_children(tree, measure, viewport_width, node);
             // #473: direction is the one field here that can carry an
             // `sm:`/`md:` override (`sm:flex-row` etc.) — resolve it
@@ -642,7 +680,7 @@ fn natural_width(
                     .map(|id| natural_width(tree, measure, viewport_width, *id))
                     .fold(0.0_f32, f32::max),
             };
-            let mut width = inner + pad_x * 2.0;
+            let mut width = inner + padding;
             if let Some(max) = max_width_px(style) {
                 width = width.min(max);
             }
@@ -652,7 +690,7 @@ fn natural_width(
         // widens its box the same way a container's does — this is a basis
         // query (no `avail_width` to measure against), so the padding adds
         // on top of the intrinsic (never-wrapped) content width, same shape
-        // as the container arm above's `inner + pad_x * 2.0`.
+        // as the container arm above's `inner + padding`.
         NodeKind::Text(t) => {
             let pad_x = padding_x_px(&node.resolved);
             measure
@@ -670,12 +708,6 @@ fn natural_width(
         NodeKind::TextField(f) => {
             measure
                 .measure_text_field(&f.value, &f.placeholder, &node.resolved, None)
-                .size
-                .width
-        }
-        NodeKind::Custom { type_name, props } => {
-            measure
-                .measure_custom(type_name, props, &node.resolved, None)
                 .size
                 .width
         }
@@ -700,8 +732,7 @@ fn natural_width(
 /// how much space the parent must reserve for it — not the smaller,
 /// automatic-minimum-size value `min_content_width` would return for a
 /// node with little or no content of its own. Gated on [`is_container`]:
-/// `natural_width`/`layout_container` only ever honor `w-*` for a
-/// View/Card/ScrollArea/Root — a `Text`/`Button`/`Custom`/`Image` leaf
+/// `natural_width`/`layout_container` honor `w-*` for containers. A leaf
 /// always renders at its own measured size regardless of any `w-*` class it
 /// happens to carry, so reading it here for a leaf would floor the parent
 /// at a width wider than the leaf ever actually occupies.
@@ -711,14 +742,13 @@ fn column_child_min_width_contribution(
     viewport_width: f32,
     id: NodeId,
 ) -> f32 {
-    if is_container(tree, id) {
-        if let Some(style) = tree.get(id).map(|n| &n.resolved) {
-            if let Some(w) = explicit_width_px(style) {
-                return match max_width_px(style) {
-                    Some(max) => w.min(max),
-                    None => w,
-                };
-            }
+    if let Some(node) = tree.get(id).filter(|node| is_container(node, measure)) {
+        let style = &node.resolved;
+        if let Some(w) = explicit_width_px(style) {
+            return match max_width_px(style) {
+                Some(max) => w.min(max),
+                None => w,
+            };
         }
     }
     min_content_width(tree, measure, viewport_width, id)
@@ -792,22 +822,30 @@ fn min_content_width(
     let Some(node) = tree.get(id) else {
         return 0.0;
     };
+    let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
         // #274 review round 4 (P1): same reasoning as `natural_width`'s
         // matching split arm.
         NodeKind::Table(_) => table_min_content_width(tree, measure, viewport_width, node),
+        NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
+            measure
+                .measure_custom(type_name, props, &node.resolved, None)
+                .size
+                .width
+        }
         NodeKind::Root
         | NodeKind::View(_)
         | NodeKind::Card(_)
         | NodeKind::ScrollArea(_)
         | NodeKind::TableSection(_)
         | NodeKind::TableRow(_)
-        | NodeKind::TableCell(_) => {
+        | NodeKind::TableCell(_)
+        | NodeKind::Custom { .. } => {
             let style = &node.resolved;
             // #513 review round 11: same ScrollArea border-inset widening
             // as `natural_width`'s matching arm — a ScrollArea's shrink
             // floor must leave room for its own border too.
-            let pad_x = intrinsic_padding_x_px(node, style, measure);
+            let padding = intrinsic_horizontal_padding_px(node, style, measure, custom_insets);
             let kids = visible_children(tree, measure, viewport_width, node);
             // #473: resolve direction against `viewport_width` — see
             // `natural_width`'s matching comment.
@@ -864,7 +902,7 @@ fn min_content_width(
                     })
                     .fold(0.0_f32, f32::max),
             };
-            let mut width = inner + pad_x * 2.0;
+            let mut width = inner + padding;
             // #380: CSS's automatic-minimum-size rule for a flex item with a
             // definite main size — the floor is the *smaller* of its own
             // specified size and its content-based minimum, not the
@@ -914,12 +952,6 @@ fn min_content_width(
         // minimum, not its (potentially much wider) value/placeholder
         // content width.
         NodeKind::TextField(_) => TEXT_FIELD_MIN_WIDTH_PX,
-        NodeKind::Custom { type_name, props } => {
-            measure
-                .measure_custom(type_name, props, &node.resolved, None)
-                .size
-                .width
-        }
     }
 }
 
@@ -1014,6 +1046,7 @@ fn layout_subtree_inner(
     let Some(node) = tree.get(id) else {
         return ComputedNode::leaf(Size::ZERO);
     };
+    let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
         // #274 review round 3: a `Table`'s cells need their column widths
         // negotiated *once*, across every row, not independently per row
@@ -1036,13 +1069,23 @@ fn layout_subtree_inner(
             force_width,
             force_height,
         ),
+        NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
+            let m = measure.measure_custom(
+                type_name,
+                props,
+                &node.resolved,
+                Some(avail_width.max(0.0)),
+            );
+            ComputedNode::leaf(m.size)
+        }
         NodeKind::Root
         | NodeKind::View(_)
         | NodeKind::Card(_)
         | NodeKind::ScrollArea(_)
         | NodeKind::TableSection(_)
         | NodeKind::TableRow(_)
-        | NodeKind::TableCell(_) => layout_container(
+        | NodeKind::TableCell(_)
+        | NodeKind::Custom { .. } => layout_container(
             tree,
             measure,
             viewport_width,
@@ -1051,6 +1094,7 @@ fn layout_subtree_inner(
             avail_height,
             force_width,
             force_height,
+            custom_insets,
         ),
         // #432: `px-*`/`py-*`/`p-*` on a bare `Text` leaf — previously only
         // `layout_container` (View/Card/Root/ScrollArea) resolved either
@@ -1120,15 +1164,6 @@ fn layout_subtree_inner(
             );
             ComputedNode::leaf(m.size)
         }
-        NodeKind::Custom { type_name, props } => {
-            let m = measure.measure_custom(
-                type_name,
-                props,
-                &node.resolved,
-                Some(avail_width.max(0.0)),
-            );
-            ComputedNode::leaf(m.size)
-        }
         // #196: without `flex-1`, an `Image` keeps its own intrinsic
         // width regardless of `avail_width` — unlike `Text`, it never
         // "wraps" to a container's width, so `avail_width` is not a
@@ -1169,11 +1204,16 @@ fn layout_container(
     avail_height: Option<f32>,
     force_width: bool,
     force_height: bool,
+    custom_insets: Option<Insets>,
 ) -> ComputedNode {
     let style = &node.resolved;
     let scroll_area_inset = scroll_area_inset_px(node, measure);
     let pad_x = padding_x_px(style) + scroll_area_inset;
     let pad_y = padding_y_px(style) + scroll_area_inset;
+    let insets = custom_insets.unwrap_or_default();
+    let content_offset = Point::new(pad_x + insets.left, pad_y + insets.top);
+    let horizontal_padding = content_offset.x + (pad_x + insets.right);
+    let vertical_padding = content_offset.y + (pad_y + insets.bottom);
 
     // Width's own definite-size precedence (#380) mirrors height's below:
     // an explicit `w-*` wins outright over whatever `avail_width` merely
@@ -1192,7 +1232,7 @@ fn layout_container(
     if let Some(max) = max_width_px(style) {
         box_width = box_width.min(max);
     }
-    let inner_width = (box_width - pad_x * 2.0).max(0.0);
+    let inner_width = (box_width - horizontal_padding).max(0.0);
 
     // The definite main-size budget THIS box resolves to, if any: an
     // explicit `h-*` wins outright; `h-auto` opts out of whatever the
@@ -1246,9 +1286,9 @@ fn layout_container(
             // (`definite_target`, used below for `own_height`, already
             // gets this right; only this children-facing override didn't).
             let cross_override = if force_height {
-                avail_height.map(|h| (h - pad_y * 2.0).max(0.0))
+                avail_height.map(|h| (h - vertical_padding).max(0.0))
             } else {
-                explicit.map(|h| (h - pad_y * 2.0).max(0.0))
+                explicit.map(|h| (h - vertical_padding).max(0.0))
             };
             let (children, size) = layout_row_children(
                 tree,
@@ -1261,7 +1301,7 @@ fn layout_container(
             (children, size.height)
         }
         Direction::Column => {
-            let budget = definite_target.map(|h| (h - pad_y * 2.0).max(0.0));
+            let budget = definite_target.map(|h| (h - vertical_padding).max(0.0));
             let (children, size) =
                 layout_column_children(tree, measure, viewport_width, node, inner_width, budget);
             (children, size.height)
@@ -1269,16 +1309,16 @@ fn layout_container(
     };
 
     for (_, origin, _) in children.iter_mut() {
-        origin.x += pad_x;
-        origin.y += pad_y;
+        *origin = *origin + content_offset;
     }
 
-    let own_height = definite_target.unwrap_or(content_height + pad_y * 2.0);
+    let own_height = definite_target.unwrap_or(content_height + vertical_padding);
 
     ComputedNode {
         size: Size::new(box_width, own_height),
         children,
         text_content_width: None,
+        custom_content_offset: custom_insets.map(|_| content_offset),
     }
 }
 
@@ -1893,6 +1933,7 @@ fn layout_table(
                     size: Size::new(row_width, row_height),
                     children: cell_children,
                     text_content_width: None,
+                    custom_content_offset: None,
                 },
             ));
             row_cursor_y += row_height;
@@ -1915,6 +1956,7 @@ fn layout_table(
                 size: Size::new(section_width, section_height),
                 children: row_children,
                 text_content_width: None,
+                custom_content_offset: None,
             },
         ));
         cursor_y += section_height;
@@ -1931,6 +1973,7 @@ fn layout_table(
         size: Size::new(box_width, own_height),
         children,
         text_content_width: None,
+        custom_content_offset: None,
     }
 }
 
@@ -1975,10 +2018,11 @@ fn plan_children(
     visible_children(tree, measure, viewport_width, node)
         .into_iter()
         .map(|id| {
-            let style = &tree.get(id).expect("visible child must exist").resolved;
+            let child = tree.get(id).expect("visible child must exist");
+            let style = &child.resolved;
             ChildPlan {
                 id,
-                is_view: is_container(tree, id),
+                is_view: is_container(child, measure),
                 shrink_to_zero: is_scroll_area(tree, id) && !style.shrink_0,
                 shrink_0: style.shrink_0,
                 flex_grow: style.flex_grow,
@@ -2397,11 +2441,14 @@ fn layout_row_children(
         let line_max: Vec<f32> = line
             .iter()
             .map(|&i| {
-                let id = plans[i].id;
-                if !is_container(tree, id) {
+                let plan = &plans[i];
+                if !plan.is_view {
                     return f32::INFINITY;
                 }
-                let style = &tree.get(id).expect("visible child must exist").resolved;
+                let style = &tree
+                    .get(plan.id)
+                    .expect("visible child must exist")
+                    .resolved;
                 max_width_px(style).unwrap_or(f32::INFINITY)
             })
             .collect();
