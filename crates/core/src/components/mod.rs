@@ -70,6 +70,7 @@ pub mod text;
 pub mod text_field;
 pub mod textarea;
 pub mod toggle;
+pub mod tooltip;
 pub mod view;
 
 pub use accordion::*;
@@ -143,6 +144,7 @@ pub use text::*;
 pub use text_field::*;
 pub use textarea::*;
 pub use toggle::Toggle;
+pub use tooltip::Tooltip;
 pub use view::*;
 
 /// Marker trait for every renderable component.
@@ -219,6 +221,7 @@ impl LoweringRegistry {
         reg.register::<MenuList>();
         reg.register::<Badge>();
         reg.register::<Toggle>();
+        reg.register::<Tooltip>();
         reg.register::<Checkbox>();
         reg.register::<Slider>();
         reg.register::<SegmentedSelect>();

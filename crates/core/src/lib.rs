@@ -74,7 +74,7 @@ pub mod prelude {
         ContextMenu, HoverCard, Image, ImageFit, ImageSource, InputOtp, InputOtpKey, Label,
         MenuList, Mikui, Pagination, RadioGroup, ScrollArea, SegmentedSelect,
         Select as SelectComponent, Separator, SeparatorOrientation, Skeleton, Slider, Table,
-        TableCell, TableRow, Tabs, Text, TextField, Textarea, TextureHandle, Toggle, View,
+        TableCell, TableRow, Tabs, Text, TextField, Textarea, TextureHandle, Toggle, Tooltip, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half
@@ -93,7 +93,7 @@ pub mod prelude {
         Select as HeadlessSelect, SelectBuilder, Slider as HeadlessSlider, SliderBuilder,
         Tabs as HeadlessTabs, TabsBuilder, Text as HeadlessText, TextAlign, TextBuilder,
         TextEditState, TextVariant, TextWeight, TextareaEditState, Toggle as HeadlessToggle,
-        ToggleBuilder,
+        ToggleBuilder, TooltipState,
     };
 
     // Overlay contract (#271) — shared layering/dismissal + anchored
