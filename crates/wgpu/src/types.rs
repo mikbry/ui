@@ -1183,6 +1183,19 @@ impl Rect {
             Size::new((x1 - x0).max(0.0), (y1 - y0).max(0.0)),
         )
     }
+
+    /// The smallest rect containing both `self` and `other` — [`Self::intersect`]'s
+    /// counterpart (#533 review round 9). Used to grow a disabled widget's
+    /// own offscreen-layer bounds to cover everything it actually paints,
+    /// not just its own layout rect — see `walker::render_button`'s own
+    /// `push_layer` call site.
+    pub fn union(self, other: Rect) -> Rect {
+        let x0 = self.origin.x.min(other.origin.x);
+        let y0 = self.origin.y.min(other.origin.y);
+        let x1 = self.width_end().max(other.width_end());
+        let y1 = self.height_end().max(other.height_end());
+        Rect::new(Point::new(x0, y0), Size::new(x1 - x0, y1 - y0))
+    }
 }
 
 impl Insets {

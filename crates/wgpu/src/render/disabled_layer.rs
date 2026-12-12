@@ -2906,5 +2906,258 @@ fn fs_solid_color() -> @location(0) vec4<f32> {{
                 );
             }
         }
+
+        /// #533 review round 9: the review's own exact complaint — "the
+        /// disabled compositor copies only the button rectangle plus one
+        /// physical pixel, cutting off the text" — proven directly against
+        /// the real compositor, with a real walked disabled button's own
+        /// real `Quad`/`Text` primitives (a custom theme with
+        /// `button_height = 4.0`, the default font, so the label's own
+        /// `line_height_px` reaches 8 physical pixels past the button's
+        /// own shrunk layout rect on both the top and bottom edge — see
+        /// `walker::tests::disabled_buttons_push_layer_marker_covers_a_label_overflowing_a_shrunk_button_rect`'s
+        /// own doc for the exact formula).
+        ///
+        /// Runs the *same* real children (the walked `Quad` + `Text`,
+        /// drawn into the layer view through the real
+        /// `EmbeddedRenderer`/`BitmapTextSystem` tessellation + rasterize
+        /// path, not a hand-built fullscreen shader) through the real
+        /// `composite` twice, over a fresh plain-white backdrop each
+        /// time, differing only in which scissor the layer's own bounds
+        /// produce:
+        ///
+        /// - the *pre-fix* shape: `layer_scissor` fed the button's own
+        ///   `Quad.rect` alone (what `push_layer` used to pass) — scans
+        ///   the whole overflow band below the button (between the
+        ///   button's own bottom edge and the label's own) and asserts
+        ///   every pixel there is still the untouched plain white
+        ///   backdrop: the glyph ink the embedded pass just drew into the
+        ///   layer view at that location never reaches the final frame,
+        ///   because `composite`'s own backdrop-snapshot copy and its own
+        ///   scissored draw never touch anything outside the scissor.
+        /// - the *real, current* shape: `layer_scissor` fed the actual
+        ///   `PushLayer` marker's own real rect from this same walk — if
+        ///   `render_button`'s own fix ever regresses back to passing
+        ///   `rect` alone, this rect (and therefore this scissor) becomes
+        ///   identical to the pre-fix one above, and this leg's own
+        ///   "some real ink survived" assertion below fails along with
+        ///   it. Asserts the same band now holds at least one pixel that
+        ///   is *not* the plain white backdrop — the overflowing glyph
+        ///   ink, dimmed through the real compositor's own #533 group
+        ///   opacity, actually made it into the final frame.
+        #[test]
+        fn composite_preserves_a_disabled_buttons_overflowing_label_ink() {
+            use crate::bridge::WgpuRendererRegistry;
+            use crate::components::BlendSpace;
+            use crate::render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
+            use crate::render::layer_scissor;
+            use crate::theme::WgpuTheme;
+            use crate::types::{Primitive, Scene, Size};
+            use crate::walker::{walk_app_tree, WalkOptions};
+            use mikui_core::components::{Button, Mikui as CoreMikui};
+            use mikui_runtime::ButtonVariant;
+            use mikui_text::BitmapTextSystem;
+            use std::collections::HashMap;
+
+            let width = 80u32;
+            let height = 24u32;
+
+            let mut theme = WgpuTheme::default();
+            theme.tokens.spacing.button_height = 0.0;
+
+            let disabled = CoreMikui::new().child(
+                Button::new("Save")
+                    .variant(ButtonVariant::Primary)
+                    .on_press(|| {})
+                    .disabled(true),
+            );
+            let registry = WgpuRendererRegistry::with_defaults();
+            let text_system = BitmapTextSystem::new();
+            let options = WalkOptions {
+                viewport: Size::new(width as f32, height as f32),
+                theme,
+                text_system: &text_system,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &HashMap::new(),
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
+                supports_disabled_layers: true,
+            };
+            let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
+            let primitives = out.scene.primitives.clone();
+
+            let push_at = primitives
+                .iter()
+                .position(|p| matches!(p, Primitive::PushLayer(_)))
+                .expect("supports_disabled_layers must push a PushLayer marker");
+            let crate::types::Primitive::PushLayer(marker) = &primitives[push_at] else {
+                unreachable!("position() already matched a PushLayer here");
+            };
+            let pop_at = primitives
+                .iter()
+                .position(|p| matches!(p, Primitive::PopLayer))
+                .expect("every PushLayer must have a matching PopLayer");
+            let button_rect = primitives[push_at + 1..pop_at]
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) => Some(q.rect),
+                    _ => None,
+                })
+                .expect("the layer span must carry the button's own Quad");
+            let label_rect = primitives[push_at + 1..pop_at]
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Text(t) => Some(t.rect),
+                    _ => None,
+                })
+                .expect("the layer span must carry the button's own label Text");
+            let marker_rect = marker.rect;
+            assert!(
+                label_rect.height_end() > button_rect.height_end() + 2.0,
+                "sanity: the label must really overflow below the button by \
+                 more than the scissor's own 1px pad, or this test cannot \
+                 tell the two scenarios apart — button={button_rect:?} \
+                 label={label_rect:?}"
+            );
+
+            // Everything the layer's children actually paint — exactly the
+            // real walked `Quad`/`Text`, nothing hand-built — drawn into a
+            // scene the embedded pass can render through the real
+            // tessellation + bitmap-glyph-rasterize path (#175/#234's own
+            // pipeline, same one `capture_scene_rgba` already drives
+            // against an `OffscreenRenderer` elsewhere in this crate).
+            let mut children_scene = Scene::new(Size::new(width as f32, height as f32));
+            children_scene.primitives = primitives[push_at + 1..pop_at].to_vec();
+
+            let run_scenario = |layer_rect: crate::types::Rect| -> Vec<u8> {
+                let host = host(width, height);
+                host.clear(wgpu::Color {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 1.0,
+                });
+
+                let mut compositor =
+                    DisabledLayerCompositor::new(host.device(), host.format(), width, height, 1);
+                compositor.ensure_layer_target(host.device());
+                let layer_view = compositor
+                    .layer_view()
+                    .expect("ensure_layer_target must build layer_view (1x)");
+                clear_view(
+                    host.device(),
+                    host.queue(),
+                    layer_view,
+                    wgpu::Color::TRANSPARENT,
+                );
+
+                let mut embedded =
+                    EmbeddedRenderer::new(host.device(), host.format(), EmbeddedColorSpace::Linear);
+                let mut encoder =
+                    host.device()
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("disabled_layer overflow test children-draw encoder"),
+                        });
+                embedded.render_into(
+                    host.device(),
+                    host.queue(),
+                    &mut encoder,
+                    layer_view,
+                    (width, height),
+                    &children_scene,
+                    &text_system,
+                );
+                host.queue().submit(Some(encoder.finish()));
+
+                let scissor = layer_scissor(layer_rect, None, 1.0, 1.0, width, height)
+                    .expect("the layer rect must intersect a target this size");
+                compositor.ensure_backdrop_snapshot(host.device(), scissor);
+                let mut encoder =
+                    host.device()
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("disabled_layer overflow test composite encoder"),
+                        });
+                compositor.composite(
+                    host.device(),
+                    &mut encoder,
+                    host.texture(),
+                    host.view(),
+                    None,
+                    scissor,
+                );
+                host.queue().submit(Some(encoder.finish()));
+                host.read_rgba().expect("post-composite readback")
+            };
+
+            let white = [255u8, 255, 255, 255];
+
+            // Ground truth, not a hand-derived guess about exactly which
+            // rows a bitmap glyph's own real rasterized ink lands on: a
+            // scissor covering the whole canvas composites back *every*
+            // pixel the children draw touched, wherever it really is.
+            // `overflow_pixels` is then just "real ink, outside the old
+            // (pre-fix) scissor's own reach" — whatever that set actually
+            // turns out to be for this font/text/size, not a prediction.
+            let whole_canvas = crate::types::Rect::new(
+                crate::types::Point::new(0.0, 0.0),
+                Size::new(width as f32, height as f32),
+            );
+            let ground_truth = run_scenario(whole_canvas);
+            let old_scissor = layer_scissor(button_rect, None, 1.0, 1.0, width, height)
+                .expect("button_rect must intersect a target this size");
+            let (old_x, old_y, old_w, old_h) = old_scissor;
+            let outside_old_scissor = |x: u32, y: u32| -> bool {
+                x < old_x || x >= old_x + old_w || y < old_y || y >= old_y + old_h
+            };
+            let overflow_pixels: Vec<(u32, u32)> = (0..height)
+                .flat_map(|y| (0..width).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    outside_old_scissor(x, y) && pixel_at(&ground_truth, width, x, y) != white
+                })
+                .collect();
+            assert!(
+                !overflow_pixels.is_empty(),
+                "sanity: this label (button_height=4.0 vs. the themed line \
+                 height) must really paint at least one real ink pixel \
+                 outside the button's own old scissor reach \
+                 ({old_scissor:?}), or this test cannot reproduce the \
+                 review's own reported bug at all — ground truth showed no \
+                 such pixel"
+            );
+
+            let before_fix = run_scenario(button_rect);
+            assert!(
+                overflow_pixels
+                    .iter()
+                    .all(|&(x, y)| pixel_at(&before_fix, width, x, y) == white),
+                "pre-fix shape: scissoring to the button's own rect alone \
+                 must leave every real overflow-ink pixel exactly the \
+                 untouched white backdrop — the label's own overflowing \
+                 ink never reaches the composited frame. A non-white pixel \
+                 here means this reproduction of the review's own reported \
+                 bug is wrong, not that the bug is fixed."
+            );
+
+            let after_fix = run_scenario(marker_rect);
+            assert!(
+                overflow_pixels
+                    .iter()
+                    .any(|&(x, y)| pixel_at(&after_fix, width, x, y) != white),
+                "the real, current PushLayer marker rect ({marker_rect:?}) \
+                 must make the compositor preserve at least one real \
+                 overflow-ink pixel that the pre-fix scissor above just \
+                 lost — if `render_button` ever regresses back to passing \
+                 the button's bare layout rect to `push_layer`, \
+                 `marker_rect` collapses to `button_rect` and this \
+                 assertion fails exactly like the pre-fix case above."
+            );
+        }
     }
 }

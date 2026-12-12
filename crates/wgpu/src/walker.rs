@@ -3533,8 +3533,42 @@ fn render_button(
     // left as the pre-existing approximation `use_layer`'s real offscreen
     // layer already handles correctly for the capable path).
     let text_color = if use_layer { base_label } else { label_color };
+    // #533 review round 9: computed here, *before* `push_layer`, rather
+    // than right before `ctx.scene.text` below (where it used to live) —
+    // the layer's own bounds must cover everything this button paints,
+    // not just its layout `rect`. `label_height` is the label's own
+    // `line_height_px`, not `rect.size.height`; a custom theme with a
+    // `button_height` shorter than the font's real line height (or simply
+    // a larger font) makes `label_rect` extend above and below `rect`.
+    // Before this fix, `push_layer(rect)` sized the offscreen layer (and
+    // `render::layer_scissor`'s own composite scissor/backdrop snapshot,
+    // which only pads `rect` by one physical pixel) to the button's
+    // layout bounds alone — a real native regression: the *enabled*
+    // button paints the overflowing glyph pixels fine (no layer involved
+    // at all), but the *disabled* compositor only read back pixels inside
+    // (`rect` + 1px), silently losing whatever glyph ink actually spilled
+    // further than that.
+    let label_style = TextStyle {
+        color: text_color,
+        align: TextAlign::Center,
+        ..style.label_style
+    };
+    let label_height = label_style.line_height_px;
+    let label_rect = Rect::new(
+        Point::new(
+            rect.origin.x,
+            rect.origin.y + (rect.size.height - label_height) * 0.5,
+        ),
+        Size::new(rect.size.width, label_height),
+    );
     if use_layer {
-        ctx.scene.push_layer(rect);
+        // `rect.union(label_rect)`, not `rect` alone — see this block's
+        // own comment just above. The Quad/stroke below still paint at
+        // `rect` itself, unchanged: only the *layer's own bounds* (what
+        // the compositor allocates, snapshots, and composites back) need
+        // to grow; nothing about where the button's own chrome is drawn
+        // does.
+        ctx.scene.push_layer(rect.union(label_rect));
     }
     if use_shader_group_opacity {
         ctx.scene.push_transform(NodeTransform {
@@ -3579,19 +3613,6 @@ fn render_button(
         );
     }
 
-    let label_style = TextStyle {
-        color: text_color,
-        align: TextAlign::Center,
-        ..style.label_style
-    };
-    let label_height = label_style.line_height_px;
-    let label_rect = Rect::new(
-        Point::new(
-            rect.origin.x,
-            rect.origin.y + (rect.size.height - label_height) * 0.5,
-        ),
-        Size::new(rect.size.width, label_height),
-    );
     ctx.scene.text(Text {
         rect: label_rect,
         content: button.label.clone(),
@@ -10416,6 +10437,109 @@ mod tests {
         let blocker = &out.hit_tests[0];
         assert!(blocker.disabled);
         assert_eq!(blocker.action, None);
+    }
+
+    /// #533 review round 9: a disabled button's `PushLayer` marker must
+    /// cover the label's own `label_rect`, not just the button's layout
+    /// `rect` — the review's own reported bug. A custom theme with
+    /// `button_height` far smaller than the label's `line_height_px`
+    /// (default font, so the glyphs themselves are unaffected — only the
+    /// *line box* they're centered in grows past the shrunk button) makes
+    /// `render_button`'s own `label_rect` extend symmetrically above and
+    /// below `rect` by `(label_height - rect.height) / 2` each side (see
+    /// `render_button`'s own `label_rect` formula: it centers a
+    /// `label_height`-tall box in `rect`, which goes negative-offset
+    /// exactly when `label_height > rect.height`). Before this fix,
+    /// `push_layer(rect)` sized the compositor's own scissor
+    /// (`render::layer_scissor`) to `rect` alone (+1 physical pixel) —
+    /// anything the label painted outside that never reached the
+    /// composited frame. This test pins the walker-level half of the fix
+    /// directly: the real marker rect from a real walk must be a superset
+    /// of the real `label_rect`'s bounds. The full pixel-level half (does
+    /// the compositor itself actually preserve ink out there once the
+    /// scissor covers it) is `disabled_layer::tests::gpu`'s own
+    /// `composite_preserves_a_disabled_buttons_overflowing_label_ink`
+    /// GPU test, which this one can't reach without a real adapter.
+    #[test]
+    fn disabled_buttons_push_layer_marker_covers_a_label_overflowing_a_shrunk_button_rect() {
+        let mut theme = WgpuTheme::default();
+        theme.tokens.spacing.button_height = 4.0;
+        let idle_style = theme.button_style(ThemeButtonVariant::Default, ButtonSize::Default);
+        let label_height = idle_style.label_style.line_height_px;
+        assert!(
+            label_height > theme.tokens.spacing.button_height,
+            "sanity: this test only exercises the reported regression if the \
+             label's own line height ({label_height}) really does exceed the \
+             shrunk button_height ({})",
+            theme.tokens.spacing.button_height
+        );
+
+        let disabled = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .on_press(|| {})
+                .disabled(true),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+            supports_disabled_layers: true,
+        };
+        let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
+
+        let primitives = &out.scene.primitives;
+        let push_at = primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushLayer(_)))
+            .expect("supports_disabled_layers must push a PushLayer marker");
+        let Primitive::PushLayer(marker) = &primitives[push_at] else {
+            unreachable!("position() already matched a PushLayer here");
+        };
+        let pop_at = primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopLayer))
+            .expect("every PushLayer must have a matching PopLayer");
+
+        let label_rect = primitives[push_at + 1..pop_at]
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Text(t) => Some(t.rect),
+                _ => None,
+            })
+            .expect("the layer span must carry the button's own label Text");
+        assert_eq!(
+            label_rect.size.height, label_height,
+            "sanity: label_rect's own height must really reflect the themed \
+             line height, not have been silently clamped down to the shrunk \
+             button rect somewhere upstream of this assertion"
+        );
+
+        let layer_rect = marker.rect;
+        assert!(
+            layer_rect.origin.y <= label_rect.origin.y
+                && layer_rect.origin.x <= label_rect.origin.x
+                && layer_rect.height_end() >= label_rect.height_end()
+                && layer_rect.width_end() >= label_rect.width_end(),
+            "the PushLayer marker's own rect ({layer_rect:?}) must fully \
+             contain the label's own rect ({label_rect:?}) — before this \
+             fix it was exactly the button's shrunk layout rect alone, \
+             which a tall label's line box reaches well past on both the \
+             top and bottom edges"
+        );
     }
 
     /// #533 review round 8: a disabled Outline button on the `SrgbDirect`
