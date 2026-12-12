@@ -317,15 +317,19 @@ screenshots and the same in-page self-checks through the shared CDP
 harness, for hosts where CLI screenshot capture cannot produce frames.
 
 After building, `node examples/shadcn-parity/verify-browser-startup.mjs`
-checks the shared CDP launcher's spawn error, early exit/signal, port timeout,
-and stalled HTTP/WebSocket connection paths using fake executables. It checks
-bounded stderr, process reaping and temporary-profile cleanup; it requires OS
+checks the shared CDP launcher's spawn error, early exit/signal, retained
+descendant stderr, port timeout, and stalled HTTP/WebSocket connection paths
+using fake executables. It checks bounded stderr, process reaping and
+temporary-profile cleanup; the retained-stderr control also verifies that the
+self-expiring descendant stays alive after the launcher reports. It requires OS
 permission to signal its children. CI also runs the separate
 `verify-checkbox-readiness.mjs` gate in real Chrome, including late mounting
 and missing, throwing, unresolved and blank reference modules. Startup keeps
 its 10-second port and connection limits, with no launch retries. Failures
 include the binary/arguments, elapsed time, PID, exit code/signal and at most
-the final 16 KiB of stderr. Page readiness and visual checks remain separate
+the final 16 KiB of stderr. The final stream drain has a 1-second bound before
+releasing stderr; profile cleanup runs even if signal cleanup times out.
+Page readiness and visual checks remain separate
 gates.
 
 ## Run
