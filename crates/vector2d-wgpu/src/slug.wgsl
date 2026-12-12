@@ -76,16 +76,36 @@ struct Glyph {
     // Winding rule this instance's coverage is read under (#304): `0u` for
     // non-zero, `1u` for even-odd. See `calc_coverage`.
     fill_rule: u32,
-    // One-based offset of the gradient record in indices, or zero for solid.
+    // One-based offset of the gradient record, or zero for solid.
     gradient_base: u32,
-    _pad: array<u32, 3>,
+    paint_in_indices: u32,
+    border_glyph: u32,
+    opacity: f32,
 };
 
 @group(0) @binding(0) var<uniform> viewport: Viewport;
 @group(0) @binding(1) var<storage, read> curves: array<Curve>;
 @group(0) @binding(2) var<storage, read> bands: array<Band>;
 @group(0) @binding(3) var<storage, read> indices: array<u32>;
-@group(0) @binding(4) var<storage, read> glyphs: array<Glyph>;
+// Seven vec4s per Glyph (including coverage-only borders), then gradient words. Sharing this binding keeps
+// the storage-binding count unchanged for the clip-masked pipeline.
+@group(0) @binding(4) var<storage, read> frame_words: array<vec4<u32>>;
+
+fn load_glyph(index: u32) -> Glyph {
+    let base = index * 7u;
+    let quad = bitcast<vec4<f32>>(frame_words[base + 1u]);
+    let placement = bitcast<vec4<f32>>(frame_words[base + 2u]);
+    let horizontal = frame_words[base + 3u];
+    let bounds = bitcast<vec4<f32>>(frame_words[base + 4u]);
+    let vertical = frame_words[base + 5u];
+    let paint = frame_words[base + 6u];
+    return Glyph(
+        bitcast<vec4<f32>>(frame_words[base]), quad.xy, quad.zw,
+        placement.xy, placement.zw, horizontal.x, horizontal.y, horizontal.z, horizontal.w,
+        bounds.xy, bounds.zw, vertical.x, vertical.y, vertical.z, vertical.w,
+        paint.x, paint.y, paint.z, bitcast<f32>(paint.w),
+    );
+}
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -95,7 +115,7 @@ struct VsOut {
 
 @vertex
 fn vs_slug(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut {
-    let g = glyphs[ii];
+    let g = load_glyph(ii);
     // Two-triangle quad corners in unit space.
     var corners = array<vec2<f32>, 6>(
         vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0),
@@ -251,10 +271,7 @@ struct Coverage {
 // are ordered (by #65's CPU encoder) by descending cross-axis extremum, so
 // the `pixels_per_em`-scaled early-out `break` is valid once a curve's
 // nearest extent is more than half a pixel past the sample.
-fn slug_coverage(g: Glyph, sample: vec2<f32>) -> Coverage {
-    let ems_per_pixel = max(fwidth(sample), vec2<f32>(1e-6));
-    let pixels_per_em = vec2<f32>(1.0) / ems_per_pixel;
-
+fn slug_coverage(g: Glyph, sample: vec2<f32>, pixels_per_em: vec2<f32>) -> Coverage {
     var xcov = 0.0;
     var xwgt = 0.0;
     let h_span = max(g.bounds_max.y - g.bounds_min.y, 1e-6);
@@ -330,72 +347,98 @@ fn slug_coverage(g: Glyph, sample: vec2<f32>) -> Coverage {
     return result;
 }
 
-fn paint_word(index: u32) -> f32 {
-    return bitcast<f32>(indices[index]);
+fn paint_bits(in_indices: bool, index: u32) -> u32 {
+    if (in_indices) {
+        return indices[index];
+    }
+    return frame_words[index / 4u][index % 4u];
 }
 
-fn paint_row(index: u32) -> vec3<f32> {
-    return vec3<f32>(paint_word(index), paint_word(index + 1u), paint_word(index + 2u));
+fn paint_word(in_indices: bool, index: u32) -> f32 {
+    return bitcast<f32>(paint_bits(in_indices, index));
 }
 
-fn stop_color(index: u32) -> vec4<f32> {
-    return vec4<f32>(paint_row(index + 1u), paint_word(index + 4u));
+fn paint_row(in_indices: bool, index: u32) -> vec3<f32> {
+    return vec3<f32>(paint_word(in_indices, index), paint_word(in_indices, index + 1u), paint_word(in_indices, index + 2u));
+}
+
+fn stop_color(in_indices: bool, index: u32) -> vec4<f32> {
+    return vec4<f32>(paint_row(in_indices, index + 1u), paint_word(in_indices, index + 4u));
 }
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
 }
 
-fn gradient_stops(base: u32, count: u32, t: f32) -> vec4<f32> {
+fn gradient_stops(in_indices: bool, base: u32, count: u32, t: f32) -> vec4<f32> {
     // Find the first stop strictly above t. At a shared offset the last
     // authored stop takes effect, allowing hard transitions.
     var low = 0u;
     var high = count;
     while (low < high) {
         let mid = low + (high - low) / 2u;
-        if (t < paint_word(base + mid * 5u)) {
+        if (t < paint_word(in_indices, base + mid * 5u)) {
             high = mid;
         } else {
             low = mid + 1u;
         }
     }
     if (low == 0u) {
-        return stop_color(base);
+        return stop_color(in_indices, base);
     }
     let left = base + (low - 1u) * 5u;
     if (low == count) {
-        return stop_color(left);
+        return stop_color(in_indices, left);
     }
     let right = left + 5u;
-    let weight = (t - paint_word(left)) / (paint_word(right) - paint_word(left));
-    return mix(stop_color(left), stop_color(right), weight);
+    let weight = (t - paint_word(in_indices, left)) / (paint_word(in_indices, right) - paint_word(in_indices, left));
+    return mix(stop_color(in_indices, left), stop_color(in_indices, right), weight);
 }
 
 fn slug_paint(g: Glyph, sample: vec2<f32>) -> vec4<f32> {
     if (g.gradient_base == 0u) {
         return g.color;
     }
+    let in_indices = g.paint_in_indices != 0u;
     let base = g.gradient_base - 1u;
     let p = vec3<f32>(sample, 1.0);
-    var t = dot(paint_row(base + 2u), p);
-    if (indices[base] != 0u) {
-        t = length(vec2<f32>(t, dot(paint_row(base + 5u), p)));
+    var t = dot(paint_row(in_indices, base + 2u), p);
+    if (paint_bits(in_indices, base) != 0u) {
+        t = length(vec2<f32>(t, dot(paint_row(in_indices, base + 5u), p)));
     }
     // SVG's default interpolation is sRGB. Convert RGB after sampling so
     // blend sees the same linear, straight-alpha color as the solid path.
-    let rgba = gradient_stops(base + 8u, indices[base + 1u], t);
+    let rgba = gradient_stops(in_indices, base + 8u, paint_bits(in_indices, base + 1u), t);
     return vec4<f32>(srgb_to_linear(rgba.rgb), rgba.a);
+}
+
+fn slug_color(g: Glyph, sample: vec2<f32>) -> vec4<f32> {
+    let pixels_per_em = vec2<f32>(1.0) / max(fwidth(sample), vec2<f32>(1e-6));
+    let outer = slug_coverage(g, sample, pixels_per_em).value;
+    if (outer <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    if (g.border_glyph != 0u) {
+        let border = load_glyph(g.border_glyph);
+        // The annulus includes outer-edge coverage. Its covered area gets
+        // stroke-over-fill; the rest of the outer path gets fill alone.
+        let ring = min(slug_coverage(border, sample, pixels_per_em).value, outer);
+        let fill_pm = vec4<f32>(g.color.rgb * g.color.a, g.color.a);
+        let stroke_pm = vec4<f32>(border.color.rgb * border.color.a, border.color.a);
+        let composed = fill_pm * outer + (stroke_pm - fill_pm * stroke_pm.a) * ring;
+        return vec4<f32>(composed.rgb / max(composed.a, 1e-4), composed.a * g.opacity);
+    }
+    let color = slug_paint(g, sample);
+    return vec4<f32>(color.rgb, color.a * outer);
 }
 
 @fragment
 fn fs_slug(in: VsOut) -> @location(0) vec4<f32> {
-    let g = glyphs[in.glyph_index];
-    let cov = slug_coverage(g, in.font_pos);
-    if (cov.value <= 0.0) {
+    let color = slug_color(load_glyph(in.glyph_index), in.font_pos);
+    if (color.a <= 0.0) {
         discard;
     }
-    let color = slug_paint(g, in.font_pos);
-    return vec4<f32>(color.rgb, color.a * cov.value);
+    return color;
 }
 
 // linear -> sRGB OETF, matching `mikui-wgpu`'s `ui_triangles.wgsl` function of
@@ -417,13 +460,11 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 // `mikui_wgpu::render::embedded::EmbeddedColorSpace::EncodedUnorm`.
 @fragment
 fn fs_slug_encode_srgb(in: VsOut) -> @location(0) vec4<f32> {
-    let g = glyphs[in.glyph_index];
-    let cov = slug_coverage(g, in.font_pos);
-    if (cov.value <= 0.0) {
+    let color = slug_color(load_glyph(in.glyph_index), in.font_pos);
+    if (color.a <= 0.0) {
         discard;
     }
-    let color = slug_paint(g, in.font_pos);
-    return vec4<f32>(linear_to_srgb(color.rgb), color.a * cov.value);
+    return vec4<f32>(linear_to_srgb(color.rgb), color.a);
 }
 
 // #511 (mikui-wgpu): a `ScrollArea`'s rounded content clip, applied to
@@ -489,11 +530,8 @@ fn clip_mask_coverage(frag_pos: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_slug_clip_masked(in: VsOut) -> @location(0) vec4<f32> {
-    let g = glyphs[in.glyph_index];
-    let cov = slug_coverage(g, in.font_pos);
-    let mask_coverage = clip_mask_coverage(in.pos.xy);
-    let color = slug_paint(g, in.font_pos);
-    let a = color.a * cov.value * mask_coverage;
+    let color = slug_color(load_glyph(in.glyph_index), in.font_pos);
+    let a = color.a * clip_mask_coverage(in.pos.xy);
     if (a <= 0.0) {
         discard;
     }
@@ -502,11 +540,8 @@ fn fs_slug_clip_masked(in: VsOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_slug_encode_srgb_clip_masked(in: VsOut) -> @location(0) vec4<f32> {
-    let g = glyphs[in.glyph_index];
-    let cov = slug_coverage(g, in.font_pos);
-    let mask_coverage = clip_mask_coverage(in.pos.xy);
-    let color = slug_paint(g, in.font_pos);
-    let a = color.a * cov.value * mask_coverage;
+    let color = slug_color(load_glyph(in.glyph_index), in.font_pos);
+    let a = color.a * clip_mask_coverage(in.pos.xy);
     if (a <= 0.0) {
         discard;
     }
@@ -524,7 +559,8 @@ fn fs_slug_encode_srgb_clip_masked(in: VsOut) -> @location(0) vec4<f32> {
 // (e.g. `Rgba32Float`) to inspect — never sampled by the production pipeline.
 @fragment
 fn fs_slug_debug_coverage(in: VsOut) -> @location(0) vec4<f32> {
-    let g = glyphs[in.glyph_index];
-    let cov = slug_coverage(g, in.font_pos);
+    let g = load_glyph(in.glyph_index);
+    let pixels_per_em = vec2<f32>(1.0) / max(fwidth(in.font_pos), vec2<f32>(1e-6));
+    let cov = slug_coverage(g, in.font_pos, pixels_per_em);
     return vec4<f32>(cov.value, cov.xcov, cov.ycov, 1.0);
 }

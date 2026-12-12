@@ -291,6 +291,14 @@ pub enum Primitive {
     /// pipeline, on the ordered command stream (see [`crate::render_command`]).
     #[cfg(feature = "slug")]
     VectorPath(PlacedVectorPath),
+    /// A solid vector fill and its inset border, composited before applying
+    /// the transform scope's opacity. Both paths use the fill's placement.
+    #[cfg(feature = "slug")]
+    VectorPathWithBorder {
+        fill: PlacedVectorPath,
+        border: Arc<mikui_vector2d_wgpu::VectorPath>,
+        border_color: Color,
+    },
     /// Begin a clip scope (#336): every primitive pushed after this one, up
     /// to the matching [`Primitive::PopClip`], must be scissored to `rect`
     /// — intersected with whatever clip scope is already active, so a
@@ -593,10 +601,8 @@ pub struct PlacedVectorPath {
     pub scale_px_per_unit: f32,
 }
 
-/// Generic motion primitive emitted by atoms like `dot`. The renderer
-/// interprets the kind into per-frame animation behaviour (alpha pulse,
-/// rotation, …); the static [`Primitive`] list keeps a stationary
-/// representation so headless / golden-image tests stay stable.
+/// Dot motion metadata for hosts that implement playback. Built-in renderers
+/// draw the stationary representation in the [`Primitive`] list.
 ///
 /// `None` is the resting value — atoms only push an instance into
 /// [`Scene::animations`] when the kind is non-`None`.
@@ -610,8 +616,7 @@ pub enum DotAnimation {
     Spin,
 }
 
-/// One active animation in a [`Scene`]. The renderer keys per-frame motion
-/// off `kind`, anchored at `center` with `radius` for amplitude.
+/// Dot motion metadata with its kind, center, and radius.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DotAnimationInstance {
     pub center: Point,
@@ -623,6 +628,7 @@ pub struct DotAnimationInstance {
 pub struct Scene {
     pub viewport: Size,
     pub primitives: Vec<Primitive>,
+    /// Dot motion metadata for custom playback.
     pub animations: Vec<DotAnimationInstance>,
 }
 
@@ -1301,6 +1307,9 @@ impl Color {
     /// `t` just extrapolates, matching every other unclamped `f32` input
     /// this crate's geometry/color types accept.
     pub fn lerp(self, other: Color, t: f32) -> Color {
+        if t == 1.0 {
+            return other;
+        }
         Self {
             r: self.r + (other.r - self.r) * t,
             g: self.g + (other.g - self.g) * t,
@@ -1413,9 +1422,7 @@ impl Scene {
         self.push(Primitive::VectorPath(path));
     }
 
-    /// Record a non-`None` animation. Atoms emit at most one instance per
-    /// call; `DotAnimation::None` is a no-op so callers can pass the value
-    /// straight through without an outer match.
+    /// Record a non-`None` dot animation as metadata for custom hosts.
     pub fn animate(&mut self, instance: DotAnimationInstance) {
         if matches!(instance.kind, DotAnimation::None) {
             return;

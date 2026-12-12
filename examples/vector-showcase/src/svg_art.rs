@@ -174,6 +174,52 @@ mod tests {
 
     #[cfg(feature = "gpu-tests")]
     #[test]
+    fn large_gradient_fits_a_64_kib_storage_binding() {
+        let stops = "<stop offset=\"0\" stop-color=\"#f00\"/>".repeat(3272);
+        let document = parse_svg(&format!(
+            r#"<svg viewBox="0 0 64 64">
+                <defs><linearGradient id="l">{stops}</linearGradient></defs>
+                <path d="M4 4 H8 V8 H4 Z M56 56 H60 V60 H56 Z" fill="url(#l)"/>
+            </svg>"#
+        ))
+        .unwrap();
+        let paints = svg_path_paints(&document.shapes, [0.0, 0.0], 1.0);
+        let [PathPaint::Gradient(paint)] = paints.as_slice() else {
+            panic!("expected exactly one gradient")
+        };
+        assert_eq!(paint.gradient.stops.len(), 3272);
+
+        let render = |limits| {
+            let renderer =
+                mikui_wgpu::OffscreenRenderer::with_limits(wgpu::Backends::PRIMARY, 64, 64, limits)
+                    .expect("an offscreen WebGPU device");
+            draw_svg(
+                renderer.device(),
+                renderer.queue(),
+                &document,
+                SvgTarget {
+                    view: renderer.view(),
+                    format: renderer.format(),
+                    viewport: [64.0, 64.0],
+                    pixel_ratio: 1.0,
+                    clear: wgpu::Color::BLACK,
+                },
+            );
+            renderer.read_rgba().unwrap()
+        };
+        let pixels = render(wgpu::Limits {
+            max_storage_buffer_binding_size: 64 * 1024,
+            ..Default::default()
+        });
+        assert_eq!(pixels, render(wgpu::Limits::default()));
+        let at = |x: usize, y: usize| &pixels[(64 * y + x) * 4..][..4];
+        assert_eq!(at(6, 6), [255, 0, 0, 255]);
+        assert_eq!(at(58, 58), [255, 0, 0, 255]);
+        assert_eq!(at(32, 32), [0, 0, 0, 255]);
+    }
+
+    #[cfg(feature = "gpu-tests")]
+    #[test]
     fn slug_renders_gradient_stops_strokes_and_ellipses() {
         let document = parse_svg(
             r##"

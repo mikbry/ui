@@ -18,27 +18,19 @@ web-sys = { workspace = true, features = [
     "Document",
     "Element",
     "HtmlElement",
-    # `Element::children()`'s return type (#274 review round 9's
-    # `apply_table_plan`, which zips a Table's own section/row/cell DOM
-    # children against the tree positionally).
+    # `Element::children()` for Table column planning and Tabs panel traversal.
     "HtmlCollection",
     "HtmlInputElement",
     "HtmlTextAreaElement",
     "HtmlButtonElement",
-# `Element::children()`'s return type (#581's `Tabs` panel-visibility
-# walk, `apply_tabs_selection`) — see `render_tabs`'s own doc for why it
-# resolves panel siblings from the live DOM instead of capturing them at
-# construction time.
-"HtmlCollection",
-    # `Element::query_selector_all`'s return type (#581 review round 8's
-    # `panel_has_focusable_content` fix) -- iterates every match rather
-    # than just the first, so each can be checked for a hidden ancestor.
+    # `Element::query_selector_all` for Tabs focusability and Disclosure tests.
     "NodeList",
+    "HtmlAnchorElement",
     "HtmlDivElement",
     "HtmlLabelElement",
     "HtmlHeadElement",
     "HtmlSelectElement",
-"HtmlOptionElement",
+    "HtmlOptionElement",
     "HtmlCanvasElement",
     "Window",
     "Event",
@@ -48,10 +40,20 @@ web-sys = { workspace = true, features = [
     # `render_slider`'s manual off-grid-endpoint keyboard handling in
     # `crates/web/tests/slider_off_grid_endpoint.rs`.
     "KeyboardEventInit",
+    # Browser-test-only (#672 round 2): synthesizes a bubbling `click`
+    # in `crates/web/tests/alert_dialog_dom.rs` — see
+    # `render_alert_dialog_trigger`'s own doc for why its close-on-
+    # any-click document listener needs a click that actually bubbles,
+    # unlike `MouseEvent::new`'s non-bubbling default.
+    "MouseEventInit",
     "EventTarget",
     "DomTokenList",
     "CssStyleDeclaration",
     "Node",
+    # `Document::create_text_node` (#672 round 4) — `render_disclosure_
+    # trigger` appends the label as a plain text node, separate from its
+    # own `<span aria-hidden="true">` glyph.
+    "Text",
     "console",
     "Storage",
     "MediaQueryList",
@@ -61,6 +63,8 @@ web-sys = { workspace = true, features = [
     "WheelEvent",
     "DomRect",
     "ResizeObserver",
+    "MutationObserver",
+    "MutationObserverInit",
     "FocusEvent",
     # Real OS clipboard, both for the `webgpu` canvas path's Ctrl/Cmd+C/X/V
     # (#447) and for the default DOM path's `WebPlatformHost` (#220) —
@@ -115,7 +119,7 @@ webgpu = [
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }
-web-sys = { workspace = true, features = ["Range"] }
+web-sys = { workspace = true, features = ["HtmlIFrameElement", "Range"] }
 
 [dev-dependencies]
 # Drift test only (#550): proves `styles.css`'s baked-in `var(--token,
