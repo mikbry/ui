@@ -8,6 +8,8 @@ use wgpu::util::DeviceExt;
 use crate::PlacedStroke;
 
 const MAX_PIECES: usize = 128;
+// Count traversal work even when a gap emits no geometry. Shared by contours.
+const MAX_DASH_STEPS: usize = 512;
 const MIN_LENGTH: f64 = 1e-6;
 type Point = [f64; 2];
 
@@ -245,12 +247,14 @@ impl<'a> Dash<'a> {
         };
         // Odd, zero or malformed patterns use the baseline's existing
         // interpretation of the public DashPattern descriptor.
+        // A retained quadratic needs two control edges above MIN_LENGTH;
+        // shorter intervals can still carry visible caps in the baseline.
         if !dash.intervals.len().is_multiple_of(2)
             || dash.intervals.len() > MAX_PIECES
             || dash
                 .intervals
                 .iter()
-                .any(|&v| f64::from(v) * scale <= MIN_LENGTH)
+                .any(|&v| f64::from(v) * scale <= 2.0 * MIN_LENGTH)
         {
             return None;
         }
@@ -262,11 +266,19 @@ impl<'a> Dash<'a> {
         }))
     }
 
-    fn runs(&self, curves: &[Quad], out: &mut Vec<Piece>, radius: f64, butt: bool) -> Option<()> {
+    fn runs(
+        &self,
+        curves: &[Quad],
+        out: &mut Vec<Piece>,
+        radius: f64,
+        butt: bool,
+        steps: &mut usize,
+    ) -> Option<()> {
         let mut index = 0;
         let mut phase = self.phase;
         let mut remaining = f64::from(self.intervals[0]) * self.scale;
         while phase >= remaining {
+            *steps = steps.checked_sub(1)?;
             phase -= remaining;
             index = (index + 1) % self.intervals.len();
             remaining = f64::from(self.intervals[index]) * self.scale;
@@ -278,11 +290,17 @@ impl<'a> Dash<'a> {
             let mut start = 0.0;
             let mut t0 = 0.0;
             while start < total {
+                *steps = steps.checked_sub(1)?;
                 let end = (start + remaining).min(total);
                 if end <= start {
                     return None;
                 }
-                if index.is_multiple_of(2) && end - start > 2.0 * MIN_LENGTH {
+                if index.is_multiple_of(2) {
+                    // A tiny positive run still paints a round-cap dot in
+                    // the baseline. Never turn it into an analytic gap.
+                    if end - start <= 2.0 * MIN_LENGTH {
+                        return None;
+                    }
                     let t1 = curve.parameter_at(end, total);
                     run.push(curve.trim(t0, t1));
                 }
@@ -395,6 +413,7 @@ fn geometry(placed: &PlacedStroke, rotation: f32) -> Option<(Vec<Piece>, f32)> {
     }
     let dash = Dash::new(placed, scale * size)?;
     let mut pieces = Vec::new();
+    let mut dash_steps = MAX_DASH_STEPS;
     for contour in contours(placed, rotation, scale)? {
         if (contour.closed || contour.curves.len() > 1) && stroke.join != LineJoin::Round {
             return None;
@@ -408,7 +427,7 @@ fn geometry(placed: &PlacedStroke, rotation: f32) -> Option<(Vec<Piece>, f32)> {
             if contour.closed {
                 return None;
             }
-            dash.runs(&curves, &mut pieces, radius, butt)?;
+            dash.runs(&curves, &mut pieces, radius, butt, &mut dash_steps)?;
         } else {
             emit_run(&curves, &mut pieces, radius, butt)?;
         }
@@ -580,4 +599,109 @@ pub(crate) fn prepare(
             .get_or_init(|| Pipeline::new(device, config))
             .upload(device, viewport, aa, stroke, geometry),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mikui_vector2d::{Bounds, DashPattern, FillRule, Stroke, VectorPath};
+
+    fn dashed(intervals: Vec<f32>, offset: f32) -> PlacedStroke {
+        PlacedStroke {
+            path: VectorPath::new(
+                vec![
+                    PathCommand::MoveTo(Vec2::ZERO),
+                    PathCommand::QuadTo {
+                        control: Vec2::new(50.0, 1.0),
+                        to: Vec2::new(100.0, 0.0),
+                    },
+                ],
+                FillRule::NonZero,
+                Bounds::new(Vec2::ZERO, Vec2::new(100.0, 1.0)),
+            ),
+            stroke: Stroke {
+                width_px: 8.0,
+                cap: LineCap::Round,
+                join: LineJoin::Round,
+                dash: Some(DashPattern::new(intervals, offset)),
+            },
+            origin_px: [0.0; 2],
+            scale_px_per_unit: 1.0,
+            color: [1.0; 4],
+        }
+    }
+
+    #[test]
+    fn tiny_dash_intervals_and_phase_remainders_require_baseline() {
+        for intervals in [vec![1.5e-6, 10.0], vec![10.0, 1.5e-6], vec![1.5e-6; 2]] {
+            assert!(geometry(&dashed(intervals, 0.0), 0.0).is_none());
+        }
+        // Full intervals are representable, but phase leaves a tiny on-run.
+        assert!(geometry(&dashed(vec![10.0, 10.0], 10.0 - 1e-6), 0.0).is_none());
+        assert!(!geometry(&dashed(vec![10.0, 10.0], 0.0), 0.0)
+            .unwrap()
+            .0
+            .is_empty());
+        // A contour wholly inside a gap is legitimately empty.
+        assert!(geometry(&dashed(vec![10.0, 1000.0], 10.0), 0.0)
+            .unwrap()
+            .0
+            .is_empty());
+    }
+
+    #[test]
+    fn tiny_terminal_run_requires_baseline() {
+        let dash = Dash {
+            intervals: &[10.0, 10.0],
+            scale: 1.0,
+            phase: 0.0,
+        };
+        let mut pieces = Vec::new();
+        let mut steps = MAX_DASH_STEPS;
+        assert!(dash
+            .runs(
+                &[Quad::line([0.0; 2], [20.0 + 1.5e-6, 0.0])],
+                &mut pieces,
+                4.0,
+                false,
+                &mut steps,
+            )
+            .is_none());
+    }
+
+    #[test]
+    fn dash_work_budget_counts_gaps_and_is_shared_across_contours() {
+        let dash = Dash {
+            intervals: &[10.0, 1000.0],
+            scale: 1.0,
+            phase: 10.0,
+        };
+        let mut steps = MAX_DASH_STEPS;
+        let mut pieces = Vec::new();
+        let curves = [Quad::line([0.0; 2], [100.0, 0.0])];
+        // Each contour consumes one phase advance and one gap traversal,
+        // without ever emitting a piece. The next contour must fail.
+        for _ in 0..MAX_DASH_STEPS / 2 {
+            assert!(dash
+                .runs(&curves, &mut pieces, 4.0, false, &mut steps)
+                .is_some());
+        }
+        assert_eq!(steps, 0);
+        assert!(pieces.is_empty());
+        assert!(dash
+            .runs(&curves, &mut pieces, 4.0, false, &mut steps)
+            .is_none());
+    }
+
+    #[test]
+    fn quadratic_stroke_wgsl_validates() {
+        let module =
+            wgpu::naga::front::wgsl::parse_str(include_str!("quadratic_stroke.wgsl")).unwrap();
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
 }

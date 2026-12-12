@@ -248,6 +248,58 @@ fn quadratic_stroke_dash_phase_follows_arc_length_across_curves() {
 }
 
 #[test]
+fn quadratic_stroke_tiny_dashes_fall_back_to_visible_dots() {
+    let host = harness();
+    let adapter = SlugAdapter::new(host.device(), host.format(), 1);
+    let mut stroke = ribbon(
+        LineCap::Round,
+        Some(DashPattern::new(vec![1.5e-6, 10.0], 0.0)),
+    );
+    stroke.path.commands = vec![
+        PathCommand::MoveTo(vec([24.5, 80.5])),
+        PathCommand::QuadTo {
+            control: vec([74.5, 79.5]),
+            to: vec([124.5, 80.5]),
+        },
+    ];
+    let paints = [PathPaint::Stroke(stroke.clone())];
+    let draws = prepare(&host, &adapter, &paints, true);
+    assert_eq!(draws.len(), 1);
+    assert!(!draws[0].is_quadratic_stroke());
+    let image = read(&host, &adapter, &draws);
+    assert_eq!(
+        image,
+        read(&host, &adapter, &prepare(&host, &adapter, &paints, false))
+    );
+    assert_eq!(alpha_at(&image, [24.5, 83.5]), 128, "round dash dot");
+    assert_eq!(alpha_at(&image, [34.5, 82.5]), 128, "next dot");
+    assert_eq!(alpha_at(&image, [29.5, 80.5]), 0, "gap between dots");
+
+    // Tiny alternating intervals exceed the baseline work budget. Both
+    // dispatch paths must render the same complete solid fallback.
+    stroke.stroke.dash = Some(DashPattern::new(vec![1.5e-6; 2], 0.0));
+    let paints = [PathPaint::Stroke(stroke.clone())];
+    let draws = prepare(&host, &adapter, &paints, true);
+    assert_eq!(draws.len(), 1);
+    assert!(!draws[0].is_quadratic_stroke());
+    let image = read(&host, &adapter, &draws);
+    assert_eq!(
+        image,
+        read(&host, &adapter, &prepare(&host, &adapter, &paints, false))
+    );
+    stroke.stroke.dash = None;
+    assert_eq!(
+        image,
+        read(
+            &host,
+            &adapter,
+            &prepare(&host, &adapter, &[PathPaint::Stroke(stroke)], false,)
+        )
+    );
+    assert_eq!(alpha_at(&image, [29.5, 80.5]), 128);
+}
+
+#[test]
 fn quadratic_stroke_fallback_and_mixed_order() {
     let host = harness();
     let adapter = SlugAdapter::new(host.device(), host.format(), 1);
