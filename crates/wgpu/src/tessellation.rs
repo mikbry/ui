@@ -355,7 +355,9 @@ pub(crate) fn tessellate_primitives_with_scale(
             // rebuilding blur as CPU geometry for a plain triangle-returning
             // tessellator, the same category of approach rounds 1-8 already
             // found compositing bugs in.
-            Primitive::Shadow(shadow) => tessellate_shadow(&mut emitted, *shadow),
+            Primitive::Shadow(shadow) | Primitive::BackdropWithShadow { shadow, .. } => {
+                tessellate_shadow(&mut emitted, *shadow);
+            }
             Primitive::Quad(quad) => tessellate_quad(&mut emitted, *quad, feather_px),
             Primitive::Text(text) => {
                 tessellate_text(&mut emitted, text, text_system, device_pixel_ratio)

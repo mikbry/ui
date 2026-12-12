@@ -175,7 +175,7 @@ pub fn classify_primitive(primitive: &Primitive) -> RenderLane {
         // Real backdrop blur (#187) always gets its own lane — unlike
         // Slug/VectorPath this is not feature-gated, since it has no
         // vector-pipeline dependency, just a dedicated GPU pass.
-        Primitive::Backdrop(_) => RenderLane::Backdrop,
+        Primitive::Backdrop(_) | Primitive::BackdropWithShadow { .. } => RenderLane::Backdrop,
         // Image (#196) always gets its own lane too, same reasoning as
         // Backdrop: a dedicated textured-quad pipeline, no vector-pipeline
         // dependency.

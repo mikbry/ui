@@ -1086,7 +1086,7 @@ fn layered_card_shadow_never_reads_fainter_in_the_spread_core_on_the_dark_surfac
 #[test]
 fn layered_panel_shadow_never_reads_fainter_in_the_spread_core_on_the_light_surface() {
     let theme = light_surface_theme();
-    let token = theme.tokens.shadow;
+    let token = theme.panel_style().shadow;
     let [r, g, b, _] = theme.tokens.surface.to_linear_rgba();
     let clear = wgpu::Color {
         r: r as f64,
@@ -1100,7 +1100,7 @@ fn layered_panel_shadow_never_reads_fainter_in_the_spread_core_on_the_light_surf
 #[test]
 fn layered_panel_shadow_never_reads_fainter_in_the_spread_core_on_the_dark_surface() {
     let theme = WgpuTheme::dark();
-    let token = theme.tokens.shadow;
+    let token = theme.panel_style().shadow;
     let [r, g, b, _] = theme.tokens.surface.to_linear_rgba();
     let clear = wgpu::Color {
         r: r as f64,
@@ -1351,7 +1351,7 @@ fn shadow_falloff_sweep_is_continuous_and_monotonic_across_blur_offset_theme_and
             .card_elevated()
             .shadow
             .expect("card_elevated always sets a shadow");
-        let panel_token = theme.tokens.shadow;
+        let panel_token = theme.panel_style().shadow;
         let tokens = [
             TokenCase {
                 label: "card_shadow[0]",
@@ -1510,4 +1510,88 @@ fn shadow_falloff_sweep_is_continuous_and_monotonic_across_blur_offset_theme_and
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// #463: real-pixel coverage of the panel / glass panel / toast shared
+/// `tokens.shadow`, resolved through the real theme resolvers
+/// (`panel_style` / `glass_panel_style` / `toast_style`). Measured before
+/// the fix, with the readback of a 48×48 rounded rect's shadow on the
+/// default dark `surface` (linear byte 1): the old black token read
+/// `[1, 1, 1, ...]` on every row below the rect — byte-identical to the
+/// background, i.e. no shadow at all — while on the light surface it
+/// read `[200, 203, 207, ...]` against a `255` background. Probes the
+/// column under the rect's center, rows from just below its bottom edge.
+fn floating_shadow_cases(theme: &WgpuTheme) -> [(&'static str, ShadowStyle); 3] {
+    [
+        ("panel", theme.panel_style().shadow),
+        ("glass_panel", theme.glass_panel_style().shadow),
+        (
+            "toast",
+            theme.toast_style(crate::theme::ToastVariant::Info).shadow,
+        ),
+    ]
+}
+
+fn floating_shadow_rows(theme: &WgpuTheme, style: ShadowStyle) -> (u8, Vec<u8>) {
+    let [r, g, b, _] = theme.tokens.surface.to_linear_rgba();
+    let clear = wgpu::Color {
+        r: r as f64,
+        g: g as f64,
+        b: b as f64,
+        a: 1.0,
+    };
+    let rect = Rect::new(Point::new(40.0, 40.0), Size::new(48.0, 48.0));
+    let px = render_shadow_only(
+        Shadow {
+            rect,
+            blur_radius: style.blur_radius,
+            spread: style.spread,
+            color: style.color,
+            corner_radii: CornerRadii::all(14.0),
+            offset_x: style.offset_x,
+            offset_y: style.offset_y,
+        },
+        clear,
+    );
+    let bg = texel(&px, 2, 2)[0];
+    let rows = (0..14).map(|d| texel(&px, 64, 88 + d)[0]).collect();
+    (bg, rows)
+}
+
+#[test]
+fn floating_shadow_is_measurably_visible_on_dark_for_panel_glass_and_toast() {
+    let theme = WgpuTheme::dark();
+    for (name, style) in floating_shadow_cases(&theme) {
+        let (bg, rows) = floating_shadow_rows(&theme, style);
+        assert!(
+            rows[0] >= bg + 2,
+            "{name}: dark floating shadow must read at least 2 linear bytes \
+             above the background right under the edge — bg {bg}, rows {rows:?}"
+        );
+        assert!(
+            rows.windows(2).all(|w| w[1] <= w[0]),
+            "{name}: falloff must never brighten with distance — {rows:?}"
+        );
+        assert!(
+            rows.iter().any(|&v| v > bg),
+            "{name}: shadow must be visible somewhere below the edge"
+        );
+    }
+}
+
+#[test]
+fn floating_shadow_stays_a_real_black_shadow_on_light_for_panel_glass_and_toast() {
+    let theme = WgpuTheme::light();
+    for (name, style) in floating_shadow_cases(&theme) {
+        let (bg, rows) = floating_shadow_rows(&theme, style);
+        assert!(
+            rows[0] + 30 <= bg,
+            "{name}: light floating shadow must be clearly darker than the \
+             background under the edge — bg {bg}, rows {rows:?}"
+        );
+        assert!(
+            rows.windows(2).all(|w| w[1] >= w[0]),
+            "{name}: falloff must never darken with distance — {rows:?}"
+        );
+    }
 }

@@ -253,7 +253,8 @@ pub(crate) fn shadow_vertices_for_range(
 ) -> Vec<ShadowVertex> {
     let mut vertices = Vec::with_capacity(primitives.len() * 6);
     for primitive in primitives {
-        if let Primitive::Shadow(shadow) = primitive {
+        if let Primitive::Shadow(shadow) | Primitive::BackdropWithShadow { shadow, .. } = primitive
+        {
             vertices.extend(shadow_vertices(
                 shadow,
                 width,
