@@ -103,6 +103,29 @@ subscribe to worker scheduling, or reconcile arbitrary props. Dropping the
 key association leaves its children mounted; dropping `DomMount` disposes the
 whole mount. See the [scope and browser proof](../../docs/design/2026-12-12-dom-live-keyed-reorder.md).
 
+## Keyed child removal (#296)
+
+`DomMount::remove_child(parent, child)` removes one direct child and its
+descendants. A `keyed_children` association also supports `keyed.remove(&key)`.
+It uses the same ordinary Root/View and supported subtree boundary as reorder.
+All IDs, scope and exact container bindings are validated before writes.
+Unknown keys, stale IDs, foreign children, unsupported subtrees, disturbed DOM
+and busy tree borrows return typed `DomUpdateError`s and permit retry after
+correction. A Button action shared with a surviving Button returns `SharedAction`.
+
+Surviving nodes and listeners stay in place, preserving input focus/selection
+and document selection in retained text. Removed descendant IDs become stale;
+their Button registrations, DOM bindings and listeners are released immediately.
+Saved detached controls are inert. A removed key cannot be rebound: removing
+it again returns `MissingNode`; reorder accepts the surviving keys only.
+Dropping a key association still leaves its remaining children mounted.
+
+Removal uses native `removeChild` and does not require `moveBefore`. Callbacks
+can remove their own subtree and keep updating the mount. Pending dirtiness
+and processing epochs retain their existing contract. This is an explicit
+operation; it adds no insertion, reparenting, arbitrary property reconciliation
+or worker scheduling. See the [scope and browser controls](../../docs/design/2026-12-12-dom-live-keyed-removal.md).
+
 ## Component styling
 
 `mikui-web` renders `Card` as `<div class="card ...">`, `Button` as a native

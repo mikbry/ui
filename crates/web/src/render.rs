@@ -3536,7 +3536,7 @@ fn render_textarea(
         let textarea_for_blur = textarea.clone();
         let onblur = Closure::wrap(Box::new(move |_event: web_sys::Event| {
             sync_textarea(&owner_for_blur, node_idx, node_gen, &textarea_for_blur);
-            blur_text_field(&owner_for_blur);
+            blur_text_field(&owner_for_blur, node_idx, node_gen);
         }) as Box<dyn FnMut(_)>);
         textarea.set_onblur(Some(onblur.as_ref().unchecked_ref()));
         windowed::keep_listener(onblur);
@@ -5905,11 +5905,8 @@ fn render_button(
             let onclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
                 fire_action(&owner, action_idx, action_gen);
             }) as Box<dyn FnMut(_)>);
-            button
-                .dyn_ref::<web_sys::HtmlElement>()
-                .unwrap()
-                .set_onclick(Some(onclick.as_ref().unchecked_ref()));
-            windowed::keep_listener(onclick);
+            button.add_event_listener_with_callback("click", onclick.as_ref().unchecked_ref())?;
+            windowed::keep_event_listener(&button, "click", onclick);
         }
     }
 
@@ -5938,7 +5935,7 @@ fn render_button(
 /// generation stops matching the tree's slot once the action has been
 /// removed (`ActionRegistry::remove`, e.g. via `AppTree::remove_node`) —
 /// expected when a button's DOM node outlives its tree-side removal because
-/// there is no general live removal reconciliation yet (#296). Registry
+/// only bounded ordinary removal is reconciled (#296). Registry
 /// lookup treats a generation mismatch as "nothing to fire", leaving a
 /// non-dirty `RuntimeCtx` with no emitted signals, so a stale click is a
 /// silent no-op rather than firing a recycled slot's unrelated callback.
@@ -5996,6 +5993,84 @@ fn byte_offset_to_utf16_offset(s: &str, byte_offset: usize) -> usize {
     utf16_count
 }
 
+enum TextFieldChange {
+    Value(String, usize, Option<usize>),
+    Focus,
+    Blur,
+}
+
+impl TextFieldChange {
+    fn apply(self, tree: &mut AppTree, id: NodeId) -> bool {
+        match self {
+            Self::Value(value, caret, anchor) => {
+                tree.set_text_field_value(id, &value, caret, anchor)
+            }
+            Self::Focus => tree.focus_text_field(id),
+            Self::Blur => tree.blur_text_field(),
+        }
+    }
+}
+
+struct PendingTextFieldEvents {
+    owner: Rc<RefCell<AppTree>>,
+    events: RefCell<Vec<(NodeId, TextFieldChange)>>,
+}
+
+thread_local! {
+    static PENDING_TEXT_FIELD_EVENTS: RefCell<Vec<Rc<PendingTextFieldEvents>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Capture synchronous native events without releasing removal's tree guard.
+/// Each operation has its own owner and queue so nested independent mounts
+/// cannot drain or overwrite one another's events, even with equal node IDs.
+pub(crate) struct TextFieldEventGuard(Rc<PendingTextFieldEvents>);
+
+impl TextFieldEventGuard {
+    pub(crate) fn new(owner: &Rc<RefCell<AppTree>>) -> Self {
+        let pending = Rc::new(PendingTextFieldEvents {
+            owner: owner.clone(),
+            events: RefCell::new(Vec::new()),
+        });
+        PENDING_TEXT_FIELD_EVENTS.with_borrow_mut(|queues| queues.push(pending.clone()));
+        Self(pending)
+    }
+
+    pub(crate) fn commit(self, tree: &mut AppTree) {
+        for (id, change) in self.0.events.take() {
+            // Removed generations are inert, including the departing blur.
+            if tree.get(id).is_some() {
+                change.apply(tree, id);
+            }
+        }
+    }
+}
+
+impl Drop for TextFieldEventGuard {
+    fn drop(&mut self) {
+        // A failed native removal discards its events without runtime writes.
+        // No queue or owner survives the operation, including on early return.
+        PENDING_TEXT_FIELD_EVENTS.with_borrow_mut(|queues| {
+            queues.retain(|pending| !Rc::ptr_eq(pending, &self.0));
+        });
+    }
+}
+
+fn update_text_field(owner: &Rc<RefCell<AppTree>>, id: NodeId, change: TextFieldChange) -> bool {
+    if let Ok(mut tree) = owner.try_borrow_mut() {
+        return change.apply(&mut tree, id);
+    }
+    PENDING_TEXT_FIELD_EVENTS.with_borrow(|queues| {
+        if let Some(pending) = queues
+            .iter()
+            .rev()
+            .find(|pending| Rc::ptr_eq(&pending.owner, owner))
+        {
+            pending.events.borrow_mut().push((id, change));
+        }
+    });
+    false
+}
+
 /// Read `input`'s current value and selection and write them into
 /// `owner`'s `TextField` node at `(index, generation)` (#312). Called from
 /// a `TextField`'s `oninput`/`onblur` closures installed in
@@ -6037,9 +6112,7 @@ fn sync_text_field(
     };
     let caret = utf16_offset_to_byte_offset(&value, caret_utf16);
     let anchor = anchor_utf16.map(|a| utf16_offset_to_byte_offset(&value, a));
-    owner
-        .borrow_mut()
-        .set_text_field_value(id, &value, caret, anchor)
+    update_text_field(owner, id, TextFieldChange::Value(value, caret, anchor))
 }
 
 fn sync_text_field_event(
@@ -6060,15 +6133,19 @@ fn sync_text_field_event(
 /// a `TextField`'s `onfocus` closure installed in [`render_text_field`].
 fn focus_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -> bool {
     let id = NodeId::from_raw(index, generation);
-    owner.borrow_mut().focus_text_field(id)
+    update_text_field(owner, id, TextFieldChange::Focus)
 }
 
 /// Blur whichever `TextField` is focused in `owner`, if any (#312). Called
 /// from a `TextField`'s `onblur` closure — a singleton clear, same as
 /// [`mikui_runtime::AppTree::blur_text_field`] itself, since only one field
 /// is ever focused at a time.
-fn blur_text_field(owner: &Rc<RefCell<AppTree>>) -> bool {
-    owner.borrow_mut().blur_text_field()
+fn blur_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -> bool {
+    update_text_field(
+        owner,
+        NodeId::from_raw(index, generation),
+        TextFieldChange::Blur,
+    )
 }
 
 /// Renders [`mikui_runtime::NodeKind::TextField`] (#312) through a real
@@ -6149,23 +6226,23 @@ fn render_text_field(
         let oninput = Closure::wrap(Box::new(move |event: web_sys::Event| {
             sync_text_field_event(&owner_for_input, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
-        input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
-        windowed::keep_listener(oninput);
+        input.add_event_listener_with_callback("input", oninput.as_ref().unchecked_ref())?;
+        windowed::keep_event_listener(&input, "input", oninput);
 
         let owner_for_focus = Rc::clone(owner);
         let onfocus = Closure::wrap(Box::new(move |_event: web_sys::Event| {
             focus_text_field(&owner_for_focus, node_idx, node_gen);
         }) as Box<dyn FnMut(_)>);
-        input.set_onfocus(Some(onfocus.as_ref().unchecked_ref()));
-        windowed::keep_listener(onfocus);
+        input.add_event_listener_with_callback("focus", onfocus.as_ref().unchecked_ref())?;
+        windowed::keep_event_listener(&input, "focus", onfocus);
 
         let owner_for_blur = Rc::clone(owner);
         let onblur = Closure::wrap(Box::new(move |event: web_sys::Event| {
             sync_text_field_event(&owner_for_blur, node_idx, node_gen, &event);
-            blur_text_field(&owner_for_blur);
+            blur_text_field(&owner_for_blur, node_idx, node_gen);
         }) as Box<dyn FnMut(_)>);
-        input.set_onblur(Some(onblur.as_ref().unchecked_ref()));
-        windowed::keep_listener(onblur);
+        input.add_event_listener_with_callback("blur", onblur.as_ref().unchecked_ref())?;
+        windowed::keep_event_listener(&input, "blur", onblur);
 
         // #329: `input`/`blur` only fire on a value change, so a
         // selection-only change (arrow-key caret movement, a mouse-driven
@@ -6188,21 +6265,21 @@ fn render_text_field(
             "selectionchange",
             onselectionchange.as_ref().unchecked_ref(),
         )?;
-        windowed::keep_listener(onselectionchange);
+        windowed::keep_event_listener(&input, "selectionchange", onselectionchange);
 
         let owner_for_keyup = Rc::clone(owner);
         let onkeyup = Closure::wrap(Box::new(move |event: web_sys::Event| {
             sync_text_field_event(&owner_for_keyup, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
-        input.set_onkeyup(Some(onkeyup.as_ref().unchecked_ref()));
-        windowed::keep_listener(onkeyup);
+        input.add_event_listener_with_callback("keyup", onkeyup.as_ref().unchecked_ref())?;
+        windowed::keep_event_listener(&input, "keyup", onkeyup);
 
         let owner_for_mouseup = Rc::clone(owner);
         let onmouseup = Closure::wrap(Box::new(move |event: web_sys::Event| {
             sync_text_field_event(&owner_for_mouseup, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
-        input.set_onmouseup(Some(onmouseup.as_ref().unchecked_ref()));
-        windowed::keep_listener(onmouseup);
+        input.add_event_listener_with_callback("mouseup", onmouseup.as_ref().unchecked_ref())?;
+        windowed::keep_event_listener(&input, "mouseup", onmouseup);
     }
 
     Ok(input.into())
