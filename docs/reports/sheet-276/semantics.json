@@ -1,0 +1,759 @@
+{
+  "browser": "HeadlessChrome/159.0.8154.59",
+  "checks": "PASS",
+  "edges": [
+    {
+      "side": "right",
+      "x": 480,
+      "y": 0,
+      "w": 320,
+      "h": 600
+    },
+    {
+      "side": "left",
+      "x": 0,
+      "y": 0,
+      "w": 320,
+      "h": 600
+    },
+    {
+      "side": "top",
+      "x": 0,
+      "y": 0,
+      "w": 800,
+      "h": 280
+    },
+    {
+      "side": "bottom",
+      "x": 0,
+      "y": 320,
+      "w": 800,
+      "h": 280
+    }
+  ],
+  "nativeOrder": [
+    "order-one",
+    "order-two",
+    "order-two-peer",
+    "order-last-positive",
+    "cycle-start",
+    "native-summary",
+    "open-summary",
+    "editable",
+    "explicit-nested",
+    "editing-island",
+    "plain-editable",
+    "native-link",
+    "legend-button",
+    "cycle-end"
+  ],
+  "sheetOrder": [
+    "order-one",
+    "order-two",
+    "order-two-peer",
+    "order-last-positive",
+    "owned-close",
+    "right-input",
+    "right-action",
+    "cycle-start",
+    "native-summary",
+    "open-summary",
+    "editable",
+    "explicit-nested",
+    "editing-island",
+    "plain-editable",
+    "native-link",
+    "legend-button",
+    "cycle-end"
+  ],
+  "inputEvents": [
+    {
+      "click": true,
+      "trusted": true
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "BUTTON",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "right-input",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "right-action",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "BUTTON",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Escape",
+      "shift": false,
+      "target": "right-action",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "click": true,
+      "trusted": true
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "BUTTON",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "left-input",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "left-action",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "BUTTON",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Escape",
+      "shift": false,
+      "target": "left-action",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "click": true,
+      "trusted": true
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "BUTTON",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "top-input",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "top-action",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "BUTTON",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Escape",
+      "shift": false,
+      "target": "top-action",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "click": true,
+      "trusted": true
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "BUTTON",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "bottom-input",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "bottom-action",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "BUTTON",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Escape",
+      "shift": false,
+      "target": "bottom-action",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "order-one",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "order-two",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "order-two-peer",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "order-last-positive",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "cycle-start",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "native-summary",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "open-summary",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "editable",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "explicit-nested",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "editing-island",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "plain-editable",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "native-link",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "legend-button",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "cycle-end",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "legend-button",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "native-link",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "plain-editable",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "editing-island",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "explicit-nested",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "editable",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "open-summary",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "native-summary",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "cycle-start",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "order-last-positive",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "order-two-peer",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "order-two",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "order-one",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "order-two",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "order-two-peer",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "order-last-positive",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "owned-close",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "right-input",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "right-action",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "cycle-start",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "native-summary",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "open-summary",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "editable",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "explicit-nested",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "editing-island",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "plain-editable",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "native-link",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "legend-button",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "cycle-end",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "order-one",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "cycle-end",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "legend-button",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "native-link",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "plain-editable",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "editing-island",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "explicit-nested",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "editable",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "open-summary",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "native-summary",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "cycle-start",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "right-action",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "right-input",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "owned-close",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "order-last-positive",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "order-two-peer",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "order-two",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "native-summary",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": false,
+      "target": "open-summary",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Tab",
+      "shift": true,
+      "target": "nested-editable",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Escape",
+      "shift": false,
+      "target": "open-summary",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Escape",
+      "shift": false,
+      "target": "owned-close",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Enter",
+      "shift": false,
+      "target": "open-right",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "click": true,
+      "trusted": true
+    },
+    {
+      "key": "Escape",
+      "shift": false,
+      "target": "owned-close",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": " ",
+      "shift": false,
+      "target": "open-right",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "click": true,
+      "trusted": true
+    },
+    {
+      "click": true,
+      "trusted": true
+    },
+    {
+      "click": true,
+      "trusted": true
+    },
+    {
+      "click": true,
+      "trusted": true
+    },
+    {
+      "click": true,
+      "trusted": true
+    },
+    {
+      "key": "Escape",
+      "shift": false,
+      "target": "BUTTON",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Escape",
+      "shift": false,
+      "target": "owned-close",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Escape",
+      "shift": false,
+      "target": "owned-close",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "key": "Escape",
+      "shift": false,
+      "target": "owned-close",
+      "trusted": true,
+      "prevented": false
+    },
+    {
+      "click": true,
+      "trusted": true
+    }
+  ]
+}

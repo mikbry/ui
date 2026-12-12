@@ -1,0 +1,23 @@
+{
+  "name": "sheet-shadcn-reference",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "clsx": "2.1.1",
+    "lucide-react": "0.468.0",
+    "radix-ui": "1.4.3",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "tailwind-merge": "3.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.1.12",
+    "esbuild": "0.25.12",
+    "pngjs": "7.0.0",
+    "tailwindcss": "4.1.12",
+    "tw-animate-css": "1.3.7"
+  }
+}

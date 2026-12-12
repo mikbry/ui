@@ -1,0 +1,1244 @@
+{
+  "toolchain": "Rust/Clippy 1.100.1; Node 22.14.0; Python 3.14",
+  "environment": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_PROFILE_RELEASE_DEBUG": "0",
+    "CARGO_TARGET_DIR": "target/cargo"
+  },
+  "results": [
+    {
+      "name": "fmt",
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit": 0,
+      "seconds": 2.08
+    },
+    {
+      "name": "workspace-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 115.99
+    },
+    {
+      "name": "workspace-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 4.6
+    },
+    {
+      "name": "workspace-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 23.45
+    },
+    {
+      "name": "doctests",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--doc"
+      ],
+      "exit": 0,
+      "seconds": 20.07
+    },
+    {
+      "name": "console-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "console-showcase",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 7.31
+    },
+    {
+      "name": "console-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "console-showcase",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.3
+    },
+    {
+      "name": "console-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "console-showcase",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 3.61
+    },
+    {
+      "name": "web-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "web-showcase",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 4.19
+    },
+    {
+      "name": "web-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "web-showcase",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.24
+    },
+    {
+      "name": "web-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "web-showcase",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 3.54
+    },
+    {
+      "name": "native-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "native-showcase",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 16.46
+    },
+    {
+      "name": "native-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "native-showcase",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.5
+    },
+    {
+      "name": "native-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "native-showcase",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 8.66
+    },
+    {
+      "name": "native-bitmap-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "native-showcase",
+        "--no-default-features",
+        "--features",
+        "wgpu",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 2.13
+    },
+    {
+      "name": "native-bitmap-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "native-showcase",
+        "--no-default-features",
+        "--features",
+        "wgpu",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.5
+    },
+    {
+      "name": "native-bitmap-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "native-showcase",
+        "--no-default-features",
+        "--features",
+        "wgpu",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 1.08
+    },
+    {
+      "name": "mikui-core-all",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-core",
+        "--all-features"
+      ],
+      "exit": 0,
+      "seconds": 3.76
+    },
+    {
+      "name": "mikui-runtime-all",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-runtime",
+        "--all-features"
+      ],
+      "exit": 0,
+      "seconds": 4.19
+    },
+    {
+      "name": "mikui-text-all",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-text",
+        "--all-features"
+      ],
+      "exit": 0,
+      "seconds": 8.77
+    },
+    {
+      "name": "mikui-web-all",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-web",
+        "--all-features"
+      ],
+      "exit": 0,
+      "seconds": 24.07
+    },
+    {
+      "name": "mikui-console-all",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-console",
+        "--all-features"
+      ],
+      "exit": 0,
+      "seconds": 3.49
+    },
+    {
+      "name": "mikui-vector2d-all",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-vector2d",
+        "--all-features"
+      ],
+      "exit": 0,
+      "seconds": 1.45
+    },
+    {
+      "name": "mikui-vector2d-wgpu-all",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-vector2d-wgpu",
+        "--all-features"
+      ],
+      "exit": 0,
+      "seconds": 0.89
+    },
+    {
+      "name": "wgpu-all-compile",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--all-features",
+        "--no-run"
+      ],
+      "exit": 0,
+      "seconds": 6.83
+    },
+    {
+      "name": "wgpu-bitmap-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 32.88
+    },
+    {
+      "name": "wgpu-bitmap-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.62
+    },
+    {
+      "name": "wgpu-bitmap-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 5.63
+    },
+    {
+      "name": "c-console",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-c",
+        "--no-default-features",
+        "--features",
+        "console"
+      ],
+      "exit": 0,
+      "seconds": 10.17
+    },
+    {
+      "name": "c-web",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-c",
+        "--no-default-features",
+        "--features",
+        "web"
+      ],
+      "exit": 0,
+      "seconds": 2.03
+    },
+    {
+      "name": "bridge-None",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui",
+        "--no-default-features"
+      ],
+      "exit": 0,
+      "seconds": 1.49
+    },
+    {
+      "name": "bridge-console",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "console"
+      ],
+      "exit": 0,
+      "seconds": 1.43
+    },
+    {
+      "name": "bridge-web",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "web"
+      ],
+      "exit": 0,
+      "seconds": 2.15
+    },
+    {
+      "name": "bridge-wgpu",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "wgpu"
+      ],
+      "exit": 0,
+      "seconds": 1.59
+    },
+    {
+      "name": "bridge-wgpu,slug",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "wgpu,slug"
+      ],
+      "exit": 0,
+      "seconds": 2.88
+    },
+    {
+      "name": "python-linked-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-py",
+        "--no-default-features",
+        "--features",
+        "parity-test,console",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 9.53
+    },
+    {
+      "name": "python-linked-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "mikui-py",
+        "--no-default-features",
+        "--features",
+        "parity-test,console",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.12
+    },
+    {
+      "name": "python-linked-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-py",
+        "--no-default-features",
+        "--features",
+        "parity-test,console",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 3.93
+    },
+    {
+      "name": "gamepad-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "gamepad-scroll",
+        "--features",
+        "game",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 8.18
+    },
+    {
+      "name": "gamepad-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "gamepad-scroll",
+        "--features",
+        "game",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.51
+    },
+    {
+      "name": "gamepad-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "gamepad-scroll",
+        "--features",
+        "game",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 5.81
+    },
+    {
+      "name": "atoms-on-wgpu-slug-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "atoms-on-wgpu",
+        "--features",
+        "slug",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 1.33
+    },
+    {
+      "name": "atoms-on-wgpu-slug-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "atoms-on-wgpu",
+        "--features",
+        "slug",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.55
+    },
+    {
+      "name": "atoms-on-wgpu-slug-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "atoms-on-wgpu",
+        "--features",
+        "slug",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 1.32
+    },
+    {
+      "name": "atoms-on-wgpu-bitmap-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "atoms-on-wgpu",
+        "--no-default-features",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 1.25
+    },
+    {
+      "name": "atoms-on-wgpu-bitmap-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "atoms-on-wgpu",
+        "--no-default-features",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.62
+    },
+    {
+      "name": "atoms-on-wgpu-bitmap-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "atoms-on-wgpu",
+        "--no-default-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.37
+    },
+    {
+      "name": "text-slug-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "text",
+        "--features",
+        "slug",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.56
+    },
+    {
+      "name": "text-slug-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "text",
+        "--features",
+        "slug",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.48
+    },
+    {
+      "name": "text-slug-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "text",
+        "--features",
+        "slug",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.94
+    },
+    {
+      "name": "text-bitmap-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "text",
+        "--no-default-features",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.43
+    },
+    {
+      "name": "text-bitmap-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "text",
+        "--no-default-features",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.19
+    },
+    {
+      "name": "text-bitmap-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "text",
+        "--no-default-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.18
+    },
+    {
+      "name": "vector-showcase-slug-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "vector-showcase",
+        "--features",
+        "slug",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.71
+    },
+    {
+      "name": "vector-showcase-slug-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "vector-showcase",
+        "--features",
+        "slug",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.56
+    },
+    {
+      "name": "vector-showcase-slug-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "vector-showcase",
+        "--features",
+        "slug",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.27
+    },
+    {
+      "name": "vector-showcase-bitmap-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "vector-showcase",
+        "--no-default-features",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.58
+    },
+    {
+      "name": "vector-showcase-bitmap-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "vector-showcase",
+        "--no-default-features",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.49
+    },
+    {
+      "name": "vector-showcase-bitmap-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "vector-showcase",
+        "--no-default-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.25
+    },
+    {
+      "name": "host-bitmap-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "host-embed-wgpu",
+        "--no-default-features",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 1.25
+    },
+    {
+      "name": "host-bitmap-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "host-embed-wgpu",
+        "--no-default-features",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 0.68
+    },
+    {
+      "name": "host-bitmap-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "host-embed-wgpu",
+        "--no-default-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.39
+    },
+    {
+      "name": "scene-wasm",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--target",
+        "wasm32-unknown-unknown"
+      ],
+      "exit": 0,
+      "seconds": 10.53
+    },
+    {
+      "name": "scene-wasm-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--lib",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 8.73
+    },
+    {
+      "name": "mikui-web-wasm-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "mikui-web",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--lib",
+        "--features",
+        "webgpu"
+      ],
+      "exit": 0,
+      "seconds": 7.59
+    },
+    {
+      "name": "mikui-web-wasm-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-web",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--lib",
+        "--features",
+        "webgpu",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 8.55
+    },
+    {
+      "name": "sheet-dom-wasm-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "sheet-dom",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--lib"
+      ],
+      "exit": 0,
+      "seconds": 0.13
+    },
+    {
+      "name": "sheet-dom-wasm-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "sheet-dom",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--lib",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 3.36
+    },
+    {
+      "name": "web-showcase-wasm-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "web-showcase",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--lib"
+      ],
+      "exit": 0,
+      "seconds": 1.25
+    },
+    {
+      "name": "web-showcase-wasm-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "web-showcase",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--lib",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.71
+    },
+    {
+      "name": "mikui-core-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-core",
+        "--all-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 1.37
+    },
+    {
+      "name": "mikui-runtime-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-runtime",
+        "--all-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.78
+    },
+    {
+      "name": "mikui-text-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-text",
+        "--all-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.64
+    },
+    {
+      "name": "mikui-web-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-web",
+        "--all-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 1.16
+    },
+    {
+      "name": "mikui-console-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-console",
+        "--all-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.64
+    },
+    {
+      "name": "mikui-vector2d-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-vector2d",
+        "--all-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.33
+    },
+    {
+      "name": "mikui-vector2d-wgpu-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-vector2d-wgpu",
+        "--all-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.34
+    },
+    {
+      "name": "mikui-wgpu-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--all-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 101,
+      "seconds": 3.55
+    },
+    {
+      "name": "strict-rustdoc",
+      "command": [
+        "cargo",
+        "doc",
+        "--locked",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--no-deps"
+      ],
+      "exit": 0,
+      "seconds": 6.59
+    }
+  ]
+}
