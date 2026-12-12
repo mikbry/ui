@@ -909,34 +909,60 @@ pub(crate) fn dispose_table_resize_subscriptions(root: &Element) {
     });
 }
 
+fn embedding_frames(document: &Document) -> impl Iterator<Item = (Element, Document)> {
+    let mut view = document.default_view();
+    std::iter::from_fn(move || {
+        // frameElement is absent at the top level and across origin boundaries.
+        let frame = view.take()?.frame_element().ok().flatten()?;
+        let document = frame.owner_document()?;
+        view = document.default_view();
+        Some((frame, document))
+    })
+}
+
 fn observe_table_frame_removal(
     table: &Element,
-    window: &web_sys::Window,
+    document: &Document,
 ) -> Option<(web_sys::MutationObserver, Closure<dyn FnMut()>)> {
-    let frame = window.frame_element().ok().flatten()?;
-    let embedding_document = frame.owner_document()?;
-    let embedding_root = frame.get_root_node();
-    let table = table.clone();
-    let window = window.clone();
-    // The embedding document can report iframe removal even if the table's
-    // first ResizeObserver callback has yet to run.
+    let frames: Vec<_> = embedding_frames(document).collect();
+    let depth = frames.len();
+    if depth == 0 {
+        return None;
+    }
+
+    // One observer can watch every accessible embedding document. Rediscover
+    // the chain on delivery to avoid keeping ancestor windows or frames alive.
+    let table = js_sys::WeakRef::new(table);
+    let document = js_sys::WeakRef::new(document);
     let callback = Closure::new(move || {
-        if !frame.is_connected() || window.frame_element().ok().flatten().as_ref() != Some(&frame) {
-            dispose_table_resize_subscriptions(&table);
+        if let (Some(table), Some(document)) = (table.deref(), document.deref()) {
+            let connected_depth = embedding_frames(&document)
+                .take(depth)
+                .take_while(|(frame, _)| frame.is_connected())
+                .count();
+            if connected_depth < depth {
+                dispose_table_resize_subscriptions(&table);
+            }
         }
     });
     let observer = web_sys::MutationObserver::new(callback.as_ref().unchecked_ref()).ok()?;
     let options = web_sys::MutationObserverInit::new();
     options.set_child_list(true);
     options.set_subtree(true);
-    observer
-        .observe_with_options(&embedding_document, &options)
-        .ok()?;
-    if !embedding_root.is_same_node(Some(&embedding_document)) {
-        // Document subtree observers do not see inside a shadow root.
-        observer
-            .observe_with_options(&embedding_root, &options)
-            .ok()?;
+    let registered = frames
+        .into_iter()
+        .try_for_each(|(frame, embedding_document)| {
+            observer.observe_with_options(&embedding_document, &options)?;
+            let embedding_root = frame.get_root_node();
+            if !embedding_root.is_same_node(Some(&embedding_document)) {
+                // Document subtree observers do not see inside a shadow root.
+                observer.observe_with_options(&embedding_root, &options)?;
+            }
+            Ok::<(), JsValue>(())
+        });
+    if registered.is_err() {
+        observer.disconnect();
+        return None;
     }
     Some((observer, callback))
 }
@@ -1017,9 +1043,7 @@ fn observe_table_resize(
     });
 
     if observer.is_some() || window_listener.is_some() {
-        let frame_observer = document
-            .default_view()
-            .and_then(|window| observe_table_frame_removal(table_el, &window));
+        let frame_observer = observe_table_frame_removal(table_el, document);
         TABLE_RESIZE_SUBSCRIPTIONS.with_borrow_mut(|subscriptions| {
             subscriptions.push(TableResizeSubscription {
                 table: table_el.clone(),

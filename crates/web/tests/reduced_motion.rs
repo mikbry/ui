@@ -118,12 +118,15 @@ fn reduced_motion_cancels_textarea_tabs_and_select_transitions() {
 }
 
 fn mount_iframe() -> HtmlIFrameElement {
-    let doc = document();
+    mount_iframe_in(&document())
+}
+
+fn mount_iframe_in(doc: &Document) -> HtmlIFrameElement {
+    // The document may belong to a different JavaScript realm.
     let iframe = doc
         .create_element("iframe")
         .unwrap()
-        .dyn_into::<HtmlIFrameElement>()
-        .unwrap();
+        .unchecked_into::<HtmlIFrameElement>();
     doc.body().unwrap().append_child(&iframe).unwrap();
     iframe
 }
@@ -372,12 +375,19 @@ async fn detached_iframe_documents_can_be_collected() {
     let (segmented_doc, button) = detached_iframe_refs(
         Mikui::new().child(SegmentedSelect::new().option("First").option("Second")),
         "button",
+        1,
     );
     let (text_field_doc, input) =
-        detached_iframe_refs(Mikui::new().child(TextField::new("Example")), "input");
+        detached_iframe_refs(Mikui::new().child(TextField::new("Example")), "input", 1);
     let (table_doc, table) = detached_iframe_refs(
         Mikui::new().child(Table::new().row(TableRow::new().cell(TableCell::text("Example")))),
         "table",
+        1,
+    );
+    let (nested_table_doc, nested_table) = detached_iframe_refs(
+        Mikui::new().child(Table::new().row(TableRow::new().cell(TableCell::text("Nested")))),
+        "table",
+        2,
     );
 
     for _ in 0..5 {
@@ -398,6 +408,8 @@ async fn detached_iframe_documents_can_be_collected() {
             input.deref().is_none(),
             table_doc.deref().is_none(),
             table.deref().is_none(),
+            nested_table_doc.deref().is_none(),
+            nested_table.deref().is_none(),
         ];
         if all_collected.into_iter().all(|collected| collected) {
             return;
@@ -416,14 +428,22 @@ async fn detached_iframe_documents_can_be_collected() {
         table_doc.deref().is_none() && table.deref().is_none(),
         "table or its iframe document is still reachable"
     );
+    assert!(
+        nested_table_doc.deref().is_none() && nested_table.deref().is_none(),
+        "nested table or its iframe document is still reachable after removing the outer iframe"
+    );
 }
 
 fn detached_iframe_refs(
     app: Mikui,
     selector: &str,
+    iframe_depth: usize,
 ) -> (js_sys::WeakRef<Document>, js_sys::WeakRef<Element>) {
-    let iframe = mount_iframe();
-    let doc = iframe.content_document().unwrap();
+    let outer_iframe = mount_iframe();
+    let mut doc = outer_iframe.content_document().unwrap();
+    for _ in 1..iframe_depth {
+        doc = mount_iframe_in(&doc).content_document().unwrap();
+    }
     let (tree, _) = app.into_parts();
     let owner = Rc::new(RefCell::new(tree));
     let wrapper = render_tree(
@@ -437,8 +457,8 @@ fn detached_iframe_refs(
     doc.body().unwrap().append_child(&wrapper).unwrap();
     let doc_ref = js_sys::WeakRef::new(&doc);
     let control_ref = js_sys::WeakRef::new(&wrapper.query_selector(selector).unwrap().unwrap());
-    // Remove the iframe in the same task as mounting, before ResizeObserver can run.
-    iframe.remove();
+    // Remove the outer iframe in the same task as mounting, before ResizeObserver can run.
+    outer_iframe.remove();
     (doc_ref, control_ref)
 }
 
