@@ -1,5 +1,9 @@
 # Host glass composition and full-resolution probe (#250)
 
+The subsequent [public source contract](source-contract.md) implements the
+bounded snapshot entry point. This document and its timing data describe the
+earlier #716 study; the old entry points retain the behavior measured here.
+
 This is a bounded coverage and performance study of the shipped renderer at
 `56047c18`, following [#708](https://github.com/mikbry/ui/pull/708) and
 [#694](https://github.com/mikbry/ui/pull/694). It does not wire blur into

@@ -322,6 +322,12 @@ impl BackdropBlur {
         self.height = height;
     }
 
+    /// Logical scratch storage, excluding driver allocation overhead.
+    /// The embedded entry point restricts this resource to four-byte formats.
+    pub(super) fn scratch_bytes(&self) -> u64 {
+        u64::from(self.width) * u64::from(self.height) * 4
+    }
+
     /// Blur whatever `target.source` already holds behind `backdrop.rect`
     /// and composite `backdrop.tint` over the blurred result into
     /// `target.draw_target`, clipped to `backdrop.corner_radii`.
