@@ -423,6 +423,211 @@ mod tests {
             let natural = value.len().max(placeholder.len()) as f32 * 8.0;
             mikui_layout::Measured::new(max_width_px.unwrap_or(natural), 28.0)
         }
+
+        fn is_overlay(&self, type_name: &str, _props: &serde_json::Value) -> bool {
+            type_name == "projection_test_overlay"
+        }
+    }
+
+    /// Check the adapter-facing graph against an explicit source-order oracle.
+    /// This also catches dangling or stale child IDs and synthetic-root leakage.
+    fn assert_projection(access: &AccessTree, expected: &[(NodeId, Option<NodeId>, &[NodeId])]) {
+        assert_eq!(access.len(), expected.len());
+        assert_eq!(access.is_empty(), expected.is_empty());
+        assert_eq!(
+            access.iter().map(|node| node.id).collect::<Vec<_>>(),
+            expected.iter().map(|(id, _, _)| *id).collect::<Vec<_>>()
+        );
+        for (id, parent, children) in expected {
+            let node = access.get(*id).expect("canonical ID must resolve");
+            assert_eq!(node.id, *id);
+            assert_eq!(node.parent, *parent);
+            assert_eq!(node.children, *children);
+            for child in &node.children {
+                assert_eq!(access.get(*child).unwrap().parent, Some(*id));
+            }
+        }
+    }
+
+    #[test]
+    fn successive_projections_preserve_generations_and_rebuild_removed_children() {
+        // ADR 0016 / #605: a native adapter must key its map by the complete
+        // runtime ID and replace child lists, including when a tree empties.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let view = tree.push_view(root, "flex flex-col").unwrap();
+        let branch = tree.push_view(view, "").unwrap();
+        let old = tree
+            .push_text(branch, "Old", TextVariant::Body, "")
+            .unwrap();
+        let action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+        let survivor = tree
+            .push_button(view, "Save", ButtonVariant::Primary, "", Some(action))
+            .unwrap();
+        let tail = tree.push_view(root, "").unwrap();
+        let project = |tree: &AppTree| {
+            let layout = compute_layout(tree, Size::new(400.0, 300.0), &FakeMeasure);
+            compute_accessibility_tree(tree, &layout)
+        };
+        let before = project(&tree);
+        assert_projection(
+            &before,
+            &[
+                (view, None, &[branch, survivor]),
+                (branch, Some(view), &[old]),
+                (old, Some(branch), &[]),
+                (survivor, Some(view), &[]),
+                (tail, None, &[]),
+            ],
+        );
+        assert!(before.get(root).is_none());
+        assert_eq!(before.get(survivor).unwrap().focus_order, Some(0));
+
+        tree.remove_node(branch).unwrap();
+        let removed = project(&tree);
+        assert_projection(
+            &removed,
+            &[
+                (view, None, &[survivor]),
+                (survivor, Some(view), &[]),
+                (tail, None, &[]),
+            ],
+        );
+        assert!(removed.get(branch).is_none());
+        assert!(removed.get(old).is_none());
+
+        let replacement = tree.push_view(view, "").unwrap();
+        let fresh = tree
+            .push_text(replacement, "New", TextVariant::Body, "")
+            .unwrap();
+        // Prove the fixture actually forces both arena slots to be reused.
+        assert_eq!(replacement.index(), branch.index());
+        assert_ne!(replacement.generation(), branch.generation());
+        assert_eq!(fresh.index(), old.index());
+        assert_ne!(fresh.generation(), old.generation());
+        assert!(replacement.index() < survivor.index());
+        assert!(tree.set_button_label(survivor, "Saved"));
+        let mikui_runtime::NodeKind::Button(props) = &mut tree.get_mut(survivor).unwrap().kind
+        else {
+            panic!("survivor must remain a button");
+        };
+        props.disabled = true;
+        let reused = project(&tree);
+        assert_projection(
+            &reused,
+            &[
+                (view, None, &[survivor, replacement]),
+                (survivor, Some(view), &[]),
+                (replacement, Some(view), &[fresh]),
+                (fresh, Some(replacement), &[]),
+                (tail, None, &[]),
+            ],
+        );
+        assert!(reused.get(branch).is_none());
+        assert!(reused.get(old).is_none());
+        let updated = reused.get(survivor).unwrap();
+        assert_eq!(updated.name.as_deref(), Some("Saved"));
+        assert!(updated.disabled);
+        assert!(!updated.focusable);
+        assert_eq!(updated.focus_order, None);
+        assert!(updated.actions.is_empty());
+        // Earlier snapshots remain owned values, not views onto mutable nodes.
+        assert_eq!(before.get(survivor).unwrap().name.as_deref(), Some("Save"));
+        assert_eq!(before.get(survivor).unwrap().actions, [AccessAction::Press]);
+
+        tree.remove_node(view).unwrap();
+        tree.remove_node(tail).unwrap();
+        assert_projection(&project(&tree), &[]);
+        let reopened = tree.push_view(root, "").unwrap();
+        assert_projection(&project(&tree), &[(reopened, None, &[])]);
+    }
+
+    #[test]
+    fn successive_projections_reconcile_layout_omission_and_restore_canonical_ids() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let view = tree.push_view(root, "hidden sm:block").unwrap();
+        let action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+        let button = tree
+            .push_button(view, "Inside", ButtonVariant::Primary, "", Some(action))
+            .unwrap();
+        let overlay = tree
+            .push_custom(root, "projection_test_overlay", serde_json::json!({}), "")
+            .unwrap();
+        let overlay_child = tree
+            .push_text(overlay, "Overlay", TextVariant::Body, "")
+            .unwrap();
+        let tail_action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+        let tail = tree
+            .push_button(
+                root,
+                "Outside",
+                ButtonVariant::Primary,
+                "",
+                Some(tail_action),
+            )
+            .unwrap();
+
+        for width in [639.0, 640.0, 639.0, 640.0] {
+            let layout = compute_layout(&tree, Size::new(width, 300.0), &FakeMeasure);
+            let access = compute_accessibility_tree(&tree, &layout);
+            assert!(access.get(root).is_none());
+            assert!(access.get(overlay).is_none());
+            assert!(access.get(overlay_child).is_none());
+            assert_eq!(
+                access.iter().map(|node| node.id).collect::<Vec<_>>(),
+                layout.iter().map(|(id, _)| id).collect::<Vec<_>>()
+            );
+            if width < 640.0 {
+                assert_projection(&access, &[(tail, None, &[])]);
+                assert!(access.get(view).is_none());
+                assert!(access.get(button).is_none());
+                assert_eq!(access.get(tail).unwrap().focus_order, Some(0));
+            } else {
+                assert_projection(
+                    &access,
+                    &[
+                        (view, None, &[button]),
+                        (button, Some(view), &[]),
+                        (tail, None, &[]),
+                    ],
+                );
+                assert_eq!(access.get(button).unwrap().focus_order, Some(0));
+                assert_eq!(access.get(tail).unwrap().focus_order, Some(1));
+            }
+        }
+    }
+
+    #[test]
+    fn projection_consumes_supplied_translated_bounds_without_relayout() {
+        // #699 prerequisite: use the supplied post-layout snapshot. This is
+        // deliberately not evidence of final native transform/clipping/DPI.
+        let (tree, view, text, button) = build_view_text_button_tree();
+        let mut layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let original = compute_accessibility_tree(&tree, &layout);
+        let offset = mikui_layout::Point::new(-7.0, -31.0);
+        layout.translate(text, offset);
+        layout.translate(button, offset);
+        let translated = compute_accessibility_tree(&tree, &layout);
+        assert_projection(
+            &translated,
+            &[
+                (view, None, &[text, button]),
+                (text, Some(view), &[]),
+                (button, Some(view), &[]),
+            ],
+        );
+        assert_eq!(translated.get(view), original.get(view));
+        for id in [text, button] {
+            let before = original.get(id).unwrap();
+            let after = translated.get(id).unwrap();
+            assert_eq!(after.bounds, layout.get(id).unwrap());
+            assert_eq!(after.bounds.origin, before.bounds.origin + offset);
+            assert_eq!(after.bounds.size, before.bounds.size);
+            let mut expected = before.clone();
+            expected.bounds = after.bounds;
+            assert_eq!(*after, expected);
+        }
     }
 
     /// Issue #68's required fixture: a small `View -> Text + Button` tree.
