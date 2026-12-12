@@ -1983,7 +1983,7 @@ impl CanvasApp {
             .layouts
             .iter()
             .find(|l| l.node == target)
-            .map(|l| l.rect)
+            .and_then(|l| keyboard_focus_rect(self.core.tree(), target, l.rect, &self.theme))
         else {
             return false;
         };
@@ -2629,6 +2629,16 @@ impl CanvasApp {
             return false;
         }
 
+        if !ctrl_or_cmd
+            && !event.alt_key()
+            && !event.is_composing()
+            && self.apply_menu_list_key(&key)
+        {
+            event.prevent_default();
+            self.rebuild_and_render();
+            return false;
+        }
+
         if ctrl_or_cmd && self.core.tree().focused_text_field().is_some() {
             match key {
                 Key::Char('c') | Key::Char('C') => {
@@ -2802,6 +2812,43 @@ impl CanvasApp {
         false
     }
 
+    /// MenuList owns Up/Down before its ancestor ScrollArea. Held navigation
+    /// repeats, but cancels a release gesture even when it wraps to the same
+    /// slot. Eligibility and navigation are shared with the native backend.
+    fn apply_menu_list_key(&mut self, key: &Key) -> bool {
+        use mikui_core::input::NavigationIntent;
+        let intent = match key {
+            Key::Down => NavigationIntent::Next,
+            Key::Up => NavigationIntent::Previous,
+            _ => return false,
+        };
+        let Some(focused) = self.focused_node else {
+            return false;
+        };
+        if !matches!(self.core.tree().get(focused).map(|node| &node.kind),
+            Some(NodeKind::Custom { type_name, .. }) if type_name == "menu_list")
+        {
+            return false;
+        }
+        if self.focused_activation_target() != Some(focused) {
+            // A modal can open while background focus still names this menu.
+            // Its arrows must not fall through to the background ScrollArea.
+            return !mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree())
+                .is_empty();
+        }
+        self.key_pressed_button = None;
+        let consumed =
+            mikui_core::components::menu_list::navigate(self.core.tree_mut(), focused, intent)
+                .is_consumed();
+        if consumed {
+            // Props can grow between frames: refresh geometry and scroll
+            // limits before bringing the effective enabled row into view.
+            self.rebuild_and_render();
+            self.scroll_into_view(focused);
+        }
+        consumed
+    }
+
     fn focused_activation_target(&self) -> Option<NodeId> {
         let id = self.focused_node?;
         mikui_wgpu::pointer::KeyboardActivation::is_actionable(
@@ -2830,7 +2877,7 @@ impl CanvasApp {
         }
     }
 
-    /// Close out modal key ownership and activate an ordinary button on
+    /// Close out modal key ownership and activate a shared release target on
     /// the matching Enter/Space release if the button still has focus.
     fn on_key_up(&mut self, event: &web_sys::KeyboardEvent) {
         // Review round 13, #385: only redraws when the release actually
@@ -3430,7 +3477,7 @@ impl CanvasApp {
     }
 }
 
-/// Whether a `Custom` node is one of #581's interactive form controls —
+/// Whether a `Custom` node is a MenuList or one of the interactive controls —
 /// `"checkbox"`/`"radio_group"`/`"select"`/`"tabs"`/`"textarea"` — with
 /// real keyboard operability, the canvas counterpart of the native
 /// `mikui_wgpu::app::is_keyboard_focusable_custom` (not reusable directly:
@@ -3445,6 +3492,11 @@ impl CanvasApp {
 /// five-way match in each, mirroring exactly why the native function
 /// exists.
 fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> bool {
+    if type_name == "menu_list" {
+        return mikui_core::components::menu_list::model(props)
+            .selected_index()
+            .is_some();
+    }
     let disabled = props
         .get("disabled")
         .and_then(|v| v.as_bool())
@@ -3460,6 +3512,26 @@ fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> b
                 | "textarea"
                 | "context_menu_trigger"
         )
+}
+
+/// A MenuList is a composite Tab stop, but its effective enabled row is the
+/// scroll target. Use unclipped layout, since offscreen rows have no hit entry.
+fn keyboard_focus_rect(
+    tree: &AppTree,
+    id: NodeId,
+    mut rect: Rect,
+    theme: &WgpuTheme,
+) -> Option<Rect> {
+    if let Some(NodeKind::Custom { type_name, props }) = tree.get(id).map(|node| &node.kind) {
+        if type_name == "menu_list" {
+            let index = mikui_core::components::menu_list::model(props).selected_index()?;
+            rect = rect.inset(theme.panel_compact().padding);
+            let row_height = theme.body_style().line_height_px + 8.0;
+            rect.origin.y += index as f32 * row_height;
+            rect.size.height = row_height;
+        }
+    }
+    Some(rect)
 }
 
 /// Keyboard Tab order for the canvas's current frame, in document order.
@@ -6599,6 +6671,10 @@ fn focus_ring_fade_frame_tick(app: &Rc<RefCell<CanvasApp>>, cell: &AnimationFram
 }
 
 #[cfg(test)]
+#[path = "canvas_menu_list_tests.rs"]
+mod menu_list_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use mikui_wgpu::BlendSpace;
@@ -8769,7 +8845,7 @@ mod tests {
     /// built here with no `CanvasApp`/GPU device at all (`walk_app_tree`
     /// itself is pure tree-walking, independent of the wgpu device/surface
     /// `CanvasApp` otherwise needs to actually draw).
-    fn layouts_for(core: &mikui_core::components::Mikui) -> Vec<NodeLayout> {
+    pub(super) fn layouts_for(core: &mikui_core::components::Mikui) -> Vec<NodeLayout> {
         let registry = WgpuRendererRegistry::with_defaults();
         let text_system = mikui_text::BitmapTextSystem::new();
         let options = WalkOptions {
