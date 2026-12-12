@@ -35,7 +35,11 @@ Removing a mount removes its overlay by identity and disarms a gesture aimed
 at its controls. Cursor departure/resize disarms pointer activation; the
 router retains ownership until the physical release, then clears it. Blur
 uses the router's focus-loss path. Held-key identities suppress repeat
-activation across dismissal and remount until release.
+activation across dismissal and remount until release. Blur resets those
+identities because releases may arrive in another application; a fresh
+non-repeat press can activate again, while repeats cannot reopen or confirm.
+Opening and arrow navigation synchronize the selected row with router focus,
+so Tab continues from the currently highlighted row.
 
 Actions are returned as data only after the headless state and router have
 closed. The caller releases its mutable borrow before invoking callbacks.
@@ -54,6 +58,12 @@ window events, and captures the resulting projection. Events are constructed
 AppKit objects; they are not hardware input or globally posted events. Focus
 loss is an explicit lifecycle call. The interactive smoke separately exercises
 three redraws through the normal winit/WGPU surface.
+
+This recipe has no editable text or composition target. Physical input and
+IME composition are not established by this recipe or its acceptance proof.
+The host leaves IME events on the existing WGPU event path; a physical key
+without logical menu content does not activate or confirm an action. These
+checks do not demonstrate preedit, commit, or candidate-window behavior.
 
 ```sh
 cargo run --locked -p dropdown-native --features acceptance \

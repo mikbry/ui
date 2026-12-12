@@ -113,8 +113,6 @@ fn tab_uses_normal_enabled_router_rows_then_exits_to_next_host_trigger() {
     let mut r = Recipe::default();
     open(&mut r);
     tap(&mut r, "Tab", None);
-    assert_eq!(r.selected(0), Some(0));
-    tap(&mut r, "Tab", None);
     assert_eq!(r.selected(0), Some(2));
     tap(&mut r, "Tab", None);
     assert!(!r.is_open(0));
@@ -122,10 +120,124 @@ fn tab_uses_normal_enabled_router_rows_then_exits_to_next_host_trigger() {
     tap(&mut r, "Enter", Some(Key::Enter));
     key(&mut r, "Tab", None, true, false, true);
     key(&mut r, "Tab", None, false, false, true);
-    assert_eq!(r.selected(1), Some(0));
-    key(&mut r, "Tab", None, true, false, true);
     assert!(!r.is_open(1));
     assert!(r.focus_is_trigger(0));
+}
+
+#[test]
+fn tab_continues_from_the_selected_row_after_pointer_open_and_arrow_repeat() {
+    let mut r = Recipe::default();
+    let trigger = r.trigger_rect(0).unwrap().center();
+    click(&mut r, trigger);
+    assert_eq!(r.selected(0), Some(0));
+    tap(&mut r, "Tab", None);
+    assert_eq!(r.selected(0), Some(2));
+    key(&mut r, "ArrowDown", Some(Key::Down), true, false, false);
+    assert_eq!(r.selected(0), Some(0));
+    key(&mut r, "ArrowDown", Some(Key::Down), true, true, false);
+    assert_eq!(r.selected(0), Some(2));
+    key(&mut r, "ArrowDown", Some(Key::Down), false, false, false);
+    tap(&mut r, "Tab", None);
+    assert!(!r.overlay_open() && r.focus_is_trigger(1));
+}
+
+#[test]
+fn arrow_focus_is_the_start_of_the_next_tab_in_either_direction() {
+    for shift in [false, true] {
+        let mut r = Recipe::default();
+        open(&mut r);
+        tap(&mut r, "ArrowDown", Some(Key::Down));
+        assert_eq!(r.selected(0), Some(2));
+        if shift {
+            tap(&mut r, "ArrowUp", Some(Key::Up));
+            assert_eq!(r.selected(0), Some(0));
+        }
+        assert_eq!(key(&mut r, "Tab", None, true, false, shift).1, None);
+        key(&mut r, "Tab", None, false, false, shift);
+        assert!(!r.is_open(0) && !r.overlay_open());
+        if shift {
+            assert_eq!(r.focus, Some(r.after));
+            tap(&mut r, "Enter", Some(Key::Enter));
+            assert_eq!(r.host_actions, 1);
+        } else {
+            assert!(r.focus_is_trigger(1));
+            tap(&mut r, "Enter", Some(Key::Enter));
+            assert!(r.is_open(1));
+        }
+    }
+}
+
+#[test]
+fn blur_with_a_missing_release_allows_a_fresh_activation_but_never_a_repeat() {
+    for (name, logical) in [("Enter", Key::Enter), ("Space", Key::Space)] {
+        let mut r = Recipe::default();
+        tap(&mut r, "Tab", None);
+        assert_eq!(
+            key(&mut r, name, Some(logical.clone()), true, false, false),
+            (true, None)
+        );
+        assert!(r.is_open(0));
+        r.focus_lost();
+        assert!(!r.overlay_open() && r.focus.is_none());
+        // The key-up was delivered to another application. No release here.
+        tap(&mut r, "Tab", None);
+        assert!(r.focus_is_trigger(0));
+        for _ in 0..3 {
+            assert_eq!(
+                key(&mut r, name, Some(logical.clone()), true, true, false).1,
+                None
+            );
+            assert!(!r.overlay_open() && r.focus_is_trigger(0));
+        }
+        assert_eq!(
+            key(&mut r, name, Some(logical.clone()), true, false, false),
+            (true, None)
+        );
+        assert!(r.is_open(0));
+        for repeat in [false, true, true] {
+            assert_eq!(
+                key(&mut r, name, Some(logical.clone()), true, repeat, false),
+                (true, None)
+            );
+            assert!(r.is_open(0));
+        }
+        assert_eq!(
+            key(&mut r, name, Some(logical.clone()), false, false, false),
+            (true, None)
+        );
+        assert_eq!(
+            tap(&mut r, name, Some(logical)),
+            Some(Action { mount: 0, index: 0 })
+        );
+        assert!(r.focus_is_trigger(0) && !r.overlay_open());
+    }
+}
+
+#[test]
+fn a_physical_activation_key_without_logical_content_never_acts() {
+    let mut r = Recipe::default();
+    tap(&mut r, "Tab", None);
+    for down in [true, false] {
+        assert_eq!(key(&mut r, "Enter", None, down, false, false).1, None);
+        assert!(r.focus_is_trigger(0) && !r.overlay_open());
+    }
+    tap(&mut r, "Enter", Some(Key::Enter));
+    for repeat in [false, true] {
+        assert_eq!(
+            key(&mut r, "Enter", None, true, repeat, false),
+            (true, None)
+        );
+        assert!(r.is_open(0));
+        assert_eq!(r.selected(0), Some(0));
+    }
+    assert_eq!(
+        key(&mut r, "Enter", None, false, false, false),
+        (true, None)
+    );
+    assert_eq!(
+        tap(&mut r, "Enter", Some(Key::Enter)),
+        Some(Action { mount: 0, index: 0 })
+    );
 }
 
 #[test]

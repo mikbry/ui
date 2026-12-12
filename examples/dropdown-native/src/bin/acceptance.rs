@@ -84,6 +84,46 @@ fn native_click(r: &mut Recipe, window: &appkit::Window<'_>, point: Point) -> Op
     action
 }
 
+#[cfg(target_os = "macos")]
+fn native_focus_regressions(window: &appkit::Window<'_>, size: Size) {
+    let mut r = Recipe::default();
+    for (code, kind) in [(48, 10), (48, 11), (36, 10), (36, 11)] {
+        native_key(&mut r, window, code, kind, false, 0);
+    }
+    r.scene(size);
+    native_key(&mut r, window, 125, 10, false, 0);
+    native_key(&mut r, window, 125, 11, false, 0);
+    assert_eq!(r.selected(0), Some(2));
+    native_key(&mut r, window, 48, 10, false, 0);
+    native_key(&mut r, window, 48, 11, false, 0);
+    assert!(!r.overlay_open() && r.focus_is_trigger(1));
+
+    for code in [36, 49] {
+        let mut r = Recipe::default();
+        native_key(&mut r, window, 48, 10, false, 0);
+        native_key(&mut r, window, 48, 11, false, 0);
+        native_key(&mut r, window, code, 10, false, 0);
+        assert!(r.is_open(0));
+        r.focus_lost(); // No key-up: it went to another application.
+        native_key(&mut r, window, 48, 10, false, 0);
+        native_key(&mut r, window, 48, 11, false, 0);
+        assert!(r.focus_is_trigger(0));
+        assert_eq!(native_key(&mut r, window, code, 10, true, 0).1, None);
+        assert!(!r.overlay_open());
+        assert_eq!(native_key(&mut r, window, code, 10, false, 0).1, None);
+        assert!(r.is_open(0));
+        assert_eq!(native_key(&mut r, window, code, 10, true, 0).1, None);
+        assert!(r.is_open(0));
+        native_key(&mut r, window, code, 11, false, 0);
+        assert_eq!(
+            native_key(&mut r, window, code, 10, false, 0).1,
+            Some(Action { mount: 0, index: 0 })
+        );
+        native_key(&mut r, window, code, 11, false, 0);
+        assert!(!r.overlay_open() && r.focus_is_trigger(0));
+    }
+}
+
 fn snapshot(
     r: &mut Recipe,
     gpu: &OffscreenRenderer,
@@ -200,6 +240,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let native_windows = 0;
     #[cfg(target_os = "macos")]
     appkit::run_with_input(false, |window| {
+        native_focus_regressions(window, size);
         let mut r = Recipe::default();
         // The native object's window number is validated before dispatch.
         assert!(window
@@ -277,7 +318,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "adapter": format!("{:?}", gpu.adapter_info()), "slug_chrome": cfg!(feature = "slug"),
             "pixels": "real adapter readback; open/close, highlight, disabled row and flipped placement checked",
             "native_input": if cfg!(target_os = "macos") { "owned AppKit NSEvent objects decoded into the same recipe; no hardware input or global event posting" } else { "AppKit checks unavailable on this platform" },
-            "native_windows": native_windows, "focus_loss": "explicit lifecycle call", "result": "passed"
+            "native_windows": native_windows, "focus_loss": "explicit lifecycle call", "result": "passed",
+            "focus_regressions": "arrow then Tab exits to B; missing unfocused Enter/Space release allows a fresh press while repeats remain suppressed",
+            "composition": "no composition target; physical input and IME composition not established"
         }))?,
     )?;
     println!("Dropdown acceptance passed: {}", out.display());

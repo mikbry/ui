@@ -27,6 +27,19 @@ struct Mount {
     panel: Rect,
 }
 
+impl Mount {
+    fn focus_selected(&self, router: &mut InputRouter) -> NodeId {
+        if let Some(row) = self.menu.selected_index() {
+            let node = self.rows[row];
+            router.notify_focus_moved(Some(node));
+            node
+        } else {
+            // Empty/all-disabled panels have no router-focusable row.
+            self.overlay
+        }
+    }
+}
+
 /// Two independent mounts in one host router, with a following host button.
 /// Geometry is logical pixels. The host routes each event exactly once and
 /// calls `scene` after input/resize. Mount IDs belong to one retained arena.
@@ -185,7 +198,10 @@ impl Recipe {
         self.router.route_focus_lost();
         self.sync_dismissals();
         self.focus = None;
-        // Keep key identities until key-up: a held trigger must not reopen.
+        // Releases may land in another application. A non-repeat press after
+        // blur starts a new gesture; repeats remain non-fresh. Keep claimed
+        // verdicts until release or a fresh press, as the router does.
+        self.held.clear();
     }
 
     fn sync_dismissals(&mut self) {
@@ -221,11 +237,7 @@ impl Recipe {
             if node == m.trigger && self.router.top_modal().is_none() {
                 m.menu.open();
                 m.binding.open(&mut self.router, m.panel, m.rows.clone());
-                self.focus = m
-                    .menu
-                    .selected_index()
-                    .map(|r| m.rows[r])
-                    .or(Some(m.overlay));
+                self.focus = Some(m.focus_selected(&mut self.router));
                 return None;
             }
             if m.menu.is_open() && self.router.top_modal() == Some(m.overlay) {
@@ -270,6 +282,9 @@ impl Recipe {
     ) -> (bool, Option<Action>) {
         self.router.route_modifiers_changed(shift);
         let fresh = down && !repeat && self.held.insert(physical.clone());
+        if fresh {
+            self.claimed.remove(&physical);
+        }
         let was_open = self.router.top_modal();
         let outcome = self
             .router
@@ -330,11 +345,7 @@ impl Recipe {
                             self.focus = Some(focus);
                             action = selected.map(|index| Action { mount: i, index });
                         } else if m.menu.is_open() {
-                            self.focus = m
-                                .menu
-                                .selected_index()
-                                .map(|row| m.rows[row])
-                                .or(Some(m.overlay));
+                            self.focus = Some(m.focus_selected(&mut self.router));
                         }
                     }
                 }

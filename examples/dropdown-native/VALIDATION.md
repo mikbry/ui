@@ -30,7 +30,7 @@ the local CUA runtime could not read its package configuration due to file
 permissions. Trusted OS key/click injection therefore remains unverified.
 The separately passing input proof uses owned AppKit NSEvent objects.
 
-Completed on 2026-12-12: 110 checks passed, with the single additional
+Initial validation on 2026-12-12: 110 checks passed, with the single additional
 WGPU `gpu-tests` strict-Clippy failure described above. Passing checks:
 
 - Workspace all-target tests/build/strict Clippy, doctests, and documentation
@@ -54,3 +54,41 @@ the recipe's explicit acceptance binary performed the actual Metal work.
 
 The commands above reproduce the recorded local checks and capture the
 terminal and Metal results in the caller's chosen output directory.
+
+## Review fix round
+
+Base: `c2d72a7c7890782e9b2d064f3b41c8e3202e0262` (PR #789).
+Before the fixes, fresh locked library tests in both Slug and bitmap modes
+failed the arrow-then-Tab and missing-release-after-blur regressions
+(12 passed, 2 failed per mode). The fixes synchronize the router when opening
+or navigating a menu and reset held identities on blur. Repeat verdicts stay
+claimed until release or a fresh press.
+
+The recipe now has 15 behavioral regressions, including forward/backward Tab
+after arrow movement, pointer-open focus and repeated arrows, missing Enter
+and Space releases across blur, repeated/duplicate presses, and physical
+activation identities with no logical content. The owned-AppKit-object
+acceptance also checks arrow-then-Tab and the missing-release/repeat sequences
+in each of its three windows per mode.
+
+The recipe has no composition target. Neither physical input nor IME
+composition is established by these checks. Existing host IME routing is
+unchanged; no preedit, commit, or candidate-window behavior is claimed.
+
+Fresh logs and command results are retained locally under
+`target/dropdown-native-merged/fix-round/`; the initial evidence remains in
+its parent directory. The same compatible target cache, two-job limit,
+disabled incremental compilation/debug symbols, locked Cargo commands,
+separate showcase invocations, and MSRV Clippy configuration apply.
+
+Fresh rerun completed on 2026-12-13: all 110 matrix checks passed, including
+all 15 recipe regressions, builds, strict Clippy, and Metal/AppKit acceptance
+in both lanes. The additional normal-window smoke passed three MSAA redraws;
+final formatting and diff checks also passed. The additional WGPU all-feature
+strict Clippy recheck reproduced exactly the same three existing `dead_code`
+errors listed above. No renderer changes or lint suppressions were added.
+
+The first WASM attempt used the Homebrew compiler, which lacked the WASM
+standard library (`E0463`). Both WASM builds and strict Clippy checks then
+passed using the installed rustup toolchain and target, with the same Rust
+1.100.1 compiler version. Both attempts remain in the local evidence.
