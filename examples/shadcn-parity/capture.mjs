@@ -34,7 +34,10 @@ function run(command, args, { timeout }) {
 }
 
 const here = resolve(fileURLToPath(import.meta.url), '..');
-const outDir = join(here, 'screenshots');
+const outDir = process.env.PARITY_CAPTURE_OUT ? resolve(process.env.PARITY_CAPTURE_OUT) : join(here, 'screenshots');
+// Real-wall-clock CDP capture for hosts where CLI --screenshot cannot
+// drive compositor frames. Reuse the WebGPU measurement harness.
+const cdpCapture = process.env.PARITY_CAPTURE_CDP === '1' ? await import('./measure-input-text.mjs') : null;
 
 const MIME = {
   '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
@@ -108,6 +111,7 @@ try {
     platform: `${process.platform} ${process.arch}`,
     shadcnRefSha: '0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4',
     deviceScaleFactor: 1,
+    captureMode: cdpCapture ? 'cdp' : 'cli',
     shots: [],
   };
 
@@ -119,33 +123,46 @@ try {
             ? `${page}-${theme}-${label}.png`
             : `${page}-${theme}-${label}-${focus}-focus.png`;
           const url = `http://127.0.0.1:${port}/${page}.html?theme=${theme}&focus=${focus}`;
-          const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-'));
-          const result = await run(chrome, [
-            '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-            `--user-data-dir=${userDataDir}`, `--window-size=${width},1200`,
-            '--force-device-scale-factor=1', '--hide-scrollbars',
-            `--screenshot=${join(outDir, name)}`, '--virtual-time-budget=4000',
-            ...EXTRA_CHROME_ARGS,
-            url,
-          ], { timeout: 30000 });
-          rmSync(userDataDir, { recursive: true, force: true });
-          if (result.status !== 0) {
-            throw new Error(`${name}: chrome exited ${result.status}\n${result.stderr}`);
-          }
-          // The in-page self-check (see mikui.html/shadcn.html) sets this once
-          // its assertions pass; confirm it via --dump-dom rather than trust
-          // the screenshot alone.
-          const domUserDataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-'));
-          const dom = (await run(chrome, [
-            '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-            `--user-data-dir=${domUserDataDir}`,
-            '--dump-dom', '--virtual-time-budget=4000',
-            ...EXTRA_CHROME_ARGS,
-            url,
-          ], { timeout: 30000 })).stdout;
-          rmSync(domUserDataDir, { recursive: true, force: true });
-          if (!dom.includes('data-smoke="pass"')) {
-            throw new Error(`${name}: in-page self-check did not report data-smoke="pass"`);
+          if (cdpCapture) {
+            await cdpCapture.withPage(url, async cdp => {
+              await cdp.send('Emulation.setDeviceMetricsOverride', {
+                width, height: 1200, deviceScaleFactor: 1, mobile: false,
+              });
+              await cdpCapture.evaluate(cdp, 'document.fonts.ready', { awaitPromise: true });
+              const dom = await cdpCapture.evaluate(cdp, 'document.documentElement.outerHTML');
+              if (!dom.includes('data-smoke="pass"')) throw new Error(`${name}: in-page self-check failed`);
+              const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+              await writeFile(join(outDir, name), Buffer.from(shot.data, 'base64'));
+            });
+          } else {
+            const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-'));
+            const result = await run(chrome, [
+              '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+              `--user-data-dir=${userDataDir}`, `--window-size=${width},1200`,
+              '--force-device-scale-factor=1', '--hide-scrollbars',
+              `--screenshot=${join(outDir, name)}`, '--virtual-time-budget=4000',
+              ...EXTRA_CHROME_ARGS,
+              url,
+            ], { timeout: 30000 });
+            rmSync(userDataDir, { recursive: true, force: true });
+            if (result.status !== 0) {
+              throw new Error(`${name}: chrome exited ${result.status}\n${result.stderr}`);
+            }
+            // The in-page self-check (see mikui.html/shadcn.html) sets this once
+            // its assertions pass; confirm it via --dump-dom rather than trust
+            // the screenshot alone.
+            const domUserDataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-'));
+            const dom = (await run(chrome, [
+              '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+              `--user-data-dir=${domUserDataDir}`,
+              '--dump-dom', '--virtual-time-budget=4000',
+              ...EXTRA_CHROME_ARGS,
+              url,
+            ], { timeout: 30000 })).stdout;
+            rmSync(domUserDataDir, { recursive: true, force: true });
+            if (!dom.includes('data-smoke="pass"')) {
+              throw new Error(`${name}: in-page self-check did not report data-smoke="pass"`);
+            }
           }
           manifest.shots.push({ name, page, theme, width, label, focus });
           console.log(`captured ${name}`);
@@ -157,5 +174,6 @@ try {
   await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   console.log(`\nWrote ${manifest.shots.length} screenshots + manifest.json to ${outDir}`);
 } finally {
+  cdpCapture?.closeServer();
   server.close();
 }

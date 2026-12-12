@@ -36,6 +36,10 @@ that path does and doesn't cover yet.
   text (ink start column, baseline Y, run width) on `webgpu.html` vs
   `shadcn.html`, in both themes, via a background-diff pixel comparison.
   See "Input text re-measurement" below.
+- `measure-checkbox.mjs` — real pinned React/Radix Checkbox versus the
+  shared Mikui DOM and WebGPU row, with trusted pointer/keyboard input in
+  both themes. [Baseline, isolated candidate and production evidence](../../docs/reports/checkbox-276/README.md)
+  document the bounded DOM improvement and remaining WebGPU differences.
 - `verify-color-scheme.mjs` (#534) — confirms `crates/web/styles.css`'s
   `color-scheme` rule actually changes the browser's native UI chrome
   (default text-selection color) between themes on `mikui.html`, not just
@@ -288,6 +292,7 @@ cover.
 
 ```sh
 npm ci --prefix examples/web-showcase   # once, for the locked Tailwind 4 CLI
+npm ci --prefix examples/shadcn-parity/reference # locked real Checkbox runtime
 examples/shadcn-parity/build.sh
 ```
 
@@ -299,6 +304,17 @@ webgpu-canvas`), and compiles the shadcn reference pane's CSS
 "tailwindcss"` resolves against a `node_modules` symlink `build.sh`
 creates and never commits; see `.gitignore`). Set `TAILWIND_NODE_MODULES`
 to use a different install.
+
+The Checkbox row in `shadcn.html` mounts the unmodified pinned
+[`reference/checkbox.tsx`](reference/checkbox.tsx) with actual React,
+Radix and Lucide from its separate lockfile. Its bundle is local; browser
+measurements make no CDN requests. Other reference rows retain their
+existing static markup. `CHECKBOX_GATE=1 node examples/shadcn-parity/measure-checkbox.mjs`
+checks settled DOM pixels and actual input in all three panes.
+`PARITY_CAPTURE_OUT` redirects `capture.mjs`'s output without overwriting
+the committed screenshot set. `PARITY_CAPTURE_CDP=1` uses real compositor
+screenshots and the same in-page self-checks through the shared CDP
+harness, for hosts where CLI screenshot capture cannot produce frames.
 
 ## Run
 
