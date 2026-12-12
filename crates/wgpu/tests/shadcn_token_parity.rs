@@ -62,6 +62,17 @@ fn effective_radius(radius: f32, shorter_side: f32) -> f32 {
     radius.min(shorter_side / 2.0)
 }
 
+thread_local! {
+    /// Viewport width (px) the painted/resolved rows run at; set by
+    /// `measure()` per captured width so every `MAPPING` row is checked at
+    /// both widths, not just desktop.
+    static VIEWPORT_W: std::cell::Cell<f32> = const { std::cell::Cell::new(1280.0) };
+}
+
+fn vp() -> f32 {
+    VIEWPORT_W.with(|c| c.get())
+}
+
 /// One checked (theme field ↔ shadcn target/property) pair.
 struct Row {
     /// Stable id: `<target>.<theme field>`.
@@ -87,7 +98,7 @@ fn badge_measured_height(t: &WgpuTheme) -> f32 {
         slug_font_id: None,
         slug_font_id_bold: None,
         slug_font_id_medium: None,
-        viewport_width: 1280.0,
+        viewport_width: vp(),
     };
     measure
         .measure_custom(
@@ -121,7 +132,7 @@ fn paint_badge(t: &WgpuTheme, variant: BadgeVariant) -> (Quad, Text) {
     let registry = WgpuRendererRegistry::with_defaults();
     let app = Mikui::new().child(Badge::new("New").variant(core_badge_variant(variant)));
     let options = WalkOptions {
-        viewport: Size::new(1280.0, 800.0),
+        viewport: Size::new(vp(), 800.0),
         theme: *t,
         text_system: &text_system,
         slug_font_id: None,
@@ -167,7 +178,7 @@ fn paint_button_with(t: &WgpuTheme, variant: CoreButtonVariant, label: &str) -> 
     let registry = WgpuRendererRegistry::with_defaults();
     let app = Mikui::new().child(Button::new(label).variant(variant));
     let options = WalkOptions {
-        viewport: Size::new(1280.0, 800.0),
+        viewport: Size::new(vp(), 800.0),
         theme: *t,
         text_system: &text_system,
         slug_font_id: None,
@@ -285,10 +296,12 @@ fn button_insets_y(t: &WgpuTheme, variant: CoreButtonVariant) -> (f32, f32) {
 /// A painted quad's effective corner radius: clamped to half the *shorter*
 /// side, exactly as `tessellation::clamp_corner_radii` does.
 fn painted_effective_radius(q: &Quad) -> f32 {
-    effective_radius(
-        q.corner_radii.top_left,
-        q.rect.size.width.min(q.rect.size.height),
-    )
+    // Validate every dimension before `min` (f32::min swallows a NaN operand).
+    let (w, h) = (q.rect.size.width, q.rect.size.height);
+    if !w.is_finite() || !h.is_finite() {
+        return f32::NAN;
+    }
+    effective_radius(q.corner_radii.top_left, w.min(h))
 }
 
 /// (left, right) ink insets of the default badge's label inside its painted rect.
@@ -396,13 +409,13 @@ const MAPPING: &[Row] = &[
         id: "input-default.radius",
         target: "input-default",
         prop: "borderTopLeftRadius",
-        theme: |t| t.input(false).corner_radius,
+        theme: |t| t.input_for_viewport(false, vp()).corner_radius,
     },
     Row {
         id: "input-default.border-width",
         target: "input-default",
         prop: "borderTopWidth",
-        theme: |t| t.input(false).stroke_width,
+        theme: |t| t.input_for_viewport(false, vp()).stroke_width,
     },
     Row {
         id: "input-default.height",
@@ -414,7 +427,7 @@ const MAPPING: &[Row] = &[
         id: "input-default.inset-x",
         target: "input-default",
         prop: INSET_X,
-        theme: |t| t.input(false).padding.left,
+        theme: |t| t.input_for_viewport(false, vp()).padding.left,
     },
     Row {
         id: "input-default.inset-y",
@@ -424,7 +437,7 @@ const MAPPING: &[Row] = &[
         // effective inset is (height - line height) / 2, not `padding.top`.
         // The renderer positions text/caret with `rect.inset(style.padding)`
         // (text_field.rs), so the resolved `padding.top` is the real inset.
-        theme: |t| t.input(false).padding.top,
+        theme: |t| t.input_for_viewport(false, vp()).padding.top,
     },
     // Card.
     Row {
@@ -579,24 +592,6 @@ const VIEWPORTS: &[(f32, &str)] = &[(1280.0, "desktop"), (500.0, "narrow")];
 
 const VP_MAPPING: &[VpRow] = &[
     VpRow {
-        id: "input-default.vp-height",
-        target: "input-default",
-        prop: "height",
-        theme: |t, _| t.tokens.spacing.input_height,
-    },
-    VpRow {
-        id: "input-default.vp-inset-y",
-        target: "input-default",
-        prop: INSET_Y,
-        theme: |t, w| t.input_for_viewport(false, w).padding.top,
-    },
-    VpRow {
-        id: "input-default.vp-inset-y-bottom",
-        target: "input-default",
-        prop: INSET_Y_BOTTOM,
-        theme: |t, w| t.input_for_viewport(false, w).padding.bottom,
-    },
-    VpRow {
         id: "input-default.vp-font-size",
         target: "input-default",
         prop: "fontSize",
@@ -607,12 +602,6 @@ const VP_MAPPING: &[VpRow] = &[
         target: "input-default",
         prop: "lineHeight",
         theme: |t, w| t.input_for_viewport(false, w).text_style.line_height_px,
-    },
-    VpRow {
-        id: "input-default.vp-inset-x",
-        target: "input-default",
-        prop: INSET_X,
-        theme: |t, w| t.input_for_viewport(false, w).padding.left,
     },
 ];
 
@@ -636,6 +625,17 @@ fn close(a: f32, b: f32) -> bool {
     (a - b).abs() <= EPS.max(a.abs().max(b.abs()) * 1e-6)
 }
 
+/// The gap pinned for a measured row id: an exact id (e.g. a width-specific
+/// `x@narrow` entry) wins; otherwise the desktop id's gap also covers its
+/// `@narrow` twin, so a deviation that is the same at both widths is pinned
+/// once — but a narrow row whose values differ must be pinned explicitly.
+fn gap_for<'a>(gaps: &'a [Gap], id: &str) -> Option<&'a Gap> {
+    gaps.iter().find(|g| g.id == id).or_else(|| {
+        id.strip_suffix("@narrow")
+            .and_then(|d| gaps.iter().find(|g| g.id == d))
+    })
+}
+
 /// Problems with `measured` against `gaps`: a mismatch with no gap, a gap
 /// whose measured values differ from the pinned ones (either theme), or a
 /// gap that no longer mismatches (stale).
@@ -643,7 +643,7 @@ fn problems(measured: &[Measured], gaps: &[Gap]) -> Vec<String> {
     let mut out = Vec::new();
     for m in measured {
         let mismatch = !close(m.theme_px, m.shadcn_px);
-        match gaps.iter().find(|g| g.id == m.id) {
+        match gap_for(gaps, m.id) {
             None if mismatch => out.push(format!(
                 "{}:{} theme={} shadcn={} (no known gap)",
                 m.scheme, m.id, m.theme_px, m.shadcn_px
@@ -712,23 +712,48 @@ fn shadcn_px(props: &Value, prop: &str, ctx: &str) -> f32 {
 
 /// Every (theme, row) measurement at the desktop viewport.
 fn measure() -> Vec<Measured> {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            VIEWPORT_W.with(|c| c.set(1280.0));
+        }
+    }
+    let _reset = Reset;
     let report: Value = serde_json::from_str(REPORT).expect("web-report.json parses");
     let raw = &report["shadcn_raw"];
     let mut out = Vec::new();
     for (scheme, theme) in [("light", WgpuTheme::light()), ("dark", WgpuTheme::dark())] {
-        let combo = &raw[format!("{scheme}-desktop-button")];
-        let input_combo = &raw[format!("{scheme}-desktop-input")];
-        for row in MAPPING {
-            let props = combo
-                .get(row.target)
-                .or_else(|| input_combo.get(row.target))
-                .unwrap_or_else(|| panic!("{scheme}: target {} missing from fixture", row.target));
-            out.push(Measured {
-                scheme,
-                id: row.id,
-                theme_px: (row.theme)(&theme),
-                shadcn_px: shadcn_px(props, row.prop, &format!("{scheme}:{}", row.target)),
-            });
+        for &(width, name) in VIEWPORTS {
+            VIEWPORT_W.with(|c| c.set(width));
+            let combo = &raw[format!("{scheme}-{name}-button")];
+            let input_combo = &raw[format!("{scheme}-{name}-input")];
+            for row in MAPPING {
+                let props = combo
+                    .get(row.target)
+                    .or_else(|| input_combo.get(row.target))
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{scheme}-{name}: target {} missing from fixture",
+                            row.target
+                        )
+                    });
+                // Narrow ids get a stable `@narrow` suffix (leaked: test-only).
+                let id: &'static str = if name == "desktop" {
+                    row.id
+                } else {
+                    Box::leak(format!("{}@{name}", row.id).into_boxed_str())
+                };
+                out.push(Measured {
+                    scheme,
+                    id,
+                    theme_px: (row.theme)(&theme),
+                    shadcn_px: shadcn_px(
+                        props,
+                        row.prop,
+                        &format!("{scheme}-{name}:{}", row.target),
+                    ),
+                });
+            }
         }
     }
     for (scheme, theme) in [("light", WgpuTheme::light()), ("dark", WgpuTheme::dark())] {
@@ -980,10 +1005,7 @@ fn input_rows_cover_every_captured_viewport() {
     let top = |combo: &str| shadcn_px(&raw[combo]["input-default"], INSET_Y, combo);
     // Whatever the fixture says, the two widths must be measured separately.
     let ms = measure();
-    for id in [
-        "input-default.vp-inset-y",
-        "input-default.vp-inset-y@narrow",
-    ] {
+    for id in ["input-default.inset-y", "input-default.inset-y@narrow"] {
         assert!(
             ms.iter().any(|m| m.id == id && m.scheme == "light"),
             "{id} missing"
@@ -991,11 +1013,11 @@ fn input_rows_cover_every_captured_viewport() {
     }
     let d = ms
         .iter()
-        .find(|m| m.id == "input-default.vp-inset-y" && m.scheme == "light")
+        .find(|m| m.id == "input-default.inset-y" && m.scheme == "light")
         .unwrap();
     let n = ms
         .iter()
-        .find(|m| m.id == "input-default.vp-inset-y@narrow" && m.scheme == "light")
+        .find(|m| m.id == "input-default.inset-y@narrow" && m.scheme == "light")
         .unwrap();
     assert_eq!(d.shadcn_px, top("light-desktop-input"));
     assert_eq!(n.shadcn_px, top("light-narrow-input"));
@@ -1030,4 +1052,75 @@ fn asymmetric_padding_moves_the_expected_insets() {
     });
     assert_eq!(shadcn_px(&bordered, INSET_Y, "t"), 8.0);
     assert_eq!(shadcn_px(&bordered, INSET_Y_BOTTOM, "t"), 8.0);
+}
+
+// Regression: every MAPPING row (not just selected Input properties) is
+// measured at every captured width, in both themes, so a refreshed 500px
+// capture that changes e.g. the Input radius or the Card border width can't
+// slip past a desktop-only table.
+#[test]
+fn every_mapping_row_is_measured_at_every_captured_width() {
+    let ms = measure();
+    for row in MAPPING {
+        for scheme in ["light", "dark"] {
+            for &(_, name) in VIEWPORTS {
+                let id = if name == "desktop" {
+                    row.id.to_string()
+                } else {
+                    format!("{}@{name}", row.id)
+                };
+                assert!(
+                    ms.iter().any(|m| m.scheme == scheme && m.id == id),
+                    "{scheme}:{id} not measured"
+                );
+            }
+        }
+    }
+    // A narrow-only deviation needs its own pinned entry: a desktop gap only
+    // covers the narrow twin when the values are identical.
+    let g = [Gap {
+        id: "r",
+        theme_px: 10.0,
+        shadcn_px: 8.0,
+        reason: "t",
+    }];
+    let ok = [m("light", "r", 10.0, 8.0), m("dark", "r", 10.0, 8.0)];
+    assert!(problems(&ok, &g).is_empty());
+    let narrow = [
+        m("light", "r", 10.0, 8.0),
+        m("dark", "r", 10.0, 8.0),
+        m("light", "r@narrow", 10.0, 9.0),
+        m("dark", "r@narrow", 10.0, 8.0),
+    ];
+    let p = problems(&narrow, &g);
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].starts_with("light:r@narrow gap changed"), "{p:?}");
+}
+
+// Regression: `width.min(height)` used to swallow a NaN width (f32::min
+// returns the other operand), yielding a finite radius that could match the
+// oracle.
+#[test]
+fn invalid_painted_dimensions_never_yield_a_finite_radius() {
+    use mikui_wgpu::types::{CornerRadii, Point as P, Rect as R, Size as S};
+    let base = Quad {
+        rect: R::new(P::new(0.0, 0.0), S::new(60.0, 22.0)),
+        fill: WgpuTheme::light().tokens.surface,
+        corner_radii: CornerRadii::all(1000.0),
+        stroke: None,
+    };
+    assert_eq!(painted_effective_radius(&base), 11.0);
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let w = Quad {
+            rect: R::new(P::new(0.0, 0.0), S::new(bad, 22.0)),
+            ..base
+        };
+        let h = Quad {
+            rect: R::new(P::new(0.0, 0.0), S::new(60.0, bad)),
+            ..base
+        };
+        assert!(painted_effective_radius(&w).is_nan(), "width {bad}");
+        assert!(painted_effective_radius(&h).is_nan(), "height {bad}");
+        assert!(!close(painted_effective_radius(&w), 11.0));
+    }
 }
