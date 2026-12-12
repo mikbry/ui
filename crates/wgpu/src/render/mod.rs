@@ -1818,6 +1818,15 @@ impl Renderer {
                 msaa_color_view: self.msaa_color_view.as_ref(),
                 clear,
             };
+            // #533 review round 10 (Finding 2): computed once, up front,
+            // against the *pure* `lane_draws` list — see
+            // `msaa_resolve_points_before_backdrops`'s own doc for why
+            // these are the only indices (besides the unconditional final
+            // one before present, below) that need a forced resolve.
+            let msaa_resolve_before_backdrop: std::collections::HashSet<usize> =
+                msaa_resolve_points_before_backdrops(&lane_draws)
+                    .into_iter()
+                    .collect();
             let mut segment_start = 0usize;
             let mut cleared = false;
             let mut i = 0usize;
@@ -1837,26 +1846,37 @@ impl Renderer {
                             self.config.width,
                             self.config.height,
                         );
+                        // This `Backdrop`'s own blur shader samples
+                        // `self.intermediate_view` directly as its
+                        // `source` (below) — force it resolved now,
+                        // before that read, since segments stopped
+                        // resolving on their own (#533 review round 10).
+                        if msaa_resolve_before_backdrop.contains(&i) {
+                            if let Some(msaa) = self.msaa_color_view.as_ref() {
+                                force_msaa_resolve(&mut encoder, msaa, &self.intermediate_view);
+                            }
+                        }
                         // Pass 2 must draw into the same attachment the
                         // surrounding UI segments composite into — the
-                        // live MSAA color attachment when MSAA is active,
-                        // resolving back into `intermediate_view`, never
-                        // the resolved intermediate directly (see
-                        // `backdrop::BackdropBlur`'s "Compositing back into
-                        // the live MSAA attachment" doc note —
-                        // mikui-wgpu#156). #336: a clip that has narrowed
-                        // to nothing (e.g. an inner `ScrollArea` scrolled
-                        // past an outer one's already-active clip) skips
-                        // the whole backdrop draw rather than asking
-                        // `wgpu` for a zero-size scissor rect.
+                        // live MSAA color attachment when MSAA is active
+                        // (see `backdrop::BackdropBlur`'s "Compositing back
+                        // into the live MSAA attachment" doc note —
+                        // mikui-wgpu#156). Its own output is *not*
+                        // resolved here (#533 review round 10) — deferred
+                        // to whichever later `force_msaa_resolve` actually
+                        // needs it, same as every other MSAA write this
+                        // frame. #336: a clip that has narrowed to nothing
+                        // (e.g. an inner `ScrollArea` scrolled past an
+                        // outer one's already-active clip) skips the
+                        // whole backdrop draw rather than asking `wgpu`
+                        // for a zero-size scissor rect.
                         if let Some(scissor) =
                             resolved_scissor(*clip, self.config.width, self.config.height)
                         {
-                            let (draw_target, resolve_target) = match self.msaa_color_view.as_ref()
-                            {
-                                Some(msaa) => (msaa, Some(&self.intermediate_view)),
-                                None => (&self.intermediate_view, None),
-                            };
+                            let draw_target = self
+                                .msaa_color_view
+                                .as_ref()
+                                .map_or(&self.intermediate_view, |msaa| msaa);
                             self.backdrop_blur.composite(
                                 &self.device,
                                 &mut encoder,
@@ -2045,6 +2065,72 @@ impl Renderer {
     }
 }
 
+/// Force a single, explicit resolve of `msaa_view` into `resolve_view` — a
+/// zero-draw pass that exists only to produce an up-to-date single-sample
+/// mirror of the live MSAA attachment, for whichever later step is about to
+/// read `resolve_view`'s own content (#533 review round 10, Finding 2). See
+/// [`Renderer::render`]'s own dispatch loop for why ordinary segment/layer
+/// composite passes no longer resolve on their own, and for the two points
+/// that call this instead.
+#[cfg(not(target_arch = "wasm32"))]
+fn force_msaa_resolve(
+    encoder: &mut wgpu::CommandEncoder,
+    msaa_view: &wgpu::TextureView,
+    resolve_view: &wgpu::TextureView,
+) {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("mikui-wgpu forced MSAA resolve (#533 review round 10)"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: msaa_view,
+            depth_slice: None,
+            resolve_target: Some(resolve_view),
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+}
+
+/// Where, in a `lane_draws` list, [`Renderer::render`]'s dispatch loop must
+/// call [`force_msaa_resolve`] *before* running that index's own handler —
+/// #533 review round 10 (Finding 2). Every MSAA-attachment-targeting pass
+/// (every [`draw_pass_segment`] run, every
+/// [`crate::render::disabled_layer::DisabledLayerCompositor::composite`])
+/// stopped resolving on its own: a resolve is real GPU work that scales with
+/// the *whole* attachment regardless of how small the pass's own scissored
+/// content is, so doing it on every one of N disabled buttons (or N ordinary
+/// segments) cost N full-window resolves for content that, in every case but
+/// the very last, nothing read before the next write overwrote it anyway.
+///
+/// Only one kind of step in `lane_draws` itself actually needs a resolved
+/// `intermediate_view` before it runs: a [`LaneDraw::Backdrop`]'s own blur,
+/// whose shader samples `source: &self.intermediate_view` directly, never
+/// the live MSAA attachment (see `backdrop::BackdropBlur::composite`'s own
+/// doc). [`LaneDraw::PushLayer`]'s own composite is *not* one of these —
+/// its MSAA backdrop snapshot is draw-copied straight from the live MSAA
+/// attachment, never from `intermediate_view` (see
+/// `DisabledLayerCompositor::composite`'s own doc) — so a disabled widget's
+/// span never needs a resolve before it runs, only (transitively, like
+/// everything else) before whichever `Backdrop` or the present pass comes
+/// after it. The present pass's own resolve is unconditional and not part
+/// of this list — [`Renderer::render`] always forces exactly one, once,
+/// after the whole dispatch loop, regardless of what this function returns.
+///
+/// Returns the index of every `LaneDraw::Backdrop` in `lane_draws`.
+#[cfg(not(target_arch = "wasm32"))]
+fn msaa_resolve_points_before_backdrops(lane_draws: &[LaneDraw]) -> Vec<usize> {
+    lane_draws
+        .iter()
+        .enumerate()
+        .filter_map(|(i, draw)| matches!(draw, LaneDraw::Backdrop(..)).then_some(i))
+        .collect()
+}
+
 /// Draw one contiguous run of `draws` (never containing a `LaneDraw::Backdrop`
 /// — callers split the full `lane_draws` list at every `Backdrop` boundary
 /// before calling this, see [`Renderer::render`]) inside its own tightly
@@ -2105,10 +2191,20 @@ fn draw_pass_segment(
         wgpu::LoadOp::Clear(target.clear)
     };
     let color_attachment = match target.msaa_color_view {
+        // #533 review round 10 (Finding 2): never resolve here, even
+        // though `target.intermediate_view` is right there — resolving a
+        // whole MSAA attachment on *every* segment, scissored or not,
+        // costs the same full-window work regardless of how little this
+        // particular segment actually drew. `Renderer::render`'s own
+        // dispatch loop forces exactly the resolves anything later
+        // actually reads (`force_msaa_resolve`, called right before a
+        // `Backdrop`'s own blur reads `intermediate_view` as its
+        // `source`, and once more before the present pass samples it) —
+        // see that loop's own doc for the invariant this relies on.
         Some(msaa) => wgpu::RenderPassColorAttachment {
             view: msaa,
             depth_slice: None,
-            resolve_target: target.intermediate_view,
+            resolve_target: None,
             ops: wgpu::Operations {
                 load,
                 store: wgpu::StoreOp::Store,
