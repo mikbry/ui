@@ -787,20 +787,30 @@ impl InputRouter {
                 self.trap_focus = node;
                 self.boundary_crossed = false;
             }
-            // Review, this round: `trap_focus` above is only this
-            // router's own internal Tab-cycle bookkeeping — the entry
-            // `dismiss_top` just popped is already queued onto
-            // `last_dismissed` carrying *its own* naive trigger (A), so
-            // a bound `OverlayBinding::sync_after_route` would still
-            // tell the host to refocus A even though focus is already
-            // on B. `canonicalize_cascade_dismissal_triggers` already
-            // knows how to reconcile every queued entry against
-            // `trap_focus` once it's settled (`route_focus_lost` calls
-            // it the same way, once, after its own dismissal loop) —
-            // reusing it here keeps every caller of `take_dismissed`/
-            // `take_dismissed_for`/`sync_after_route` in agreement with
-            // what `trapped_focus_node()` itself would now report.
-            self.canonicalize_cascade_dismissal_triggers();
+            // Review, this round: `trap_focus` above only updates when a
+            // *surviving* entry owns `node` — right for `trap_focus`
+            // itself, which exists purely to track Tab's position
+            // inside whatever's still open, but wrong for the queued
+            // `last_dismissed` entry a bound `OverlayBinding::
+            // sync_after_route` reads. `node` is the host's own report
+            // of where focus genuinely is right now, independent of
+            // whether anything still open happens to own it — a plain
+            // page-level control, or the stack now empty outright, are
+            // both exactly as trustworthy as a control a surviving
+            // dialog owns. Queue it directly whenever it's `Some`,
+            // instead of letting `canonicalize_cascade_dismissal_
+            // triggers`'s own `trap_focus`-or-nothing fallback resurrect
+            // the dismissed entry's stale trigger just because nothing
+            // left open happens to claim `node`. Only fall back to that
+            // existing mechanism for `None` (`route_focus_lost`'s own
+            // loop, with no independent destination to prefer).
+            if let Some(n) = node {
+                for (_, trigger) in &mut self.last_dismissed {
+                    *trigger = Some(n);
+                }
+            } else {
+                self.canonicalize_cascade_dismissal_triggers();
+            }
             return dismissed;
         }
         let top = self.modal_stack.top()?;
@@ -3029,6 +3039,39 @@ mod tests {
             Some(Some(b)),
             "a bound OverlayBinding::sync_after_route must also \
              refocus B, not resurrect the popover's own stale trigger A"
+        );
+    }
+
+    #[test]
+    fn notify_focus_moved_dismissing_a_top_level_popover_lands_on_the_real_destination_even_with_the_stack_left_empty(
+    ) {
+        // Review, this round: a top-level popover opened from a plain
+        // page-level button A — nothing else is open, so once it
+        // dismisses, the stack is empty. Reporting that focus moved to
+        // another plain page-level control B (`notify_focus_moved(Some(b))`)
+        // used to only prefer B over A when some *surviving* overlay's
+        // own `owned` set contained it — true for a dialog's own other
+        // control (the sibling test above), but never true here, since
+        // nothing survives to own anything at all. The stale fallback
+        // then queued A as the refocus destination even though B is
+        // exactly where the host already said focus is.
+        let a = NodeId::from_raw(10, 0);
+        let b = NodeId::from_raw(11, 0);
+        let popover = NodeId::from_raw(2, 0);
+        let mut router = InputRouter::new();
+        router.push_overlay_with_trigger(popover, popover_rect(), vec![], DismissOn::popover(), a);
+
+        assert_eq!(router.notify_focus_moved(Some(b)), Some(popover));
+        assert!(
+            router.top_modal().is_none(),
+            "nothing survives the dismissal"
+        );
+        assert_eq!(
+            router.take_dismissed_for(popover),
+            Some(Some(b)),
+            "must refocus B, where focus actually went, not A — the \
+             dismissed popover's own trigger — just because nothing \
+             still open happens to own B"
         );
     }
 

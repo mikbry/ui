@@ -156,10 +156,22 @@ impl OverlayBinding {
     /// still-open overlay above keeps its own Tab-cycle state untouched
     /// either way — only removing the genuinely topmost entry ever
     /// resets that.
+    ///
+    /// `.flatten()`, not `.map(|trigger| trigger.unwrap_or(self.trigger))`
+    /// (review, this round): `remove_overlay_with_trigger`'s own inner
+    /// `None` means the router already cleared this entry's trigger
+    /// because the control it named was removed along with a parent
+    /// entry (a submenu's trigger sitting inside a parent menu item,
+    /// with the parent closed directly while the submenu stayed open)
+    /// — falling back to `self.trigger`, this binding's own separately
+    /// recorded copy of that exact same now-vanished control, silently
+    /// resurrected it, defeating that cleanup. `self.trigger` otherwise
+    /// never differs from the router's own entry.trigger anyway
+    /// ([`Self::open`] always pushes `Some(self.trigger)`), so
+    /// flattening changes nothing in the ordinary case and correctly
+    /// reports no refocus destination in the dangling one.
     pub fn sync_after_close(&self, router: &mut InputRouter) -> Option<NodeId> {
-        router
-            .remove_overlay_with_trigger(self.node)
-            .map(|trigger| trigger.unwrap_or(self.trigger))
+        router.remove_overlay_with_trigger(self.node).flatten()
     }
 
     /// Forwards `key` into an already-open `menu`, then syncs a
@@ -694,6 +706,40 @@ mod tests {
             router.top_modal().is_none(),
             "nothing left open — A's removal didn't just hide behind B"
         );
+    }
+
+    #[test]
+    fn sync_after_close_does_not_resurrect_a_vanished_parent_item_as_the_childs_refocus_target() {
+        // Review, this round: a submenu (child) opened from its own
+        // parent menu's item. The parent closes directly (`A.
+        // sync_after_close()`, not a pop) while the submenu stays open
+        // above it — `remove_overlay_with_trigger` already clears the
+        // submenu's own router entry trigger since the item it named
+        // is gone along with its container. This binding's own
+        // `sync_after_close` used to fall back to `self.trigger`, its
+        // own separately-recorded copy of that exact same vanished
+        // item, resurrecting it as the refocus destination anyway.
+        let item = NodeId::from_raw(20, 0);
+        let mut router = InputRouter::new();
+        let parent = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(99, 0));
+        let child = OverlayBinding::new(NodeId::from_raw(2, 0), item);
+        parent.open(&mut router, rect(), vec![item]);
+        child.open(&mut router, rect(), vec![]);
+
+        assert_eq!(
+            parent.sync_after_close(&mut router),
+            Some(NodeId::from_raw(99, 0)),
+            "the parent's own entry is removed by identity"
+        );
+
+        assert_eq!(
+            child.sync_after_close(&mut router),
+            None,
+            "the parent's own item is gone along with it — nowhere \
+             valid to land focus, not this binding's own stale copy of \
+             that trigger"
+        );
+        assert!(router.top_modal().is_none());
     }
 
     #[test]

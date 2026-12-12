@@ -654,12 +654,25 @@ impl OverlayBinding {
                     refocus: None,
                 };
             }
+            // Review, this round: `entry.trigger` is `None` only when
+            // `OverlayStack::remove` has already cleared it because the
+            // control it pointed at was removed along with a parent
+            // entry (a submenu's trigger sitting inside a parent menu
+            // item, with the parent closed directly while the submenu
+            // stayed open) — falling back to `self.trigger`, this
+            // binding's own separately-recorded copy of that exact same
+            // now-vanished control, silently resurrected it, defeating
+            // that cleanup. `self.trigger` otherwise never differs from
+            // `entry.trigger` anyway ([`Self::open`] always pushes
+            // `Some(self.trigger)`), so dropping the fallback changes
+            // nothing in the ordinary case and reports no refocus
+            // destination, correctly, in the dangling one.
             let refocus = stack.pop().and_then(|entry| entry.trigger);
             menu.close();
             return KeyOutcome {
                 consumed: true,
                 confirmed: None,
-                refocus: refocus.or(Some(self.trigger)),
+                refocus,
             };
         }
 
@@ -718,10 +731,14 @@ impl OverlayBinding {
                 // land anywhere more specific *inside* that modal, so the
                 // very next Tab is simply that modal's own trap to
                 // decide, same as if it had been topmost from the start.
+                // `refocus.or(Some(self.trigger))` used to fall back to
+                // this binding's own separately-recorded trigger — the
+                // same dangling-reference hazard as the Escape branch
+                // above, for the same reason (review, this round).
                 return KeyOutcome {
                     consumed: stack.has_modal(),
                     confirmed: None,
-                    refocus: refocus.or(Some(self.trigger)),
+                    refocus,
                 };
             }
             // Opted out of focus-loss dismissal (not reachable through
@@ -797,14 +814,16 @@ impl OverlayBinding {
         } else {
             None
         };
+        // `.unwrap_or(self.trigger)` used to resurrect this binding's
+        // own separately-recorded trigger whenever `entry.trigger` was
+        // `None` — the same dangling-reference hazard the Escape/Tab
+        // branches above have, for the same reason (review, this
+        // round): `OverlayStack::remove` only ever clears `entry.
+        // trigger` because the control it named is genuinely gone.
         KeyOutcome {
             consumed: true,
             confirmed,
-            refocus: Some(
-                popped
-                    .and_then(|entry| entry.trigger)
-                    .unwrap_or(self.trigger),
-            ),
+            refocus: popped.and_then(|entry| entry.trigger),
         }
     }
 }
@@ -1472,6 +1491,105 @@ mod tests {
         assert_eq!(outcome.confirmed, Some(2));
         assert_eq!(outcome.refocus, Some(node(5)));
         assert!(!menu.is_open());
+        assert!(stack.is_empty());
+    }
+
+    /// Shared setup for the three regression tests below (review, this
+    /// round): pushes a parent menu with one item (`item`) and returns
+    /// an unopened submenu binding whose own trigger *is* that item.
+    /// Each test still opens the submenu and removes the parent itself
+    /// — by identity, not by popping — so `OverlayStack::remove`
+    /// clears the submenu's own `OverlayEntry::trigger` (since `item`
+    /// is gone along with its container) right before exercising
+    /// whichever of `OverlayBinding`'s own dismissal paths that test
+    /// checks, instead of falling back to the binding's own
+    /// separately-recorded copy of that same vanished trigger.
+    fn parent_removed_leaving_an_open_child_with_a_vanished_trigger(
+    ) -> (OverlayStack, OverlayBinding, impl OverlayMenu) {
+        let item = node(20);
+        let mut stack = OverlayStack::new();
+        let mut parent_menu = fake_menu();
+        let parent = OverlayBinding::new(node(1), node(99));
+        parent.open(
+            &mut stack,
+            &mut parent_menu,
+            rect(0.0, 0.0, 10.0, 10.0),
+            vec![item],
+        );
+
+        let child_menu = fake_menu();
+        let child = OverlayBinding::new(node(2), item);
+        (stack, child, child_menu)
+    }
+
+    #[test]
+    fn handle_key_escape_does_not_resurrect_a_vanished_parent_item_as_the_childs_refocus_target() {
+        let (mut stack, child, mut child_menu) =
+            parent_removed_leaving_an_open_child_with_a_vanished_trigger();
+        child.open(
+            &mut stack,
+            &mut child_menu,
+            rect(0.0, 0.0, 10.0, 10.0),
+            vec![],
+        );
+        stack.remove(node(1));
+
+        let outcome = child.handle_key(&mut stack, &mut child_menu, Key::Escape);
+        assert!(outcome.consumed);
+        assert_eq!(
+            outcome.refocus, None,
+            "the parent's own item is gone along with it — nowhere \
+             valid to land focus, not this binding's own stale copy of \
+             that trigger"
+        );
+        assert!(!child_menu.is_open());
+        assert!(stack.is_empty());
+    }
+
+    #[test]
+    fn handle_key_tab_does_not_resurrect_a_vanished_parent_item_as_the_childs_refocus_target() {
+        let (mut stack, child, mut child_menu) =
+            parent_removed_leaving_an_open_child_with_a_vanished_trigger();
+        child.open(
+            &mut stack,
+            &mut child_menu,
+            rect(0.0, 0.0, 10.0, 10.0),
+            vec![],
+        );
+        stack.remove(node(1));
+
+        let outcome = child.handle_key(&mut stack, &mut child_menu, Key::Tab);
+        assert_eq!(
+            outcome.refocus, None,
+            "the parent's own item is gone along with it — nowhere \
+             valid to land focus, not this binding's own stale copy of \
+             that trigger"
+        );
+        assert!(!child_menu.is_open());
+        assert!(stack.is_empty());
+    }
+
+    #[test]
+    fn confirm_key_does_not_resurrect_a_vanished_parent_item_as_the_childs_refocus_target() {
+        let (mut stack, child, mut child_menu) =
+            parent_removed_leaving_an_open_child_with_a_vanished_trigger();
+        child.open(
+            &mut stack,
+            &mut child_menu,
+            rect(0.0, 0.0, 10.0, 10.0),
+            vec![],
+        );
+        stack.remove(node(1));
+
+        let outcome = child.handle_key(&mut stack, &mut child_menu, Key::Enter);
+        assert!(outcome.consumed);
+        assert_eq!(
+            outcome.refocus, None,
+            "the parent's own item is gone along with it — nowhere \
+             valid to land focus, not this binding's own stale copy of \
+             that trigger"
+        );
+        assert!(!child_menu.is_open());
         assert!(stack.is_empty());
     }
 
