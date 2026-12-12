@@ -2496,12 +2496,8 @@ fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<crate::types::Plac
 /// [`scene_slug_glyphs`]'s own opacity handling. Rotation and uniform scale
 /// are applied by rewriting each path's own `transform` (an arbitrary
 /// [`mikui_vector2d::Affine2`] the encoder honours before placement, #304) —
-/// unlike a pre-encoded Slug glyph blob, these paths are lowered fresh every
-/// frame (`SlugAdapter::prepare_path_paints` → `encode_fill`/`encode_stroke`
-/// → `encode_vector_path`), so there is a real per-frame hook to fold the
-/// node's own rotation straight into the geometry rather than needing a new
-/// adapter capability — see [`rotate_path_transform`]'s own doc for the
-/// derivation.
+/// the adapter keys cached geometry by the resulting path transform. See
+/// [`rotate_path_transform`]'s own doc for the derivation.
 #[cfg(feature = "slug")]
 fn vector_path_paints(
     paths: &[crate::types::PlacedVectorPath],

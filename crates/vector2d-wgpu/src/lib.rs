@@ -25,7 +25,8 @@
 //!
 //! ## What it owns
 //!
-//! - [`SlugAdapter`] — the render pipeline, bind-group layout, and WGSL.
+//! - [`SlugAdapter`] — the render pipeline, bind-group layout, WGSL, and
+//!   bounded geometry cache.
 //! - [`PlacedSlugGlyph`] — a pre-encoded glyph blob plus its on-screen placement
 //!   (pen origin, pixels-per-font-unit scale, fill colour).
 //! - [`PlacedVectorPath`] / [`PlacedStroke`] — an arbitrary `mikui-vector2d`
@@ -57,16 +58,15 @@
 //! emits a non-zero-wound outline regardless of the centreline's own fill
 //! rule — see that function's docs for why) and then encoded the same way.
 //! Both produce a [`SlugGlyph`] that flows through the identical
-//! pack/upload/draw path as a glyph blob (the glyph lane itself stays
-//! non-zero/identity-only, so it is byte-identical to before), and the two
-//! path lanes share every downstream GPU record. `SlugGlyph::fill_rule`
+//! packing and draw code as a glyph blob. Each draw packs its own placements
+//! and paint and shares resident curve, band, and index streams. `SlugGlyph::fill_rule`
 //! carries the winding rule down into each packed `Glyph`'s `fill_rule`
 //! field, which `slug.wgsl`'s `calc_coverage` reads to choose non-zero vs.
 //! even-odd coverage — the only place either rule is actually rasterized;
 //! everything upstream of the GPU (this crate's `pack`, `mikui-vector2d`'s
 //! encoders) is rule-agnostic geometry.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
@@ -78,7 +78,9 @@ pub use mikui_vector2d::{
 
 use mikui_vector2d::{encode_vector_path, stroke_to_fill, SlugConfig};
 
+mod geometry;
 mod gradient;
+pub use geometry::GeometryCacheStats;
 pub use gradient::{svg_path_paints, GradientUnits, PlacedGradientPath};
 
 /// Half a *physical* pixel, expressed in font units via a glyph's own
@@ -268,74 +270,41 @@ fn default_path_config() -> SlugConfig {
     SlugConfig::new(8, 8, 1)
 }
 
-/// Encode a placed fill into a drawable [`PlacedSlugGlyph`], or `None` when the
-/// path carries no drawable geometry (empty or non-finite) so it is skipped.
-fn encode_fill(placed: &PlacedVectorPath) -> Option<PlacedSlugGlyph> {
-    encode_placed_path(
-        &placed.path,
-        None,
-        placed.origin_px,
-        placed.scale_px_per_unit,
-        placed.color,
-    )
-}
-
-/// Expand a placed stroke to a fill outline and encode it, or skip it if empty.
-fn encode_stroke(placed: &PlacedStroke) -> Option<PlacedSlugGlyph> {
-    encode_placed_path(
-        &placed.path,
-        Some(&placed.stroke),
-        placed.origin_px,
-        placed.scale_px_per_unit,
-        placed.color,
-    )
-}
-
-fn encode_placed_path(
-    path: &VectorPath,
-    stroke: Option<&Stroke>,
-    origin_px: [f32; 2],
-    scale_px_per_unit: f32,
-    color: [f32; 4],
-) -> Option<PlacedSlugGlyph> {
+fn encode_path(path: &VectorPath, stroke: Option<&Stroke>) -> Option<Arc<SlugGlyph>> {
     let outline = stroke.map(|stroke| stroke_to_fill(path, stroke));
-    let glyph =
-        encode_vector_path(outline.as_ref().unwrap_or(path), &default_path_config()).ok()?;
-    Some(PlacedSlugGlyph {
-        blob: Arc::new(glyph),
-        origin_px,
-        scale_px_per_unit,
-        color,
-        // Paths opt out of text snapping. Their transform (including any
-        // rotation) is already baked into the coverage geometry.
-        cap_height_px: f32::INFINITY,
-        snap_pen_x: false,
-        snap_baseline: false,
-        rotation: 0.0,
-    })
+    encode_vector_path(outline.as_ref().unwrap_or(path), &default_path_config())
+        .ok()
+        .map(Arc::new)
 }
 
-fn pack_path_paints(paints: &[PathPaint], device_pixel_ratio: f32) -> PackedSlug {
-    let placed = paints.iter().filter_map(|paint| match paint {
-        PathPaint::Fill(fill) => Some((encode_fill(fill)?, None)),
-        PathPaint::Stroke(stroke) => Some((encode_stroke(stroke)?, None)),
-        PathPaint::Gradient(gradient) => {
-            let mapped = gradient.map_gradient()?;
-            let glyph = encode_placed_path(
-                &gradient.path,
-                gradient.stroke.as_ref(),
-                gradient.origin_px,
-                gradient.scale_px_per_unit,
-                [0.0; 4],
-            )?;
-            Some((glyph, Some(mapped)))
-        }
-    });
-    let mut packed = PackedSlug::default();
-    for (glyph, gradient) in placed {
-        packed.push_glyph(&glyph, device_pixel_ratio, gradient);
-    }
-    packed
+#[cfg(test)]
+fn encode_fill(fill: &PlacedVectorPath) -> Option<PlacedSlugGlyph> {
+    geometry::PathCache::default()
+        .place([geometry::PathPlacement::from(fill)])
+        .pop()
+        .map(|(glyph, _)| glyph)
+}
+
+#[cfg(test)]
+fn encode_stroke(stroke: &PlacedStroke) -> Option<PlacedSlugGlyph> {
+    geometry::PathCache::default()
+        .place([geometry::PathPlacement::from(stroke)])
+        .pop()
+        .map(|(glyph, _)| glyph)
+}
+
+#[cfg(test)]
+fn pack_path_paints(paints: &[PathPaint], dpr: f32) -> geometry::Batch {
+    let placed = geometry::PathCache::default().place(
+        paints
+            .iter()
+            .filter_map(geometry::PathPlacement::from_paint),
+    );
+    geometry::Batch::pack(
+        placed.iter().map(|(glyph, paint)| (glyph, *paint)),
+        dpr,
+        None,
+    )
 }
 
 /// GPU curve record matching the WGSL `Curve` struct (std430): three `vec2`s,
@@ -414,79 +383,20 @@ pub(crate) struct GpuViewport {
     _pad: [f32; 2],
 }
 
-/// CPU-packed buffers for one Slug frame. Kept separate from GPU upload so the
-/// packing contract is unit-testable without a device.
-#[derive(Debug, Default, PartialEq)]
-pub(crate) struct PackedSlug {
-    curves: Vec<GpuCurve>,
-    bands: Vec<GpuBand>,
-    indices: Vec<u32>,
-    glyphs: Vec<GpuGlyph>,
+#[cfg(test)]
+fn pack(glyphs: &[PlacedSlugGlyph], dpr: f32) -> geometry::Batch {
+    geometry::Batch::pack(glyphs.iter().map(|glyph| (glyph, None)), dpr, None)
 }
 
-/// Pack placed glyphs into shared GPU buffers. Glyphs with no curves are
-/// skipped (they would emit an empty quad). Returns the flat curve/band/index
-/// streams plus one [`GpuGlyph`] instance per drawable glyph. `device_pixel_ratio`
-/// is the frame's physical-pixels-per-logical-pixel ratio (`1.0` when the
-/// caller's pixel space has no logical/physical split) — see
-/// [`half_pixel_dilation_units`].
-pub(crate) fn pack(glyphs: &[PlacedSlugGlyph], device_pixel_ratio: f32) -> PackedSlug {
-    let mut packed = PackedSlug::default();
-    for placed in glyphs {
-        packed.push_glyph(placed, device_pixel_ratio, None);
-    }
-    packed
-}
-
-impl PackedSlug {
-    fn push_glyph(
-        &mut self,
+impl GpuGlyph {
+    fn new(
         placed: &PlacedSlugGlyph,
         device_pixel_ratio: f32,
-        gradient: Option<gradient::MappedGradient<'_>>,
-    ) {
+        start: geometry::GeometrySize,
+        gradient_base: u32,
+    ) -> Self {
         let blob = placed.blob.as_ref();
-        if blob.curves.is_empty() {
-            return;
-        }
         let scale = placed.scale_px_per_unit.max(f32::EPSILON);
-        let curve_base = self.curves.len() as u32;
-        let band_base = self.bands.len() as u32;
-        let index_base = self.indices.len() as u32;
-
-        for c in &blob.curves {
-            self.curves.push(GpuCurve {
-                p0: [c.p0.x, c.p0.y],
-                p1: [c.p1.x, c.p1.y],
-                p2: [c.p2.x, c.p2.y],
-            });
-        }
-        for band in &blob.horizontal_bands {
-            self.bands.push(GpuBand {
-                lower: band.lower,
-                upper: band.upper,
-                first_curve: band.first_curve,
-                curve_count: band.curve_count,
-            });
-        }
-        self.indices
-            .extend_from_slice(&blob.horizontal_curve_indices);
-
-        // Vertical bands + their curve-index stream follow immediately after
-        // the horizontal ones in the same shared buffers (#157 Phase 1): one
-        // extra base offset per glyph, no new GPU bindings.
-        let vband_base = self.bands.len() as u32;
-        let vindex_base = self.indices.len() as u32;
-        for band in &blob.vertical_bands {
-            self.bands.push(GpuBand {
-                lower: band.lower,
-                upper: band.upper,
-                first_curve: band.first_curve,
-                curve_count: band.curve_count,
-            });
-        }
-        self.indices.extend_from_slice(&blob.vertical_curve_indices);
-
         // Dilated screen quad: expand the font-unit bounds by half a
         // *physical* pixel's worth of font units *before* projecting to
         // pixels (see `half_pixel_dilation_units`). Font units are y-up;
@@ -579,35 +489,33 @@ impl PackedSlug {
             bottom = bottom.max(sy);
         }
 
-        let gradient_base = gradient.map_or(0, |gradient| gradient.pack(&mut self.indices));
-        self.glyphs.push(GpuGlyph {
+        Self {
             color: placed.color,
             quad_min: [left, top],
             quad_max: [right, bottom],
             origin_px: [ox, oy],
             params: [scale, placed.rotation],
-            curve_base,
-            band_base,
+            curve_base: start.curves as u32,
+            band_base: start.bands as u32,
             band_count: blob.horizontal_bands.len() as u32,
-            index_base,
+            index_base: start.indices as u32,
             bounds_min: [blob.bounds.x_min, blob.bounds.y_min],
             bounds_max: [blob.bounds.x_max, blob.bounds.y_max],
-            vband_base,
+            vband_base: (start.bands + blob.horizontal_bands.len()) as u32,
             vband_count: blob.vertical_bands.len() as u32,
-            vindex_base,
+            vindex_base: (start.indices + blob.horizontal_curve_indices.len()) as u32,
             fill_rule: fill_rule_code(blob.fill_rule),
             gradient_base,
             _pad: [0; 3],
-        });
+        }
     }
 }
 
 /// Native WGPU adapter that renders `mikui-vector2d` Slug glyph blobs.
 ///
-/// Owns only the pipeline + bind-group layout. It holds no device, queue,
-/// surface, or per-frame buffers — those are borrowed at [`prepare`] time and
-/// the resulting [`PreparedSlug`] is handed back for the caller to [`draw`]
-/// inside its own render pass.
+/// Owns the pipeline and resident geometry cache. The caller supplies the
+/// device and queue at preparation time and records each [`PreparedSlug`]
+/// in its own render pass.
 ///
 /// [`prepare`]: SlugAdapter::prepare
 /// [`draw`]: SlugAdapter::draw
@@ -615,6 +523,7 @@ impl PackedSlug {
 pub struct SlugAdapter {
     pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
+    geometry: Mutex<geometry::GeometryCache>,
     /// The #511 (`mikui-wgpu`) rounded-clip-mask-aware pipeline, present
     /// only when this adapter was built via
     /// [`Self::with_fragment_entry_point_clip_masked`] — `None` for every
@@ -718,6 +627,7 @@ impl SlugAdapter {
             pipeline,
             bind_group_layout,
             clip_masked_pipeline: None,
+            geometry: Mutex::default(),
         }
     }
 
@@ -812,7 +722,13 @@ impl SlugAdapter {
         device_pixel_ratio: f32,
         glyphs: &[PlacedSlugGlyph],
     ) -> Option<PreparedSlug> {
-        self.prepare_packed(device, queue, viewport_px, pack(glyphs, device_pixel_ratio))
+        let batch = self.geometry.lock().unwrap().prepare(
+            device,
+            queue,
+            device_pixel_ratio,
+            glyphs.iter().map(|g| (g, None)),
+        );
+        self.prepare_batch(device, viewport_px, batch)
     }
 
     /// Encode and prepare arbitrary [`VectorPath`] fills and [`PlacedStroke`]s
@@ -844,17 +760,20 @@ impl SlugAdapter {
         fills: &[PlacedVectorPath],
         strokes: &[PlacedStroke],
     ) -> Option<PreparedSlug> {
-        let placed: Vec<PlacedSlugGlyph> = fills
-            .iter()
-            .filter_map(encode_fill)
-            .chain(strokes.iter().filter_map(encode_stroke))
-            .collect();
-        self.prepare_packed(
+        let mut cache = self.geometry.lock().unwrap();
+        let placed = cache.paths.place(
+            fills
+                .iter()
+                .map(geometry::PathPlacement::from)
+                .chain(strokes.iter().map(geometry::PathPlacement::from)),
+        );
+        let batch = cache.prepare(
             device,
             queue,
-            viewport_px,
-            pack(&placed, device_pixel_ratio),
-        )
+            device_pixel_ratio,
+            placed.iter().map(|(glyph, gradient)| (glyph, *gradient)),
+        );
+        self.prepare_batch(device, viewport_px, batch)
     }
 
     /// Encode and prepare an ordered mix of solid and gradient fills and
@@ -872,29 +791,40 @@ impl SlugAdapter {
         device_pixel_ratio: f32,
         paints: &[PathPaint],
     ) -> Option<PreparedSlug> {
-        self.prepare_packed(
+        let mut cache = self.geometry.lock().unwrap();
+        let placed = cache.paths.place(
+            paints
+                .iter()
+                .filter_map(geometry::PathPlacement::from_paint),
+        );
+        let batch = cache.prepare(
             device,
             queue,
-            viewport_px,
-            pack_path_paints(paints, device_pixel_ratio),
-        )
+            device_pixel_ratio,
+            placed.iter().map(|(glyph, gradient)| (glyph, *gradient)),
+        );
+        self.prepare_batch(device, viewport_px, batch)
     }
 
-    /// Upload already-packed records into a [`PreparedSlug`]. Shared by
-    /// [`prepare`](Self::prepare) and [`prepare_paths`](Self::prepare_paths) so
-    /// every lane hits the same buffer/bind-group path. Returns `None` when the
-    /// pack is empty.
-    fn prepare_packed(
+    /// Retained path and GPU arena usage, excluding transient draw buffers
+    /// and older arenas still owned by callers or in flight.
+    pub fn geometry_cache_stats(&self) -> GeometryCacheStats {
+        self.geometry.lock().unwrap().stats()
+    }
+
+    fn prepare_batch(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         viewport_px: [f32; 2],
-        packed: PackedSlug,
+        batch: Option<geometry::UploadedBatch>,
     ) -> Option<PreparedSlug> {
-        if packed.glyphs.is_empty() {
-            return None;
-        }
-
+        let geometry::UploadedBatch {
+            geometry,
+            mut glyphs,
+            paint,
+            uploaded_bytes,
+            resident,
+        } = batch?;
         let viewport = GpuViewport {
             size: viewport_px,
             _pad: [0.0, 0.0],
@@ -905,12 +835,25 @@ impl SlugAdapter {
             usage: wgpu::BufferUsages::UNIFORM,
         });
 
-        // Storage bindings reject zero-length buffers, so each stream is padded
-        // to at least one element. `glyphs` is already non-empty here.
-        let curves = storage_buffer(device, "Slug Curves", &pad_one(packed.curves));
-        let bands = storage_buffer(device, "Slug Bands", &pad_one(packed.bands));
-        let indices = storage_buffer(device, "Slug Indices", &pad_one(packed.indices));
-        let glyph_buffer = storage_buffer(device, "Slug Glyphs", &packed.glyphs);
+        let instance_count = glyphs.len() as u32;
+        // The frame storage binding holds glyphs followed by paint words.
+        let glyph_buffer = if paint.is_empty() {
+            storage_buffer(device, "Slug Instances and Paint", &glyphs)
+        } else {
+            let paint_start = glyphs.len() * geometry::GLYPH_WORDS;
+            for glyph in &mut glyphs {
+                if glyph.gradient_base != 0 {
+                    glyph.gradient_base += paint_start as u32;
+                }
+            }
+            let mut words = Vec::with_capacity((paint_start + paint.len()).next_multiple_of(4));
+            words.extend_from_slice(bytemuck::cast_slice(&glyphs));
+            words.extend_from_slice(&paint);
+            // The shader reads the binding as vec4<u32>.
+            words.resize(words.len().next_multiple_of(4), 0);
+            storage_buffer(device, "Slug Instances and Paint", &words)
+        };
+        let [curves, bands, indices] = geometry;
 
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("mikui-vector2d-wgpu Slug Bind Group"),
@@ -939,26 +882,17 @@ impl SlugAdapter {
             ],
         });
 
-        // The queue handle is part of the borrowed-lifecycle contract even
-        // though `create_buffer_init` performs the upload; touch it so the
-        // signature stays honest and a future staged-upload swap is local.
-        let _ = queue;
-
-        // Sum of all five buffers above — a host building a GPU-memory
-        // estimate (mikui-wgpu's #263) has no other way to see these, since
-        // `_buffers` itself stays private to keep this type a simple
-        // draw-ready handle rather than exposing its internal buffer count
-        // and ordering as part of the public contract.
-        let memory_bytes = viewport_buffer.size()
-            + curves.size()
-            + bands.size()
-            + indices.size()
-            + glyph_buffer.size();
-
         Some(PreparedSlug {
             bind_group,
-            instance_count: packed.glyphs.len() as u32,
-            memory_bytes,
+            instance_count,
+            memory_bytes: viewport_buffer.size()
+                + glyph_buffer.size()
+                + if resident {
+                    0
+                } else {
+                    curves.size() + bands.size() + indices.size()
+                },
+            geometry_uploaded_bytes: uploaded_bytes,
             _buffers: [viewport_buffer, curves, bands, indices, glyph_buffer],
         })
     }
@@ -1000,6 +934,7 @@ pub struct PreparedSlug {
     bind_group: wgpu::BindGroup,
     instance_count: u32,
     memory_bytes: u64,
+    geometry_uploaded_bytes: u64,
     _buffers: [wgpu::Buffer; 5],
 }
 
@@ -1009,11 +944,16 @@ impl PreparedSlug {
         self.instance_count
     }
 
-    /// Total GPU buffer bytes this frame's Slug draw allocated (viewport +
-    /// curves + bands + indices and gradient data + glyph records) — for a host
-    /// building a GPU-memory estimate (mikui-wgpu's #263).
+    /// Transient GPU buffer bytes allocated for this draw, including fallback
+    /// geometry. Add the adapter's resident GPU bytes once across draws.
     pub fn memory_bytes(&self) -> u64 {
         self.memory_bytes
+    }
+
+    /// Actual geometry payload written by this preparation. Excludes instance,
+    /// paint and viewport data, allocation capacity, and storage padding.
+    pub fn geometry_uploaded_bytes(&self) -> u64 {
+        self.geometry_uploaded_bytes
     }
 }
 
@@ -1107,31 +1047,27 @@ mod tests {
         assert_eq!(packed.glyphs.len(), 2, "one instance per glyph");
         // Two glyphs, each with three curves → six curve records, and the
         // second glyph's offsets must follow the first.
-        assert_eq!(packed.curves.len(), 6);
+        assert_eq!(packed.streams.curves.len(), 6);
         assert_eq!(packed.glyphs[0].curve_base, 0);
         assert_eq!(packed.glyphs[1].curve_base, 3);
     }
 
     #[test]
-    fn pack_concatenates_band_and_index_streams_with_per_glyph_bases() {
+    fn pack_shares_geometry_for_repeated_placements() {
         let blob = triangle_blob();
         let single = pack(&[placed(blob.clone())], 1.0);
-        let double = pack(&[placed(blob.clone()), placed(blob.clone())], 1.0);
+        let mut moved = placed(blob.clone());
+        moved.origin_px = [10.0, 20.0];
+        let double = pack(&[placed(blob), moved], 1.0);
 
-        // The second glyph's bases pick up exactly where the first ended.
-        assert_eq!(
-            double.glyphs[1].band_base,
-            single.bands.len() as u32,
-            "band_base follows the first glyph's bands"
-        );
-        assert_eq!(
-            double.glyphs[1].index_base,
-            single.indices.len() as u32,
-            "index_base follows the first glyph's indices"
-        );
-        // The concatenated streams are exactly two copies of the single stream.
-        assert_eq!(double.bands.len(), single.bands.len() * 2);
-        assert_eq!(double.indices.len(), single.indices.len() * 2);
+        assert_eq!(double.glyphs.len(), 2);
+        assert_eq!(double.glyphs[1].curve_base, double.glyphs[0].curve_base);
+        assert_eq!(double.glyphs[1].band_base, double.glyphs[0].band_base);
+        assert_eq!(double.glyphs[1].index_base, double.glyphs[0].index_base);
+        assert_ne!(double.glyphs[1].origin_px, double.glyphs[0].origin_px);
+        assert_eq!(double.streams.curves, single.streams.curves);
+        assert_eq!(double.streams.bands, single.streams.bands);
+        assert_eq!(double.streams.indices, single.streams.indices);
     }
 
     #[test]
@@ -1139,7 +1075,7 @@ mod tests {
         let blob = triangle_blob();
         let packed = pack(&[placed(blob.clone())], 1.0);
         // Curve records are copied 1:1 from the neutral blob (no reinterpretation).
-        for (gpu, src) in packed.curves.iter().zip(blob.curves.iter()) {
+        for (gpu, src) in packed.streams.curves.iter().zip(blob.curves.iter()) {
             assert_eq!(gpu.p0, [src.p0.x, src.p0.y]);
             assert_eq!(gpu.p1, [src.p1.x, src.p1.y]);
             assert_eq!(gpu.p2, [src.p2.x, src.p2.y]);
@@ -1148,12 +1084,15 @@ mod tests {
         // both streams copied 1:1 from the neutral blob (#157 Phase 1).
         let h_index_count = blob.horizontal_curve_indices.len();
         assert_eq!(
-            packed.indices[..h_index_count],
+            packed.streams.indices[..h_index_count],
             blob.horizontal_curve_indices
         );
-        assert_eq!(packed.indices[h_index_count..], blob.vertical_curve_indices);
         assert_eq!(
-            packed.bands.len(),
+            packed.streams.indices[h_index_count..],
+            blob.vertical_curve_indices
+        );
+        assert_eq!(
+            packed.streams.bands.len(),
             blob.horizontal_bands.len() + blob.vertical_bands.len()
         );
         assert_eq!(
@@ -1767,8 +1706,8 @@ mod tests {
         let packed = pack(&[placed], 1.0);
         assert_eq!(packed.glyphs.len(), 1, "one instance for one fill");
         // A triangle flattens to three straight edges (all line sentinels).
-        assert_eq!(packed.curves.len(), 3);
-        for c in &packed.curves {
+        assert_eq!(packed.streams.curves.len(), 3);
+        for c in &packed.streams.curves {
             assert_eq!(
                 c.p1, c.p2,
                 "a straight edge uses the duplicated-endpoint sentinel"
@@ -1845,8 +1784,8 @@ mod tests {
         let packed = pack(&[placed], 1.0);
         assert_eq!(packed.glyphs.len(), 1);
         // A butt-capped line strokes to a rectangle → four straight edges.
-        assert!(!packed.curves.is_empty());
-        assert!(!packed.bands.is_empty());
+        assert!(!packed.streams.curves.is_empty());
+        assert!(!packed.streams.bands.is_empty());
     }
 
     #[test]

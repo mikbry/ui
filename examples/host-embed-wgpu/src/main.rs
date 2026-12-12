@@ -136,18 +136,15 @@
 //!   (`u64::checked_sub`) for a stale/out-of-order pair slipping through
 //!   despite the double-buffered resolve above; treat it as a dropped
 //!   sample for that one frame, not a real negative-duration pass.
-//! - `ui_gpu_mem_bytes` — mikui's own *per-frame transient* GPU allocations
-//!   (not resident memory): `EmbeddedRenderer::last_frame_ui_vertex_bytes`
-//!   (the triangle lane's vertex buffers) plus, under this crate's
-//!   default-on `slug` feature, `EmbeddedRenderer::last_frame_slug_bytes`
-//!   (the Slug lane's viewport + curve/band/index/glyph storage buffers,
-//!   via `mikui_vector2d_wgpu::PreparedSlug::memory_bytes`). Every one of
-//!   these buffers is freed at the end of its frame and a fresh set
-//!   allocated the next — with `desired_maximum_frame_latency: 2`, two or
-//!   three frames' worth can be transiently alive on the GPU at once, so
-//!   actual peak VRAM pressure runs somewhat above a single frame's
-//!   `ui_gpu_mem_bytes` reading. This is still the number #230's 64MB
-//!   UI-memory ceiling is actually about.
+//! - `ui_gpu_mem_bytes` — triangle vertex buffers, transient Slug draw
+//!   buffers, and the active Slug geometry arena counted once. Older arenas
+//!   and transient buffers retained by in-flight frames can increase peak use.
+//! - `slug_prepare_ms` — CPU time inside the Slug adapter, including
+//!   path cache lookups, encoding on misses, uploads, and bind-group creation.
+//! - `slug_geometry_upload_bytes` — actual curve, band, and index payload
+//!   written this frame. Instances, viewport, and gradient paint are separate.
+//! - `slug_geometry_resident_bytes` — active GPU arena allocation,
+//!   including spare capacity. This is already included in `ui_gpu_mem_bytes`.
 //! - `host_gpu_mem_bytes` — this *host's* own static GPU allocations (cube
 //!   vertex buffer, uniform buffer, depth texture) — logged separately so it
 //!   never gets mistaken for UI cost; at 1080p the depth texture alone
@@ -490,6 +487,12 @@ enum GpuTimingStatus {
 /// — see the module doc's "Reading the profiling output" section for
 /// exactly what each brackets.
 struct FrameStats {
+    #[cfg(feature = "slug")]
+    slug_prepare_ms: f64,
+    #[cfg(feature = "slug")]
+    slug_geometry_upload_bytes: u64,
+    #[cfg(feature = "slug")]
+    slug_geometry_resident_bytes: u64,
     cpu_acquire_ms: f64,
     cpu_render_ms: f64,
     cpu_ui_ms: f64,
@@ -891,7 +894,14 @@ impl Gpu {
         let cpu_ui_ms = ui_start.elapsed().as_secs_f64() * 1000.0;
         let ui_vertex_bytes = self.embedded.last_frame_ui_vertex_bytes() as u64;
         #[cfg(feature = "slug")]
-        let ui_gpu_mem_bytes = ui_vertex_bytes + self.embedded.last_frame_slug_bytes() as u64;
+        let slug_geometry_resident_bytes = self
+            .embedded
+            .slug_geometry_cache_stats()
+            .gpu_allocated_bytes;
+        #[cfg(feature = "slug")]
+        let ui_gpu_mem_bytes = ui_vertex_bytes
+            + self.embedded.last_frame_slug_bytes() as u64
+            + slug_geometry_resident_bytes;
         #[cfg(not(feature = "slug"))]
         let ui_gpu_mem_bytes = ui_vertex_bytes;
 
@@ -938,6 +948,12 @@ impl Gpu {
         };
 
         Some(FrameStats {
+            #[cfg(feature = "slug")]
+            slug_prepare_ms: self.embedded.last_frame_slug_prepare_time().as_secs_f64() * 1000.0,
+            #[cfg(feature = "slug")]
+            slug_geometry_upload_bytes: self.embedded.last_frame_slug_geometry_uploaded_bytes(),
+            #[cfg(feature = "slug")]
+            slug_geometry_resident_bytes,
             cpu_acquire_ms,
             cpu_render_ms,
             cpu_ui_ms,
@@ -1008,7 +1024,7 @@ fn fmt_gpu_ms(value: Option<f64>) -> String {
 /// (no I/O), so the `key=value` contract is testable without a GPU or a
 /// captured stdout; [`log_frame_stats`] just prints what this returns.
 fn format_frame_stats(cpu_update_ms: f64, stats: &FrameStats) -> String {
-    match &stats.gpu {
+    let line = match &stats.gpu {
         GpuTimingStatus::Timings(gpu) => format!(
             "frame_stats cpu_update_ms={cpu_update_ms:.3} cpu_acquire_ms={:.3} cpu_render_ms={:.3} cpu_ui_ms={:.3} gpu_cube_ms={} gpu_hud_ms={} gpu_frame_ms={} ui_gpu_mem_bytes={} host_gpu_mem_bytes={}",
             stats.cpu_acquire_ms,
@@ -1036,7 +1052,13 @@ fn format_frame_stats(cpu_update_ms: f64, stats: &FrameStats) -> String {
             stats.ui_gpu_mem_bytes,
             stats.host_gpu_mem_bytes
         ),
-    }
+    };
+    #[cfg(feature = "slug")]
+    let line = format!(
+        "{line} slug_prepare_ms={:.3} slug_geometry_upload_bytes={} slug_geometry_resident_bytes={}",
+        stats.slug_prepare_ms, stats.slug_geometry_upload_bytes, stats.slug_geometry_resident_bytes,
+    );
+    line
 }
 
 /// Print one `frame_stats` line (#263) — see [`format_frame_stats`].
@@ -2305,6 +2327,93 @@ mod tests {
     use super::*;
     use mikui_wgpu::Primitive;
 
+    /// Run with `cargo test --release -p host-embed-wgpu profile_embedded_hud_geometry
+    /// -- --ignored --nocapture` on a machine with a WebGPU adapter.
+    #[cfg(feature = "slug")]
+    #[test]
+    #[ignore = "requires a GPU adapter for HUD profiling"]
+    fn profile_embedded_hud_geometry() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .expect("HUD profiling GPU adapter");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .expect("HUD profiling GPU device");
+        let (width, height) = (1920, 1080);
+        let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Embedded HUD profiling target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = target.create_view(&Default::default());
+        let mut host = HostApp::new();
+        host.hud.overlay = OverlayState::Open;
+        maybe_fire_toast(
+            &mut host.hud.toasts,
+            &mut host.last_toast_at,
+            &mut host.toast_cycle,
+            0.0,
+        );
+        host.hud.navigate_pause_menu(Key::Down);
+        host.hud.update_pause_tooltip(Duration::ZERO, true, false);
+        let scene = build_hud_scene(
+            Size::new(width as f32, height as f32),
+            0.0,
+            &host.hud,
+            &host.theme,
+        );
+        let mut embedded = EmbeddedRenderer::new(&device, format, EmbeddedColorSpace::Linear);
+        embedded.set_slug_font(Some(host.abel_font_id));
+
+        let mut samples = Vec::new();
+        let mut cold_bytes = 0;
+        for frame in 0..61 {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            embedded.render_into(
+                &device,
+                &queue,
+                &mut encoder,
+                &view,
+                (width, height),
+                &scene,
+                &host.text_system,
+            );
+            let elapsed = embedded.last_frame_slug_prepare_time().as_secs_f64() * 1000.0;
+            let uploaded = embedded.last_frame_slug_geometry_uploaded_bytes();
+            queue.submit([encoder.finish()]);
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            if frame == 0 {
+                cold_bytes = uploaded;
+                assert!(cold_bytes > 0);
+                println!(
+                    "HUD cold slug_prepare_ms={elapsed:.4} slug_geometry_upload_bytes={uploaded}"
+                );
+            } else {
+                assert_eq!(uploaded, 0);
+                samples.push(elapsed);
+            }
+        }
+        samples.sort_by(f64::total_cmp);
+        let median = (samples[29] + samples[30]) / 2.0;
+        let stats = embedded.slug_geometry_cache_stats();
+        let info = adapter.get_info();
+        println!(
+            "HUD warm adapter={:?} backend={:?} viewport={width}x{height} samples={} slug_prepare_median_ms={median:.4} slug_geometry_upload_bytes=0 cold_geometry_upload_bytes={cold_bytes} gpu_allocated_bytes={} gpu_used_bytes={} cpu_path_bytes={}",
+            info.name, info.backend, samples.len(), stats.gpu_allocated_bytes, stats.gpu_used_bytes, stats.cpu_path_bytes,
+        );
+    }
+
     #[test]
     fn build_cube_vertices_emits_six_faces_of_two_triangles() {
         let vertices = build_cube_vertices();
@@ -2404,6 +2513,12 @@ mod tests {
 
     fn sample_frame_stats(gpu: GpuTimingStatus) -> FrameStats {
         FrameStats {
+            #[cfg(feature = "slug")]
+            slug_prepare_ms: 0.025,
+            #[cfg(feature = "slug")]
+            slug_geometry_upload_bytes: 2048,
+            #[cfg(feature = "slug")]
+            slug_geometry_resident_bytes: 458752,
             cpu_acquire_ms: 0.001,
             cpu_render_ms: 0.412,
             cpu_ui_ms: 0.183,

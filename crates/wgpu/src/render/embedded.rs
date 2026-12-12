@@ -348,6 +348,10 @@ pub struct EmbeddedRenderer {
     /// exists at all.
     #[cfg(feature = "slug")]
     last_frame_slug_bytes: usize,
+    #[cfg(feature = "slug")]
+    last_frame_slug_geometry_uploaded_bytes: u64,
+    #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+    last_frame_slug_prepare_time: std::time::Duration,
 }
 
 impl EmbeddedRenderer {
@@ -424,6 +428,10 @@ impl EmbeddedRenderer {
             last_frame_ui_vertex_bytes: 0,
             #[cfg(feature = "slug")]
             last_frame_slug_bytes: 0,
+            #[cfg(feature = "slug")]
+            last_frame_slug_geometry_uploaded_bytes: 0,
+            #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+            last_frame_slug_prepare_time: std::time::Duration::ZERO,
         }
     }
 
@@ -456,6 +464,25 @@ impl EmbeddedRenderer {
     #[cfg(feature = "slug")]
     pub fn last_frame_slug_bytes(&self) -> usize {
         self.last_frame_slug_bytes
+    }
+
+    /// Curve, band and index bytes written by Slug preparations on the last frame.
+    #[cfg(feature = "slug")]
+    pub fn last_frame_slug_geometry_uploaded_bytes(&self) -> u64 {
+        self.last_frame_slug_geometry_uploaded_bytes
+    }
+
+    /// CPU time spent inside Slug adapter preparation on the last frame.
+    #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+    pub fn last_frame_slug_prepare_time(&self) -> std::time::Duration {
+        self.last_frame_slug_prepare_time
+    }
+
+    /// Resident cache accounting. Active arena bytes are separate from
+    /// the draw allocations returned by [`Self::last_frame_slug_bytes`].
+    #[cfg(feature = "slug")]
+    pub fn slug_geometry_cache_stats(&self) -> mikui_vector2d_wgpu::GeometryCacheStats {
+        self.slug_adapter.geometry_cache_stats()
     }
 
     /// Select the registered [`FontId`] component text (every widget renders
@@ -616,6 +643,8 @@ impl EmbeddedRenderer {
         #[cfg(not(feature = "slug"))]
         let _ = queue;
 
+        #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+        let mut slug_prepare_time = std::time::Duration::ZERO;
         let (target_width, target_height) = target_size;
         let device_pixel_ratio = target_width as f32 / scene.viewport.width.max(1.0);
         // The clip scissor's own y-axis ratio (#374 review follow-up round
@@ -821,13 +850,20 @@ impl EmbeddedRenderer {
                     #[cfg(feature = "slug")]
                     {
                         let glyphs = scene_slug_glyphs(&primitives[range], transform_stack.last());
-                        if let Some(prepared) = self.slug_adapter.prepare(
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let prepare_start = std::time::Instant::now();
+                        let prepared = self.slug_adapter.prepare(
                             device,
                             queue,
                             [scene.viewport.width, scene.viewport.height],
                             device_pixel_ratio,
                             &glyphs,
-                        ) {
+                        );
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            slug_prepare_time += prepare_start.elapsed();
+                        }
+                        if let Some(prepared) = prepared {
                             let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
                             let mask_bind_group = if mask.is_empty() {
                                 self.noop_clip_mask_bind_group.clone()
@@ -865,13 +901,20 @@ impl EmbeddedRenderer {
                     {
                         let paths = scene_vector_paths(&primitives[range]);
                         let paints = vector_path_paints(&paths, transform_stack.last());
-                        if let Some(prepared) = self.slug_adapter.prepare_path_paints(
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let prepare_start = std::time::Instant::now();
+                        let prepared = self.slug_adapter.prepare_path_paints(
                             device,
                             queue,
                             [scene.viewport.width, scene.viewport.height],
                             device_pixel_ratio,
                             &paints,
-                        ) {
+                        );
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            slug_prepare_time += prepare_start.elapsed();
+                        }
+                        if let Some(prepared) = prepared {
                             let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
                             let mask_bind_group = if mask.is_empty() {
                                 self.noop_clip_mask_bind_group.clone()
@@ -996,15 +1039,21 @@ impl EmbeddedRenderer {
         self.last_frame_ui_vertex_bytes = ui_vertex_bytes;
         #[cfg(feature = "slug")]
         {
-            self.last_frame_slug_bytes = lane_draws
-                .iter()
-                .map(|draw| match draw {
-                    LaneDraw::Triangles { .. }
-                    | LaneDraw::Shadow { .. }
-                    | LaneDraw::Image { .. } => 0,
-                    LaneDraw::Slug(prepared, _, _) => prepared.memory_bytes() as usize,
-                })
+            let slug_draws = lane_draws.iter().filter_map(|draw| match draw {
+                LaneDraw::Slug(prepared, _, _) => Some(prepared),
+                _ => None,
+            });
+            self.last_frame_slug_bytes = slug_draws
+                .clone()
+                .map(|draw| draw.memory_bytes() as usize)
                 .sum();
+            self.last_frame_slug_geometry_uploaded_bytes =
+                slug_draws.map(|draw| draw.geometry_uploaded_bytes()).sum();
+        }
+
+        #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+        {
+            self.last_frame_slug_prepare_time = slug_prepare_time;
         }
 
         // A caller with no `timestamp_writes` keeps the original behavior:
@@ -2183,10 +2232,28 @@ mod tests {
                 );
                 host.queue().submit(Some(encoder.finish()));
 
-                assert!(
-                    embedded.last_frame_slug_bytes() > 0,
-                    "a drawn Slug glyph must allocate Slug-lane GPU buffer bytes"
+                assert!(embedded.last_frame_slug_bytes() > 0);
+                assert_eq!(
+                    embedded.last_frame_slug_geometry_uploaded_bytes(),
+                    4 * 24 + 2 * 16 + 4 * 4
                 );
+                let cold = host.read_rgba().unwrap();
+                let resident = embedded.slug_geometry_cache_stats();
+                host.clear(wgpu::Color::BLACK);
+                let mut encoder = host.device().create_command_encoder(&Default::default());
+                embedded.render_into(
+                    host.device(),
+                    host.queue(),
+                    &mut encoder,
+                    host.view(),
+                    (size, size),
+                    &scene,
+                    &BitmapTextSystem::new(),
+                );
+                host.queue().submit([encoder.finish()]);
+                assert_eq!(embedded.last_frame_slug_geometry_uploaded_bytes(), 0);
+                assert_eq!(embedded.slug_geometry_cache_stats(), resident);
+                assert_eq!(host.read_rgba().unwrap(), cold);
             }
 
             #[test]
