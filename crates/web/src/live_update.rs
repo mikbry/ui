@@ -1,28 +1,34 @@
 //! Narrow retained DOM updates for ordinary [`crate::Mikui::mount`] owners.
 //!
-//! This slice of #296 patches plain leaf Text content explicitly. It does
-//! not subscribe to arbitrary tree mutations or acknowledge the whole tree's
+//! This slice of #296 patches plain leaf Text and permutes mounted siblings
+//! explicitly. It does not subscribe to arbitrary tree mutations or acknowledge the whole tree's
 //! dirty bit. Worker delivery (#272), themes (#204), and custom component
 //! projections (#597) keep their own contracts.
 
-use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_runtime::{diff_keyed, AppTree, DiffOp, NodeId, NodeKind};
 use std::cell::{Ref, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 use std::rc::Rc;
+use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 use web_sys::Element;
 
-type TextTargets = HashMap<NodeId, Element>;
+#[derive(Default)]
+pub(crate) struct DomTargets {
+    text: HashMap<NodeId, Element>,
+    nodes: HashMap<NodeId, Element>,
+}
 
 struct Capture {
     owner: Rc<RefCell<AppTree>>,
-    targets: TextTargets,
+    targets: DomTargets,
 }
 
 thread_local! {
     // Synchronous render instrumentation only; action dispatch never consults
     // this capture. Nested mounts restore the outer capture on exit.
-    static TEXT_TARGETS: RefCell<Option<Capture>> = const { RefCell::new(None) };
+    static DOM_TARGETS: RefCell<Option<Capture>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn record_plain_text(
@@ -32,38 +38,111 @@ pub(crate) fn record_plain_text(
     element: &Element,
 ) {
     if tree.get(id).is_some_and(|node| node.children.is_empty()) && tree.rich_text(id).is_none() {
-        TEXT_TARGETS.with_borrow_mut(|targets| {
+        DOM_TARGETS.with_borrow_mut(|targets| {
             if let Some(capture) = targets {
                 if Rc::ptr_eq(&capture.owner, owner) {
-                    capture.targets.insert(id, element.clone());
+                    capture.targets.text.insert(id, element.clone());
                 }
             }
         });
     }
 }
 
-pub(crate) fn capture_text_targets<T>(
+/// Bind the actual result of creation, never a later positional DOM lookup.
+pub(crate) fn record_node(owner: &Rc<RefCell<AppTree>>, id: NodeId, element: &Element) {
+    DOM_TARGETS.with_borrow_mut(|targets| {
+        if let Some(capture) = targets {
+            if Rc::ptr_eq(&capture.owner, owner) {
+                capture.targets.nodes.insert(id, element.clone());
+            }
+        }
+    });
+}
+
+pub(crate) fn capture_targets<T>(
     owner: &Rc<RefCell<AppTree>>,
     render: impl FnOnce() -> T,
-) -> (T, TextTargets) {
+) -> (T, DomTargets) {
     struct Restore(Option<Capture>);
     impl Drop for Restore {
         fn drop(&mut self) {
-            TEXT_TARGETS.with(|targets| targets.replace(self.0.take()));
+            DOM_TARGETS.with(|targets| targets.replace(self.0.take()));
         }
     }
-    let _restore = Restore(TEXT_TARGETS.with(|targets| {
+    let _restore = Restore(DOM_TARGETS.with(|targets| {
         targets.replace(Some(Capture {
             owner: owner.clone(),
-            targets: HashMap::new(),
+            targets: DomTargets::default(),
         }))
     }));
     let result = render();
-    let targets = TEXT_TARGETS
+    let targets = DOM_TARGETS
         .with(|targets| targets.take())
         .map(|capture| capture.targets)
         .unwrap_or_default();
     (result, targets)
+}
+
+/// The supported same-parent permutation level. Neither level inserts,
+/// removes, reparents, or reconciles arbitrary props.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DomReorderLevel {
+    /// All children of the mount's runtime root (the mount wrapper).
+    Root,
+    /// All children of an ordinary View, including retained View subtrees.
+    View,
+}
+
+/// A retained-operation error. Preflight validation failures occur before writes.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum DomUpdateError {
+    #[error("mounted tree is already borrowed")]
+    Busy,
+    #[error("stale or missing node: {0:?}")]
+    MissingNode(NodeId),
+    #[error("unsupported reorder scope: {0:?}")]
+    UnsupportedScope(NodeId),
+    #[error("keys must uniquely cover every current child")]
+    InvalidKeys,
+    #[error("DOM binding is detached, replaced, or out of order: {0:?}")]
+    StaleBinding(NodeId),
+    #[error("browser lacks state-preserving Element.moveBefore")]
+    MoveBeforeUnavailable,
+    #[error("DOM operation failed: {0:?}")]
+    Dom(JsValue),
+}
+
+impl From<DomUpdateError> for JsValue {
+    fn from(error: DomUpdateError) -> Self {
+        JsValue::from_str(&error.to_string())
+    }
+}
+
+/// Creation-time key association for a complete mounted sibling list.
+/// Keys are local to this handle and cannot be rebound during reorder.
+/// The borrowed mount owns every element and listener; dropping this key
+/// association does not dispose children.
+pub struct DomKeyedChildren<'a, K> {
+    mount: &'a DomMount,
+    parent: NodeId,
+    bindings: HashMap<K, NodeId>,
+}
+
+impl<K: Eq + Hash + Clone> DomKeyedChildren<'_, K> {
+    /// Permute the bound keys, retaining each key's actual DOM subtree.
+    pub fn reorder(&self, keys: &[K]) -> Result<bool, DomUpdateError> {
+        let order: Result<Vec<_>, _> = keys
+            .iter()
+            .map(|key| {
+                self.bindings
+                    .get(key)
+                    .copied()
+                    .ok_or(DomUpdateError::InvalidKeys)
+            })
+            .collect();
+        self.mount.reorder_children(self.parent, &order?)
+    }
 }
 
 /// A mounted ordinary DOM tree, returned by [`crate::Mikui::mount`].
@@ -75,20 +154,16 @@ pub(crate) fn capture_text_targets<T>(
 pub struct DomMount {
     owner: Rc<RefCell<AppTree>>,
     wrapper: Element,
-    text_targets: TextTargets,
+    targets: DomTargets,
     dispose_on_drop: bool,
 }
 
 impl DomMount {
-    pub(crate) fn new(
-        owner: Rc<RefCell<AppTree>>,
-        wrapper: Element,
-        text_targets: TextTargets,
-    ) -> Self {
+    pub(crate) fn new(owner: Rc<RefCell<AppTree>>, wrapper: Element, targets: DomTargets) -> Self {
         Self {
             owner,
             wrapper,
-            text_targets,
+            targets,
             dispose_on_drop: true,
         }
     }
@@ -111,7 +186,10 @@ impl DomMount {
     /// retained. This explicit update does not clear unrelated pending dirty
     /// state or rebuild custom component projections.
     pub fn set_text(&self, id: NodeId, content: &str) -> Result<bool, JsValue> {
-        let mut tree = self.owner.borrow_mut();
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| JsValue::from(DomUpdateError::Busy))?;
         let node = tree
             .get(id)
             .ok_or_else(|| JsValue::from_str("Text update target is stale or missing"))?;
@@ -124,7 +202,8 @@ impl DomMount {
             ));
         }
         let element = self
-            .text_targets
+            .targets
+            .text
             .get(&id)
             .filter(|element| self.wrapper.is_connected() && self.wrapper.contains(Some(element)))
             .ok_or_else(|| JsValue::from_str("Text update target is no longer mounted"))?;
@@ -133,6 +212,182 @@ impl DomMount {
             element.set_text_content(Some(content));
         }
         Ok(changed)
+    }
+
+    /// Identify the supported same-parent level after checking the entire
+    /// scope and its creation-time DOM bindings. Only ordinary Views, plain
+    /// leaf Text, leaf Button and leaf TextField subtrees are supported.
+    pub fn reorder_level(&self, parent: NodeId) -> Result<DomReorderLevel, DomUpdateError> {
+        let tree = self.owner.try_borrow().map_err(|_| DomUpdateError::Busy)?;
+        self.preflight(&tree, parent)
+    }
+
+    /// Bind application keys once to every current child. Duplicate keys,
+    /// duplicate IDs, missing children and foreign IDs are rejected.
+    pub fn keyed_children<K: Eq + Hash + Clone>(
+        &self,
+        parent: NodeId,
+        keys: &[(K, NodeId)],
+    ) -> Result<DomKeyedChildren<'_, K>, DomUpdateError> {
+        let tree = self.owner.try_borrow().map_err(|_| DomUpdateError::Busy)?;
+        self.preflight(&tree, parent)?;
+        let order: Vec<_> = keys.iter().map(|(_, id)| *id).collect();
+        validate_order(&tree, parent, &order)?;
+        let bindings: HashMap<_, _> = keys.iter().cloned().collect();
+        if bindings.len() != keys.len() {
+            return Err(DomUpdateError::InvalidKeys);
+        }
+        Ok(DomKeyedChildren {
+            mount: self,
+            parent,
+            bindings,
+        })
+    }
+
+    /// Permute all current children using their full generational IDs as keys.
+    /// Use `keyed_children` to associate application keys once. Preflights
+    /// every ID, supported subtree and exact DOM binding before any change.
+    /// Equal order returns false without DOM writes or revision changes.
+    /// Requires native state-preserving `Element.moveBefore`; there is no
+    /// remove/reinsert fallback. Pending dirtiness is never acknowledged.
+    pub fn reorder_children(
+        &self,
+        parent: NodeId,
+        order: &[NodeId],
+    ) -> Result<bool, DomUpdateError> {
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        validate_order(&tree, parent, order)?;
+        self.preflight(&tree, parent)?;
+        let current = &tree
+            .get(parent)
+            .ok_or(DomUpdateError::MissingNode(parent))?
+            .children;
+        let old: Vec<_> = current.iter().map(|id| (*id, *id)).collect();
+        let ops = diff_keyed(&old, order, |_, _| false);
+        if ops.is_empty() {
+            return Ok(false);
+        }
+        let element = &self.targets.nodes[&parent];
+        let mover = js_sys::Reflect::get(element, &JsValue::from_str("moveBefore"))
+            .map_err(DomUpdateError::Dom)?
+            .dyn_into::<js_sys::Function>()
+            .map_err(|_| DomUpdateError::MoveBeforeUnavailable)?;
+        let selection = SelectionEndpoints::capture(element)?;
+        // The diff's LIS leaves a stable backbone. Apply moved nodes from
+        // right to left, referencing the next final child (already placed).
+        let null = JsValue::NULL;
+        for op in ops.iter().rev() {
+            if let DiffOp::Move { node, at, .. } = op {
+                let before = order
+                    .get(at + 1)
+                    .map(|id| self.targets.nodes[id].as_ref())
+                    .unwrap_or(&null);
+                mover
+                    .call2(element, &self.targets.nodes[node], before)
+                    .map_err(DomUpdateError::Dom)?;
+            }
+        }
+        let changed = tree.reorder_children(parent, order);
+        if let Some(selection) = selection {
+            selection.restore()?;
+        }
+        Ok(changed)
+    }
+
+    fn preflight(&self, tree: &AppTree, parent: NodeId) -> Result<DomReorderLevel, DomUpdateError> {
+        let node = tree
+            .get(parent)
+            .ok_or(DomUpdateError::MissingNode(parent))?;
+        let level = match &node.kind {
+            NodeKind::Root => DomReorderLevel::Root,
+            NodeKind::View(props) if props.aspect_ratio.is_none() => DomReorderLevel::View,
+            _ => return Err(DomUpdateError::UnsupportedScope(parent)),
+        };
+        // A View projected by a component (or beside a component's trigger)
+        // is not an ordinary independent list. Reject its ancestor context.
+        let mut ancestor = node.parent;
+        while let Some(id) = ancestor {
+            let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+            if !matches!(
+                &node.kind,
+                NodeKind::Root | NodeKind::View(mikui_runtime::ViewProps { aspect_ratio: None })
+            ) || node.children.iter().any(|id| {
+                matches!(
+                    tree.get(*id).map(|n| &n.kind),
+                    Some(NodeKind::Custom { .. })
+                )
+            }) {
+                return Err(DomUpdateError::UnsupportedScope(id));
+            }
+            let element = self
+                .targets
+                .nodes
+                .get(&id)
+                .ok_or(DomUpdateError::StaleBinding(id))?;
+            let descendant = self
+                .targets
+                .nodes
+                .get(&parent)
+                .ok_or(DomUpdateError::StaleBinding(parent))?;
+            if node.parent.is_some_and(|parent| {
+                element.parent_element().as_ref() != self.targets.nodes.get(&parent)
+            }) || !self.wrapper.contains(Some(element))
+                || !element.contains(Some(descendant))
+            {
+                return Err(DomUpdateError::StaleBinding(id));
+            }
+            ancestor = node.parent;
+        }
+        self.check_subtree(tree, parent)?;
+        Ok(level)
+    }
+
+    fn check_subtree(&self, tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {
+        let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+        let supported = match &node.kind {
+            NodeKind::Root => id == tree.root(),
+            NodeKind::View(props) => props.aspect_ratio.is_none(),
+            NodeKind::Text(_) => node.children.is_empty() && tree.rich_text(id).is_none(),
+            NodeKind::Button(_) | NodeKind::TextField(_) => node.children.is_empty(),
+            _ => false,
+        };
+        if !supported {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        }
+        let element = self
+            .targets
+            .nodes
+            .get(&id)
+            .filter(|element| self.wrapper.is_connected() && self.wrapper.contains(Some(element)))
+            .ok_or(DomUpdateError::StaleBinding(id))?;
+        if let Some(parent) = node.parent {
+            if element.parent_element().as_ref() != self.targets.nodes.get(&parent) {
+                return Err(DomUpdateError::StaleBinding(id));
+            }
+        }
+        // Check full childNodes, including injected text/comments. Leaf text
+        // payload is renderer-owned; containers must match bindings exactly.
+        if matches!(node.kind, NodeKind::Root | NodeKind::View(_)) {
+            let children = element.child_nodes();
+            if children.length() as usize != node.children.len() {
+                return Err(DomUpdateError::StaleBinding(id));
+            }
+            for (at, child) in node.children.iter().enumerate() {
+                let bound = self
+                    .targets
+                    .nodes
+                    .get(child)
+                    .ok_or(DomUpdateError::StaleBinding(*child))?;
+                if children.item(at as u32).as_ref() != Some(bound.as_ref()) {
+                    return Err(DomUpdateError::StaleBinding(*child));
+                }
+                self.check_subtree(tree, *child)?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn persist(mut self) {
@@ -148,5 +403,76 @@ impl Drop for DomMount {
             crate::render::dispose_windowed_collections(&self.wrapper);
             self.wrapper.remove();
         }
+    }
+}
+
+fn validate_order(tree: &AppTree, parent: NodeId, order: &[NodeId]) -> Result<(), DomUpdateError> {
+    let node = tree
+        .get(parent)
+        .ok_or(DomUpdateError::MissingNode(parent))?;
+    for id in order {
+        tree.get(*id).ok_or(DomUpdateError::MissingNode(*id))?;
+    }
+    let keys: HashSet<_> = order.iter().copied().collect();
+    if order.len() != node.children.len()
+        || keys.len() != order.len()
+        || !node.children.iter().all(|id| keys.contains(id))
+    {
+        return Err(DomUpdateError::InvalidKeys);
+    }
+    Ok(())
+}
+
+// Atomic DOM moves preserve input state, but Chrome still adjusts document
+// Selection ranges as though the moved node were removed. Keep endpoint
+// objects/UTF-16 offsets and direction, rather than a live Range (which the
+// browser adjusts too). Do not touch selection outside the reordered scope.
+struct SelectionEndpoints {
+    selection: web_sys::Selection,
+    anchor: web_sys::Node,
+    anchor_offset: u32,
+    focus: web_sys::Node,
+    focus_offset: u32,
+}
+
+impl SelectionEndpoints {
+    fn capture(parent: &Element) -> Result<Option<Self>, DomUpdateError> {
+        let Some(document) = parent.owner_document() else {
+            return Ok(None);
+        };
+        let Some(selection) = document.get_selection().map_err(DomUpdateError::Dom)? else {
+            return Ok(None);
+        };
+        let (Some(anchor), Some(focus)) = (selection.anchor_node(), selection.focus_node()) else {
+            return Ok(None);
+        };
+        if !parent.contains(Some(&anchor)) && !parent.contains(Some(&focus)) {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            anchor_offset: selection.anchor_offset(),
+            focus_offset: selection.focus_offset(),
+            selection,
+            anchor,
+            focus,
+        }))
+    }
+
+    fn restore(self) -> Result<(), DomUpdateError> {
+        if self.selection.anchor_node().as_ref() != Some(&self.anchor)
+            || self.selection.focus_node().as_ref() != Some(&self.focus)
+            || self.selection.anchor_offset() != self.anchor_offset
+            || self.selection.focus_offset() != self.focus_offset
+        {
+            self.selection
+                .set_base_and_extent(
+                    &self.anchor,
+                    self.anchor_offset,
+                    &self.focus,
+                    self.focus_offset,
+                )
+                .map_err(DomUpdateError::Dom)?;
+        }
+        Ok(())
     }
 }
