@@ -266,6 +266,9 @@ async fn table_uses_the_iframe_viewport_and_resize_events() {
                 Some("width: 96px;")
             );
         }
+        assert_eq!(responsive_cell.class_list().contains("hidden"), wide);
+        assert_eq!(responsive_cell.has_attribute("hidden"), wide);
+        assert!(responsive_cell.class_list().contains("md:hidden"));
         assert_eq!(
             computed(&responsive_cell, "display"),
             if wide { "none" } else { "table-cell" }

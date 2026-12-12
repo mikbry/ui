@@ -79,6 +79,13 @@ pub enum RenderLane {
     /// later drawable lane's geometry/alpha until the matching
     /// `PopTransform`.
     Transform,
+    /// `Primitive::PushLayer`/`Primitive::PopLayer` markers (#533). Carries
+    /// no geometry of its own, like `Clip` — the native renderer redirects
+    /// every drawable lane between the two markers into an offscreen
+    /// scratch layer instead of drawing anything itself, then composites
+    /// that whole layer back at `PopLayer`. See [`crate::types::
+    /// DisabledLayerMarker`].
+    Layer,
 }
 
 /// One ordered draw command: a lane plus the contiguous `Scene::primitives`
@@ -104,6 +111,8 @@ pub enum RenderCommand {
     Clip(Range<usize>),
     /// Transform markers (#267) for `primitives[range]`.
     Transform(Range<usize>),
+    /// Layer markers (#533) for `primitives[range]`.
+    Layer(Range<usize>),
 }
 
 impl RenderCommand {
@@ -119,6 +128,7 @@ impl RenderCommand {
             RenderCommand::Shadow(_) => RenderLane::Shadow,
             RenderCommand::Clip(_) => RenderLane::Clip,
             RenderCommand::Transform(_) => RenderLane::Transform,
+            RenderCommand::Layer(_) => RenderLane::Layer,
         }
     }
 
@@ -133,7 +143,8 @@ impl RenderCommand {
             | RenderCommand::Image(r)
             | RenderCommand::Shadow(r)
             | RenderCommand::Clip(r)
-            | RenderCommand::Transform(r) => r.clone(),
+            | RenderCommand::Transform(r)
+            | RenderCommand::Layer(r) => r.clone(),
         }
     }
 
@@ -148,6 +159,7 @@ impl RenderCommand {
             RenderLane::Shadow => RenderCommand::Shadow(range),
             RenderLane::Clip => RenderCommand::Clip(range),
             RenderLane::Transform => RenderCommand::Transform(range),
+            RenderLane::Layer => RenderCommand::Layer(range),
         }
     }
 }
@@ -165,7 +177,7 @@ pub fn classify_primitive(primitive: &Primitive) -> RenderLane {
         #[cfg(feature = "slug")]
         Primitive::SlugGlyph(_) => RenderLane::SlugGlyphs,
         #[cfg(feature = "slug")]
-        Primitive::VectorPath(_) => RenderLane::VectorPath,
+        Primitive::VectorPath(_) | Primitive::VectorPathWithBorder { .. } => RenderLane::VectorPath,
         // Tessellated UI geometry — listed explicitly (not a wildcard) so a
         // future `Primitive` variant that forgets a match arm here fails to
         // compile instead of silently tessellating as a triangle (the #119
@@ -201,6 +213,11 @@ pub fn classify_primitive(primitive: &Primitive) -> RenderLane {
         // change, so a drawable lane's coalesced primitive range is never
         // pushed/popped mid-range — see `RenderLane::Transform`'s own doc.
         Primitive::PushTransform(_) | Primitive::PopTransform => RenderLane::Transform,
+        // Layer markers (#533) are never tessellated or drawn either — they
+        // only drive which pass target the renderer draws into between
+        // them — so they get their own lane rather than riding along with
+        // `UiTriangles` or `Clip`.
+        Primitive::PushLayer(_) | Primitive::PopLayer => RenderLane::Layer,
     }
 }
 
@@ -442,6 +459,60 @@ mod tests {
         let cmd = RenderCommand::Clip(6..8);
         assert_eq!(cmd.lane(), RenderLane::Clip);
         assert_eq!(cmd.primitives(), 6..8);
+    }
+
+    fn push_layer() -> Primitive {
+        Primitive::PushLayer(crate::types::DisabledLayerMarker {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(64.0, 32.0)),
+        })
+    }
+
+    #[test]
+    fn classify_routes_layer_markers_to_their_own_lane() {
+        assert_eq!(classify_primitive(&push_layer()), RenderLane::Layer);
+        assert_eq!(classify_primitive(&Primitive::PopLayer), RenderLane::Layer);
+    }
+
+    #[test]
+    fn layer_markers_route_to_their_own_lane_preserving_paint_order() {
+        // UI, Layer(push), UI, Text, Layer(pop), UI — same no-global-regroup
+        // invariant as every other lane above: a disabled button's own
+        // `PushLayer`/`PopLayer` span must not get merged with an unrelated
+        // triangle run on either side.
+        let prims = vec![
+            quad(),
+            push_layer(),
+            quad(),
+            text(),
+            Primitive::PopLayer,
+            quad(),
+        ];
+        let cmds = build_render_commands(&prims, classify_primitive);
+        assert_eq!(
+            cmds,
+            vec![
+                RenderCommand::UiTriangles(0..1),
+                RenderCommand::Layer(1..2),
+                RenderCommand::UiTriangles(2..3),
+                RenderCommand::BitmapText(3..4),
+                RenderCommand::Layer(4..5),
+                RenderCommand::UiTriangles(5..6),
+            ]
+        );
+    }
+
+    #[test]
+    fn adjacent_layer_markers_coalesce_into_one_command() {
+        let prims = vec![push_layer(), Primitive::PopLayer];
+        let cmds = build_render_commands(&prims, classify_primitive);
+        assert_eq!(cmds, vec![RenderCommand::Layer(0..2)]);
+    }
+
+    #[test]
+    fn layer_lane_and_primitives_accessors_agree_with_variant() {
+        let cmd = RenderCommand::Layer(9..11);
+        assert_eq!(cmd.lane(), RenderLane::Layer);
+        assert_eq!(cmd.primitives(), 9..11);
     }
 
     #[test]
