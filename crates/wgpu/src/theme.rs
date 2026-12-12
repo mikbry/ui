@@ -421,20 +421,6 @@ fn elevation_shadow_color(surface: Color, alpha: f32) -> Color {
     }
 }
 
-/// Resolve the shipped shadow to a visible tonal lift on dark surfaces.
-fn floating_shadow_color(surface: Color) -> Color {
-    let luma = 0.2126 * surface.r + 0.7152 * surface.g + 0.0722 * surface.b;
-    if luma < 0.5 {
-        // Convert the display-space white alpha for linear blending and
-        // compensate for the shadow renderer's 0.6 opacity multiplier.
-        let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
-        let linear = linear_alpha_for_srgb_blend(white, surface, 0.09);
-        Color::rgba(1.0, 1.0, 1.0, (linear / 0.6).min(1.0))
-    } else {
-        floating_shadow_tokens().color
-    }
-}
-
 /// Glass panel/sheet chrome (#187): a translucent, backdrop-blurred panel
 /// with a solid-color fallback for "reduce transparency" and low-quality
 /// mode. Carries both the blur-mode tint and the fallback's opaque fill —
@@ -690,6 +676,7 @@ pub struct ThemeTokens {
     /// underlying content, not just the space its own widget occupies, so
     /// it warrants a dedicated, independently-tunable darkness.
     pub backdrop: Color,
+    /// Floating panel, glass panel, and toast shadow, used as authored.
     pub shadow: ShadowStyle,
     /// The `shadow-sm`-equivalent elevation shadow a real shadcn `Card`
     /// always paints (#415) — deliberately its own, much subtler token
@@ -1310,9 +1297,9 @@ fn card_shadow_tokens() -> [ShadowStyle; 2] {
 /// Floating panel/sheet/toast elevation shadow (#507), shared by
 /// [`WgpuTheme::light`] and [`WgpuTheme::dark`] — a symmetric halo,
 /// deliberately distinct from [`card_shadow_tokens`]'s directional one.
-fn floating_shadow_tokens() -> ShadowStyle {
+fn floating_shadow_tokens(color: Color) -> ShadowStyle {
     ShadowStyle {
-        color: Color::rgba(0.0, 0.0, 0.0, 0.38),
+        color,
         blur_radius: 24.0,
         spread: 0.0,
         offset_x: 0.0,
@@ -1347,6 +1334,11 @@ impl WgpuTheme {
         let primary = oklch_to_color(colors.primary);
         let primary_foreground = oklch_to_color(colors.primary_foreground);
         let primary_ring = oklch_to_color(colors.ring);
+        let surface = oklch_to_color(colors.background).with_alpha(0.9);
+        // Convert the display-space white alpha for linear blending and
+        // compensate for the shadow renderer's 0.6 opacity multiplier.
+        let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
+        let halo_alpha = (linear_alpha_for_srgb_blend(white, surface, 0.09) / 0.6).min(1.0);
         let tokens = ThemeTokens {
             primary,
             primary_foreground,
@@ -1355,7 +1347,7 @@ impl WgpuTheme {
             muted_foreground: oklch_to_color(colors.muted_foreground),
             // --background: alpha kept at this backend's own 0.9 (a
             // HUD-style overlay-panel translucency, not shadcn's opaque 1.0).
-            surface: oklch_to_color(colors.background).with_alpha(0.9),
+            surface,
             surface_foreground: oklch_to_color(colors.foreground),
             // --border: alpha kept at this backend's own 0.16, not the
             // catalog's literal 10% (a pre-#366 choice preserved verbatim).
@@ -1421,7 +1413,7 @@ impl WgpuTheme {
             // must not remain visible through it. `glass_tint` above is the
             // one translucent token; this one never is.
             glass_solid_fill: Color::rgba(0.0933, 0.0933, 0.0933, 1.0),
-            shadow: floating_shadow_tokens(),
+            shadow: floating_shadow_tokens(white.with_alpha(halo_alpha)),
             card_shadow: card_shadow_tokens(),
             spacing: spacing_tokens(),
         };
@@ -1526,7 +1518,7 @@ impl WgpuTheme {
             // neutral-panel lightness.
             glass_tint: Color::rgba(0.95, 0.95, 0.94, 0.42),
             glass_solid_fill: Color::rgba(0.97, 0.97, 0.96, 1.0),
-            shadow: floating_shadow_tokens(),
+            shadow: floating_shadow_tokens(Color::rgba(0.0, 0.0, 0.0, 0.38)),
             card_shadow: card_shadow_tokens(),
             spacing: spacing_tokens(),
         };
@@ -1546,7 +1538,7 @@ impl WgpuTheme {
                 color: self.tokens.border,
                 width: self.tokens.spacing.stroke_width_hairline,
             },
-            shadow: self.floating_shadow(),
+            shadow: self.tokens.shadow,
             corner_radius: self.tokens.spacing.radius_panel,
             padding: Insets::all(self.tokens.spacing.padding_panel),
         }
@@ -1578,16 +1570,6 @@ impl WgpuTheme {
         }
     }
 
-    /// Recolor the shipped shadow color. Comparing the complete color
-    /// preserves overrides of both hue and alpha.
-    fn floating_shadow(&self) -> ShadowStyle {
-        let mut token = self.tokens.shadow;
-        if token.color == floating_shadow_tokens().color {
-            token.color = floating_shadow_color(self.tokens.surface);
-        }
-        token
-    }
-
     /// Baseline panel chrome (inspector, explorer, hint bar, toolbar, and
     /// other surface containers). Callers override padding / corner_radius as
     /// needed.
@@ -1598,7 +1580,7 @@ impl WgpuTheme {
                 color: self.tokens.border,
                 width: self.tokens.spacing.stroke_width_hairline,
             },
-            shadow: self.floating_shadow(),
+            shadow: self.tokens.shadow,
             corner_radius: self.tokens.spacing.radius_panel_roomy,
             padding: Insets::all(self.tokens.spacing.padding_panel_roomy),
         }
@@ -1607,6 +1589,8 @@ impl WgpuTheme {
     /// Glass panel/sheet chrome (#187) — same geometry as [`Self::panel_style`]
     /// (roomy radius/padding), with the tint + opaque-fallback tokens a
     /// [`GlassMode`] choice between.
+    /// Use [`crate::components::glass_panel_with_exterior_halo`] to keep
+    /// the built-in dark theme's halo out of the backdrop blur.
     pub fn glass_panel_style(&self) -> GlassStyle {
         GlassStyle {
             tint: self.tokens.glass_tint,
@@ -1615,7 +1599,7 @@ impl WgpuTheme {
                 color: self.tokens.border,
                 width: self.tokens.spacing.stroke_width_hairline,
             },
-            shadow: self.floating_shadow(),
+            shadow: self.tokens.shadow,
             corner_radius: self.tokens.spacing.radius_panel_roomy,
             padding: Insets::all(self.tokens.spacing.padding_panel_roomy),
             blur_radius: self.tokens.spacing.blur_radius_glass,
@@ -2791,7 +2775,7 @@ impl WgpuTheme {
             label_color,
             corner_radius: self.tokens.spacing.radius_card,
             padding: Insets::symmetric(12.0, 8.0),
-            shadow: self.floating_shadow(),
+            shadow: self.tokens.shadow,
             label_style: TextStyle {
                 color: label_color,
                 ..self.body_style()
@@ -3680,7 +3664,9 @@ mod tests {
     fn floating_shadow_preserves_a_custom_token_color() {
         for color in [
             Color::rgba(0.2, 0.3, 0.5, 0.38),
+            Color::rgba(0.0, 0.0, 0.0, 0.38),
             Color::rgba(0.0, 0.0, 0.0, 0.8),
+            WgpuTheme::dark().tokens.shadow.color,
             Color::TRANSPARENT,
         ] {
             for mut theme in [WgpuTheme::light(), WgpuTheme::dark()] {
@@ -3697,38 +3683,22 @@ mod tests {
         }
     }
 
-    /// #463: panel/glass-panel/toast shadows share `tokens.shadow` and must
-    /// be theme-aware like `card_elevated`'s: white overlay on a dark
-    /// surface, literal black (token verbatim) on a light one.
     #[test]
-    fn floating_shadow_is_theme_aware_for_panel_glass_and_toast() {
+    fn built_in_palettes_supply_floating_shadows() {
         let dark = WgpuTheme::dark();
-        let token = dark.tokens.shadow;
-        let expected = floating_shadow_color(dark.tokens.surface);
-        assert!(
-            expected.a > 0.01,
-            "dark floating shadow must be a real overlay, got {}",
-            expected.a
-        );
-        assert_eq!((expected.r, expected.g, expected.b), (1.0, 1.0, 1.0));
-        for s in [
-            dark.panel_style().shadow,
-            dark.panel_compact().shadow,
-            dark.glass_panel_style().shadow,
-            dark.toast_style(ToastVariant::Info).shadow,
-        ] {
-            assert_eq!(s.color, expected);
-            assert_eq!(s.blur_radius, token.blur_radius);
-            assert_eq!(s.spread, token.spread);
-        }
-        let light = WgpuTheme::light();
-        for s in [
-            light.panel_style().shadow,
-            light.panel_compact().shadow,
-            light.glass_panel_style().shadow,
-            light.toast_style(ToastVariant::Info).shadow,
-        ] {
-            assert_eq!(s, light.tokens.shadow);
+        let halo = dark.tokens.shadow.color;
+        assert_eq!([halo.r, halo.g, halo.b], [1.0; 3]);
+        assert!(halo.a > 0.01);
+        let light = WgpuTheme::default();
+        assert_eq!(light.tokens.shadow.color, Color::rgba(0.0, 0.0, 0.0, 0.38));
+        for theme in [light, dark] {
+            assert_eq!(theme.panel_style().shadow, theme.tokens.shadow);
+            assert_eq!(theme.panel_compact().shadow, theme.tokens.shadow);
+            assert_eq!(theme.glass_panel_style().shadow, theme.tokens.shadow);
+            assert_eq!(
+                theme.toast_style(ToastVariant::Info).shadow,
+                theme.tokens.shadow
+            );
         }
     }
 

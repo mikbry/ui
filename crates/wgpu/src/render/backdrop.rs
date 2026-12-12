@@ -758,9 +758,9 @@ mod tests {
 
         #[test]
         fn dark_glass_panel_excludes_its_halo_from_the_blurred_backdrop() {
-            use crate::components::glass_panel;
+            use crate::components::{glass_panel, glass_panel_with_exterior_halo};
             use crate::render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
-            use crate::theme::{GlassMode, WgpuTheme};
+            use crate::theme::{GlassMode, GlassStyle, WgpuTheme};
             use crate::types::{Primitive, Quad, Scene};
             use mikui_text::BitmapTextSystem;
 
@@ -776,7 +776,8 @@ mod tests {
             let viewport = Size::new(size as f32, size as f32);
             let panel_rect = Rect::new(Point::new(40.0, 40.0), Size::new(48.0, 48.0));
             let [r, g, b, a] = theme.tokens.surface.to_linear_rgba().map(f64::from);
-            let render = |ui: &mut EmbeddedRenderer, style| {
+            type DrawPanel = fn(&mut Scene, Rect, GlassStyle, GlassMode) -> Rect;
+            let render = |ui: &mut EmbeddedRenderer, style, draw_panel: DrawPanel| {
                 host.clear(wgpu::Color { r, g, b, a });
                 let mut scene = Scene::new(viewport);
                 // A stripe behind the actual panel makes a missing blur
@@ -787,7 +788,7 @@ mod tests {
                     corner_radii: CornerRadii::all(0.0),
                     stroke: None,
                 });
-                glass_panel(&mut scene, panel_rect, style, GlassMode::Blur);
+                draw_panel(&mut scene, panel_rect, style, GlassMode::Blur);
                 let mut encoder = device.create_command_encoder(&Default::default());
                 let mut draw = |encoder: &mut wgpu::CommandEncoder, primitive: &Primitive| {
                     let mut segment = Scene::new(viewport);
@@ -836,9 +837,10 @@ mod tests {
                 host.read_rgba().unwrap()
             };
 
-            let with_halo = render(&mut ui, style);
+            let with_halo = render(&mut ui, style, glass_panel_with_exterior_halo);
+            let with_custom_shadow = render(&mut ui, style, glass_panel);
             style.shadow.color = Color::TRANSPARENT;
-            let without_halo = render(&mut ui, style);
+            let without_halo = render(&mut ui, style, glass_panel_with_exterior_halo);
             let pixel = |frame: &[u8], x, y| pixel_at(frame, size, x, y);
             assert!(
                 pixel(&without_halo, 56, 64)[0] > pixel(&without_halo, 70, 64)[0],
@@ -854,6 +856,10 @@ mod tests {
             assert!(
                 pixel(&with_halo, 70, 89)[0] >= pixel(&without_halo, 70, 89)[0] + 2,
                 "the halo should lift the surface outside the panel"
+            );
+            assert!(
+                pixel(&with_custom_shadow, 70, 64)[0] > pixel(&without_halo, 70, 64)[0],
+                "the ordinary glass panel should sample its white shadow"
             );
         }
 

@@ -69,12 +69,36 @@ pub fn titled_panel(
 /// solid-color fallback in [`GlassMode::Solid`] for "reduce transparency" /
 /// low-quality mode. The caller decides the mode — this function has no
 /// notion of accessibility or quality settings, only of what to paint.
+/// The shadow is drawn before the backdrop is sampled.
 ///
 /// [`GlassMode::Solid`] emits exactly the primitives `panel()` would (a
 /// `Shadow` plus one filled-and-stroked `Quad`) — no `Primitive::Backdrop`
 /// at all — so the fallback costs exactly what a plain panel costs, by
 /// construction (#187 acceptance: "no blur cost" in the fallback).
 pub fn glass_panel(scene: &mut Scene, rect: Rect, style: GlassStyle, mode: GlassMode) -> Rect {
+    draw_glass_panel(scene, rect, style, mode, false)
+}
+
+/// Glass panel chrome for an exterior halo, such as the built-in dark
+/// palette's shadow. In blur mode, sample the backdrop before drawing
+/// the halo and composite the blur over it. Solid mode uses the same
+/// chrome as [`glass_panel`].
+pub fn glass_panel_with_exterior_halo(
+    scene: &mut Scene,
+    rect: Rect,
+    style: GlassStyle,
+    mode: GlassMode,
+) -> Rect {
+    draw_glass_panel(scene, rect, style, mode, true)
+}
+
+fn draw_glass_panel(
+    scene: &mut Scene,
+    rect: Rect,
+    style: GlassStyle,
+    mode: GlassMode,
+    exterior_halo: bool,
+) -> Rect {
     let corner_radii = CornerRadii::all(style.corner_radius);
     let shadow = Shadow {
         rect,
@@ -93,9 +117,7 @@ pub fn glass_panel(scene: &mut Scene, rect: Rect, style: GlassStyle, mode: Glass
                 blur_radius: style.blur_radius,
                 tint: style.tint,
             };
-            // Keep the white edge halo out of its own backdrop sample.
-            if [shadow.color.r, shadow.color.g, shadow.color.b] == [1.0; 3] && shadow.color.a > 0.0
-            {
+            if exterior_halo {
                 scene.push(Primitive::BackdropWithShadow { backdrop, shadow });
             } else {
                 emit_shadow(scene, shadow);
@@ -152,8 +174,7 @@ mod tests {
     #[test]
     fn glass_panel_blur_mode_emits_a_backdrop_primitive() {
         let mut scene = Scene::new(Size::new(400.0, 400.0));
-        let mut theme = WgpuTheme::dark();
-        theme.tokens.shadow.color = Color::rgba(0.0, 0.0, 0.0, 0.8);
+        let theme = WgpuTheme::default();
         let rect = Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 120.0));
         let style = theme.glass_panel_style();
         let content = glass_panel(&mut scene, rect, style, GlassMode::Blur);
@@ -170,6 +191,23 @@ mod tests {
             p,
             Primitive::Quad(q) if q.fill == Color::TRANSPARENT && q.stroke.is_some()
         )));
+    }
+
+    #[test]
+    fn glass_panel_keeps_authored_white_shadow_before_the_blur() {
+        let mut scene = Scene::new(Size::new(400.0, 400.0));
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 120.0));
+        let mut theme = WgpuTheme::default();
+        // Use the exact same color as the built-in halo.
+        let white = WgpuTheme::dark().tokens.shadow.color;
+        theme.tokens.shadow.color = white;
+        glass_panel(&mut scene, rect, theme.glass_panel_style(), GlassMode::Blur);
+
+        assert!(matches!(
+            scene.primitives.as_slice(),
+            [Primitive::Shadow(shadow), Primitive::Backdrop(_), Primitive::Quad(_)]
+                if shadow.color == white
+        ));
     }
 
     #[test]
