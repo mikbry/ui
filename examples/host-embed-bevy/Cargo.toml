@@ -1,0 +1,24 @@
+[package]
+name = "host-embed-bevy"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "mikui HUD rendered over a live Bevy scene via EmbeddedRenderer (#665)"
+
+[features]
+# Opt-in (#665): `cargo run -p host-embed-bevy --features bevy --release`.
+# Off by default so a normal build/CI leg never compiles Bevy.
+bevy = ["dep:bevy"]
+
+[dependencies]
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
+mikui-core = { path = "../../crates/core" }
+mikui-text = { path = "../../crates/text" }
+# #665: the game engine lives in this example crate ONLY. Bevy 0.20 pins
+# `wgpu ^30`, the same major `mikui-wgpu` uses, so the device/queue Bevy owns
+# can be handed to `EmbeddedRenderer` directly.
+bevy = { version = "0.20", optional = true, default-features = false, features = [
+    "bevy_winit", "bevy_window", "bevy_render", "bevy_core_pipeline", "bevy_pbr",
+    "bevy_asset", "bevy_log", "x11", "tonemapping_luts", "std", "multi_threaded", "zstd_rust", "png",
+] }
