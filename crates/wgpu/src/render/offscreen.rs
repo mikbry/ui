@@ -239,6 +239,12 @@ impl OffscreenRenderer {
         &self.view
     }
 
+    /// The backing texture with `COPY_SRC` usage for
+    /// `wgpu::CommandEncoder::copy_texture_to_texture` and other copies.
+    pub fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+
     /// `(width, height)` of the offscreen target, in texels.
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)

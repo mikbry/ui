@@ -183,6 +183,12 @@ pub struct WgpuRenderCtx<'a> {
     /// blend in to match what this frame's real render pipeline actually
     /// does.
     pub blend_space: crate::components::BlendSpace,
+    /// Whether `render_button` may push a
+    /// `Primitive::PushLayer`/`PopLayer` span for a disabled node's own
+    /// chrome instead of emitting pre-dimmed colors directly. `true` only
+    /// when this frame's real render pipeline can act on those markers
+    /// (today: only the native windowed [`crate::render::Renderer`]).
+    pub supports_disabled_layers: bool,
     /// The text system `render_text` measures wrapped line counts against
     /// (#179 review follow-up) — the same one the later render pass
     /// tessellates glyphs with, so a `Text` node's reserved rect height
@@ -847,7 +853,7 @@ pub mod builtins {
                 .unwrap_or(ctx.cursor_y);
             let rect = Rect::new(Point::new(x, y), Size::new(width, height));
 
-            let (style, fill, stroke_color, label_color) = crate::walker::resolve_button_colors(
+            let (style, fill, stroke_color, label_color, ..) = crate::walker::resolve_button_colors(
                 ctx.theme,
                 crate::walker::map_button_variant(ButtonVariant::Ghost),
                 ButtonSize::Default,
@@ -965,7 +971,7 @@ pub mod builtins {
                 .unwrap_or(ctx.cursor_y);
             let rect = Rect::new(Point::new(x, y), Size::new(width, height));
 
-            let (style, fill, stroke_color, label_color) = crate::walker::resolve_button_colors(
+            let (style, fill, stroke_color, label_color, ..) = crate::walker::resolve_button_colors(
                 ctx.theme,
                 crate::walker::map_button_variant(ButtonVariant::Ghost),
                 ButtonSize::Default,
@@ -1079,7 +1085,7 @@ pub mod builtins {
                 .unwrap_or(ctx.cursor_y);
             let rect = Rect::new(Point::new(x, y), Size::new(width, height));
 
-            let (style, fill, stroke_color, label_color) = crate::walker::resolve_button_colors(
+            let (style, fill, stroke_color, label_color, ..) = crate::walker::resolve_button_colors(
                 ctx.theme,
                 crate::walker::map_button_variant(ButtonVariant::Ghost),
                 ButtonSize::Default,
@@ -1201,7 +1207,7 @@ pub mod builtins {
                 .unwrap_or(ctx.cursor_y);
             let rect = Rect::new(Point::new(x, y), Size::new(width, height));
 
-            let (style, fill, stroke_color, label_color) = crate::walker::resolve_button_colors(
+            let (style, fill, stroke_color, label_color, ..) = crate::walker::resolve_button_colors(
                 ctx.theme,
                 crate::walker::map_button_variant(ButtonVariant::Ghost),
                 ButtonSize::Default,
@@ -2928,6 +2934,7 @@ mod tests {
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
             blend_space: BlendSpace::Linear,
+            supports_disabled_layers: false,
         };
 
         let outcome = registry
@@ -3009,6 +3016,7 @@ mod tests {
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
             blend_space: BlendSpace::Linear,
+            supports_disabled_layers: false,
         };
 
         registry
@@ -3075,6 +3083,7 @@ mod tests {
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
             blend_space: BlendSpace::Linear,
+            supports_disabled_layers: false,
         }
     }
 
