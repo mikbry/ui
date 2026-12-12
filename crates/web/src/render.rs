@@ -1175,11 +1175,9 @@ fn sync_slider(
 /// `render_toggle`'s native checkbox, which flips its own `checked` state
 /// without any help, a `role="radio"` button has no native checked state
 /// of its own. So each option's `onclick` updates every sibling's
-/// `aria-checked` directly (via the shared `buttons` list below) rather
-/// than relying on a redraw that doesn't happen yet — the new value is
-/// always just the clicked option's own index, since `segmented_select::
-/// select` always writes the exact index it's given (clamped, but every
-/// index here is already in range).
+/// `aria-checked` directly using weak references to the original buttons.
+/// The clicked index is already in range, so it matches the value written
+/// by `segmented_select::select`.
 fn render_segmented_select(
     node: &mikui_runtime::Node,
     id: NodeId,
@@ -1227,17 +1225,20 @@ fn render_segmented_select(
     }
 
     if !disabled {
-        let buttons = Rc::new(buttons);
+        // The forgotten handlers must not keep the buttons or their document alive.
+        let option_refs = Rc::new(buttons.iter().map(js_sys::WeakRef::new).collect::<Vec<_>>());
         for (option_index, button) in buttons.iter().enumerate() {
             let owner = Rc::clone(owner);
-            let buttons = Rc::clone(&buttons);
+            let option_refs = Rc::clone(&option_refs);
             let node_index = id.index();
             let node_generation = id.generation();
             let onclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
                 sync_segmented_select(&owner, node_index, node_generation, option_index);
-                for (i, sibling) in buttons.iter().enumerate() {
-                    let checked = if i == option_index { "true" } else { "false" };
-                    let _ = sibling.set_attribute("aria-checked", checked);
+                for (i, sibling) in option_refs.iter().enumerate() {
+                    if let Some(sibling) = sibling.deref() {
+                        let checked = if i == option_index { "true" } else { "false" };
+                        let _ = sibling.set_attribute("aria-checked", checked);
+                    }
                 }
             }) as Box<dyn FnMut(_)>);
             button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
@@ -1464,6 +1465,19 @@ fn sync_text_field(
         .set_text_field_value(id, &value, caret, anchor)
 }
 
+fn sync_text_field_event(
+    owner: &Rc<RefCell<AppTree>>,
+    index: u32,
+    generation: u32,
+    event: &web_sys::Event,
+) {
+    if let Some(target) = event.current_target() {
+        // These listeners run on the input they were installed on, including
+        // inputs from another realm where an instanceof check would fail.
+        sync_text_field(owner, index, generation, target.unchecked_ref());
+    }
+}
+
 /// Focus the `TextField` node at `(index, generation)` as `owner`'s one
 /// live [`mikui_runtime::AppTree::focused_text_field`] (#312). Called from
 /// a `TextField`'s `onfocus` closure installed in [`render_text_field`].
@@ -1555,9 +1569,8 @@ fn render_text_field(
         let node_gen = node.id.generation();
 
         let owner_for_input = Rc::clone(owner);
-        let input_for_input = input.clone();
-        let oninput = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_text_field(&owner_for_input, node_idx, node_gen, &input_for_input);
+        let oninput = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            sync_text_field_event(&owner_for_input, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
         input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
         oninput.forget();
@@ -1570,9 +1583,8 @@ fn render_text_field(
         onfocus.forget();
 
         let owner_for_blur = Rc::clone(owner);
-        let input_for_blur = input.clone();
-        let onblur = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_text_field(&owner_for_blur, node_idx, node_gen, &input_for_blur);
+        let onblur = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            sync_text_field_event(&owner_for_blur, node_idx, node_gen, &event);
             blur_text_field(&owner_for_blur);
         }) as Box<dyn FnMut(_)>);
         input.set_onblur(Some(onblur.as_ref().unchecked_ref()));
@@ -1592,14 +1604,8 @@ fn render_text_field(
         // ride along as a fallback for engines that don't dispatch
         // `selectionchange` on the element itself.
         let owner_for_selection = Rc::clone(owner);
-        let input_for_selection = input.clone();
-        let onselectionchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_text_field(
-                &owner_for_selection,
-                node_idx,
-                node_gen,
-                &input_for_selection,
-            );
+        let onselectionchange = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            sync_text_field_event(&owner_for_selection, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
         input.add_event_listener_with_callback(
             "selectionchange",
@@ -1608,17 +1614,15 @@ fn render_text_field(
         onselectionchange.forget();
 
         let owner_for_keyup = Rc::clone(owner);
-        let input_for_keyup = input.clone();
-        let onkeyup = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_text_field(&owner_for_keyup, node_idx, node_gen, &input_for_keyup);
+        let onkeyup = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            sync_text_field_event(&owner_for_keyup, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
         input.set_onkeyup(Some(onkeyup.as_ref().unchecked_ref()));
         onkeyup.forget();
 
         let owner_for_mouseup = Rc::clone(owner);
-        let input_for_mouseup = input.clone();
-        let onmouseup = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_text_field(&owner_for_mouseup, node_idx, node_gen, &input_for_mouseup);
+        let onmouseup = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            sync_text_field_event(&owner_for_mouseup, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
         input.set_onmouseup(Some(onmouseup.as_ref().unchecked_ref()));
         onmouseup.forget();

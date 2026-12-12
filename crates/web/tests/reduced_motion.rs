@@ -9,7 +9,7 @@ use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
-use web_sys::{Document, Element, HtmlButtonElement, HtmlIFrameElement};
+use web_sys::{Document, Element, Event, HtmlButtonElement, HtmlIFrameElement, HtmlInputElement};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -42,6 +42,15 @@ fn shared_preference_cancels_running_transitions_on_a_mounted_control() {
 
 #[wasm_bindgen_test]
 fn shared_preference_cancels_running_transitions_in_a_same_origin_iframe() {
+    let iframe = mount_iframe();
+    let iframe_doc = iframe.content_document().unwrap();
+
+    assert_shared_preference_controls_transitions(&iframe_doc);
+
+    iframe.remove();
+}
+
+fn mount_iframe() -> HtmlIFrameElement {
     let doc = document();
     let iframe = doc
         .create_element("iframe")
@@ -49,11 +58,137 @@ fn shared_preference_cancels_running_transitions_in_a_same_origin_iframe() {
         .dyn_into::<HtmlIFrameElement>()
         .unwrap();
     doc.body().unwrap().append_child(&iframe).unwrap();
-    let iframe_doc = iframe.content_document().unwrap();
+    iframe
+}
 
-    assert_shared_preference_controls_transitions(&iframe_doc);
+#[wasm_bindgen_test]
+fn text_field_events_sync_focus_value_and_selection_in_an_iframe() {
+    let iframe = mount_iframe();
+    let iframe_doc = iframe.content_document().unwrap();
+    let (tree, _) = Mikui::new().child(TextField::new("Example")).into_parts();
+    let field_id = tree.get(tree.root()).unwrap().children[0];
+    let owner = Rc::new(RefCell::new(tree));
+    let wrapper = render_tree(
+        &owner.borrow(),
+        &iframe_doc,
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    iframe_doc.body().unwrap().append_child(&wrapper).unwrap();
+    let input = wrapper
+        .query_selector("input.text-field")
+        .unwrap()
+        .unwrap()
+        .unchecked_into::<HtmlInputElement>();
+    let assert_field = |value, caret, anchor| {
+        let tree = owner.borrow();
+        let mikui_runtime::NodeKind::TextField(field) = &tree.get(field_id).unwrap().kind else {
+            panic!("expected a text field");
+        };
+        assert_eq!(field.value, value);
+        assert_eq!((field.caret, field.anchor), (caret, anchor));
+    };
+
+    input.focus().unwrap();
+    assert_eq!(owner.borrow().focused_text_field(), Some(field_id));
+    input.set_value("a😀b");
+    input
+        .set_selection_range_with_direction(1, 3, "backward")
+        .unwrap();
+    input.dispatch_event(&Event::new("input").unwrap()).unwrap();
+    assert_field("a😀b", 1, Some(5));
+
+    for (event, position, caret) in [
+        ("selectionchange", 3, 5),
+        ("keyup", 4, 6),
+        ("mouseup", 1, 1),
+    ] {
+        input.set_selection_range(position, position).unwrap();
+        input.dispatch_event(&Event::new(event).unwrap()).unwrap();
+        assert_field("a😀b", caret, None);
+    }
+
+    input.set_selection_range(0, 0).unwrap();
+    input.blur().unwrap();
+    assert_eq!(owner.borrow().focused_text_field(), None);
+    assert_field("a😀b", 0, None);
 
     iframe.remove();
+}
+
+#[wasm_bindgen_test]
+async fn detached_iframe_documents_can_be_collected() {
+    let window = web_sys::window().unwrap();
+    // Explicit collection is available when Chromium starts with --js-flags=--expose-gc.
+    let Ok(gc) = js_sys::Reflect::get(&window, &JsValue::from_str("gc"))
+        .unwrap()
+        .dyn_into::<js_sys::Function>()
+    else {
+        console_log!("Skipping collection check because the browser did not expose gc()");
+        return;
+    };
+    let (segmented_doc, button) = detached_iframe_refs(
+        Mikui::new().child(SegmentedSelect::new().option("First").option("Second")),
+        "button",
+    );
+    let (text_field_doc, input) =
+        detached_iframe_refs(Mikui::new().child(TextField::new("Example")), "input");
+
+    for _ in 0..5 {
+        // A later task releases the keep-alive from creating or dereferencing a WeakRef.
+        let next_task = js_sys::Promise::new(&mut |resolve, _| {
+            window
+                .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 0)
+                .unwrap();
+        });
+        wasm_bindgen_futures::JsFuture::from(next_task)
+            .await
+            .unwrap();
+        gc.call0(&window).unwrap();
+        let all_collected = [
+            segmented_doc.deref().is_none(),
+            button.deref().is_none(),
+            text_field_doc.deref().is_none(),
+            input.deref().is_none(),
+        ];
+        if all_collected.into_iter().all(|collected| collected) {
+            return;
+        }
+    }
+
+    assert!(
+        segmented_doc.deref().is_none() && button.deref().is_none(),
+        "segmented select or its iframe document is still reachable"
+    );
+    assert!(
+        text_field_doc.deref().is_none() && input.deref().is_none(),
+        "text field or its iframe document is still reachable"
+    );
+}
+
+fn detached_iframe_refs(
+    app: Mikui,
+    selector: &str,
+) -> (js_sys::WeakRef<Document>, js_sys::WeakRef<Element>) {
+    let iframe = mount_iframe();
+    let doc = iframe.content_document().unwrap();
+    let (tree, _) = app.into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let wrapper = render_tree(
+        &owner.borrow(),
+        &doc,
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    doc.body().unwrap().append_child(&wrapper).unwrap();
+    let doc_ref = js_sys::WeakRef::new(&doc);
+    let control_ref = js_sys::WeakRef::new(&wrapper.query_selector(selector).unwrap().unwrap());
+    iframe.remove();
+    (doc_ref, control_ref)
 }
 
 fn assert_shared_preference_controls_transitions(doc: &Document) {
