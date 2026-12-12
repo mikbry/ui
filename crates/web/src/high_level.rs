@@ -23,7 +23,7 @@
 //! redraw. Actions propagate the dirty signal; arbitrary captured application
 //! state is not automatically projected into props. [`Mikui::mount`] returns
 //! a retained [`crate::DomMount`] for explicit Text updates and sibling
-//! permutations and supported child removal (#296).
+//! permutations and supported child insertion/removal (#296).
 
 use crate::app::WebApp;
 use crate::render::{render_tree, WebRendererRegistry};
@@ -109,7 +109,12 @@ impl Mikui {
                 &tree_rc,
             )
         });
-        let mounted = crate::DomMount::new(tree_rc.clone(), wrapper?, targets);
+        let mounted = crate::DomMount::new(
+            tree_rc.clone(),
+            wrapper?,
+            targets,
+            self.app.borrow().renderer().root().clone(),
+        );
         let wrapper = mounted.root();
 
         self.app.borrow().renderer().append_child(wrapper)?;

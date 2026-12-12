@@ -498,7 +498,7 @@ pub struct AppTree {
     focused_text_field: Option<NodeId>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Slot {
     generation: u32,
     node: Option<Node>,
@@ -512,6 +512,49 @@ struct Slot {
 }
 
 impl AppTree {
+    /// Renderer support for fallible, synchronous node construction.
+    ///
+    /// Edits an allocation-state draft, committing only on success. Existing
+    /// node/action generations and local action objects retain identity. The
+    /// live owner's remote dispatch hook is neither copied nor replaced; the
+    /// edit must not dispatch actions or invoke application code. This copies
+    /// the arena and is intended for bounded explicit edits, not a frame loop.
+    ///
+    /// The returned retired draft MUST be dropped after releasing the live
+    /// tree's borrow: it can own application payloads even on failure.
+    #[doc(hidden)]
+    #[must_use = "release the live tree borrow before dropping the retired draft"]
+    pub fn edit_nodes<T, E>(
+        &mut self,
+        edit: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> (Result<T, E>, Self) {
+        let mut draft = Self {
+            nodes: self.nodes.clone(),
+            free: self.free.clone(),
+            root: self.root,
+            dirty: self.dirty,
+            next_revision: self.next_revision,
+            epoch: self.epoch,
+            actions: self.actions.stage_allocations(),
+            focused_text_field: self.focused_text_field,
+            collections: self.collections.clone(),
+            row_actions: self.row_actions.clone(),
+        };
+        let result = edit(&mut draft);
+        if result.is_ok() {
+            std::mem::swap(&mut self.nodes, &mut draft.nodes);
+            std::mem::swap(&mut self.free, &mut draft.free);
+            std::mem::swap(&mut self.dirty, &mut draft.dirty);
+            std::mem::swap(&mut self.next_revision, &mut draft.next_revision);
+            std::mem::swap(&mut self.epoch, &mut draft.epoch);
+            std::mem::swap(&mut self.focused_text_field, &mut draft.focused_text_field);
+            std::mem::swap(&mut self.collections, &mut draft.collections);
+            std::mem::swap(&mut self.row_actions, &mut draft.row_actions);
+            self.actions.swap_allocations(&mut draft.actions);
+        }
+        (result, draft)
+    }
+
     /// Create an empty tree with a synthetic [`NodeKind::Root`].
     pub fn new() -> Self {
         let mut tree = Self {
@@ -1678,6 +1721,83 @@ impl std::fmt::Debug for AppTree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_node_edit_rolls_back_allocations_revisions_focus_and_dirty_state() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let text = tree.push_text(root, "keep", TextVariant::Body, "").unwrap();
+        let removed = tree.push_view(root, "").unwrap();
+        tree.remove_node(removed);
+        let action = tree.actions_mut().register_local(|_| {});
+        tree.actions_mut().remove(action);
+        tree.clear_dirty();
+        let snapshot: Vec<_> = tree.nodes().cloned().collect();
+        let revision = tree.subtree_revision(root);
+        let mut failed_id = None;
+        let mut failed_action = None;
+        let (result, retired) = tree.edit_nodes(|draft| {
+            failed_id = Some(draft.push_view(root, "flex").unwrap());
+            failed_action = Some(draft.actions_mut().register_local(|_| {}));
+            draft.set_text(text, "changed");
+            draft.mark_dirty();
+            Err::<(), _>("native failure")
+        });
+        assert_eq!(result, Err("native failure"));
+        assert_eq!(tree.nodes().cloned().collect::<Vec<_>>(), snapshot);
+        assert_eq!(tree.subtree_revision(root), revision);
+        assert!(!tree.is_dirty());
+        assert_eq!(tree.epoch(), 0);
+        assert_eq!(tree.push_view(root, "").unwrap(), failed_id.unwrap());
+        assert_eq!(
+            tree.actions_mut().register_local(|_| {}),
+            failed_action.unwrap()
+        );
+        drop(retired);
+    }
+
+    #[test]
+    fn staged_node_edit_preserves_actions_hooks_rich_text_and_collections() {
+        use std::{cell::Cell, rc::Rc};
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let rich = tree.push_rich_text_unchecked(
+            root,
+            crate::rich_text::RichText::from_markup("<b>keep</b>"),
+            TextVariant::Body,
+            StyleClass::default(),
+        );
+        let area = tree.push_scroll_area(root, "").unwrap();
+        let spec = crate::windowed::WindowedRows {
+            count: 4,
+            row_height: std::num::NonZeroU32::new(1).unwrap(),
+        };
+        assert!(tree.install_windowed_rows(area, spec, |_, _, _| Ok(())));
+        let called = Rc::new(Cell::new(0));
+        let c = called.clone();
+        let local = tree
+            .actions_mut()
+            .register_local(move |_| c.set(c.get() + 1));
+        let original = tree.actions().get(local).unwrap().clone();
+        let remote = tree.actions_mut().register_remote();
+        let c = called.clone();
+        tree.actions_mut().set_remote_hook(move |_, id| {
+            assert_eq!(id, remote);
+            c.set(c.get() + 10);
+        });
+        let revision = tree.subtree_revision(rich);
+        let (result, retired) =
+            tree.edit_nodes(|draft| Ok::<_, ()>(draft.push_view(root, "").unwrap()));
+        assert!(tree.get(result.unwrap()).is_some());
+        assert!(Rc::ptr_eq(&original, tree.actions().get(local).unwrap()));
+        assert_eq!(tree.rich_text(rich).unwrap().as_str(), "keep");
+        assert_eq!(tree.subtree_revision(rich), revision);
+        assert_eq!(tree.windowed_rows(area), Some(spec));
+        tree.fire_action(local);
+        tree.fire_action(remote);
+        assert_eq!(called.get(), 11);
+        drop(retired);
+    }
 
     #[test]
     fn new_tree_has_a_single_root_node() {

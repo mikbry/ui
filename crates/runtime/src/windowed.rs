@@ -65,6 +65,7 @@ impl WindowedRows {
 
 type BuildRow = Rc<dyn Fn(&mut AppTree, NodeId, usize) -> Result<(), ClassParseError>>;
 
+#[derive(Clone)]
 pub(crate) struct Collection {
     spec: WindowedRows,
     build: BuildRow,
