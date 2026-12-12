@@ -292,7 +292,7 @@ fn render_node(
         .ok_or_else(|| JsValue::from_str("stale NodeId encountered during render"))?;
     let element = match &node.kind {
         NodeKind::Root => return Err(JsValue::from_str("Root cannot be rendered as a child")),
-        NodeKind::View(_) => {
+        NodeKind::View(props) => {
             let el = document.create_element("div")?;
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
@@ -344,6 +344,25 @@ fn render_node(
             // here, as a separate pass over the now-fully-built `el`,
             // rather than inside `render_tabs` itself.
             wire_tabs_panel_aria(&el);
+            if let Some(ratio) = props.aspect_ratio {
+                el.set_attribute("data-radix-aspect-ratio-wrapper", "")?;
+                el.set_attribute(
+                    "style",
+                    &format!(
+                        "position:relative;width:100%;padding-bottom:{}%",
+                        ratio.height_for_width(100.0),
+                    ),
+                )?;
+                // Inline positioning wins over content layout classes, just
+                // like Radix's Primitive.div. The content View retains its
+                // ordinary styles, descendants and event ownership.
+                for i in 0..el.children().length() {
+                    let child = el.children().item(i).expect("child exists");
+                    child.set_attribute("data-slot", "aspect-ratio")?;
+                    let style = child.get_attribute("style").unwrap_or_default();
+                    child.set_attribute("style", &format!("{style};position:absolute;inset:0"))?;
+                }
+            }
             el
         }
         NodeKind::Text(t) => {
@@ -710,11 +729,23 @@ fn render_node(
     // sets `role="dialog"` itself) — `custom_access_semantics` only has a
     // `Generic`-role/unnamed/non-focusable default to fall back to in
     // that case, and applying that here would silently clobber whatever
-    // real role/attributes the renderer already set. Every other node
-    // kind is one this module fully owns the semantics of, so it always
-    // applies.
+    // real role/attributes the renderer already set. Built-in nodes use
+    // the shared semantics, except Aspect Ratio's plain layout Views.
     let apply_generic_aria = match &node.kind {
         NodeKind::Custom { props, .. } => mikui_runtime::custom_has_explicit_access_hint(props),
+        // Aspect Ratio's outer frame and inner content are plain layout
+        // divs, like Radix's wrappers. Do not add a generic role (or
+        // overwrite component-authored semantics) on either View. Child
+        // controls and Custom nodes still use their own ARIA paths.
+        NodeKind::View(props) => {
+            props.aspect_ratio.is_none()
+                && !node.parent.is_some_and(|parent| {
+                    matches!(
+                        tree.get(parent).map(|node| &node.kind),
+                        Some(NodeKind::View(props)) if props.aspect_ratio.is_some()
+                    )
+                })
+        }
         _ => true,
     };
     if apply_generic_aria {

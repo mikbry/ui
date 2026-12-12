@@ -41,6 +41,7 @@ use mikui_runtime::{AppTree, ClassParseError, NodeId};
 pub mod accordion;
 pub mod alert;
 pub mod alert_dialog;
+pub mod aspect_ratio;
 pub mod avatar;
 pub mod badge;
 pub mod breadcrumb;
@@ -82,6 +83,7 @@ pub use alert::*;
 // these through the fully-qualified `mikui_core::components::
 // alert_dialog::` path.
 pub use alert_dialog::AlertDialog;
+pub use aspect_ratio::AspectRatio;
 pub use avatar::*;
 pub use badge::*;
 pub use breadcrumb::*;
@@ -209,6 +211,7 @@ impl LoweringRegistry {
     pub fn with_defaults() -> Self {
         let mut reg = Self::new();
         reg.register::<View>();
+        reg.register::<AspectRatio>();
         reg.register::<Text>();
         reg.register::<Label>();
         reg.register::<Button>();

@@ -232,12 +232,35 @@ pub enum NodeKind {
     },
 }
 
-/// Payload for a `View` node — a layout-only container. It carries no
-/// intrinsic data of its own; geometry and appearance come entirely from the
-/// node's `class` / `resolved` style projection. The empty struct keeps the
-/// `NodeKind::View` arm symmetric with the other variants.
+/// Payload for an ordinary layout container or a width-driven ratio frame.
+/// Ratio frames contain a content View positioned to fill the frame, matching
+/// the shadcn/Radix wrapper. Content cannot determine the frame's height.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ViewProps {}
+pub struct ViewProps {
+    /// Width-driven frame; descendants do not contribute to its height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<AspectRatioValue>,
+}
+
+/// Positive width:height parts, valid even when deserialized from a tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AspectRatioValue {
+    pub width: std::num::NonZeroU32,
+    pub height: std::num::NonZeroU32,
+}
+
+impl AspectRatioValue {
+    pub fn new(width: u32, height: u32) -> Option<Self> {
+        Some(Self {
+            width: std::num::NonZeroU32::new(width)?,
+            height: std::num::NonZeroU32::new(height)?,
+        })
+    }
+
+    pub fn height_for_width(self, width: f32) -> f32 {
+        width.max(0.0) * (self.height.get() as f32 / self.width.get() as f32)
+    }
+}
 
 /// Payload for a `Card` node — a flex container with themed surface chrome.
 /// Empty for the same reason [`ViewProps`] is: every backend's card chrome

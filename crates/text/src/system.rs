@@ -38,7 +38,8 @@ pub struct FontRegistryRevision(u64);
 impl FontRegistryRevision {
     pub(crate) const BITMAP: Self = Self(0);
 
-    /// Mint a fresh revision when creating a registry or changing its fonts.
+    /// Mint a fresh revision when creating a registry or changing its fonts or
+    /// effective font selection policy.
     pub fn fresh() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self(allocate_serial(&NEXT).expect("font registry revisions exhausted"))
@@ -418,8 +419,9 @@ pub enum TextError {
 pub trait TextSystem: Send + Sync + 'static {
     /// Revision for caches that depend on font selection or layout. Keep it
     /// stable across reads and issue a fresh revision when a face is added or
-    /// replaced. The default `None` lets callers bypass revision-based caches
-    /// for implementations that do not track registry changes.
+    /// replaced, or the effective fallback policy changes. The default `None`
+    /// lets callers bypass revision-based caches for implementations that do
+    /// not track registry changes.
     fn font_registry_revision(&self) -> Option<FontRegistryRevision> {
         None
     }
