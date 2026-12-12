@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manual DOM Carousel</title>
+<style>
+body { font: 16px system-ui; margin: 24px; max-width: 760px; }
+section { border: 1px solid #888; padding: 16px; margin: 16px 0; }
+button, input { padding: 10px; margin: 4px; }
+.mikui-carousel-navigation { display: flex; gap: 8px; padding: 4px; }
+[data-orientation=vertical] .mikui-carousel-navigation { flex-direction: column; }
+[aria-disabled=true] { color: #555; }
+:focus-visible { outline: 3px solid #1559c0; outline-offset: 3px; }
+</style>
+<h1>Manual landscapes</h1>
+<p>Focus the navigation group to use its indicated arrow keys, Home and End.
+Tab moves through controls and the selected slide. Rotation is manual.</p>
+<button id="before">Before carousels</button>
+<div id="examples"></div>
+<button id="after">After carousels</button>
+<output id="changes" aria-label="Last selection change"></output>
+<script type="module">
+import init, * as recipe from './pkg/carousel_dom.js';
+await init();
+window.recipe = recipe;
+</script>
+</html>
