@@ -1,0 +1,9 @@
+surface_probe screen 0: scale=1 visible=Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 1920.0, height: 1055.0 } }
+surface_probe screen 1: scale=1 visible=Rect { origin: Point { x: 1920.0, y: 0.0 }, size: Size { width: 1920.0, height: 1055.0 } }
+surface_probe host windowNumber=24619
+surface_probe attach: arch=aarch64 adapter=AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None } format=Bgra8UnormSrgb present_mode=Fifo
+
+thread 'main' (114737550) panicked at examples/appkit-surface-probe/src/main.rs:96:17:
+Retina backing required
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+surface_probe host: window closed/released last
