@@ -9,6 +9,38 @@
 //! the exact same shape [`super::backdrop::BackdropBlur`] follows for its
 //! own pass 2 (composite only; pass 1's blur has no analog here).
 
+use bytemuck::{Pod, Zeroable};
+use wgpu::util::DeviceExt;
+
+/// A scissor rect's own top-left corner, uploaded as a tiny per-call uniform
+/// — see `disabled_layer.wgsl`'s own `ScissorOrigin` doc for why both the
+/// backdrop-copy pass and the main MSAA composite pass need it. A *fresh*
+/// buffer every call (#533 review round 5 advisor note): reusing one buffer
+/// and `queue.write_buffer`-ing a new origin into it per call would be a
+/// trap — every write lands before the encoder actually executes, so every
+/// composite recorded into the same encoder would see only the *last*
+/// write's origin, not its own.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+struct ScissorOrigin {
+    x: u32,
+    y: u32,
+}
+
+/// The MSAA backdrop snapshot's own scratch texture, grown (never shrunk)
+/// to the largest scissor seen — see [`DisabledLayerCompositor::ensure_backdrop_snapshot`]'s
+/// own doc. Only the view is kept (never the raw `wgpu::Texture` itself —
+/// mirrors [`Self::layer_msaa_view`]'s own shape): nothing here ever needs
+/// to address this texture by `wgpu::Texture` handle (unlike the 1x
+/// `backdrop_snapshot`, a `copy_texture_to_texture` destination), only by
+/// view, and a `TextureView` keeps its own backing texture alive.
+#[derive(Debug)]
+struct BackdropSnapshotMsaa {
+    view: wgpu::TextureView,
+    width: u32,
+    height: u32,
+}
+
 /// Real offscreen-layer-compositing GPU resources (#533). See this module's
 /// own doc.
 #[derive(Debug)]
@@ -17,12 +49,23 @@ pub(crate) struct DisabledLayerCompositor {
     composite_pipeline: wgpu::RenderPipeline,
     /// Either [`disabled_layer.wgsl`]'s `fs_composite_1x`-compatible layout
     /// (binds `layer_tex`/`backdrop_tex`/`tex_sampler`) or its
-    /// `fs_composite_msaa`-compatible one (binds `backdrop_tex`/
-    /// `tex_sampler`/`layer_tex_ms`) — never both, chosen once in `new`
-    /// from `sample_count`, which never changes after construction (see
-    /// `Self::sample_count`'s own doc). [`Self::composite`] must build its
-    /// one bind group to match whichever this is.
+    /// `fs_composite_msaa`-compatible one (binds `layer_tex_ms`/
+    /// `backdrop_tex_ms`/`composite_origin`) — never both, chosen once in
+    /// `new` from `sample_count`, which never changes after construction
+    /// (see `Self::sample_count`'s own doc). [`Self::composite`] must build
+    /// its one bind group to match whichever this is.
     bind_group_layout: wgpu::BindGroupLayout,
+    /// The backdrop-snapshot *copy* pass's own pipeline/layout (#533 review
+    /// round 5) — `Some` only when `sample_count > 1`; the 1x path still
+    /// snapshots via a plain `copy_texture_to_texture` instead (no draw
+    /// needed, see [`Self::composite`]'s own doc). Built eagerly in `new`
+    /// alongside `composite_pipeline` even though the *textures* it draws
+    /// into are lazy — a pipeline/shader-module build is a one-time,
+    /// resource-light cost, not a per-window memory one, and deferring it
+    /// would add a shader-compile hitch on whichever frame first disables a
+    /// widget instead of paying it once at startup.
+    backdrop_copy_pipeline: Option<wgpu::RenderPipeline>,
+    backdrop_copy_bind_group_layout: Option<wgpu::BindGroupLayout>,
     sampler: wgpu::Sampler,
     /// Transparent scratch target the layer's own children (ordinary
     /// `Triangles`/`Image`/`Shadow`/`Slug` draws, at their real *enabled*
@@ -30,13 +73,24 @@ pub(crate) struct DisabledLayerCompositor {
     /// [`super::backdrop::BackdropBlur`]'s own scratch, so no coordinate
     /// remapping is needed: a widget's `rect` means the same NDC position
     /// here as it does in the real target.
-    layer_view: wgpu::TextureView,
+    ///
+    /// #533 review round 5 (Finding 3): lazy, built by
+    /// [`Self::ensure_layer_target`] on first use rather than eagerly in
+    /// `new`/`resize` — every native renderer used to pay for this (and
+    /// [`Self::backdrop_snapshot`]) at startup regardless of whether any
+    /// widget is ever disabled. `Some` only when `sample_count <= 1`
+    /// (mirrors [`Self::layer_msaa_view`]'s own mutual exclusion) — never
+    /// allocated at all under MSAA, since nothing reads it there (see
+    /// `fs_composite_msaa`'s own doc: it reads [`Self::layer_msaa_view`]
+    /// directly, never a resolve of it).
+    layer_view: Option<wgpu::TextureView>,
     /// Multisampled attachment the layer's children render into when the
     /// main UI pass itself is multisampled — must match
     /// [`super::Renderer`]'s own `sample_count`, since the SAME
     /// `ui_pipeline`/`image_pipeline`/`shadow_pipeline` (built once at that
-    /// sample count) draw into it. Resolves into [`Self::layer_view`] at
-    /// end-of-pass, mirroring [`super::Renderer::msaa_color_view`] exactly.
+    /// sample count) draw into it. `Some` only when `sample_count > 1`,
+    /// lazy on first use exactly like [`Self::layer_view`] — see that
+    /// field's own doc.
     layer_msaa_view: Option<wgpu::TextureView>,
     /// Snapshot of whatever was already painted into the main intermediate
     /// before a `PopLayer`'s composite draw runs — a plain copy
@@ -44,9 +98,18 @@ pub(crate) struct DisabledLayerCompositor {
     /// composite draw must simultaneously *write* that same region of the
     /// main intermediate; a still-open pass can't read and write one
     /// texture at once. `TEXTURE_BINDING | COPY_DST` only — never rendered
-    /// into directly.
-    backdrop_snapshot: wgpu::Texture,
-    backdrop_snapshot_view: wgpu::TextureView,
+    /// into directly. `Some` only when `sample_count <= 1`; lazy, built by
+    /// [`Self::ensure_backdrop_snapshot`] on first use (see [`Self::layer_view`]'s
+    /// own doc for why).
+    backdrop_snapshot: Option<(wgpu::Texture, wgpu::TextureView)>,
+    /// The MSAA counterpart of [`Self::backdrop_snapshot`] — `Some` only
+    /// when `sample_count > 1`. Unlike the 1x snapshot (always the full
+    /// window size, matching `source`), this is sized to the *scissor*,
+    /// grown (never shrunk) on demand by [`Self::ensure_backdrop_snapshot`]:
+    /// a full-window multisampled snapshot would, at 4x MSAA and 4K,
+    /// outweigh even the three full-window textures Finding 3 itself
+    /// flagged — trading one oversized-allocation finding for a bigger one.
+    backdrop_snapshot_msaa: Option<BackdropSnapshotMsaa>,
     width: u32,
     height: u32,
     sample_count: u32,
@@ -114,23 +177,12 @@ impl DisabledLayerCompositor {
         } else {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("mikui-wgpu Disabled Layer Bind Group Layout (MSAA)"),
+                // #533 review round 5: bindings 1 (resolved `backdrop_tex`)
+                // and 2 (`tex_sampler`) dropped from this layout —
+                // `fs_composite_msaa` no longer references either; the
+                // backdrop is now read per-sample through binding 4
+                // instead (see this file's own doc below).
                 entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 2,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
                     wgpu::BindGroupLayoutEntry {
                         binding: 3,
                         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -141,6 +193,29 @@ impl DisabledLayerCompositor {
                             sample_type: wgpu::TextureSampleType::Float { filterable: false },
                             view_dimension: wgpu::TextureViewDimension::D2,
                             multisampled: true,
+                        },
+                        count: None,
+                    },
+                    // #533 review round 5: the per-sample backdrop snapshot
+                    // (`backdrop_tex_ms`) and the scissor origin uniform it's
+                    // read through — see `disabled_layer.wgsl`'s own doc.
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: true,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
                         },
                         count: None,
                     },
@@ -192,6 +267,79 @@ impl DisabledLayerCompositor {
             multiview_mask: None,
             cache: None,
         });
+        // #533 review round 5: the backdrop-copy pass's own pipeline/layout
+        // — only meaningful under MSAA (the 1x path still snapshots via a
+        // plain `copy_texture_to_texture`, see `Self::composite`'s own
+        // doc). Built here, eagerly, alongside `composite_pipeline` — see
+        // this struct's own `backdrop_copy_pipeline` field doc for why that
+        // doesn't conflict with Finding 3's "allocate lazily" ask, which is
+        // about the (memory-heavy) *textures*, not the (cheap, one-time)
+        // pipelines.
+        let (backdrop_copy_pipeline, backdrop_copy_bind_group_layout) = if sample_count <= 1 {
+            (None, None)
+        } else {
+            let copy_bind_group_layout =
+                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("mikui-wgpu Disabled Layer Backdrop Copy Bind Group Layout"),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 6,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: true,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 7,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                    ],
+                });
+            let copy_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("mikui-wgpu Disabled Layer Backdrop Copy Pipeline Layout"),
+                bind_group_layouts: &[Some(&copy_bind_group_layout)],
+                immediate_size: 0,
+            });
+            let copy_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("mikui-wgpu Disabled Layer Backdrop Copy Pipeline"),
+                layout: Some(&copy_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_fullscreen"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState {
+                    count: sample_count,
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_copy_backdrop_sample"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+            (Some(copy_pipeline), Some(copy_bind_group_layout))
+        };
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("mikui-wgpu Disabled Layer Sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -204,66 +352,163 @@ impl DisabledLayerCompositor {
         });
 
         let (width, height) = (width.max(1), height.max(1));
-        let layer_view = create_layer_view(device, format, width, height);
-        let layer_msaa_view = create_layer_msaa_view(device, format, width, height, sample_count);
-        let (backdrop_snapshot, backdrop_snapshot_view) =
-            create_backdrop_snapshot(device, format, width, height);
 
         Self {
             format,
             composite_pipeline,
             bind_group_layout,
+            backdrop_copy_pipeline,
+            backdrop_copy_bind_group_layout,
             sampler,
-            layer_view,
-            layer_msaa_view,
-            backdrop_snapshot,
-            backdrop_snapshot_view,
+            layer_view: None,
+            layer_msaa_view: None,
+            backdrop_snapshot: None,
+            backdrop_snapshot_msaa: None,
             width,
             height,
             sample_count,
         }
     }
 
-    /// Recreate every scratch texture for a new target size. No-op if the
-    /// (clamped) size is unchanged — mirrors [`super::backdrop::BackdropBlur::resize`].
+    /// Drop every lazily-allocated scratch texture so the next
+    /// [`Self::ensure_layer_target`]/[`Self::ensure_backdrop_snapshot`]
+    /// rebuilds them at the new size — no-op (keeps whatever is already
+    /// allocated) if the (clamped) size is unchanged. Unlike the pre-round-5
+    /// shape, this never reallocates eagerly: a resize while no disabled
+    /// widget exists on screen now costs nothing beyond this check, mirrors
+    /// [`super::backdrop::BackdropBlur::resize`] only in spirit.
     pub(crate) fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        let _ = device;
         let (width, height) = (width.max(1), height.max(1));
         if width == self.width && height == self.height {
             return;
         }
-        self.layer_view = create_layer_view(device, self.format, width, height);
-        self.layer_msaa_view =
-            create_layer_msaa_view(device, self.format, width, height, self.sample_count);
-        let (backdrop_snapshot, backdrop_snapshot_view) =
-            create_backdrop_snapshot(device, self.format, width, height);
-        self.backdrop_snapshot = backdrop_snapshot;
-        self.backdrop_snapshot_view = backdrop_snapshot_view;
+        self.layer_view = None;
+        self.layer_msaa_view = None;
+        self.backdrop_snapshot = None;
+        self.backdrop_snapshot_msaa = None;
         self.width = width;
         self.height = height;
     }
 
+    /// Build whichever of [`Self::layer_view`]/[`Self::layer_msaa_view`]
+    /// matches `sample_count`, if it doesn't already exist at the current
+    /// size — called once per frame right before either is read, from the
+    /// dispatch loop's own `PushLayer` handling (#533 review round 5,
+    /// Finding 3): building this (and [`Self::ensure_backdrop_snapshot`])
+    /// only when a disabled widget's layer span is actually encountered is
+    /// what makes these scratch textures pay nothing on every other frame,
+    /// and nothing at all for a window that never disables anything.
+    pub(crate) fn ensure_layer_target(&mut self, device: &wgpu::Device) {
+        if self.sample_count <= 1 {
+            if self.layer_view.is_none() {
+                self.layer_view = Some(create_layer_view(
+                    device,
+                    self.format,
+                    self.width,
+                    self.height,
+                ));
+            }
+        } else if self.layer_msaa_view.is_none() {
+            self.layer_msaa_view = create_layer_msaa_view(
+                device,
+                self.format,
+                self.width,
+                self.height,
+                self.sample_count,
+            );
+        }
+    }
+
+    /// Build or grow whichever of [`Self::backdrop_snapshot`]/
+    /// [`Self::backdrop_snapshot_msaa`] matches `sample_count`, sized to
+    /// cover at least `scissor`'s own width/height — called once per
+    /// `PushLayer` span, right before [`Self::composite`], from the
+    /// dispatch loop (#533 review round 5, Finding 3's lazy-allocation ask,
+    /// combined with the advisor's "size the MSAA snapshot to the scissor,
+    /// not the window" note — see [`Self::backdrop_snapshot_msaa`]'s own
+    /// field doc for why). The MSAA snapshot only *grows*, never shrinks,
+    /// across calls within one `DisabledLayerCompositor`'s lifetime — a
+    /// later, smaller widget reuses whatever a previous, bigger one already
+    /// allocated rather than reallocating down and back up again; see
+    /// `fs_copy_backdrop_sample`'s own doc for why an oversized destination
+    /// is harmless.
+    pub(crate) fn ensure_backdrop_snapshot(
+        &mut self,
+        device: &wgpu::Device,
+        scissor: (u32, u32, u32, u32),
+    ) {
+        let (_, _, width, height) = scissor;
+        if self.sample_count <= 1 {
+            if self.backdrop_snapshot.is_none() {
+                self.backdrop_snapshot = Some(create_backdrop_snapshot(
+                    device,
+                    self.format,
+                    self.width,
+                    self.height,
+                ));
+            }
+            return;
+        }
+        let needed_width = width.max(1);
+        let needed_height = height.max(1);
+        let grow = match &self.backdrop_snapshot_msaa {
+            Some(existing) => existing.width < needed_width || existing.height < needed_height,
+            None => true,
+        };
+        if grow {
+            let new_width = self
+                .backdrop_snapshot_msaa
+                .as_ref()
+                .map_or(0, |existing| existing.width)
+                .max(needed_width);
+            let new_height = self
+                .backdrop_snapshot_msaa
+                .as_ref()
+                .map_or(0, |existing| existing.height)
+                .max(needed_height);
+            let view = create_backdrop_snapshot_msaa(
+                device,
+                self.format,
+                new_width,
+                new_height,
+                self.sample_count,
+            );
+            self.backdrop_snapshot_msaa = Some(BackdropSnapshotMsaa {
+                view,
+                width: new_width,
+                height: new_height,
+            });
+        }
+    }
+
     /// The scratch layer a `PushLayer`/`PopLayer` span's own children
     /// render into, in place of the real target — see this struct's own
-    /// `layer_view` field doc.
-    pub(crate) fn layer_view(&self) -> &wgpu::TextureView {
-        &self.layer_view
+    /// `layer_view` field doc. `None` until [`Self::ensure_layer_target`]
+    /// has built it (always `None` under MSAA — see that field's own doc).
+    pub(crate) fn layer_view(&self) -> Option<&wgpu::TextureView> {
+        self.layer_view.as_ref()
     }
 
     /// The MSAA attachment [`Self::layer_view`]'s own draws resolve from,
     /// when the main UI pass is itself multisampled — see this struct's
-    /// own `layer_msaa_view` field doc.
+    /// own `layer_msaa_view` field doc. `None` until
+    /// [`Self::ensure_layer_target`] has built it.
     pub(crate) fn layer_msaa_view(&self) -> Option<&wgpu::TextureView> {
         self.layer_msaa_view.as_ref()
     }
 
-    /// Composite [`Self::layer_view`] — already holding the layer's own
-    /// children at their real *enabled* colors, premultiplied by
-    /// construction (see `disabled_layer.wgsl`'s own doc) — over whatever
-    /// `source` already holds, writing the result into `draw_target`
-    /// (resolving into `resolve_target` under MSAA), scissored to `scissor`.
+    /// Composite [`Self::layer_view`]/[`Self::layer_msaa_view`] — already
+    /// holding the layer's own children at their real *enabled* colors,
+    /// premultiplied by construction (see `disabled_layer.wgsl`'s own doc)
+    /// — over whatever `draw_target` already holds, writing the result
+    /// back into it (resolving into `resolve_target` under MSAA), scissored
+    /// to `scissor`. The caller must have already called
+    /// [`Self::ensure_layer_target`] and [`Self::ensure_backdrop_snapshot`]
+    /// (with this same `scissor`) — this panics otherwise.
     ///
-    /// `source` is the *texture* backing the live target (never just its
-    /// view — `copy_texture_to_texture` needs a `&wgpu::Texture` to address
+    /// **1x path**: `source` is the *texture* backing `draw_target`'s own
+    /// view (`copy_texture_to_texture` needs a `&wgpu::Texture` to address
     /// as a copy source), snapshotted here into [`Self::backdrop_snapshot`]
     /// before the composite draw runs, because that draw must simultaneously
     /// write the same region `source`'s own view backs — a still-open pass
@@ -274,6 +519,21 @@ impl DisabledLayerCompositor {
     /// never reads `backdrop_snapshot` outside the same scissor, so a
     /// full-framebuffer copy was pure waste, scaling with the whole
     /// viewport's size rather than the disabled widget's own.
+    ///
+    /// **MSAA path** (#533 review round 5): the same "can't read and write
+    /// one texture inside one open pass" constraint applies, but
+    /// `copy_texture_to_texture` cannot be used at all here — `wgpu-core`'s
+    /// own copy validation (`validate_texture_copy_range`) requires an
+    /// exact, full-size copy for any multisampled texture, forbidding the
+    /// partial-rect copy this scissor-scoped snapshot needs. Snapshotted
+    /// instead via a scissored, sample-indexed *draw* (`fs_copy_backdrop_sample`)
+    /// into [`Self::backdrop_snapshot_msaa`], reading `draw_target` itself
+    /// as the source — its own underlying texture must carry
+    /// `TEXTURE_BINDING` for that bind group to be valid (production:
+    /// `super::create_msaa_color_view`; tests: every MSAA attachment this
+    /// module's own test helpers build). `source` is unused on this path
+    /// (kept as one parameter for both paths, mirroring
+    /// `BackdropBlur::composite`'s own shape).
     ///
     /// The caller must not hold an open render pass on `source`'s own view,
     /// `draw_target`, or `resolve_target` when this is called — mirrors
@@ -293,34 +553,104 @@ impl DisabledLayerCompositor {
         resolve_target: Option<&wgpu::TextureView>,
         scissor: (u32, u32, u32, u32),
     ) {
-        // #533 review round 3: the composite draw below only ever *reads*
-        // `backdrop_snapshot` through `scissor`'s own GPU scissor rect
-        // (`pass.set_scissor_rect` below uses this exact tuple), so only
-        // that rect needs a real snapshot — copying the whole target was
-        // pure waste scaling with viewport size, not widget size (e.g. ten
-        // small disabled buttons on a 3840x2160 RGBA8 target: ~316 MiB of
-        // full-framebuffer copies a frame for backdrop snapshots that are
-        // each read back through a scissor a tiny fraction of that size).
         let (x, y, width, height) = scissor;
-        encoder.copy_texture_to_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: source,
-                mip_level: 0,
-                origin: wgpu::Origin3d { x, y, z: 0 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.backdrop_snapshot,
-                mip_level: 0,
-                origin: wgpu::Origin3d { x, y, z: 0 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
+        let origin = ScissorOrigin { x, y };
+
+        if self.sample_count <= 1 {
+            // #533 review round 3: the composite draw below only ever
+            // *reads* `backdrop_snapshot` through `scissor`'s own GPU
+            // scissor rect (`pass.set_scissor_rect` below uses this exact
+            // tuple), so only that rect needs a real snapshot — copying the
+            // whole target was pure waste scaling with viewport size, not
+            // widget size (e.g. ten small disabled buttons on a 3840x2160
+            // RGBA8 target: ~316 MiB of full-framebuffer copies a frame for
+            // backdrop snapshots that are each read back through a scissor
+            // a tiny fraction of that size).
+            let backdrop_snapshot = self
+                .backdrop_snapshot
+                .as_ref()
+                .expect("ensure_backdrop_snapshot must be called before composite (1x path)");
+            encoder.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: source,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x, y, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyTextureInfo {
+                    texture: &backdrop_snapshot.0,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x, y, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        } else {
+            // #533 review round 5: scissored, sample-indexed draw-copy from
+            // the *live* `draw_target` into our own per-sample snapshot —
+            // see this function's own doc and `fs_copy_backdrop_sample`'s
+            // for why a draw replaces `copy_texture_to_texture` here.
+            let snapshot = self
+                .backdrop_snapshot_msaa
+                .as_ref()
+                .expect("ensure_backdrop_snapshot must be called before composite (MSAA path)");
+            let copy_origin_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("mikui-wgpu Disabled Layer Backdrop Copy Origin"),
+                contents: bytemuck::bytes_of(&origin),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let copy_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("mikui-wgpu Disabled Layer Backdrop Copy Bind Group"),
+                layout: self
+                    .backdrop_copy_bind_group_layout
+                    .as_ref()
+                    .expect("sample_count > 1 must have a backdrop copy bind group layout"),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(draw_target),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: copy_origin_buffer.as_entire_binding(),
+                    },
+                ],
+            });
+            let mut copy_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mikui-wgpu Disabled Layer Backdrop Copy Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &snapshot.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            copy_pass.set_pipeline(
+                self.backdrop_copy_pipeline
+                    .as_ref()
+                    .expect("sample_count > 1 must have a backdrop copy pipeline"),
+            );
+            copy_pass.set_bind_group(0, &copy_bind_group, &[]);
+            // #533 review round 5: scissored to this widget's own
+            // `(0, 0, width, height)` — never the snapshot's own full
+            // allocated size, which `ensure_backdrop_snapshot`'s "grow,
+            // never shrink" policy may have left larger than this call
+            // needs — so every `copy_origin + local` lookup below stays
+            // inside `draw_target`'s own valid bounds.
+            copy_pass.set_scissor_rect(0, 0, width, height);
+            copy_pass.draw(0..3, 0..1);
+        }
 
         // #533 review round 4: the MSAA path binds the *raw* multisampled
         // `layer_msaa_view` at binding 3 (never binding 0 — that slot
@@ -329,15 +659,36 @@ impl DisabledLayerCompositor {
         // unresolved value instead of reading one resolved-and-rounded
         // average; see that function's own doc for why round 3's approach
         // (deriving a sample count from the resolved alpha) was wrong.
+        // #533 review round 5: the backdrop is now read the same way, per
+        // sample, through `backdrop_tex_ms` — see this function's own doc.
+        let composite_origin_buffer = if self.sample_count > 1 {
+            Some(
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("mikui-wgpu Disabled Layer Composite Origin"),
+                    contents: bytemuck::bytes_of(&origin),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                }),
+            )
+        } else {
+            None
+        };
         let entries: Vec<wgpu::BindGroupEntry<'_>> = if self.sample_count <= 1 {
+            let backdrop_snapshot = self
+                .backdrop_snapshot
+                .as_ref()
+                .expect("ensure_backdrop_snapshot must be called before composite (1x path)");
             vec![
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&self.layer_view),
+                    resource: wgpu::BindingResource::TextureView(
+                        self.layer_view.as_ref().expect(
+                            "ensure_layer_target must be called before composite (1x path)",
+                        ),
+                    ),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&self.backdrop_snapshot_view),
+                    resource: wgpu::BindingResource::TextureView(&backdrop_snapshot.1),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -345,22 +696,29 @@ impl DisabledLayerCompositor {
                 },
             ]
         } else {
+            let snapshot = self
+                .backdrop_snapshot_msaa
+                .as_ref()
+                .expect("ensure_backdrop_snapshot must be called before composite (MSAA path)");
             vec![
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&self.backdrop_snapshot_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(
-                        self.layer_msaa_view
-                            .as_ref()
-                            .expect("sample_count > 1 must have built a layer_msaa_view"),
+                        self.layer_msaa_view.as_ref().expect(
+                            "ensure_layer_target must be called before composite (MSAA path)",
+                        ),
                     ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&snapshot.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: composite_origin_buffer
+                        .as_ref()
+                        .expect("sample_count > 1 must have built a composite_origin_buffer")
+                        .as_entire_binding(),
                 },
             ]
         };
@@ -388,7 +746,6 @@ impl DisabledLayerCompositor {
         });
         pass.set_pipeline(&self.composite_pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
-        let (x, y, width, height) = scissor;
         pass.set_scissor_rect(x, y, width, height);
         pass.draw(0..3, 0..1);
     }
@@ -478,6 +835,36 @@ fn create_backdrop_snapshot(
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     (texture, view)
+}
+
+/// The MSAA counterpart of [`create_backdrop_snapshot`] (#533 review round
+/// 5) — multisampled at `sample_count`, and `RENDER_ATTACHMENT |
+/// TEXTURE_BINDING` rather than `COPY_DST`, since this is filled by a draw
+/// (`fs_copy_backdrop_sample`) rather than `copy_texture_to_texture` (see
+/// `DisabledLayerCompositor::composite`'s own doc for why), then read back
+/// by `fs_composite_msaa` as `texture_multisampled_2d`.
+fn create_backdrop_snapshot_msaa(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    width: u32,
+    height: u32,
+    sample_count: u32,
+) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("mikui-wgpu Disabled Layer Backdrop Snapshot (MSAA)"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 #[cfg(test)]
@@ -579,14 +966,18 @@ mod tests {
         fn composite_matches_the_hand_derived_group_opacity_formula() {
             let size = 32u32;
             let host = host(size, size);
-            let compositor =
+            let mut compositor =
                 DisabledLayerCompositor::new(host.device(), host.format(), size, size, 1);
             let center = size / 2;
+            compositor.ensure_layer_target(host.device());
+            compositor.ensure_backdrop_snapshot(host.device(), (0, 0, size, size));
 
             clear_view(
                 host.device(),
                 host.queue(),
-                compositor.layer_view(),
+                compositor
+                    .layer_view()
+                    .expect("ensure_layer_target must have built layer_view (1x)"),
                 wgpu::Color {
                     r: 0.5,
                     g: 0.5,
@@ -645,9 +1036,11 @@ mod tests {
         fn composite_tracks_the_live_backdrop_not_a_cached_snapshot() {
             let size = 32u32;
             let host = host(size, size);
-            let compositor =
+            let mut compositor =
                 DisabledLayerCompositor::new(host.device(), host.format(), size, size, 1);
             let center = size / 2;
+            compositor.ensure_layer_target(host.device());
+            compositor.ensure_backdrop_snapshot(host.device(), (0, 0, size, size));
 
             // A half-alpha white layer so the backdrop actually shows
             // through — a fully opaque layer would make the backdrop
@@ -655,7 +1048,9 @@ mod tests {
             clear_view(
                 host.device(),
                 host.queue(),
-                compositor.layer_view(),
+                compositor
+                    .layer_view()
+                    .expect("ensure_layer_target must have built layer_view (1x)"),
                 wgpu::Color {
                     r: 0.5,
                     g: 0.5,
@@ -742,14 +1137,18 @@ mod tests {
         fn composite_is_a_no_op_where_the_layer_is_fully_transparent() {
             let size = 32u32;
             let host = host(size, size);
-            let compositor =
+            let mut compositor =
                 DisabledLayerCompositor::new(host.device(), host.format(), size, size, 1);
             let center = size / 2;
+            compositor.ensure_layer_target(host.device());
+            compositor.ensure_backdrop_snapshot(host.device(), (0, 0, size, size));
 
             clear_view(
                 host.device(),
                 host.queue(),
-                compositor.layer_view(),
+                compositor
+                    .layer_view()
+                    .expect("ensure_layer_target must have built layer_view (1x)"),
                 wgpu::Color::TRANSPARENT,
             );
 
@@ -817,12 +1216,16 @@ mod tests {
             let size = 32u32;
             let host = host(size, size);
             let format = host.format();
-            let compositor = DisabledLayerCompositor::new(host.device(), format, size, size, 1);
+            let mut compositor = DisabledLayerCompositor::new(host.device(), format, size, size, 1);
+            compositor.ensure_layer_target(host.device());
+            compositor.ensure_backdrop_snapshot(host.device(), (size / 2, 0, size / 2, size));
 
             clear_view(
                 host.device(),
                 host.queue(),
-                compositor.layer_view(),
+                compositor
+                    .layer_view()
+                    .expect("ensure_layer_target must have built layer_view (1x)"),
                 wgpu::Color {
                     r: 0.5,
                     g: 0.5,
@@ -1131,7 +1534,14 @@ fn fs_solid_blue() -> @location(0) vec4<f32> {
                 sample_count,
                 dimension: wgpu::TextureDimension::D2,
                 format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                // #533 review round 5: `TEXTURE_BINDING` on top of
+                // `RENDER_ATTACHMENT` — the composite's own MSAA path now
+                // binds `draw_target` (this texture's own view) as the
+                // backdrop-copy pass's source, mirroring what production
+                // needs from `super::create_msaa_color_view` for the same
+                // reason.
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             });
             let draw_view = draw_texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -1279,8 +1689,10 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
                 a: 1.0,
             });
 
-            let compositor =
+            let mut compositor =
                 DisabledLayerCompositor::new(host.device(), format, size, size, sample_count);
+            compositor.ensure_layer_target(host.device());
+            compositor.ensure_backdrop_snapshot(host.device(), (0, 0, size, size));
             // #533 review round 4: clear the *raw* MSAA attachment
             // `fs_composite_msaa` actually reads now, not the resolved
             // `layer_view` — clearing the latter would leave the former
@@ -1291,7 +1703,7 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
                 host.queue(),
                 compositor
                     .layer_msaa_view()
-                    .expect("sample_count > 1 must build a layer_msaa_view"),
+                    .expect("ensure_layer_target must build a layer_msaa_view"),
                 wgpu::Color::TRANSPARENT,
             );
 
@@ -1376,19 +1788,10 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
                  nonzero) alpha tint — got {alpha}"
             );
 
-            // Backdrop: solid black, so the hand-derivation below reduces
-            // to the same `mix(linear_to_srgb(0), ..., 0.5)` shape
-            // `composite_matches_the_hand_derived_group_opacity_formula`
-            // already uses.
-            host.clear(wgpu::Color {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 1.0,
-            });
-
-            let compositor =
+            let mut compositor =
                 DisabledLayerCompositor::new(host.device(), format, size, size, sample_count);
+            compositor.ensure_layer_target(host.device());
+            compositor.ensure_backdrop_snapshot(host.device(), (0, 0, size, size));
             // The layer's fill genuinely, fully covers this pixel — no AA
             // edge here at all, just the material's own low alpha,
             // identical on every sample (straight color is white: r=g=b=a
@@ -1398,7 +1801,7 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
                 host.queue(),
                 compositor
                     .layer_msaa_view()
-                    .expect("sample_count > 1 must build a layer_msaa_view"),
+                    .expect("ensure_layer_target must build a layer_msaa_view"),
                 wgpu::Color {
                     r: alpha as f64,
                     g: alpha as f64,
@@ -1418,13 +1821,28 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
                 sample_count,
                 dimension: wgpu::TextureDimension::D2,
                 format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                // #533 review round 5: `TEXTURE_BINDING` on top of
+                // `RENDER_ATTACHMENT` — the composite's own MSAA path now
+                // binds `draw_target` (this texture's own view) as the
+                // backdrop-copy pass's source, mirroring what production
+                // needs from `super::create_msaa_color_view` for the same
+                // reason.
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             });
             let draw_view = draw_texture.create_view(&wgpu::TextureViewDescriptor::default());
-            // Pre-existing content distinct from both black (the backdrop)
-            // and the expected dim composite result, so "nothing happened"
-            // (round 3's bug: every sample discarded) is unmistakable.
+            // #533 review round 5: this is now *both* the pre-existing
+            // content *and* the real backdrop the MSAA composite reads
+            // (`draw_target` itself, per sample — there is no longer a
+            // separate `source` to clear independently; `host.texture()`
+            // below is unused on the MSAA path, see `DisabledLayerCompositor::composite`'s
+            // own doc). Solid green, not black: round 3's bug (discarding
+            // every sample) would leave this pixel exactly green
+            // (0, 255, 0, 255) — clearly distinguishable from the hand-
+            // derived expected value below only because the R/B channels
+            // differ from a no-op; a black choice here couldn't tell the
+            // two apart (both would read near-zero).
             clear_view(
                 host.device(),
                 host.queue(),
@@ -1456,23 +1874,34 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
 
             // Same two-step formula `disabled_layer.wgsl`'s `composite_sample`
             // applies on the GPU: `enabled_lin = layer.rgb + backdrop*(1 -
-            // layer.a)` with `backdrop = 0` reduces to `layer.rgb = alpha`
-            // on every channel; then the 50% direct-sRGB group-opacity mix
-            // toward the (black) backdrop.
-            let mixed_srgb = 0.5 * linear_to_srgb(alpha);
-            let expected_component = srgb_to_linear(mixed_srgb);
-            let expected_byte = (expected_component * 255.0).round() as i32;
+            // layer.a)`. #533 review round 5: the backdrop here is the
+            // *green* `draw_view` was pre-cleared to above (the real,
+            // per-sample `draw_target`, not an independent `host.clear`
+            // anymore) — R/B reduce to the same `layer.rgb = alpha` shape
+            // (backdrop component 0) as
+            // `composite_matches_the_hand_derived_group_opacity_formula`'s
+            // own black-backdrop case; G's backdrop component is 1, so
+            // `enabled_lin.g = alpha + 1*(1 - alpha) = 1` exactly, and the
+            // 50% mix toward an already-1.0 backdrop stays 1.0.
+            let mixed_srgb_rb = 0.5 * linear_to_srgb(alpha);
+            let expected_component_rb = srgb_to_linear(mixed_srgb_rb);
+            let expected_byte_rb = (expected_component_rb * 255.0).round() as i32;
             let tolerance = 8i32;
-            for (channel, name) in [(after[0], "R"), (after[1], "G"), (after[2], "B")] {
+            for (channel, name, expected_byte) in [
+                (after[0], "R", expected_byte_rb),
+                (after[1], "G", 255),
+                (after[2], "B", expected_byte_rb),
+            ] {
                 let diff = (channel as i32 - expected_byte).abs();
                 assert!(
                     diff <= tolerance,
                     "{name} channel {channel} should land within {tolerance} of the \
                      hand-derived expected value {expected_byte} for a fully-covered, \
-                     low-alpha ({alpha}) disabled fill — got {after:?}. Round 3's bug \
-                     discarded every sample here (rounding {alpha} * {sample_count} \
-                     down to zero covered samples), leaving the pre-existing green \
-                     (0, 255, 0, 255) untouched instead."
+                     low-alpha ({alpha}) disabled fill over the green `draw_view` \
+                     backdrop — got {after:?}. Round 3's bug discarded every sample \
+                     here (rounding {alpha} * {sample_count} down to zero covered \
+                     samples), leaving the pre-existing green (0, 255, 0, 255) \
+                     untouched instead — R/B would then read 0, not ~{expected_byte_rb}."
                 );
             }
         }
@@ -1647,8 +2076,10 @@ fn fs_samples_2_3_only(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32
                 a: 1.0,
             });
 
-            let compositor =
+            let mut compositor =
                 DisabledLayerCompositor::new(host.device(), format, size, size, sample_count);
+            compositor.ensure_layer_target(host.device());
+            compositor.ensure_backdrop_snapshot(host.device(), (0, 0, size, size));
             // The layer's own geometry covers only samples 2 and 3 of every
             // pixel — built directly, not inferred from a resolved alpha.
             draw_touching_only_samples_two_and_three(
@@ -1657,7 +2088,7 @@ fn fs_samples_2_3_only(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32
                 format,
                 compositor
                     .layer_msaa_view()
-                    .expect("sample_count > 1 must build a layer_msaa_view"),
+                    .expect("ensure_layer_target must build a layer_msaa_view"),
                 sample_count,
                 [0.5, 0.5, 0.5, 0.5],
                 false,
@@ -1678,7 +2109,14 @@ fn fs_samples_2_3_only(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32
                 sample_count,
                 dimension: wgpu::TextureDimension::D2,
                 format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                // #533 review round 5: `TEXTURE_BINDING` on top of
+                // `RENDER_ATTACHMENT` — the composite's own MSAA path now
+                // binds `draw_target` (this texture's own view) as the
+                // backdrop-copy pass's source, mirroring what production
+                // needs from `super::create_msaa_color_view` for the same
+                // reason.
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             });
             let draw_view = draw_texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -1756,6 +2194,466 @@ fn fs_samples_2_3_only(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32
                      wrote the disabled color onto samples the layer's geometry \
                      never touched would leave it stranded where the later draw \
                      can't reach it.",
+                    expected[channel]
+                );
+            }
+        }
+
+        /// #533 review round 5 (Finding 3): every scratch texture starts
+        /// out unallocated, and only the pair matching `sample_count`
+        /// (never both) exists after the matching `ensure_*` call — the
+        /// whole point of making these lazy in the first place. Also pins
+        /// the MSAA backdrop snapshot's own "grow, never shrink" sizing
+        /// policy (see [`DisabledLayerCompositor::ensure_backdrop_snapshot`]'s
+        /// own doc): sized to the scissor it's first asked for, grown when
+        /// asked for a bigger one, left alone when asked for a smaller one.
+        #[test]
+        fn compositor_allocates_its_scratch_textures_lazily_and_exclusively_by_sample_count() {
+            let size = 32u32;
+
+            let host_1x = host(size, size);
+            let mut compositor_1x =
+                DisabledLayerCompositor::new(host_1x.device(), host_1x.format(), size, size, 1);
+            assert!(
+                compositor_1x.layer_view.is_none()
+                    && compositor_1x.layer_msaa_view.is_none()
+                    && compositor_1x.backdrop_snapshot.is_none()
+                    && compositor_1x.backdrop_snapshot_msaa.is_none(),
+                "every scratch texture must start unallocated, before any \
+                 disabled widget is ever composited"
+            );
+            compositor_1x.ensure_layer_target(host_1x.device());
+            compositor_1x.ensure_backdrop_snapshot(host_1x.device(), (0, 0, size, size));
+            assert!(
+                compositor_1x.layer_view.is_some(),
+                "1x must build the resolved layer target on first use"
+            );
+            assert!(
+                compositor_1x.layer_msaa_view.is_none(),
+                "1x must never build the MSAA layer target"
+            );
+            assert!(
+                compositor_1x.backdrop_snapshot.is_some(),
+                "1x must build the resolved backdrop snapshot on first use"
+            );
+            assert!(
+                compositor_1x.backdrop_snapshot_msaa.is_none(),
+                "1x must never build the MSAA backdrop snapshot"
+            );
+
+            let host_msaa = host(size, size);
+            let mut compositor_msaa =
+                DisabledLayerCompositor::new(host_msaa.device(), host_msaa.format(), size, size, 4);
+            assert!(
+                compositor_msaa.layer_view.is_none()
+                    && compositor_msaa.layer_msaa_view.is_none()
+                    && compositor_msaa.backdrop_snapshot.is_none()
+                    && compositor_msaa.backdrop_snapshot_msaa.is_none(),
+                "every scratch texture must start unallocated under MSAA too"
+            );
+            compositor_msaa.ensure_layer_target(host_msaa.device());
+            compositor_msaa
+                .ensure_backdrop_snapshot(host_msaa.device(), (0, 0, size / 2, size / 2));
+            assert!(
+                compositor_msaa.layer_view.is_none(),
+                "MSAA must never build the resolved layer target — nothing \
+                 reads it, `fs_composite_msaa` reads layer_msaa_view directly"
+            );
+            assert!(
+                compositor_msaa.layer_msaa_view.is_some(),
+                "MSAA must build the MSAA layer target on first use"
+            );
+            assert!(
+                compositor_msaa.backdrop_snapshot.is_none(),
+                "MSAA must never build the resolved (1x) backdrop snapshot"
+            );
+            let snapshot = compositor_msaa
+                .backdrop_snapshot_msaa
+                .as_ref()
+                .expect("MSAA must build its own backdrop snapshot on first use");
+            assert_eq!(
+                (snapshot.width, snapshot.height),
+                (size / 2, size / 2),
+                "sized to the scissor it was first asked for, not the full window"
+            );
+
+            // Grow: a bigger scissor widens the snapshot.
+            compositor_msaa.ensure_backdrop_snapshot(host_msaa.device(), (0, 0, size, size));
+            let grown = compositor_msaa
+                .backdrop_snapshot_msaa
+                .as_ref()
+                .expect("still built after growing");
+            assert_eq!(
+                (grown.width, grown.height),
+                (size, size),
+                "a bigger scissor must grow the snapshot"
+            );
+
+            // Never shrink: a smaller scissor afterward reuses what's
+            // already allocated rather than reallocating down and back up.
+            compositor_msaa.ensure_backdrop_snapshot(host_msaa.device(), (0, 0, 4, 4));
+            let still_grown = compositor_msaa
+                .backdrop_snapshot_msaa
+                .as_ref()
+                .expect("still built after a smaller request");
+            assert_eq!(
+                (still_grown.width, still_grown.height),
+                (size, size),
+                "a smaller scissor afterward must not shrink the snapshot \
+                 back down — it only ever grows"
+            );
+        }
+
+        /// Draw a solid, uniform color across every sample of `view`,
+        /// restricted to `scissor` — like [`draw_sample_pattern`] but with
+        /// no per-sample divergence at all (every sample gets the same
+        /// color), and scissored rather than always covering the whole
+        /// attachment. `load` mirrors
+        /// [`draw_touching_only_samples_two_and_three`]'s own parameter.
+        #[allow(clippy::too_many_arguments)]
+        fn draw_solid_color_msaa(
+            device: &wgpu::Device,
+            queue: &wgpu::Queue,
+            format: wgpu::TextureFormat,
+            view: &wgpu::TextureView,
+            sample_count: u32,
+            color: [f32; 4],
+            scissor: (u32, u32, u32, u32),
+            load: bool,
+        ) {
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("disabled_layer MSAA test solid-color shader"),
+                source: wgpu::ShaderSource::Wgsl(
+                    format!(
+                        r#"
+struct VsOut {{
+    @builtin(position) pos: vec4<f32>,
+}};
+
+@vertex
+fn vs_fullscreen(@builtin(vertex_index) vi: u32) -> VsOut {{
+    var clip = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>( 3.0, -1.0),
+        vec2<f32>(-1.0,  3.0),
+    );
+    var out: VsOut;
+    out.pos = vec4<f32>(clip[vi], 0.0, 1.0);
+    return out;
+}}
+
+@fragment
+fn fs_solid_color() -> @location(0) vec4<f32> {{
+    return vec4<f32>({}, {}, {}, {});
+}}
+"#,
+                        color[0], color[1], color[2], color[3]
+                    )
+                    .into(),
+                ),
+            });
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("disabled_layer MSAA test solid-color layout"),
+                bind_group_layouts: &[],
+                immediate_size: 0,
+            });
+            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("disabled_layer MSAA test solid-color pipeline"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_fullscreen"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState {
+                    count: sample_count,
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_solid_color"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("disabled_layer MSAA test solid-color encoder"),
+            });
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("disabled_layer MSAA test solid-color pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: if load {
+                                wgpu::LoadOp::Load
+                            } else {
+                                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                            },
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&pipeline);
+                let (x, y, width, height) = scissor;
+                pass.set_scissor_rect(x, y, width, height);
+                pass.draw(0..3, 0..1);
+            }
+            queue.submit(Some(encoder.finish()));
+        }
+
+        /// #533 review round 5, Finding 2: the core regression this round's
+        /// review caught — the MSAA composite used to read each layer
+        /// sample individually but still blend it against the pixel's
+        /// *resolved* (averaged) backdrop, losing genuine per-sample
+        /// backdrop divergence a rotated image edge (or, here, a deliberate
+        /// hand-built split) can produce via ordinary hardware
+        /// rasterization, with no shader anywhere needing to read
+        /// `@builtin(sample_index)` itself for that divergence to exist.
+        ///
+        /// [`draw_sample_pattern`] gives a 4x MSAA attachment with a known,
+        /// *uniform* per-sample split (even samples solid red, odd solid
+        /// blue) to stand in for that rotated-edge case — a deliberately
+        /// *opaque* white layer (not a translucent one) is used so the
+        /// backdrop enters the composite formula only through the final
+        /// 50% group-opacity mix, never the first (`enabled_lin`) step,
+        /// keeping the hand-derivation in one place. Hand-derived per the
+        /// same two-step `composite_sample` formula `disabled_layer.wgsl`
+        /// documents:
+        ///
+        /// - Per-sample-correct: a red sample composites to
+        ///   `srgb_to_linear(mix(linear_to_srgb((1,0,0)), linear_to_srgb((1,1,1)), 0.5))`
+        ///   ≈ `(1.0, 0.214, 0.214)`; a blue sample, symmetrically, ≈
+        ///   `(0.214, 0.214, 1.0)`. The resolve then averages those two
+        ///   *already-composited* linear values (2 of each, 4x MSAA) ≈
+        ///   `(0.607, 0.214, 0.607)` → bytes ≈ `(155, 55, 155)`.
+        /// - Resolved-then-composited (the bug): the backdrop resolves
+        ///   *first* to one averaged red/blue color ≈ `(0.5, 0, 0.5)`, then
+        ///   every sample composites against that *same* single value ≈
+        ///   `(0.726, 0.214, 0.726)` → bytes ≈ `(185, 55, 185)` — uniform
+        ///   across every sample, so the resolve changes nothing further.
+        ///
+        /// ≈30 bytes apart on R/B — comfortably outside this test's
+        /// tolerance either way, so a regression back to the resolved-
+        /// backdrop formula is unambiguously caught, not just "close
+        /// enough to maybe pass".
+        #[test]
+        fn composite_preserves_the_backdrops_own_per_sample_divergence_under_msaa() {
+            let size = 32u32;
+            let sample_count = 4u32;
+            let host = host(size, size);
+            let format = host.format();
+
+            let (_draw_texture, draw_view) =
+                draw_sample_pattern(host.device(), host.queue(), format, size, sample_count);
+
+            let mut compositor =
+                DisabledLayerCompositor::new(host.device(), format, size, size, sample_count);
+            compositor.ensure_layer_target(host.device());
+            compositor.ensure_backdrop_snapshot(host.device(), (0, 0, size, size));
+            // Opaque white — `layer.a == 1.0` means the backdrop never
+            // enters `enabled_lin` at all (`backdrop * (1 - 1) == 0`), only
+            // the final 50% mix, keeping the hand-derivation above in one
+            // step instead of two.
+            clear_view(
+                host.device(),
+                host.queue(),
+                compositor
+                    .layer_msaa_view()
+                    .expect("ensure_layer_target must build a layer_msaa_view"),
+                wgpu::Color {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 1.0,
+                },
+            );
+
+            let mut encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("disabled_layer MSAA backdrop-divergence test encoder"),
+                    });
+            compositor.composite(
+                host.device(),
+                &mut encoder,
+                host.texture(),
+                &draw_view,
+                None,
+                (0, 0, size, size),
+            );
+            host.queue().submit(Some(encoder.finish()));
+
+            let after = resolve_and_read(host.device(), host.queue(), &draw_view, format, size);
+
+            let expected = [155i32, 55i32, 155i32];
+            let tolerance = 12i32;
+            for (channel, (got, name)) in [after[0], after[1], after[2]]
+                .into_iter()
+                .zip(["R", "G", "B"])
+                .enumerate()
+            {
+                let diff = (got as i32 - expected[channel]).abs();
+                assert!(
+                    diff <= tolerance,
+                    "{name} channel {got} should land within {tolerance} of the \
+                     per-sample-correct hand-derived value {} — got {after:?}. A \
+                     composite that resolves the backdrop *before* compositing \
+                     (round 4's residual gap) would instead land near 185 on R/B, \
+                     clearly outside this tolerance.",
+                    expected[channel]
+                );
+            }
+        }
+
+        /// #533 review round 5: the MSAA counterpart of round 3's
+        /// `composite_snapshots_only_the_scissor_rect_not_the_whole_backdrop`
+        /// — that test caught the *1x* backdrop-copy reading from the wrong
+        /// origin; this is the same failure mode for the *new* scissored,
+        /// sample-indexed draw-copy `fs_copy_backdrop_sample` performs
+        /// instead (`copy_texture_to_texture` can't address a multisampled
+        /// texture by partial rect at all, see `DisabledLayerCompositor::composite`'s
+        /// own doc, which is why this path exists).
+        ///
+        /// Builds a 4x MSAA live attachment with two distinct uniform
+        /// halves — solid red left, solid blue right — then composites an
+        /// *opaque* white layer scissored to the right half only, at a
+        /// non-zero origin (`(16, 0, 16, 32)`): if the copy's own
+        /// `copy_origin` were still hardcoded to `(0, 0)` regardless of the
+        /// scissor, this pixel would read back the texture's *left*-half
+        /// (red) content instead of the real blue backdrop actually behind
+        /// it there.
+        #[test]
+        fn composite_reads_the_msaa_backdrop_snapshot_through_its_own_scissor_origin() {
+            let size = 32u32;
+            let sample_count = 4u32;
+            let host = host(size, size);
+            let format = host.format();
+
+            let draw_texture = host.device().create_texture(&wgpu::TextureDescriptor {
+                label: Some("disabled_layer MSAA origin test draw attachment"),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let draw_view = draw_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+            // Left half red, right half blue — both uniform across every
+            // sample (no per-sample divergence needed here; this test is
+            // about the *origin*, not sample preservation, which the test
+            // above already covers).
+            draw_solid_color_msaa(
+                host.device(),
+                host.queue(),
+                format,
+                &draw_view,
+                sample_count,
+                [1.0, 0.0, 0.0, 1.0],
+                (0, 0, size, size),
+                false,
+            );
+            draw_solid_color_msaa(
+                host.device(),
+                host.queue(),
+                format,
+                &draw_view,
+                sample_count,
+                [0.0, 0.0, 1.0, 1.0],
+                (size / 2, 0, size / 2, size),
+                true,
+            );
+
+            let before = resolve_and_read(host.device(), host.queue(), &draw_view, format, size);
+            assert_eq!(
+                before,
+                [0, 0, 255, 255],
+                "sanity: the center of the right half must be plain blue before compositing"
+            );
+
+            let mut compositor =
+                DisabledLayerCompositor::new(host.device(), format, size, size, sample_count);
+            compositor.ensure_layer_target(host.device());
+            let scissor = (size / 2, 0, size / 2, size);
+            compositor.ensure_backdrop_snapshot(host.device(), scissor);
+            // Opaque white, same reasoning as the test above: the backdrop
+            // only enters the final 50% mix, keeping this test's own
+            // hand-derivation one step.
+            clear_view(
+                host.device(),
+                host.queue(),
+                compositor
+                    .layer_msaa_view()
+                    .expect("ensure_layer_target must build a layer_msaa_view"),
+                wgpu::Color {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 1.0,
+                },
+            );
+
+            let mut encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("disabled_layer MSAA origin test composite encoder"),
+                    });
+            compositor.composite(
+                host.device(),
+                &mut encoder,
+                host.texture(),
+                &draw_view,
+                None,
+                scissor,
+            );
+            host.queue().submit(Some(encoder.finish()));
+
+            let after = resolve_and_read(host.device(), host.queue(), &draw_view, format, size);
+
+            // Hand-derived exactly like `composite_preserves_the_backdrops_own_per_sample_divergence_under_msaa`'s
+            // own uniform-sample case, against a *blue* backdrop:
+            // `mix(linear_to_srgb((0,0,1)), linear_to_srgb((1,1,1)), 0.5)` =
+            // `(0.5, 0.5, 1.0)` → `srgb_to_linear` → bytes ≈ `(55, 55, 255)`.
+            // If `copy_origin` were still `(0, 0)`, this pixel would instead
+            // read the red left half's content and land near `(255, 55, 55)`
+            // — clearly outside this tolerance.
+            let expected = [55i32, 55i32, 255i32];
+            let tolerance = 15i32;
+            for (channel, (got, name)) in after[..3].iter().zip(["R", "G", "B"]).enumerate() {
+                let diff = (*got as i32 - expected[channel]).abs();
+                assert!(
+                    diff <= tolerance,
+                    "{name} channel {got} should land within {tolerance} of the \
+                     hand-derived expected value {} for a composite correctly \
+                     reading the *blue* right-half backdrop through its own \
+                     scissor origin — got {after:?}. A copy still sourced from \
+                     origin (0, 0) regardless of `scissor` would instead read \
+                     the red left half's content here.",
                     expected[channel]
                 );
             }

@@ -1789,7 +1789,7 @@ impl Renderer {
             // continuously-composited surface, exactly as if they were one
             // pass.
             let ui_pass_target = UiPassTarget {
-                intermediate_view: &self.intermediate_view,
+                intermediate_view: Some(&self.intermediate_view),
                 msaa_color_view: self.msaa_color_view.as_ref(),
                 clear,
             };
@@ -1894,6 +1894,18 @@ impl Renderer {
                         // their real *enabled* colors — into the scratch
                         // layer instead of `self.intermediate_view`, in one
                         // fresh pass that clears to transparent.
+                        //
+                        // #533 review round 5 (Finding 3): built lazily, on
+                        // first actual `PushLayer` — every native renderer
+                        // used to pay for these scratch textures at startup
+                        // regardless of whether any widget is ever
+                        // disabled. `intermediate_view` is `None` under
+                        // MSAA (never built at all — see
+                        // `DisabledLayerCompositor::layer_view`'s own doc):
+                        // nothing reads a resolve of this layer there,
+                        // `fs_composite_msaa` reads `layer_msaa_view`
+                        // directly.
+                        self.disabled_layer.ensure_layer_target(&self.device);
                         let layer_target = UiPassTarget {
                             intermediate_view: self.disabled_layer.layer_view(),
                             msaa_color_view: self.disabled_layer.layer_msaa_view(),
@@ -1932,6 +1944,8 @@ impl Renderer {
                                 Some(msaa) => (msaa, Some(&self.intermediate_view)),
                                 None => (&self.intermediate_view, None),
                             };
+                            self.disabled_layer
+                                .ensure_backdrop_snapshot(&self.device, scissor);
                             self.disabled_layer.composite(
                                 &self.device,
                                 &mut encoder,
@@ -2023,7 +2037,13 @@ impl Renderer {
 /// lint.
 #[cfg(not(target_arch = "wasm32"))]
 struct UiPassTarget<'a> {
-    intermediate_view: &'a wgpu::TextureView,
+    /// `None` only for the disabled layer's own children pass under MSAA
+    /// (#533 review round 5, Finding 3) — `fs_composite_msaa` reads
+    /// `msaa_color_view` directly now (round 4), never a resolve of it, so
+    /// resolving into a `layer_view` nothing reads was pure waste. Every
+    /// other caller passes `Some` — there is no live MSAA attachment to
+    /// fall back on otherwise.
+    intermediate_view: Option<&'a wgpu::TextureView>,
     msaa_color_view: Option<&'a wgpu::TextureView>,
     clear: wgpu::Color,
 }
@@ -2051,14 +2071,17 @@ fn draw_pass_segment(
         Some(msaa) => wgpu::RenderPassColorAttachment {
             view: msaa,
             depth_slice: None,
-            resolve_target: Some(target.intermediate_view),
+            resolve_target: target.intermediate_view,
             ops: wgpu::Operations {
                 load,
                 store: wgpu::StoreOp::Store,
             },
         },
         None => wgpu::RenderPassColorAttachment {
-            view: target.intermediate_view,
+            view: target.intermediate_view.expect(
+                "UiPassTarget::intermediate_view must be Some when there is no live MSAA \
+                 attachment to render into directly",
+            ),
             depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations {
@@ -3295,7 +3318,15 @@ fn create_msaa_color_view(
         // The multisampled attachment resolves into the linear intermediate, so
         // it carries the same linear format.
         format: INTERMEDIATE_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        // #533 review round 5: `TEXTURE_BINDING` on top of
+        // `RENDER_ATTACHMENT` — `DisabledLayerCompositor::composite`'s own
+        // MSAA path binds this exact view (its `draw_target`) as the
+        // backdrop-copy pass's source, so it can snapshot the live
+        // attachment per sample instead of a resolved average (see that
+        // function's own doc). The only other reader of this texture is
+        // `Renderer` itself (resolving it every UI pass segment), which
+        // `TEXTURE_BINDING` doesn't change.
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
     Some(texture.create_view(&wgpu::TextureViewDescriptor::default()))

@@ -473,18 +473,27 @@ pub struct WalkOptions<'a> {
     /// doesn't say which renderer is consuming this scene (an
     /// `EmbeddedColorSpace::Linear` host also resolves to `BlendSpace::
     /// Linear`, despite being an [`crate::render::embedded::EmbeddedRenderer`]
-    /// with none of this capability). It is `true` for exactly one caller
-    /// today: `WgpuApp`'s own real windowed [`crate::render::Renderer`],
-    /// which alone owns the offscreen-texture machinery
-    /// `render::disabled_layer::DisabledLayerCompositor` needs.
-    /// Every other caller — the embedded/web `CanvasApp`, the headless
-    /// `capture_scene_rgba` path, and anything else built on
-    /// `EmbeddedRenderer` — leaves this `false` and keeps emitting
-    /// pre-dimmed colors the way `components::disabled_dim`/
-    /// `disabled_stroke_color` already compute them (#533's browser-path
-    /// fix), since `EmbeddedRenderer` has no offscreen-texture/frame-
-    /// sampling capability to run the layer compositor against (see that
-    /// module's own "What it does not (yet) support" doc).
+    /// with none of this capability). It is `true` only while a real,
+    /// live windowed [`crate::render::Renderer`] (the only render pipeline
+    /// with the offscreen-texture machinery
+    /// `render::disabled_layer::DisabledLayerCompositor` needs) is what
+    /// will actually consume the scene this walk produces — not merely
+    /// whichever caller happens to run the walk (#533 review round 5:
+    /// `WgpuApp`'s own scene/hit-test rebuild is shared by *every* mode —
+    /// windowed, host-embedding via `update_frame`/`scene()`, and anything
+    /// that captures through it — so hardcoding this to the windowed
+    /// case unconditionally baked enabled-colors-in-layer-markers into
+    /// scenes a host-embedding caller would go on to hand to
+    /// `EmbeddedRenderer`, which silently ignores those markers, painting
+    /// a disabled button at full strength). Every other caller — the
+    /// embedded/web `CanvasApp`, the headless `capture_scene_rgba` path,
+    /// and anything else built on `EmbeddedRenderer` — leaves this
+    /// `false` and keeps emitting pre-dimmed colors the way
+    /// `components::disabled_dim`/`disabled_stroke_color` already compute
+    /// them (#533's browser-path fix), since `EmbeddedRenderer` has no
+    /// offscreen-texture/frame-sampling capability to run the layer
+    /// compositor against (see that module's own "What it does not (yet)
+    /// support" doc).
     pub supports_disabled_layers: bool,
 }
 

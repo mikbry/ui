@@ -15,15 +15,30 @@
 // never un-premultiplies it, since the first step below needs it
 // premultiplied.
 //
-// `backdrop_tex` is a snapshot of whatever was already painted into the
-// live target before this ran (copied, not sampled live — see
-// `render::disabled_layer::DisabledLayerCompositor::composite`'s own doc for
-// why) — the SAME linear intermediate format/space every other lane here
-// composites in (ADR 0006), so no space conversion is needed on read either.
-// It is always the *resolved* (single-sample) snapshot, even under MSAA
-// (#533 review round 4's own "Backdrop stays resolved under MSAA" heading in
-// the PR body records why that residual gap is accepted rather than fixed
-// here).
+// `backdrop_tex`/`backdrop_tex_ms` are a snapshot of whatever was already
+// painted into the live target before this ran (copied, never sampled live
+// — see `render::disabled_layer::DisabledLayerCompositor::composite`'s own
+// doc for why) — the SAME linear intermediate format/space every other lane
+// here composites in (ADR 0006), so no space conversion is needed on read
+// either.
+//
+// #533 review round 5: under MSAA, the backdrop snapshot is now preserved
+// *per sample* (`backdrop_tex_ms`, read with `textureLoad` exactly like
+// `layer_tex_ms`), not resolved. Round 4's own "Backdrop stays resolved
+// under MSAA" decision — made on the theory that no shader in this crate
+// does explicit per-sample-divergent shading, so no live attachment could
+// ever hold genuine inter-sample divergence for the backdrop to lose — was
+// wrong: ordinary hardware triangle rasterization against non-axis-aligned
+// geometry (e.g. a rotated `image.wgsl` quad) still produces real per-sample
+// coverage divergence in the live attachment, entirely independent of
+// whether any fragment shader reads `@builtin(sample_index)` itself. A
+// pixel straddling such an edge has some samples covered by one triangle and
+// others by whatever is behind it — blending every sample's layer value
+// against one *resolved* (averaged) backdrop color picks the wrong backdrop
+// for whichever samples didn't match that average. See
+// `fs_copy_backdrop_sample`'s own doc for how the per-sample snapshot itself
+// is captured (a draw, not `copy_texture_to_texture` — multisampled textures
+// cannot be partial-rect-copied that way).
 //
 // Two distinct steps, two distinct spaces — mirrors
 // `components::button::disabled_dim`'s own two-space model exactly,
@@ -51,6 +66,20 @@ struct FullscreenVsOut {
     @location(0) uv: vec2<f32>,
 };
 
+// A scissor rect's own top-left origin, in physical pixels — #533 review
+// round 5: the MSAA backdrop snapshot (unlike the 1x one) is allocated no
+// bigger than the scissor itself (never the whole window — see
+// `DisabledLayerCompositor::ensure_backdrop_snapshot_msaa`'s own doc for why
+// a full-window 4x MSAA snapshot would just trade one oversized-allocation
+// finding for another), so both the shader that fills it
+// (`fs_copy_backdrop_sample`) and the one that reads it back
+// (`fs_composite_msaa`) must translate between the live attachment's
+// window-absolute coordinates and the snapshot's own scissor-local ones.
+struct ScissorOrigin {
+    x: u32,
+    y: u32,
+};
+
 @group(0) @binding(0) var layer_tex: texture_2d<f32>;
 @group(0) @binding(1) var backdrop_tex: texture_2d<f32>;
 @group(0) @binding(2) var tex_sampler: sampler;
@@ -64,6 +93,21 @@ struct FullscreenVsOut {
 // correct where round 3's resolved-and-rounded approach was not: see that
 // function's own doc for the full "why".
 @group(0) @binding(3) var layer_tex_ms: texture_multisampled_2d<f32>;
+
+// #533 review round 5: the per-sample backdrop snapshot `fs_composite_msaa`
+// reads instead of the resolved `backdrop_tex` — see this file's own top
+// doc and `fs_composite_msaa`'s doc for why resolving it lost real
+// per-sample divergence.
+@group(0) @binding(4) var backdrop_tex_ms: texture_multisampled_2d<f32>;
+@group(0) @binding(5) var<uniform> composite_origin: ScissorOrigin;
+
+// #533 review round 5: the backdrop-snapshot *copy* pass's own bindings —
+// a completely separate pipeline/bind group from the composite ones above
+// (see `fs_copy_backdrop_sample`'s own doc), just sharing this one WGSL
+// module. `copy_source_ms` is the live attachment being snapshotted (the
+// composite's own `draw_target`, before this widget's composite draw runs).
+@group(0) @binding(6) var copy_source_ms: texture_multisampled_2d<f32>;
+@group(0) @binding(7) var<uniform> copy_origin: ScissorOrigin;
 
 // Oversized full-screen triangle, identical to `backdrop.wgsl`'s/
 // `present.wgsl`'s own `vs_fullscreen`/`vs_present` — the composite draw's
@@ -125,6 +169,33 @@ fn fs_composite_1x(in: FullscreenVsOut) -> @location(0) vec4<f32> {
     return composite_sample(layer, backdrop_lin);
 }
 
+// #533 review round 5: fills `backdrop_tex_ms` (scissor-local, one sample
+// per live sample) from `copy_source_ms` (the live attachment, window-
+// absolute) *before* the main composite pass opens — a draw, not
+// `copy_texture_to_texture`, because `wgpu-core`'s own copy validation
+// forbids a partial-rect copy of a multisampled texture (full-size only;
+// see `DisabledLayerCompositor::composite`'s own doc). Declaring
+// `@builtin(sample_index)` puts this into the same per-sample invocation
+// mode `fs_composite_msaa` uses, so each live sample is read and written
+// individually rather than through any resolve.
+//
+// The destination is drawn scissored to exactly `(0, 0, scissor.width,
+// scissor.height)` by the caller (never the snapshot texture's own full
+// allocated size, which — per `ensure_backdrop_snapshot_msaa`'s "grow, never
+// shrink" doc — may be larger, left over from an earlier, bigger widget).
+// That keeps every `copy_origin + local` lookup into `copy_source_ms` inside
+// the live attachment's own bounds, since `copy_origin` is already a valid,
+// already-clamped scissor rect's own top-left corner.
+@fragment
+fn fs_copy_backdrop_sample(
+    in: FullscreenVsOut,
+    @builtin(sample_index) sample_index: u32,
+) -> @location(0) vec4<f32> {
+    let local = vec2<i32>(in.pos.xy);
+    let origin = vec2<i32>(i32(copy_origin.x), i32(copy_origin.y));
+    return textureLoad(copy_source_ms, local + origin, i32(sample_index));
+}
+
 // MSAA path (#533 review round 4, replacing round 3's broken attempt at the
 // same problem — see the PR body's "Round 3's sample-mask approach was
 // wrong" heading for the full history).
@@ -159,6 +230,14 @@ fn fs_composite_1x(in: FullscreenVsOut) -> @location(0) vec4<f32> {
 // each sample is treated with precisely its own real stored value, the
 // same `composite_sample` formula `fs_composite_1x` already uses on its one
 // resolved value.
+//
+// #533 review round 5: the backdrop side of this now gets the same
+// treatment — `backdrop_tex_ms` is read per sample too (`coord - origin`
+// translates this fragment's window-absolute position into the scissor-
+// local coordinate the snapshot was captured at), instead of resolving it
+// away via `textureSample`. See this file's own top doc for why a resolved
+// backdrop under MSAA was a real, reachable bug (a rotated image's edge),
+// not merely a theoretical one.
 @fragment
 fn fs_composite_msaa(
     in: FullscreenVsOut,
@@ -169,6 +248,7 @@ fn fs_composite_msaa(
     if (layer.a <= 0.0) {
         discard;
     }
-    let backdrop_lin = textureSample(backdrop_tex, tex_sampler, in.uv).rgb;
+    let origin = vec2<i32>(i32(composite_origin.x), i32(composite_origin.y));
+    let backdrop_lin = textureLoad(backdrop_tex_ms, coord - origin, i32(sample_index)).rgb;
     return composite_sample(layer, backdrop_lin);
 }

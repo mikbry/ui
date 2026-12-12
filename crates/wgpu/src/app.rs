@@ -1519,13 +1519,26 @@ impl WgpuApp {
                 // `WalkOptions::blend_space`'s own doc for why this is
                 // unconditional here, unlike `root_backdrop` above.
                 blend_space: BlendSpace::Linear,
-                // #533: this is the one caller of the real native windowed
-                // `Renderer` — the only render pipeline today with the
-                // offscreen-texture machinery `DisabledLayerCompositor`
-                // needs. See `WalkOptions::supports_disabled_layers`'s own
-                // doc for why every other caller (the embedded/web path,
-                // `capture_scene_rgba`) must leave this `false`.
-                supports_disabled_layers: true,
+                // #533 review round 5: this `self.scene`/`self.hit_tests`
+                // rebuild is shared by *every* `WgpuApp` mode, not just the
+                // real windowed `Renderer` — a host-embedding caller reads
+                // the same `self.scene()` via `update_frame()` and feeds it
+                // to `EmbeddedRenderer` instead, and so does a
+                // `capture_scene_rgba` caller that builds its scene through
+                // this same `WgpuApp` rather than walking independently.
+                // Hardcoding `true` here baked enabled-colors-in-layer-
+                // markers into the scene regardless of which renderer would
+                // actually consume it, and `EmbeddedRenderer` silently
+                // ignores those markers (see `WalkOptions::
+                // supports_disabled_layers`'s own doc) — painting a
+                // disabled button at full strength in every host-embedded
+                // app. `self.state.is_some()` is this exact function's own
+                // established test for "is there a real windowed
+                // `Renderer` behind this scene" (`caret_visible`/
+                // `root_backdrop` above already key off it for the same
+                // reason), so it generalizes correctly to both cases this
+                // scene might otherwise be fed to.
+                supports_disabled_layers: self.state.is_some(),
             };
             let (output, scroll_areas) = {
                 let core_ref = core.borrow();
@@ -8649,6 +8662,49 @@ mod tests {
             assert!(core.tree_mut().set_text(text_id, "hp: 90"));
         }
         assert!(app.update_frame(), "a real content change must rebuild");
+    }
+
+    /// #533 review round 5: a host-embedding caller never calls
+    /// `resumed()` (there is no winit window at all — the host owns its
+    /// own surface and drives `update_frame()`/`scene()` directly, feeding
+    /// the result to `EmbeddedRenderer`), so `self.state` stays `None` for
+    /// this `WgpuApp`'s entire lifetime. `supports_disabled_layers` must
+    /// track that: before this fix it was hardcoded `true` regardless,
+    /// baking `PushLayer`/`PopLayer`-wrapped *enabled* colors into
+    /// `self.scene()` that `EmbeddedRenderer` silently ignores (see that
+    /// struct's own "What it does not (yet) support" doc) — painting a
+    /// disabled button at full strength in every host-embedded app.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn update_frame_omits_layer_markers_with_no_live_window() {
+        use crate::types::Primitive;
+        use mikui_core::components::{Button, Mikui as CoreMikui};
+
+        let core = CoreMikui::new().child(Button::new("Disabled").on_press(|| {}).disabled(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+
+        assert!(app.update_frame());
+        assert!(
+            app.state.is_none(),
+            "sanity: this test exercises the no-window (host-embedding) \
+             path specifically — `resumed()` was never called"
+        );
+
+        let has_layer_marker = app
+            .scene()
+            .primitives
+            .iter()
+            .any(|p| matches!(p, Primitive::PushLayer(_) | Primitive::PopLayer));
+        assert!(
+            !has_layer_marker,
+            "a scene built with no live window (as a host-embedding \
+             caller's `update_frame`/`scene()` always sees) must never \
+             contain `PushLayer`/`PopLayer` — `EmbeddedRenderer` ignores \
+             them, so a disabled button must instead carry its pre-dimmed \
+             colors directly, got primitives={:?}",
+            app.scene().primitives
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
