@@ -3,24 +3,36 @@
 //! Used in list rows and material / family UI to preview a concrete colour.
 //! The caller supplies the `fill`; chrome (corner radius + stroke) resolves
 //! through [`SwatchStyle`].
+//!
+//! With `slug`, fill and inset border use Card's rounded path geometry.
+//! Bitmap builds retain the original quad.
 
 use crate::theme::SwatchStyle;
 use crate::types::{Color, CornerRadii, Quad, Rect, Scene, Stroke};
 
-/// Small rounded color sample used in list rows and material/family UI.
-pub fn swatch(scene: &mut Scene, rect: Rect, fill: Color, style: SwatchStyle) {
-    scene.quad(Quad {
-        rect,
-        fill,
-        corner_radii: CornerRadii::all(style.corner_radius),
-        stroke: Some(Stroke {
-            color: style.stroke,
-            width: style.stroke_width,
-        }),
-    });
-}
+use super::rounded_chrome::emit_rounded_chrome;
 
 #[cfg(test)]
+#[path = "swatch_chrome_tests.rs"]
+mod chrome_tests;
+
+/// Small rounded color sample used in list rows and material/family UI.
+pub fn swatch(scene: &mut Scene, rect: Rect, fill: Color, style: SwatchStyle) {
+    emit_rounded_chrome(
+        scene,
+        Quad {
+            rect,
+            fill,
+            corner_radii: CornerRadii::all(style.corner_radius),
+            stroke: Some(Stroke {
+                color: style.stroke,
+                width: style.stroke_width,
+            }),
+        },
+    );
+}
+
+#[cfg(all(test, not(feature = "slug")))]
 mod tests {
     use super::*;
     use crate::theme::WgpuTheme;
