@@ -57,6 +57,9 @@ use winit::event::MouseButton;
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_menu_list_tests.rs"]
+mod menu_list_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_toggle_keyboard_tests.rs"]
 mod toggle_keyboard_tests;
 
@@ -549,7 +552,7 @@ pub struct WgpuApp {
     /// the signal, written directly by `apply_tab_press`.
     #[cfg(not(target_arch = "wasm32"))]
     focused_node: Option<NodeId>,
-    /// Focused Button/Toggle and physical key awaiting a matching release.
+    /// Focused release target and physical key awaiting a matching release.
     /// Both input sources feed `armed_node` for pressed paint.
     #[cfg(not(target_arch = "wasm32"))]
     key_pressed_button: Option<(NodeId, PhysicalKey, KeyboardActivation)>,
@@ -3714,8 +3717,8 @@ impl WgpuApp {
         }
     }
 
-    /// Button and Toggle share matching-key release semantics and repeat
-    /// suppression. Direct headless Toggle callers retain immediate key-down.
+    /// Button, Toggle and MenuList share matching-key release semantics and
+    /// repeat suppression. Immediate headless callers keep their key-down API.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_activation_key(
         &mut self,
@@ -3884,11 +3887,13 @@ impl WgpuApp {
     }
 
     /// Scroll every ancestor `ScrollArea` of `target`, innermost first,
-    /// just far enough that `target`'s own rect — as of the last rebuild,
+    /// just far enough that `target`'s focus rect — as of the last rebuild,
     /// in `self.layouts` — lands fully inside each one's viewport (#388
     /// review follow-up): ordinary browser `Tab`-into-a-scrolled-container
     /// behavior, so a Tab-focused control never sits off screen painting a
-    /// ring nobody can see. A no-op (returns `false`) when `target` has no
+    /// ring nobody can see. For MenuList, use the effective enabled row,
+    /// since the composite's full box can exceed the viewport. A no-op
+    /// (returns `false`) when `target` has no
     /// `ScrollArea` ancestor, is already fully visible in all of them, or
     /// its rect isn't known yet (no rebuild has run).
     ///
@@ -3907,7 +3912,7 @@ impl WgpuApp {
         if areas.is_empty() {
             return false;
         }
-        let Some(target_rect) = self
+        let Some(mut target_rect) = self
             .layouts
             .iter()
             .find(|l| l.node == target)
@@ -3915,6 +3920,26 @@ impl WgpuApp {
         else {
             return false;
         };
+        if let Some(core) = self.core.as_ref() {
+            let core = core.borrow();
+            if let Some(NodeKind::Custom { type_name, props }) =
+                core.tree().get(target).map(|node| &node.kind)
+            {
+                if type_name == "menu_list" {
+                    let Some(index) =
+                        mikui_core::components::menu_list::model(props).selected_index()
+                    else {
+                        return false;
+                    };
+                    // Match MenuListRenderer/menu_rows, using the unclipped
+                    // layout: offscreen rows have no usable hit entry yet.
+                    target_rect = target_rect.inset(self.theme.panel_compact().padding);
+                    let row_height = self.theme.body_style().line_height_px + 8.0;
+                    target_rect.origin.y += index as f32 * row_height;
+                    target_rect.size.height = row_height;
+                }
+            }
+        }
         self.scroll_rect_into_view(&areas, target_rect)
     }
 
@@ -4314,7 +4339,7 @@ impl WgpuApp {
                 Some(NodeKind::Custom { type_name, props })
                     if matches!(
                         type_name.as_str(),
-                        "checkbox" | "radio_group" | "select" | "tabs"
+                        "menu_list" | "checkbox" | "radio_group" | "select" | "tabs"
                     ) =>
                 {
                     let is_open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -4324,6 +4349,35 @@ impl WgpuApp {
             }
         };
         let action_id = match type_name.as_str() {
+            "menu_list" => {
+                use mikui_core::input::NavigationIntent;
+                if self.focused_activation_target() != Some(focused) {
+                    return false;
+                }
+                let intent = match physical_key {
+                    PhysicalKey::Code(KeyCode::ArrowDown) => NavigationIntent::Next,
+                    PhysicalKey::Code(KeyCode::ArrowUp) => NavigationIntent::Previous,
+                    _ => return false,
+                };
+                self.cancel_pending_activation_key();
+                let consumed = mikui_core::components::menu_list::navigate(
+                    core.borrow_mut().tree_mut(),
+                    focused,
+                    intent,
+                )
+                .is_consumed();
+                if consumed {
+                    // Props may have changed since the last frame. Refresh
+                    // row geometry and content limits before scrolling,
+                    // just as the Select highlight path below does.
+                    self.rebuild_scene_from_tree();
+                    self.scroll_into_view(focused);
+                    // The measurement rebuild consumed the dirty flag;
+                    // project the resulting scroll offsets on the next frame.
+                    core.borrow_mut().tree_mut().mark_dirty();
+                }
+                return consumed;
+            }
             "checkbox" => match physical_key {
                 PhysicalKey::Code(KeyCode::Space) if !repeat => {
                     mikui_core::components::checkbox::activate(

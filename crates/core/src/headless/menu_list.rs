@@ -355,6 +355,27 @@ mod tests {
     use std::rc::Rc;
 
     #[test]
+    fn immediate_callers_confirm_each_key_down_and_never_on_key_up() {
+        for key in ["Enter", " "] {
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let seen_in = Rc::clone(&seen);
+            let mut menu = MenuList::builder()
+                .item("A")
+                .item("B")
+                .on_select(move |index| seen_in.borrow_mut().push(index))
+                .build();
+            menu.handle_key_up(key);
+            menu.handle_key_down(key);
+            menu.handle_key_down(key);
+            menu.handle_key_up(key);
+            assert_eq!(*seen.borrow(), [0, 0]);
+            menu.handle_key_down("ArrowDown");
+            menu.handle_key_down(key);
+            assert_eq!(*seen.borrow(), [0, 0, 1]);
+        }
+    }
+
+    #[test]
     fn build_preselects_first_item() {
         let menu = MenuList::builder()
             .item("New Game")

@@ -41,16 +41,20 @@ use crate::components::{caret_for_x, word_click_byte_at_x};
 
 /// A Button-style release gesture shared by native and WebGPU canvas input.
 /// Eligibility is observed at projection and again before release; value and
-/// handler changes do not invalidate a held Toggle.
+/// handler changes do not invalidate a held Toggle. A held MenuList captures
+/// its selected index and ordered labels; any observed selection/item edit
+/// cancels rather than activating a different slot on release.
 pub struct KeyboardActivation {
     kind: ActivationKind,
     button: mikui_core::headless::Button,
+    menu_selection: Option<(serde_json::Value, usize)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ActivationKind {
     Button,
     Toggle,
+    MenuList,
 }
 
 impl KeyboardActivation {
@@ -77,6 +81,14 @@ impl KeyboardActivation {
                         Some(ActivationKind::Button)
                     }
                     NodeKind::Custom { type_name, props }
+                        if type_name == "menu_list"
+                            && mikui_core::components::menu_list::model(props)
+                                .selected_index()
+                                .is_some() =>
+                    {
+                        Some(ActivationKind::MenuList)
+                    }
+                    NodeKind::Custom { type_name, props }
                         if type_name == "toggle"
                             && !props
                                 .get("disabled")
@@ -97,7 +109,7 @@ impl KeyboardActivation {
         None
     }
 
-    /// Whether this is an enabled, visible, attached Button or Toggle.
+    /// Whether this is an enabled, visible, attached release target.
     pub fn is_actionable(tree: &AppTree, id: NodeId, width: f32) -> bool {
         Self::kind(tree, id, width).is_some()
     }
@@ -108,16 +120,37 @@ impl KeyboardActivation {
         let kind = Self::kind(tree, id, width)?;
         let mut button = mikui_core::headless::Button::builder().build();
         button.handle_key_down(key);
-        button.is_pressed().then_some(Self { kind, button })
+        let menu_selection = if kind == ActivationKind::MenuList {
+            let NodeKind::Custom { props, .. } = &tree.get(id)?.kind else {
+                return None;
+            };
+            Some((
+                props["items"].clone(),
+                mikui_core::components::menu_list::model(props).selected_index()?,
+            ))
+        } else {
+            None
+        };
+        button.is_pressed().then_some(Self {
+            kind,
+            button,
+            menu_selection,
+        })
     }
 
     /// Reconcile against current identity, eligibility and focus.
     pub fn is_valid(&self, tree: &AppTree, id: NodeId, focus: Option<NodeId>, width: f32) -> bool {
         focus == Some(id) && Self::kind(tree, id, width) == Some(self.kind)
+            && self.menu_selection.as_ref().is_none_or(|(items, index)| {
+                matches!(tree.get(id).map(|node| &node.kind), Some(NodeKind::Custom { props, .. })
+                    if &props["items"] == items
+                        && mikui_core::components::menu_list::model(props).selected_index() == Some(*index)
+                        && !mikui_core::components::menu_list::item_is_disabled(props, *index))
+            })
     }
 
-    /// Commit against live props. `Some(None)` means a handlerless Toggle
-    /// mutated; `None` means the gesture was cancelled. Dispatch belongs to
+    /// Commit against live props. `Some(None)` means a handlerless control
+    /// activated; `None` means the gesture was cancelled. Dispatch belongs to
     /// the caller so user callbacks run outside any mutable tree borrow.
     pub fn release(
         mut self,
@@ -137,6 +170,13 @@ impl KeyboardActivation {
         }
         Some(match self.kind {
             ActivationKind::Toggle => mikui_core::components::toggle::activate(tree, id),
+            ActivationKind::MenuList => {
+                return mikui_core::components::menu_list::activate(
+                    tree,
+                    id,
+                    self.menu_selection?.1,
+                )
+            }
             ActivationKind::Button => match &tree.get(id)?.kind {
                 NodeKind::Button(button) => button.on_press,
                 _ => return None,
@@ -393,7 +433,14 @@ pub fn cursor_for_hit(
 fn is_dynamically_activated_custom(type_name: &str) -> bool {
     matches!(
         type_name,
-        "toggle" | "checkbox" | "segmented_select" | "radio_group" | "tabs" | "slider" | "select"
+        "toggle"
+            | "menu_list"
+            | "checkbox"
+            | "segmented_select"
+            | "radio_group"
+            | "tabs"
+            | "slider"
+            | "select"
     )
 }
 
@@ -459,6 +506,14 @@ pub fn dispatch_custom_click(
         _ => return None,
     };
     let action = match type_name.as_str() {
+        "menu_list" => {
+            let count = match &tree.get(node)?.kind {
+                NodeKind::Custom { props, .. } => props["items"].as_array()?.len(),
+                _ => return None,
+            };
+            let index = row_index_at(hit_rect, cursor.y, count);
+            return Some(mikui_core::components::menu_list::activate(tree, node, index).flatten());
+        }
         "toggle" => mikui_core::components::toggle::activate(tree, node),
         "checkbox" => mikui_core::components::checkbox::activate(tree, node),
         "segmented_select" => {
