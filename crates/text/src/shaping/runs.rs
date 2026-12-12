@@ -34,6 +34,16 @@ impl UniformRun<'_> {
         &self.line.source()[self.bytes()]
     }
 
+    /// Half-open scalar range in the original line, never rebased to this
+    /// run. Counts the source prefix and run on demand (O(bytes.end)). This
+    /// is an explicit legacy-domain conversion, not permission to split a
+    /// multi-scalar cluster for wrapping or editing.
+    pub fn scalar_range(&self) -> Range<usize> {
+        let bytes = self.bytes();
+        let start = self.line.source()[..bytes.start].chars().count();
+        start..start + self.source().chars().count()
+    }
+
     pub fn clusters(&self) -> &[SourceCluster] {
         &self.line.clusters()[self.clusters.clone()]
     }
