@@ -36,7 +36,7 @@ use mikui_runtime::{AppTree, Node, NodeId};
 use mikui_text::TextSystem;
 
 use crate::theme::WgpuTheme;
-use crate::types::{Color, Scene, Size};
+use crate::types::{Color, Insets, Scene, Size};
 use crate::walker::HitTestEntry;
 
 /// Per-render outcome returned by a [`WgpuRenderable`]. The walker uses
@@ -48,7 +48,7 @@ pub enum WgpuRenderOutcome {
     /// The renderer emitted its own primitives; the walker should
     /// continue into the node's children to render them too. Use this
     /// for transparent containers (e.g. a `Card` extension that just
-    /// adds a background quad).
+    /// adds a background quad) with [`WgpuRenderable::container_insets`].
     RecurseChildren,
     /// The renderer emitted everything it wanted from the node and its
     /// children. The walker skips children. Use this for atoms that
@@ -72,13 +72,26 @@ pub trait WgpuRenderable: 'static {
     /// nodes the binding produces.
     fn type_name(&self) -> &str;
 
+    /// Opt this node into flex layout as a container and reserve space for
+    /// renderer chrome. Return finite, nonnegative insets in logical pixels.
+    /// The insets are added to the node's class padding on each edge. Use
+    /// `Some(Insets::all(0.0))` to use class padding alone.
+    ///
+    /// Layout calls this before painting and may query it more than once.
+    /// Keep the result stable for the same node within a frame. The default,
+    /// `None`, keeps leaf sizing. Existing overlay types take precedence.
+    fn container_insets(&self, _node: &Node, _props: &serde_json::Value) -> Option<Insets> {
+        None
+    }
+
     /// Render `node`'s `props` into `ctx`. The callback may consult the
     /// full `ctx.tree` for hierarchical lookups and the `ctx.registry`
     /// if it wants to recursively dispatch to other custom components.
     ///
     /// Return [`WgpuRenderOutcome::RecurseChildren`] to ask the walker
-    /// to continue into the node's children afterwards;
-    /// [`WgpuRenderOutcome::ChildrenHandled`] to skip them.
+    /// to continue into the node's children afterwards. Declare their
+    /// content area through [`Self::container_insets`] so they receive layout
+    /// boxes. Return [`WgpuRenderOutcome::ChildrenHandled`] to skip them.
     fn render(
         &self,
         node: &Node,
@@ -331,6 +344,13 @@ impl WgpuRendererRegistry {
         self.fallback.is_some()
     }
 
+    pub(crate) fn renderer_for(&self, type_name: &str) -> Option<&dyn WgpuRenderable> {
+        self.custom
+            .get(type_name)
+            .or(self.fallback.as_ref())
+            .map(Box::as_ref)
+    }
+
     /// Dispatch a `NodeKind::Custom` node to its registered renderer.
     /// Returns the renderer's outcome so the walker knows whether to
     /// recurse into children.
@@ -346,11 +366,8 @@ impl WgpuRendererRegistry {
         props: &serde_json::Value,
         ctx: &mut WgpuRenderCtx<'_>,
     ) -> Result<WgpuRenderOutcome, MikuiError> {
-        if let Some(handler) = self.custom.get(type_name) {
+        if let Some(handler) = self.renderer_for(type_name) {
             return handler.render(node, props, ctx);
-        }
-        if let Some(fallback) = self.fallback.as_ref() {
-            return fallback.render(node, props, ctx);
         }
         debug_assert!(
             false,
