@@ -146,14 +146,35 @@ thread_local! {
 }
 
 /// Release row and ordinary render listeners, timers, and collection/Table
-/// subscriptions under a wrapper returned by [`render_tree`].
+/// subscriptions under a rendered wrapper or supported ordinary subtree.
 ///
 /// Call this before discarding a detached render or when taking a mounted
 /// wrapper out of service. A disposed wrapper cannot resume windowing.
 pub fn dispose_windowed_collections(root: &Element) {
-    SCOPES.with_borrow_mut(|scopes| {
+    // Take resources out before dropping them: captured payload destructors
+    // may mount/dispose another owner or update a surviving sibling.
+    let disposed = SCOPES.with_borrow_mut(|scopes| {
+        let mut disposed = Vec::new();
+        for scope in scopes.iter_mut() {
+            let entire_scope = root.contains(Some(&scope.element));
+            let mut retained = Vec::new();
+            for listener in scope._listeners.drain(..) {
+                let under_root = listener
+                    .downcast_ref::<AttachedListener>()
+                    .and_then(|listener| listener.target.dyn_ref::<web_sys::Node>())
+                    .is_some_and(|target| root.contains(Some(target)));
+                if entire_scope || under_root {
+                    disposed.push(listener);
+                } else {
+                    retained.push(listener);
+                }
+            }
+            scope._listeners = retained;
+        }
         scopes.retain(|scope| !root.contains(Some(&scope.element)));
+        disposed
     });
+    drop(disposed);
     dispose_table_resize_subscriptions(root);
     dispose_window_subscriptions(root);
 }
