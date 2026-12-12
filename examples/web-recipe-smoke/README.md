@@ -1,5 +1,113 @@
 # Public web recipe browser smoke
 
+## Representative phone host flow (#180)
+
+[`phone-flow.html`](phone-flow.html) is an isolated consumer recipe, separate
+from shadcn parity, HUD, controller navigation and shared renderers. It advances
+[#180](https://github.com/mikbry/ui/issues/180) after
+[#711](https://github.com/mikbry/ui/pull/711) and
+[#727](https://github.com/mikbry/ui/pull/727): **menu → prepare flight → saved
+result**, with back navigation and state-preserving re-entry. Rust toolkit
+Buttons drive the host's three sections; a shared TextField and Slider supply
+the name and power used by the Rust result callback. There is no JS setter for
+application state. The host moves focus to each screen heading and keeps the
+single interaction mounted for the page lifetime.
+
+DOM is the default build and URL. The separate `phone-webgpu` feature **and**
+`?backend=webgpu` opt into the production canvas slider. Navigation and text
+entry still use DOM controls in this mode: this is a browser-host seam, not a
+canvas virtual-keyboard implementation. The observer delegates drawing and
+input to the production renderer and reports its actual hit rectangle and
+last rendered Rust value. GPU initialization failure is explicit; it does not
+silently substitute DOM or establish hardware acceptance. The 192px slider
+fits the smallest portrait canvas. This recipe does not exercise a stick,
+gamepad, HUD or full-screen canvas navigation.
+
+```sh
+# If Homebrew Rust precedes rustup on PATH, select the rustup tools first.
+export PATH="$HOME/.cargo/bin:$PATH"
+wasm-pack build examples/web-recipe-smoke --target web --dev --no-opt --out-dir ../../target/phone-flow-dom --locked
+wasm-pack build examples/web-recipe-smoke --target web --dev --no-opt --out-dir ../../target/phone-flow-webgpu --features phone-webgpu --locked
+node examples/web-recipe-smoke/check-phone-flow.mjs
+# Interactive local recipe (Ctrl-C stops the server):
+node examples/web-recipe-smoke/check-phone-flow.mjs --serve
+```
+
+Node 22+, rustup's WASM target, and desktop Chrome/Chromium are required.
+`CHROME_BIN` overrides the executable; `CHROME_EXTRA_ARGS` supplies any required
+platform headless WebGPU flags. The runner serves an allowlisted set of local
+files, launches a fresh real Chrome profile for each case, sets mobile metrics
+and touch capability **before navigation**, and sends trusted touch events
+through CDP. Text is entered through browser `Input.insertText` after a trusted
+tap focuses the field; that does **not** show or validate a phone keyboard.
+
+Both builds run at 320×568/DPR 2, 390×844/DPR 3, and 844×390/DPR 3. Checks cover
+actual CSS/visual viewport and DPR, coarse pointer, horizontal overflow on all
+screens, visible exposed ≥44 CSS-pixel buttons/inputs/links, the consumer's
+44px DOM slider thumb, the actual Rust canvas slider hit region, trusted drag
+updates and release, Unicode text reaching the Rust tree, result values,
+heading focus, back navigation and repeated completion without remounting.
+The feature-enabled package also runs once without a backend query to verify
+that compiling the feature does not switch the default away from DOM. The
+native range input's rectangle is measured; its thumb is consumer-sized to
+44px in CSS, since Chromium's pseudo-element computed geometry reports the
+input rectangle rather than an independent thumb rectangle.
+Ordinary document scrolling exposes controls on the shorter landscape view;
+this is not a virtual keyboard or live rotation simulation. A missing-viewport
+negative control must fail the CSS-width prerequisite. Screenshots of each
+screen and JSON with browser version, metrics, rectangles, events, navigation
+sequence and Rust result go to `target/phone-flow/`; failures exit nonzero.
+The report records running/pass/fail status and preserves completed cases if
+a later case fails. See [local execution evidence](phone-flow-evidence.md).
+The small-portrait DOM case also follows the actual footer links into the
+separate WebGPU package and back to the DOM package. Both must initialize and
+land on the menu; a DOM-only package cannot service a WebGPU query itself.
+
+### Physical-device checklist (pending; no physical execution claimed)
+
+#180's hardware go/no-go remains open. Run on **one physical iPhone using
+Safari/WebGPU and one physical mid-range Android phone using Chrome**. Record
+device model, OS/browser versions, URL, build revision, viewport/DPR, date and
+operator, adapter availability/details, screenshots or video, and each actual
+pass/failure. Desktop profiles are generic dimensions, not iOS or Android.
+
+1. Serve both packages and this page from a phone-reachable **HTTPS secure
+   context**, with the same `/dom/` and `/webgpu/` routes used by `--serve`.
+   A phone's `localhost` is not the development machine. Use a trusted HTTPS
+   reverse proxy to the loopback server; verify JS/WASM MIME types. Do not
+   treat desktop unsafe-WebGPU flags as phone support.
+2. Start with `/dom/phone-flow.html` and the phone's normal browser settings.
+   Complete menu → prepare → result by finger, including back and re-entry.
+   Check long names and emoji, empty-name Guest behavior, repeated flights,
+   portrait, live landscape rotation, browser chrome changes, scrolling,
+   background/resume, and browser zoom. Check the saved name/power against
+   the last visible input and slider setting.
+3. Tap Pilot name **on the physical device**. Require the platform virtual
+   keyboard to appear. Type, select, replace and delete text (including IME or
+   accented text and emoji). Verify the focused field remains visible and
+   scrollable above the keyboard and Save/Back stay reachable. Dismiss and
+   reopen the keyboard, rotate while it is open, then save. Record visual
+   viewport changes and any occlusion; desktop `Input.insertText` is not a
+   substitute for this check.
+4. Open `/webgpu/phone-flow.html?backend=webgpu` on Safari and Android Chrome.
+   Require actual adapter/device negotiation without desktop flags, visible
+   canvas rendering, finger tap/drag updates, release stopping the drag,
+   successful Rust result and re-entry. Repeat the keyboard check for the
+   host's DOM text field alongside the canvas. Check rotation/DPR backing
+   size, safe areas, panning/cancellation, device/context loss or recovery
+   after background/resume. Record unsupported GPU or initialization errors
+   as failures, not acceptance. Canvas text entry and stick/buttons require
+   their own future physical proof if the host uses those surfaces.
+5. Using remote browser inspection, measure current CSS-pixel rectangles for
+   every active button, field, link and slider target, including the canvas
+   `data-hit` rectangle translated by the canvas bounds. Require both target
+   dimensions ≥44px, visibility, and no obscured/overlapping hit region; test
+   the edges with a finger. Repeat after keyboard/rotation/layout changes.
+6. Attach the device evidence to the existing #180 acceptance record when
+   authorized. Until both devices pass, retain the host's existing production
+   UI and keep WebGPU opt-in. This local recipe and desktop smoke do not check
+   any physical acceptance box.
+
 ## Forced-colors selected-state semantics (#204)
 
 After the [#707 accessibility audit](../../docs/design/accessibility-204-status.md)
@@ -145,7 +253,7 @@ measured metrics, rectangles and events; screenshots and JSON go under
 
 Any passing run supplies Chromium desktop emulation evidence only. It does **not** close
 #180: physical iPhone Safari/WebGPU and mid-range Android Chrome runs,
-the representative menu → interaction → end flow, canvas touch/drag/stick
+the representative menu → interaction → end flow on those devices, canvas touch/drag/stick
 input, and platform virtual keyboard usability remain unverified. Target
 sizing here proves this consumer recipe, not all default widget sizes.
 Landscape is a fresh load, not a live rotation test. Existing WebGPU CI

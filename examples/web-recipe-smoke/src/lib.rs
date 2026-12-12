@@ -4,10 +4,14 @@ use wasm_bindgen::prelude::*;
 
 mod aspect_ratio;
 mod forced_colors;
+mod phone_flow;
 
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
     let document = web_sys::window().unwrap().document().unwrap();
+    if document.get_element_by_id("phone-flow").is_some() {
+        return phone_flow::run();
+    }
     if document.get_element_by_id("aspect-ratio-smoke").is_some() {
         return aspect_ratio::run();
     }
