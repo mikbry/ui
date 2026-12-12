@@ -26,14 +26,9 @@ use super::rounded_chrome::emit_rounded_chrome;
 /// actually paint" contract `SEGMENTED_SELECT_SEGMENT_WIDTH_PX` already
 /// follows.
 pub const DEFAULT_WIDTH_PX: f32 = 200.0;
-/// Default overall box height (track + `WgpuTheme::slider()`'s own
-/// `hit_padding` on both sides) — chosen to match that style's current
-/// `thumb_diameter`/`hit_padding` defaults exactly, not a free-floating
-/// guess.
+/// Overall box height with the shipped theme's hit padding on both sides.
 pub const DEFAULT_HEIGHT_PX: f32 = 24.0;
-/// Track height alone (the inner painted rect `measure_custom`'s default
-/// height above is derived from, `DEFAULT_HEIGHT_PX` minus twice
-/// `WgpuTheme::slider()`'s `hit_padding`).
+/// Height of the painted track, excluding the thumb and hit padding.
 pub const DEFAULT_TRACK_HEIGHT_PX: f32 = 8.0;
 
 /// Return value of [`slider`]. `hit_rect` is the rect the caller should push
@@ -105,11 +100,15 @@ pub fn slider(
         },
     );
 
+    // Keep the padded track target large enough for the painted thumb.
+    let hit_padding = style
+        .hit_padding
+        .max((thumb_rect.size.height - track_rect.size.height) * 0.5);
     let hit_rect = Rect::new(
-        Point::new(track_rect.origin.x, track_rect.origin.y - style.hit_padding),
+        Point::new(track_rect.origin.x, track_rect.origin.y - hit_padding),
         Size::new(
             track_rect.size.width,
-            track_rect.size.height + style.hit_padding * 2.0,
+            track_rect.size.height + hit_padding * 2.0,
         ),
     );
 
@@ -194,6 +193,28 @@ mod tests {
     use super::*;
     use crate::theme::WgpuTheme;
     use crate::types::{Primitive, Size};
+
+    #[test]
+    fn slider_label_uses_custom_font_metrics_and_thumb_gap() {
+        let mut scene = Scene::new(Size::new(400.0, 100.0));
+        let mut theme = WgpuTheme::default();
+        theme.tokens.spacing.slider_value_label = crate::theme::FontMetrics {
+            font_size_px: 17.0,
+            line_height_px: 24.0,
+        };
+        theme.tokens.spacing.slider_value_label_gap = 9.0;
+        let track = Rect::new(Point::new(10.0, 52.0), Size::new(200.0, 8.0));
+        let regions = slider_with_label(&mut scene, track, 0.5, Some("50%"), &theme.slider());
+        let Some(Primitive::Text(label)) = scene.primitives.last() else {
+            panic!("expected a slider label");
+        };
+        assert_eq!(label.style.font_size_px, 17.0);
+        assert_eq!(label.rect.size.height, 24.0);
+        assert_eq!(
+            label.rect.origin.y + label.rect.size.height,
+            regions.thumb_rect.origin.y - 9.0
+        );
+    }
 
     #[test]
     fn slider_thumb_sits_proportional_to_fraction() {
