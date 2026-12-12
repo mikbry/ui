@@ -13,13 +13,20 @@
 //! `checked` the caller currently holds each frame; like every other widget
 //! in this module, it owns no keyboard logic itself (the renderer is
 //! immediate-mode and keeps no component tree between frames).
+//!
+//! With `slug`, the thumb uses Card's rounded fill and inset border geometry.
+//! Without it, the original thumb quad and paint order are retained.
 
 use crate::tessellation::map_align;
 use crate::theme::ToggleStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign};
 use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
 
-use super::label;
+use super::{label, rounded_chrome::emit_rounded_chrome};
+
+#[cfg(test)]
+#[path = "toggle_chrome_tests.rs"]
+mod chrome_tests;
 
 /// Horizontal gap between the track's right edge and the label, shared by
 /// [`toggle_with_label`]'s render-time layout and `walker::measure_custom`'s
@@ -116,15 +123,18 @@ pub fn toggle(scene: &mut Scene, rect: Rect, checked: bool, style: &ToggleStyle)
         Point::new(thumb_x, thumb_y),
         Size::new(thumb_diameter, thumb_diameter),
     );
-    scene.quad(Quad {
-        rect: thumb_rect,
-        fill: style.thumb_fill,
-        corner_radii: CornerRadii::all(thumb_diameter * 0.5),
-        stroke: Some(Stroke {
-            color: style.thumb_stroke,
-            width: 1.0,
-        }),
-    });
+    emit_rounded_chrome(
+        scene,
+        Quad {
+            rect: thumb_rect,
+            fill: style.thumb_fill,
+            corner_radii: CornerRadii::all(thumb_diameter * 0.5),
+            stroke: Some(Stroke {
+                color: style.thumb_stroke,
+                width: 1.0,
+            }),
+        },
+    );
 
     ToggleRegions {
         track_rect: rect,
