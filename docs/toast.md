@@ -120,11 +120,18 @@ host transitions remain available. No user-defined action callback is added.
 New rows never move focus. Native buttons own Tab, Enter, and Space. An
 unmodified, unhandled Escape dismisses only a row containing focus and consumes
 that event; there is no document-level Escape handler or focus trap. A focused
-row's removal moves focus to the nearest surviving Dismiss button, then to the
-supplied connected, focusable host control. Disabling the mount returns focus
+row's removal moves focus to the nearest surviving Dismiss button by distance
+in the original DOM order. Equal distances prefer the following (older) row.
+If no original row survives, focus returns to the supplied connected, focusable
+host control. Disabling the mount returns focus
 to that host control; marking the focused row read moves focus to its Dismiss
 button. Hosts must supply a focusable return control outside the Toast region.
-Unfocused expiry never moves focus. This in-flow list does not add an
+Unfocused expiry never moves focus. Rows and announcements update before focus
+is applied. Synchronous host `focus`/`focusin` handlers may call `sync()` or
+`set_disabled()`. Further recovery waits until the current focus dispatch
+finishes, then rechecks surviving IDs, disabled state, and connectivity. New
+rows do not replace expired recovery targets, and explicit host focus redirects
+are preserved. This in-flow list does not add an
 `OverlayStack` entry or compete for outside presses.
 
 Two delegated listeners capture weak projection references. Drop removes both
@@ -190,10 +197,14 @@ runner. They cover announcement order, stable IDs and actions, disconnected
 mounts, row removal, host-owned expiry, and reduced motion.
 Actual spoken output also remains a manual AT check.
 
-`crates/web/tests/toast_rows_dom.rs` adds six actual-DOM regressions: safe text
+`crates/web/tests/toast_rows_dom.rs` includes twelve actual-DOM regressions: safe text
 and stable surviving rows; read/minimise/dismiss without replay; local Escape
 and disabled input; teardown/remount and mount isolation; disconnected input
 with host expiry after drop; and nearest-survivor focus after batched expiry.
+Additional cases cover original distances on both sides and the tie-breaker;
+synchronous host sync and disable/re-enable from both focus event types;
+re-entrant expiry and additions; recursive delegated input and explicit host
+focus redirects; and disconnected recovery targets without later focus replay.
 The documented API example also compiles as a Rust doctest. The focused browser
 command is `wasm-pack test --headless --chrome crates/web --test toast_rows_dom`.
 These tests dispatch DOM events and inspect real browser focus and state;
@@ -211,7 +222,7 @@ Clippy passed for DOM including browser tests, WebGPU, and bitmap WGPU. Python
 used its default configuration, not its interpreter-linked feature suites.
 Formatting and diff whitespace checks passed; no dependency or lockfile changed.
 
-All six interactive tests and the five existing announcer tests passed in
+All twelve interactive tests and the five existing announcer tests passed in
 actual Chrome headless shell 159.0.8154.59 with reduced motion requested. The
 macOS host blocked ordinary multiprocess bootstrap, including the escalated
 retry; successful runs used single-process mode and a fresh browser session

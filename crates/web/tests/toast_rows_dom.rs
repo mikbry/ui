@@ -1,6 +1,9 @@
 #![cfg(target_arch = "wasm32")]
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use mikui_core::headless::toast::{ToastStack, ToastTarget, ToastVariant};
 use mikui_web::toast::WebToastStack;
@@ -8,7 +11,7 @@ use wasm_bindgen::{closure::Closure, JsCast};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
 use web_sys::{
-    Element, HtmlButtonElement, HtmlElement, KeyboardEvent, KeyboardEventInit, MouseEvent,
+    Element, Event, HtmlButtonElement, HtmlElement, KeyboardEvent, KeyboardEventInit, MouseEvent,
     MouseEventInit,
 };
 
@@ -18,7 +21,7 @@ struct Mount {
     root: Element,
     return_to: HtmlElement,
     stack: Rc<RefCell<ToastStack>>,
-    owner: Option<WebToastStack>,
+    owner: Option<Rc<WebToastStack>>,
 }
 
 impl Mount {
@@ -34,7 +37,9 @@ impl Mount {
         return_to.set_text_content(Some("Host control"));
         root.append_child(&return_to).unwrap();
         let stack = Rc::new(RefCell::new(ToastStack::new()));
-        let owner = Some(WebToastStack::new(&root, stack.clone(), return_to.clone()).unwrap());
+        let owner = Some(Rc::new(
+            WebToastStack::new(&root, stack.clone(), return_to.clone()).unwrap(),
+        ));
         Self {
             root,
             return_to,
@@ -272,7 +277,9 @@ fn drop_releases_actions_and_stack_and_isolates_other_mounts() {
     click(&other.button(0, 2));
     assert!(other.stack.borrow().active().is_empty());
     assert_eq!(m.stack.borrow().active().len(), 1);
-    m.owner = Some(WebToastStack::new(&m.root, m.stack.clone(), m.return_to.clone()).unwrap());
+    m.owner = Some(Rc::new(
+        WebToastStack::new(&m.root, m.stack.clone(), m.return_to.clone()).unwrap(),
+    ));
     m.sync();
     click(&dismiss); // Old mount controls cannot affect a replacement owner.
     assert_eq!(m.stack.borrow().active().len(), 1);
@@ -328,4 +335,249 @@ async fn disconnected_input_is_inert_and_host_expiry_survives_drop_without_motio
     assert_eq!(m.stack.borrow().history()[0].id, id);
     assert!(m.root.is_connected());
     mikui_core::animation::set_reduced_motion(false);
+}
+
+// Weak owner references and explicit listener teardown also exercise the mount's
+// ownership contract: browser callbacks must never keep it alive.
+struct HostListener {
+    target: Element,
+    name: &'static str,
+    callback: Closure<dyn Fn(Event)>,
+}
+
+impl HostListener {
+    fn new(target: &Element, name: &'static str, handler: impl Fn(Event) + 'static) -> Self {
+        let callback = Closure::wrap(Box::new(handler) as Box<dyn Fn(Event)>);
+        target
+            .add_event_listener_with_callback(name, callback.as_ref().unchecked_ref())
+            .unwrap();
+        Self {
+            target: target.clone(),
+            name,
+            callback,
+        }
+    }
+}
+
+impl Drop for HostListener {
+    fn drop(&mut self) {
+        self.target
+            .remove_event_listener_with_callback(self.name, self.callback.as_ref().unchecked_ref())
+            .unwrap();
+    }
+}
+
+#[wasm_bindgen_test]
+fn nearest_survivor_compares_original_distances_in_both_directions_and_ties() {
+    // DOM order A B C D E. Removing C/D must choose B over E; removing
+    // B/C must choose D over A. With C alone gone, the following D wins.
+    for (removed, expected) in [(vec![2, 3], 1), (vec![1, 2], 3), (vec![2], 3)] {
+        let m = Mount::new();
+        let mut ids = Vec::new();
+        for label in ["E", "D", "C", "B", "A"] {
+            ids.push(m.stack.borrow_mut().push(ToastVariant::Info, label));
+        }
+        ids.reverse();
+        m.sync();
+        let survivor = m.button(expected, 2);
+        m.button(2, 1).focus().unwrap();
+        for index in removed {
+            m.stack.borrow_mut().dismiss(ids[index]);
+        }
+        m.sync();
+        assert_eq!(m.focused(), survivor.into());
+    }
+}
+
+#[wasm_bindgen_test]
+fn host_focus_handlers_can_sync_additions_during_return_focus() {
+    for event_name in ["focus", "focusin"] {
+        for delegated in [false, true] {
+            let m = Mount::new();
+            let id = m.stack.borrow_mut().push(ToastVariant::Info, "Expires");
+            m.sync();
+            let dismiss = m.button(0, 2);
+            dismiss.focus().unwrap();
+            let owner = Rc::downgrade(m.owner.as_ref().unwrap());
+            let stack = m.stack.clone();
+            let completed = Rc::new(Cell::new(false));
+            let flag = completed.clone();
+            let _listener = HostListener::new(&m.return_to, event_name, move |_| {
+                stack
+                    .borrow_mut()
+                    .push(ToastVariant::Success, "From focus handler");
+                owner.upgrade().unwrap().sync().unwrap();
+                flag.set(true);
+            });
+            if delegated {
+                click(&dismiss);
+            } else {
+                m.stack.borrow_mut().dismiss(id);
+                m.sync();
+            }
+            assert!(completed.get(), "synchronous {event_name} sync completed");
+            assert_eq!(m.focused(), m.return_to.clone().into());
+            assert_eq!(m.stack.borrow().active().len(), 1);
+            assert_eq!(m.list().child_element_count(), 1);
+            assert!(m
+                .row(0)
+                .text_content()
+                .unwrap()
+                .contains("From focus handler"));
+            assert_eq!(m.log().child_element_count(), 1);
+            // A saved expired action still cannot hit the callback's new toast.
+            click(&dismiss);
+            assert_eq!(m.stack.borrow().active().len(), 1);
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn survivor_focus_handlers_can_disable_and_host_can_reenable_synchronously() {
+    for event_name in ["focus", "focusin"] {
+        let m = Mount::new();
+        m.stack.borrow_mut().push(ToastVariant::Info, "Survivor");
+        m.stack.borrow_mut().push(ToastVariant::Info, "Dismissed");
+        m.sync();
+        let survivor = m.button(1, 2);
+        let dismiss = m.button(0, 2);
+        dismiss.focus().unwrap();
+        let owner = Rc::downgrade(m.owner.as_ref().unwrap());
+        let completed = Rc::new(Cell::new(false));
+        let flag = completed.clone();
+        let _listener = HostListener::new(&survivor, event_name, move |_| {
+            owner.upgrade().unwrap().set_disabled(true).unwrap();
+            flag.set(true);
+        });
+        click(&dismiss);
+        assert!(
+            completed.get(),
+            "synchronous {event_name} set_disabled completed"
+        );
+        assert_eq!(m.focused(), m.return_to.clone().into());
+        assert!(m.button(0, 2).disabled());
+        click(&survivor);
+        assert_eq!(m.stack.borrow().active().len(), 1);
+
+        // Re-enable from the return control's own synchronous focus handler.
+        m.owner.as_ref().unwrap().set_disabled(false).unwrap();
+        // End the first handler before focusing the survivor again.
+        drop(_listener);
+        survivor.focus().unwrap();
+        let owner = Rc::downgrade(m.owner.as_ref().unwrap());
+        let completed = Rc::new(Cell::new(false));
+        let flag = completed.clone();
+        let _listener = HostListener::new(&m.return_to, event_name, move |_| {
+            owner.upgrade().unwrap().set_disabled(false).unwrap();
+            flag.set(true);
+        });
+        m.owner.as_ref().unwrap().set_disabled(true).unwrap();
+        assert!(completed.get());
+        assert_eq!(m.focused(), m.return_to.clone().into());
+        assert!(!m.button(0, 2).disabled());
+    }
+}
+
+#[wasm_bindgen_test]
+fn reentrant_expiry_keeps_original_distances_and_does_not_focus_new_rows() {
+    for event_name in ["focus", "focusin"] {
+        let m = Mount::new();
+        let mut ids = Vec::new();
+        for label in ["E", "D", "C", "B", "A"] {
+            ids.push(m.stack.borrow_mut().push(ToastVariant::Info, label));
+        }
+        ids.reverse();
+        m.sync();
+        let b = m.button(1, 2);
+        let c = m.button(2, 2);
+        let d = m.button(3, 2);
+        c.focus().unwrap();
+        let owner = Rc::downgrade(m.owner.as_ref().unwrap());
+        let stack = m.stack.clone();
+        let expired = ids[3];
+        let completed = Rc::new(Cell::new(false));
+        let flag = completed.clone();
+        let _listener = HostListener::new(&d, event_name, move |_| {
+            stack.borrow_mut().dismiss(expired);
+            stack
+                .borrow_mut()
+                .push(ToastVariant::Warning, "New during focus");
+            owner.upgrade().unwrap().sync().unwrap();
+            flag.set(true);
+        });
+        click(&c);
+        assert!(completed.get());
+        assert!(!c.is_connected());
+        assert!(!d.is_connected());
+        assert_eq!(m.focused(), b.into(), "retain distance from C, not from D");
+        assert_eq!(m.list().child_element_count(), 4);
+        assert_eq!(m.log().child_element_count(), 4);
+        click(&d);
+        assert_eq!(m.stack.borrow().active().len(), 4);
+    }
+}
+
+#[wasm_bindgen_test]
+fn reentrant_delegated_actions_and_explicit_host_focus_are_preserved() {
+    let m = Mount::new();
+    m.stack.borrow_mut().push(ToastVariant::Info, "Survivor");
+    m.stack.borrow_mut().push(ToastVariant::Info, "Dismissed");
+    m.sync();
+    let read = m.button(1, 0);
+    let survivor = m.button(1, 2);
+    let dismiss = m.button(0, 2);
+    dismiss.focus().unwrap();
+    let owner = Rc::downgrade(m.owner.as_ref().unwrap());
+    let return_to = m.return_to.clone();
+    let completed = Rc::new(Cell::new(false));
+    let flag = completed.clone();
+    let _listener = HostListener::new(&survivor, "focus", move |_| {
+        // Re-enter the very same delegated click closure before it returns.
+        click(&read);
+        owner.upgrade().unwrap().sync().unwrap();
+        return_to.focus().unwrap();
+        flag.set(true);
+    });
+    click(&dismiss);
+    assert!(completed.get());
+    assert_eq!(m.stack.borrow().unread_count(), 0);
+    assert_eq!(m.focused(), m.return_to.clone().into());
+    assert!(m.button(0, 0).disabled());
+}
+
+#[wasm_bindgen_test]
+fn disconnected_recovery_targets_are_not_reused_after_a_host_focus_update() {
+    let m = Mount::new();
+    m.stack.borrow_mut().push(ToastVariant::Info, "Survivor");
+    m.stack.borrow_mut().push(ToastVariant::Info, "Dismissed");
+    m.sync();
+    let survivor = m.button(1, 2);
+    let dismiss = m.button(0, 2);
+    dismiss.focus().unwrap();
+    let owner = Rc::downgrade(m.owner.as_ref().unwrap());
+    let root = m.root.clone();
+    let completed = Rc::new(Cell::new(false));
+    let flag = completed.clone();
+    let _listener = HostListener::new(&survivor, "focus", move |_| {
+        root.remove(); // Both the list and the supplied host return control.
+        owner.upgrade().unwrap().sync().unwrap();
+        flag.set(true);
+    });
+    click(&dismiss);
+    assert!(completed.get());
+    assert!(!m.list().is_connected());
+    assert!(!m.return_to.is_connected());
+    assert_ne!(m.focused(), survivor.clone().into());
+    click(&survivor);
+    assert_eq!(m.stack.borrow().active().len(), 1);
+    // Reconnection plus a later sync must not replay the expired focus effect.
+    m.root
+        .owner_document()
+        .unwrap()
+        .body()
+        .unwrap()
+        .append_child(&m.root)
+        .unwrap();
+    m.sync();
+    assert_ne!(m.focused(), survivor.into());
 }
