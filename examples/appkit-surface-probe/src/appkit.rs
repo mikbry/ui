@@ -131,7 +131,7 @@ pub(super) struct HostState {
     window_delegate: Id,
     menu: Id,
     content: Id,
-    children: usize,
+    children: Vec<Id>,
     policy: isize,
 }
 impl<'a> Host<'a> {
@@ -174,12 +174,20 @@ impl<'a> Host<'a> {
                         height: 317.0,
                     },
                 },
-                1 | 2 | 4,
+                1 | 2 | 4 | 8, // titled, closable, miniaturizable, resizable
                 2,
                 boolean(false),
             );
             assert!(!window.is_null());
             send1::<_, ()>(window, c"setReleasedWhenClosed:", boolean(false));
+            send1::<_, ()>(
+                window,
+                c"setContentMinSize:",
+                Size {
+                    width: 161.0,
+                    height: 97.0,
+                },
+            );
             if require_retina {
                 if let Some(origin) = retina_origin {
                     send1::<_, ()>(window, c"setFrameOrigin:", origin);
@@ -211,10 +219,22 @@ impl<'a> Host<'a> {
                 window_delegate: send0(self.window, c"delegate"),
                 menu: send0(self.app, c"mainMenu"),
                 content,
-                children: send0(children, c"count"),
+                children: (0..send0::<usize>(children, c"count"))
+                    .map(|index| send1(children, c"objectAtIndex:", index))
+                    .collect(),
                 policy: send0(self.app, c"activationPolicy"),
             }
         }
+    }
+    // Only this standalone host asks AppKit to resize. GPU dimensions must
+    // come from subsequent view/backing observations, never this request.
+    pub fn resize(&self, size: Size) {
+        assert!(size.width.is_finite() && size.width >= 161.0 && size.width <= 901.0);
+        assert!(size.height.is_finite() && size.height >= 97.0 && size.height <= 557.0);
+        unsafe { send1::<_, ()>(self.window, c"setContentSize:", size) }
+    }
+    pub fn content_size(&self) -> Size {
+        unsafe { rect(send0(self.window, c"contentView"), c"bounds").size }
     }
     // Bounded diagnostic event pump, not a production scheduler or run-loop
     // acceptance claim. Dispatch native events once, never interpret text.
@@ -249,18 +269,22 @@ impl Drop for Host<'_> {
             send0::<()>(self.window, c"close");
             send0::<()>(self.window, c"release");
         }
+        println!("surface_probe host: window closed/released last");
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Metrics {
     pub logical: Size,
     pub backing: Size,
     pub scale: f64,
+    pub in_live_resize: bool,
 }
 pub(super) struct Child<'host, 'main> {
     view: Id,
     host: &'host Host<'main>,
+    attached_state: HostState,
+    layer: Id,
 }
 impl<'host, 'main> Child<'host, 'main> {
     pub fn attach(host: &'host Host<'main>) -> Self {
@@ -271,19 +295,57 @@ impl<'host, 'main> Child<'host, 'main> {
             assert!(!allocated.is_null());
             let view: Id = send1(allocated, c"initWithFrame:", rect(parent, c"bounds"));
             assert!(!view.is_null());
+            // NSViewWidthSizable | NSViewHeightSizable: AppKit resizes the
+            // rendering child with its host content; no requested-size copy.
+            send1::<_, ()>(view, c"setAutoresizingMask:", 2_usize | 16);
             send1::<_, ()>(parent, c"addSubview:", view);
-            let child = Self { view, host };
             // Supply a root CAMetalLayer so the surface adapter uses this
             // layer directly. The view retains it; release our allocation.
             let layer: Id = send0(class(c"CAMetalLayer"), c"new");
             assert!(!layer.is_null());
-            send1::<_, ()>(layer, c"setContentsScale:", child.metrics().scale);
+            send1::<_, ()>(
+                layer,
+                c"setContentsScale:",
+                send0::<f64>(host.window, c"backingScaleFactor"),
+            );
             send1::<_, ()>(view, c"setLayer:", layer);
             send1::<_, ()>(view, c"setWantsLayer:", boolean(true));
             send0::<()>(layer, c"release");
             assert_eq!(send0::<Id>(view, c"window"), host.window);
-            child
+            Self {
+                view,
+                host,
+                attached_state: host.state(),
+                layer,
+            }
         }
+    }
+    pub fn assert_attached(&self, original: &HostState) {
+        let mut expected = HostState {
+            children: original.children.clone(),
+            ..*original
+        };
+        expected.children.push(self.view);
+        assert_eq!(
+            expected, self.attached_state,
+            "attachment changed host ownership"
+        );
+        assert_eq!(
+            self.attached_state,
+            self.host.state(),
+            "host state changed while attached"
+        );
+        unsafe {
+            assert_eq!(send0::<Id>(self.view, c"superview"), original.content);
+            assert_eq!(send0::<Id>(self.view, c"window"), self.host.window);
+            assert_eq!(send0::<Id>(self.view, c"layer"), self.layer);
+            assert_eq!(rect(self.view, c"frame"), rect(original.content, c"bounds"));
+        }
+        assert_eq!(
+            self.metrics().logical,
+            self.host.content_size(),
+            "child did not follow host bounds"
+        );
     }
     // Caller borrows this main-thread lease for the complete surface lifetime.
     pub fn raw_view(&self) -> NonNull<c_void> {
@@ -296,6 +358,7 @@ impl<'host, 'main> Child<'host, 'main> {
                 logical: bounds.size,
                 backing: backing_rect(self.view, bounds).size,
                 scale: send0(self.host.window, c"backingScaleFactor"),
+                in_live_resize: send0::<Bool>(self.view, c"inLiveResize") != boolean(false),
             }
         }
     }
@@ -318,6 +381,8 @@ impl Drop for Child<'_, '_> {
     fn drop(&mut self) {
         unsafe {
             send0::<()>(self.view, c"removeFromSuperview");
+            assert!(send0::<Id>(self.view, c"superview").is_null());
+            assert!(send0::<Id>(self.view, c"window").is_null());
             send0::<()>(self.view, c"release");
         }
     }

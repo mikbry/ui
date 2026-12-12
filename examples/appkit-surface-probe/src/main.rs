@@ -1,23 +1,30 @@
-//! Standalone #676 surface-lifetime proof. No shared renderer integration.
+//! Standalone #676 surface lifetime and resize proof. No shared renderer integration.
 #[cfg(target_os = "macos")]
 mod appkit;
 
 #[cfg(target_os = "macos")]
 mod gpu {
-    use super::appkit::{Child, MainThread, Size};
+    use super::appkit::{Child, MainThread, Metrics, Size};
     use raw_window_handle::{
         AppKitDisplayHandle, AppKitWindowHandle, RawDisplayHandle, RawWindowHandle,
     };
     use std::marker::PhantomData;
 
-    // Both the surface lifetime and thread confinement follow the child
-    // lease. Never manufacture a static surface or mark native objects Send.
-    pub struct SurfaceLease<'a> {
-        surface: wgpu::Surface<'a>,
-        _main: PhantomData<&'a MainThread>,
+    // Field order releases the surface before queue/device. The child borrow
+    // and main-thread marker also constrain destruction, including unwinding.
+    pub struct SurfaceLease<'child, 'host, 'main> {
+        surface: wgpu::Surface<'child>,
+        queue: wgpu::Queue,
+        device: wgpu::Device,
+        child: &'child Child<'host, 'main>,
+        config: wgpu::SurfaceConfiguration,
+        configured: Option<(u32, u32, f64)>,
+        pub frames: usize,
+        pub configurations: usize,
+        _main: PhantomData<&'main MainThread>,
     }
-    impl<'a> SurfaceLease<'a> {
-        pub fn attach(instance: &wgpu::Instance, child: &'a Child<'_, '_>) -> Self {
+    impl<'child, 'host, 'main> SurfaceLease<'child, 'host, 'main> {
+        pub fn attach(instance: &wgpu::Instance, child: &'child Child<'host, 'main>) -> Self {
             // SAFETY: Child owns a +1 NSView attached to a borrowed Host.
             // This return lifetime prevents child/host teardown while the
             // surface exists. PhantomData keeps all surface use/drop on the
@@ -31,134 +38,162 @@ mod gpu {
                 })
             }
             .expect("attach surface");
+            let adapter =
+                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    compatible_surface: Some(&surface),
+                    ..Default::default()
+                }))
+                .expect("Metal adapter");
+            let info = adapter.get_info();
+            assert_eq!(info.backend, wgpu::Backend::Metal);
+            let (device, queue) =
+                pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                    .expect("Metal device");
+            // Merely obtain supported presentation settings. No configure or
+            // acquisition occurs until real backing metrics have been read.
+            let config = surface
+                .get_default_config(&adapter, 1, 1)
+                .expect("surface config");
+            println!(
+                "surface_probe attach: arch={} adapter={info:?} format={:?} present_mode={:?}",
+                std::env::consts::ARCH,
+                config.format,
+                config.present_mode
+            );
             Self {
                 surface,
+                queue,
+                device,
+                child,
+                config,
+                configured: None,
+                frames: 0,
+                configurations: 0,
                 _main: PhantomData,
             }
         }
-    }
 
-    pub fn frame<'a>(
-        instance: &wgpu::Instance,
-        child: &'a Child<'_, '_>,
-        round: usize,
-        require_retina: bool,
-    ) -> SurfaceLease<'a> {
-        let lease = SurfaceLease::attach(instance, child);
-        let metrics = child.metrics();
-        assert!(metrics.scale.is_finite() && metrics.scale >= 1.0);
-        for (logical, physical) in [
-            (metrics.logical.width, metrics.backing.width),
-            (metrics.logical.height, metrics.backing.height),
-        ] {
-            assert!(logical.is_finite() && logical > 0.0);
-            assert!((physical - logical * metrics.scale).abs() < 0.01);
-            assert!(physical >= 1.0 && physical <= u32::MAX as f64);
-            assert!((physical - physical.round()).abs() < 0.01);
-        }
-        println!("surface_probe measured: {metrics:?}");
-        if require_retina {
-            assert!(metrics.scale > 1.0, "Retina backing required");
-        }
-        let width = metrics.backing.width.round() as u32;
-        let height = metrics.backing.height.round() as u32;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: Some(&lease.surface),
-            ..Default::default()
-        }))
-        .expect("Metal adapter");
-        let info = adapter.get_info();
-        assert_eq!(info.backend, wgpu::Backend::Metal);
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-                .expect("Metal device");
-        let config = lease
-            .surface
-            .get_default_config(&adapter, width, height)
-            .expect("surface config");
-        lease.surface.configure(&device, &config);
-        let expected = Size {
-            width: width as f64,
-            height: height as f64,
-        };
-        assert_eq!(child.layer_metrics(), (expected, metrics.scale));
-        let frame = match lease.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) => frame,
-            other => panic!("first drawable unavailable: {other:?}"),
-        };
-        assert_eq!(
-            frame.texture.size(),
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1
+        pub fn frame(
+            &mut self,
+            stage: &str,
+            round: usize,
+            require_retina: bool,
+        ) -> Option<Metrics> {
+            // The main-thread observation is authoritative. A resize request
+            // never reaches this method; no stale request can size the GPU.
+            let metrics = self.child.metrics();
+            assert!(metrics.scale.is_finite() && metrics.scale >= 1.0);
+            for (logical, physical) in [
+                (metrics.logical.width, metrics.backing.width),
+                (metrics.logical.height, metrics.backing.height),
+            ] {
+                assert!(logical.is_finite() && logical >= 0.0);
+                assert!(physical.is_finite() && physical >= 0.0 && physical <= u32::MAX as f64);
+                assert!((physical - logical * metrics.scale).abs() < 0.01);
+                assert!((physical - physical.round()).abs() < 0.01);
             }
-        );
-        let view = frame.texture.create_view(&Default::default());
-        let mut encoder = device.create_command_encoder(&Default::default());
-        {
-            // Three attach cycles use distinct clear colors for visual
-            // confirmation. Exactly one submission/present per attachment.
-            let color = [
-                wgpu::Color {
-                    r: 0.02,
-                    g: 0.30,
-                    b: 0.25,
-                    a: 1.0,
-                },
-                wgpu::Color {
-                    r: 0.08,
-                    g: 0.12,
-                    b: 0.40,
-                    a: 1.0,
-                },
-                wgpu::Color {
-                    r: 0.35,
-                    g: 0.08,
-                    b: 0.18,
-                    a: 1.0,
-                },
-            ][round];
-            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("AppKit first frame"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(color),
-                        store: wgpu::StoreOp::Store,
+            if require_retina {
+                assert!(metrics.scale > 1.0, "Retina backing required");
+            }
+            let width = metrics.backing.width.round() as u32;
+            let height = metrics.backing.height.round() as u32;
+            if width == 0 || height == 0 {
+                println!("surface_probe round {round} stage={stage}: zero backing; configure/acquire/present skipped");
+                return None;
+            }
+            assert!(width <= self.device.limits().max_texture_dimension_2d);
+            assert!(height <= self.device.limits().max_texture_dimension_2d);
+            if self.configured != Some((width, height, metrics.scale)) {
+                // Previous frame/view are local to the preceding call, and
+                // its GPU submission completed before we can reconfigure.
+                self.config.width = width;
+                self.config.height = height;
+                self.surface.configure(&self.device, &self.config);
+                self.configured = Some((width, height, metrics.scale));
+                self.configurations += 1;
+            }
+            let expected = Size {
+                width: width as f64,
+                height: height as f64,
+            };
+            assert_eq!(self.child.layer_metrics(), (expected, metrics.scale));
+            println!("surface_probe round {round} stage={stage}: observed={metrics:?} configured={width}x{height} layer={:?}; acquiring drawable", self.child.layer_metrics());
+            let frame = match self.surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(frame) => frame,
+                other => panic!("resized drawable unavailable at {stage}: {other:?}"),
+            };
+            let texture_extent = frame.texture.size();
+            assert_eq!(
+                texture_extent,
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1
+                }
+            );
+            let view = frame.texture.create_view(&Default::default());
+            let mut encoder = self.device.create_command_encoder(&Default::default());
+            {
+                let color = [
+                    wgpu::Color {
+                        r: 0.02,
+                        g: 0.30,
+                        b: 0.25,
+                        a: 1.0,
                     },
-                })],
-                ..Default::default()
-            });
+                    wgpu::Color {
+                        r: 0.08,
+                        g: 0.12,
+                        b: 0.40,
+                        a: 1.0,
+                    },
+                    wgpu::Color {
+                        r: 0.35,
+                        g: 0.08,
+                        b: 0.18,
+                        a: 1.0,
+                    },
+                ][(round + self.frames) % 3];
+                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("AppKit observed-size frame"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(color),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+            }
+            let submission = self.queue.submit([encoder.finish()]);
+            self.queue.present(frame);
+            self.device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(submission),
+                    timeout: Some(std::time::Duration::from_secs(5)),
+                })
+                .expect("GPU completion");
+            drop(view); // no acquired texture/view survives to the next resize
+            assert_eq!(
+                metrics,
+                self.child.metrics(),
+                "metrics changed during frame"
+            );
+            assert_eq!(self.child.layer_metrics(), (expected, metrics.scale));
+            self.frames += 1;
+            println!("surface_probe round {round} stage={stage} frame={} configurations={}: metrics={metrics:?} configured={}x{} layer={:?} texture={texture_extent:?} submitted=1 presented=1 GPU-complete", self.frames, self.configurations, self.config.width, self.config.height, self.child.layer_metrics());
+            Some(metrics)
         }
-        let submission = queue.submit([encoder.finish()]);
-        queue.present(frame);
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: Some(std::time::Duration::from_secs(5)),
-            })
-            .expect("GPU completion");
-        assert_eq!(
-            metrics,
-            child.metrics(),
-            "metrics changed during first frame"
-        );
-        assert_eq!(child.layer_metrics(), (expected, metrics.scale));
-        println!("surface_probe round {round}: arch={} adapter={:?} metrics={metrics:?} drawable={width}x{height} layer={:?} submitted=1 presented=1 GPU-complete", std::env::consts::ARCH, info.name, child.layer_metrics());
-        drop(view);
-        drop(queue);
-        drop(device);
-        lease
     }
 }
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use appkit::{Child, Host, MainThread, Pool};
-    use std::time::Duration;
+    use appkit::{Child, Host, MainThread, Pool, Size};
+    use std::time::{Duration, Instant};
     let args: Vec<_> = std::env::args().skip(1).collect();
     assert!(
         args.iter().all(|arg| matches!(
@@ -182,21 +217,120 @@ fn main() {
         backends: wgpu::Backends::METAL,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
+    let initial = Size {
+        width: 513.0,
+        height: 317.0,
+    };
     for round in 0..3 {
         let _turn = Pool::new(&main);
+        host.resize(initial);
         let child = Child::attach(&host);
         host.pump(Duration::from_millis(100));
-        let surface = gpu::frame(&instance, &child, round, require_retina);
-        host.pump(Duration::from_millis(if interactive { 5000 } else { 100 }));
-        drop(surface); // release presentation resources before detaching the view
+        child.assert_attached(&original);
+        let mut surface = gpu::SurfaceLease::attach(&instance, &child);
+        let mut draw = |stage: &str| {
+            child.assert_attached(&original);
+            let metrics = surface
+                .frame(stage, round, require_retina)
+                .expect("scripted size is nonzero");
+            child.assert_attached(&original);
+            metrics
+        };
+        let first = draw("initial");
+        for (stage, request) in [
+            (
+                "small",
+                Size {
+                    width: 161.0,
+                    height: 97.0,
+                },
+            ),
+            (
+                "large",
+                Size {
+                    width: 901.0,
+                    height: 557.0,
+                },
+            ),
+        ] {
+            host.pump(Duration::from_millis(if interactive { 1500 } else { 100 }));
+            host.resize(request);
+            host.pump(Duration::from_millis(30));
+            let observed = draw(stage);
+            // Fixture acceptance only: WGPU was already configured from
+            // observed bounds, independently of this requested-size check.
+            assert_eq!(
+                observed.logical, request,
+                "AppKit did not apply fixture size"
+            );
+        }
+        host.pump(Duration::from_millis(if interactive { 1500 } else { 30 }));
+        // Bounded rapid shrink/grow, no observation delay between frames.
+        // Each drawable is presented/completed/released before reconfigure.
+        for index in 0..12 {
+            let request = if index % 2 == 0 {
+                Size {
+                    width: 197.0 + index as f64,
+                    height: 131.0 + index as f64,
+                }
+            } else {
+                Size {
+                    width: 883.0 - index as f64,
+                    height: 541.0 - index as f64,
+                }
+            };
+            host.resize(request);
+            assert_eq!(draw("rapid").logical, request);
+        }
+        // Several native changes may precede the next GPU turn. Only the
+        // latest actual bounds configure the same surface, once.
+        for index in 0..24 {
+            host.resize(Size {
+                width: 241.0 + index as f64 * 8.0,
+                height: 151.0 + index as f64 * 5.0,
+            });
+            child.assert_attached(&original);
+        }
+        let latest = Size {
+            width: 641.0,
+            height: 389.0,
+        };
+        host.resize(latest);
+        assert_eq!(draw("coalesced-25").logical, latest);
+        host.resize(initial);
+        assert_eq!(draw("restore").logical, first.logical);
+        assert_eq!(surface.frames, 17);
+        assert_eq!(surface.configurations, 17);
+        // Bounded observation also redraws a changed actual size while the
+        // operator examines the window. No scheduler or tracking-mode claim.
+        let deadline = Instant::now() + Duration::from_millis(if interactive { 5000 } else { 100 });
+        let mut last = child.metrics();
+        while Instant::now() < deadline {
+            host.pump(Duration::from_millis(20));
+            child.assert_attached(&original);
+            if child.metrics() != last {
+                if let Some(metrics) = surface.frame("observed-change", round, require_retina) {
+                    last = metrics;
+                }
+            }
+        }
+        println!("surface_probe round {round}: frames={} configurations={}; attached host ownership preserved", surface.frames, surface.configurations);
+        drop(surface);
+        println!("surface_probe round {round}: surface/queue/device released before child");
+        child.assert_attached(&original);
         drop(child);
         assert_eq!(original, host.state(), "host state changed after detach");
         host.pump(Duration::from_millis(30));
-        println!("surface_probe round {round}: surface released; child detached; host preserved");
+        assert_eq!(
+            original,
+            host.state(),
+            "host state changed on post-detach native turn"
+        );
+        println!("surface_probe round {round}: child detached/released; host preserved");
     }
     drop(instance);
     drop(host);
-    println!("surface_probe: three surface-before-view-before-window teardown cycles passed");
+    println!("surface_probe: three resize/reconfiguration and surface-before-child-before-host teardown cycles passed");
 }
 
 #[cfg(not(target_os = "macos"))]
