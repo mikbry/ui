@@ -1,0 +1,235 @@
+// Dedicated actual Chrome fixture for #597. Node 22+, no npm dependencies.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+const root = fileURLToPath(new URL('../..', import.meta.url));
+const target = resolve(root, 'target/dropdown-dom-browser');
+await mkdir(target, { recursive: true });
+await readFile(resolve(root, 'target/dropdown-dom-pkg/dropdown_dom_bg.wasm'));
+const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
+  ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
+const server = createServer(async (request, response) => {
+  try {
+    const path = new URL(request.url, 'http://localhost').pathname;
+    const files = {
+      '/': ['examples/dropdown-dom/index.html', 'text/html'],
+      '/pkg/dropdown_dom.js': ['target/dropdown-dom-pkg/dropdown_dom.js', 'text/javascript'],
+      '/pkg/dropdown_dom_bg.wasm': ['target/dropdown-dom-pkg/dropdown_dom_bg.wasm', 'application/wasm'],
+    };
+    if (!files[path]) return response.writeHead(404).end();
+    const [file, type] = files[path];
+    response.setHeader('Content-Type', type);
+    response.end(await readFile(resolve(root, file)));
+  } catch (error) { response.writeHead(500).end(String(error)); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+async function run() {
+  const dir = await mkdtemp(resolve(target, 'chrome-'));
+  let stderr = '', ws, child;
+  const browserErrors = [];
+  const pending = new Map();
+  let nextId = 0;
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++nextId;
+    const timer = setTimeout(() => { pending.delete(id); reject(Error(`${method} timed out`)); }, 10000);
+    pending.set(id, { resolve, reject, timer });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async expression => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true });
+    assert(!exceptionDetails, JSON.stringify(exceptionDetails));
+    return result.value;
+  };
+  try {
+    child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check',
+      '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${dir}`,
+      ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean), 'about:blank']);
+    child.stderr.on('data', data => { stderr += data; });
+    let launchError;
+    child.on('error', error => { launchError = error; });
+    let port;
+    const deadline = Date.now() + 15000;
+    while (!port && Date.now() < deadline) {
+      if (launchError) throw launchError;
+      assert(child.exitCode === null && child.signalCode === null, `Chrome exited: ${stderr}`);
+      try { port = Number((await readFile(resolve(dir, 'DevToolsActivePort'), 'utf8')).split('\n')[0]); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (!port) await delay(50);
+    }
+    assert(port, `Chrome startup timed out: ${stderr}`);
+    const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(10000) })).json();
+    ws = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error('CDP connection timed out')), 10000);
+      ws.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+      ws.addEventListener('error', () => { clearTimeout(timer); reject(Error('CDP connection failed')); }, { once: true });
+    });
+    ws.addEventListener('message', event => {
+      const message = JSON.parse(event.data), call = pending.get(message.id);
+      if (message.method === 'Runtime.exceptionThrown' || (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error')) browserErrors.push(message.params);
+      if (!call) return;
+      pending.delete(message.id); clearTimeout(call.timer);
+      if (message.error) call.reject(Error(JSON.stringify(message.error))); else call.resolve(message.result);
+    });
+    const browser = await send('Browser.getVersion');
+    await send('Page.enable');
+    await send('Runtime.enable');
+    await send('Page.addScriptToEvaluateOnNewDocument', {source:`
+      window.layerListeners=[];
+      const add=EventTarget.prototype.addEventListener, remove=EventTarget.prototype.removeEventListener;
+      const tracked=(target,type)=>(target===document||target===window)&&['pointerdown','focusin','blur','resize','scroll'].includes(type);
+      EventTarget.prototype.addEventListener=function(type,listener,options){
+        if(tracked(this,type)) layerListeners.push({target:this,type,listener});
+        return add.call(this,type,listener,options);
+      };
+      EventTarget.prototype.removeEventListener=function(type,listener,options){
+        if(tracked(this,type)) window.layerListeners=layerListeners.filter(x=>x.target!==this||x.type!==type||x.listener!==listener);
+        return remove.call(this,type,listener,options);
+      };
+    `});
+    await send('Page.navigate', { url: origin });
+    const deadlineReady = Date.now() + 30000;
+    while (!await evaluate('!!window.recipe') && Date.now() < deadlineReady) await delay(50);
+    assert(await evaluate('!!window.recipe'), 'WASM recipe mounted');
+    await evaluate(`window.inputEvents = []; document.addEventListener('keydown', e => {
+      setTimeout(() => window.inputEvents.push({key:e.key, trusted:e.isTrusted, prevented:e.defaultPrevented}), 0);
+    }, true); document.addEventListener('click', e => window.inputEvents.push({click:true, trusted:e.isTrusted, role:e.target.getAttribute('role')}), true);`);
+    const key = async (key, code = key, modifiers = 0) => {
+      const windowsVirtualKeyCode = key === 'Tab' ? 9 : key === 'Enter' ? 13 : key === ' ' ? 32 : 0;
+      const text = key === 'Enter' ? '\r' : key === ' ' ? ' ' : '';
+      await send('Input.dispatchKeyEvent', {type:'keyDown', key, code, modifiers,
+        windowsVirtualKeyCode, text, unmodifiedText:text});
+      await send('Input.dispatchKeyEvent', {type:'keyUp', key, code, modifiers, windowsVirtualKeyCode});
+    };
+    const focus = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+    const active = selector => evaluate(`document.activeElement === document.querySelector(${JSON.stringify(selector)})`);
+    const selected = index => evaluate(`recipe.selected(${index})`);
+    const click = async selector => {
+      const r = await evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({block:'center'}); const r=e.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
+      await send('Input.dispatchMouseEvent', {type:'mousePressed', ...r, button:'left', clickCount:1});
+      await send('Input.dispatchMouseEvent', {type:'mouseReleased', ...r, button:'left', clickCount:1});
+    };
+    assert.equal(await evaluate('layerListeners.length'),5,'one global listener set shared by all mounts');
+    assert.equal(await evaluate(`new Set(Array.from(document.querySelectorAll('[id]')).map(e=>e.id)).size === document.querySelectorAll('[id]').length`),true,'independent unique IDs');
+    const open = index => evaluate(`recipe.is_open(${index})`);
+    const actions = () => evaluate(`document.querySelector('#actions').textContent`);
+    const row = (id, index) => `#${id} [role=menuitem]:nth-child(${index+1})`;
+    await focus('#before'); await key('Tab'); assert(await active('#files button'));
+    await key('Enter'); assert(await open(0)); assert.equal(await selected(0),0);
+    assert(await active(row('files',0)), 'Enter opens and focuses first enabled row');
+    assert.equal(await evaluate(`document.querySelector('#files button').getAttribute('aria-expanded')`),'true');
+    await key('ArrowDown'); assert.equal(await selected(0),2); assert(await active(row('files',2)));
+    await key('ArrowDown'); assert.equal(await selected(0),0,'wrap forward');
+    await key('ArrowUp'); assert.equal(await selected(0),2,'wrap backward');
+    await key('Enter'); assert.equal(await actions(),'files:2;'); assert(!await open(0)); assert(await active('#files button'));
+    await key(' ', 'Space'); assert(await open(0)); assert.equal(await selected(0),0);
+    await key(' ', 'Space'); assert.equal(await actions(),'files:2;files:0;'); assert(!await open(0));
+    await key('ArrowUp'); assert.equal(await selected(0),2,'Up opens last enabled action');
+    await key('Escape'); assert(!await open(0)); assert(await active('#files button'));
+    await key('ArrowDown'); await focus('#files button'); await key('Escape');
+    assert(!await open(0),'Escape also dismisses after focus returns to the trigger');
+    await key('ArrowDown'); await key('Tab');
+    assert(!await open(0)); assert(await active('#tools button'),'Tab dismisses then traverses from trigger');
+    await key('ArrowDown'); await key('Tab','Tab',8);
+    assert(!await open(1)); assert(await active('#files button'),'Shift+Tab leaves to previous trigger');
+    await click('#files button'); assert(await open(0));
+    await click(row('files',1)); assert(await open(0)); assert.equal(await selected(0),0,'disabled pointer action does not select');
+    assert(await active(row('files',0)),'disabled row cannot steal pointer focus');
+    assert.equal(await actions(),'files:2;files:0;');
+    const hover = await evaluate(`(() => {const r=document.querySelector('${row('files',2)}').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+    await send('Input.dispatchMouseEvent',{type:'mouseMoved',...hover}); assert.equal(await selected(0),2,'pointer highlight uses shared model');
+    await click(row('files',2)); assert(!await open(0)); assert(await active('#files button'));
+    assert.equal(await actions(),'files:2;files:0;files:2;','pointer confirms exactly once');
+    await click('#files button'); await click('#tools button'); assert(!await open(0)); assert(await open(1));
+    await key('Escape'); assert(await active('#tools button')); assert.equal(await selected(0),0,'independent state');
+    await click('#files button'); await focus('#after'); assert(!await open(0)); assert(await active('#after'),'focus loss preserves destination');
+    await click('#files button'); await click('#after'); assert(!await open(0)); assert(await active('#after'),'outside press preserves pointer destination');
+    await click('#files button'); await click('#files button'); assert(!await open(0),'trigger toggles without reopen');
+    for (const [id,index] of [['disabled',2],['empty',3]]) {
+      await click('#'+id+' button'); assert(await open(index)); assert(await active('#'+id+' [role=menu]'));
+      await key('ArrowDown'); await key('Enter'); await key(' ', 'Space'); assert(await open(index),'no enabled action cannot confirm');
+      assert.equal(await selected(index),undefined); await key('Escape'); assert(await active('#'+id+' button'));
+    }
+    await click('#files button');
+    const ax = await send('Accessibility.getFullAXTree');
+    const nodes = ax.nodes.filter(n => !n.ignored);
+    assert(nodes.some(n => n.role?.value === 'menu' && n.name?.value === 'files'),'AX menu named by trigger');
+    assert(nodes.some(n => n.role?.value === 'menuitem' && n.name?.value === 'Delete' && n.properties?.some(p=>p.name==='disabled'&&p.value.value)),'AX disabled action');
+    assert.equal(nodes.filter(n=>n.role?.value==='menu').length,1,'closed menus excluded from AX');
+    const shot = await send('Page.captureScreenshot',{format:'png'});
+    await writeFile(resolve(target,'dropdown.png'),Buffer.from(shot.data,'base64'));
+    await key('Escape');
+    await send('Emulation.setDeviceMetricsOverride',{width:400,height:320,deviceScaleFactor:1,mobile:false});
+    await evaluate(`document.querySelector('#files').style.cssText='position:fixed;right:4px;bottom:4px'`);
+    await click('#files button');
+    assert(await evaluate(`(() => {const m=document.querySelector('#files [role=menu]').getBoundingClientRect(); const t=document.querySelector('#files button').getBoundingClientRect();return m.x>=0&&m.right<=400&&m.y>=0&&m.bottom<t.top;})()`),'shared placement flips and clamps at viewport edge');
+    await send('Emulation.setDeviceMetricsOverride',{width:300,height:260,deviceScaleFactor:1,mobile:false});
+    await delay(50);
+    assert(await evaluate(`(() => {const r=document.querySelector('#files [role=menu]').getBoundingClientRect();return r.x>=0&&r.right<=300&&r.y>=0&&r.bottom<=260;})()`),'resize updates placement');
+    await key('Escape');
+    await evaluate(`document.querySelector('#files').style.cssText=''`);
+    await send('Emulation.clearDeviceMetricsOverride');
+    await click('#files button');
+    await evaluate('window.scrollTo(0,100)'); await delay(100);
+    assert(await evaluate(`(() => { const m=document.querySelector('#files [role=menu]').getBoundingClientRect(),t=document.querySelector('#files button').getBoundingClientRect(); return Math.abs(m.top-(t.bottom+4))<2; })()`),'scroll updates anchor');
+    await key('Escape'); await evaluate('window.scrollTo(0,0)');
+    await send('Emulation.clearDeviceMetricsOverride');
+    await click('#self-removing button'); await key('Enter');
+    assert(!await open(4),'action may drop its own owner');
+    assert.equal(await evaluate(`document.querySelector('#self-removing')`),null,'self-removing action detaches its DOM');
+    await click('#files button');
+    await evaluate(`window.oldRegion=document.querySelector('#files'); recipe.unmount(0); document.body.append(oldRegion);`);
+    await focus('#files button'); await key('Enter');
+    assert(!await open(0),'dropped model absent');
+    // Retained DOM has no live callback and remains closed after teardown.
+    const frozen = await evaluate(`oldRegion.querySelector('button').getAttribute('aria-expanded')`);
+    assert.equal(frozen,'false');
+    await key('Enter'); assert.equal(await evaluate(`oldRegion.querySelector('button').getAttribute('aria-expanded')`),frozen);
+    await click('#tools button'); assert(await open(1),'remaining mount survives removal');
+    await evaluate('recipe.unmount(2)'); assert(await open(1),'removing another mount keeps the active overlay');
+    assert(await active(row('tools',0)),'removing another mount preserves focus');
+    assert.equal(await evaluate('layerListeners.length'),5,'layer retained while any owner remains');
+    await key('ArrowDown'); await key('Enter'); assert.equal(await actions(),'files:2;files:0;files:2;tools:2;');
+    await click('#tools button'); await key('Escape'); assert(await active('#tools button'),'remaining dismissal still works');
+    await evaluate(`recipe.unmount(1); recipe.unmount(3); oldRegion.remove();`);
+    assert.equal(await evaluate('layerListeners.length'),0,'final owner removes global listeners');
+    await focus('#after'); await key('Tab','Tab',8); assert(await active('#before'),'all owner DOM detached');
+    await delay(20);
+    const inputs = await evaluate('window.inputEvents');
+    assert(inputs.some(e=>e.click&&e.trusted&&e.role==='menuitem'),'trusted action-row pointer');
+    assert(inputs.some(e=>e.key==='ArrowDown'&&e.trusted&&e.prevented),'trusted consumed arrow');
+    assert(inputs.some(e=>e.key==='Tab'&&e.trusted&&!e.prevented),'native Tab traversal');
+    assert.deepEqual(browserErrors,[],'no browser exceptions or Rust errors');
+    await writeFile(resolve(target,'report.json'),JSON.stringify({browser:browser.product,checks:'PASS',inputEvents:inputs},null,2));
+    console.log('PASS: shared Dropdown DOM/AX, trusted keyboard/pointer, disabled/empty, wrap, Escape, Tab/Shift+Tab, outside/focus loss, placement, independent mounts and teardown');
+  } finally {
+    for (const call of pending.values()) { clearTimeout(call.timer); call.reject(Error('CDP closed')); }
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise(resolve => child.once('exit', resolve));
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({id:++nextId,method:'Browser.close'}));
+      await Promise.race([exited, delay(2000)]);
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGKILL');
+        await Promise.race([exited, delay(2000)]);
+      }
+    }
+    ws?.close();
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) {
+      await rm(dir, { recursive: true, force: true });
+    } else {
+      child.stdout?.destroy(); child.stderr?.destroy(); child.unref();
+      console.error('Chrome did not exit; its temporary profile was retained.');
+    }
+  }
+}
+
+if (process.argv.includes('--serve')) {
+  console.log(`Manual recipe: ${origin}`);
+} else {
+  try { await run(); } finally { server.closeAllConnections(); server.close(); }
+}

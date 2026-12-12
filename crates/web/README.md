@@ -1,5 +1,13 @@
 # mikui-web component recipes
 
+## Owned Dropdown action menu (#597)
+
+`dropdown::WebDropdown` mounts the shared headless Dropdown through #271's
+binding, stack and placement contract. Independent mounts share one
+`WebDropdownLayer` per document. The [isolated DOM recipe](../../examples/dropdown-dom/README.md)
+covers trusted keyboard/pointer input, disabled rows, wrap/dismissal, focus
+return and teardown, and records the remaining submenu/backend work on #597.
+
 ## Retained plain Text updates (#296)
 
 `Mikui::mount()` returns a `DomMount` owner for explicit post-mount plain

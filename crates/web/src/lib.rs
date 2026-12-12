@@ -63,6 +63,7 @@ pub mod app;
 pub mod canvas;
 pub mod carousel;
 pub mod components;
+pub mod dropdown;
 pub mod high_level;
 pub mod live_update;
 pub mod measure;
