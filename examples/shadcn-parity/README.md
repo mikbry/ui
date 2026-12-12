@@ -200,6 +200,12 @@ Qualifications and evidence:
 
 ### Example and verification routes
 
+The bounded [Primary Button pointer-drag smoke](../../docs/reports/button-drag-276/README.md)
+targets held/dragged-out/released paint and cancellation on the existing
+button in pinned DOM, mikui DOM and WebGPU canvas. Its first local capture
+is explicitly incomplete because browser startup was blocked; it adds no
+measured parity claim or backend-coverage promotion.
+
 [`src/lib.rs`](src/lib.rs) is the fixture inventory: `canvas_root()` feeds
 the canvas and native gallery; the DOM `start()` mounts the corresponding
 rows. Browse `index.html` for the panes, `mikui.html` for DOM and
