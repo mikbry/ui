@@ -39,7 +39,7 @@ use mikui_text::{FontId, TextSystem};
 
 use crate::components::{caret_for_x, word_click_byte_at_x};
 use crate::theme::WgpuTheme;
-use crate::types::{rect_contains, rect_contains_rounded, Point, Rect};
+use crate::types::{rect_contains, rect_contains_rounded, Point, Rect, Size};
 use crate::walker::HitTestEntry;
 
 /// Pointer-state machine. One instance owned by `WgpuApp`; updated each
@@ -285,7 +285,10 @@ pub fn cursor_for_hit(
 /// copying the same `type_name == "toggle"` check and it only being
 /// applied to one of them.
 fn is_dynamically_activated_custom(type_name: &str) -> bool {
-    matches!(type_name, "toggle" | "segmented_select" | "slider")
+    matches!(
+        type_name,
+        "toggle" | "checkbox" | "segmented_select" | "radio_group" | "tabs" | "slider" | "select"
+    )
 }
 
 /// Index of the segment at `cursor_x` within a `"segmented_select"`'s
@@ -301,6 +304,17 @@ fn segment_index_at(hit_rect: Rect, cursor_x: f32, option_count: usize) -> usize
         return 0;
     }
     let fraction = ((cursor_x - hit_rect.origin.x) / hit_rect.size.width).clamp(0.0, 1.0);
+    ((fraction * option_count as f32) as usize).min(option_count - 1)
+}
+
+/// Same reasoning as [`segment_index_at`], for `"radio_group"`'s vertical
+/// stack of rows instead of a horizontal track — divides `hit_rect`'s
+/// *height* into `option_count` equal rows and clamps the same way.
+fn row_index_at(hit_rect: Rect, cursor_y: f32, option_count: usize) -> usize {
+    if option_count == 0 || hit_rect.size.height <= 0.0 {
+        return 0;
+    }
+    let fraction = ((cursor_y - hit_rect.origin.y) / hit_rect.size.height).clamp(0.0, 1.0);
     ((fraction * option_count as f32) as usize).min(option_count - 1)
 }
 
@@ -340,6 +354,7 @@ pub fn dispatch_custom_click(
     };
     let action = match type_name.as_str() {
         "toggle" => mikui_core::components::toggle::activate(tree, node),
+        "checkbox" => mikui_core::components::checkbox::activate(tree, node),
         "segmented_select" => {
             let option_count = match tree.get(node).map(|n| &n.kind) {
                 Some(NodeKind::Custom { props, .. }) => props
@@ -351,6 +366,66 @@ pub fn dispatch_custom_click(
             };
             let index = segment_index_at(hit_rect, cursor.x, option_count);
             mikui_core::components::segmented_select::select(tree, node, index)
+        }
+        "radio_group" => {
+            let option_count = match tree.get(node).map(|n| &n.kind) {
+                Some(NodeKind::Custom { props, .. }) => props
+                    .get("options")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0),
+                _ => 0,
+            };
+            let index = row_index_at(hit_rect, cursor.y, option_count);
+            mikui_core::components::radio_group::select(tree, node, index)
+        }
+        // #581: `Tabs`' bar is a horizontal track exactly like
+        // `"segmented_select"` above — same `segment_index_at` resolution,
+        // just reading the `"labels"` prop and writing back through
+        // `mikui_core::components::tabs::select` instead.
+        "tabs" => {
+            let tab_count = match tree.get(node).map(|n| &n.kind) {
+                Some(NodeKind::Custom { props, .. }) => props
+                    .get("labels")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0),
+                _ => 0,
+            };
+            let index = segment_index_at(hit_rect, cursor.x, tab_count);
+            mikui_core::components::tabs::select(tree, node, index)
+        }
+        // #581: `Select`'s whole-control `hit_rect` covers the trigger
+        // plus, only while open, the option list stacked below it (see
+        // `crate::components::select`'s own in-flow-not-popover module
+        // doc). A click in the trigger's own band toggles open/closed;
+        // a click below it resolves to an option row via
+        // `row_index_at` on just the list's own sub-rect, exactly
+        // `"radio_group"`'s own vertical-stack resolution above, just
+        // offset past the trigger.
+        "select" => {
+            let trigger_bottom = hit_rect.origin.y + crate::components::SELECT_TRIGGER_HEIGHT_PX;
+            if cursor.y < trigger_bottom {
+                mikui_core::components::select::toggle(tree, node)
+            } else {
+                let option_count = match tree.get(node).map(|n| &n.kind) {
+                    Some(NodeKind::Custom { props, .. }) => props
+                        .get("options")
+                        .and_then(|v| v.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0),
+                    _ => 0,
+                };
+                let list_rect = Rect::new(
+                    Point::new(hit_rect.origin.x, trigger_bottom),
+                    Size::new(
+                        hit_rect.size.width,
+                        (hit_rect.origin.y + hit_rect.size.height - trigger_bottom).max(0.0),
+                    ),
+                );
+                let index = row_index_at(list_rect, cursor.y, option_count);
+                mikui_core::components::select::select(tree, node, index)
+            }
         }
         // #580/#598: click-to-position for a `Slider` — the only
         // interaction a host with no drag-tracking of its own (`mikui-
@@ -563,6 +638,138 @@ pub fn text_field_word_click_hit(
     let style = theme.input_for_viewport(true, viewport_width);
     let at = word_click_byte_at_x(text_system, &value, font_id, style, field_rect, x);
     Some((node_id, value, at))
+}
+
+/// Pixel-`(x, y)` → caret byte-offset hit-test for a `"textarea"` Custom
+/// node (#581) — the multi-line counterpart of [`text_field_caret_hit`].
+/// Unlike that function, this does not delegate to real glyph
+/// measurement (`caret_for_x`): `crate::components::textarea`'s own paint
+/// pass uses a flat per-char advance-width approximation for the caret
+/// (see that module's own doc for why), so the hit-test inverts the exact
+/// same approximation rather than a more precise one it then wouldn't
+/// agree with. `y` picks the line (`crate::components::
+/// byte_offset_for_line_and_column`'s `line_index`); `x` picks the column
+/// within it. `None` on a miss, a disabled field, or a stale/missing
+/// hit-test rect — same contract as `text_field_caret_hit`.
+///
+/// Review follow-up: `textarea`'s own paint pass now scrolls its lines up
+/// (`components::textarea_scroll_offset_y`) once a focused caret's own
+/// line has moved past the last visible row — a click resolving `y`
+/// straight against `line_index * line_height` with no offset would
+/// disagree with what is actually on screen the instant a box has
+/// scrolled: clicking the visibly top-most row would resolve to line 0,
+/// not whatever line really scrolled up to occupy that row. This now
+/// computes the exact same offset the paint pass did (same `value`,
+/// same already-committed `caret`/focus state, same `visible_rows`) and
+/// subtracts it back out before inverting `y`, so a click always
+/// resolves against whatever line the box is *actually showing*.
+///
+/// Review follow-up (round 3): the same applies horizontally
+/// (`components::textarea_scroll_offset_x`) — a long, unwrapped line
+/// scrolled left to keep a focused caret in view shifts `x` too, so a
+/// click must subtract that same offset back out before inverting `x`
+/// into a column, exactly mirroring the vertical fix above. Column
+/// resolution now measures real per-char glyph positions
+/// (`crate::components::glyph_offsets`, via `text_system`/`font_id` —
+/// the same real font/shaping `components::textarea`'s own paint pass
+/// measures against, not a flat per-char approximation) instead of a
+/// uniform `avg_advance`, so a click always resolves to the same column
+/// the caret would actually paint at for that position — see
+/// `crate::components::textarea`'s own module doc for why the old flat
+/// approximation was wrong for a real proportional font.
+#[allow(clippy::too_many_arguments)] // Mirrors `text_field_caret_hit`'s own real-glyph-measurement parameter list (text_system/font_id alongside the geometry every hit-test here already takes).
+pub fn textarea_caret_hit(
+    tree: &AppTree,
+    hit_entries: &[HitTestEntry],
+    text_system: &dyn mikui_text::TextSystem,
+    font_id: mikui_text::FontId,
+    theme: &WgpuTheme,
+    target: Option<NodeId>,
+    x: f32,
+    y: f32,
+) -> Option<(NodeId, usize)> {
+    let node_id = target?;
+    let (value, caret) = match tree.get(node_id).map(|node| &node.kind) {
+        Some(NodeKind::Custom { type_name, props }) if type_name == "textarea" => {
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if disabled {
+                return None;
+            }
+            let value = props.get("value").and_then(|v| v.as_str())?.to_string();
+            let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            (value, caret)
+        }
+        _ => return None,
+    };
+    let field_rect = hit_entries
+        .iter()
+        .find(|entry| entry.node == node_id)
+        .map(|entry| entry.rect)?;
+    let style = theme.input(true);
+    let text_rect = field_rect.inset(style.padding);
+    let line_height = style
+        .text_style
+        .line_height_px
+        .max(style.text_style.font_size_px);
+    let text_style = crate::types::TextStyle {
+        align: crate::types::TextAlign::Start,
+        color: style.text_color,
+        ..style.text_style
+    };
+    let lines: Vec<&str> = value.split('\n').collect();
+
+    // Same focused-only contract `TextareaRenderer::render`'s own
+    // `painted_caret = focused.then_some(caret)` paints with — an
+    // unfocused box never auto-scrolled in the first place, so `y`/`x`
+    // already resolve against line 0/column 0 with no offset needed.
+    let focused = tree.focused_text_field() == Some(node_id);
+    let visible_rows = (text_rect.size.height / line_height).floor().max(1.0);
+    let scroll_offset_y = crate::components::textarea_scroll_offset_y(
+        &value,
+        focused.then_some(caret),
+        visible_rows,
+        line_height,
+    );
+
+    let line_count = lines.len();
+    let line_index = if line_height > 0.0 {
+        (((y - text_rect.origin.y + scroll_offset_y) / line_height)
+            .floor()
+            .max(0.0)) as usize
+    } else {
+        0
+    };
+    let line_index = line_index.min(line_count.saturating_sub(1));
+
+    let caret_line_and_column =
+        focused.then(|| crate::components::textarea_line_and_column(&value, caret));
+    let caret_x = caret_line_and_column.and_then(|(caret_line, caret_column)| {
+        let line = lines.get(caret_line).copied().unwrap_or("");
+        crate::components::glyph_offsets(text_system, line, font_id, &text_style)
+            .get(caret_column)
+            .copied()
+    });
+    const CARET_WIDTH_PX: f32 = 1.5;
+    let scroll_offset_x =
+        crate::components::textarea_scroll_offset_x(caret_x, text_rect.size.width, CARET_WIDTH_PX);
+
+    let line = lines.get(line_index).copied().unwrap_or("");
+    let offsets = crate::components::glyph_offsets(text_system, line, font_id, &text_style);
+    let target_x = x - text_rect.origin.x + scroll_offset_x;
+    let mut best_column = 0;
+    let mut best_distance = f32::INFINITY;
+    for (column, &offset) in offsets.iter().enumerate() {
+        let distance = (offset - target_x).abs();
+        if distance < best_distance {
+            best_distance = distance;
+            best_column = column;
+        }
+    }
+    let caret = crate::components::byte_offset_for_line_and_column(&value, line_index, best_column);
+    Some((node_id, caret))
 }
 
 #[cfg(test)]
@@ -1396,6 +1603,200 @@ mod tests {
     }
 
     #[test]
+    fn dispatch_custom_click_resolves_a_tabs_tab_from_the_cursor() {
+        use mikui_core::components::{Mikui as CoreMikui, Tabs};
+        use mikui_core::prelude::View;
+
+        let mut app = CoreMikui::new().child(
+            Tabs::new()
+                .tab("A", View::new())
+                .tab("B", View::new())
+                .tab("C", View::new()),
+        );
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let wrapper = root.children[0];
+        let bar = app.tree().get(wrapper).unwrap().children[0];
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(300.0, 32.0));
+
+        let result = dispatch_custom_click(app.tree_mut(), bar, rect, Point::new(250.0, 16.0));
+        assert!(result.is_some(), "tabs must be dynamically activated");
+        assert_eq!(result.unwrap(), None, "no on_change was registered");
+
+        let NodeKind::Custom { props, .. } = &app.tree().get(bar).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(
+            props["selected"],
+            serde_json::json!(2),
+            "a release at x=250 of a 300-wide, 3-tab track must land on the third tab"
+        );
+        let panels: Vec<_> = app
+            .tree()
+            .get(wrapper)
+            .unwrap()
+            .children
+            .iter()
+            .skip(1)
+            .copied()
+            .collect();
+        assert_eq!(app.tree().get(panels[0]).unwrap().class.raw(), "hidden");
+        assert_eq!(app.tree().get(panels[1]).unwrap().class.raw(), "hidden");
+        assert_eq!(app.tree().get(panels[2]).unwrap().class.raw(), "");
+    }
+
+    #[test]
+    fn dispatch_custom_click_on_a_closed_selects_trigger_band_opens_it() {
+        use mikui_core::components::{Mikui as CoreMikui, Select};
+
+        let mut app = CoreMikui::new().child(
+            Select::new()
+                .option("Light")
+                .option("Dark")
+                .option("System"),
+        );
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let select = root.children[0];
+        // Closed: `measure_custom`'s own height is just the trigger's.
+        let rect = Rect::new(
+            Point::new(0.0, 0.0),
+            Size::new(200.0, crate::components::SELECT_TRIGGER_HEIGHT_PX),
+        );
+
+        let result = dispatch_custom_click(app.tree_mut(), select, rect, Point::new(100.0, 10.0));
+        assert!(result.is_some(), "select must be dynamically activated");
+
+        let NodeKind::Custom { props, .. } = &app.tree().get(select).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["open"], serde_json::json!(true));
+        assert_eq!(
+            props["selected"],
+            serde_json::json!(0),
+            "opening must not commit anything"
+        );
+    }
+
+    #[test]
+    fn dispatch_custom_click_below_the_trigger_commits_the_option_under_the_cursor() {
+        use mikui_core::components::{Mikui as CoreMikui, Select};
+
+        let mut app = CoreMikui::new().child(
+            Select::new()
+                .option("Light")
+                .option("Dark")
+                .option("System"),
+        );
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let select = root.children[0];
+        let trigger_height = crate::components::SELECT_TRIGGER_HEIGHT_PX;
+        let row_height = crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
+        // Open: `measure_custom`'s own height reserves the trigger plus
+        // all 3 option rows.
+        let rect = Rect::new(
+            Point::new(0.0, 0.0),
+            Size::new(200.0, trigger_height + 3.0 * row_height),
+        );
+        mikui_core::components::select::open(app.tree_mut(), select);
+
+        // A release in the *third* row (index 2), below the trigger.
+        let click_y = trigger_height + 2.0 * row_height + row_height * 0.5;
+        let result =
+            dispatch_custom_click(app.tree_mut(), select, rect, Point::new(100.0, click_y));
+        assert!(result.is_some());
+
+        let NodeKind::Custom { props, .. } = &app.tree().get(select).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(
+            props["selected"],
+            serde_json::json!(2),
+            "a release in the third option row must commit index 2"
+        );
+        assert_eq!(props["open"], serde_json::json!(false));
+    }
+
+    #[test]
+    fn row_index_at_divides_the_stack_into_equal_rows_and_clamps() {
+        let rect = Rect::new(Point::new(0.0, 10.0), Size::new(160.0, 72.0));
+        assert_eq!(row_index_at(rect, 10.0, 3), 0);
+        assert_eq!(row_index_at(rect, 33.0, 3), 0);
+        assert_eq!(row_index_at(rect, 35.0, 3), 1);
+        assert_eq!(row_index_at(rect, 70.0, 3), 2);
+        assert_eq!(
+            row_index_at(rect, 1000.0, 3),
+            2,
+            "must clamp past the bottom edge rather than panic/overflow"
+        );
+        assert_eq!(
+            row_index_at(rect, -5.0, 3),
+            0,
+            "must clamp before the top edge"
+        );
+    }
+
+    #[test]
+    fn row_index_at_with_zero_options_or_zero_height_never_panics() {
+        let zero_height = Rect::new(Point::new(0.0, 0.0), Size::new(160.0, 0.0));
+        assert_eq!(row_index_at(zero_height, 10.0, 3), 0);
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(160.0, 72.0));
+        assert_eq!(row_index_at(rect, 10.0, 0), 0);
+    }
+
+    #[test]
+    fn dispatch_custom_click_resolves_a_radio_group_row_from_the_cursor() {
+        use mikui_core::components::{Mikui as CoreMikui, RadioGroup};
+
+        let mut app = CoreMikui::new().child(RadioGroup::new().option("A").option("B").option("C"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(160.0, 72.0));
+
+        let result = dispatch_custom_click(app.tree_mut(), id, rect, Point::new(0.0, 70.0));
+        assert!(
+            result.is_some(),
+            "radio_group must be dynamically activated"
+        );
+        assert_eq!(result.unwrap(), None, "no on_change was registered");
+
+        let NodeKind::Custom { props, .. } = &app.tree().get(id).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(
+            props["selected"],
+            serde_json::json!(2),
+            "a release at y=70 of a 72-tall, 3-option stack must land on the third row"
+        );
+    }
+
+    /// Review follow-up: `crate::components::radio_group`'s own paint
+    /// pass used to always draw `style.row_height`-tall rows regardless
+    /// of the box's real height, while this module's `row_index_at`
+    /// divides whatever height `HitTestEntry.rect` carries *evenly*
+    /// among `option_count` rows — the same `rect` the renderer passes
+    /// to both. An explicit height that doesn't equal
+    /// `option_count * style.row_height` (144.0 for 3 options here, vs.
+    /// a ~72px default) used to make those two disagree. This paints
+    /// through the real `radio_group` function, then resolves a click
+    /// on the *painted* second row's own rect through the real
+    /// `row_index_at`, confirming they now agree.
+    #[test]
+    fn row_index_at_agrees_with_radio_group_s_own_painting_at_an_explicit_height() {
+        let theme = crate::theme::WgpuTheme::default();
+        let style = theme.radio_group();
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(160.0, 144.0));
+        let mut scene = crate::types::Scene::new(Size::new(400.0, 300.0));
+        let rows = crate::components::radio_group(&mut scene, rect, &["A", "B", "C"], None, &style);
+
+        let row_1_midpoint_y = rows[1].origin.y + rows[1].size.height * 0.5;
+        assert_eq!(
+            row_index_at(rect, row_1_midpoint_y, 3),
+            1,
+            "a click on the second painted row's own midpoint must \
+             resolve to option index 1, not 0"
+        );
+    }
+
+    #[test]
     fn dispatch_custom_click_sets_a_sliders_value_from_the_cursor_position() {
         use mikui_core::components::{Mikui as CoreMikui, Slider};
 
@@ -1453,6 +1854,265 @@ mod tests {
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(80.0, 22.0));
 
         assert!(dispatch_custom_click(app.tree_mut(), id, rect, Point::new(5.0, 5.0)).is_none());
+    }
+
+    fn textarea_app(value: &str) -> (mikui_core::components::Mikui, NodeId) {
+        let app = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Textarea::new(value));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let field = root.children[0];
+        (app, field)
+    }
+
+    #[test]
+    fn textarea_caret_hit_resolves_the_line_from_y_and_the_column_from_x() {
+        let (app, field) = textarea_app("abcd\nxy\nefgh");
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 80.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }];
+        let theme = crate::theme::WgpuTheme::default();
+        let style = theme.input(true);
+        let text_rect = rect.inset(style.padding);
+        let line_height = style
+            .text_style
+            .line_height_px
+            .max(style.text_style.font_size_px);
+        let text_system = mikui_text::BitmapTextSystem::new();
+
+        // A click right at the text origin resolves to byte 0 (line 0,
+        // column 0).
+        let (hit_node, caret) = textarea_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(field),
+            text_rect.origin.x,
+            text_rect.origin.y,
+        )
+        .expect("click on an enabled textarea resolves");
+        assert_eq!(hit_node, field);
+        assert_eq!(caret, 0);
+
+        // A click on line 2's row (y shifted down by one line_height),
+        // well past its right edge, clamps to the end of that line ("xy",
+        // byte offset 7), not off the end of the whole value.
+        let (_, caret) = textarea_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(field),
+            text_rect.origin.x + 10_000.0,
+            text_rect.origin.y + line_height + 1.0,
+        )
+        .expect("click on an enabled textarea resolves");
+        assert_eq!(caret, 7);
+
+        // A click well below the last line clamps to the last line, not
+        // off the end of the value.
+        let (_, caret) = textarea_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(field),
+            text_rect.origin.x + 10_000.0,
+            text_rect.origin.y + 10_000.0,
+        )
+        .expect("click on an enabled textarea resolves");
+        assert_eq!(caret, "abcd\nxy\nefgh".len());
+    }
+
+    /// Review follow-up: once a focused caret's own line has scrolled a
+    /// box past its last visible row (`textarea`'s own auto-scroll fix),
+    /// a click must resolve against whatever line is *actually on
+    /// screen*, not against `y` as if the box were still showing line 0
+    /// — the disagreement a caret-visibility scroll with no matching
+    /// hit-test offset would otherwise introduce.
+    #[test]
+    fn textarea_caret_hit_accounts_for_the_caret_visibility_auto_scroll() {
+        let value = "one\ntwo\nthree\nfour\nfive";
+        let (mut app, field) = textarea_app(value);
+        assert!(app.tree_mut().focus_text_field(field));
+        // Caret at the start of "five" (the last, 5th line).
+        let caret_byte = value.len() - "five".len();
+        {
+            let tree = app.tree_mut();
+            let NodeKind::Custom { props, .. } = &mut tree.get_mut(field).unwrap().kind else {
+                panic!("expected a Custom textarea node")
+            };
+            props["caret"] = serde_json::json!(caret_byte);
+        }
+
+        let theme = crate::theme::WgpuTheme::default();
+        let style = theme.input(true);
+        let line_height = style
+            .text_style
+            .line_height_px
+            .max(style.text_style.font_size_px);
+        // Tall enough for exactly one visible row.
+        let rect = Rect::new(
+            Point::new(10.0, 10.0),
+            Size::new(
+                200.0,
+                style.padding.top + style.padding.bottom + line_height + 1.0,
+            ),
+        );
+        let text_rect = rect.inset(style.padding);
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }];
+
+        // A click at the very top of the (one-row) visible box must
+        // resolve to "five" — the line that scrolled up to occupy that
+        // row — not "one", which the unscrolled box would have shown
+        // there before this fix.
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let (_, resolved_caret) = textarea_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(field),
+            text_rect.origin.x,
+            text_rect.origin.y,
+        )
+        .expect("click on a focused, scrolled textarea resolves");
+        assert_eq!(
+            resolved_caret, caret_byte,
+            "a click on the one visible row must resolve to \"five\" \
+             (the line that scrolled into view), not \"one\""
+        );
+    }
+
+    /// Review follow-up: the horizontal counterpart of the test above —
+    /// once a focused caret's own column has scrolled a long, unwrapped
+    /// line left (`textarea`'s own horizontal auto-scroll fix), a click
+    /// must resolve against whatever column is *actually on screen*,
+    /// not against `x` as if the box were still showing column 0.
+    #[test]
+    fn textarea_caret_hit_accounts_for_the_horizontal_auto_scroll() {
+        let value = "x".repeat(80);
+        let (mut app, field) = textarea_app(&value);
+        assert!(app.tree_mut().focus_text_field(field));
+        // Caret at the very end of the line.
+        let caret_byte = value.len();
+        {
+            let tree = app.tree_mut();
+            let NodeKind::Custom { props, .. } = &mut tree.get_mut(field).unwrap().kind else {
+                panic!("expected a Custom textarea node")
+            };
+            props["caret"] = serde_json::json!(caret_byte);
+        }
+
+        let theme = crate::theme::WgpuTheme::default();
+        let style = theme.input(true);
+        let rect = Rect::new(
+            Point::new(10.0, 10.0),
+            Size::new(crate::components::TEXTAREA_WIDTH_PX, 80.0),
+        );
+        let text_rect = rect.inset(style.padding);
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }];
+
+        // A click at the very right edge of the (scrolled) visible box
+        // must resolve to the caret's own end-of-line byte offset — the
+        // column that scrolled left to occupy that edge — not whatever
+        // much-smaller column an unscrolled box would show there.
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let (_, resolved_caret) = textarea_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(field),
+            text_rect.origin.x + text_rect.size.width,
+            text_rect.origin.y,
+        )
+        .expect("click on a focused, horizontally-scrolled textarea resolves");
+        assert_eq!(
+            resolved_caret, caret_byte,
+            "a click at the box's right edge must resolve to the end of \
+             the 80-char line (the column that scrolled into view), not \
+             some much-earlier column an unscrolled box would show there"
+        );
+    }
+
+    #[test]
+    fn textarea_caret_hit_returns_none_for_a_miss_or_a_disabled_field() {
+        let (mut app, field) = textarea_app("ab");
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 40.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }];
+        let theme = crate::theme::WgpuTheme::default();
+        let text_system = mikui_text::BitmapTextSystem::new();
+
+        assert!(textarea_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            None,
+            20.0,
+            20.0
+        )
+        .is_none());
+
+        let NodeKind::Custom { props, .. } = &app.tree().get(field).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        let mut disabled_props = props.clone();
+        disabled_props["disabled"] = serde_json::json!(true);
+        app.tree_mut().set_custom_props(field, &disabled_props);
+        assert!(textarea_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(field),
+            20.0,
+            20.0
+        )
+        .is_none());
     }
 
     #[test]
