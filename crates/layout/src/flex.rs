@@ -607,6 +607,20 @@ fn visible_children(
         .collect()
 }
 
+fn measure_node_text(
+    tree: &AppTree,
+    id: NodeId,
+    measure: &dyn LeafMeasure,
+    text: &mikui_runtime::TextProps,
+    style: &ResolvedStyle,
+    width: Option<f32>,
+) -> crate::Measured {
+    match tree.rich_text(id) {
+        Some(rich) => measure.measure_rich_text(rich, text.variant, style, width),
+        None => measure.measure_text(&text.content, text.variant, style, width),
+    }
+}
+
 /// Max-content (shrink-to-fit, never-wrapped) width of `id`'s subtree. Used
 /// only to compute a Row container's children's flex basis — see the
 /// module docs' "Two measurement calls per subtree" section for why this
@@ -699,8 +713,7 @@ fn natural_width(
         // as the container arm above's `inner + padding`.
         NodeKind::Text(t) => {
             let pad_x = padding_x_px(&node.resolved);
-            measure
-                .measure_text(&t.content, t.variant, &node.resolved, None)
+            measure_node_text(tree, id, measure, t, &node.resolved, None)
                 .size
                 .width
                 + pad_x * 2.0
@@ -939,6 +952,10 @@ fn min_content_width(
         // padding on top, same as a container's min-content floor does.
         NodeKind::Text(t) => {
             let pad_x = padding_x_px(&node.resolved);
+            if let Some(text) = tree.rich_text(id) {
+                return measure.min_content_rich_text_width(text, t.variant, &node.resolved)
+                    + pad_x * 2.0;
+            }
             t.content
                 .split_whitespace()
                 .map(|word| {
@@ -1149,7 +1166,7 @@ fn layout_subtree_inner(
             let (pad_x, pad_y) = leaf_padding_px(style);
             let inner_avail_width =
                 (avail_width - pad_x * 2.0 + WIDTH_RECOVERY_EPSILON_PX).max(0.0);
-            let m = measure.measure_text(&t.content, t.variant, style, Some(inner_avail_width));
+            let m = measure_node_text(tree, id, measure, t, style, Some(inner_avail_width));
             ComputedNode::text_leaf(
                 Size::new(m.size.width + pad_x * 2.0, m.size.height + pad_y * 2.0),
                 inner_avail_width,

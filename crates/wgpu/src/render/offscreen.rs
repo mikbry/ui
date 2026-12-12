@@ -209,6 +209,9 @@ impl OffscreenRenderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::TEXTURE_BINDING,
+            #[cfg(all(test, feature = "gpu-tests"))]
+            view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+            #[cfg(not(all(test, feature = "gpu-tests")))]
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -503,6 +506,34 @@ mod tests {
                 px,
                 [255, 0, 0, 255],
                 "every texel must equal the clear color"
+            );
+        }
+    }
+
+    // #558 vibrancy review Finding 2: a transparent clear (`a: 0.0`) must
+    // round-trip byte-exact through a real GPU clear + readback, same as
+    // any other channel above — this is the one piece of the vibrancy
+    // clear-alpha chain `OffscreenRenderer` can exercise end-to-end
+    // (it's surfaceless, so it never touches `Renderer::new`'s own
+    // `wgpu::CompositeAlphaMode` pick or `present.wgsl`'s alpha
+    // passthrough — those are covered by `pick_alpha_mode`'s own unit
+    // tests in `render/mod.rs` instead, since they need no real GPU).
+    #[cfg(feature = "gpu-tests")]
+    #[test]
+    fn clear_to_transparent_reads_back_zero_alpha() {
+        let renderer = harness(64, 64);
+        renderer.clear(wgpu::Color {
+            r: 0.2,
+            g: 0.4,
+            b: 0.6,
+            a: 0.0,
+        });
+        let pixels = renderer.read_rgba().expect("readback must succeed");
+        for px in pixels.chunks_exact(4) {
+            assert_eq!(
+                px[3], 0,
+                "a clear_color with alpha 0.0 must read back as alpha byte 0, not forced \
+                 opaque"
             );
         }
     }

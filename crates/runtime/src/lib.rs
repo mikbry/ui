@@ -61,6 +61,7 @@ pub mod animation;
 pub mod diff;
 pub mod interact;
 pub mod props;
+pub mod rich_text;
 pub mod semantics;
 pub mod style;
 pub mod tree;

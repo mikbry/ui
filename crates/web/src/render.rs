@@ -234,6 +234,39 @@ pub fn render_tree(
     Ok(wrapper)
 }
 
+fn render_inline_text(
+    document: &Document,
+    parent: &Element,
+    text: &mikui_runtime::rich_text::RichText,
+) -> Result<(), JsValue> {
+    for (run, style) in text.runs() {
+        for (index, line) in run.split('\n').enumerate() {
+            if index != 0 {
+                let br = document.create_element("br")?;
+                parent.append_child(&br)?;
+            }
+            if line.is_empty() {
+                continue;
+            }
+            let mut element = document.create_element("span")?;
+            element.set_text_content(Some(line));
+            for (enabled, tag) in [
+                (style.small, "small"),
+                (style.emphasis, "em"),
+                (style.strong, "strong"),
+            ] {
+                if enabled {
+                    let wrapper = document.create_element(tag)?;
+                    wrapper.append_child(&element)?;
+                    element = wrapper;
+                }
+            }
+            parent.append_child(&element)?;
+        }
+    }
+    Ok(())
+}
+
 const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
 
 fn create_html_element<T: JsCast>(document: &Document, tag: &str) -> Result<T, JsValue> {
@@ -356,7 +389,11 @@ fn render_node(
             if let Some(for_id) = &t.for_id {
                 el.set_attribute("for", for_id)?;
             }
-            el.set_text_content(Some(&t.content));
+            if let Some(text) = tree.rich_text(id) {
+                render_inline_text(document, &el, text)?;
+            } else {
+                el.set_text_content(Some(&t.content));
+            }
             // Children of a Text node are unusual but the schema permits
             // them — emit them so the DOM still mirrors the tree.
             for child_id in &node.children {
@@ -692,11 +729,23 @@ fn render_node(
     // sets `role="dialog"` itself) — `custom_access_semantics` only has a
     // `Generic`-role/unnamed/non-focusable default to fall back to in
     // that case, and applying that here would silently clobber whatever
-    // real role/attributes the renderer already set. Every other node
-    // kind is one this module fully owns the semantics of, so it always
-    // applies.
+    // real role/attributes the renderer already set. Built-in nodes use
+    // the shared semantics, except Aspect Ratio's plain layout Views.
     let apply_generic_aria = match &node.kind {
         NodeKind::Custom { props, .. } => mikui_runtime::custom_has_explicit_access_hint(props),
+        // Aspect Ratio's outer frame and inner content are plain layout
+        // divs, like Radix's wrappers. Do not add a generic role (or
+        // overwrite component-authored semantics) on either View. Child
+        // controls and Custom nodes still use their own ARIA paths.
+        NodeKind::View(props) => {
+            props.aspect_ratio.is_none()
+                && !node.parent.is_some_and(|parent| {
+                    matches!(
+                        tree.get(parent).map(|node| &node.kind),
+                        Some(NodeKind::View(props)) if props.aspect_ratio.is_some()
+                    )
+                })
+        }
         _ => true,
     };
     if apply_generic_aria {
