@@ -1,19 +1,22 @@
-//! Native OS menu bar + tray icon (#555), macOS first.
+//! Native OS menu bar + tray icon (#555) and window vibrancy (#558),
+//! macOS first.
 //!
 //! **Zero external dependencies.** No `muda`, no `tray-icon`, no `objc2`,
-//! no `cacao` — the macOS backend (a private `macos` module, cfg-gated
-//! in) hand-writes the Objective-C message-send ABI directly
-//! (`objc_msgSend`, manual class/selector lookup via
-//! `objc_getClass`/`sel_registerName`, manual retain/release), informed
-//! by reading `objc2-app-kit`'s and `muda`'s own bindings only as a
+//! no `cacao`, no `window-vibrancy` — the macOS backend (a private
+//! `macos` module, cfg-gated in) hand-writes the Objective-C
+//! message-send ABI directly (`objc_msgSend`, manual class/selector
+//! lookup via `objc_getClass`/`sel_registerName`, manual retain/release),
+//! informed by reading `objc2-app-kit`'s, `muda`'s, and (for
+//! [`install_vibrancy`]) `window-vibrancy`'s own sources only as a
 //! *correctness reference* for selector signatures and
-//! memory-management conventions — this crate depends on neither.
+//! memory-management conventions — this crate depends on none of them.
 //!
 //! A private `model` module (re-exported at the crate root) is the
-//! platform-agnostic menu/tray shape: [`MenuBar`], [`Menu`], [`MenuItem`],
-//! [`StatusItem`]. It compiles, and is fully unit-testable, on every
-//! target. The three free functions below ([`install_menu_bar`],
-//! [`install_status_item`], [`poll_actions`]) are the only way to turn
+//! platform-agnostic menu/tray/vibrancy shape: [`MenuBar`], [`Menu`],
+//! [`MenuItem`], [`StatusItem`], [`VibrancyMaterial`], [`VibrancyState`].
+//! It compiles, and is fully unit-testable, on every target. The four
+//! free functions below ([`install_menu_bar`], [`install_status_item`],
+//! [`poll_actions`], [`install_vibrancy`]) are the only way to turn
 //! that model into real OS UI; off macOS they compile to documented
 //! no-ops (a private `stub` module) rather than being `cfg`-gated out,
 //! so calling code never needs a `#[cfg(target_os = "macos")]` of its
@@ -83,9 +86,10 @@ use macos as platform;
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
 pub use macos::{
-    __debug_status_item_menu_item_count, __debug_status_item_title,
-    __debug_top_level_menu_delegate_is_shared_target, __debug_top_level_menu_titles,
-    __debug_trigger_status_item_menu, __debug_trigger_top_level_submenu_item,
+    __debug_effective_material_raw_value, __debug_status_item_menu_item_count,
+    __debug_status_item_title, __debug_top_level_menu_delegate_is_shared_target,
+    __debug_top_level_menu_titles, __debug_trigger_status_item_menu,
+    __debug_trigger_top_level_submenu_item, __debug_vibrancy_handle_effect_view_ptr,
     __debug_windows_menu_is_none, __debug_windows_menu_is_top_level_submenu,
     __debug_windows_menu_item_count,
 };
@@ -164,4 +168,81 @@ pub fn install_status_item(config: &StatusItem) -> StatusItemHandle {
 /// Always empty on every non-macOS target.
 pub fn poll_actions() -> Vec<MenuItemId> {
     platform::poll_actions()
+}
+
+/// A live macOS window-vibrancy installation, returned by
+/// [`install_vibrancy`]. Dropping it removes the installed
+/// `NSVisualEffectView` from its superview and releases it (macOS); a
+/// no-op `Drop` on every non-macOS target.
+///
+/// Keep this alive for as long as the vibrancy effect should stay
+/// installed — typically for the lifetime of the window/view it was
+/// installed against (#558 vibrancy review round 14, Finding 2: before
+/// this handle existed, `install_vibrancy` released its own ownership
+/// immediately after installing, leaving the view's superview as its
+/// only owner and giving the caller no way to ever remove it again, so
+/// removing a view vibrancy had been installed against — e.g. tearing
+/// down a sidebar while keeping its window open — orphaned the effect
+/// view, and reinstalling against a recreated one stacked a second
+/// view on top of the first). Dropping this handle immediately, without
+/// storing it anywhere, removes the effect view right away.
+#[derive(Debug)]
+#[must_use = "dropping this immediately removes the NSVisualEffectView it installed — keep \
+              it alive for as long as the vibrancy effect should stay installed (#558 \
+              vibrancy review round 14, Finding 2)"]
+pub struct VibrancyHandle(platform::VibrancyHandleImpl);
+
+/// Apply macOS window vibrancy (#558): install a real `NSVisualEffectView`
+/// as a new sibling of `ns_view`, in `ns_view`'s own `superview`, ordered
+/// directly behind it — never as a replacement for `ns_view` or for
+/// whatever its window's `contentView` happens to be. Hand-written
+/// AppKit FFI, no external crates — informed by reading the
+/// `window-vibrancy` crate's own macOS source for the general shape of
+/// the recipe (not depended on), but deliberately diverging from its
+/// exact mechanism (replacing `window.contentView` outright): see this
+/// crate's private `macos` module doc (the real implementation behind
+/// this function) for why that's unsafe specifically for a winit-owned
+/// `ns_view` (unchecked `WinitView` casts inside winit's own IME/
+/// focus-loss handling), and for a pointer to the (deliberately
+/// unimplemented) `NSGlassEffectView` Liquid Glass material.
+///
+/// `ns_view` itself is left completely untouched by this call — never
+/// read beyond its own `frame`/`superview`, never reparented, retained,
+/// or released — so whatever identity/invariants its owner (e.g.
+/// winit) depends on survive unchanged. `ns_view` is a raw platform
+/// window handle — e.g. a winit window's
+/// `raw_window_handle::RawWindowHandle::AppKit(handle).ns_view` on
+/// macOS. A documented no-op on every non-macOS target (the pointer is
+/// simply ignored there), same "caller stays cfg-free" shape as
+/// [`install_menu_bar`]/[`install_status_item`] — a caller building for
+/// every target can call this unconditionally rather than gating the
+/// call itself behind `#[cfg(target_os = "macos")]`.
+///
+/// Returns a [`VibrancyHandle`] the caller must keep alive for as long
+/// as the effect should stay installed (#558 vibrancy review round 14,
+/// Finding 2) — see that type's own doc.
+///
+/// # Safety
+///
+/// On macOS, `ns_view` must be a valid, non-null pointer to a live
+/// `NSView`, already installed in some window's view hierarchy (so it
+/// has a real `superview` to install the vibrancy view alongside), for
+/// the duration of this call — this crate has no way to verify that
+/// from a bare pointer. Must also be called from the main thread (same
+/// requirement as [`install_menu_bar`]).
+///
+/// # Panics
+///
+/// On macOS: if not called from the main thread, if `ns_view` is null,
+/// if it isn't installed in a real window yet, or if it has no
+/// `superview`. Never panics on any other target (the pointer is
+/// unused there).
+#[must_use = "dropping the returned handle immediately removes the installed \
+              NSVisualEffectView — see VibrancyHandle's own doc"]
+pub unsafe fn install_vibrancy(
+    ns_view: *mut std::ffi::c_void,
+    material: VibrancyMaterial,
+    state: VibrancyState,
+) -> VibrancyHandle {
+    VibrancyHandle(platform::install_vibrancy(ns_view, material, state))
 }

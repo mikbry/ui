@@ -464,6 +464,7 @@ mod tests {
     fn push_layer() -> Primitive {
         Primitive::PushLayer(crate::types::DisabledLayerMarker {
             rect: Rect::new(Point::new(0.0, 0.0), Size::new(64.0, 32.0)),
+            opacity: 0.5,
         })
     }
 

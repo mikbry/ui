@@ -370,6 +370,10 @@ impl<'a, T> UiBuilder<'a, T> {
                 false,
                 false,
                 self.theme,
+                // Never disabled here, so this is moot either way — `false`,
+                // same reasoning as every other no-vibrancy-awareness call
+                // site (#558 vibrancy review round 12).
+                false,
             );
             self.layout.hit_regions.push(HitRegion { rect, target });
         }

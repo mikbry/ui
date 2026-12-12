@@ -557,6 +557,9 @@ impl ConfirmDialogController {
         );
 
         let trapped = self.router.trapped_focus_node();
+        // Neither button is ever disabled here, so `supports_disabled_layers`
+        // is moot either way — `false`, same reasoning as every other
+        // no-vibrancy-awareness call site (#558 vibrancy review round 12).
         button(
             scene,
             self.ok_rect,
@@ -567,6 +570,7 @@ impl ConfirmDialogController {
             false,
             trapped == Some(ok_node()),
             theme,
+            false,
         );
         button(
             scene,
@@ -578,6 +582,7 @@ impl ConfirmDialogController {
             false,
             trapped == Some(cancel_node()),
             theme,
+            false,
         );
     }
 }

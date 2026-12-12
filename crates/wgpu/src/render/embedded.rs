@@ -1067,12 +1067,16 @@ impl EmbeddedRenderer {
                                         target_width,
                                         target_height,
                                     );
-                                    open_layer = Some((lane_draws.len(), scissor));
+                                    open_layer = Some((lane_draws.len(), scissor, marker.opacity));
                                 }
                                 Primitive::PopLayer => {
-                                    if let Some((start, scissor)) = open_layer.take() {
+                                    if let Some((start, scissor, opacity)) = open_layer.take() {
                                         if start < lane_draws.len() {
-                                            layers.push((start..lane_draws.len(), scissor));
+                                            layers.push((
+                                                start..lane_draws.len(),
+                                                scissor,
+                                                opacity,
+                                            ));
                                         }
                                     }
                                 }
@@ -1127,7 +1131,7 @@ impl EmbeddedRenderer {
             return;
         }
 
-        if layers.iter().any(|(_, scissor)| scissor.is_some())
+        if layers.iter().any(|(_, scissor, _)| scissor.is_some())
             && self
                 .disabled_layer
                 .as_ref()
@@ -1135,95 +1139,96 @@ impl EmbeddedRenderer {
         {
             self.disabled_layer = Some(DisabledLayer::new(device, self.target_format, target_size));
         }
-        let draw_pass = |encoder: &mut wgpu::CommandEncoder,
-                         view: &wgpu::TextureView,
-                         draws: &[LaneDraw],
-                         load,
-                         timestamp_writes,
-                         composite: Option<(&DisabledLayer, ClipBox)>| {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("mikui-wgpu Embedded UI Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            if let Some((layer, (x, y, width, height))) = composite {
-                pass.set_scissor_rect(x, y, width, height);
-                pass.set_pipeline(&layer.pipeline);
-                pass.set_bind_group(0, &layer.bind_group, &[]);
-                pass.draw(0..3, 0..1);
-            }
-            for draw in draws {
-                // #336: see `super::draw_pass_segment`'s own note — every draw
-                // sets its own scissor rect explicitly, even back to the full
-                // target for an unclipped one, since the state persists across
-                // draws within this one pass.
-                let Some((x, y, width, height)) =
-                    resolved_scissor(draw.clip(), target_width, target_height)
-                else {
-                    continue;
-                };
-                pass.set_scissor_rect(x, y, width, height);
-                match draw {
-                    LaneDraw::Triangles {
-                        buffer,
-                        vertex_count,
-                        mask_bind_group,
-                        ..
-                    } => {
-                        pass.set_pipeline(&self.ui_pipeline);
-                        pass.set_bind_group(0, mask_bind_group, &[]);
-                        pass.set_vertex_buffer(0, buffer.slice(..));
-                        pass.draw(0..*vertex_count, 0..1);
-                    }
-                    #[cfg(feature = "slug")]
-                    LaneDraw::Slug(prepared, _, mask_bind_group) => {
-                        self.slug_adapter
-                            .draw_clipped(&mut pass, prepared, mask_bind_group);
-                    }
-                    LaneDraw::Shadow {
-                        buffer,
-                        vertex_count,
-                        mask_bind_group,
-                        ..
-                    } => {
-                        pass.set_pipeline(&self.shadow_pipeline);
-                        pass.set_bind_group(0, mask_bind_group, &[]);
-                        pass.set_vertex_buffer(0, buffer.slice(..));
-                        pass.draw(0..*vertex_count, 0..1);
-                    }
-                    LaneDraw::Image {
-                        buffer,
-                        bind_group,
-                        mask_bind_group,
-                        ..
-                    } => {
-                        pass.set_pipeline(&self.image_pipeline);
-                        pass.set_bind_group(0, bind_group, &[]);
-                        pass.set_bind_group(1, mask_bind_group, &[]);
-                        pass.set_vertex_buffer(0, buffer.slice(..));
-                        pass.draw(0..6, 0..1);
+        let draw_pass =
+            |encoder: &mut wgpu::CommandEncoder,
+             view: &wgpu::TextureView,
+             draws: &[LaneDraw],
+             load,
+             timestamp_writes,
+             composite: Option<(&DisabledLayer, ClipBox, wgpu::BindGroup)>| {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("mikui-wgpu Embedded UI Pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                if let Some((layer, (x, y, width, height), bind_group)) = composite {
+                    pass.set_scissor_rect(x, y, width, height);
+                    pass.set_pipeline(&layer.pipeline);
+                    pass.set_bind_group(0, &bind_group, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+                for draw in draws {
+                    // #336: see `super::draw_pass_segment`'s own note — every draw
+                    // sets its own scissor rect explicitly, even back to the full
+                    // target for an unclipped one, since the state persists across
+                    // draws within this one pass.
+                    let Some((x, y, width, height)) =
+                        resolved_scissor(draw.clip(), target_width, target_height)
+                    else {
+                        continue;
+                    };
+                    pass.set_scissor_rect(x, y, width, height);
+                    match draw {
+                        LaneDraw::Triangles {
+                            buffer,
+                            vertex_count,
+                            mask_bind_group,
+                            ..
+                        } => {
+                            pass.set_pipeline(&self.ui_pipeline);
+                            pass.set_bind_group(0, mask_bind_group, &[]);
+                            pass.set_vertex_buffer(0, buffer.slice(..));
+                            pass.draw(0..*vertex_count, 0..1);
+                        }
+                        #[cfg(feature = "slug")]
+                        LaneDraw::Slug(prepared, _, mask_bind_group) => {
+                            self.slug_adapter
+                                .draw_clipped(&mut pass, prepared, mask_bind_group);
+                        }
+                        LaneDraw::Shadow {
+                            buffer,
+                            vertex_count,
+                            mask_bind_group,
+                            ..
+                        } => {
+                            pass.set_pipeline(&self.shadow_pipeline);
+                            pass.set_bind_group(0, mask_bind_group, &[]);
+                            pass.set_vertex_buffer(0, buffer.slice(..));
+                            pass.draw(0..*vertex_count, 0..1);
+                        }
+                        LaneDraw::Image {
+                            buffer,
+                            bind_group,
+                            mask_bind_group,
+                            ..
+                        } => {
+                            pass.set_pipeline(&self.image_pipeline);
+                            pass.set_bind_group(0, bind_group, &[]);
+                            pass.set_bind_group(1, mask_bind_group, &[]);
+                            pass.set_vertex_buffer(0, buffer.slice(..));
+                            pass.draw(0..6, 0..1);
+                        }
                     }
                 }
-            }
-        };
+            };
 
         // A single scratch target can be reused once each layer has been
         // blended over all earlier draws in scene order.
         let mut start = 0;
         let mut composite = None;
         let mut timestamp_writes = timestamp_writes;
-        for (range, scissor) in layers {
+        for (range, scissor, opacity) in layers {
             let beginning = timestamp_writes.as_mut().and_then(|writes| {
                 let index = writes.beginning_of_pass_write_index.take()?;
                 Some(wgpu::RenderPassTimestampWrites {
@@ -1253,7 +1258,12 @@ impl EmbeddedRenderer {
                     None,
                     None,
                 );
-                composite = Some((layer, scissor));
+                let bind_group = if opacity == crate::components::DISABLED_CSS_ALPHA_FACTOR {
+                    layer.bind_group.clone()
+                } else {
+                    DisabledLayer::bind_group(device, &layer.view, &layer.pipeline, opacity)
+                };
+                composite = Some((layer, scissor, bind_group));
             }
             start = range.end;
         }
@@ -1326,20 +1336,45 @@ impl DisabledLayer {
             multiview_mask: None,
             cache: None,
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mikui-wgpu Embedded Disabled Layer Bind Group"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            }],
-        });
+        let bind_group = Self::bind_group(
+            device,
+            &view,
+            &pipeline,
+            crate::components::DISABLED_CSS_ALPHA_FACTOR,
+        );
         Self {
             size,
             view,
             bind_group,
             pipeline,
         }
+    }
+
+    fn bind_group(
+        device: &wgpu::Device,
+        view: &wgpu::TextureView,
+        pipeline: &wgpu::RenderPipeline,
+        opacity: f32,
+    ) -> wgpu::BindGroup {
+        let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mikui-wgpu Embedded Disabled Layer Parameters"),
+            contents: bytemuck::cast_slice(&[0.0, 0.0, opacity, 0.0]),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mikui-wgpu Embedded Disabled Layer Bind Group"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: params.as_entire_binding(),
+                },
+            ],
+        })
     }
 }
 

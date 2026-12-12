@@ -61,7 +61,13 @@ pub fn chip_group<T>(
         } else {
             ButtonState::Idle
         };
-        button_with(scene, chip_rect, label_text, state, false, false, &style);
+        // Never disabled (`ChipGroup` has no disabled state), so
+        // `supports_disabled_layers`'s value is moot either way — `false`
+        // for the same reason every other pre-#558-vibrancy-review-round-12
+        // call site here does: this context has no vibrancy awareness.
+        button_with(
+            scene, chip_rect, label_text, state, false, false, &style, false,
+        );
         layout.hit_regions.push(HitRegion {
             rect: chip_rect,
             target: to_target(index),
