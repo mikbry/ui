@@ -2452,6 +2452,7 @@ name = "host-embed-wgpu"
 version = "0.10.0"
 dependencies = [
  "bytemuck",
+ "gilrs",
  "mikui-core",
  "mikui-runtime",
  "mikui-text",
@@ -2919,9 +2920,12 @@ version = "0.10.0"
 dependencies = [
  "crossterm",
  "mikui-core",
+ "mikui-layout",
  "mikui-runtime",
  "serde_json",
  "thiserror 1.0.69",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
@@ -3026,6 +3030,7 @@ dependencies = [
  "js-sys",
  "mikui-a11y",
  "mikui-core",
+ "mikui-layout",
  "mikui-runtime",
  "mikui-style",
  "mikui-text",

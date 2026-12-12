@@ -25,6 +25,8 @@ license.workspace = true
 # `mikui-wgpu-default` test leg + a default-features `mikui-wgpu` clippy line.
 slug = ["mikui-wgpu/slug", "dep:mikui-vector2d"]
 default = ["slug"]
+# Opt-in controller input, owned by the host just like `gamepad-scroll`.
+game = ["dep:gilrs"]
 
 [dependencies]
 # The "host": owns its own wgpu instance/adapter/device/queue/surface and a
@@ -55,3 +57,4 @@ wgpu = { workspace = true }
 winit = { workspace = true }
 bytemuck = { workspace = true }
 pollster = { workspace = true }
+gilrs = { version = "0.11", optional = true }

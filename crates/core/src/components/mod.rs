@@ -51,6 +51,7 @@ pub mod segmented_select;
 pub mod select;
 pub mod separator;
 pub mod slider;
+pub mod table;
 pub mod tabs;
 pub mod text;
 pub mod text_field;
@@ -80,6 +81,7 @@ pub use segmented_select::*;
 pub use select::Select;
 pub use separator::*;
 pub use slider::*;
+pub use table::*;
 pub use tabs::Tabs;
 pub use text::*;
 pub use text_field::*;
@@ -169,6 +171,7 @@ impl LoweringRegistry {
         reg.register::<Textarea>();
         reg.register::<Tabs>();
         reg.register::<Select>();
+        reg.register::<Table>();
         reg
     }
 
