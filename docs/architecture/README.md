@@ -91,6 +91,10 @@ and the records below.
   elements; wgpu/native `AccessKit` (#605, blocked on #56) and console
   adapters are follow-ups (#68).
 
+- [ADR 0017 — macOS-first native windowing and input](0017-macos-native-windowing-and-input.md)
+  — Proposed native AppKit interface, separate renderer dependency boundary,
+  winit upgrade/fork comparison, and migration gates for public #676.
+
 ## ADR format conventions
 
 Each ADR is one file, one decision, one page.
