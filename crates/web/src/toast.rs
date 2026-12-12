@@ -3,13 +3,16 @@
 //! Mount before pushing notifications, then call [`ToastAnnouncer::sync`] after
 //! host transitions. Keep one announcer per stack/mount. Existing unread active
 //! entries are announced on the first connected sync; history is never replayed.
-//! This is an announcement adapter, not an interactive Toast row projection.
+//! [`WebToastStack`] composes this announcer with mount-owned interactive rows.
 
 use std::{cell::RefCell, rc::Rc};
 
 use mikui_core::headless::toast::{ToastId, ToastStack, ToastVariant};
 use wasm_bindgen::JsValue;
 use web_sys::Element;
+
+mod rows;
+pub use rows::WebToastStack;
 
 /// A polite, additions-only live log, separate from visible rows and history.
 ///
