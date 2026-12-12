@@ -3,11 +3,25 @@ use mikui_core::theme::{ColorTheme, ThemeMode};
 use std::str::FromStr;
 use wasm_bindgen::prelude::*;
 
+/// Application contrast preference for the DOM backend.
+///
+/// Install [`crate::HIGH_CONTRAST_CSS`] after the component recipe and your
+/// theme CSS. `High` selects an opaque black/white/yellow palette independently
+/// of light/dark and accent choices; `Standard` restores those choices.
+/// Consumer overrides and other backends are outside this palette's contract.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContrastMode {
+    #[default]
+    Standard,
+    High,
+}
+
 pub struct WebApp {
     renderer: WebRenderer,
     theme_mode: ThemeMode,
     color_theme: ColorTheme,
     cached_theme_class: Option<String>,
+    contrast_mode: ContrastMode,
 }
 
 impl WebApp {
@@ -30,6 +44,7 @@ impl WebApp {
             theme_mode: ThemeMode::Light,
             color_theme,
             cached_theme_class,
+            contrast_mode: ContrastMode::Standard,
         };
 
         // Load saved theme preferences
@@ -73,6 +88,17 @@ impl WebApp {
         &self.color_theme
     }
 
+    /// Selects and persists contrast without replacing the saved theme.
+    pub fn set_contrast_mode(&mut self, mode: ContrastMode) -> Result<(), JsValue> {
+        self.contrast_mode = mode;
+        self.save_theme_preferences();
+        self.apply_theme()
+    }
+
+    pub fn get_contrast_mode(&self) -> ContrastMode {
+        self.contrast_mode
+    }
+
     fn apply_theme(&self) -> Result<(), JsValue> {
         use crate::utils::document;
         let document = document();
@@ -99,6 +125,10 @@ impl WebApp {
         // Apply dark mode to body if it exists
         if let Some(body) = document.body() {
             let body_class_list = body.class_list();
+            body_class_list.toggle_with_force(
+                "mikui-high-contrast",
+                self.contrast_mode == ContrastMode::High,
+            )?;
 
             // Clear theme mode classes
             body_class_list.remove_1("dark")?;
@@ -165,6 +195,13 @@ impl WebApp {
 
             let _ = storage.set_item("mikui-theme-mode", theme_mode);
             let _ = storage.set_item("mikui-color-theme", color_theme);
+            let _ = storage.set_item(
+                "mikui-contrast-mode",
+                match self.contrast_mode {
+                    ContrastMode::Standard => "standard",
+                    ContrastMode::High => "high",
+                },
+            );
         }
     }
 
@@ -172,6 +209,10 @@ impl WebApp {
         use crate::utils::window;
 
         if let Ok(Some(storage)) = window().local_storage() {
+            self.contrast_mode = match storage.get_item("mikui-contrast-mode") {
+                Ok(Some(value)) if value == "high" => ContrastMode::High,
+                _ => ContrastMode::Standard,
+            };
             // Load theme mode
             if let Ok(Some(mode)) = storage.get_item("mikui-theme-mode") {
                 self.theme_mode = match mode.as_str() {

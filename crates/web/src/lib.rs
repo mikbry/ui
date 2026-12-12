@@ -53,6 +53,11 @@
 /// the defaults. See the crate README for Tailwind layer ordering.
 pub const DEFAULT_COMPONENT_CSS: &str = include_str!("../styles.css");
 
+/// Opt-in DOM contrast palette and state recipes. Install after component and
+/// application theme CSS, then select [`app::ContrastMode::High`] on [`WebApp`].
+/// No rules apply until that preference is selected.
+pub const HIGH_CONTRAST_CSS: &str = include_str!("../high-contrast.css");
+
 pub mod app;
 #[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 pub mod canvas;
@@ -73,7 +78,7 @@ pub mod toast;
 pub mod tooltip;
 pub mod utils;
 
-pub use app::WebApp;
+pub use app::{ContrastMode, WebApp};
 pub use components::{WebButton, WebToggle};
 pub use high_level::Mikui;
 // A real `mikui_core::platform::PlatformHost` backed by `navigator.clipboard`

@@ -1,0 +1,75 @@
+/* Optional application-level DOM palette (#204). Import after theme CSS.
+   Opaque surfaces avoid backdrop-dependent contrast. Intent: >=7:1 text,
+   >=3:1 control borders and focus against the adjacent black surface.
+   Light/dark and accent preferences remain stored beneath this selection.
+   Applications still own Button variant CSS and can override these recipes.
+   Descendant token overrides, arbitrary opacity/transforms and custom controls
+   require consumer validation. Never disable browser forced-color adjustment. */
+body.mikui-high-contrast {
+  --background: #000;
+  --foreground: #fff;
+  --card: #000;
+  --card-foreground: #fff;
+  --popover: #000;
+  --popover-foreground: #fff;
+  --primary: #ff0;
+  --primary-foreground: #000;
+  --secondary: #202020;
+  --secondary-foreground: #fff;
+  --muted: #202020;
+  --muted-foreground: #ddd;
+  --accent: #ff0;
+  --accent-foreground: #000;
+  --destructive: #ff9a9a;
+  --destructive-foreground: #000;
+  --border: #aaa;
+  --input: #aaa;
+  --ring: #ff0;
+  color-scheme: dark;
+  background-color: var(--background);
+  color: var(--foreground);
+}
+html:has(body.mikui-high-contrast) {
+  color-scheme: dark;
+}
+
+/* Replace the ordinary dark input's translucent fill. */
+.mikui-high-contrast :is(.text-field, .textarea) {
+  background-color: var(--background);
+}
+.mikui-high-contrast :is(.text-field, .textarea)::placeholder {
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+
+/* Keep disabled content legible rather than compositing the whole control at
+   half opacity. Native disabled behavior remains in force. */
+.mikui-high-contrast :is(button.btn, .text-field, .textarea):disabled {
+  --mikui-disabled-opacity: 1;
+  color: var(--muted-foreground);
+  background-color: var(--muted);
+  border: 1px dashed var(--border);
+}
+.mikui-high-contrast .segmented-select-option:disabled {
+  opacity: 1;
+  color: var(--muted-foreground);
+  background-color: var(--muted);
+}
+.mikui-high-contrast .segmented-select-option[aria-checked="true"]:disabled {
+  text-decoration: underline;
+}
+
+/* An opaque outline, separate from selection and invalid borders. Keep a real
+   outline for forced colors, whose UA overrides continue to own the colors. */
+.mikui-high-contrast :is(.btn, .text-field, .textarea, .segmented-select-option, .scroll-area):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+.mikui-high-contrast .text-field[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.mikui-high-contrast ::selection {
+  color: var(--primary-foreground);
+  background-color: var(--primary);
+}

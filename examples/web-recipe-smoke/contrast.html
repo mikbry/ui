@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Selectable DOM contrast palette — #204</title>
+<link rel="stylesheet" href="/styles.css">
+<style>
+/* Ordinary consumer theme and Button recipe, using the existing token names. */
+body {
+  --background: #fff; --foreground: #171717; --card: #fff; --card-foreground: #171717;
+  --primary: #222; --primary-foreground: #fff; --border: #ddd; --input: #ddd;
+  --muted: #eee; --muted-foreground: #666; --accent: #ddd; --accent-foreground: #171717;
+  --ring: #888; --destructive: #b90000;
+  background: var(--background); color: var(--foreground); font: 16px/1.5 system-ui;
+  margin: 20px;
+}
+body.dark {
+  --background: #18181b; --foreground: #fafafa; --card: #202024; --card-foreground: #fafafa;
+  --primary: #ddd; --primary-foreground: #171717; --border: #555; --input: #555;
+  --muted: #333; --muted-foreground: #aaa; --accent: #444; --accent-foreground: #fff;
+  --ring: #aaa; --destructive: #ff8080;
+}
+.card { max-width: 720px; padding: 20px; display: flex; flex-wrap: wrap; gap: 16px; }
+.title, .muted { width: 100%; margin: 0; }
+.title { font-size: 1.4rem; font-weight: bold; }
+.muted { color: var(--muted-foreground); }
+.btn { font: inherit; padding: 8px 12px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--primary); color: var(--primary-foreground); }
+.btn:enabled:hover { background: var(--muted); color: var(--foreground); }
+.btn:enabled:active { background: var(--accent); color: var(--accent-foreground); }
+.text-field { height: 36px; box-sizing: border-box; max-width: 100%; }
+#events { min-height: 24px; }
+</style>
+<link rel="stylesheet" href="/high-contrast.css">
+<body>
+<div id="contrast-proof"><div id="app"></div></div>
+<p>Use Tab and Space to switch contrast. Light/dark preference stays selected.</p>
+<pre id="events"></pre>
+<script type="module">
+try {
+  const module = await import('/pkg/web_recipe_smoke.js');
+  await module.default();
+  window.contrastTheme = module.contrast_theme;
+  document.querySelector('#normal-field').setAttribute('aria-label', 'Editable text');
+  document.querySelector('#invalid-field').setAttribute('aria-label', 'Invalid value');
+  document.querySelector('#disabled-field').setAttribute('aria-label', 'Disabled value');
+  document.documentElement.dataset.smoke = 'ready';
+} catch (error) {
+  document.documentElement.dataset.smoke = 'fail';
+  document.querySelector('#events').textContent = String(error.stack ?? error);
+}
+</script>
+</body>
+</html>
