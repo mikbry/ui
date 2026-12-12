@@ -459,6 +459,106 @@ mod optical {
     const HEIGHT: u32 = 800;
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
+    #[test]
+    #[ignore = "requires an offscreen WGPU adapter"]
+    fn keyboard_offscreen_focus_after_success_and_cancel() {
+        use crate::host_keyboard_acceptance as keyboard;
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .expect("keyboard GPU adapter; no silent skip");
+        println!("keyboard_optical adapter={:?} slug={} physical_input_exercised=false os_keyboard_exercised=false",
+            adapter.get_info(), cfg!(feature = "slug"));
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let mut renderer = EmbeddedRenderer::new(&device, FORMAT, EmbeddedColorSpace::Linear);
+        let mut app = HostApp::new();
+        keyboard::enter(&mut app);
+        #[cfg(feature = "slug")]
+        renderer.set_slug_font(Some(app.hud_font_id));
+        let mut capture = |app: &HostApp, name: &str| {
+            let frame = keyboard::scene(app);
+            let focus = keyboard::assert_focus(app);
+            let pixels = render(&device, &queue, &mut renderer, app, &frame, (WIDTH, HEIGHT));
+            let mut plain = frame.clone();
+            plain
+                .primitives
+                .retain(|p| !matches!(p, Primitive::Quad(q) if q.fill == FOCUS_FILL));
+            let unfocused = render(&device, &queue, &mut renderer, app, &plain, (WIDTH, HEIGHT));
+            let mut changed = 0;
+            for (index, (a, b)) in pixels.chunks(4).zip(unfocused.chunks(4)).enumerate() {
+                if a != b {
+                    changed += 1;
+                    let x = (index as u32 % WIDTH) as f32;
+                    let y = (index as u32 / WIDTH) as f32;
+                    assert!(x >= focus.origin.x.floor() && x < focus.width_end().ceil());
+                    assert!(y >= focus.origin.y.floor() && y < focus.height_end().ceil());
+                }
+            }
+            assert!(changed > 1000, "visible focus around embedded field");
+            let mut no_value = frame.clone();
+            no_value.primitives.retain(|p|
+                !matches!(p, Primitive::Text(t) if t.content == app.hud.call_sign.display().text()));
+            let no_value = render(
+                &device,
+                &queue,
+                &mut renderer,
+                app,
+                &no_value,
+                (WIDTH, HEIGHT),
+            );
+            let label_pixels = pixels
+                .chunks(4)
+                .zip(no_value.chunks(4))
+                .filter(|(a, b)| a != b)
+                .count();
+            assert!(label_pixels > 20, "field value reaches GPU pixels");
+            if let Some(dir) = std::env::var_os("MIKUI_KEYBOARD_CAPTURE_DIR") {
+                std::fs::create_dir_all(&dir).unwrap();
+                let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+                let mut encoder =
+                    png::Encoder::new(std::fs::File::create(path).unwrap(), WIDTH, HEIGHT);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                encoder
+                    .write_header()
+                    .unwrap()
+                    .write_image_data(&pixels)
+                    .unwrap();
+            }
+            println!(
+                "keyboard_optical frame={name} focus_pixels={changed} value_pixels={label_pixels}"
+            );
+            pixels
+        };
+        let initial = capture(&app, "01-initial");
+        let now = app.tooltip_updated_at;
+        intent(&mut app, NavigationIntent::Activate);
+        app.poll_keyboard(now + Duration::from_millis(500));
+        capture(&app, "02-preedit");
+        intent(&mut app, NavigationIntent::Back);
+        assert_eq!(
+            capture(&app, "03-canceled"),
+            initial,
+            "cancel restores exact field and focus pixels"
+        );
+        intent(&mut app, NavigationIntent::Activate);
+        app.poll_keyboard(now + Duration::from_millis(500));
+        app.poll_keyboard(now + Duration::from_millis(1000));
+        assert_eq!(app.hud.call_sign.value.text(), "Rover");
+        let success = capture(&app, "04-success");
+        intent(&mut app, NavigationIntent::Activate);
+        app.poll_keyboard(now + Duration::from_millis(500));
+        app.on_focus_lost();
+        app.window_focused = true;
+        assert_eq!(
+            capture(&app, "05-blur-canceled"),
+            success,
+            "blur cancels draft and restores focus"
+        );
+    }
+
     /// Real EmbeddedRenderer pixels, with an independent focus-removal comparison.
     /// Optional PNGs: MIKUI_COLLECTION_CAPTURE_DIR=/path/to/output.
     #[test]
