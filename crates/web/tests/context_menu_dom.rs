@@ -150,3 +150,57 @@ fn a_detached_triggers_document_click_listener_stops_touching_tree_state() {
          on tree state — it should have detached itself instead"
     );
 }
+
+/// Review (#672 round 4, same-class as the AlertDialog finding this
+/// round named): a `ContextMenu` has real ArrowUp/ArrowDown/Enter
+/// keyboard navigation already, so `role="menu"`/`role="menuitem"`
+/// describes real behavior rather than aspirational markup — see
+/// `render_context_menu_trigger`'s own doc.
+#[wasm_bindgen_test]
+fn trigger_advertises_haspopup_menu_and_the_open_content_has_menu_roles() {
+    let (trigger, tree) =
+        mount_context_menu(ContextMenu::new("Options").item("Copy").item("Paste"));
+    let trigger_id = trigger_node_id(&tree);
+
+    assert_eq!(
+        trigger.get_attribute("aria-haspopup").as_deref(),
+        Some("menu")
+    );
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
+
+    let open_event = web_sys::MouseEvent::new("contextmenu").expect("MouseEvent::new");
+    trigger
+        .dispatch_event(&open_event)
+        .expect("dispatch_event should succeed");
+    assert!(mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("true")
+    );
+
+    let content = trigger.next_element_sibling().expect("content sibling");
+    assert_eq!(content.get_attribute("role").as_deref(), Some("menu"));
+
+    let items = content.children();
+    assert_eq!(items.length(), 2);
+    for i in 0..items.length() {
+        let item = items.item(i).unwrap();
+        assert_eq!(
+            item.get_attribute("role").as_deref(),
+            Some("menuitem"),
+            "every item button must carry role=\"menuitem\""
+        );
+    }
+
+    dispatch_keydown(&trigger, "Escape");
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
+}

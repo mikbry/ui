@@ -390,6 +390,18 @@ fn render_node(
     if let Some(trigger_id) = alert_dialog_content_views_own_trigger(tree, node, id) {
         apply_alert_dialog_content_aria(&element, trigger_id)?;
     }
+    // Review (#672 round 4, same-class): a `ContextMenu`'s content has
+    // real ArrowUp/ArrowDown/Enter keyboard navigation already (see
+    // `render_context_menu_trigger`'s own doc), so `role="menu"`/
+    // `role="menuitem"` describes real behavior, same reasoning and
+    // same clobber-avoidance placement as the `AlertDialog` fix above
+    // — recognized the same way, by tree shape (a content `View`
+    // immediately after a `"context_menu_trigger"` node).
+    if is_context_menu_content_view(tree, node, id) {
+        element.set_attribute("role", "menu")?;
+    } else if is_context_menu_item_button(tree, node) {
+        element.set_attribute("role", "menuitem")?;
+    }
     // #582: a bare `hidden` class (no `sm:`/`md:` override touching
     // `hidden` at all) must be as invisible here as it already is in
     // `mikui-wgpu`'s and `mikui-console`'s own tree walkers — DOM mode
@@ -1786,6 +1798,7 @@ fn render_command_query(
 /// every other `sync_*` helper in this file follows.
 fn sync_context_menu_visibility(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
     let is_open = mikui_core::components::is_context_menu_open(tree, trigger_id);
+    let _ = trigger_element.set_attribute("aria-expanded", if is_open { "true" } else { "false" });
     if let Some(content_element) = trigger_element.next_element_sibling() {
         if let Ok(content_element) = content_element.dyn_into::<web_sys::HtmlElement>() {
             let _ = content_element
@@ -1989,6 +2002,18 @@ fn render_context_menu_trigger(
         format!("btn btn-ghost context-menu-trigger {}", node.class.raw())
     };
     button.set_class_name(&class);
+    // Review (#672 round 4, same-class as the AlertDialog finding):
+    // this has real ArrowUp/ArrowDown/Enter menu navigation (`#582`'s
+    // own `ContextMenuKey`/`confirm_highlighted`), so `role="menu"`/
+    // `role="menuitem"` (set in `render_node`'s shared post-match step,
+    // same clobber-avoidance reasoning as the AlertDialog content's
+    // own `role`) actually describes real behavior here, not just
+    // aspirational markup — see `apply_context_menu_content_aria`'s
+    // own doc. `sync_context_menu_visibility` keeps `aria-expanded`
+    // current from here on; this is only this element's own starting
+    // value.
+    button.set_attribute("aria-haspopup", "menu")?;
+    button.set_attribute("aria-expanded", "false")?;
 
     if !disabled {
         let node_index = id.index();
@@ -2157,6 +2182,55 @@ fn alert_dialog_content_views_own_trigger(
         Some(NodeKind::Custom { type_name, .. }) if type_name == "alert_dialog_trigger"
     )
     .then_some(trigger_id)
+}
+
+/// Whether `node` (at `id`) is a `ContextMenu`'s content `View` —
+/// review (#672 round 4), recognized the same way [`alert_dialog_
+/// content_views_own_trigger`] recognizes `AlertDialog`'s own content:
+/// by tree shape (the fixed-adjacency `ContextMenu::lower_to_tree`
+/// always builds), not node kind.
+fn is_context_menu_content_view(tree: &AppTree, node: &mikui_runtime::Node, id: NodeId) -> bool {
+    matches!(node.kind, NodeKind::View(_))
+        && preceding_sibling_is_context_menu_trigger(tree, node.parent, id)
+}
+
+/// Whether `node` (at `id`) is one of a `ContextMenu`'s own item
+/// `Button`s — review (#672 round 4): its parent must be that
+/// `ContextMenu`'s content `View` per [`is_context_menu_content_view`]
+/// above, exactly the fixed shape `ContextMenu::lower_to_tree` builds
+/// (every content child is one of its own `items`, lowered straight
+/// through `registry.lower_boxed`, nothing else).
+fn is_context_menu_item_button(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
+    if !matches!(node.kind, NodeKind::Button(_)) {
+        return false;
+    }
+    let Some(parent_id) = node.parent else {
+        return false;
+    };
+    let Some(parent) = tree.get(parent_id) else {
+        return false;
+    };
+    is_context_menu_content_view(tree, parent, parent_id)
+}
+
+fn preceding_sibling_is_context_menu_trigger(
+    tree: &AppTree,
+    parent: Option<NodeId>,
+    id: NodeId,
+) -> bool {
+    let Some(parent) = parent.and_then(|p| tree.get(p)) else {
+        return false;
+    };
+    let Some(position) = parent.children.iter().position(|&child| child == id) else {
+        return false;
+    };
+    let Some(&prev_id) = position.checked_sub(1).and_then(|i| parent.children.get(i)) else {
+        return false;
+    };
+    matches!(
+        tree.get(prev_id).map(|n| &n.kind),
+        Some(NodeKind::Custom { type_name, .. }) if type_name == "context_menu_trigger"
+    )
 }
 
 /// Gives `content`'s element proper modal-dialog semantics (review,
