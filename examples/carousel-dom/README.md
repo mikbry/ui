@@ -52,7 +52,7 @@ slide mounts or controls.
 | Shared headless | Selection, normalization, keys, orientation, focus gate, callbacks, disabled, looping and boundaries | No rendering or host focus ownership implied |
 | DOM | This owned projection and dedicated actual Chrome fixture | Shared component schema/walker integration, gesture/motion policy, manual screen-reader verification |
 | Console | #714's interactive line-command `headless-showcase --bin carousel` and projection tests | General terminal renderer/input adapter and full terminal accessibility coverage |
-| Native/WGPU | Headless model available to hosts | Carousel renderer, host input/focus adapter and actual native acceptance coverage |
+| Native/WGPU | [Contained scene projection and isolated native recipe](../carousel-native/README.md) | Shared component schema, native accessibility-tree integration and gesture/motion policy |
 
 This advances #583; it does not establish a three-backend Carousel component.
 Existing parity smoke paths, the shared walker, canvas and DOM Toast files are
