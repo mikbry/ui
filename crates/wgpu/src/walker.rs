@@ -589,6 +589,9 @@ struct CacheEntry {
 /// [`AppTree::epoch`] has moved (the coarse "something changed outside the
 /// tracked setters" signal — see that method's docs).
 ///
+/// The cache also flushes when the focused component highlights a different
+/// button, since updating the trigger can leave the buttons' revisions intact.
+///
 /// `WalkOptions::hovered_node` (#294) rides the same `epoch` escape hatch
 /// rather than growing its own dimension on `CacheKey`: it is host-side
 /// view state no `subtree_revision` tracks, exactly the case `AppTree::mark_dirty`'s
@@ -605,6 +608,7 @@ pub struct WalkCache {
     last_epoch: Option<u64>,
     last_viewport: Option<Size>,
     last_theme: Option<WgpuTheme>,
+    last_highlighted_node: Option<NodeId>,
 }
 
 impl WalkCache {
@@ -612,15 +616,23 @@ impl WalkCache {
         Self::default()
     }
 
-    fn invalidate_if_stale(&mut self, epoch: u64, viewport: Size, theme: WgpuTheme) {
+    fn invalidate_if_stale(
+        &mut self,
+        epoch: u64,
+        viewport: Size,
+        theme: WgpuTheme,
+        highlighted_node: Option<NodeId>,
+    ) {
         let stale = self.last_epoch != Some(epoch)
             || self.last_viewport != Some(viewport)
-            || self.last_theme != Some(theme);
+            || self.last_theme != Some(theme)
+            || self.last_highlighted_node != highlighted_node;
         if stale {
             self.entries.clear();
             self.last_epoch = Some(epoch);
             self.last_viewport = Some(viewport);
             self.last_theme = Some(theme);
+            self.last_highlighted_node = highlighted_node;
         }
     }
 
@@ -1107,6 +1119,121 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .unwrap_or((label_style.line_height_px + padding.top + padding.bottom).ceil());
             return Measured::new(width, height);
         }
+        if type_name == "breadcrumb" {
+            let items: Vec<String> = props
+                .get("items")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let body_style = self.theme.body_style();
+            let font = self.slug_font_id.unwrap_or(FontId::BITMAP);
+            let separator_width = crate::components::measure_label_width(
+                self.text_system,
+                font,
+                body_style.font_size_px,
+                body_style.line_height_px,
+                "/",
+            ) + 16.0;
+            let width: f32 = items
+                .iter()
+                .map(|item| {
+                    crate::components::measure_label_width(
+                        self.text_system,
+                        font,
+                        body_style.font_size_px,
+                        body_style.line_height_px,
+                        item,
+                    )
+                })
+                .sum::<f32>()
+                + separator_width * items.len().saturating_sub(1) as f32;
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(20.0);
+            return Measured::new(width, height);
+        }
+        if type_name == "input_otp" {
+            let length = props.get("length").and_then(|v| v.as_u64()).unwrap_or(6) as usize;
+            let slot_size = props
+                .get("slot_size")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(40.0);
+            let width = length as f32 * slot_size
+                + length.saturating_sub(1) as f32 * crate::components::INPUT_OTP_SLOT_GAP_PX;
+            return Measured::new(width, slot_size);
+        }
+        if type_name == "command_query" {
+            // Mirrors `measure_text_field`'s own content-driven width:
+            // `CommandQueryRenderer::render` paints at the exact same
+            // `WgpuTheme::input_for_viewport` chrome/font a real
+            // `TextField` does (it's the same `InputStyle`/`
+            // text_field_editable` call), so measuring against anything
+            // else would reserve a box the paint pass then disagrees
+            // with.
+            let input_style = self.theme.input_for_viewport(false, self.viewport_width);
+            let height = self.theme.tokens.spacing.input_height;
+            let text_style = input_style.text_style;
+            let query = props.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            let placeholder = props
+                .get("placeholder")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let query_width = self
+                .measure_sized_text(
+                    query,
+                    text_style.font_size_px,
+                    text_style.line_height_px,
+                    TextAlign::Start,
+                    None,
+                    crate::types::FontWeight::Regular,
+                )
+                .size
+                .width;
+            let placeholder_width = self
+                .measure_sized_text(
+                    placeholder,
+                    text_style.font_size_px,
+                    text_style.line_height_px,
+                    TextAlign::Start,
+                    None,
+                    crate::types::FontWeight::Regular,
+                )
+                .size
+                .width;
+            let content_width = query_width.max(placeholder_width).max(160.0);
+            return Measured::new(
+                content_width + input_style.padding.left + input_style.padding.right,
+                height,
+            );
+        }
+        if type_name == "context_menu_trigger"
+            || type_name == "hover_card_trigger"
+            || type_name == "alert_dialog_trigger"
+            || type_name == "disclosure_trigger"
+        {
+            // `ContextMenuTriggerRenderer`/`HoverCardTriggerRenderer`/
+            // `AlertDialogTriggerRenderer`/`DisclosureTriggerRenderer` all
+            // paint this exactly like a `Ghost`-variant `Button` (see
+            // their own doc) — reuse `measure_button` itself rather than a
+            // second copy of its padding/min-width math that could drift
+            // from it. `disclosure_trigger`'s own glyph prefix (`>`/`v`,
+            // derived from `open` at render time, see that renderer's own
+            // doc) is a fixed-width monospace-ish prefix already baked
+            // into the label this measures below.
+            let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            let label = if type_name == "disclosure_trigger" {
+                let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+                std::borrow::Cow::Owned(mikui_core::components::disclosure::disclosure_label(
+                    label, open,
+                ))
+            } else {
+                std::borrow::Cow::Borrowed(label)
+            };
+            return self.measure_button(&label, ButtonVariant::Ghost, style, _max_width_px);
+        }
+
         if type_name == "separator" {
             // Same `explicit_width_px`/`explicit_height_px`-wins-over-the-
             // hardcoded-default treatment `"slider"` above gets (#580/#598
@@ -1326,6 +1453,9 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             return Measured::new(width, height);
         }
         let (default_width, default_height) = match type_name {
+            "badge" => (80.0, 22.0),
+            "alert" => (320.0, 60.0),
+            "skeleton" => (100.0, 16.0),
             "segmented_select" => {
                 let option_count = props
                     .get("options")
@@ -1790,8 +1920,18 @@ fn walk_app_tree_inner(
     supports_disabled_layers: bool,
     preedit: Option<PreeditPaint<'_>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    // The trigger's props can change without revising either item button.
+    // Invalidate cached paint when the resolved highlight moves.
+    let highlighted_node = options
+        .focused_node
+        .and_then(|id| mikui_core::components::command::highlighted_button_id(tree, id));
     if let Some(cache) = cache.as_deref_mut() {
-        cache.invalidate_if_stale(tree.epoch(), options.viewport, options.theme);
+        cache.invalidate_if_stale(
+            tree.epoch(),
+            options.viewport,
+            options.theme,
+            highlighted_node,
+        );
         cache.prune_removed(tree);
     }
 
@@ -1857,6 +1997,7 @@ fn walk_app_tree_inner(
             scroll_viewports: &scroll_viewports,
             hovered_node: options.hovered_node,
             armed_node: options.armed_node,
+            highlighted_node,
             focused_node: options.focused_node,
             slug_font_id: options.slug_font_id,
             caret_visible: options.caret_visible,
@@ -3632,6 +3773,14 @@ pub(crate) struct ButtonColorInput<'a> {
     pub disabled: bool,
     pub hovered: bool,
     pub armed: bool,
+    /// #582: `true` while a `Command`'s own `highlighted` index names
+    /// this exact `Button` (`ctx.highlighted_node == Some(node.id)`) —
+    /// keyboard-driven, not a pointer state like `hovered`/`armed`, but
+    /// painted with the same fallback look (no class-declared override
+    /// channel of its own) since there's no real need for a fourth
+    /// distinct visual: see [`resolve_button_colors`]'s own doc for
+    /// where it slots into the precedence order.
+    pub highlighted: bool,
     pub backdrop: Color,
     pub blend_space: BlendSpace,
 }
@@ -3790,7 +3939,7 @@ pub(crate) fn resolve_button_colors(
         let fill = bg_role.map_or(fallback_fill, |role| color_role_fill(role, theme));
         let label = fg_role.map_or(fallback_label, |role| color_role_foreground(role, theme));
         (fill, fallback_stroke, label, fill, fallback_stroke, label)
-    } else if armed_here || hovered_here {
+    } else if armed_here || hovered_here || input.highlighted {
         // #366: no class-declared `active:`/`hover:` override applies at
         // all — paint the variant's own `active_*` tokens for either
         // state: pressed (`PointerState::armed`, threaded through
@@ -3799,6 +3948,7 @@ pub(crate) fn resolve_button_colors(
         // look; every button variant gets real hover/press feedback by
         // default, matching shadcn's own `hover:bg-primary/90`-style
         // behavior that applies regardless of author-declared classes.
+        // Command keyboard highlights also use the active colors.
         (
             style.active_fill,
             style.active_stroke,
@@ -3850,6 +4000,7 @@ fn render_button(
                 disabled: button.disabled,
                 hovered: ctx.hovered_node == Some(node.id),
                 armed: ctx.armed_node == Some(node.id),
+                highlighted: ctx.highlighted_node == Some(node.id),
                 backdrop: ctx.current_background,
                 blend_space: ctx.blend_space,
             },
@@ -10068,16 +10219,26 @@ mod tests {
             out.scene
                 .primitives
                 .iter()
-                .filter_map(|p| match p {
+                .find_map(|p| match p {
                     Primitive::Quad(q)
                         if (q.rect.size.width - style.thumb_diameter).abs() < 0.01 =>
                     {
                         Some(q.rect.origin.x)
                     }
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path)
+                    | Primitive::VectorPathWithBorder { fill: path, .. }
+                        if path.fill_color == Some(style.thumb_fill)
+                            && (path.path.bounds.width() * path.scale_px_per_unit
+                                - style.thumb_diameter)
+                                .abs()
+                                < 0.01 =>
+                    {
+                        Some(path.origin_px[0])
+                    }
                     _ => None,
                 })
-                .next()
-                .expect("thumb quad present")
+                .expect("thumb fill present")
         };
 
         let theme = WgpuTheme::default();
@@ -11651,6 +11812,100 @@ mod tests {
         );
     }
 
+    /// #582: `Command`'s own keyboard `highlighted` index paints the
+    /// exact same `active_fill` look hover/armed already get (see
+    /// `ButtonColorInput::highlighted`'s own doc for why there's no
+    /// fourth distinct color) — otherwise Up/Down would move an entirely
+    /// invisible cursor and Enter would confirm an item the user never
+    /// saw singled out.
+    #[test]
+    fn highlighted_node_paints_the_same_fill_hover_falls_back_to() {
+        use mikui_core::components::Command;
+
+        // A `Command`'s tree has several quads (the query leaf's own box,
+        // plus one per item `Button`) — unlike the single-`Button`
+        // fixtures the hover/armed tests above use, `find_map`-ing the
+        // first `Quad` in paint order would grab the query leaf's box, not
+        // the item's. Match by rect instead, against the target node's own
+        // hit-test entry, which is unambiguous regardless of paint order.
+        let find_fill = |out: &WalkOutput, target: NodeId| {
+            let rect = out
+                .hit_tests
+                .iter()
+                .find(|h| h.node == target)
+                .expect("target must have a hit-test entry")
+                .rect;
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) if q.rect == rect => Some(q.fill),
+                    _ => None,
+                })
+                .expect("target must paint a quad at its own hit-test rect")
+        };
+
+        let core = CoreMikui::new().child(Command::new().item("Apple").item("Banana"));
+        // Navigated directly off the tree (root -> Command's own `View`
+        // wrapper -> its children: the query leaf at index 0, "Apple"'s
+        // `Button` at index 1) rather than guessed from hit-test order,
+        // which `measure_custom`'s query-leaf-first lowering already
+        // fixes but is still an assumption worth not relying on twice.
+        let wrapper_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let children = &core.tree().get(wrapper_id).unwrap().children;
+        let query_id = children[0];
+        let apple_id = children[1];
+
+        let not_highlighted = walk(&core);
+        let idle_fill = find_fill(&not_highlighted, apple_id);
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let highlighted_options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: Some(query_id),
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let highlighted_out =
+            walk_app_tree(core.tree(), &registry, &highlighted_options).expect("walk highlighted");
+        let highlighted_fill = find_fill(&highlighted_out, apple_id);
+
+        // Compared against a real `hovered_node` walk of the exact same
+        // node, rather than a separately recomputed theme color — `Ghost`
+        // fills are translucent and composite against the real backdrop
+        // (see `resolve_button_colors`'s own doc), so re-deriving the
+        // expected color by hand here would just re-implement that
+        // compositing and risk silently drifting from it.
+        let hovered_options = WalkOptions {
+            hovered_node: Some(apple_id),
+            focused_node: None,
+            ..highlighted_options
+        };
+        let hovered_out =
+            walk_app_tree(core.tree(), &registry, &hovered_options).expect("walk hovered");
+        let hovered_fill = find_fill(&hovered_out, apple_id);
+
+        assert_eq!(
+            highlighted_fill, hovered_fill,
+            "a command's own highlighted item must paint the same look hover falls back to"
+        );
+        assert_ne!(
+            idle_fill, highlighted_fill,
+            "the un-highlighted walk must keep the idle fill"
+        );
+    }
+
     /// #366 review round 1: a button can only become armed (pressed) while
     /// the cursor is over it, so a class-declared `hover:` override must
     /// keep winning even once the button is also armed — pressing must
@@ -11905,6 +12160,153 @@ mod tests {
             "keyboard focus alone (no hover/armed) must leave the button's \
              own fill at its plain idle look (#480)"
         );
+    }
+
+    /// Review (#672 round 4): `AlertDialogTriggerRenderer` (and its
+    /// `ContextMenuTriggerRenderer`/`HoverCardTriggerRenderer` siblings,
+    /// same copy-pasted shape) never checked `ctx.focused_node` at all
+    /// before this — a keyboard user Tab-ing to the trigger (now
+    /// possible on the canvas pane too, per this round's own
+    /// `focus_order` fix; already true on native via `custom_
+    /// is_focus_targetable`) would land on a visually invisible stop.
+    /// Same acceptance shape as [`focused_node_paints_the_buttons_focus_
+    /// ring`] above, just for a `Custom` leaf instead of a `NodeKind::
+    /// Button`.
+    #[test]
+    fn focused_node_paints_the_alert_dialog_triggers_focus_ring() {
+        fn quad_count(out: &WalkOutput) -> usize {
+            out.scene
+                .primitives
+                .iter()
+                .filter(|p| matches!(p, Primitive::Quad(_)))
+                .count()
+        }
+
+        let core =
+            CoreMikui::new().child(mikui_core::components::AlertDialog::new("Delete account"));
+        let plain = walk(&core);
+        let trigger_id = core
+            .tree()
+            .nodes()
+            .find(|n| {
+                matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger")
+            })
+            .expect("fixture must contain the alert_dialog_trigger node")
+            .id;
+        let trigger_rect = plain
+            .hit_tests
+            .iter()
+            .find(|h| h.node == trigger_id)
+            .expect("trigger must be hit-testable")
+            .rect;
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: Some(trigger_id),
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        assert_eq!(
+            quad_count(&focused),
+            quad_count(&plain) + 1,
+            "a focused alert_dialog_trigger must emit exactly one extra \
+             Quad for the ring"
+        );
+        let ring = focused
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.rect != trigger_rect => Some(q),
+                _ => None,
+            })
+            .expect("focused trigger must emit a ring Quad outside its own rect");
+        assert_eq!(ring.fill, Color::TRANSPARENT, "the ring must not fill");
+        assert!(ring.stroke.is_some(), "the ring must stroke");
+    }
+
+    /// #582 round 4: `DisclosureTriggerRenderer` (`Collapsible`/
+    /// `AccordionItem`'s shared trigger) is Tab-reachable on both native
+    /// and canvas from this round on — same acceptance shape as
+    /// [`focused_node_paints_the_alert_dialog_triggers_focus_ring`] above.
+    #[test]
+    fn focused_node_paints_the_disclosure_triggers_focus_ring() {
+        fn quad_count(out: &WalkOutput) -> usize {
+            out.scene
+                .primitives
+                .iter()
+                .filter(|p| matches!(p, Primitive::Quad(_)))
+                .count()
+        }
+
+        let core = CoreMikui::new().child(mikui_core::components::Collapsible::new("Section"));
+        let plain = walk(&core);
+        let trigger_id = core
+            .tree()
+            .nodes()
+            .find(|n| {
+                matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "disclosure_trigger")
+            })
+            .expect("fixture must contain the disclosure_trigger node")
+            .id;
+        let trigger_rect = plain
+            .hit_tests
+            .iter()
+            .find(|h| h.node == trigger_id)
+            .expect("trigger must be hit-testable")
+            .rect;
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: Some(trigger_id),
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        assert_eq!(
+            quad_count(&focused),
+            quad_count(&plain) + 1,
+            "a focused disclosure_trigger must emit exactly one extra \
+             Quad for the ring"
+        );
+        let ring = focused
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.rect != trigger_rect => Some(q),
+                _ => None,
+            })
+            .expect("focused trigger must emit a ring Quad outside its own rect");
+        assert_eq!(ring.fill, Color::TRANSPARENT, "the ring must not fill");
+        assert!(ring.stroke.is_some(), "the ring must stroke");
     }
 
     /// A disabled button must never show a focus ring even if
@@ -13059,6 +13461,7 @@ mod tests {
                 disabled: false,
                 hovered: true,
                 armed: false,
+                highlighted: false,
                 backdrop,
                 blend_space: BlendSpace::SrgbDirect,
             },
@@ -13095,6 +13498,7 @@ mod tests {
                 disabled: false,
                 hovered: false,
                 armed: false,
+                highlighted: false,
                 backdrop,
                 blend_space: BlendSpace::SrgbDirect,
             },
@@ -13150,6 +13554,7 @@ mod tests {
                 disabled: true,
                 hovered: false,
                 armed: false,
+                highlighted: false,
                 backdrop,
                 blend_space: BlendSpace::SrgbDirect,
             },
