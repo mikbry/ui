@@ -54,9 +54,9 @@ pub mod geometry;
 pub mod measure;
 
 pub use flex::{
-    compute_layout, compute_layout_with_viewport, explicit_height_px, explicit_width_px,
-    leaf_padding_px, table_column_widths, table_outer_width, LayoutResult,
-    WIDTH_RECOVERY_EPSILON_PX,
+    compute_layout, compute_layout_with_viewport, compute_windowed_layout, explicit_height_px,
+    explicit_width_px, leaf_padding_px, table_column_widths, table_outer_width,
+    windowed_content_height, LayoutResult, WIDTH_RECOVERY_EPSILON_PX,
 };
 pub use geometry::{Insets, Point, Rect, Size};
 pub use measure::{LeafMeasure, Measured};
@@ -69,6 +69,101 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn issue_275_flex_measures_only_the_window_at_thousands_or_millions_of_rows() {
+        use std::{cell::Cell, collections::HashMap, num::NonZeroU32, rc::Rc};
+
+        #[derive(Default)]
+        struct Counter(Cell<usize>);
+        impl LeafMeasure for Counter {
+            fn measure_text(
+                &self,
+                _: &str,
+                _: TextVariant,
+                _: &ResolvedStyle,
+                _: Option<f32>,
+            ) -> Measured {
+                self.0.set(self.0.get() + 1);
+                Measured::new(40.0, 20.0)
+            }
+            fn measure_button(
+                &self,
+                _: &str,
+                _: ButtonVariant,
+                _: &ResolvedStyle,
+                _: Option<f32>,
+            ) -> Measured {
+                unreachable!()
+            }
+            fn measure_text_field(
+                &self,
+                _: &str,
+                _: &str,
+                _: &ResolvedStyle,
+                _: Option<f32>,
+            ) -> Measured {
+                unreachable!()
+            }
+        }
+
+        for count in [10_000, 1_000_000] {
+            let built = Rc::new(Cell::new(0));
+            let mut tree = AppTree::new();
+            let area = tree.push_scroll_area(tree.root(), "h-40 p-1").unwrap();
+            let counter = Rc::clone(&built);
+            tree.install_windowed_rows(
+                area,
+                mikui_runtime::WindowedRows {
+                    count,
+                    row_height: NonZeroU32::new(20).unwrap(),
+                },
+                move |tree, row, index| {
+                    counter.set(counter.get() + 1);
+                    tree.push_text(row, index.to_string(), TextVariant::Body, "")?;
+                    Ok(())
+                },
+            );
+            assert_eq!(tree.nodes().count(), 2);
+
+            let measure = Counter::default();
+            let viewport = Size::new(400.0, 600.0);
+            let mut offsets = HashMap::from([(area, 20_004.0)]);
+            let first = compute_windowed_layout(&mut tree, viewport, &measure, &offsets).unwrap();
+            let first_rows = tree.mounted_windowed_rows(area);
+            assert_eq!(first_rows.len(), 12);
+            assert_eq!(first_rows[0].0, 998);
+            assert_eq!(first.get(first_rows[2].1).unwrap().origin.y, 20_004.0);
+            assert_eq!(built.get(), 12);
+            let measured_per_frame = measure.0.get();
+            assert!((12..=24).contains(&measured_per_frame));
+            let retained = first_rows[3].1;
+            let retained_revision = tree.subtree_revision(retained);
+            let departed = first_rows[0].1;
+
+            offsets.insert(area, 20_024.0);
+            measure.0.set(0);
+            compute_windowed_layout(&mut tree, viewport, &measure, &offsets).unwrap();
+            assert_eq!(built.get(), 13);
+            assert_eq!(measure.0.get(), measured_per_frame);
+            assert_eq!(tree.mounted_windowed_rows(area)[2], (1_001, retained));
+            assert_eq!(tree.subtree_revision(retained), retained_revision);
+            assert!(tree.get(departed).is_none());
+            let revision = tree.subtree_revision(area);
+            compute_windowed_layout(&mut tree, viewport, &measure, &offsets).unwrap();
+            assert_eq!(tree.subtree_revision(area), revision);
+            assert_eq!(
+                windowed_content_height(&tree, area),
+                Some(count as f32 * 20.0 + 8.0)
+            );
+
+            tree.set_windowed_count(area, 3);
+            compute_windowed_layout(&mut tree, viewport, &measure, &offsets).unwrap();
+            assert_eq!(tree.mounted_windowed_rows(area).len(), 3);
+            assert_eq!(tree.mounted_windowed_rows(area)[0].0, 0);
+            println!("#275 count={count} mounted=12 measured={measured_per_frame} built_on_one_row_scroll=1");
+        }
+    }
 
     #[test]
     fn aspect_ratio_uses_constrained_width_and_fills_content_without_intrinsic_height() {

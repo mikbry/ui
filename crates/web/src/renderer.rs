@@ -80,7 +80,7 @@ impl WebRenderer {
     }
 
     pub fn clear(&self) {
-        crate::render::dispose_table_resize_subscriptions(&self.root);
+        crate::render::dispose_windowed_collections(&self.root);
         self.root.set_inner_html("");
     }
 
