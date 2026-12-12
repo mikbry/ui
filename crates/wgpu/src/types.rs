@@ -163,23 +163,11 @@ pub struct Backdrop {
 /// `EmbeddedRenderer`-backed host will draw; see
 /// `crate::walker::WalkOptions::supports_disabled_layers`.
 ///
-/// **Exactly one layer span open at a time, never nested, never
-/// containing a [`Primitive::Backdrop`]** (#558 vibrancy review round 10,
-/// Finding 2) — matching this marker's only real caller: a disabled
-/// control's own single, flat fill/stroke/label span, which has neither.
-/// The real `Renderer` finds a `PushLayer`'s matching `PopLayer` by
-/// scanning forward for the next one, and renders every primitive in
-/// between through the same non-recursive, single-segment path
-/// `Backdrop` itself uses — a second, nested `PushLayer` in that span
-/// would be mistaken for a plain draw and panic deep in the renderer
-/// (`LaneDraw::clip`'s own `unreachable!`), not here, with no indication
-/// of which scene construction caused it; likewise a `Backdrop` in that
-/// span has nothing of its own to sample (the scratch layer, unlike the
-/// live target, was never painted with anything to blur). [`Scene::
-/// push_layer`]/[`Scene::pop_layer`]/[`Scene::backdrop`] enforce this
-/// contract themselves — with a clear panic at the actual misuse site —
-/// rather than letting a scene that violates it reach the renderer at
-/// all.
+/// Layer spans must be balanced and flat. Both [`Primitive::Backdrop`]
+/// and [`Primitive::BackdropWithShadow`] must be outside any layer span
+/// because the scratch layer cannot sample the live target. The scene
+/// helpers check the active span during append construction, and the
+/// native renderer validates the complete stream before dispatch.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DisabledLayerMarker {
     /// The layer's own bounding rect, logical-pixel scene space like
@@ -1360,56 +1348,13 @@ impl Scene {
         self.primitives.push(primitive);
     }
 
-    /// Whether a [`Scene::push_layer`] span is currently open, derived
-    /// from `self.primitives` itself — never a flag that only
-    /// `push_layer`/`pop_layer` themselves keep in sync (#558 vibrancy
-    /// review round 14, Finding 1: a flag like that can desync from the
-    /// real stream, e.g. a caller that pairs `Scene::push_layer` with a
-    /// raw `Scene::push(Primitive::PopLayer)` instead of the matching
-    /// [`Scene::pop_layer`], or mutates the public `primitives` field
-    /// directly).
+    /// Track the active layer by scanning only the newly appended suffix.
+    /// Each primitive is scanned at most once during append-only
+    /// construction. A shorter stream resets the cache.
     ///
-    /// Round 14's own first fix re-scanned `primitives` backward from the
-    /// end on every call to stay correct under both of those bypasses —
-    /// correct, but **O(n) every single call**, since a scene with no
-    /// layer markers at all (the overwhelming common case: most scenes
-    /// never use `push_layer`) has nothing to stop the backward scan
-    /// short of the very start. `N` consecutive [`Scene::backdrop`] calls
-    /// on such a scene then cost `O(n)` each, `O(n²)` total (#558
-    /// vibrancy review round 15, Finding 3) — a real regression on the
-    /// ordinary opaque-rendering path this whole mechanism is supposed to
-    /// stay out of the way of.
-    ///
-    /// This version instead caches the answer plus how much of
-    /// `primitives` it had already scanned to reach it
-    /// (`in_layer`/`in_layer_scanned_len`), and on each call only scans
-    /// the **new** suffix since the last check — `primitives.push`
-    /// (whether called through [`Scene::push`] or, bypassing it, directly
-    /// on the public field) only ever *appends*, so that suffix is
-    /// exactly the primitives neither this nor any earlier call has seen
-    /// yet, and every primitive gets scanned at most once over the
-    /// scene's whole lifetime: `O(1)` amortized per call, `O(n)` total
-    /// across any sequence of calls, closing round 14's two bypasses
-    /// (mixing `push_layer` with a raw `push(PopLayer)`, and a direct
-    /// `primitives.push(PopLayer)`) exactly as before.
-    ///
-    /// A mutation that *shrinks* `primitives` (`truncate`/`remove`/
-    /// `drain`/…) is detected here and resets the cache to a full
-    /// rescan from the start — but that shrink check alone is **not**
-    /// a complete answer for every direct mutation: a `primitives.
-    /// clear()` followed by a refill back up to the same length (or
-    /// longer) never shrinks below the old `in_layer_scanned_len`, so
-    /// this method alone can still return a stale answer on its own
-    /// (#558 vibrancy review round 15, advisor-caught follow-up to
-    /// Finding 3). [`Scene::in_layer_rescan`] exists specifically to
-    /// recover from that at the three call sites below, which is where
-    /// the actual guarantee this cache provides lives — see that
-    /// function's own doc. Reachable only by bypassing every `Scene`
-    /// method and mutating the public `primitives` field directly
-    /// (confirmed: no production call site in this workspace does
-    /// this; see `in_layer_rescan`'s doc) — the same residual gap
-    /// `PushClip`/`PushTransform` already have no protection against
-    /// either.
+    /// Editing an already-scanned prefix can leave this answer stale.
+    /// The append guards rescan before rejecting a call, and the native
+    /// renderer validates the final stream directly.
     fn in_layer(&mut self) -> bool {
         if self.primitives.len() < self.in_layer_scanned_len {
             self.in_layer_scanned_len = 0;
@@ -1426,39 +1371,8 @@ impl Scene {
         self.in_layer
     }
 
-    /// Forces a full rescan of `primitives` from the start, bypassing
-    /// [`Scene::in_layer`]'s own suffix cache entirely (#558 vibrancy
-    /// review round 15, advisor-caught follow-up to Finding 3): that
-    /// cache's own shrink check only catches a `primitives` that is
-    /// *smaller* than `in_layer_scanned_len` was the last time it was
-    /// read. A direct `primitives.clear()` followed by a refill back up
-    /// to the same length (or longer) never trips it — `len() <
-    /// scanned_len` is false either way — so the suffix scan resumes
-    /// from the middle of content that no longer has anything to do
-    /// with the stale cached answer, which can then silently stay
-    /// wrong (a `true` surviving a clear that removed the only
-    /// `PushLayer` it came from, say) instead of being invalidated.
-    ///
-    /// Only called from the three `assert!` sites below, and only on
-    /// the branch where the cheap [`Scene::in_layer`] answer would
-    /// otherwise *panic* (`assert!(!self.in_layer() || !self.
-    /// in_layer_rescan(), ...)` and its mirror) — so a stale cache can
-    /// only ever cost a full rescan on a call that was already about to
-    /// pay for one via the panic path, never on the ordinary,
-    /// non-panicking common case `in_layer`'s own `O(1)` amortized cost
-    /// is protecting. This guarantees the cache can never cause a
-    /// *spurious panic* — a valid call rejected only because the cache
-    /// happened to be stale — but it is **not** a complete fix for a
-    /// direct bypass of `primitives`: if the stale cheap answer already
-    /// *agrees* with what the caller's `assert!` wants (even though the
-    /// real, rescanned answer would disagree), the `||` short-circuits
-    /// before this function is ever called, so a stale cache can still
-    /// let a call through that a full rescan would have rejected. That
-    /// residual gap needs a direct `primitives` mutation to reach at
-    /// all (confirmed by grep: no production call site in this
-    /// workspace does one) — the same bypass-only reachability
-    /// `PushClip`/`PushTransform` already have no protection against
-    /// either, just one layer further down the same stack.
+    /// Recheck the active layer before a construction guard panics, so
+    /// edits to the public primitive stream cannot cause a spurious panic.
     fn in_layer_rescan(&mut self) -> bool {
         self.in_layer_scanned_len = 0;
         self.in_layer = false;

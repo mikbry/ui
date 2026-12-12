@@ -89,7 +89,7 @@ use crate::tessellation::tessellate_primitives_with_scale;
 use crate::types::QuadAA;
 use crate::types::Rect;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::types::{Affine2, Backdrop};
+use crate::types::{Affine2, Backdrop, Primitive};
 use crate::CornerRadii;
 use crate::GuiTriangle;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1380,6 +1380,9 @@ impl Renderer {
 
     /// Tessellate `scene` against the supplied text system, upload the
     /// resulting triangles, issue the UI draw call and present.
+    ///
+    /// Returns a rendering error if the primitive stream contains an
+    /// invalid offscreen layer span.
     pub fn render(
         &mut self,
         scene: &Scene,
@@ -1405,12 +1408,6 @@ impl Renderer {
         // sRGB encode. `self.clear_color` (not the fixed `clear_color()`
         // free function) — see that field's own doc comment (#549 review).
         let clear = self.clear_color;
-
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("mikui-wgpu UI Encoder"),
-            });
 
         // Derive the ordered command stream from `Scene::primitives` and build
         // each command's GPU resources up front so they outlive the pass. The
@@ -1486,6 +1483,12 @@ impl Renderer {
         #[cfg(not(feature = "slug"))]
         let primitives: &[crate::types::Primitive] = &scene.primitives;
 
+        validate_layer_spans(primitives)?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("mikui-wgpu UI Encoder"),
+            });
         let commands = build_render_commands(primitives, classify_primitive);
         let mut lane_draws: Vec<LaneDraw> = Vec::new();
 
@@ -2024,25 +2027,14 @@ impl Renderer {
                         // Flush the main segment up to (not including) this
                         // marker, same as the `Backdrop` arm above.
                         draw_segment(&mut encoder, &lane_draws[segment_start..i]);
-                        // Find this `PushLayer`'s own matching `PopLayer`
-                        // (#558 review round 8 never nests one layer span
-                        // inside another, and never puts a `Backdrop`
-                        // inside one either — a disabled `Button`/
-                        // `TextField`'s own chrome has neither — so the
-                        // very next `PopLayer` is always the match; a
-                        // scene that violated that would panic the
-                        // `expect` below rather than silently
-                        // mis-composite).
+                        // Layer validation guarantees the next `PopLayer`
+                        // closes this span and its children are ordinary draws.
                         let children_start = i + 1;
                         let children_end = lane_draws[children_start..]
                             .iter()
                             .position(|d| matches!(d, LaneDraw::PopLayer))
                             .map(|offset| children_start + offset)
-                            .expect(
-                                "every LaneDraw::PushLayer must have a matching \
-                                 LaneDraw::PopLayer (#558 review round 8: \
-                                 Scene::push_layer/pop_layer are always pushed in pairs)",
-                            );
+                            .expect("validated PushLayer must have a matching PopLayer");
                         // Render the layer's own children — ordinary
                         // `Triangles`/`Image`/`Shadow`/`Slug` draws, at
                         // their real *enabled* colors — into the scratch
@@ -2149,6 +2141,46 @@ impl Renderer {
         }
         Ok(RenderOutcome::Drawn)
     }
+}
+
+/// Validate the final primitive stream before dispatch. Direct edits to
+/// `Scene::primitives` can leave the append-time cache out of sync.
+#[cfg(not(target_arch = "wasm32"))]
+fn validate_layer_spans(primitives: &[Primitive]) -> Result<(), MikuiError> {
+    let mut layer_start = None;
+    for (index, primitive) in primitives.iter().enumerate() {
+        match primitive {
+            Primitive::PushLayer(_) => {
+                if let Some(start) = layer_start {
+                    return Err(MikuiError::rendering(format!(
+                        "PushLayer at primitive {index} nests inside PushLayer at primitive {start}"
+                    )));
+                }
+                layer_start = Some(index);
+            }
+            Primitive::PopLayer => {
+                if layer_start.take().is_none() {
+                    return Err(MikuiError::rendering(format!(
+                        "PopLayer at primitive {index} has no matching PushLayer"
+                    )));
+                }
+            }
+            Primitive::Backdrop(_) | Primitive::BackdropWithShadow { .. } => {
+                if let Some(start) = layer_start {
+                    return Err(MikuiError::rendering(format!(
+                        "backdrop at primitive {index} is inside PushLayer at primitive {start}"
+                    )));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(start) = layer_start {
+        return Err(MikuiError::rendering(format!(
+            "PushLayer at primitive {start} has no matching PopLayer"
+        )));
+    }
+    Ok(())
 }
 
 /// Draw one contiguous run of `draws` (never containing a `LaneDraw::Backdrop`
@@ -3923,6 +3955,98 @@ fn render_input_counts(
 mod tests {
     use super::*;
     use mikui_text::BitmapTextSystem;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn layer_validation_rejects_both_backdrops_after_same_length_edits() {
+        use crate::types::{Color, Point, Quad, Shadow, Size};
+
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        let corner_radii = CornerRadii::all(2.0);
+        let backdrop = Backdrop {
+            rect,
+            corner_radii,
+            blur_radius: 8.0,
+            tint: Color::TRANSPARENT,
+        };
+        let shadow = Shadow {
+            rect,
+            corner_radii,
+            blur_radius: 4.0,
+            spread: 0.0,
+            color: Color::rgb(0.0, 0.0, 0.0),
+            offset_x: 0.0,
+            offset_y: 1.0,
+        };
+        let quad = Quad {
+            rect,
+            fill: Color::rgb(1.0, 1.0, 1.0),
+            corner_radii,
+            stroke: None,
+        };
+
+        for primitive in [
+            Primitive::Backdrop(backdrop),
+            Primitive::BackdropWithShadow { backdrop, shadow },
+        ] {
+            let mut scene = Scene::new(Size::new(100.0, 100.0));
+            scene.quad(quad);
+            scene.push_layer(rect, 0.5);
+            scene.pop_layer();
+            scene.push(primitive.clone()); // Cache the closed span.
+            validate_layer_spans(&scene.primitives).unwrap();
+            scene.primitives.truncate(3);
+
+            // Rewrite the scanned prefix in place, keeping its length.
+            scene.primitives.swap(0, 1);
+            scene.primitives[2] = Primitive::Quad(quad);
+            scene.push(primitive);
+            // Balance the markers so only the backdrop's placement is invalid.
+            scene.primitives.push(Primitive::PopLayer);
+
+            let error = validate_layer_spans(&scene.primitives).unwrap_err();
+            assert!(matches!(
+                error,
+                MikuiError::Rendering(message)
+                    if message == "backdrop at primitive 3 is inside PushLayer at primitive 0"
+            ));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn layer_validation_rejects_nested_and_unmatched_markers() {
+        use crate::types::{DisabledLayerMarker, Point, Size};
+
+        let push = Primitive::PushLayer(DisabledLayerMarker {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0)),
+            opacity: 0.5,
+        });
+        for (primitives, expected) in [
+            (
+                vec![
+                    push.clone(),
+                    push.clone(),
+                    Primitive::PopLayer,
+                    Primitive::PopLayer,
+                ],
+                "PushLayer at primitive 1 nests inside PushLayer at primitive 0",
+            ),
+            (
+                vec![Primitive::PopLayer],
+                "PopLayer at primitive 0 has no matching PushLayer",
+            ),
+            (
+                vec![push],
+                "PushLayer at primitive 0 has no matching PopLayer",
+            ),
+        ] {
+            assert!(matches!(
+                validate_layer_spans(&primitives),
+                Err(MikuiError::Rendering(message)) if message == expected
+            ));
+        }
+    }
 
     // #558 vibrancy review Finding 2 (round 15 Finding 1 corrected which
     // mode is preferred per backend): pure, no-GPU coverage of the
