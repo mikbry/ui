@@ -1932,6 +1932,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
+name = "date-picker-dom"
+version = "0.10.0"
+dependencies = [
+ "mikui-core",
+ "mikui-runtime",
+ "mikui-web",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "derive_more"
 version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

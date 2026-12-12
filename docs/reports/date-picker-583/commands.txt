@@ -1,0 +1,250 @@
+# Exact local validation commands
+# Run from the repository root.
+# Toolchain: stable rustc 1.100.1 (20ddd0171 2026-11-25)
+# Runner prepends the directory returned by: rustup which --toolchain stable cargo
+# Run Cargo invocations sequentially in a scoped output directory.
+export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+export TMPDIR="$PWD/target/date-picker-583/tmp"
+mkdir -p "$TMPDIR"
+export CARGO_TARGET_DIR="$PWD/target/date-picker-583/cargo"
+# Set CHROME_SHELL to the local Chrome headless shell executable when using the alternate launch commands.
+export CARGO_BUILD_JOBS=2
+export CARGO_INCREMENTAL=0
+export CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_PROFILE_TEST_DEBUG=0
+export CARGO_PROFILE_RELEASE_DEBUG=0
+export CARGO_PROFILE_DEV_STRIP=none
+export CARGO_PROFILE_TEST_STRIP=none
+export RUST_TEST_THREADS=2
+
+# Initial focused checks; wasm-pack packaging failed twice because its default tool cache was not accessible.
+# focused-core
+cargo test --locked -p mikui-core headless::date_picker
+# focused-web
+cargo clippy --locked -p mikui-web --all-targets -- -D warnings
+# wasm-build
+wasm-pack build examples/date-picker-dom --target web --dev --out-dir ../../target/date-picker-dom-pkg -- --locked
+
+# Package with the preinstalled, version-matched wasm-bindgen (passed).
+# wasm-bindgen
+wasm-bindgen "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/date_picker_dom.wasm" --target web --out-dir target/date-picker-dom-pkg --out-name date_picker_dom
+
+# Unsuccessful browser launch attempts before the final headless-shell configuration:
+# System Chrome: framework library blocked by session filesystem policy.
+node examples/date-picker-dom/check.mjs
+# Headless shell without process flags: MachPort bootstrap denied.
+env CHROME_BIN="$CHROME_SHELL" TMPDIR="$TMPDIR" node examples/date-picker-dom/check.mjs
+# Initial passing Chrome run (before final snapshot/trigger/viewport assertions).
+env CHROME_BIN="$CHROME_SHELL" CHROME_EXTRA_ARGS='--no-sandbox --single-process --no-zygote --in-process-gpu' TMPDIR="$TMPDIR" node examples/date-picker-dom/check.mjs
+
+# full matrix
+# workspace-test
+cargo test --locked --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py
+# workspace-build
+cargo build --locked --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py
+# workspace-clippy
+cargo clippy --locked --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py --all-targets -- -D warnings
+# console-showcase-test
+cargo test --locked -p console-showcase
+# console-showcase-build
+cargo build --locked -p console-showcase
+# console-showcase-clippy
+cargo clippy --locked -p console-showcase --all-targets -- -D warnings
+# web-showcase-test
+cargo test --locked -p web-showcase
+# web-showcase-build
+cargo build --locked -p web-showcase
+# web-showcase-clippy
+cargo clippy --locked -p web-showcase --all-targets -- -D warnings
+# native-showcase-test
+cargo test --locked -p native-showcase
+# native-showcase-build
+cargo build --locked -p native-showcase
+# native-showcase-clippy
+cargo clippy --locked -p native-showcase --all-targets -- -D warnings
+# mikui-py-test
+cargo test --locked -p mikui-py
+# mikui-py-build
+cargo build --locked -p mikui-py
+# mikui-py-clippy
+cargo clippy --locked -p mikui-py --all-targets -- -D warnings
+# mikui-core-all-test
+cargo test --locked -p mikui-core --all-features
+# mikui-core-all-build
+cargo build --locked -p mikui-core --all-features
+# mikui-core-all-clippy
+cargo clippy --locked -p mikui-core --all-features --all-targets -- -D warnings
+# mikui-runtime-all-test
+cargo test --locked -p mikui-runtime --all-features
+# mikui-runtime-all-build
+cargo build --locked -p mikui-runtime --all-features
+# mikui-runtime-all-clippy
+cargo clippy --locked -p mikui-runtime --all-features --all-targets -- -D warnings
+# mikui-text-all-test
+cargo test --locked -p mikui-text --all-features
+# mikui-text-all-build
+cargo build --locked -p mikui-text --all-features
+# mikui-text-all-clippy
+cargo clippy --locked -p mikui-text --all-features --all-targets -- -D warnings
+# mikui-web-all-test
+cargo test --locked -p mikui-web --all-features
+# mikui-web-all-build
+cargo build --locked -p mikui-web --all-features
+# mikui-web-all-clippy
+cargo clippy --locked -p mikui-web --all-features --all-targets -- -D warnings
+# mikui-console-all-test
+cargo test --locked -p mikui-console --all-features
+# mikui-console-all-build
+cargo build --locked -p mikui-console --all-features
+# mikui-console-all-clippy
+cargo clippy --locked -p mikui-console --all-features --all-targets -- -D warnings
+# mikui-vector2d-all-test
+cargo test --locked -p mikui-vector2d --all-features
+# mikui-vector2d-all-build
+cargo build --locked -p mikui-vector2d --all-features
+# mikui-vector2d-all-clippy
+cargo clippy --locked -p mikui-vector2d --all-features --all-targets -- -D warnings
+# mikui-vector2d-wgpu-all-test
+cargo test --locked -p mikui-vector2d-wgpu --all-features
+# mikui-vector2d-wgpu-all-build
+cargo build --locked -p mikui-vector2d-wgpu --all-features
+# mikui-vector2d-wgpu-all-clippy
+cargo clippy --locked -p mikui-vector2d-wgpu --all-features --all-targets -- -D warnings
+# wgpu-all-compile
+cargo test --locked -p mikui-wgpu --all-features --no-run
+# wgpu-all-build
+cargo build --locked -p mikui-wgpu --all-features
+# wgpu-all-clippy
+cargo clippy --locked -p mikui-wgpu --all-features --all-targets -- -D warnings
+# wgpu-default-test
+cargo test --locked -p mikui-wgpu
+# wgpu-default-build
+cargo build --locked -p mikui-wgpu
+# wgpu-default-clippy
+cargo clippy --locked -p mikui-wgpu --all-targets -- -D warnings
+# wgpu-no-default-test
+cargo test --locked -p mikui-wgpu --no-default-features
+# wgpu-no-default-build
+cargo build --locked -p mikui-wgpu --no-default-features
+# wgpu-no-default-clippy
+cargo clippy --locked -p mikui-wgpu --no-default-features --all-targets -- -D warnings
+# c-console-test
+cargo test --locked -p mikui-c --no-default-features --features console
+# c-console-build
+cargo build --locked -p mikui-c --no-default-features --features console
+# c-console-clippy
+cargo clippy --locked -p mikui-c --no-default-features --features console --all-targets -- -D warnings
+# c-web-test
+cargo test --locked -p mikui-c --no-default-features --features web
+# c-web-build
+cargo build --locked -p mikui-c --no-default-features --features web
+# c-web-clippy
+cargo clippy --locked -p mikui-c --no-default-features --features web --all-targets -- -D warnings
+# bridge-web-test
+cargo test --locked -p mikui --no-default-features --features web
+# bridge-web-build
+cargo build --locked -p mikui --no-default-features --features web
+# bridge-web-clippy
+cargo clippy --locked -p mikui --no-default-features --features web --all-targets -- -D warnings
+# bridge-console-test
+cargo test --locked -p mikui --no-default-features --features console
+# bridge-console-build
+cargo build --locked -p mikui --no-default-features --features console
+# bridge-console-clippy
+cargo clippy --locked -p mikui --no-default-features --features console --all-targets -- -D warnings
+# bridge-wgpu-test
+cargo test --locked -p mikui --no-default-features --features wgpu
+# bridge-wgpu-build
+cargo build --locked -p mikui --no-default-features --features wgpu
+# bridge-wgpu-clippy
+cargo clippy --locked -p mikui --no-default-features --features wgpu --all-targets -- -D warnings
+# bridge-wgpu,slug-test
+cargo test --locked -p mikui --no-default-features --features wgpu,slug
+# bridge-wgpu,slug-build
+cargo build --locked -p mikui --no-default-features --features wgpu,slug
+# bridge-wgpu,slug-clippy
+cargo clippy --locked -p mikui --no-default-features --features wgpu,slug --all-targets -- -D warnings
+# bridge-none-test
+cargo test --locked -p mikui --no-default-features
+# bridge-none-build
+cargo build --locked -p mikui --no-default-features
+# bridge-none-clippy
+cargo clippy --locked -p mikui --no-default-features --all-targets -- -D warnings
+# native-showcase-no-default-test
+cargo test --locked -p native-showcase --no-default-features --features wgpu
+# native-showcase-no-default-build
+cargo build --locked -p native-showcase --no-default-features --features wgpu
+# native-showcase-no-default-clippy
+cargo clippy --locked -p native-showcase --no-default-features --features wgpu --all-targets -- -D warnings
+# game-test
+cargo test --locked -p gamepad-scroll --features game
+# game-build
+cargo build --locked -p gamepad-scroll --features game
+# game-clippy
+cargo clippy --locked -p gamepad-scroll --features game --all-targets -- -D warnings
+# bevy-test
+cargo test --locked -p host-embed-bevy --features bevy
+# bevy-build
+cargo build --locked -p host-embed-bevy --features bevy
+# bevy-clippy
+cargo clippy --locked -p host-embed-bevy --features bevy --all-targets -- -D warnings
+# wasm-wgpu-build
+cargo build --locked -p mikui-wgpu --no-default-features --target wasm32-unknown-unknown
+# wasm-wgpu-clippy
+cargo clippy --locked -p mikui-wgpu --no-default-features --target wasm32-unknown-unknown --lib -- -D warnings
+# wasm-webgpu-build
+cargo build --locked -p mikui-web --features webgpu --target wasm32-unknown-unknown
+# wasm-webgpu-clippy
+cargo clippy --locked -p mikui-web --features webgpu --target wasm32-unknown-unknown --lib -- -D warnings
+# wasm-picker-build
+cargo build --locked -p date-picker-dom --target wasm32-unknown-unknown
+# wasm-picker-clippy
+cargo clippy --locked -p date-picker-dom --target wasm32-unknown-unknown --lib -- -D warnings
+# rustdoc
+env RUSTDOCFLAGS='-D warnings' cargo doc --locked -p mikui-core -p mikui-web -p date-picker-dom --no-deps
+# fmt
+cargo fmt --all -- --check
+# diff-check
+git diff --check
+
+# final matrix (executed three times as focus/paint-order review added regressions)
+# final-workspace-test
+cargo test --locked --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py
+# final-workspace-build
+cargo build --locked --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py
+# final-workspace-clippy
+cargo clippy --locked --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py --all-targets -- -D warnings
+# final-web-all-test
+cargo test --locked -p mikui-web --all-features
+# final-web-all-build
+cargo build --locked -p mikui-web --all-features
+# final-web-all-clippy
+cargo clippy --locked -p mikui-web --all-features --all-targets -- -D warnings
+# date-picker-dom-wasm
+cargo build --locked -p date-picker-dom --target wasm32-unknown-unknown
+# date-picker-dom-bindgen
+wasm-bindgen "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/date_picker_dom.wasm" --target web --out-dir target/date-picker-dom-pkg --out-name date_picker_dom
+# date-picker-dom-chrome
+env CHROME_BIN="$CHROME_SHELL" CHROME_EXTRA_ARGS='--no-sandbox --single-process --no-zygote --in-process-gpu' node examples/date-picker-dom/check.mjs
+# calendar-dom-wasm
+cargo build --locked -p calendar-dom --target wasm32-unknown-unknown
+# calendar-dom-bindgen
+wasm-bindgen "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/calendar_dom.wasm" --target web --out-dir target/calendar-dom-pkg --out-name calendar_dom
+# calendar-dom-chrome
+env CHROME_BIN="$CHROME_SHELL" CHROME_EXTRA_ARGS='--no-sandbox --single-process --no-zygote --in-process-gpu' node examples/calendar-dom/check.mjs
+# final-picker-wasm-clippy
+cargo clippy --locked -p date-picker-dom --target wasm32-unknown-unknown --all-targets -- -D warnings
+# final-rustdoc
+env RUSTDOCFLAGS='-D warnings' cargo doc --locked -p mikui-core -p mikui-web -p date-picker-dom --no-deps
+# final-fmt
+cargo fmt --all -- --check
+# final-diff
+git diff --check
+
+# Final source-scope audit
+git diff --exit-code -- crates/wgpu crates/console crates/web/src/dropdown.rs crates/web/src/live_update.rs
+node --check examples/date-picker-dom/check.mjs
+
+# Independent ordinary full Chrome multiprocess verification
+node examples/date-picker-dom/check.mjs
+node examples/calendar-dom/check.mjs

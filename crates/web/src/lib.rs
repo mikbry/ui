@@ -68,6 +68,7 @@ pub mod calendar;
 pub mod canvas;
 pub mod carousel;
 pub mod components;
+pub mod date_picker;
 pub mod dropdown;
 pub mod high_level;
 pub mod live_update;
