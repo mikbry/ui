@@ -970,7 +970,21 @@ impl Renderer {
         let color_flags = adapter
             .get_texture_format_features(INTERMEDIATE_FORMAT)
             .flags;
-        let sample_count = pick_sample_count(color_flags, MSAA_SAMPLE_COUNT_PREF);
+        // #533 review round 6: `disabled_layer_msaa.wgsl`'s two entry
+        // points both declare `@builtin(sample_index)`, which requires the
+        // adapter's own `MULTISAMPLED_SHADING` downlevel flag — see
+        // `pick_sample_count`'s own doc for why the whole renderer's
+        // `sample_count` is gated on it rather than giving the disabled-
+        // layer compositor alone a separate fallback path.
+        let supports_per_sample_shading = adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING);
+        let sample_count = pick_sample_count(
+            color_flags,
+            MSAA_SAMPLE_COUNT_PREF,
+            supports_per_sample_shading,
+        );
         eprintln!(
             "mikui-wgpu: MSAA sample_count={sample_count} (preferred={MSAA_SAMPLE_COUNT_PREF}) \
              on {INTERMEDIATE_FORMAT:?}"
@@ -1762,6 +1776,17 @@ impl Renderer {
             ));
         }
 
+        // #533 review round 6 (Finding 2): drop every off-screen
+        // `PushLayer`/`Backdrop` span before the dispatch loop below ever
+        // sees it — see `cull_offscreen_layers_and_backdrops`'s own doc.
+        let lane_draws = cull_offscreen_layers_and_backdrops(
+            lane_draws,
+            device_pixel_ratio,
+            device_pixel_ratio_y,
+            self.config.width,
+            self.config.height,
+        );
+
         {
             // UI/bitmap/Slug lanes composite into the linear intermediate. With
             // MSAA active the multisampled attachment resolves into the linear
@@ -2062,6 +2087,18 @@ fn draw_pass_segment(
     target_width: u32,
     target_height: u32,
 ) {
+    // #533 review round 6 same-class check: an empty segment between two
+    // adjacent `Backdrop`/`PushLayer` boundaries (e.g. two disabled
+    // buttons right next to each other, nothing else drawn between them)
+    // used to still open a full render pass here — a Load/Store with no
+    // draws in it, plus (under MSAA) a real resolve-on-store against the
+    // live attachment — purely to do nothing. Only safe to skip once
+    // something has *already* cleared this target this frame (`*cleared`):
+    // the very first segment still must run even with zero draws, because
+    // that pass is what performs the clear.
+    if draws.is_empty() && *cleared {
+        return;
+    }
     let load = if *cleared {
         wgpu::LoadOp::Load
     } else {
@@ -2518,7 +2555,8 @@ pub(crate) fn resolved_scissor(
 /// `Backdrop`'s own rounded-rect composite geometry) is a plain fullscreen
 /// triangle with no shape of its own to stay within: the layer's per-pixel
 /// alpha already makes the composite a no-op everywhere outside the
-/// widget's real footprint (see `disabled_layer.wgsl`'s own doc, and
+/// widget's real footprint (see `disabled_layer_1x.wgsl`/
+/// `disabled_layer_msaa.wgsl`'s own docs, and
 /// `disabled_layer::tests::gpu::composite_is_a_no_op_where_the_layer_is_fully_transparent`),
 /// so skipping this intersection would still be *correct*, just wasteful —
 /// recomputing the whole viewport's worth of pixels for every disabled
@@ -2654,6 +2692,105 @@ fn layer_scissor(
     };
     let ancestor = clip.unwrap_or_else(|| PhysEdges::full_target(target_width, target_height));
     padded.intersect(ancestor).to_clip_box()
+}
+
+/// Drop every `LaneDraw::PushLayer..=PopLayer` span (the markers *and*
+/// everything between them) whose own [`layer_scissor`] is already empty,
+/// and every `LaneDraw::Backdrop` whose own [`resolved_scissor`] is already
+/// empty — run once, before [`Renderer::render`]'s own dispatch loop ever
+/// sees `lane_draws` (#533 review round 6, Finding 2).
+///
+/// Before this ran, a fully off-screen disabled widget (e.g. inside a
+/// `ScrollArea`, scrolled out of view) still cost a full round trip through
+/// the dispatch loop's `PushLayer` arm: flush the main segment, lazily
+/// allocate-or-reuse the compositor's scratch texture, clear it, render the
+/// layer's children into it, snapshot the backdrop, and composite — all of
+/// it discarded the instant the composite's own scissor rect (computed
+/// *after* all of that) turned out to be empty. A scroll area full of such
+/// buttons repeated the whole cost once per button, every frame. Culling
+/// the span here, before any of that machinery runs, means an off-screen
+/// disabled widget costs nothing at all: [`DisabledLayerCompositor::ensure_layer_target`]/
+/// [`DisabledLayerCompositor::ensure_backdrop_snapshot`] are never even
+/// called for it (so a `ScrollArea` where *every* disabled button starts
+/// off-screen never allocates the compositor's scratch textures at all —
+/// this composes with #533 review round 5's own lazy-allocation fix rather
+/// than duplicating it).
+///
+/// Uses the *exact* [`layer_scissor`]/[`resolved_scissor`] call, with the
+/// *exact* arguments, the dispatch loop's own `PushLayer`/`Backdrop` arms
+/// use for their own composite draws — so this cull decision and that
+/// composite decision can never disagree: a span this function keeps is
+/// always one the dispatch loop goes on to actually composite, and a span
+/// it drops is always one the dispatch loop would have skipped compositing
+/// anyway. Both arms keep their own `if let Some(scissor) = ...` check
+/// after this runs (not relying on this function alone) — defense in
+/// depth, at effectively no cost, against the two ever drifting apart.
+///
+/// Every [`LaneDraw`] is self-contained (its own clip/mask/transform is
+/// already baked in at push time), so removing a span has no effect on
+/// anything before or after it in the stream — this is a pure prefix step,
+/// not a rewrite of the dispatch loop's own logic, which is why it can run
+/// (and be tested) on its own, without a live GPU.
+#[cfg(not(target_arch = "wasm32"))]
+fn cull_offscreen_layers_and_backdrops(
+    lane_draws: Vec<LaneDraw>,
+    device_pixel_ratio_x: f32,
+    device_pixel_ratio_y: f32,
+    target_width: u32,
+    target_height: u32,
+) -> Vec<LaneDraw> {
+    let mut keep = vec![true; lane_draws.len()];
+    let mut i = 0usize;
+    while i < lane_draws.len() {
+        match &lane_draws[i] {
+            LaneDraw::Backdrop(_, clip, _) => {
+                if resolved_scissor(*clip, target_width, target_height).is_none() {
+                    keep[i] = false;
+                }
+                i += 1;
+            }
+            LaneDraw::PushLayer(rect, clip) => {
+                // Same pairing search the dispatch loop's own `PushLayer`
+                // arm does — see that arm's own comment for why the very
+                // next `PopLayer` is always the match.
+                let children_start = i + 1;
+                let children_end = lane_draws[children_start..]
+                    .iter()
+                    .position(|d| matches!(d, LaneDraw::PopLayer))
+                    .map(|offset| children_start + offset)
+                    .expect(
+                        "every LaneDraw::PushLayer must have a matching \
+                         LaneDraw::PopLayer (#533: Scene::push_layer/pop_layer \
+                         are always pushed in pairs)",
+                    );
+                if layer_scissor(
+                    *rect,
+                    *clip,
+                    device_pixel_ratio_x,
+                    device_pixel_ratio_y,
+                    target_width,
+                    target_height,
+                )
+                .is_none()
+                {
+                    for slot in keep.iter_mut().take(children_end + 1).skip(i) {
+                        *slot = false;
+                    }
+                }
+                i = children_end + 1;
+            }
+            LaneDraw::PopLayer => unreachable!(
+                "every LaneDraw::PopLayer is consumed by its own PushLayer's \
+                 handling above, never visited on its own"
+            ),
+            _ => i += 1,
+        }
+    }
+    lane_draws
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(draw, keep)| keep.then_some(draw))
+        .collect()
 }
 
 /// Collect the [`PlacedSlugGlyph`]s carried by a primitive slice, in order.
@@ -3029,9 +3166,35 @@ fn clamp_resize(width: u32, height: u32) -> Option<(u32, u32)> {
 /// pass has no depth attachment so only the color format matters — the
 /// reference also probes the depth format because its scene pass binds
 /// depth in the same pipeline.
+///
+/// `supports_per_sample_shading` (#533 review round 6) forces `1` as well,
+/// regardless of what the color format advertises: it's the adapter's own
+/// `wgpu::DownlevelFlags::MULTISAMPLED_SHADING` bit (`@builtin(sample_index)`
+/// as a shader *input*, which `disabled_layer_msaa.wgsl`'s two entry points
+/// both declare — see that file's own top doc for why `MULTISAMPLED_SHADING`
+/// specifically is the relevant capability, not multisampling in general).
+/// Gating the renderer's *whole* `sample_count` on it here, rather than
+/// giving `DisabledLayerCompositor` its own separate fallback path while the
+/// rest of the renderer stays multisampled, was a deliberate choice
+/// (#533 review round 6 decision): the latter needs real-but-unjustified
+/// extra plumbing (the layer's own children would need to render into a
+/// multisampled attachment then *resolve* into a 1x one just for this one
+/// compositor, while every other lane keeps using the adapter's real
+/// multisampled attachment directly) and would complicate round 5's
+/// `WalkOptions::supports_disabled_layers` contract (whether a layer marker
+/// gets emitted at all must not also depend on *how* this one compositor
+/// happens to be degrading under MSAA). An adapter lacking this capability
+/// (GLES below 3.2, or Vulkan without `sampleRateShading`) loses MSAA
+/// renderer-wide instead — a visible but honest trade: no silent per-widget
+/// AA-quality difference depending on whether a button happens to be
+/// disabled.
 #[cfg(not(target_arch = "wasm32"))]
-fn pick_sample_count(color_flags: wgpu::TextureFormatFeatureFlags, preferred: u32) -> u32 {
-    if preferred <= 1 {
+fn pick_sample_count(
+    color_flags: wgpu::TextureFormatFeatureFlags,
+    preferred: u32,
+    supports_per_sample_shading: bool,
+) -> u32 {
+    if preferred <= 1 || !supports_per_sample_shading {
         return 1;
     }
     if color_flags.sample_count_supported(preferred) {
@@ -4263,17 +4426,116 @@ mod tests {
         assert_eq!(
             pick_sample_count(
                 wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4,
-                MSAA_SAMPLE_COUNT_PREF
+                MSAA_SAMPLE_COUNT_PREF,
+                true,
             ),
             4
         );
         assert_eq!(
             pick_sample_count(
                 wgpu::TextureFormatFeatureFlags::empty(),
-                MSAA_SAMPLE_COUNT_PREF
+                MSAA_SAMPLE_COUNT_PREF,
+                true,
             ),
             1
         );
+    }
+
+    fn offscreen_backdrop() -> Backdrop {
+        Backdrop {
+            rect: Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(10.0, 10.0)),
+            corner_radii: CornerRadii::all(0.0),
+            blur_radius: 4.0,
+            tint: crate::Color::rgba(0.0, 0.0, 0.0, 0.0),
+        }
+    }
+
+    #[test]
+    fn cull_offscreen_layers_and_backdrops_removes_a_push_layer_span_whose_scissor_is_empty() {
+        // #533 review round 6, Finding 2: a widget entirely outside the
+        // target (e.g. scrolled off-screen) must be dropped — markers and
+        // children both — not merely left for the dispatch loop to notice
+        // after already paying for the layer render.
+        let offscreen_rect = Rect::new(
+            crate::Point::new(10_000.0, 10_000.0),
+            crate::Size::new(50.0, 50.0),
+        );
+        let lane_draws = vec![
+            LaneDraw::PushLayer(offscreen_rect, None),
+            LaneDraw::Backdrop(offscreen_backdrop(), None, empty_clip_mask()),
+            LaneDraw::PopLayer,
+        ];
+        let culled = cull_offscreen_layers_and_backdrops(lane_draws, 1.0, 1.0, 100, 100);
+        assert!(
+            culled.is_empty(),
+            "an off-screen PushLayer span's markers and children must all be dropped"
+        );
+    }
+
+    #[test]
+    fn cull_offscreen_layers_and_backdrops_keeps_an_onscreen_push_layer_span_untouched() {
+        let onscreen_rect = Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(20.0, 20.0));
+        let lane_draws = vec![
+            LaneDraw::PushLayer(onscreen_rect, None),
+            LaneDraw::Backdrop(offscreen_backdrop(), None, empty_clip_mask()),
+            LaneDraw::PopLayer,
+        ];
+        let original_len = lane_draws.len();
+        let culled = cull_offscreen_layers_and_backdrops(lane_draws, 1.0, 1.0, 100, 100);
+        assert_eq!(
+            culled.len(),
+            original_len,
+            "an on-screen PushLayer span (and its children, untouched) must survive whole"
+        );
+    }
+
+    #[test]
+    fn cull_offscreen_layers_and_backdrops_removes_a_standalone_backdrop_whose_scissor_is_empty() {
+        // Not inside any layer span — #533 review round 6's "same class"
+        // sweep: the plain `Backdrop` lane has the identical shape (flush,
+        // then check a scissor before the expensive composite), so it is
+        // culled by the exact same pass rather than left as a separate,
+        // unculled special case.
+        let lane_draws = vec![LaneDraw::Backdrop(
+            offscreen_backdrop(),
+            Some(PhysEdges::EMPTY),
+            empty_clip_mask(),
+        )];
+        let culled = cull_offscreen_layers_and_backdrops(lane_draws, 1.0, 1.0, 100, 100);
+        assert!(
+            culled.is_empty(),
+            "a Backdrop whose own clip has already narrowed to nothing must be dropped"
+        );
+    }
+
+    #[test]
+    fn cull_offscreen_layers_and_backdrops_preserves_order_of_surviving_entries() {
+        let offscreen_rect = Rect::new(
+            crate::Point::new(10_000.0, 10_000.0),
+            crate::Size::new(50.0, 50.0),
+        );
+        let onscreen_rect = Rect::new(crate::Point::new(5.0, 5.0), crate::Size::new(10.0, 10.0));
+        let lane_draws = vec![
+            LaneDraw::Backdrop(offscreen_backdrop(), None, empty_clip_mask()), // kept (clip None → full target)
+            LaneDraw::PushLayer(offscreen_rect, None),                         // dropped
+            LaneDraw::PopLayer,
+            LaneDraw::PushLayer(onscreen_rect, None), // kept
+            LaneDraw::PopLayer,
+            LaneDraw::Backdrop(
+                offscreen_backdrop(),
+                Some(PhysEdges::EMPTY),
+                empty_clip_mask(),
+            ), // dropped
+        ];
+        let culled = cull_offscreen_layers_and_backdrops(lane_draws, 1.0, 1.0, 100, 100);
+        assert_eq!(
+            culled.len(),
+            3,
+            "exactly the two kept markers + one kept Backdrop"
+        );
+        assert!(matches!(culled[0], LaneDraw::Backdrop(_, None, _)));
+        assert!(matches!(culled[1], LaneDraw::PushLayer(_, None)));
+        assert!(matches!(culled[2], LaneDraw::PopLayer));
     }
 
     #[test]
@@ -4314,26 +4576,38 @@ mod tests {
     #[test]
     fn sample_count_picks_preferred_when_color_format_supports_it() {
         let flags = wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4;
-        assert_eq!(pick_sample_count(flags, 4), 4);
+        assert_eq!(pick_sample_count(flags, 4, true), 4);
     }
 
     #[test]
     fn sample_count_falls_back_to_one_when_color_format_lacks_support() {
         let flags = wgpu::TextureFormatFeatureFlags::empty();
-        assert_eq!(pick_sample_count(flags, 4), 1);
+        assert_eq!(pick_sample_count(flags, 4, true), 1);
     }
 
     #[test]
     fn sample_count_returns_one_when_preferred_is_one_or_zero() {
         let flags = wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4;
-        assert_eq!(pick_sample_count(flags, 1), 1);
-        assert_eq!(pick_sample_count(flags, 0), 1);
+        assert_eq!(pick_sample_count(flags, 1, true), 1);
+        assert_eq!(pick_sample_count(flags, 0, true), 1);
     }
 
     #[test]
     fn sample_count_falls_back_when_preferred_is_unsupported_higher_count() {
         let flags = wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4;
-        assert_eq!(pick_sample_count(flags, 8), 1);
+        assert_eq!(pick_sample_count(flags, 8, true), 1);
+    }
+
+    #[test]
+    fn sample_count_falls_back_to_one_when_adapter_lacks_per_sample_shading() {
+        // #533 review round 6: even a color format that happily advertises
+        // 4x MSAA must not get it if the adapter can't run
+        // `disabled_layer_msaa.wgsl`'s `@builtin(sample_index)` entry
+        // points — creating that shader module at all would fail on such
+        // an adapter (see `pick_sample_count`'s own doc for why the whole
+        // renderer degrades, not just the disabled-layer compositor).
+        let flags = wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4;
+        assert_eq!(pick_sample_count(flags, 4, false), 1);
     }
 
     #[test]

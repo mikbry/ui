@@ -1,8 +1,8 @@
 //! Offscreen-layer-compositing GPU resources behind `Primitive::PushLayer`/
 //! `Primitive::PopLayer` (#533) — see this module's own doc comment in
 //! `render::mod`'s `mod disabled_layer;` declaration, and
-//! `disabled_layer.wgsl`'s own doc, for the full "why" and the composite
-//! math. This file owns only the GPU resources and the final composite
+//! `disabled_layer_1x.wgsl`/`disabled_layer_msaa.wgsl`'s own top docs, for
+//! the full "why" and the composite math. This file owns only the GPU resources and the final composite
 //! draw; rendering the layer's own children into [`DisabledLayerCompositor::layer_view`]
 //! happens in [`super::Renderer::render`]'s own dispatch loop, via the
 //! ordinary [`super::draw_pass_segment`] every other lane already uses —
@@ -13,7 +13,7 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 /// A scissor rect's own top-left corner, uploaded as a tiny per-call uniform
-/// — see `disabled_layer.wgsl`'s own `ScissorOrigin` doc for why both the
+/// — see `disabled_layer_msaa.wgsl`'s own `ScissorOrigin` doc for why both the
 /// backdrop-copy pass and the main MSAA composite pass need it. A *fresh*
 /// buffer every call (#533 review round 5 advisor note): reusing one buffer
 /// and `queue.write_buffer`-ing a new origin into it per call would be a
@@ -47,7 +47,7 @@ struct BackdropSnapshotMsaa {
 pub(crate) struct DisabledLayerCompositor {
     format: wgpu::TextureFormat,
     composite_pipeline: wgpu::RenderPipeline,
-    /// Either [`disabled_layer.wgsl`]'s `fs_composite_1x`-compatible layout
+    /// Either [`disabled_layer_1x.wgsl`]'s `fs_composite_1x`-compatible layout
     /// (binds `layer_tex`/`backdrop_tex`/`tex_sampler`) or its
     /// `fs_composite_msaa`-compatible one (binds `layer_tex_ms`/
     /// `backdrop_tex_ms`/`composite_origin`) — never both, chosen once in
@@ -130,15 +130,44 @@ impl DisabledLayerCompositor {
         height: u32,
         sample_count: u32,
     ) -> Self {
+        // #533 review round 6: two *separate* shader modules, not two entry
+        // points in one (which is what these were through round 5) — only
+        // the one matching `sample_count` is ever created. `naga`/
+        // `wgpu-core` validate a whole module, every entry point in it,
+        // against the device's capabilities at `create_shader_module` time,
+        // before any pipeline picks one entry point out of it. The MSAA
+        // module's two entry points both declare `@builtin(sample_index)`,
+        // which needs the adapter's `MULTISAMPLED_SHADING` downlevel flag
+        // (see `disabled_layer_msaa.wgsl`'s own top doc) — building one
+        // module containing both the 1x and MSAA entry points unconditionally
+        // meant creating *that* module could fail validation outright on an
+        // adapter lacking the capability, refusing to start the native
+        // renderer even when `sample_count <= 1` (no MSAA in use at all) or
+        // the scene had no disabled widget in it. `Renderer::new` already
+        // forces `sample_count` to `1` for such an adapter (see
+        // `pick_sample_count`'s own doc), so this module choice and that
+        // one agree by construction: this branch never needs to handle
+        // "MSAA requested but unsupported" as a case of its own.
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("mikui-wgpu Disabled Layer Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("disabled_layer.wgsl").into()),
+            label: Some(if sample_count <= 1 {
+                "mikui-wgpu Disabled Layer Shader (1x)"
+            } else {
+                "mikui-wgpu Disabled Layer Shader (MSAA)"
+            }),
+            source: wgpu::ShaderSource::Wgsl(
+                if sample_count <= 1 {
+                    include_str!("disabled_layer_1x.wgsl")
+                } else {
+                    include_str!("disabled_layer_msaa.wgsl")
+                }
+                .into(),
+            ),
         });
-        // #533 review round 4: which of `disabled_layer.wgsl`'s two entry
-        // points this instance uses is fixed forever at construction, by
-        // `sample_count` — never a per-draw choice — so only the one
-        // matching bind group layout/entry point is ever built, not both.
-        // See `fs_composite_msaa`'s own doc for why the MSAA case needs a
+        // Which of the two modules' entry points this instance uses is
+        // fixed forever at construction, by `sample_count` — never a
+        // per-draw choice — so only the one matching bind group
+        // layout/entry point is ever built, not both. See
+        // `fs_composite_msaa`'s own doc for why the MSAA case needs a
         // structurally different binding (the *raw*, unresolved attachment,
         // read with `textureLoad`, not `textureSample`) rather than just a
         // different shader body against the same bindings.
@@ -198,7 +227,7 @@ impl DisabledLayerCompositor {
                     },
                     // #533 review round 5: the per-sample backdrop snapshot
                     // (`backdrop_tex_ms`) and the scissor origin uniform it's
-                    // read through — see `disabled_layer.wgsl`'s own doc.
+                    // read through — see `disabled_layer_msaa.wgsl`'s own doc.
                     wgpu::BindGroupLayoutEntry {
                         binding: 4,
                         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -258,7 +287,7 @@ impl DisabledLayerCompositor {
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
                     // This fragment fully determines the output pixel
-                    // (`disabled_layer.wgsl`'s own doc) — it must replace
+                    // (`disabled_layer_1x.wgsl`/`disabled_layer_msaa.wgsl`'s own doc) — it must replace
                     // the destination, never blend over it.
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
@@ -500,7 +529,8 @@ impl DisabledLayerCompositor {
 
     /// Composite [`Self::layer_view`]/[`Self::layer_msaa_view`] — already
     /// holding the layer's own children at their real *enabled* colors,
-    /// premultiplied by construction (see `disabled_layer.wgsl`'s own doc)
+    /// premultiplied by construction (see `disabled_layer_1x.wgsl`/
+    /// `disabled_layer_msaa.wgsl`'s own docs)
     /// — over whatever `draw_target` already holds, writing the result
     /// back into it (resolving into `resolve_target` under MSAA), scissored
     /// to `scissor`. The caller must have already called
@@ -870,17 +900,89 @@ fn create_backdrop_snapshot_msaa(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn disabled_layer_wgsl_parses_and_validates() {
+    fn disabled_layer_1x_wgsl_parses_and_validates() {
         use wgpu::naga;
-        let module = naga::front::wgsl::parse_str(include_str!("disabled_layer.wgsl"))
-            .expect("disabled_layer.wgsl must parse");
+        let module = naga::front::wgsl::parse_str(include_str!("disabled_layer_1x.wgsl"))
+            .expect("disabled_layer_1x.wgsl must parse");
         let mut validator = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
         );
         validator
             .validate(&module)
-            .expect("disabled_layer.wgsl must pass naga validation");
+            .expect("disabled_layer_1x.wgsl must pass naga validation");
+    }
+
+    #[test]
+    fn disabled_layer_msaa_wgsl_parses_and_validates() {
+        use wgpu::naga;
+        let module = naga::front::wgsl::parse_str(include_str!("disabled_layer_msaa.wgsl"))
+            .expect("disabled_layer_msaa.wgsl must parse");
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        validator
+            .validate(&module)
+            .expect("disabled_layer_msaa.wgsl must pass naga validation");
+    }
+
+    /// #533 review round 6: the whole point of splitting the MSAA entry
+    /// points into their own module is that an adapter lacking
+    /// `wgpu::DownlevelFlags::MULTISAMPLED_SHADING` (which `wgpu-core`'s own
+    /// `wgpu-naga-bridge` crate maps straight onto
+    /// `naga::valid::Capabilities::MULTISAMPLED_SHADING` — confirmed by
+    /// reading that crate's `features_to_naga_capabilities`) can still
+    /// create `disabled_layer_1x.wgsl` even though it can never create
+    /// `disabled_layer_msaa.wgsl`. This test proves both halves of that
+    /// claim directly against the real `naga` validator, rather than
+    /// trusting the reasoning: without the capability, the MSAA module
+    /// must fail and the 1x module must still succeed; with it (every
+    /// other test above already covers this case, but asserting it here
+    /// too keeps this one test self-contained), the MSAA module succeeds
+    /// as well. If this test ever started passing with a monolithic
+    /// single-module shader, that would mean the module split had been
+    /// silently reverted — which is exactly the regression this guards.
+    #[test]
+    fn disabled_layer_msaa_wgsl_needs_multisampled_shading_but_1x_wgsl_does_not() {
+        use wgpu::naga;
+        let without_sample_rate_shading =
+            naga::valid::Capabilities::all() - naga::valid::Capabilities::MULTISAMPLED_SHADING;
+
+        let msaa_module = naga::front::wgsl::parse_str(include_str!("disabled_layer_msaa.wgsl"))
+            .expect("disabled_layer_msaa.wgsl must parse");
+        assert!(
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                without_sample_rate_shading
+            )
+            .validate(&msaa_module)
+            .is_err(),
+            "disabled_layer_msaa.wgsl declares @builtin(sample_index) and must be rejected \
+             without MULTISAMPLED_SHADING — if this passes, the test itself is vacuous"
+        );
+        assert!(
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all()
+            )
+            .validate(&msaa_module)
+            .is_ok(),
+            "disabled_layer_msaa.wgsl must still validate with the full capability set"
+        );
+
+        let the_1x_module = naga::front::wgsl::parse_str(include_str!("disabled_layer_1x.wgsl"))
+            .expect("disabled_layer_1x.wgsl must parse");
+        assert!(
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                without_sample_rate_shading
+            )
+            .validate(&the_1x_module)
+            .is_ok(),
+            "disabled_layer_1x.wgsl must validate even without MULTISAMPLED_SHADING — this is \
+             the whole point of the round 6 module split (#533 review round 6, Finding 1)"
+        );
     }
 
     #[cfg(feature = "gpu-tests")]
@@ -944,12 +1046,12 @@ mod tests {
         /// as the correct one — neither pins a numeric value, so neither
         /// would catch that kind of regression (caught here only by hand-
         /// deriving an expected value against the real two-stage model —
-        /// see `disabled_layer.wgsl`'s own doc). This test pins that
+        /// see `disabled_layer_1x.wgsl`'s own doc). This test pins that
         /// value: a half-alpha white layer (premultiplied `{0.5, 0.5,
         /// 0.5, 0.5}`, the shape a real straight-alpha-over-transparent
         /// UI draw leaves behind) over an opaque black backdrop.
         ///
-        /// Hand-derived expected value, matching `disabled_layer.wgsl`'s
+        /// Hand-derived expected value, matching `disabled_layer_1x.wgsl`'s
         /// `fs_composite_1x`/`composite_sample` exactly: `enabled_lin = layer.rgb +
         /// backdrop_lin*(1-layer.a) = 0.5 + 0*0.5 = 0.5`; `mixed_srgb =
         /// mix(linear_to_srgb(0), linear_to_srgb(0.5), 0.5) ≈
@@ -1641,7 +1743,7 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
         }
 
         /// #533 review round 2: pins exactly the failure
-        /// `disabled_layer.wgsl`'s `fs_composite_msaa` doc now describes —
+        /// `disabled_layer_msaa.wgsl`'s `fs_composite_msaa` doc now describes —
         /// compositing a fully transparent layer must leave *every* MSAA
         /// sample of the live attachment untouched, not just leave the
         /// sample average looking right by coincidence.
@@ -1759,7 +1861,7 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
         /// that token actually resolves to, and hand-derives the expected
         /// composite byte from it with the same CPU-side
         /// `srgb_to_linear`/`linear_to_srgb` this crate's own GPU shader
-        /// mirrors in WGSL (see `disabled_layer.wgsl`'s own doc), rather
+        /// mirrors in WGSL (see `disabled_layer_msaa.wgsl`'s own doc), rather
         /// than pinning a byte value that would silently stop meaning
         /// anything once the token's exact hue/alpha drifted.
         #[test]
@@ -1872,7 +1974,8 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
 
             let after = resolve_and_read(host.device(), host.queue(), &draw_view, format, size);
 
-            // Same two-step formula `disabled_layer.wgsl`'s `composite_sample`
+            // Same two-step formula `disabled_layer_1x.wgsl`/`disabled_layer_msaa.wgsl`'s
+            // `composite_sample`
             // applies on the GPU: `enabled_lin = layer.rgb + backdrop*(1 -
             // layer.a)`. #533 review round 5: the backdrop here is the
             // *green* `draw_view` was pre-cleared to above (the real,
@@ -1911,7 +2014,7 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
         /// == 1` discards, leaving those two samples at whatever the
         /// attachment already held (same `@builtin(sample_index)`
         /// per-invocation mechanism [`draw_sample_pattern`] and
-        /// `disabled_layer.wgsl`'s own `fs_composite_msaa` both rely on).
+        /// `disabled_layer_msaa.wgsl`'s own `fs_composite_msaa` both rely on).
         /// `load` controls whether this draw clears first (`true`, for
         /// building the layer's own selective-coverage content from
         /// nothing) or loads the attachment's existing content (`false`,
@@ -2032,7 +2135,7 @@ fn fs_samples_2_3_only(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32
         /// pixel still replaced every sample uniformly with one resolved-
         /// average color. Round 3's own attempted fix (`round(layer.a *
         /// SAMPLE_COUNT)` turned into a `sample_mask`) was itself wrong —
-        /// see `disabled_layer.wgsl`'s `fs_composite_msaa` doc for why —
+        /// see `disabled_layer_msaa.wgsl`'s `fs_composite_msaa` doc for why —
         /// and is replaced here by reading the *raw* MSAA attachment
         /// directly, per sample, never resolving at all.
         ///
@@ -2435,8 +2538,8 @@ fn fs_solid_color() -> @location(0) vec4<f32> {{
         /// backdrop enters the composite formula only through the final
         /// 50% group-opacity mix, never the first (`enabled_lin`) step,
         /// keeping the hand-derivation in one place. Hand-derived per the
-        /// same two-step `composite_sample` formula `disabled_layer.wgsl`
-        /// documents:
+        /// same two-step `composite_sample` formula `disabled_layer_1x.wgsl`/
+        /// `disabled_layer_msaa.wgsl` document:
         ///
         /// - Per-sample-correct: a red sample composites to
         ///   `srgb_to_linear(mix(linear_to_srgb((1,0,0)), linear_to_srgb((1,1,1)), 0.5))`
