@@ -1100,6 +1100,10 @@ mod tests {
                         ConformanceInteractionState {
                             hovered_node: hovered.then_some(button_id),
                             armed_node: armed.then_some(button_id),
+                            // This test pins literal CSS utility alpha, so
+                            // use the browser canvas target. Native Linear
+                            // calibration is covered by GPU pixel tests.
+                            blend_space: BlendSpace::SrgbDirect,
                             ..ConformanceInteractionState::default()
                         },
                     );
