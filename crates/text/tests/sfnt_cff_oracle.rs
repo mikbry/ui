@@ -185,6 +185,30 @@ fn cid_glyph_without_a_subfont_mapping_is_malformed() {
 }
 
 #[test]
+fn cid_fd_select_cannot_read_the_adjacent_charstrings_index() {
+    let mut bytes = CID.to_vec();
+    let face = SfntFace::parse(Arc::from(CID), 0).unwrap();
+    assert!(face.glyph_outline(10).is_ok());
+
+    // The fixture's format 0 FDSelect ends exactly where the 11-entry
+    // CharStrings INDEX begins. Advance its start by one byte and move the
+    // format byte with it, leaving room for only 10 of the 11 selectors.
+    let offset = &mut bytes[0x0bd1..0x0bd5];
+    assert_eq!(offset, &[0xf8, 0x2d, 12, 37]);
+    offset[1] += 1;
+    assert_eq!(&bytes[0x0d15..0x0d18], &[0, 1, 3]);
+    bytes[0x0d16] = 0;
+    // The high byte of the CharStrings count would pass as subfont 0.
+    assert_eq!(&bytes[0x0d21..0x0d23], &[0, 11]);
+
+    let face = SfntFace::parse(Arc::from(bytes), 0).unwrap();
+    assert_eq!(
+        face.glyph_outline(10),
+        Err(SfntError::Malformed("CFF FDSelect"))
+    );
+}
+
+#[test]
 fn cff_fractional_coordinates_match_oracle_across_em_sizes() {
     let fixtures: [(u16, &[u8]); 3] = [
         (100, include_bytes!("fixtures/cff/MikuiFractional-100.otf")),

@@ -1,9 +1,12 @@
 //! Adapter from Skrifa's CFF outlines to the quadratic glyph contract.
 
+use std::ops::Range;
+
 use skrifa::charmap::MappingIndex;
+use skrifa::raw::ps::cff::charset::CustomCharset;
 use skrifa::raw::ps::cff::dict::{self, Entry};
 use skrifa::raw::ps::cff::fd_select::FdSelect;
-use skrifa::raw::ps::cff::v1::Cff;
+use skrifa::raw::ps::cff::v1::{Cff, Index};
 use skrifa::raw::ps::cff::CffFontRef;
 use skrifa::raw::ps::cs::{CommandSink, NopFilterSink};
 use skrifa::raw::ps::transform::Transform;
@@ -97,22 +100,144 @@ const MALFORMED_FD_SELECT: SfntError = SfntError::Malformed("CFF FDSelect");
 
 fn validate_cid_fd_select(cff: &CffFontRef<'_>) -> Result<(), SfntError> {
     // Skrifa falls back to subfont 0 if its FDSelect parser rejects the table.
-    // Read the offset from the same Top DICT to validate the table explicitly.
+    // Its parser receives the whole CFF suffix, so bound FDSelect before reading it.
     let data = cff.data();
     let cff_table = Cff::read(data.into()).map_err(|_| MALFORMED_FD_SELECT)?;
-    let top_dict = cff_table
-        .top_dicts()
-        .get(0)
-        .map_err(|_| MALFORMED_FD_SELECT)?;
-    let offset = dict::entries(top_dict, None)
-        .filter_map(|entry| match entry {
-            Ok(Entry::FdSelectOffset(offset)) => Some(offset),
-            _ => None,
-        })
-        .last()
-        .ok_or(MALFORMED_FD_SELECT)?;
-    let fd_select = data.get(offset..).ok_or(MALFORMED_FD_SELECT)?;
-    validate_fd_select(fd_select, cff.num_glyphs(), cff.num_subfonts())
+    let top_dicts = cff_table.top_dicts();
+    let top_dict = top_dicts.get(0).map_err(|_| MALFORMED_FD_SELECT)?;
+    let (mut selector, mut charstrings, mut fd_array, mut charset, mut private) =
+        (None, None, None, None, None);
+    for entry in dict::entries(top_dict, None).flatten() {
+        match entry {
+            Entry::FdSelectOffset(offset) => selector = Some(offset),
+            Entry::CharstringsOffset(offset) => charstrings = Some(offset),
+            Entry::FdArrayOffset(offset) => fd_array = Some(offset),
+            Entry::Charset(offset) => charset = Some(offset),
+            Entry::PrivateDictRange(range) => private = Some(range),
+            _ => {}
+        }
+    }
+
+    let start = selector.ok_or(MALFORMED_FD_SELECT)?;
+    let mut end = data.len();
+    // Structures can be stored in different orders. Reject a selector that
+    // starts inside one, and stop at the nearest structure after it.
+    let mut bound = |range: Range<usize>| {
+        data.get(range.clone()).ok_or(MALFORMED_FD_SELECT)?;
+        if range.contains(&start) {
+            return Err(MALFORMED_FD_SELECT);
+        }
+        if !range.is_empty() && range.start > start {
+            end = end.min(range.start);
+        }
+        Ok(())
+    };
+
+    let mut prefix_end = cff_table.header().trailing_data_byte_range().start;
+    for index in [
+        cff_table.names(),
+        top_dicts,
+        cff_table.strings(),
+        cff_table.global_subrs(),
+    ] {
+        prefix_end = index_extent(data, prefix_end, &index)?.end;
+    }
+    bound(0..prefix_end)?;
+
+    let (charstrings, _) = cff_index(data, charstrings.ok_or(MALFORMED_FD_SELECT)?)?;
+    let (fd_array, font_dicts) = cff_index(data, fd_array.ok_or(MALFORMED_FD_SELECT)?)?;
+    bound(charstrings)?;
+    bound(fd_array)?;
+    if let Some(offset) = charset.filter(|&offset| offset > 2) {
+        bound(charset_extent(data, offset, cff.num_glyphs())?)?;
+    }
+    for id in 0..font_dicts.count() {
+        let font_dict = font_dicts
+            .get(usize::from(id))
+            .map_err(|_| MALFORMED_FD_SELECT)?;
+        if let Some(range) = dict::entries(font_dict, None)
+            .flatten()
+            .filter_map(|entry| match entry {
+                Entry::PrivateDictRange(range) => Some(range),
+                _ => None,
+            })
+            .last()
+        {
+            let dict = data.get(range.clone()).ok_or(MALFORMED_FD_SELECT)?;
+            bound(range.clone())?;
+            if let Some(relative) = dict::entries(dict, None)
+                .flatten()
+                .filter_map(|entry| match entry {
+                    Entry::SubrsOffset(offset) => Some(offset),
+                    _ => None,
+                })
+                .last()
+            {
+                let offset = range
+                    .start
+                    .checked_add(relative)
+                    .ok_or(MALFORMED_FD_SELECT)?;
+                bound(cff_index(data, offset)?.0)?;
+            }
+        }
+    }
+    if let Some(range) = private {
+        bound(range)?;
+    }
+
+    let selector = data.get(start..end).ok_or(MALFORMED_FD_SELECT)?;
+    validate_fd_select(selector, cff.num_glyphs(), cff.num_subfonts())
+}
+
+fn cff_index(data: &[u8], start: usize) -> Result<(Range<usize>, Index<'_>), SfntError> {
+    let suffix = data.get(start..).ok_or(MALFORMED_FD_SELECT)?;
+    let index = Index::read(suffix.into()).map_err(|_| MALFORMED_FD_SELECT)?;
+    Ok((index_extent(data, start, &index)?, index))
+}
+
+fn index_extent(data: &[u8], start: usize, index: &Index<'_>) -> Result<Range<usize>, SfntError> {
+    if let Some(last) = usize::from(index.count()).checked_sub(1) {
+        index.get(last).map_err(|_| MALFORMED_FD_SELECT)?;
+    }
+    let size = index.size_in_bytes().map_err(|_| MALFORMED_FD_SELECT)?;
+    let end = start.checked_add(size).ok_or(MALFORMED_FD_SELECT)?;
+    data.get(start..end).ok_or(MALFORMED_FD_SELECT)?;
+    Ok(start..end)
+}
+
+fn charset_extent(data: &[u8], start: usize, glyph_count: u32) -> Result<Range<usize>, SfntError> {
+    let suffix = data.get(start..).ok_or(MALFORMED_FD_SELECT)?;
+    let charset = CustomCharset::read(suffix.into()).map_err(|_| MALFORMED_FD_SELECT)?;
+    // The .notdef glyph is implicit in the charset.
+    let glyphs = glyph_count.saturating_sub(1);
+    let size = match charset {
+        CustomCharset::Format0(_) => 1 + 2 * glyphs as usize,
+        CustomCharset::Format1(table) => charset_range_size(
+            table.ranges().iter().map(|range| u16::from(range.n_left())),
+            glyphs,
+            3,
+        )?,
+        CustomCharset::Format2(table) => {
+            charset_range_size(table.ranges().iter().map(|range| range.n_left()), glyphs, 4)?
+        }
+    };
+    suffix.get(..size).ok_or(MALFORMED_FD_SELECT)?;
+    Ok(start..start + size)
+}
+
+fn charset_range_size(
+    ranges: impl Iterator<Item = u16>,
+    mut glyphs: u32,
+    range_size: usize,
+) -> Result<usize, SfntError> {
+    let mut size = 1;
+    let mut ranges = ranges;
+    while glyphs != 0 {
+        let count = u32::from(ranges.next().ok_or(MALFORMED_FD_SELECT)?) + 1;
+        glyphs = glyphs.checked_sub(count).ok_or(MALFORMED_FD_SELECT)?;
+        size += range_size;
+    }
+    Ok(size)
 }
 
 fn validate_fd_select(data: &[u8], glyph_count: u32, subfont_count: u16) -> Result<(), SfntError> {
@@ -244,5 +369,18 @@ mod tests {
     fn fd_select_ranges_must_start_at_glyph_zero() {
         let data = [3, 0, 1, 0, 1, 0, 0, 2];
         assert_eq!(validate_fd_select(&data, 2, 1), Err(MALFORMED_FD_SELECT));
+    }
+
+    #[test]
+    fn fd_select_coverage_must_fit_the_slice() {
+        let format0: &[u8] = &[0, 0, 0];
+        let format3: &[u8] = &[3, 0, 1, 0, 0, 0, 0, 2];
+        for data in [format0, format3] {
+            assert_eq!(validate_fd_select(data, 2, 1), Ok(()));
+            assert_eq!(
+                validate_fd_select(&data[..data.len() - 1], 2, 1),
+                Err(MALFORMED_FD_SELECT)
+            );
+        }
     }
 }
