@@ -142,10 +142,22 @@ pub fn capture_scene_rgba_with_slug_weights(
     let (width, height) = offscreen.size();
     let clear = clear_color.unwrap_or_else(super::default_theme_surface);
     let [r, g, b, a] = clear.to_linear_rgba();
+    // #558 vibrancy review round 4's clear-path audit: `EmbeddedRenderer`
+    // (below) draws into this same offscreen target via the same
+    // `wgpu::BlendState::ALPHA_BLENDING` the windowed path uses, so this
+    // clear is subject to the exact same contamination risk round 2's
+    // Finding 1 fixed for `Renderer::set_clear_color` — a non-opaque
+    // clear whose RGB isn't scaled by its own alpha leaks into any later
+    // translucent draw. `encode_srgb_in_place` (below) un-premultiplies
+    // before encoding (#558 round 5), so a caller passing `clear_color`
+    // with `a < 1.0` — this function is public, external callers aren't
+    // limited to the opaque-only callers in this repo today — now gets a
+    // correct, undarkened result end to end, not just a correctly-
+    // premultiplied-then-wrongly-encoded one.
     offscreen.clear(wgpu::Color {
-        r: r as f64,
-        g: g as f64,
-        b: b as f64,
+        r: (r * a) as f64,
+        g: (g * a) as f64,
+        b: (b * a) as f64,
         a: a as f64,
     });
 
@@ -339,15 +351,39 @@ fn draw_images(
 }
 
 /// Apply the sRGB OETF ([`linear_to_srgb`]) to the RGB channels of `rgba`'s
-/// pixels in place; alpha is left untouched (straight, not gamma-encoded —
-/// the same convention `present.wgsl`'s `fs_present` follows). The CPU-side
-/// counterpart to the windowed path's present-pass encode, since
-/// [`capture_scene_rgba`] has no present pass of its own.
+/// pixels in place; alpha is left untouched. The CPU-side counterpart to
+/// the windowed path's present-pass encode, since [`capture_scene_rgba`]
+/// has no present pass of its own.
+///
+/// **Un-premultiplies before encoding, but does not re-premultiply
+/// afterward** — unlike `present.wgsl`'s `fs_present`. `rgba`'s own RGB is
+/// premultiplied by this point (the offscreen target's clear is
+/// premultiplied by `capture_scene_rgba_with_slug_weights`, same as
+/// `Renderer::set_clear_color`), so encoding it directly would be the
+/// exact #558 vibrancy review round 5 regression: an empty scene cleared
+/// to 50%-transparent white read back as premultiplied `(128,128,128,
+/// 128)`, encoded straight to `(188,188,188,128)` — visibly darkened —
+/// instead of the correct `(255,255,255,128)`. Un-premultiplying first
+/// (guarded against `a == 0`) recovers the real straight color before the
+/// OETF runs. The result then stays straight, deliberately **not**
+/// re-premultiplied the way `fs_present` is: a PNG's own standard
+/// convention is straight alpha, not Core Animation's premultiplied-in-
+/// gamma-space one — `fs_present`'s re-premultiply step is specific to
+/// the real swapchain surface's own contract, which has no equivalent
+/// here.
 fn encode_srgb_in_place(rgba: &mut [u8]) {
     for pixel in rgba.chunks_exact_mut(4) {
+        let a = pixel[3] as f32 / 255.0;
         for channel in &mut pixel[..3] {
-            let linear = *channel as f32 / 255.0;
-            *channel = (linear_to_srgb(linear) * 255.0).round().clamp(0.0, 255.0) as u8;
+            let premultiplied_linear = *channel as f32 / 255.0;
+            let straight_linear = if a > 0.0 {
+                premultiplied_linear / a
+            } else {
+                0.0
+            };
+            *channel = (linear_to_srgb(straight_linear) * 255.0)
+                .round()
+                .clamp(0.0, 255.0) as u8;
         }
     }
 }
@@ -357,19 +393,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encode_srgb_in_place_leaves_fixed_points_untouched() {
-        let mut rgba = vec![0, 0, 0, 255, 255, 255, 255, 128];
+    fn encode_srgb_in_place_leaves_fixed_points_untouched_at_full_opacity() {
+        // At `a == 1.0`, premultiplied and straight are identical, so this
+        // must reproduce the pre-round-5 behavior exactly.
+        let mut rgba = vec![0, 0, 0, 255, 255, 255, 255, 255];
         encode_srgb_in_place(&mut rgba);
         assert_eq!(&rgba[0..4], &[0, 0, 0, 255], "pure black is a fixed point");
         assert_eq!(
             &rgba[4..8],
-            &[255, 255, 255, 128],
+            &[255, 255, 255, 255],
             "pure white is a fixed point; alpha is never touched"
         );
     }
 
     #[test]
-    fn encode_srgb_in_place_brightens_a_mid_linear_value() {
+    fn encode_srgb_in_place_brightens_a_mid_linear_value_at_full_opacity() {
         // 0.5 linear encodes to ~0.735 sRGB (~188/255) under the OETF —
         // noticeably brighter than the linear input, as a human viewing the
         // PNG directly (not through a linear-light compositor) expects.
@@ -388,6 +426,52 @@ mod tests {
         let mut rgba: Vec<u8> = Vec::new();
         encode_srgb_in_place(&mut rgba);
         assert!(rgba.is_empty());
+    }
+
+    // #558 vibrancy review round 5: `rgba`'s own RGB is premultiplied by
+    // the time it reaches this function (the offscreen clear is
+    // premultiplied, same as `Renderer::set_clear_color`), so these
+    // exercise the un-premultiply step directly — the exact regression
+    // the review found (an empty scene cleared to 50%-transparent white
+    // darkening to `(188,188,188,128)` instead of staying
+    // `(255,255,255,128)`).
+    #[test]
+    fn encode_srgb_in_place_unpremultiplies_before_encoding_a_translucent_white() {
+        // Premultiplied linear white at 50% coverage: 255*0.502 ≈ 128 for
+        // RGB, alpha 128 — exactly what a 50%-transparent white clear
+        // produces for an empty scene.
+        let mut rgba = vec![128, 128, 128, 128];
+        encode_srgb_in_place(&mut rgba);
+        assert_eq!(
+            &rgba[..3],
+            &[255, 255, 255],
+            "must un-premultiply before encoding — white is a fixed point of the OETF, so a \
+             correctly-recovered straight color must stay white, not darken to ~188"
+        );
+        assert_eq!(rgba[3], 128, "alpha is never touched");
+    }
+
+    #[test]
+    fn encode_srgb_in_place_unpremultiplies_a_partial_coverage_color() {
+        // Premultiplied linear mid-gray (straight 0.5) at 25% coverage:
+        // premultiplied = 0.125 -> byte 32; alpha 0.25 -> byte 64.
+        let mut rgba = vec![32, 32, 32, 64];
+        encode_srgb_in_place(&mut rgba);
+        for &c in &rgba[..3] {
+            assert!(
+                (182..=194).contains(&c),
+                "un-premultiplying must recover straight mid-gray (0.5 linear), whose OETF is \
+                 ~188 — got {c} (NOT re-premultiplied by alpha, unlike `fs_present`)"
+            );
+        }
+        assert_eq!(rgba[3], 64, "alpha is never touched");
+    }
+
+    #[test]
+    fn encode_srgb_in_place_handles_zero_alpha_without_divide_by_zero_garbage() {
+        let mut rgba = vec![0, 0, 0, 0];
+        encode_srgb_in_place(&mut rgba);
+        assert_eq!(&rgba, &[0, 0, 0, 0]);
     }
 
     // ---- GPU acceptance test (requires a Vulkan + CPU adapter / Lavapipe) --
@@ -524,6 +608,47 @@ mod tests {
                 background[0]
             );
             assert_eq!(background[3], 255, "clear color is fully opaque");
+        }
+
+        /// #558 vibrancy review round 5 regression: an empty scene captured
+        /// with a 50%-transparent white `clear_color` must read back as
+        /// `(255, 255, 255, 128)` — straight white at half coverage — not
+        /// the old bug's darkened `(188, 188, 188, 128)` (encoding the
+        /// premultiplied `(128, 128, 128, 128)` clear directly instead of
+        /// un-premultiplying first). `cargo test -p mikui-wgpu --features
+        /// gpu-tests --locked capture::tests::gpu`.
+        #[test]
+        fn capture_scene_rgba_with_slug_weights_does_not_darken_a_translucent_clear() {
+            let scene = Scene::new(Size::new(W as f32, H as f32));
+            let offscreen = harness();
+            let text_system = BitmapTextSystem::new();
+            let pixels = capture_scene_rgba_with_slug_weights(
+                &offscreen,
+                &scene,
+                &text_system,
+                None,
+                None,
+                None,
+                Some(Color::rgba(1.0, 1.0, 1.0, 0.5)),
+            )
+            .expect("capture must succeed");
+
+            // Tolerant ranges, not exact bytes: the GPU clear and the CPU
+            // readback each quantize to u8 independently, so the
+            // premultiplied RGB byte and the alpha byte can round by ±1
+            // relative to each other even though the un-premultiply math
+            // is exact. The old bug's darkened result (~188) is well
+            // outside either range, so this still discriminates cleanly.
+            let [r, g, b, a] = texel(&pixels, W / 2, H / 2);
+            assert!(
+                (250..=255).contains(&r) && (250..=255).contains(&g) && (250..=255).contains(&b),
+                "a 50%-transparent white clear over an empty scene must stay close to straight \
+                 white, not darken toward mid-gray (~188) — got [{r}, {g}, {b}, {a}]"
+            );
+            assert!(
+                (126..=129).contains(&a),
+                "alpha is never touched by the encode — got {a}"
+            );
         }
 
         /// #511 regression: a `ScrollArea`'s content clip is a real

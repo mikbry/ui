@@ -380,7 +380,11 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
             disabled, invalid, ..
         } => {
             let focused = !*disabled && ctx.focused_text_field == Some(node.id);
-            let style = resolve_text_field_style(
+            // This GPU-free conformance snapshot, like `Button`'s own case
+            // just above, always wants the dimmed `style` — `base_style`
+            // only matters to a real GPU render's `Scene::push_layer` path
+            // (#558 vibrancy review round 8).
+            let (style, _base_style) = resolve_text_field_style(
                 ctx.theme,
                 TextFieldStyleInput {
                     resolved: &node.resolved,
@@ -396,13 +400,13 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
                     focus_ring_fade_delta: 1.0,
                 },
             );
+            let (placeholder_color, _base_placeholder_color) =
+                resolve_text_field_placeholder_color(ctx.theme, *disabled);
             node.theme = Some(ResolvedTheme {
                 fill: Some(to_rgba(style.fill)),
                 border: Some(to_rgba(style.stroke)),
                 text: Some(to_rgba(style.text_color)),
-                placeholder: Some(to_rgba(resolve_text_field_placeholder_color(
-                    ctx.theme, *disabled,
-                ))),
+                placeholder: Some(to_rgba(placeholder_color)),
                 font_size_px: Some(style.text_style.font_size_px),
             });
         }
