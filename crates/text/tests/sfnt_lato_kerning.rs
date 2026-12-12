@@ -93,7 +93,7 @@ fn lato_with_kern(pairs: [(u16, u16, i16); 2]) -> Vec<u8> {
     let count = read_u16(&LATO[4..]);
     let directory_end = 12 + count as usize * 16;
     let mut entries: Vec<[u8; 16]> = LATO[12..directory_end]
-        .chunks_exact(16)
+        .chunks(16)
         .map(|record| {
             let mut record: [u8; 16] = record.try_into().unwrap();
             let offset = read_u32(&record[8..]) + 16;

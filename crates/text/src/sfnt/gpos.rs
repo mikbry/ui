@@ -26,7 +26,7 @@ impl GposKerning {
         let feature_records = records(features, 0, 6)?;
         let feature_indices = records(lang, 4, 2)?;
         let kern = std::iter::once(word(lang, 2)?)
-            .chain(feature_indices.chunks_exact(2).filter_map(|r| word(r, 0)))
+            .chain(feature_indices.chunks(2).filter_map(|r| word(r, 0)))
             .find_map(|index| {
                 let record = feature_records.get(index * 6..)?.get(..6)?;
                 if record.get(..4)? != b"kern" {
@@ -37,7 +37,7 @@ impl GposKerning {
 
         let lookup_records = records(lookup_list, 0, 2)?;
         let mut selected = vec![false; lookup_records.len() / 2];
-        for index in records(kern, 2, 2)?.chunks_exact(2) {
+        for index in records(kern, 2, 2)?.chunks(2) {
             if let Some(selected) = selected.get_mut(word(index, 0)?) {
                 *selected = true;
             }
@@ -66,7 +66,7 @@ impl GposKerning {
             let header_len = 6 + offsets.len() + if flags & 0x0010 != 0 { 2 } else { 0 };
             remaining = remaining.checked_sub(offsets.len() / 2)?;
             let mut subtables = Vec::new();
-            for record in offsets.chunks_exact(2) {
+            for record in offsets.chunks(2) {
                 let Some(offset) = pair_pos_offset(lookup, word(record, 0)?, header_len, kind)
                 else {
                     continue;
@@ -107,7 +107,7 @@ impl GposKerning {
 
 fn default_language<'a>(scripts: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
     let entries = records(scripts, 0, 6)?;
-    let index = entries.chunks_exact(6).position(|r| &r[..4] == tag)?;
+    let index = entries.chunks(6).position(|r| &r[..4] == tag)?;
     let script = child(scripts, 6 + index * 6, 2 + entries.len())?;
     let languages = records(script, 2, 6)?;
     let lang = child(script, 0, 4 + languages.len())?;
@@ -167,6 +167,9 @@ impl<'a> PairPos<'a> {
             2 => {
                 let rows = word(data, 12)?;
                 let cols = word(data, 14)?;
+                if rows == 0 || cols == 0 {
+                    return None;
+                }
                 let matrix = array(data, 16, rows * cols, value_stride)?;
                 let inline_end = 16 + matrix.len();
                 let left = GlyphMap::class_def(child(data, 8, inline_end)?)?;
@@ -413,6 +416,19 @@ mod tests {
         // byte arithmetic without checked multiplication).
         class_pair.extend(words(&[2, 16, 4, 0, 16, 16, 0xffff, 0xffff]));
         assert_eq!(face(class_pair).kerning(1, 1), -70);
+    }
+
+    #[test]
+    fn zero_class_count_falls_back_to_kern() {
+        for (rows, cols) in [(0, 1), (1, 0), (0, 0)] {
+            let mut class_pair = gpos_table();
+            class_pair.truncate(56);
+            class_pair.extend(words(&[2, 16, 4, 0, 22, 30, rows, cols]));
+            class_pair.extend(words(&[1, 1, 1])); // coverage for glyph 1
+            class_pair.extend(words(&[1, 1, 1, 0])); // left class definition
+            class_pair.extend(words(&[1, 1, 1, 0])); // right class definition
+            assert_eq!(face(class_pair).kerning(1, 1), -70, "{rows} × {cols}");
+        }
     }
 
     #[test]
