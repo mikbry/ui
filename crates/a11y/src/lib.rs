@@ -50,6 +50,8 @@ use std::collections::HashMap;
 use mikui_layout::{LayoutResult, Rect};
 use mikui_runtime::{access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, NodeId};
 
+pub mod native;
+
 /// One node in the accessibility tree: [`mikui_runtime::semantics`]'s
 /// role/name/action metadata, joined with its computed [`Rect`] and its
 /// position in the tree's focus order.
@@ -206,7 +208,8 @@ fn visit(
 /// scopes in — `mikui-web` (#605's DOM half) sets these as real HTML
 /// attributes via [`aria_attributes_for_semantics`]; an `AccessKit` tree
 /// and console affordances remain follow-up work (#605's wgpu/native
-/// half, blocked on #56). Maps an [`AccessNode`] to the ARIA attribute
+/// attachment; [`native`] supplies the dependency-free projection seam).
+/// Maps an [`AccessNode`] to the ARIA attribute
 /// values `mikui-web` sets on the element it renders; this crate stays
 /// DOM-free (no `web_sys`), so it returns plain data rather than touching
 /// any element itself.
