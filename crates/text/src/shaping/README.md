@@ -86,6 +86,102 @@ Run the new fixtures with
 Anchor alignment follows the public
 [OpenType mark-to-base contract](https://learn.microsoft.com/en-us/typography/opentype/spec/gpos#lookuptype-4-mark-to-base-attachment-positioning-subtable).
 
+## Opt-in measurement and renderer fixture after #751
+
+`crates/wgpu/tests/shaped_run_placement.rs` connects the supplied mark geometry
+to the existing consumers through a **test-only** `TextSystem` implementation.
+It uses the same four checked-in Lato faces and independently verified pinned
+anchors as `shaping_marks`, at 40px, 56px line height, DPR 1 and no hinting on
+`é e + U+0301 é + U+0301` with spaces.
+This is supplied attachment geometry, not a GPOS decoder, automatic feature
+selection, a general shaper, or HarfBuzz parity. #302 remains open.
+
+The adapter accepts just its supplied single-line source and fixed spec, with
+logical-order LTR clusters, one face and the Slug lane. `uniform_runs` bounds
+each output run without splitting clusters. The original UTF-8 byte ranges and
+explicit directions remain in `ClusterLine`; conversion to each legacy
+`LayoutGlyph::cluster` scalar start is explicit. Both glyphs of a mark cluster
+carry that same scalar start. These runs must not enter scalar wrapping,
+rich-text source indexing or editing.
+
+The fixture converts y-down supplied offsets to the legacy painter's y-up
+offset convention once. It leaves `x_px` at the unoffset pen so `TextEngine`
+measures advances even when ink is far outside the logical width. The engine's
+retained runs pass directly to `Primitive::PositionedText`, `place_slug_run`
+and `EmbeddedRenderer`; painting does not reshape or select a face.
+
+Before accepting any run, the adapter verifies every glyph's outline and Slug
+extraction. Only a cmap-verified U+0020 may have an empty outline; its advance
+is retained and the existing renderer's bitmap-space fallback paints no ink.
+RTL, supplied visual reordering, mixed faces/lanes, bitmap input, missing glyphs,
+empty glyph lists and non-space empty outlines reject the entire adaptation.
+Unsupported source/spec or a width narrower than the advance extent likewise
+delegates the complete original input to the normal scalar `CompositeTextSystem`
+before measurement or paint. This is deterministic compatibility fallback,
+not newly supported RTL or whole-cluster font fallback. Extraction is preflighted
+again on layout in this small fixture; no production cache/performance claim is
+made. The production trait, preparation/wrapping contracts, C/DOM/headless APIs,
+font selection and #204 preference host are unchanged. No dependency is added.
+
+The CPU tests cover all seven run caps across all four faces, original source
+mapping, zero-advance marks, retained measurement, cache reuse, actual Slug pen
+origins and unchanged normal layout/registry state. Adversarial ink offsets
+verify advance-only width. Rejection cases compare complete fallback runs with
+normal scalar layout, including narrow-width wrapping.
+
+The opt-in GPU test renders the **measured runs** through the real embedded
+renderer and reads RGBA bytes back. It requires Metal on macOS, Vulkan with a
+CPU adapter (Lavapipe) elsewhere, and fails if the adapter is unavailable. It
+compares byte-exact frames with a separate reference whose zero-offset glyph
+origins come directly from font advances and anchor equations. All run caps
+must paint the same frame. The test compares automatic PositionedText
+expansion with explicit SlugGlyph placement. The [independent oracle](../../../wgpu/tests/shaped_run_placement_oracle.md)
+checks width and cluster geometry against audited font-table values. Adding
+one pixel to the trailing space fails the width check while preserving the
+RGBA frame. Visible ink, differences from scalar layout, and negative controls
+for omitted, reversed and doubled offsets guard the measured placement. The
+proof covers the fixed Lato fixture.
+
+```sh
+cargo test --locked -p mikui-text --test shaping_marks
+cargo test --locked -p mikui-wgpu --test shaped_run_placement
+cargo test --locked -p mikui-wgpu --features gpu-tests --test shaped_run_placement shaped_marks_renderer_readback_matches_explicit_glyph_placement -- --exact --nocapture
+```
+
+### Placement-fixture validation, 2026-12-12
+
+Passed on Apple Silicon macOS with stable Rust, Command Line Tools, one Cargo
+target directory, two build jobs, debug information disabled and incremental
+compilation disabled:
+
+- Locked full workspace tests (including doctests), build, strict all-target
+  Clippy (`-D warnings`) and strict rustdoc (`--no-deps`). The aggregate excludes
+  the three backend showcases and Python, checked separately.
+- Separate tests, builds and strict all-target Clippy for `console-showcase`,
+  `web-showcase`, `native-showcase` and `mikui-py`; Python's interpreter-linked
+  `--no-default-features --features parity-test,console` tests also pass.
+- Separate tests, builds and strict all-target Clippy with
+  `--no-default-features` for `mikui-wgpu`, `text`, `atoms-on-wgpu`,
+  `vector-showcase` and `host-embed-wgpu`, plus the C binding's separate
+  `--no-default-features --features web` configuration.
+- Wasm library builds and strict Clippy for `mikui-text`, bitmap-only
+  `mikui-wgpu`, `mikui-web --features webgpu` and `mikui --features web` with
+  default features disabled. All text test binaries compile with `--no-run`;
+  the new renderer fixture also checks for Wasm. These are compilation gates,
+  not browser execution.
+- Existing font-backed mark and ligature fixtures; the three new CPU tests
+  selected individually with `--exact`; the new renderer readback test selected
+  with `--exact` on an Apple M4 Max Metal adapter. All four faces and every cap
+  from one through seven agree byte-for-byte with the reference placement.
+
+The workspace retains eleven existing ignored tests (three manual profiles and
+eight documentation examples). No new ignore or warning allowance was added.
+Existing unused-dependency manifest warnings, host linker-cache permission
+warnings and the host `rust-objcopy` missing-LLVM-library warning persist. The
+focused GPU build also reports the existing unused plain-pipeline helpers.
+These warnings did not fail the completed gates. Lavapipe and browser execution
+were not run on this host. Production shaping acceptance in #302 remains open.
+
 ## Run-planner validation, 2026-12-12
 
 All gates passed on the equipped Apple Silicon macOS host. Validation waited
