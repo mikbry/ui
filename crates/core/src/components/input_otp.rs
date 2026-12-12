@@ -1,0 +1,375 @@
+use std::rc::Rc;
+
+use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
+use serde_json::json;
+
+use super::{Component, LowerToTree, LoweringRegistry};
+use crate::headless::InputOtp as HeadlessInputOtp;
+
+/// A key [`apply_key`] applies to a focused `"input_otp"` node — the same
+/// "dynamically activated Custom node" shape `toggle::activate`/
+/// `segmented_select::select` use, except keyed by keystroke rather than
+/// click: no `HitTestEntry`/click position can carry "the user typed
+/// '7'", so each backend's own keyboard-input path (`mikui-wgpu`'s
+/// `apply_focused_input_otp_key`, `mikui-console`'s `edit_selected`, a
+/// `<input>`'s native `oninput` on `mikui-web`) resolves this itself and
+/// calls through here, the one place the actual mutation happens.
+#[derive(Debug, Clone, Copy)]
+pub enum InputOtpKey {
+    Insert(char),
+    Backspace,
+}
+
+/// Cross-platform `InputOtp` (#582) — a fixed-length one-time-code field,
+/// shadcn's `input-otp.tsx` (itself a thin wrapper around the `input-otp`
+/// library). Lowers through `NodeKind::Custom` (`type_name =
+/// "input_otp"`, see [`super::Badge`]'s own doc for why): unlike
+/// [`super::TextField`], which has no action hook at all to notify a host
+/// of a change (see that type's own doc), this needs one — a filled code
+/// should be able to auto-submit — so `on_complete` is a fixed, zero-arg
+/// action (Pattern A, same shape [`super::Toggle`]'s `on_check`/
+/// `on_uncheck` use), fired by [`apply_key`] the moment [`HeadlessInputOtp::
+/// is_complete`] transitions from `false` to `true`.
+pub struct InputOtp {
+    value: String,
+    length: usize,
+    disabled: bool,
+    class: String,
+    on_complete: Option<Rc<dyn Fn()>>,
+}
+
+impl InputOtp {
+    pub fn new(length: usize) -> Self {
+        Self {
+            value: String::new(),
+            length,
+            disabled: false,
+            class: String::new(),
+            on_complete: None,
+        }
+    }
+
+    pub fn value(mut self, value: impl Into<String>) -> Self {
+        self.value = value.into();
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+
+    pub fn on_complete<F>(mut self, handler: F) -> Self
+    where
+        F: Fn() + 'static,
+    {
+        self.on_complete = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl Component for InputOtp {}
+
+impl LowerToTree for InputOtp {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        _registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        // `HeadlessInputOtp::from_value` truncates an overlong initial
+        // value to `length` — routed through here so a caller passing
+        // `.value("too many digits")` can't desync the tree's `value`
+        // from what `apply_key` would ever let it reach on its own.
+        let otp = HeadlessInputOtp::from_value(std::mem::take(&mut self.value), self.length);
+        let class = std::mem::take(&mut self.class);
+        let on_complete_action = self.on_complete.take().map(|handler| {
+            tree.actions_mut().register_local(move |ctx| {
+                handler();
+                ctx.mark_dirty();
+            })
+        });
+
+        let props = json!({
+            "value": otp.value(),
+            "length": otp.length(),
+            "disabled": self.disabled,
+            "on_complete_action": on_complete_action,
+        });
+        tree.push_custom(parent, "input_otp", props, class)
+    }
+}
+
+/// Apply `key` to the `"input_otp"` node at `id`. Mirrors `mikui_wgpu`'s
+/// own `pointer`-module-style dispatch functions' shape (not literally
+/// shared code, since this crate has no `pointer` module of its own):
+/// `None` means `id` isn't (or is no longer) an `"input_otp"` node at
+/// all — the caller's cue to try some other handler; `Some(None)` means
+/// the key was recognized and applied (or legitimately rejected, e.g. a
+/// letter against the digits-only default) with nothing to fire yet;
+/// `Some(Some(action))` means the value just became complete and
+/// `on_complete` must fire.
+pub fn apply_key(tree: &mut AppTree, id: NodeId, key: InputOtpKey) -> Option<Option<ActionId>> {
+    let node = tree.get(id)?;
+    let NodeKind::Custom { type_name, props } = &node.kind else {
+        return None;
+    };
+    if type_name != "input_otp" {
+        return None;
+    }
+
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if disabled {
+        return Some(None);
+    }
+
+    let value = props
+        .get("value")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let length = props.get("length").and_then(|v| v.as_u64()).unwrap_or(6) as usize;
+    let on_complete: Option<ActionId> = props
+        .get("on_complete_action")
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
+
+    let mut otp = HeadlessInputOtp::from_value(value, length);
+    let was_complete = otp.is_complete();
+    let changed = match key {
+        InputOtpKey::Insert(ch) => otp.insert(ch),
+        InputOtpKey::Backspace => otp.backspace(),
+    };
+    if !changed {
+        return Some(None);
+    }
+
+    // Clone the whole props bag and overwrite only `value` — not rebuilt
+    // from a fixed key list — same reason `toggle::activate`'s own
+    // identical comment gives.
+    let mut new_props = props.clone();
+    new_props["value"] = json!(otp.value());
+    tree.set_custom_props(id, &new_props);
+
+    if otp.is_complete() && !was_complete {
+        Some(on_complete)
+    } else {
+        Some(None)
+    }
+}
+
+/// Replace the `"input_otp"` node at `id`'s whole value with `raw_value`,
+/// filtered down to accepted characters and truncated to `length` —
+/// `mikui-web`'s own write-back path, called from a real `<input>`'s
+/// `oninput` the same way [`apply_key`] is called from a keystroke-by-
+/// keystroke backend (`mikui-wgpu`, `mikui-console`). A native `<input>`
+/// already resolved typing, backspacing, selection-replace and paste
+/// into one final string before `oninput` ever fires — there is no
+/// keystroke left to replay through [`apply_key`], only the resulting
+/// value to accept or reject wholesale, so this takes a `&str` instead
+/// of an [`InputOtpKey`]. Built on [`crate::headless::InputOtp::paste`]
+/// rather than `from_value` for the same reason `apply_key`'s own
+/// `InputOtpKey::Insert` arm can't just push a raw char onto `value`
+/// uncounted: `raw_value` comes from a plain `<input type="text">`
+/// (`inputmode="numeric"` is only a soft mobile-keyboard hint, not an
+/// enforcement), so it may still contain characters the digits-only
+/// default rejects
+/// and needs the exact same accept/truncate pass a paste does — starting
+/// from an empty value each time (not `raw_value`'s predecessor) so a
+/// shrink (the user backspaced inside the native field) is honored
+/// too, not just a grow.
+pub fn replace_value(tree: &mut AppTree, id: NodeId, raw_value: &str) -> Option<Option<ActionId>> {
+    let node = tree.get(id)?;
+    let NodeKind::Custom { type_name, props } = &node.kind else {
+        return None;
+    };
+    if type_name != "input_otp" {
+        return None;
+    }
+
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if disabled {
+        return Some(None);
+    }
+
+    let length = props.get("length").and_then(|v| v.as_u64()).unwrap_or(6) as usize;
+    let on_complete: Option<ActionId> = props
+        .get("on_complete_action")
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
+    let was_complete = props
+        .get("value")
+        .and_then(|v| v.as_str())
+        .map(|v| v.chars().count() >= length)
+        .unwrap_or(false);
+
+    let mut otp = HeadlessInputOtp::new(length);
+    otp.paste(raw_value);
+    if otp.value() == props.get("value").and_then(|v| v.as_str()).unwrap_or("") {
+        return Some(None);
+    }
+
+    let mut new_props = props.clone();
+    new_props["value"] = json!(otp.value());
+    tree.set_custom_props(id, &new_props);
+
+    if otp.is_complete() && !was_complete {
+        Some(on_complete)
+    } else {
+        Some(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::{Badge, Mikui};
+    use std::cell::Cell;
+
+    fn props_of(tree: &AppTree, id: NodeId) -> serde_json::Value {
+        let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        props.clone()
+    }
+
+    #[test]
+    fn lowers_to_a_custom_node_with_value_and_length() {
+        let app = Mikui::new().child(InputOtp::new(4).value("12"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let props = props_of(app.tree(), root.children[0]);
+        assert_eq!(props["value"], serde_json::json!("12"));
+        assert_eq!(props["length"], serde_json::json!(4));
+    }
+
+    #[test]
+    fn apply_key_insert_appends_a_digit() {
+        let mut app = Mikui::new().child(InputOtp::new(4));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+
+        let outcome = apply_key(app.tree_mut(), id, InputOtpKey::Insert('1'));
+        assert_eq!(outcome, Some(None));
+        assert_eq!(props_of(app.tree(), id)["value"], serde_json::json!("1"));
+    }
+
+    #[test]
+    fn apply_key_fires_on_complete_exactly_once_when_the_value_fills() {
+        let fired = Rc::new(Cell::new(0u32));
+        let fired_in = Rc::clone(&fired);
+        let mut app = Mikui::new().child(InputOtp::new(2).on_complete(move || {
+            fired_in.set(fired_in.get() + 1);
+        }));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+
+        let first = apply_key(app.tree_mut(), id, InputOtpKey::Insert('1'));
+        assert_eq!(first, Some(None), "not complete yet, no action to fire");
+
+        let second = apply_key(app.tree_mut(), id, InputOtpKey::Insert('2'));
+        let Some(Some(action)) = second else {
+            panic!("expected an on_complete action once the value fills")
+        };
+        app.tree().actions().fire(action);
+        assert_eq!(fired.get(), 1);
+
+        // A rejected character against an already-complete value changes
+        // nothing, so it must not refire.
+        let rejected = apply_key(app.tree_mut(), id, InputOtpKey::Insert('x'));
+        assert_eq!(rejected, Some(None));
+    }
+
+    #[test]
+    fn apply_key_on_a_non_input_otp_node_returns_none() {
+        let mut app = Mikui::new().child(Badge::new("v1"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+        assert_eq!(apply_key(app.tree_mut(), id, InputOtpKey::Backspace), None);
+    }
+
+    #[test]
+    fn apply_key_rejects_input_on_a_disabled_field() {
+        let mut app = Mikui::new().child(InputOtp::new(4).disabled(true));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+        let outcome = apply_key(app.tree_mut(), id, InputOtpKey::Insert('1'));
+        assert_eq!(outcome, Some(None));
+        assert_eq!(props_of(app.tree(), id)["value"], serde_json::json!(""));
+    }
+
+    #[test]
+    fn replace_value_filters_non_digits_and_truncates_to_length() {
+        let mut app = Mikui::new().child(InputOtp::new(4));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+
+        let outcome = replace_value(app.tree_mut(), id, "1a2-3456");
+        assert_eq!(outcome, Some(None), "not yet complete when this call lands");
+        assert_eq!(props_of(app.tree(), id)["value"], serde_json::json!("1234"));
+    }
+
+    #[test]
+    fn replace_value_honors_a_shrink_not_just_a_grow() {
+        let mut app = Mikui::new().child(InputOtp::new(4).value("1234"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+
+        // The native `<input>` reports its own post-backspace value, not
+        // a delta — `replace_value` must replace, not append.
+        replace_value(app.tree_mut(), id, "12");
+        assert_eq!(props_of(app.tree(), id)["value"], serde_json::json!("12"));
+    }
+
+    #[test]
+    fn replace_value_fires_on_complete_exactly_once_when_the_value_fills() {
+        let fired = Rc::new(Cell::new(0u32));
+        let fired_in = Rc::clone(&fired);
+        let mut app = Mikui::new().child(InputOtp::new(2).on_complete(move || {
+            fired_in.set(fired_in.get() + 1);
+        }));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+
+        let first = replace_value(app.tree_mut(), id, "1");
+        assert_eq!(first, Some(None));
+
+        let Some(Some(action)) = replace_value(app.tree_mut(), id, "12") else {
+            panic!("expected an on_complete action once the value fills")
+        };
+        app.tree().actions().fire(action);
+        assert_eq!(fired.get(), 1);
+
+        // Re-reporting the same already-complete value is a no-op, not a
+        // refire — the native `<input>`'s `oninput` can fire again with
+        // an unchanged value (e.g. a no-op keypress).
+        let unchanged = replace_value(app.tree_mut(), id, "12");
+        assert_eq!(unchanged, Some(None));
+    }
+
+    #[test]
+    fn replace_value_on_a_non_input_otp_node_returns_none() {
+        let mut app = Mikui::new().child(Badge::new("v1"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+        assert_eq!(replace_value(app.tree_mut(), id, "12"), None);
+    }
+
+    #[test]
+    fn replace_value_rejects_input_on_a_disabled_field() {
+        let mut app = Mikui::new().child(InputOtp::new(4).disabled(true));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+        let outcome = replace_value(app.tree_mut(), id, "12");
+        assert_eq!(outcome, Some(None));
+        assert_eq!(props_of(app.tree(), id)["value"], serde_json::json!(""));
+    }
+}

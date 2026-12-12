@@ -261,7 +261,7 @@ mod tests {
     /// the exact function `main` calls) must carry `shadcn-parity`'s own
     /// canonical `canvas_root()` fixture (Card, then the Button row, then
     /// the Input row, then the ScrollArea, then the #580 Badge/Toggle/
-    /// Slider/Toggle-Group rows, the #271 menu triggers, the #274 Table, and the #581 rows,
+    /// Slider/Toggle-Group rows, the #271 menu triggers, the #274 Table, the #581 rows, and the #582 rows,
     /// in that order) inside `showcase_root()`'s `ScrollArea` wrapper, not a
     /// separate, independently maintained component list — the whole
     /// point of this crate's switch away from
@@ -284,8 +284,8 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            17,
-            "canvas_root includes the #580, #271, #274, and #581 rows"
+            28,
+            "canvas_root includes the #580, #271, #274, #581, and #582 rows"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -433,5 +433,178 @@ mod tests {
         }
 
         assert_custom_row(16, 2, "select", "select");
+
+        // #582: Alert/Skeleton/Breadcrumb, same `NodeKind::Custom` shape.
+        assert_custom_row(17, 2, "alert", "alert");
+        assert_custom_row(18, 2, "skeleton", "skeleton");
+        assert_custom_row(19, 1, "breadcrumb", "breadcrumb");
+
+        // #582: Avatar is pure composition (View wrapping a Text
+        // fallback), not a Custom node — see
+        // `mikui_core::components::Avatar`'s own doc.
+        let avatar_row = app.tree().get(wrapper.children[20]).unwrap();
+        assert_eq!(avatar_row.children.len(), 2, "two avatars in the row");
+        for &id in &avatar_row.children {
+            let avatar = app.tree().get(id).unwrap();
+            assert!(matches!(avatar.kind, NodeKind::View(_)));
+            assert_eq!(
+                avatar.children.len(),
+                1,
+                "fallback-only avatar has one child"
+            );
+            let fallback = app.tree().get(avatar.children[0]).unwrap();
+            assert!(matches!(fallback.kind, NodeKind::Text(_)));
+        }
+
+        // #672 round 4: Collapsible's content is now always present in
+        // the tree (toggled via the "hidden" class, not structurally
+        // added/removed — see `mikui_core::components::disclosure`'s own
+        // doc for why), so both an open and a closed Collapsible lower
+        // to the same trigger-plus-content shape; only the content's own
+        // `resolved.hidden` differs.
+        let collapsible_row = app.tree().get(wrapper.children[21]).unwrap();
+        assert_eq!(collapsible_row.children.len(), 2, "two collapsibles");
+        let open_collapsible = app.tree().get(collapsible_row.children[0]).unwrap();
+        assert_eq!(
+            open_collapsible.children.len(),
+            2,
+            "open: trigger + content"
+        );
+        let closed_collapsible = app.tree().get(collapsible_row.children[1]).unwrap();
+        assert_eq!(
+            closed_collapsible.children.len(),
+            2,
+            "closed: trigger + content (content hidden, not absent)"
+        );
+        // The child-count assertions above no longer tell open from
+        // closed by shape alone (#672 round 4 review) — assert the
+        // actual `resolved.hidden` difference the comment above claims.
+        assert!(
+            !app.tree()
+                .get(open_collapsible.children[1])
+                .unwrap()
+                .resolved
+                .hidden,
+            "open collapsible's content must not be hidden"
+        );
+        assert!(
+            app.tree()
+                .get(closed_collapsible.children[1])
+                .unwrap()
+                .resolved
+                .hidden,
+            "closed collapsible's content must be hidden"
+        );
+
+        // #672 round 4: Accordion, same composition shape — every item's
+        // content is always present too, so both the open and the closed
+        // item contribute trigger + content: 4 children on the
+        // accordion's own View wrapper, not 3.
+        let accordion_row = app.tree().get(wrapper.children[22]).unwrap();
+        assert_eq!(accordion_row.children.len(), 1, "one Accordion in the row");
+        let accordion = app.tree().get(accordion_row.children[0]).unwrap();
+        assert_eq!(
+            accordion.children.len(),
+            4,
+            "open item's trigger + content, closed item's trigger + content"
+        );
+        assert!(
+            !app.tree()
+                .get(accordion.children[1])
+                .unwrap()
+                .resolved
+                .hidden,
+            "first (open) accordion item's content must not be hidden"
+        );
+        assert!(
+            app.tree()
+                .get(accordion.children[3])
+                .unwrap()
+                .resolved
+                .hidden,
+            "second (closed) accordion item's content must be hidden"
+        );
+
+        // #582: Pagination, same composition shape — Previous + 5 page
+        // slots (page 5 of 20, sibling_count 1: 1, ..., 4, 5, 6, ..., 20)
+        // + Next = 7 Button children on the pagination's own View
+        // wrapper.
+        let pagination_row = app.tree().get(wrapper.children[23]).unwrap();
+        assert_eq!(
+            pagination_row.children.len(),
+            1,
+            "one Pagination in the row"
+        );
+        let pagination = app.tree().get(pagination_row.children[0]).unwrap();
+        assert_eq!(
+            pagination.children.len(),
+            9,
+            "Previous + 5 page buttons + Next + 2 ellipsis Text gaps"
+        );
+
+        // #582: InputOtp lowers straight to one `NodeKind::Custom` leaf
+        // (see `mikui_core::components::InputOtp::lower_to_tree`) —
+        // unlike every other #582 row above, there is no composed `View`
+        // of child primitives underneath to assert on, only the one
+        // Custom node itself.
+        let input_otp_row = app.tree().get(wrapper.children[24]).unwrap();
+        assert_eq!(input_otp_row.children.len(), 1, "one InputOtp in the row");
+        let input_otp = app.tree().get(input_otp_row.children[0]).unwrap();
+        assert!(
+            matches!(&input_otp.kind, NodeKind::Custom { type_name, .. } if type_name == "input_otp"),
+            "InputOtp lowers to a single input_otp Custom leaf"
+        );
+
+        // #582: unlike InputOtp, `Command` composes its own `View`
+        // wrapper (a `command_query` Custom leaf + one `Button` per item
+        // + a hidden empty-state `Text`) rather than lowering to a bare
+        // leaf itself — see `mikui_core::components::Command`'s own doc
+        // for why.
+        let command_row = app.tree().get(wrapper.children[25]).unwrap();
+        assert_eq!(command_row.children.len(), 1, "one Command in the row");
+        let command = app.tree().get(command_row.children[0]).unwrap();
+        assert_eq!(
+            command.children.len(),
+            5,
+            "query leaf + 3 item buttons (Apple/Banana/Cherry) + empty-state text"
+        );
+        assert!(
+            matches!(&app.tree().get(command.children[0]).unwrap().kind, NodeKind::Custom { type_name, .. } if type_name == "command_query"),
+            "Command's first child is its own command_query Custom leaf"
+        );
+
+        // #582: `ContextMenu` composes its own `View` wrapper too — a
+        // `context_menu_trigger` Custom leaf + a hidden content `View`
+        // holding one `Button` per item — see
+        // `mikui_core::components::ContextMenu::lower_to_tree` for why.
+        let context_menu_row = app.tree().get(wrapper.children[26]).unwrap();
+        assert_eq!(
+            context_menu_row.children.len(),
+            1,
+            "one ContextMenu in the row"
+        );
+        let context_menu = app.tree().get(context_menu_row.children[0]).unwrap();
+        assert_eq!(
+            context_menu.children.len(),
+            2,
+            "trigger leaf + hidden content View"
+        );
+        assert!(
+            matches!(&app.tree().get(context_menu.children[0]).unwrap().kind, NodeKind::Custom { type_name, .. } if type_name == "context_menu_trigger"),
+            "ContextMenu's first child is its own context_menu_trigger Custom leaf"
+        );
+        let content = app.tree().get(context_menu.children[1]).unwrap();
+        assert_eq!(
+            content.children.len(),
+            3,
+            "3 item buttons (Copy/Paste/Delete)"
+        );
+
+        let alert_dialog_row = app.tree().get(wrapper.children[27]).unwrap();
+        let dialog = app.tree().get(alert_dialog_row.children[0]).unwrap();
+        assert!(matches!(
+            &app.tree().get(dialog.children[0]).unwrap().kind,
+            NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger"
+        ));
     }
 }

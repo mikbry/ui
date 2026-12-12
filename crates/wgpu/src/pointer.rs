@@ -448,6 +448,74 @@ pub fn dispatch_custom_click(
     Some(action)
 }
 
+/// `type_name`s of `NodeKind::Custom` nodes that resolve a *keyboard*
+/// keystroke dynamically (through their own `mikui_core::components::*`
+/// core helper), the same role [`is_dynamically_activated_custom`] plays
+/// for clicks — kept as its own, separate predicate rather than folded
+/// into that one, since a type can need one without the other (an
+/// `"input_otp"` node is never clicked to resolve an action the way
+/// `"toggle"`/`"segmented_select"` are; it only ever needs keys).
+#[cfg(not(target_arch = "wasm32"))]
+fn is_dynamically_key_activated_custom(type_name: &str) -> bool {
+    matches!(type_name, "input_otp")
+}
+
+/// Route a keystroke to `node`'s own dynamically-key-activated core
+/// helper (today, only `mikui_core::components::input_otp::apply_key`) —
+/// the keyboard-input analogue of [`dispatch_custom_click`], called from
+/// [`crate::WgpuApp`]'s `KeyboardInput` handling the same way
+/// `apply_focused_text_field_key` is, just one step earlier in that
+/// `||`-chained dispatch so a focused `"input_otp"` node's keystrokes
+/// never fall through to it. `None` when `node` isn't one of this
+/// module's dynamically-key-activated type names — the caller should
+/// fall back to its own next handler in the chain for everything else.
+/// Native-only (`#[cfg(not(target_arch = "wasm32"))]`), same as
+/// `apply_focused_text_field_key` itself: `mikui-web`'s WebGPU canvas
+/// mode has no keyboard dispatch for *any* dynamically-activated Custom
+/// node yet (`"toggle"`/`"segmented_select"`/`"slider"` are click-only
+/// there too, via [`dispatch_custom_click`] alone) — this doesn't widen
+/// that existing gap, just doesn't close it for `"input_otp"` either.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn dispatch_custom_key(
+    tree: &mut AppTree,
+    node: NodeId,
+    physical_key: winit::keyboard::PhysicalKey,
+    text: Option<&str>,
+) -> Option<Option<ActionId>> {
+    use winit::keyboard::{KeyCode, PhysicalKey};
+
+    let type_name = match tree.get(node).map(|n| &n.kind) {
+        Some(NodeKind::Custom { type_name, .. })
+            if is_dynamically_key_activated_custom(type_name) =>
+        {
+            type_name.clone()
+        }
+        _ => return None,
+    };
+    match type_name.as_str() {
+        "input_otp" => {
+            let key = match physical_key {
+                PhysicalKey::Code(KeyCode::Backspace) => {
+                    mikui_core::components::InputOtpKey::Backspace
+                }
+                _ => {
+                    let mut chars = text.unwrap_or("").chars();
+                    match (chars.next(), chars.next()) {
+                        (Some(ch), None) if !ch.is_control() => {
+                            mikui_core::components::InputOtpKey::Insert(ch)
+                        }
+                        _ => return Some(None),
+                    }
+                }
+            };
+            mikui_core::components::input_otp::apply_key(tree, node, key)
+        }
+        _ => unreachable!(
+            "is_dynamically_key_activated_custom only admits type names this match also handles"
+        ),
+    }
+}
+
 /// Convert a raw `winit::ElementState + MouseButton` pair to a typed
 /// `Option<ElementState>`, filtering out non-left buttons. Lets the
 /// event-loop handler stay terse:

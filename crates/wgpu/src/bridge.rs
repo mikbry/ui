@@ -243,6 +243,9 @@ pub struct WgpuRenderCtx<'a> {
     /// the full contract. `render_button` reads this to paint the button's
     /// `active_*` style while it is being pressed.
     pub armed_node: Option<NodeId>,
+    /// The button highlighted by the focused component, resolved from
+    /// the focus and tree state by the walker.
+    pub highlighted_node: Option<NodeId>,
     /// The `NodeId` the keyboard Tab-focus cycle currently sits on, if any
     /// (#388) — threaded straight through from
     /// [`crate::walker::WalkOptions::focused_node`], see that field's doc
@@ -310,6 +313,15 @@ impl WgpuRendererRegistry {
         registry.register(builtins::TabsRenderer);
         registry.register(builtins::SelectRenderer);
         registry.register(builtins::SliderRenderer);
+        registry.register(builtins::AlertRenderer);
+        registry.register(builtins::SkeletonRenderer);
+        registry.register(builtins::BreadcrumbRenderer);
+        registry.register(builtins::InputOtpRenderer);
+        registry.register(builtins::CommandQueryRenderer);
+        registry.register(builtins::ContextMenuTriggerRenderer);
+        registry.register(builtins::HoverCardTriggerRenderer);
+        registry.register(builtins::AlertDialogTriggerRenderer);
+        registry.register(builtins::DisclosureTriggerRenderer);
         registry.register(builtins::SeparatorRenderer);
         registry.register(builtins::TextareaRenderer);
         registry
@@ -405,16 +417,19 @@ pub mod builtins {
 
     use super::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
     use crate::components::{
-        emit_focus_ring, TooltipPlacement, DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA,
-        SEGMENTED_SELECT_HEIGHT_PX, SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_HEIGHT_PX,
-        SLIDER_TRACK_HEIGHT_PX, SLIDER_WIDTH_PX, TEXTAREA_WIDTH_PX, TOOLTIP_GAP_PX,
+        TooltipPlacement, DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, SEGMENTED_SELECT_HEIGHT_PX,
+        SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_HEIGHT_PX, SLIDER_TRACK_HEIGHT_PX,
+        SLIDER_WIDTH_PX, TEXTAREA_WIDTH_PX, TOOLTIP_GAP_PX,
     };
+    use crate::theme::ButtonSize;
     use crate::theme::{
         BadgeSize, BadgeVariant, CheckboxStyle, DotSize, DotVariant, InputStyle, RadioGroupStyle,
         SegmentedStyle, SliderStyle, ToggleStyle,
     };
-    use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Rect, Size};
+    use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Quad, Rect, Size, Stroke};
     use crate::walker::HitTestEntry;
+    use crate::widgets::emit_focus_ring;
+    use mikui_runtime::ButtonVariant;
 
     /// Built-in `Badge` renderer. Props:
     ///
@@ -534,6 +549,858 @@ pub mod builtins {
             // `overlay == true`: the badge sits on top of an
             // already-laid-out anchor and must not disturb its layout
             // (#192 acceptance criterion #2) — `cursor_y` is left as-is.
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Alert` renderer (#582). Props:
+    ///
+    /// - `title` (string, required)
+    /// - `description` (string, default `""`)
+    /// - `variant` (string, default `"default"`) — `default / destructive`
+    /// - `x`, `y` (number, optional) — defaults to the walker's current
+    ///   `(content_x, cursor_y)`
+    /// - `width`, `height` (number, optional) — defaults to `(320, 60)`
+    pub struct AlertRenderer;
+
+    impl WgpuRenderable for AlertRenderer {
+        fn type_name(&self) -> &str {
+            "alert"
+        }
+
+        fn render(
+            &self,
+            _node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let title = props.get("title").and_then(|v| v.as_str()).unwrap_or("");
+            let description = props
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let variant = alert_variant(props.get("variant").and_then(|v| v.as_str()));
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(320.0);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(60.0);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+            crate::components::alert(ctx.scene, rect, title, description, variant, ctx.theme);
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `InputOtp` renderer (#582). Props:
+    ///
+    /// - `value` (string) — the digits typed so far
+    /// - `length` (number) — slot count, defaults to 6
+    /// - `x`, `y` (number, optional) — defaults to the walker's current
+    ///   `(content_x, cursor_y)`
+    /// - `slot_size` (number, optional) — defaults to 40
+    pub struct InputOtpRenderer;
+
+    impl WgpuRenderable for InputOtpRenderer {
+        fn type_name(&self) -> &str {
+            "input_otp"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let value = props.get("value").and_then(|v| v.as_str()).unwrap_or("");
+            let length = props.get("length").and_then(|v| v.as_u64()).unwrap_or(6) as usize;
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let slot_size = props
+                .get("slot_size")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(40.0);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let focused = ctx.focused_node == Some(node.id);
+            let width = crate::components::input_otp(
+                ctx.scene,
+                Point::new(x, y),
+                slot_size,
+                value,
+                length,
+                focused,
+                ctx.theme,
+            );
+            // #582: a click must be able to focus this control, the same
+            // as a `TextField`'s own hit entry below lets a click land
+            // on it — `action: None` since, like `"toggle"`/`"slider"`,
+            // there's nothing to *fire* on a plain click, only a focus
+            // to claim (`WgpuApp::sync_focused_node_on_click` is what
+            // actually claims it, once that filter also admits this
+            // type — see its own doc).
+            ctx.hits.push(HitTestEntry {
+                node: node.id,
+                rect: Rect::new(Point::new(x, y), Size::new(width, slot_size)),
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(6.0),
+                clip_rect: None,
+                value_rect: None,
+                rounded_clip: None,
+            });
+            ctx.cursor_y = (y + slot_size).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Command`'s query-box renderer (#582, `type_name =
+    /// "command_query"`). Paints with the *exact* chrome/font a real
+    /// `TextField` does — `resolve_text_field_style`/
+    /// `text_field_editable` are the same calls `render_text_field`'s
+    /// own built-in path makes, just fed this node's own `props` instead
+    /// of a `TextFieldProps` — so a `Command`'s query box is
+    /// indistinguishable from a real text field even though it's a
+    /// `Custom` leaf underneath. Props:
+    ///
+    /// - `query` (string) — the text typed so far
+    /// - `placeholder` (string, optional)
+    /// - `disabled` (bool, optional)
+    /// - `caret`/`anchor` — caret/selection byte offsets into `query`;
+    ///   see [`mikui_core::components::command::apply_query_key`]'s own
+    ///   doc for why only the native `mikui-wgpu`/`mikui-console` paths
+    ///   read these (a real `<input>`'s own caret is authoritative on
+    ///   `mikui-web`).
+    pub struct CommandQueryRenderer;
+
+    impl WgpuRenderable for CommandQueryRenderer {
+        fn type_name(&self) -> &str {
+            "command_query"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let query = props.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let anchor = props
+                .get("anchor")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let width = ctx.resolved_size.map(|s| s.width).unwrap_or(240.0);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .unwrap_or(ctx.theme.tokens.spacing.input_height);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let focused = !disabled && ctx.focused_node == Some(node.id);
+            let style = crate::walker::resolve_text_field_style(
+                ctx.theme,
+                crate::walker::TextFieldStyleInput {
+                    resolved: &node.resolved,
+                    invalid: false,
+                    disabled,
+                    focused,
+                    viewport_width: ctx.viewport_width,
+                    blend_space: ctx.blend_space,
+                    backdrop: ctx.current_background,
+                    focus_ring_fade_delta: 1.0,
+                },
+            );
+            let state = crate::text_edit::TextEditState::from_parts(query, caret, anchor);
+            let show_caret = focused && ctx.caret_visible;
+            crate::components::text_field_editable(
+                ctx.scene,
+                rect,
+                &state,
+                style,
+                ctx.text_system,
+                ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
+                show_caret,
+            );
+            if query.is_empty() {
+                let placeholder = props
+                    .get("placeholder")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if !placeholder.is_empty() {
+                    let placeholder_color =
+                        crate::walker::resolve_text_field_placeholder_color(ctx.theme, disabled);
+                    let text_rect = rect.inset(style.padding);
+                    crate::components::label(
+                        ctx.scene,
+                        text_rect,
+                        placeholder,
+                        crate::types::TextStyle {
+                            align: crate::types::TextAlign::Start,
+                            color: placeholder_color,
+                            ..style.text_style
+                        },
+                    );
+                }
+            }
+
+            ctx.hits.push(HitTestEntry {
+                node: node.id,
+                rect,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(style.corner_radius),
+                clip_rect: None,
+                value_rect: None,
+                rounded_clip: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `ContextMenu`'s trigger renderer (#582, `type_name =
+    /// "context_menu_trigger"`). Painted exactly like a `Ghost`-variant
+    /// `Button` (same `resolve_button_colors` call `render_button` makes,
+    /// just fed this node's own `highlighted`/`disabled` props instead of
+    /// a `ButtonProps`) — it needs to look clickable the same way a real
+    /// `Button` does, even though it's a `Custom` leaf underneath (see
+    /// [`mikui_core::components::ContextMenu`]'s own doc for why: a
+    /// plain `View`/`Text` can't register a hit entry, so hit-testing an
+    /// arbitrary-content trigger isn't an option here). `action: None`
+    /// on its own `HitTestEntry` — same convention `CommandQueryRenderer`
+    /// uses above: a click/right-click resolves to this `node.id` and the
+    /// *caller* (`WgpuApp`'s own press/release handling) decides whether
+    /// that means focus, open, or close, never a fired action by itself.
+    /// Props:
+    ///
+    /// - `label` (string)
+    /// - `open` (bool)
+    /// - `highlighted` (number) — only meaningful while `open`
+    /// - `disabled` (bool, optional)
+    pub struct ContextMenuTriggerRenderer;
+
+    impl WgpuRenderable for ContextMenuTriggerRenderer {
+        fn type_name(&self) -> &str {
+            "context_menu_trigger"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let width = ctx.resolved_size.map(|s| s.width).unwrap_or(64.0);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .unwrap_or(ctx.theme.tokens.spacing.button_height);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let (style, fill, stroke_color, label_color, ..) = crate::walker::resolve_button_colors(
+                ctx.theme,
+                crate::walker::map_button_variant(ButtonVariant::Ghost),
+                ButtonSize::Default,
+                crate::walker::ButtonColorInput {
+                    resolved: &node.resolved,
+                    disabled,
+                    hovered: !disabled && ctx.hovered_node == Some(node.id),
+                    armed: !disabled && ctx.armed_node == Some(node.id),
+                    highlighted: false,
+                    backdrop: ctx.current_background,
+                    blend_space: ctx.blend_space,
+                },
+            );
+            let corner_radii = CornerRadii::all(style.corner_radius);
+            ctx.scene.quad(Quad {
+                rect,
+                fill,
+                corner_radii,
+                stroke: Some(Stroke {
+                    color: stroke_color,
+                    width: style.stroke_width.max(1.0),
+                }),
+            });
+            // Review (#672 round 4): same focus-ring fix as `AlertDialogTriggerRenderer`'s own, see its doc.
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    style.corner_radius,
+                    style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
+            let label_style = crate::types::TextStyle {
+                color: label_color,
+                align: crate::types::TextAlign::Center,
+                ..style.label_style
+            };
+            let label_height = label_style.line_height_px;
+            crate::components::label(
+                ctx.scene,
+                Rect::new(
+                    Point::new(rect.origin.x, rect.origin.y + (height - label_height) * 0.5),
+                    Size::new(width, label_height),
+                ),
+                label,
+                label_style,
+            );
+
+            ctx.hits.push(HitTestEntry {
+                node: node.id,
+                rect,
+                action: None,
+                disabled,
+                corner_radii,
+                clip_rect: None,
+                value_rect: None,
+                rounded_clip: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `HoverCard`'s trigger renderer (#582, `type_name =
+    /// "hover_card_trigger"`). Painted exactly like a `Ghost`-variant
+    /// `Button`, same reasoning (and the same pre-existing `ctx.
+    /// hovered_node == Some(node.id)` check, which — like
+    /// `ContextMenuTriggerRenderer`'s own copy of it — currently never
+    /// actually paints a hover color here, since `WgpuApp::
+    /// update_hovered_node`'s own filter only ever admits an enabled
+    /// `Button` node; left in for forward-compatibility rather than
+    /// deleted as dead code, consistent with that pre-existing gap) as
+    /// [`ContextMenuTriggerRenderer`] above — see that renderer's own
+    /// doc for why a label-only `Custom` leaf, not arbitrary wrapped
+    /// content. `WgpuApp`'s own hover-card tick (not this renderer) is
+    /// what actually decides open/closed, from a *separate*, unfiltered
+    /// hit-test read — see `WgpuApp::update_hover_cards`'s own doc.
+    /// Props:
+    ///
+    /// - `label` (string)
+    /// - `open` (bool)
+    /// - `disabled` (bool, optional)
+    pub struct HoverCardTriggerRenderer;
+
+    impl WgpuRenderable for HoverCardTriggerRenderer {
+        fn type_name(&self) -> &str {
+            "hover_card_trigger"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let width = ctx.resolved_size.map(|s| s.width).unwrap_or(64.0);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .unwrap_or(ctx.theme.tokens.spacing.button_height);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let (style, fill, stroke_color, label_color, ..) = crate::walker::resolve_button_colors(
+                ctx.theme,
+                crate::walker::map_button_variant(ButtonVariant::Ghost),
+                ButtonSize::Default,
+                crate::walker::ButtonColorInput {
+                    resolved: &node.resolved,
+                    disabled,
+                    hovered: !disabled && ctx.hovered_node == Some(node.id),
+                    armed: !disabled && ctx.armed_node == Some(node.id),
+                    highlighted: false,
+                    backdrop: ctx.current_background,
+                    blend_space: ctx.blend_space,
+                },
+            );
+            let corner_radii = CornerRadii::all(style.corner_radius);
+            ctx.scene.quad(Quad {
+                rect,
+                fill,
+                corner_radii,
+                stroke: Some(Stroke {
+                    color: stroke_color,
+                    width: style.stroke_width.max(1.0),
+                }),
+            });
+            // Review (#672 round 4): same focus-ring fix as `AlertDialogTriggerRenderer`'s own, see its doc.
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    style.corner_radius,
+                    style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
+            let label_style = crate::types::TextStyle {
+                color: label_color,
+                align: crate::types::TextAlign::Center,
+                ..style.label_style
+            };
+            let label_height = label_style.line_height_px;
+            crate::components::label(
+                ctx.scene,
+                Rect::new(
+                    Point::new(rect.origin.x, rect.origin.y + (height - label_height) * 0.5),
+                    Size::new(width, label_height),
+                ),
+                label,
+                label_style,
+            );
+
+            ctx.hits.push(HitTestEntry {
+                node: node.id,
+                rect,
+                action: None,
+                disabled,
+                corner_radii,
+                clip_rect: None,
+                value_rect: None,
+                rounded_clip: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `AlertDialog`'s trigger renderer (#672 round 2, `type_name
+    /// = "alert_dialog_trigger"`). Painted exactly like a `Ghost`-variant
+    /// `Button`, same reasoning (and the same pre-existing `ctx.
+    /// hovered_node == Some(node.id)` check) as [`ContextMenuTriggerRenderer`]/
+    /// [`HoverCardTriggerRenderer`] above — see either's own doc for why
+    /// a label-only `Custom` leaf, not arbitrary wrapped content.
+    /// `WgpuApp`'s own left-click/Enter handling (not this renderer) is
+    /// what actually opens the dialog, from this `HitTestEntry`'s `node.
+    /// id` — unlike a `ContextMenu`, a left click (not just Enter while
+    /// focused) opens it, matching `AlertDialogTrigger`'s own ordinary-
+    /// button activation in Radix. Props:
+    ///
+    /// - `label` (string)
+    /// - `open` (bool)
+    /// - `disabled` (bool, optional)
+    pub struct AlertDialogTriggerRenderer;
+
+    impl WgpuRenderable for AlertDialogTriggerRenderer {
+        fn type_name(&self) -> &str {
+            "alert_dialog_trigger"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let width = ctx.resolved_size.map(|s| s.width).unwrap_or(64.0);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .unwrap_or(ctx.theme.tokens.spacing.button_height);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let (style, fill, stroke_color, label_color, ..) = crate::walker::resolve_button_colors(
+                ctx.theme,
+                crate::walker::map_button_variant(ButtonVariant::Ghost),
+                ButtonSize::Default,
+                crate::walker::ButtonColorInput {
+                    resolved: &node.resolved,
+                    disabled,
+                    hovered: !disabled && ctx.hovered_node == Some(node.id),
+                    armed: !disabled && ctx.armed_node == Some(node.id),
+                    highlighted: false,
+                    backdrop: ctx.current_background,
+                    blend_space: ctx.blend_space,
+                },
+            );
+            let corner_radii = CornerRadii::all(style.corner_radius);
+            ctx.scene.quad(Quad {
+                rect,
+                fill,
+                corner_radii,
+                stroke: Some(Stroke {
+                    color: stroke_color,
+                    width: style.stroke_width.max(1.0),
+                }),
+            });
+            // Review (#672 round 4): this `Custom` node can now hold
+            // real keyboard focus (admitted into canvas's own
+            // `focus_order`; already true on native via
+            // `custom_is_focus_targetable`), but nothing ever painted a
+            // ring for it — same halo `render_button`'s own `ctx.
+            // focused_node` check already paints for a plain `Button`.
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    style.corner_radius,
+                    style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
+            let label_style = crate::types::TextStyle {
+                color: label_color,
+                align: crate::types::TextAlign::Center,
+                ..style.label_style
+            };
+            let label_height = label_style.line_height_px;
+            crate::components::label(
+                ctx.scene,
+                Rect::new(
+                    Point::new(rect.origin.x, rect.origin.y + (height - label_height) * 0.5),
+                    Size::new(width, label_height),
+                ),
+                label,
+                label_style,
+            );
+
+            ctx.hits.push(HitTestEntry {
+                node: node.id,
+                rect,
+                action: None,
+                disabled,
+                corner_radii,
+                clip_rect: None,
+                value_rect: None,
+                rounded_clip: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Collapsible`/`AccordionItem` trigger renderer (#582 round
+    /// 4, `type_name = "disclosure_trigger"`). Painted exactly like a
+    /// `Ghost`-variant `Button`, same shape as [`AlertDialogTriggerRenderer`]
+    /// above — the one difference is the `>`/`v` glyph, derived from the
+    /// *live* `open` prop at paint time through
+    /// `mikui_core::components::disclosure::disclosure_label` (never baked
+    /// into the stored
+    /// `label` itself, so a toggle that only rewrites `open` — no
+    /// re-lowering — still repaints the correct glyph next frame).
+    /// `WgpuApp`'s own left-click/Enter/Space handling (not this renderer)
+    /// is what actually calls `mikui_core::components::disclosure::
+    /// toggle_disclosure`. Props:
+    ///
+    /// - `label` (string)
+    /// - `open` (bool)
+    /// - `disabled` (bool, optional)
+    pub struct DisclosureTriggerRenderer;
+
+    impl WgpuRenderable for DisclosureTriggerRenderer {
+        fn type_name(&self) -> &str {
+            "disclosure_trigger"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+            let label = mikui_core::components::disclosure::disclosure_label(label, open);
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let width = ctx.resolved_size.map(|s| s.width).unwrap_or(64.0);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .unwrap_or(ctx.theme.tokens.spacing.button_height);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let (style, fill, stroke_color, label_color, ..) = crate::walker::resolve_button_colors(
+                ctx.theme,
+                crate::walker::map_button_variant(ButtonVariant::Ghost),
+                ButtonSize::Default,
+                crate::walker::ButtonColorInput {
+                    resolved: &node.resolved,
+                    disabled,
+                    hovered: !disabled && ctx.hovered_node == Some(node.id),
+                    armed: !disabled && ctx.armed_node == Some(node.id),
+                    highlighted: false,
+                    backdrop: ctx.current_background,
+                    blend_space: ctx.blend_space,
+                },
+            );
+            let corner_radii = CornerRadii::all(style.corner_radius);
+            ctx.scene.quad(Quad {
+                rect,
+                fill,
+                corner_radii,
+                stroke: Some(Stroke {
+                    color: stroke_color,
+                    width: style.stroke_width.max(1.0),
+                }),
+            });
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    style.corner_radius,
+                    style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
+            let label_style = crate::types::TextStyle {
+                color: label_color,
+                align: crate::types::TextAlign::Center,
+                ..style.label_style
+            };
+            let label_height = label_style.line_height_px;
+            crate::components::label(
+                ctx.scene,
+                Rect::new(
+                    Point::new(rect.origin.x, rect.origin.y + (height - label_height) * 0.5),
+                    Size::new(width, label_height),
+                ),
+                &label,
+                label_style,
+            );
+
+            ctx.hits.push(HitTestEntry {
+                node: node.id,
+                rect,
+                action: None,
+                disabled,
+                corner_radii,
+                clip_rect: None,
+                value_rect: None,
+                rounded_clip: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Skeleton` renderer (#582). Props:
+    ///
+    /// - `x`, `y` (number, optional) — defaults to the walker's current
+    ///   `(content_x, cursor_y)`
+    /// - `width`, `height` (number, optional) — defaults to `(100, 16)`
+    pub struct SkeletonRenderer;
+
+    impl WgpuRenderable for SkeletonRenderer {
+        fn type_name(&self) -> &str {
+            "skeleton"
+        }
+
+        fn render(
+            &self,
+            _node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(100.0);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(16.0);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+            crate::components::skeleton(ctx.scene, rect, ctx.theme);
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Breadcrumb` renderer (#582). Props:
+    ///
+    /// - `items` (array of string, required)
+    /// - `current_index` (number, default: last item)
+    /// - `x`, `y` (number, optional) — defaults to the walker's current
+    ///   `(content_x, cursor_y)`
+    /// - `height` (number, optional) — defaults to `20`
+    pub struct BreadcrumbRenderer;
+
+    impl WgpuRenderable for BreadcrumbRenderer {
+        fn type_name(&self) -> &str {
+            "breadcrumb"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let items: Vec<String> = props
+                .get("items")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let current_index = props
+                .get("current_index")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .unwrap_or_else(|| items.len().saturating_sub(1));
+            let item_actions: Vec<Option<mikui_runtime::ActionId>> = props
+                .get("item_actions")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(20.0);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let body_style = ctx.theme.body_style();
+            let font_size = body_style.font_size_px;
+            let line_height = body_style.line_height_px;
+            let text_system = ctx.text_system;
+            let font = ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP);
+            let (_, item_rects) = crate::components::breadcrumb(
+                ctx.scene,
+                Point::new(x, y),
+                height,
+                &items,
+                current_index,
+                ctx.theme,
+                |s| {
+                    crate::components::measure_label_width(
+                        text_system,
+                        font,
+                        font_size,
+                        line_height,
+                        s,
+                    )
+                },
+            );
+            for (index, rect) in item_rects.into_iter().enumerate() {
+                let Some(action) = item_actions.get(index).copied().flatten() else {
+                    continue;
+                };
+                ctx.hits.push(HitTestEntry {
+                    node: node.id,
+                    rect,
+                    action: Some(action),
+                    disabled: false,
+                    corner_radii: CornerRadii::all(0.0),
+                    clip_rect: None,
+                    value_rect: None,
+                    rounded_clip: None,
+                });
+            }
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
     }
@@ -1884,6 +2751,13 @@ pub mod builtins {
         }
     }
 
+    fn alert_variant(s: Option<&str>) -> crate::components::AlertVariant {
+        match s.unwrap_or("default") {
+            "destructive" => crate::components::AlertVariant::Destructive,
+            _ => crate::components::AlertVariant::Default,
+        }
+    }
+
     fn badge_variant(s: Option<&str>) -> BadgeVariant {
         match s.unwrap_or("default") {
             "destructive" => BadgeVariant::Destructive,
@@ -2054,6 +2928,7 @@ mod tests {
             scroll_viewports: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             slug_font_id: None,
             caret_visible: true,
@@ -2135,6 +3010,7 @@ mod tests {
             scroll_viewports: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             slug_font_id: None,
             caret_visible: true,
@@ -2201,6 +3077,7 @@ mod tests {
             scroll_viewports: empty_scroll_viewports(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             slug_font_id: None,
             caret_visible: true,
@@ -2246,6 +3123,53 @@ mod tests {
         assert_eq!(
             ctx.cursor_y, 32.0,
             "default badge flow must push the cursor past itself"
+        );
+    }
+
+    #[test]
+    fn breadcrumb_pushes_one_hit_test_per_non_current_item_with_its_own_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "breadcrumb");
+        let home_action = tree.actions_mut().register_local(|_ctx| {});
+        let products_action = tree.actions_mut().register_local(|_ctx| {});
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({
+            "items": ["Home", "Products", "Widget"],
+            "current_index": 2,
+            "item_actions": [home_action, products_action, null],
+            "x": 0.0,
+            "y": 0.0,
+            "height": 20.0,
+        });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("breadcrumb", &node, &props, &mut ctx)
+            .expect("breadcrumb dispatch ok");
+
+        assert_eq!(
+            ctx.hits.len(),
+            2,
+            "a HitTestEntry for Home and Products, none for the current page"
+        );
+        assert_eq!(ctx.hits[0].node, node_id);
+        assert_eq!(ctx.hits[0].action, Some(home_action));
+        assert_eq!(ctx.hits[1].action, Some(products_action));
+        assert!(
+            ctx.hits[1].rect.origin.x > ctx.hits[0].rect.origin.x,
+            "Products must sit to the right of Home"
         );
     }
 

@@ -53,7 +53,29 @@ use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event::ElementState;
 #[cfg(not(target_arch = "wasm32"))]
+use winit::event::MouseButton;
+#[cfg(not(target_arch = "wasm32"))]
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
+
+/// One `"hover_card_trigger"`'s open/close bookkeeping in [`WgpuApp::
+/// hover_card_anchors`] — see that field's own doc for the map.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+struct HoverCardAnchor {
+    hovering: bool,
+    since: std::time::Instant,
+    /// Set by [`WgpuApp::close_all_open_hover_cards`] (Escape); cleared
+    /// the next time `hovering` is observed `false`. Review (#672): an
+    /// earlier fix just reset `since` to `Instant::now()` on force-close,
+    /// meaning "still hovering" meant the open-delay clock simply
+    /// restarted from zero — the card reopened on its own the moment
+    /// that delay elapsed again, with the pointer never having moved.
+    /// `suppressed` instead blocks `should_be_open` from ever returning
+    /// `true` for this trigger — regardless of `elapsed` — until the
+    /// pointer *and* keyboard focus have genuinely left it, same as the
+    /// web backend's own `HoverCardInteraction::suppressed` flag.
+    suppressed: bool,
+}
 
 /// Application shell. Owns the active scene + text system (for the
 /// scene-only escape hatch path) and, when constructed via
@@ -540,6 +562,17 @@ pub struct WgpuApp {
     /// caret would never actually repaint on a toggle.
     #[cfg(not(target_arch = "wasm32"))]
     caret_blink_redraw_pending: bool,
+    /// Per-`"hover_card_trigger"` anchor (#582) for `mikui_core::
+    /// components::hover_card::should_be_open`/`pending_deadline`'s own
+    /// `elapsed_since_hover_changed` parameter, plus a `suppressed` flag
+    /// Escape sets (review, #672 — see [`HoverCardAnchor::suppressed`]'s
+    /// own doc for why a plain timestamp reset isn't enough). `since` is
+    /// reset to `Instant::now()` every time `hovering` itself flips. A
+    /// trigger not yet in this map is treated as `hovering: false,
+    /// since: now, suppressed: false` the first time `update_hover_cards`
+    /// sees it — see that method's own doc for the full tick.
+    #[cfg(not(target_arch = "wasm32"))]
+    hover_card_anchors: HashMap<NodeId, HoverCardAnchor>,
     /// Shared flag a clipboard cut/paste callback sets once its mutation
     /// actually applies (#459 review follow-up). `PlatformHost::
     /// copy_to_clipboard_then`/`paste_from_clipboard` are callback-based
@@ -692,10 +725,23 @@ fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> b
         )
 }
 
-/// Maps [`PointerCursor`] onto the equivalent `winit::window::CursorIcon`
-/// (#445) — the one platform-specific step [`WgpuApp::update_cursor_icon`]
-/// needs around the otherwise backend-neutral `PointerCursor` both
-/// `mikui-wgpu` and `mikui-web` share.
+/// Common-component types that can take native keyboard focus, shared
+/// by Tab traversal and click focus. The walker records layout entries
+/// for all custom types.
+#[cfg(not(target_arch = "wasm32"))]
+fn custom_is_focus_targetable(type_name: &str) -> bool {
+    matches!(
+        type_name,
+        "input_otp"
+            | "command_query"
+            | "context_menu_trigger"
+            | "hover_card_trigger"
+            | "alert_dialog_trigger"
+            | "disclosure_trigger"
+    )
+}
+
+/// Maps the shared pointer cursor onto the corresponding Winit icon.
 #[cfg(not(target_arch = "wasm32"))]
 fn winit_cursor_icon(cursor: PointerCursor) -> CursorIcon {
     match cursor {
@@ -846,6 +892,8 @@ impl WgpuApp {
             caret_blink_last_visible: None,
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_redraw_pending: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            hover_card_anchors: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_restart_pending: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2504,6 +2552,130 @@ impl WgpuApp {
         true
     }
 
+    /// Drives every `HoverCard`'s own open/close delay state machine
+    /// from the current hover-or-focus state (#582) — `on_about_to_wait_
+    /// tick`'s own per-tick caller, mirroring how that method already
+    /// drives the caret-blink phase from `self.caret_blink_anchor`.
+    ///
+    /// Deliberately does NOT reuse `self.hovered_node`: that field's own
+    /// filter (`update_hovered_node`'s own doc) admits only an enabled
+    /// `Button`, and a hover-card trigger is a `Custom` leaf — this
+    /// reads a fresh, unfiltered `self.pointer.hovered(...)` instead.
+    /// `mikui_core::components::hover_card::trigger_for` resolves
+    /// "pointer is over the trigger or its own open content" to a single
+    /// owning trigger id in one call, the same role `ContextMenu::
+    /// trigger_for` already plays for its own backends. A focused
+    /// trigger counts as hovering too (`self.focused_node`), matching
+    /// Radix's own accessibility convention that a hover card also opens
+    /// on keyboard focus, not only a mouse hover.
+    ///
+    /// Returns `(any_tree_state_changed, next_deadline)`: the caller
+    /// rebuilds+redraws on the former (same "helper reports a bool,
+    /// caller explicitly rebuilds" idiom `handle_mouse_press`/
+    /// `handle_secondary_press`'s own call sites already use) and merges
+    /// the latter into its own `ControlFlow::WaitUntil` arming, the same
+    /// contract `on_about_to_wait_tick`'s existing caret-blink deadline
+    /// already has.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_hover_cards(
+        &mut self,
+        now: std::time::Instant,
+    ) -> (bool, Option<std::time::Instant>) {
+        let Some(core) = self.core.as_ref() else {
+            return (false, None);
+        };
+        let scale = self.cursor_scale_factor();
+        let raw_hovered = self.pointer.hovered(&self.hit_tests, scale);
+        let focused_node = self.focused_node;
+
+        let mut core_mut = core.borrow_mut();
+        let tree = core_mut.tree_mut();
+        let trigger_ids = mikui_core::components::hover_card_trigger_ids(tree);
+
+        let mut any_changed = false;
+        let mut next_deadline: Option<std::time::Instant> = None;
+
+        for trigger_id in trigger_ids {
+            let hovering_pointer = raw_hovered
+                .and_then(|h| mikui_core::components::hover_card::trigger_for(tree, h))
+                == Some(trigger_id);
+            let hovering = hovering_pointer || focused_node == Some(trigger_id);
+
+            let anchor =
+                self.hover_card_anchors
+                    .get(&trigger_id)
+                    .copied()
+                    .unwrap_or(HoverCardAnchor {
+                        hovering,
+                        since: now,
+                        suppressed: false,
+                    });
+            let since = if anchor.hovering == hovering {
+                anchor.since
+            } else {
+                now
+            };
+            // Escape's own suppression (`close_all_open_hover_cards`)
+            // only ever needs to survive while the pointer/focus never
+            // actually left — the moment `hovering` is seen `false`,
+            // there's nothing left to suppress a reopen *of*.
+            let suppressed = hovering && anchor.suppressed;
+            self.hover_card_anchors.insert(
+                trigger_id,
+                HoverCardAnchor {
+                    hovering,
+                    since,
+                    suppressed,
+                },
+            );
+            let elapsed = now.saturating_duration_since(since);
+
+            let currently_open = mikui_core::components::is_hover_card_open(tree, trigger_id);
+            let (Some(open_delay), Some(close_delay)) = (
+                mikui_core::components::hover_card_open_delay(tree, trigger_id),
+                mikui_core::components::hover_card_close_delay(tree, trigger_id),
+            ) else {
+                continue;
+            };
+
+            // Suppressed: never reopens on its own, no matter how much
+            // time passes — see `HoverCardAnchor::suppressed`'s own doc.
+            let should_open = !suppressed
+                && mikui_core::components::hover_card::should_be_open(
+                    currently_open,
+                    hovering,
+                    elapsed,
+                    open_delay,
+                    close_delay,
+                );
+            if should_open != currently_open {
+                any_changed |= if should_open {
+                    mikui_core::components::open_hover_card(tree, trigger_id)
+                } else {
+                    mikui_core::components::close_hover_card(tree, trigger_id)
+                };
+            }
+
+            // No scheduled deadline while suppressed either: nothing
+            // timer-driven is pending here — only a real pointer/focus
+            // change (already event-driven, not polled) clears it.
+            if !suppressed {
+                if let Some(remaining) = mikui_core::components::hover_card::pending_deadline(
+                    currently_open,
+                    hovering,
+                    elapsed,
+                    open_delay,
+                    close_delay,
+                ) {
+                    let candidate = now + remaining;
+                    next_deadline = Some(next_deadline.map_or(candidate, |d| d.min(candidate)));
+                }
+            }
+        }
+
+        (any_changed, next_deadline)
+    }
+
     /// Recompute [`WgpuApp::armed_node`] from [`crate::pointer::PointerState::armed`]
     /// *or* [`WgpuApp::key_pressed_button`] (#588 — a real mouse press and a
     /// held keyboard Enter/Space both arm the same visual, so the renderer
@@ -2627,6 +2799,25 @@ impl WgpuApp {
         };
         let core_ref = core.borrow();
         let tree = core_ref.tree();
+        // #672 round 2: while an `AlertDialog` is open, Tab is trapped
+        // to its own two buttons — a real modal dialog's focus never
+        // reaches the rest of the page at all. Reusing this same
+        // function (rather than a separate wrap-around helper) for the
+        // modal case means `apply_tab_press`'s existing wrap-at-both-
+        // ends logic already cycles Cancel↔Action correctly for free,
+        // with no second copy of that arithmetic to keep in sync.
+        if let Some(trigger_id) = mikui_core::components::alert_dialog::open_trigger_ids(tree)
+            .into_iter()
+            .next()
+        {
+            return [
+                mikui_core::components::alert_dialog::cancel_button_id(tree, trigger_id),
+                mikui_core::components::alert_dialog::action_button_id(tree, trigger_id),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+        }
         let walked: HashSet<NodeId> = self.layouts.iter().map(|layout| layout.node).collect();
 
         fn is_focusable(node: &mikui_runtime::Node) -> bool {
@@ -2636,6 +2827,11 @@ impl WgpuApp {
                 NodeKind::ScrollArea(_) => !node.children.is_empty(),
                 NodeKind::Custom { type_name, props } => {
                     is_keyboard_focusable_custom(type_name, props)
+                        || (custom_is_focus_targetable(type_name)
+                            && !props
+                                .get("disabled")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false))
                 }
                 _ => false,
             }
@@ -2731,11 +2927,273 @@ impl WgpuApp {
                 self.scroll_into_view(focused);
             }
         }
+        // #582: and closes every open `ContextMenu` — the one Escape-
+        // driven cancel here that *isn't* undone by the fallthrough
+        // `is_none()` guard a plain field/drag clear would need, since
+        // `close_context_menu` already no-ops on an already-closed menu.
+        let context_menu_closed = self.close_all_open_context_menus();
+        // #582: and force-closes every open `HoverCard`, same shape as
+        // the `ContextMenu` close just above — see
+        // `close_all_open_hover_cards`'s own doc for why it also resets
+        // each closed trigger's hover anchor, not just the tree's
+        // `open` prop.
+        let hover_card_closed = self.close_all_open_hover_cards();
+        // #672 round 2: and force-closes every open `AlertDialog`,
+        // refocusing its trigger — a real modal dialog's Escape both
+        // dismisses it *and* returns focus to whatever opened it, unlike
+        // `ContextMenu`/`HoverCard` above (neither manages focus on
+        // close at all) — see `close_all_open_alert_dialogs`'s own doc.
+        let alert_dialog_closed = self.close_all_open_alert_dialogs();
         self.blur_focused_text_field()
             || select_closed
             || drag_ended
             || slider_drag_ended
             || armed_changed
+            || context_menu_closed
+            || hover_card_closed
+            || alert_dialog_closed
+    }
+
+    /// Closes every currently-open `ContextMenu`, unconditionally — the
+    /// shared half [`Self::apply_escape_press`] and
+    /// [`Self::close_open_context_menus_elsewhere`] both reduce to (that
+    /// one additionally exempts whichever trigger a click just landed
+    /// on; Escape has no such exemption to make).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn close_all_open_context_menus(&mut self) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let mut core_mut = core.borrow_mut();
+        let tree = core_mut.tree_mut();
+        let mut changed = false;
+        for trigger_id in mikui_core::components::open_trigger_ids(tree) {
+            changed |= mikui_core::components::close_context_menu(tree, trigger_id);
+        }
+        changed
+    }
+
+    /// Closes every currently-open `HoverCard`, unconditionally — Escape
+    /// dismisses one even while the pointer/focus is still over it,
+    /// unlike the hover/open-delay path `update_hover_cards` drives.
+    /// Also sets each closed trigger's own `hover_card_anchors` entry to
+    /// `suppressed: true` (review, #672 — see [`HoverCardAnchor::
+    /// suppressed`]'s own doc for why merely resetting the anchor's
+    /// timestamp here, an earlier fix's approach, wasn't enough: it only
+    /// restarted the open-delay clock, so the card reopened on its own
+    /// once that delay elapsed again, with the pointer never having
+    /// moved). `update_hover_cards`' own next tick is what actually
+    /// clears `suppressed`, once it observes `hovering` has gone `false`.
+    ///
+    /// Review round 4 (adversarial self-review, same class as the
+    /// finding below on the web backend): this must also suppress a
+    /// card that's still only *pending* — hovering, armed, but
+    /// `open_delay` hasn't elapsed yet, so `close_hover_card` itself
+    /// correctly reports nothing changed (there is nothing open to
+    /// close). The earlier version only reached the `suppressed: true`
+    /// write inside that `if`, so Escape during the opening delay did
+    /// nothing at all: the very next `update_hover_cards` tick still saw
+    /// the pending anchor's stale `suppressed: false` and opened it
+    /// right on schedule the moment `elapsed >= open_delay`, as if
+    /// Escape had never been pressed. Now checked independently of
+    /// whether anything closed, from the anchor's own `hovering` flag —
+    /// the same "was this trigger even in play at all" signal the
+    /// `still_hovering` read just below already needed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn close_all_open_hover_cards(&mut self) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let now = std::time::Instant::now();
+        let mut core_mut = core.borrow_mut();
+        let tree = core_mut.tree_mut();
+        let mut changed = false;
+        for trigger_id in mikui_core::components::hover_card_trigger_ids(tree) {
+            let was_open = mikui_core::components::close_hover_card(tree, trigger_id);
+            changed |= was_open;
+            let still_hovering = self
+                .hover_card_anchors
+                .get(&trigger_id)
+                .is_some_and(|anchor| anchor.hovering);
+            if was_open || still_hovering {
+                self.hover_card_anchors.insert(
+                    trigger_id,
+                    HoverCardAnchor {
+                        hovering: still_hovering,
+                        since: now,
+                        suppressed: true,
+                    },
+                );
+            }
+        }
+        changed
+    }
+
+    /// Closes every currently-open `AlertDialog`, unconditionally, and
+    /// (unlike `close_all_open_context_menus`/`close_all_open_hover_
+    /// cards` above) refocuses the last one's own trigger — restoring
+    /// focus to where it was before the dialog opened, same as a real
+    /// modal's Escape. Per `AlertDialog`'s own "no nested dialogs" scope
+    /// decision, there's realistically at most one open to iterate.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn close_all_open_alert_dialogs(&mut self) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let core = Rc::clone(core);
+        let mut changed = false;
+        let mut last_trigger = None;
+        {
+            let mut core_mut = core.borrow_mut();
+            let tree = core_mut.tree_mut();
+            for trigger_id in mikui_core::components::alert_dialog::open_trigger_ids(tree) {
+                if mikui_core::components::alert_dialog::close_alert_dialog(tree, trigger_id) {
+                    changed = true;
+                    last_trigger = Some(trigger_id);
+                }
+            }
+        }
+        if let Some(trigger_id) = last_trigger {
+            self.focused_node = Some(trigger_id);
+        }
+        changed
+    }
+
+    /// Opens `node_id`'s dialog if it's a (closed, enabled)
+    /// `"alert_dialog_trigger"` — a left click or focused-trigger Enter
+    /// both route here (see [`Self::handle_mouse_release`]/[`Self::
+    /// apply_focused_alert_dialog_key`]), unlike `ContextMenu`'s
+    /// right-click-only open. Also blurs any focused `TextField` and
+    /// moves keyboard focus to the dialog's own Cancel button — the
+    /// Radix convention this component's own doc cites, and the anchor
+    /// [`Self::focus_order`]'s own modal restriction (while this dialog
+    /// stays open) cycles Tab from.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open_alert_dialog_if_trigger(&mut self, node_id: NodeId) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let core = Rc::clone(core);
+        let is_trigger = {
+            let core_ref = core.borrow();
+            matches!(
+                core_ref.tree().get(node_id).map(|n| &n.kind),
+                Some(NodeKind::Custom { type_name, .. }) if type_name == "alert_dialog_trigger"
+            )
+        };
+        if !is_trigger {
+            return false;
+        }
+        let opened = mikui_core::components::alert_dialog::open_alert_dialog(
+            core.borrow_mut().tree_mut(),
+            node_id,
+        );
+        if opened {
+            self.blur_focused_text_field();
+            let cancel_id = {
+                let core_ref = core.borrow();
+                mikui_core::components::alert_dialog::cancel_button_id(core_ref.tree(), node_id)
+            };
+            self.focused_node = cancel_id.or(Some(node_id));
+        }
+        opened
+    }
+
+    /// If `button_id` is the Cancel or Action `Button` inside an open
+    /// `AlertDialog`'s content, closes that dialog and refocuses its
+    /// trigger. A no-op for any other node — see [`Self::
+    /// handle_mouse_release`]/[`Self::handle_activation_key`], both of
+    /// which call this unconditionally right after firing whatever
+    /// action (if any) the clicked/activated button itself carries,
+    /// same "caller closes it, not the button's own `on_press`" shape
+    /// `ContextMenu`'s own doc explains.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn close_alert_dialog_if_button_is_its_own(&mut self, button_id: NodeId) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let core = Rc::clone(core);
+        let trigger_id = {
+            let core_ref = core.borrow();
+            mikui_core::components::alert_dialog::trigger_for(core_ref.tree(), button_id)
+        };
+        let Some(trigger_id) = trigger_id else {
+            return false;
+        };
+        let is_own_button = {
+            let core_ref = core.borrow();
+            let tree = core_ref.tree();
+            mikui_core::components::alert_dialog::cancel_button_id(tree, trigger_id)
+                == Some(button_id)
+                || mikui_core::components::alert_dialog::action_button_id(tree, trigger_id)
+                    == Some(button_id)
+        };
+        if !is_own_button {
+            return false;
+        }
+        let closed = mikui_core::components::alert_dialog::close_alert_dialog(
+            core.borrow_mut().tree_mut(),
+            trigger_id,
+        );
+        self.focused_node = Some(trigger_id);
+        closed
+    }
+
+    /// Toggles `node_id`'s disclosure (a [`mikui_core::components::
+    /// Collapsible`] or [`mikui_core::components::AccordionItem`]
+    /// trigger) if it is one — a left click or focused-trigger Enter/
+    /// Space both route here (#582 round 4), the same two call sites
+    /// [`Self::open_alert_dialog_if_trigger`] has. `false` (a no-op) for
+    /// any other node, a disabled trigger, or a stale `NodeId`. Fires
+    /// whatever `on_toggle` action `mikui_core::components::disclosure::
+    /// toggle_disclosure` returns right after the tree mutation it
+    /// already performed — same two-step contract `mikui_core::
+    /// components::toggle::activate` already has.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn toggle_disclosure_if_trigger(&mut self, node_id: NodeId) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let core = Rc::clone(core);
+        let Some(action) = mikui_core::components::disclosure::toggle_disclosure(
+            core.borrow_mut().tree_mut(),
+            node_id,
+        ) else {
+            return false;
+        };
+        if let Some(action) = action {
+            core.borrow().tree().actions().fire(action);
+        }
+        true
+    }
+
+    /// Whether a real `MouseButton::Left` press/right-click at `cursor`
+    /// should be allowed to do anything at all, given whatever
+    /// `AlertDialog` (if any) is currently open (#672 round 2) — `true`
+    /// whenever none is open; while one is, `true` only for a hit
+    /// landing inside that dialog's own trigger-plus-content subtree.
+    /// Modality is enforced this way rather than by blocking every
+    /// input channel: wheel scrolling/hovering elsewhere on the page
+    /// isn't gated (see [`mikui_core::components::AlertDialog`]'s own
+    /// "Scope decisions"), only the press that would otherwise arm a
+    /// click or open a second trigger/context menu underneath the modal.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mouse_input_allowed_given_open_alert_dialog(&self, cursor: crate::types::Point) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return true;
+        };
+        let core_ref = core.borrow();
+        let tree = core_ref.tree();
+        let open_ids = mikui_core::components::alert_dialog::open_trigger_ids(tree);
+        if open_ids.is_empty() {
+            return true;
+        }
+        let Some(hit) = crate::pointer::hit_test(&self.hit_tests, cursor) else {
+            return false;
+        };
+        open_ids.iter().any(|&trigger_id| {
+            mikui_core::components::alert_dialog::trigger_for(tree, hit.node) == Some(trigger_id)
+        })
     }
 
     /// Whether `node` is a `"select"` `Custom` node currently open —
@@ -3137,12 +3595,38 @@ impl WgpuApp {
             if !was_pressed || headless.is_pressed() {
                 return armed_changed;
             }
-            let Some((_, action_id)) = self.focused_actionable_button() else {
+            let Some((button_id, action_id)) = self.focused_actionable_button() else {
                 return armed_changed;
             };
             let fired = self.fire_action_id(action_id);
-            armed_changed || fired
+            let context_menu_closed = self.close_context_menu_for_item(button_id);
+            // #672 round 2: keyboard Enter/Space on Cancel/Action closes
+            // the dialog too — same hook `handle_mouse_release`'s own
+            // click path calls, since this is the keyboard's equivalent
+            // "fired, now close" moment for the exact same button.
+            let alert_dialog_closed = self.close_alert_dialog_if_button_is_its_own(button_id);
+            armed_changed || fired || context_menu_closed || alert_dialog_closed
         }
+    }
+
+    /// Dismisses the activated item's menu and returns focus to its trigger.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn close_context_menu_for_item(&mut self, button_id: NodeId) -> bool {
+        use mikui_core::components::context_menu::{close_context_menu, trigger_for};
+
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let mut core = core.borrow_mut();
+        let tree = core.tree_mut();
+        let Some(trigger_id) = trigger_for(tree, button_id) else {
+            return false;
+        };
+        let closed = close_context_menu(tree, trigger_id);
+        if closed {
+            self.focused_node = Some(trigger_id);
+        }
+        closed
     }
 
     /// Decides whether a real `WindowEvent::KeyboardInput` is this
@@ -3416,7 +3900,7 @@ impl WgpuApp {
     /// [`WgpuApp::handle_text_field_focus_click`]'s own, separate
     /// text-editing-focus decision for the very same click — `clicked`
     /// is the same `NodeId` that call is handed. A click landing on an
-    /// enabled `TextField`, or one of #581's keyboard-operable `Custom`
+    /// enabled `TextField`, a common-component trigger or input, or one of #581's keyboard-operable `Custom`
     /// controls ([`is_keyboard_focusable_custom`] — `checkbox`/
     /// `radio_group`/`select`/`tabs`/`textarea`), sets `focused_node` to
     /// it, keeping a later Tab press's "current position" in sync with
@@ -3446,11 +3930,21 @@ impl WgpuApp {
                 return false;
             };
             let core_ref = core.borrow();
-            core_ref.tree().get(id).is_some_and(|node| {
-                matches!(&node.kind, NodeKind::TextField(f) if !f.disabled)
-                    || matches!(&node.kind, NodeKind::Custom { type_name, props }
-                        if is_keyboard_focusable_custom(type_name, props))
-            })
+            core_ref
+                .tree()
+                .get(id)
+                .is_some_and(|node| match &node.kind {
+                    NodeKind::TextField(f) => !f.disabled,
+                    NodeKind::Custom { type_name, props } => {
+                        is_keyboard_focusable_custom(type_name, props)
+                            || (custom_is_focus_targetable(type_name)
+                                && !props
+                                    .get("disabled")
+                                    .and_then(|v| v.as_bool())
+                                    .unwrap_or(false))
+                    }
+                    _ => false,
+                })
         });
         if new_focus == self.focused_node {
             return false;
@@ -4250,6 +4744,14 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
+        // #672 round 2: a press outside an open `AlertDialog`'s own
+        // trigger-plus-content subtree does nothing at all — checked
+        // first, ahead of even the scrollbar-thumb/`Slider` press checks
+        // below, since those aren't exempt from the modal either (see
+        // `mouse_input_allowed_given_open_alert_dialog`'s own doc).
+        if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
+            return false;
+        }
         // #335: a press on a scrollbar thumb begins a drag instead of
         // the normal press-to-arm click gesture — it must not also arm a
         // tree node, and (matching this arm's pre-#571 behavior) triggers
@@ -4316,6 +4818,50 @@ impl WgpuApp {
         self.update_armed_node() || text_field_hit.is_some() || textarea_hit.is_some()
     }
 
+    /// `WindowEvent::MouseInput`'s `MouseButton::Right` branch (#582) —
+    /// right-clicking anything that isn't a `ContextMenu` trigger does
+    /// nothing at all (additive: right-clicks were dropped entirely
+    /// before this existed, see [`left_button_state`]'s own doc, so a
+    /// plain `Button` keeps ignoring them). Deliberately not routed
+    /// through [`crate::pointer::PointerState::on_press`]/`on_release` —
+    /// a right-click opens immediately on press, with no arm-then-
+    /// release gesture a `Button` needs (there's no "right-click and
+    /// drag off before releasing to cancel" affordance to preserve).
+    /// Also focuses the trigger, matching a left click
+    /// (`sync_focused_node_on_click`'s own `custom_is_focus_targetable`
+    /// gate already admits `"context_menu_trigger"`) — without this,
+    /// the walker would still see the previous focus and paint the
+    /// just-opened menu without a highlight.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn handle_secondary_press(&mut self, cursor: crate::types::Point) -> bool {
+        // #672 round 2: same modal restriction as the left-click path —
+        // see `mouse_input_allowed_given_open_alert_dialog`'s own doc.
+        if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
+            return false;
+        }
+        let Some(hit) = crate::pointer::hit_test(&self.hit_tests, cursor) else {
+            return false;
+        };
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let is_trigger = core
+            .borrow()
+            .tree()
+            .get(hit.node)
+            .is_some_and(|node| {
+                matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "context_menu_trigger")
+            });
+        if !is_trigger {
+            return false;
+        }
+        let opened =
+            mikui_core::components::open_context_menu(core.borrow_mut().tree_mut(), hit.node);
+        let text_focus_changed = self.handle_text_field_focus_click(None);
+        let focus_changed = self.sync_focused_node_on_click(Some(hit.node));
+        opened || text_focus_changed || focus_changed
+    }
+
     /// #446: while [`WgpuApp::text_field_drag`] holds a `(node, anchor)`
     /// from the matching `MouseInput::Pressed`, every subsequent
     /// `CursorMoved` before release extends the field's selection from
@@ -4378,6 +4924,38 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_release(&mut self, cursor: crate::types::Point) -> bool {
+        // #672 round 3 review (adversarial self-review, same class as
+        // finding #3): mirrors `handle_mouse_press`'s own gate exactly
+        // — a release matching a press this same gate already
+        // swallowed must stay just as inert, or it falls through to
+        // the ordinary click-miss path below and wipes `focused_node`
+        // off Cancel/Action via `sync_focused_node_on_click(None)`
+        // (which treats "nothing armed" exactly like any other miss).
+        // No `AlertDialog` content ever contains a `TextField` (see its
+        // own "no nested interactive surfaces" scope decision), so
+        // gating before the text-field-drag captures just below can
+        // never cut off a legitimate drag-release-outside-the-dialog
+        // completion.
+        //
+        // Review (request-changes): this early return used to leave
+        // `self.pointer`'s own armed slot untouched — a press that
+        // legitimately armed Cancel/Action *inside* the dialog, then
+        // dragged outside before releasing, left that node still armed
+        // (`handle_mouse_press`'s matching gate never re-arms anything
+        // for a press outside, so nothing else ever clears it either).
+        // A later release landing back on that same button — even one
+        // whose own press was itself swallowed by this same gate —
+        // would then see `PointerState::on_release` compare against a
+        // stale armed node and wrongly fire it. `PointerState::cancel`
+        // clears the slot without firing, the same call `Escape`/
+        // `CursorLeft` already make; `update_armed_node`'s own
+        // `bool` return (whether the pressed visual needs to clear)
+        // replaces the unconditional `false` so that redraw still
+        // happens when needed.
+        if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
+            self.pointer.cancel();
+            return self.update_armed_node();
+        }
         // #446 regression: a release that ends a text-field drag can
         // land outside the field's own rect (dragging past its edge) —
         // capture which field (if any) was mid-drag BEFORE clearing, so
@@ -4422,6 +5000,15 @@ impl WgpuApp {
             return focus_changed || keyboard_focus_changed;
         }
         let click = self.pointer.on_release(&self.hit_tests, cursor);
+        // #582: any `ContextMenu` whose trigger isn't where this release
+        // landed closes — covers both "clicked an item" (select, then
+        // close, since an item `Button`'s own `on_press` has no tree
+        // access to call `close_context_menu` itself — see
+        // `mikui_core::components::ContextMenu`'s own doc) and "clicked
+        // elsewhere entirely" (the `None`-click miss case just below).
+        // Runs before `fire_action` so closing never undoes whatever
+        // dirty/redraw state an item's own action just set.
+        let context_menu_closed = self.close_open_context_menus_elsewhere(click.map(|c| c.node));
         // #366: `on_release` clears the armed slot unconditionally (win
         // or lose) — fold that into this release's own rebuild decision
         // below.
@@ -4455,9 +5042,57 @@ impl WgpuApp {
                 || keyboard_focus_changed
                 || armed_changed
                 || drag_node.is_some()
-                || gesture_node.is_some();
+                || gesture_node.is_some()
+                || context_menu_closed;
         };
-        self.fire_action(click, cursor) || focus_changed || keyboard_focus_changed || armed_changed
+        let fired = self.fire_action(click, cursor);
+        // #672 round 2: a click on a (closed) `AlertDialog` trigger
+        // opens it; a click on an open dialog's own Cancel/Action
+        // closes it — both after `fire_action` above, so closing never
+        // undoes whatever dirty/redraw state the clicked button's own
+        // action just set (same ordering reasoning `context_menu_closed`
+        // above already follows for `ContextMenu`'s own items).
+        let alert_dialog_opened = self.open_alert_dialog_if_trigger(click.node);
+        let alert_dialog_closed = self.close_alert_dialog_if_button_is_its_own(click.node);
+        // #582 round 4: a click on a disclosure trigger (`Collapsible`/
+        // `AccordionItem`) toggles it, same ordering as the `AlertDialog`
+        // open/close calls just above.
+        let disclosure_toggled = self.toggle_disclosure_if_trigger(click.node);
+        fired
+            || focus_changed
+            || keyboard_focus_changed
+            || armed_changed
+            || context_menu_closed
+            || alert_dialog_opened
+            || alert_dialog_closed
+            || disclosure_toggled
+    }
+
+    /// Closes every open `ContextMenu` whose trigger `clicked` isn't —
+    /// deliberately comparing against the trigger's own `NodeId`
+    /// directly, not [`mikui_core::components::trigger_for`]'s resolved
+    /// one: a click on an *item* must still close its menu (right after
+    /// firing that item's own action — see `ContextMenu`'s own doc for
+    /// why that can't happen inside the item's `on_press` itself), so
+    /// `trigger_for`'s "resolve up to the owning trigger" would wrongly
+    /// exempt it here. `clicked` being `None` (an outside-click miss)
+    /// closes every open menu, with nothing to exempt. A full-tree scan
+    /// via [`mikui_core::components::open_trigger_ids`] finds the menus
+    /// that need to close.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn close_open_context_menus_elsewhere(&mut self, clicked: Option<NodeId>) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let mut core_mut = core.borrow_mut();
+        let tree = core_mut.tree_mut();
+        let mut changed = false;
+        for trigger_id in mikui_core::components::open_trigger_ids(tree) {
+            if clicked != Some(trigger_id) {
+                changed |= mikui_core::components::close_context_menu(tree, trigger_id);
+            }
+        }
+        changed
     }
 
     /// `WindowEvent::CursorLeft`'s full decision, factored out so it's
@@ -4566,6 +5201,56 @@ impl WgpuApp {
     /// exactly as #185 shipped it, exercised by its own existing unit
     /// tests, just not yet wired to an `Ime` event from *this*
     /// declarative-tree entry point.
+    /// Route a keystroke to `self.focused_node` if it's an `"input_otp"`
+    /// Custom node, through [`crate::pointer::dispatch_custom_key`] —
+    /// the keyboard analogue of how `"toggle"`/`"segmented_select"`
+    /// clicks go through `dispatch_custom_click`. `false` whenever
+    /// `dispatch_custom_key` returns `None` (nothing focused, or the
+    /// focused node isn't `"input_otp"`) — the caller's cue to try the
+    /// next handler in its own `||` chain, same contract
+    /// `apply_focused_text_field_key` has.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_input_otp_key(
+        &mut self,
+        physical_key: PhysicalKey,
+        text: Option<&str>,
+    ) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let Some(id) = self.focused_node else {
+            return false;
+        };
+        // #329, mirrored from `apply_focused_text_field_key`'s own
+        // identical guard: a Ctrl/Cmd-held key with no shortcut of its
+        // own here (there is none for `"input_otp"`) must be a no-op,
+        // not insert — composed `text` still carries a digit for e.g.
+        // Cmd+1 regardless of the modifier (winit doesn't suppress it),
+        // so without this an app-level shortcut would silently type into
+        // a focused OTP. Backspace is exempt, same as that function's
+        // own `KeyCode::Backspace` arm sits *before*, not behind, its
+        // guard — Ctrl/Cmd+Backspace still deletes.
+        if (self.ctrl_held || self.cmd_held)
+            && physical_key != PhysicalKey::Code(KeyCode::Backspace)
+        {
+            return false;
+        }
+        let core = Rc::clone(core);
+        let outcome = crate::pointer::dispatch_custom_key(
+            core.borrow_mut().tree_mut(),
+            id,
+            physical_key,
+            text,
+        );
+        let Some(action) = outcome else {
+            return false;
+        };
+        if let Some(action) = action {
+            self.fire_action_id(action);
+        }
+        true
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_focused_text_field_key(
         &mut self,
@@ -4628,6 +5313,228 @@ impl WgpuApp {
         // of when the key happened to land.
         self.restart_caret_blink();
         true
+    }
+
+    /// Keyboard dispatch for a focused `"command_query"` node (#582) —
+    /// widens [`Self::apply_focused_text_field_key`]'s own shape with
+    /// `ArrowUp`/`ArrowDown` (move the highlighted item, not the caret)
+    /// and `Enter` (confirm it), since a `Command` is a list first, a
+    /// text field second. Reads `self.focused_node` (the generic Tab
+    /// target `"input_otp"` already shares, not `tree.focused_text_
+    /// field()` — a `Command`'s query box is a `Custom` leaf, not a
+    /// `NodeKind::TextField`).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_command_key(&mut self, physical_key: PhysicalKey, text: Option<&str>) -> bool {
+        use mikui_core::components::command::CommandKey;
+
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let Some(id) = self.focused_node else {
+            return false;
+        };
+        let is_command_query = {
+            let core_ref = core.borrow();
+            matches!(
+                core_ref.tree().get(id).map(|n| &n.kind),
+                Some(NodeKind::Custom { type_name, .. }) if type_name == "command_query"
+            )
+        };
+        if !is_command_query {
+            return false;
+        }
+
+        if physical_key == PhysicalKey::Code(KeyCode::Enter) {
+            let core = Rc::clone(core);
+            let outcome =
+                mikui_core::components::command::confirm_highlighted(core.borrow().tree(), id);
+            let Some(action) = outcome else {
+                return false;
+            };
+            if let Some(action) = action {
+                self.fire_action_id(action);
+            }
+            return true;
+        }
+
+        let extend = self.shift_held;
+        let key = match physical_key {
+            PhysicalKey::Code(KeyCode::ArrowUp) => CommandKey::Up,
+            PhysicalKey::Code(KeyCode::ArrowDown) => CommandKey::Down,
+            PhysicalKey::Code(KeyCode::ArrowLeft) => CommandKey::MoveLeft(extend),
+            PhysicalKey::Code(KeyCode::ArrowRight) => CommandKey::MoveRight(extend),
+            PhysicalKey::Code(KeyCode::Home) => CommandKey::MoveHome(extend),
+            PhysicalKey::Code(KeyCode::End) => CommandKey::MoveEnd(extend),
+            PhysicalKey::Code(KeyCode::Backspace) => CommandKey::Backspace,
+            PhysicalKey::Code(KeyCode::Delete) => CommandKey::Delete,
+            PhysicalKey::Code(KeyCode::KeyA) if self.ctrl_held => CommandKey::SelectAll,
+            // #329, same guard as `apply_focused_text_field_key`'s own.
+            _ if self.ctrl_held || self.cmd_held => return false,
+            _ => match text {
+                Some(text) => {
+                    let mut chars = text.chars();
+                    match (chars.next(), chars.next()) {
+                        (Some(ch), None) if !ch.is_control() => CommandKey::Insert(ch),
+                        _ => return false,
+                    }
+                }
+                None => return false,
+            },
+        };
+
+        let core = Rc::clone(core);
+        let changed =
+            mikui_core::components::command::apply_query_key(core.borrow_mut().tree_mut(), id, key);
+        if changed == Some(true) {
+            self.restart_caret_blink();
+        }
+        changed.unwrap_or(false)
+    }
+
+    /// Keyboard dispatch for a focused `"context_menu_trigger"` node
+    /// (#582). `Enter` opens a closed menu, or confirms the highlighted
+    /// item and closes an open one (mirrors a mouse click's own "select,
+    /// then close" shape — see [`mikui_core::components::ContextMenu`]'s
+    /// own doc for why closing can't happen inside the item's `on_press`
+    /// itself). `ArrowDown`/`Shift+F10`/the dedicated `ContextMenu` key
+    /// both open a closed menu and move the highlight down on an open
+    /// one ([`mikui_core::components::ContextMenuKey::Open`]'s own doc);
+    /// `ArrowUp` only moves — a closed menu ignores it, matching a real
+    /// keyboard user reaching for `ArrowDown`/`Enter` to open instead.
+    /// No `Escape` arm here: [`Self::apply_escape_press`] already closes
+    /// every open menu unconditionally, the same centralized place every
+    /// other Escape-driven cancel in this file lives, checked *before*
+    /// this function is ever reached — see `window_event`'s own
+    /// `KeyCode::Escape` branch. Reads `self.focused_node`, same
+    /// convention [`Self::apply_focused_command_key`] uses for its own
+    /// `Custom` leaf.
+    ///
+    /// Review (request-changes): `repeat` (the window event's own
+    /// `event.repeat`, same field the `F6` theme-toggle handler already
+    /// reads) must be checked for `Enter` specifically — without it,
+    /// holding Enter down opened the menu on the real keydown, then the
+    /// very next OS auto-repeat keydown (the same physical hold, no
+    /// release in between) immediately confirmed the highlighted item
+    /// too, collapsing "open" and "confirm the default item" into one
+    /// continuous hold. `ArrowUp`/`ArrowDown`/`ContextMenu`/`Shift+F10`
+    /// don't need this: holding one of those only keeps navigating or
+    /// re-opening an already-open menu (a no-op), never confirms
+    /// anything by itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_context_menu_key(&mut self, physical_key: PhysicalKey, repeat: bool) -> bool {
+        use mikui_core::components::ContextMenuKey;
+
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let Some(id) = self.focused_node else {
+            return false;
+        };
+        let is_trigger = {
+            let core_ref = core.borrow();
+            matches!(
+                core_ref.tree().get(id).map(|n| &n.kind),
+                Some(NodeKind::Custom { type_name, .. }) if type_name == "context_menu_trigger"
+            )
+        };
+        if !is_trigger {
+            return false;
+        }
+
+        if physical_key == PhysicalKey::Code(KeyCode::Enter) {
+            if repeat {
+                return false;
+            }
+            let core = Rc::clone(core);
+            if !mikui_core::components::is_context_menu_open(core.borrow().tree(), id) {
+                return mikui_core::components::open_context_menu(core.borrow_mut().tree_mut(), id);
+            }
+            let outcome =
+                mikui_core::components::context_menu::confirm_highlighted(core.borrow().tree(), id);
+            let Some(action) = outcome else {
+                return false;
+            };
+            if let Some(action) = action {
+                self.fire_action_id(action);
+            }
+            mikui_core::components::close_context_menu(core.borrow_mut().tree_mut(), id);
+            return true;
+        }
+
+        let key = match physical_key {
+            PhysicalKey::Code(KeyCode::ArrowDown) => ContextMenuKey::Open,
+            PhysicalKey::Code(KeyCode::ArrowUp) => ContextMenuKey::Up,
+            PhysicalKey::Code(KeyCode::F10) if self.shift_held => ContextMenuKey::Open,
+            PhysicalKey::Code(KeyCode::ContextMenu) => ContextMenuKey::Open,
+            _ => return false,
+        };
+        let core = Rc::clone(core);
+        let changed =
+            mikui_core::components::apply_trigger_key(core.borrow_mut().tree_mut(), id, key);
+        changed.unwrap_or(false)
+    }
+
+    /// Keyboard dispatch for a focused `"alert_dialog_trigger"` node
+    /// (#672 round 2): `Enter` opens it (same single key `ContextMenu`'s
+    /// own equivalent arm uses, see [`Self::apply_focused_context_menu_
+    /// key`]'s own doc for why only `Enter`, not `Space`, here too). No
+    /// `Escape` arm, same reason that function has none: [`Self::
+    /// apply_escape_press`] already closes every open `AlertDialog`
+    /// unconditionally, checked earlier in `window_event`'s dispatch.
+    /// Once open, Cancel/Action are real focused `Button`s and go
+    /// through the ordinary [`Self::handle_activation_key`] path
+    /// instead — this function only ever concerns the *closed* trigger
+    /// itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_alert_dialog_key(&mut self, physical_key: PhysicalKey) -> bool {
+        if physical_key != PhysicalKey::Code(KeyCode::Enter) {
+            return false;
+        }
+        let Some(id) = self.focused_node else {
+            return false;
+        };
+        self.open_alert_dialog_if_trigger(id)
+    }
+
+    /// Keyboard dispatch for a focused `"disclosure_trigger"` node (#582
+    /// round 4): `Enter` or `Space` toggles it, same `Enter`-and-`Space`
+    /// pair a real `Button` accepts (unlike `AlertDialog`'s/`ContextMenu`'s
+    /// own triggers above, which each take only one special-purpose key —
+    /// a disclosure trigger has no modal/menu semantics of its own, it
+    /// just shows or hides its content, so both activation keys apply).
+    /// No press-then-release arming dance like [`Self::
+    /// handle_activation_key`]'s `Button` path: same immediate-on-
+    /// key-down shape [`Self::apply_focused_alert_dialog_key`]/[`Self::
+    /// apply_focused_context_menu_key`] already use for every other
+    /// `Custom`-leaf trigger.
+    ///
+    /// Review (request-changes adversarial self-review, same class as
+    /// [`Self::apply_focused_context_menu_key`]'s own `Enter`-repeat
+    /// finding): unlike [`Self::handle_activation_key`]'s own `Button`
+    /// path (which already checks `repeat` — see its own `if repeat ||
+    /// ... return false`), this toggles unconditionally on every
+    /// keydown, including the OS's own auto-repeat ones fired while
+    /// Enter/Space stays physically held. Since a toggle (unlike
+    /// `ContextMenu`'s idempotent "already open" open step) flips state
+    /// every single call, holding the key down made the content flap
+    /// open/closed repeatedly instead of toggling once per genuine
+    /// press. `repeat` now suppresses exactly that, requiring an actual
+    /// release-then-press to toggle again.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_disclosure_key(&mut self, physical_key: PhysicalKey, repeat: bool) -> bool {
+        if repeat {
+            return false;
+        }
+        if !matches!(
+            physical_key,
+            PhysicalKey::Code(KeyCode::Enter) | PhysicalKey::Code(KeyCode::Space)
+        ) {
+            return false;
+        }
+        let Some(id) = self.focused_node else {
+            return false;
+        };
+        self.toggle_disclosure_if_trigger(id)
     }
 
     /// Apply one key press to the focused `"textarea"` node, if any
@@ -4846,8 +5753,67 @@ impl WgpuApp {
             return None;
         };
         let core = self.core.as_ref()?;
-        core.borrow().tree().focused_text_field()?;
         let platform_host = self.platform_host.clone()?;
+
+        // #582: Ctrl/Cmd+V against a focused `"input_otp"` node, checked
+        // before the `TextField`-only early return just below — an OTP
+        // has no selection to copy/cut (no Ctrl/Cmd+C/X arm here either;
+        // shadcn's own `input-otp` has no copy affordance), only a
+        // paste to accept, through the exact same `replace_value`
+        // filter-then-truncate-then-maybe-fire pass `mikui-web`'s own
+        // native `<input>`'s `oninput` drives (its own doc explains why
+        // that, not `apply_key`, is the right entry point for "a whole
+        // string just arrived, not one keystroke").
+        if ch.eq_ignore_ascii_case("v") {
+            let otp_target = self.focused_node.filter(|&id| {
+                core.borrow().tree().get(id).is_some_and(|node| {
+                    matches!(&node.kind, NodeKind::Custom { type_name, props } if type_name == "input_otp"
+                        && !props.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false))
+                })
+            });
+            if let Some(id) = otp_target {
+                let current_value = {
+                    let core_ref = core.borrow();
+                    let NodeKind::Custom { props, .. } = &core_ref.tree().get(id).unwrap().kind
+                    else {
+                        unreachable!("otp_target's own filter already confirmed this is Custom")
+                    };
+                    props
+                        .get("value")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                };
+                let core = Rc::clone(core);
+                let dirty = Rc::new(Cell::new(false));
+                let dirty_flag = Rc::clone(&dirty);
+                platform_host.paste_from_clipboard(Box::new(move |result| {
+                    let Ok(pasted) = result else {
+                        return;
+                    };
+                    let combined = format!("{current_value}{pasted}");
+                    let outcome = mikui_core::components::input_otp::replace_value(
+                        core.borrow_mut().tree_mut(),
+                        id,
+                        &combined,
+                    );
+                    let Some(action) = outcome else {
+                        return;
+                    };
+                    dirty_flag.set(true);
+                    if let Some(action_id) = action {
+                        let mut ctx = core.borrow().tree().actions().fire(action_id);
+                        if ctx.is_dirty() {
+                            core.borrow_mut().tree_mut().mark_dirty();
+                        }
+                        ctx.drain_emitted();
+                    }
+                }));
+                return Some(dirty.get());
+            }
+        }
+
+        core.borrow().tree().focused_text_field()?;
         if ch.eq_ignore_ascii_case("c") {
             if let Some(text) = self.copy_focused_editable_selection() {
                 let _ = platform_host.copy_to_clipboard(&text);
@@ -5615,6 +6581,15 @@ impl ApplicationHandler for WgpuApp {
                         }
                         return;
                     }
+                    // #582: `apply_focused_input_otp_key` and
+                    // `apply_focused_text_field_key` read two disjoint
+                    // focus states (`self.focused_node` vs. `tree.
+                    // focused_text_field()` — `apply_tab_press` always
+                    // blurs the latter when focus lands anywhere else),
+                    // so at most one of the two is ever anything but a
+                    // no-op; the order between them doesn't matter, only
+                    // that both run before scroll-area keys below.
+                    //
                     // #335: only try scroll-area keys once the focused
                     // `TextField` path (if any) has already declined this
                     // key — Home/End stay the field's own caret-move keys
@@ -5631,7 +6606,16 @@ impl ApplicationHandler for WgpuApp {
                     // those must reach it, not an enclosing/hovered
                     // `ScrollArea` instead.
                     let changed = self
-                        .apply_focused_text_field_key(event.physical_key, event.text.as_deref())
+                        .apply_focused_input_otp_key(event.physical_key, event.text.as_deref())
+                        || self
+                            .apply_focused_command_key(event.physical_key, event.text.as_deref())
+                        || self.apply_focused_context_menu_key(event.physical_key, event.repeat)
+                        || self.apply_focused_alert_dialog_key(event.physical_key)
+                        || self.apply_focused_disclosure_key(event.physical_key, event.repeat)
+                        || self.apply_focused_text_field_key(
+                            event.physical_key,
+                            event.text.as_deref(),
+                        )
                         || self
                             .apply_focused_textarea_key(event.physical_key, event.text.as_deref())
                         || self.apply_custom_control_key_down(event.physical_key, event.repeat)
@@ -5645,10 +6629,25 @@ impl ApplicationHandler for WgpuApp {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                let Some(state) = left_button_state(button, state) else {
+                let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) else {
                     return;
                 };
-                let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) else {
+                // #582: a right-press opens a `ContextMenu` trigger under
+                // the cursor (see `handle_secondary_press`'s own doc for
+                // why it's a dedicated branch, not routed through the
+                // left-button arm/release state machine below).
+                // Right-release is deliberately a no-op: opening already
+                // happened on press, matching a real OS context menu.
+                if button == MouseButton::Right {
+                    if state == ElementState::Pressed && self.handle_secondary_press(cursor) {
+                        self.rebuild_scene_from_tree();
+                        if let Some(state) = self.state.as_ref() {
+                            state.window.request_redraw();
+                        }
+                    }
+                    return;
+                }
+                let Some(state) = left_button_state(button, state) else {
                     return;
                 };
                 match state {
@@ -5807,13 +6806,26 @@ impl WgpuApp {
         }
         self.redraw_requested = false;
 
+        // #582: ticked unconditionally, before the caret-blink early
+        // return just below — a `HoverCard`'s own open/close delay has
+        // nothing to do with whether a text field happens to be focused,
+        // so it must never be skipped by that return.
+        let now = std::time::Instant::now();
+        let (hover_card_changed, hover_card_deadline) = self.update_hover_cards(now);
+        if hover_card_changed {
+            self.rebuild_scene_from_tree();
+            if let Some(state) = self.state.as_ref() {
+                state.window.request_redraw();
+            }
+        }
+
         let focused = self
             .core
             .as_ref()
             .is_some_and(|core| core.borrow().tree().focused_text_field().is_some());
         if !focused {
             self.caret_blink_last_visible = None;
-            return None;
+            return hover_card_deadline;
         }
 
         let elapsed = self.caret_blink_anchor.elapsed();
@@ -5825,7 +6837,11 @@ impl WgpuApp {
                 state.window.request_redraw();
             }
         }
-        Some(next_caret_blink_deadline(self.caret_blink_anchor, elapsed))
+        let caret_deadline = next_caret_blink_deadline(self.caret_blink_anchor, elapsed);
+        Some(match hover_card_deadline {
+            Some(hover_deadline) => caret_deadline.min(hover_deadline),
+            None => caret_deadline,
+        })
     }
 }
 
@@ -13526,6 +14542,236 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn typing_into_a_focused_input_otp_fills_its_value_and_fires_on_complete() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let fired = Rc::new(Cell::new(0u32));
+        let fired_in = Rc::clone(&fired);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::InputOtp::new(2).on_complete(move || {
+                fired_in.set(fired_in.get() + 1);
+            }),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let otp = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let id = core_ref
+                .tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "input_otp"))
+                .expect("fixture must contain the input_otp node")
+                .id;
+            id
+        };
+        app.focused_node = Some(otp);
+
+        assert!(app.apply_focused_input_otp_key(PhysicalKey::Code(KeyCode::Digit1), Some("1")));
+        assert_eq!(fired.get(), 0, "not complete after one digit");
+
+        assert!(app.apply_focused_input_otp_key(PhysicalKey::Code(KeyCode::Digit2), Some("2")));
+        assert_eq!(fired.get(), 1, "on_complete fires once the value fills");
+
+        let core = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core.tree().get(otp).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["value"], serde_json::json!("12"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn backspace_on_a_focused_input_otp_drops_the_last_character() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::InputOtp::new(4).value("12"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let otp = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let id = core_ref
+                .tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "input_otp"))
+                .expect("fixture must contain the input_otp node")
+                .id;
+            id
+        };
+        app.focused_node = Some(otp);
+
+        assert!(app.apply_focused_input_otp_key(PhysicalKey::Code(KeyCode::Backspace), None));
+
+        let core = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core.tree().get(otp).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["value"], serde_json::json!("1"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn apply_focused_input_otp_key_is_a_no_op_when_nothing_is_focused() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::InputOtp::new(4));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+
+        assert!(!app.apply_focused_input_otp_key(PhysicalKey::Code(KeyCode::Digit1), Some("1")));
+    }
+
+    /// #329, #582 review: a Ctrl/Cmd-held key with no shortcut of its own
+    /// for `"input_otp"` must be a no-op, the same guard
+    /// `apply_focused_text_field_key` already has — without it, a
+    /// platform reporting composed `text = Some("1")` for an app-level
+    /// Cmd+1/Ctrl+1 shortcut would silently type a digit into a focused
+    /// OTP.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn apply_focused_input_otp_key_ignores_a_ctrl_held_digit() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::InputOtp::new(4));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let otp = app.focus_order()[0];
+        app.focused_node = Some(otp);
+        app.ctrl_held = true;
+
+        assert!(!app.apply_focused_input_otp_key(PhysicalKey::Code(KeyCode::Digit1), Some("1")));
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(otp).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["value"], serde_json::json!(""));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn input_otp_joins_tab_order_when_enabled() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::InputOtp::new(4));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert_eq!(
+            app.focus_order().len(),
+            1,
+            "an enabled input_otp is focusable"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn disabled_input_otp_is_excluded_from_tab_order() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::InputOtp::new(4).disabled(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert!(app.focus_order().is_empty());
+    }
+
+    /// #582 review: `WgpuApp::focused_node` and `tree.focused_text_field()`
+    /// are two separate focus states, and only
+    /// `sync_focused_node_on_click` keeps the former in sync with a
+    /// click's outcome — this reproduces the exact scenario review raised
+    /// (Tab to the OTP, then click a `TextField`) to confirm clicking the
+    /// field really does move `focused_node` off the OTP, so a keystroke
+    /// afterward lands on the field, not the OTP that used to hold
+    /// keyboard focus.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_a_text_field_after_tabbing_to_an_input_otp_moves_keyboard_focus_to_the_field() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::InputOtp::new(4))
+            .child(mikui_core::components::TextField::new(""));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        let otp_id = order[0];
+        let field_id = order[1];
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(otp_id));
+
+        assert!(app.sync_focused_node_on_click(Some(field_id)));
+        assert!(app.handle_text_field_focus_click(Some(field_id)));
+        assert_eq!(app.focused_node, Some(field_id));
+
+        assert!(
+            !app.apply_focused_input_otp_key(PhysicalKey::Code(KeyCode::Digit1), Some("1")),
+            "the OTP must no longer be the one taking keystrokes"
+        );
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(otp_id).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["value"], serde_json::json!(""));
+        drop(core_ref);
+
+        assert!(app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::Digit1), Some("1")));
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field_id).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.value, "1", "the keystroke must land on the clicked field");
+    }
+
+    /// #582 review: before `InputOtpRenderer` pushed its own
+    /// `HitTestEntry`, nothing in the scene could ever resolve a click
+    /// to an `"input_otp"` node at all — Tab was the only way in. This
+    /// drives the exact same click path a mouse press/release would
+    /// (`sync_focused_node_on_click` against a real hit-tested rect),
+    /// rather than asserting on `focus_order()`/Tab, which this isn't
+    /// testing.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_an_input_otp_focuses_it_for_keyboard_input() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::InputOtp::new(4));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let otp_id = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let id = core_ref
+                .tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "input_otp"))
+                .expect("fixture must contain the input_otp node")
+                .id;
+            id
+        };
+        let hit = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == otp_id)
+            .expect("InputOtpRenderer must push its own hit-test entry");
+        let press = crate::types::Point::new(
+            hit.rect.origin.x + hit.rect.size.width / 2.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+
+        // The real press/release path (not a direct
+        // `sync_focused_node_on_click` call) — proves an action-less
+        // Custom hit entry actually arms under `PointerState::on_press`,
+        // and that `dispatch_custom_click`'s own `None` (`"input_otp"`
+        // isn't dynamically click-activated, see that function's doc)
+        // doesn't swallow the release before it ever reaches
+        // `sync_focused_node_on_click`.
+        app.handle_mouse_press(press, now);
+        app.handle_mouse_release(press);
+
+        assert_eq!(app.focused_node, Some(otp_id));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn resizing_below_an_sm_breakpoint_blurs_a_focused_field_that_becomes_hidden() {
         // #473 review follow-up: reproduces the reviewer's exact scenario.
         // Focus a `hidden sm:block` field while the viewport is wide
@@ -13946,6 +15192,628 @@ mod tests {
             panic!("expected TextField")
         };
         assert_eq!(f.value, "bye");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_v_pastes_the_hosts_clipboard_text_into_a_focused_input_otp() {
+        let fired = Rc::new(Cell::new(0u32));
+        let fired_in = Rc::clone(&fired);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::InputOtp::new(4).on_complete(move || {
+                fired_in.set(fired_in.get() + 1);
+            }),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let otp = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let id = core_ref
+                .tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "input_otp"))
+                .expect("fixture must contain the input_otp node")
+                .id;
+            id
+        };
+        app.focused_node = Some(otp);
+        let host = Rc::new(RecordingPlatformHost::default());
+        // Includes a dash — the real-world "1234-5678" SMS-autofill
+        // shape `HeadlessInputOtp::paste`'s own doc names — to confirm
+        // `replace_value`'s filter pass (not just its truncate pass) is
+        // what actually runs here, not a naive `push_str`.
+        *host.paste_result.borrow_mut() = Some(Ok("12-34".to_string()));
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("v".into())),
+            Some(true)
+        );
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(otp).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["value"], serde_json::json!("1234"));
+        drop(core_ref);
+        assert_eq!(
+            fired.get(),
+            1,
+            "on_complete must fire once the paste fills it"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn command_query_node(app: &WgpuApp) -> NodeId {
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let id = core_ref
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "command_query"))
+            .expect("fixture must contain the command_query node")
+            .id;
+        id
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn command_joins_tab_order_when_enabled() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Command::new().item("Apple"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert_eq!(
+            app.focus_order().len(),
+            1,
+            "an enabled command's query box is focusable"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn disabled_command_is_excluded_from_tab_order() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .disabled(true),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert!(app.focus_order().is_empty());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn typing_into_a_focused_command_filters_its_items() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana"),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = command_query_node(&app);
+        app.focused_node = Some(id);
+
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::KeyB), Some("b")));
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(id).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["query"], serde_json::json!("b"));
+    }
+
+    /// #582 review: the above test proves the *tree* prop changes; it
+    /// never calls `update_frame()`, so it can't catch a `WalkCache`
+    /// reuse bug the way `moving_the_command_highlight_repaints_the_
+    /// newly_highlighted_item` above did for the highlight — filtering
+    /// repaints through the exact same `AppTree::set_class` +
+    /// `WalkCache` path, on a *different* `NodeId` (the filtered Button)
+    /// than the one that changed (the query leaf), so it is exactly the
+    /// kind of change a per-node cache key could miss. Confirms the real
+    /// `hit_tests` a click/Tab would see actually drop/restore Apple's
+    /// entry, not just that the tree's own `hidden` class flipped.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn filtering_a_command_removes_and_restores_the_hidden_items_hit_test_entry() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana"),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = command_query_node(&app);
+        app.focused_node = Some(id);
+        assert!(app.update_frame());
+
+        let (apple_id, banana_id) = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let wrapper = core_ref
+                .tree()
+                .get(core_ref.tree().root())
+                .unwrap()
+                .children[0];
+            let children = &core_ref.tree().get(wrapper).unwrap().children;
+            (children[1], children[2])
+        };
+        assert!(app.hit_tests.iter().any(|h| h.node == apple_id));
+        assert!(app.hit_tests.iter().any(|h| h.node == banana_id));
+
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::KeyB), Some("b")));
+        assert!(app.update_frame());
+        assert!(
+            !app.hit_tests.iter().any(|h| h.node == apple_id),
+            "Apple must have no hit-test entry once filtered out"
+        );
+        assert!(app.hit_tests.iter().any(|h| h.node == banana_id));
+
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Backspace), None));
+        assert!(app.update_frame());
+        assert!(
+            app.hit_tests.iter().any(|h| h.node == apple_id),
+            "Apple's hit-test entry must come back once the filter clears"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn arrow_down_then_enter_activates_the_second_item() {
+        let picked = Rc::new(Cell::new(None));
+        let picked_in = Rc::clone(&picked);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana")
+                .on_select(move |index| picked_in.set(Some(index))),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = command_query_node(&app);
+        app.focused_node = Some(id);
+
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::ArrowDown), None));
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Enter), None));
+
+        assert_eq!(picked.get(), Some(1));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn enter_on_the_default_highlight_activates_the_first_item() {
+        let picked = Rc::new(Cell::new(None));
+        let picked_in = Rc::clone(&picked);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana")
+                .on_select(move |index| picked_in.set(Some(index))),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = command_query_node(&app);
+        app.focused_node = Some(id);
+
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Enter), None));
+
+        assert_eq!(picked.get(), Some(0));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn context_menu_trigger_node(app: &WgpuApp) -> NodeId {
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let id = core_ref
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "context_menu_trigger"))
+            .expect("fixture must contain the context_menu_trigger node")
+            .id;
+        id
+    }
+
+    /// #582: a right-click on the trigger opens the menu and fires no
+    /// action of its own — unlike a `Button`, which `handle_mouse_press`/
+    /// `handle_mouse_release`'s own left-button state machine would fire
+    /// on release; `handle_secondary_press` never arms anything, so
+    /// there's nothing for a (nonexistent) right-release to fire either.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn right_click_on_the_trigger_opens_the_menu_and_blurs_the_textarea() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Textarea::new("hi"))
+            .child(mikui_core::components::ContextMenu::new("Open menu").item("Copy"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = textarea_node(&app);
+        assert!(app.handle_text_field_focus_click(Some(field)));
+        assert!(app.sync_focused_node_on_click(Some(field)));
+        assert!(app.update_frame());
+        let id = context_menu_trigger_node(&app);
+        let rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == id)
+            .expect("trigger must have a hit entry")
+            .rect;
+
+        assert!(app.handle_secondary_press(rect.center()));
+        assert!(mikui_core::components::is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            id
+        ));
+        assert_eq!(app.focused_node, Some(id));
+        assert!(!app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::Backspace), None));
+        assert_eq!(textarea_value(&app, field), "hi");
+    }
+
+    /// #582: a right-click on a plain `Button` elsewhere does nothing —
+    /// additive over the pre-#582 "right-clicks are dropped" behavior
+    /// (see [`left_button_state`]'s own doc), not a new way to activate
+    /// an ordinary button.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn right_click_on_an_ordinary_button_fires_nothing() {
+        let picked = Rc::new(Cell::new(false));
+        let picked_in = Rc::clone(&picked);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Button::new("Click me").on_press(move || picked_in.set(true)),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let rect = app.hit_tests[0].rect;
+
+        assert!(!app.handle_secondary_press(rect.center()));
+        assert!(!picked.get());
+    }
+
+    /// #582: selecting an item fires `on_select` and closes the menu —
+    /// the "select, then close" shape [`close_open_context_menus_elsewhere`]'s
+    /// own doc describes, exercised end to end through a real
+    /// `handle_mouse_release` rather than calling the core functions
+    /// directly.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_an_item_fires_on_select_and_closes_the_menu() {
+        let picked = Rc::new(Cell::new(None));
+        let picked_in = Rc::clone(&picked);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::ContextMenu::new("Open menu")
+                .item("Copy")
+                .item("Paste")
+                .on_select(move |index| picked_in.set(Some(index))),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let trigger_id = context_menu_trigger_node(&app);
+        mikui_core::components::open_context_menu(
+            app.core.as_ref().unwrap().borrow_mut().tree_mut(),
+            trigger_id,
+        );
+        assert!(app.update_frame());
+
+        let paste_id = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let wrapper = core_ref.tree().get(trigger_id).unwrap().parent.unwrap();
+            let content = core_ref.tree().get(wrapper).unwrap().children[1];
+            core_ref.tree().get(content).unwrap().children[1]
+        };
+        let rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == paste_id)
+            .expect("Paste must have a hit entry while the menu is open")
+            .rect;
+
+        app.pointer.on_press(&app.hit_tests, rect.center());
+        assert!(app.handle_mouse_release(rect.center()));
+
+        assert_eq!(picked.get(), Some(1));
+        assert!(!mikui_core::components::is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn enter_on_a_tab_focused_context_menu_item_selects_once_and_closes() {
+        use mikui_core::components::{is_context_menu_open, ContextMenu, Mikui};
+
+        let selections = Rc::new(Cell::new(0));
+        let selections_in = Rc::clone(&selections);
+        let core = Mikui::new().child(
+            ContextMenu::new("Open menu")
+                .item("Copy")
+                .on_select(move |_| selections_in.set(selections_in.get() + 1)),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let trigger_id = context_menu_trigger_node(&app);
+        let enter = PhysicalKey::Code(KeyCode::Enter);
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(trigger_id));
+        assert!(app.apply_focused_context_menu_key(enter, false));
+        assert!(app.update_frame());
+        assert!(app.apply_tab_press(false));
+        assert_ne!(app.focused_node, Some(trigger_id));
+
+        assert_eq!(
+            app.route_activation_key(enter, true, false, false),
+            Some(true)
+        );
+        assert_eq!(selections.get(), 0);
+        assert_eq!(
+            app.route_activation_key(enter, false, false, false),
+            Some(true)
+        );
+        assert_eq!(selections.get(), 1);
+        assert!(!is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+        assert_eq!(app.focused_node, Some(trigger_id));
+        assert!(app.update_frame());
+
+        // A fresh Enter now opens the menu from its trigger.
+        assert_eq!(app.route_activation_key(enter, true, false, false), None);
+        assert!(app.apply_focused_context_menu_key(enter, false));
+        assert_eq!(app.route_activation_key(enter, false, false, false), None);
+        assert_eq!(selections.get(), 1);
+        assert!(is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    /// #582: a release outside the trigger and the content closes an
+    /// open menu without firing anything.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_outside_an_open_menu_closes_it() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::ContextMenu::new("Open menu").item("Copy"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let trigger_id = context_menu_trigger_node(&app);
+        mikui_core::components::open_context_menu(
+            app.core.as_ref().unwrap().borrow_mut().tree_mut(),
+            trigger_id,
+        );
+        assert!(app.update_frame());
+
+        let far_away = crate::types::Point::new(100_000.0, 100_000.0);
+        app.pointer.on_press(&app.hit_tests, far_away);
+        assert!(app.handle_mouse_release(far_away));
+
+        assert!(!mikui_core::components::is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    /// #582: Escape closes an open menu, alongside everything else it
+    /// already cancels.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn escape_closes_an_open_context_menu() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::ContextMenu::new("Open menu").item("Copy"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let trigger_id = context_menu_trigger_node(&app);
+        mikui_core::components::open_context_menu(
+            app.core.as_ref().unwrap().borrow_mut().tree_mut(),
+            trigger_id,
+        );
+
+        assert!(app.apply_escape_press());
+
+        assert!(!mikui_core::components::is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    /// #582: focused keyboard dispatch — `ArrowDown` opens, `ArrowDown`
+    /// again moves to the second item, `Enter` confirms it and closes.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn arrow_down_twice_then_enter_activates_the_second_item_and_closes() {
+        let picked = Rc::new(Cell::new(None));
+        let picked_in = Rc::clone(&picked);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::ContextMenu::new("Open menu")
+                .item("Copy")
+                .item("Paste")
+                .on_select(move |index| picked_in.set(Some(index))),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = context_menu_trigger_node(&app);
+        app.focused_node = Some(id);
+
+        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::ArrowDown), false));
+        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::ArrowDown), false));
+        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::Enter), false));
+
+        assert_eq!(picked.get(), Some(1));
+        assert!(!mikui_core::components::is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            id
+        ));
+    }
+
+    /// Review (request-changes): holding Enter down on a closed trigger
+    /// opened the menu on the real keydown, then the first OS
+    /// auto-repeat keydown (`event.repeat == true`, same physical hold,
+    /// no release in between) immediately confirmed the highlighted
+    /// first item too — same defect `crates/web/src/render.rs`'s own
+    /// document-level navigation listener had.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn holding_enter_does_not_also_confirm_the_first_item_without_a_fresh_press() {
+        let picked = Rc::new(Cell::new(None));
+        let picked_in = Rc::clone(&picked);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::ContextMenu::new("Open menu")
+                .item("Delete")
+                .on_select(move |index| picked_in.set(Some(index))),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = context_menu_trigger_node(&app);
+        app.focused_node = Some(id);
+
+        // The real, non-repeat keydown that opens the menu.
+        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::Enter), false));
+        assert!(mikui_core::components::is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            id
+        ));
+
+        // The OS's own auto-repeat keydown, fired while Enter is still
+        // physically held — not a second press.
+        assert!(!app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::Enter), true));
+
+        assert_eq!(
+            picked.get(),
+            None,
+            "an auto-repeat Enter must not confirm the first item"
+        );
+        assert!(
+            mikui_core::components::is_context_menu_open(
+                app.core.as_ref().unwrap().borrow().tree(),
+                id
+            ),
+            "the menu must still be open — an auto-repeat Enter must not \
+             close it either"
+        );
+
+        // A genuine fresh press, after releasing, must still confirm.
+        assert!(app.apply_focused_context_menu_key(PhysicalKey::Code(KeyCode::Enter), false));
+        assert_eq!(picked.get(), Some(0));
+        assert!(!mikui_core::components::is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            id
+        ));
+    }
+
+    /// A Down key on the focused Command query moves the painted highlight
+    /// between cached frames.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn moving_the_command_highlight_repaints_the_newly_highlighted_item() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana"),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = command_query_node(&app);
+        app.focused_node = Some(id);
+        assert!(app.update_frame());
+
+        let banana_id = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let wrapper = core_ref
+                .tree()
+                .get(core_ref.tree().root())
+                .unwrap()
+                .children[0];
+            core_ref.tree().get(wrapper).unwrap().children[2]
+        };
+        let fill_of = |app: &WgpuApp, node: NodeId| -> crate::Color {
+            let rect = app
+                .hit_tests
+                .iter()
+                .find(|h| h.node == node)
+                .expect("banana must have a hit-test entry")
+                .rect;
+            app.scene()
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    crate::Primitive::Quad(q) if q.rect == rect => Some(q.fill),
+                    _ => None,
+                })
+                .expect("banana must paint a quad at its own hit-test rect")
+        };
+        let idle_fill = fill_of(&app, banana_id);
+
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::ArrowDown), None));
+        assert!(app.update_frame());
+
+        let highlighted_fill = fill_of(&app, banana_id);
+        assert_ne!(
+            idle_fill, highlighted_fill,
+            "moving Down onto Banana must repaint it with the highlight look"
+        );
+    }
+
+    /// #329 regression, same guard `apply_focused_text_field_key` already
+    /// has: a Ctrl/Cmd-held key with no shortcut of its own for
+    /// `"command_query"` must be a no-op, not insert a stray character
+    /// from a platform's composed `text` for an app-level shortcut.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn apply_focused_command_key_ignores_a_ctrl_held_letter() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Command::new().item("Apple"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = command_query_node(&app);
+        app.focused_node = Some(id);
+        app.ctrl_held = true;
+
+        assert!(!app.apply_focused_command_key(PhysicalKey::Code(KeyCode::KeyB), Some("b")));
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(id).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["query"], serde_json::json!(""));
+    }
+
+    /// #582 review: a click must be able to focus the query box, the
+    /// same regression `clicking_an_input_otp_focuses_it_for_keyboard_
+    /// input` proves for `"input_otp"` — real press/release, not a
+    /// direct `sync_focused_node_on_click` call, so this also proves the
+    /// query box's own `HitTestEntry` really arms under `PointerState::
+    /// on_press`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_a_command_query_box_focuses_it_for_keyboard_input() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Command::new().item("Apple"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let id = command_query_node(&app);
+        let hit = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == id)
+            .expect("CommandQueryRenderer must push its own hit-test entry");
+        let press = crate::types::Point::new(
+            hit.rect.origin.x + hit.rect.size.width / 2.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+
+        app.handle_mouse_press(press, now);
+        app.handle_mouse_release(press);
+
+        assert_eq!(app.focused_node, Some(id));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -14586,5 +16454,819 @@ mod tests {
             panic!("expected TextField")
         };
         assert_eq!(f.value, "hi");
+    }
+
+    fn hover_card_trigger_node(app: &WgpuApp) -> NodeId {
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let id = core_ref
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "hover_card_trigger"))
+            .expect("fixture must contain the hover_card_trigger node")
+            .id;
+        id
+    }
+
+    fn hover_card_open(app: &WgpuApp, id: NodeId) -> bool {
+        mikui_core::components::is_hover_card_open(app.core.as_ref().unwrap().borrow().tree(), id)
+    }
+
+    fn move_cursor_onto(app: &mut WgpuApp, rect: crate::types::Rect) {
+        let effective = app.cursor_scale_factor();
+        let center = rect.center();
+        app.pointer
+            .update_cursor_raw(center.x as f64 * effective, center.y as f64 * effective);
+    }
+
+    /// #582: hovering the trigger doesn't open the card immediately —
+    /// only once `open_delay` has elapsed while still hovering.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn hovering_the_trigger_opens_the_card_only_once_the_open_delay_elapses() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::HoverCard::new("Hover me")
+                .content("Details")
+                .open_delay(std::time::Duration::from_millis(50))
+                .close_delay(std::time::Duration::from_millis(20)),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let id = hover_card_trigger_node(&app);
+        let rect = app.hit_tests.iter().find(|h| h.node == id).unwrap().rect;
+        move_cursor_onto(&mut app, rect);
+
+        let t0 = std::time::Instant::now();
+        let (changed, deadline) = app.update_hover_cards(t0);
+        assert!(!changed, "must not open before the delay elapses");
+        assert!(!hover_card_open(&app, id));
+        assert!(deadline.is_some(), "a wakeup must be scheduled");
+
+        let (changed, _) = app.update_hover_cards(t0 + std::time::Duration::from_millis(50));
+        assert!(changed, "must open once the open_delay has elapsed");
+        assert!(hover_card_open(&app, id));
+    }
+
+    /// #582: once open, moving off the trigger (and its content) starts
+    /// the close delay; the card stays open until that delay elapses.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn leaving_the_trigger_closes_the_card_only_once_the_close_delay_elapses() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::HoverCard::new("Hover me")
+                .open_delay(std::time::Duration::from_millis(0))
+                .close_delay(std::time::Duration::from_millis(30)),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let id = hover_card_trigger_node(&app);
+        let rect = app.hit_tests.iter().find(|h| h.node == id).unwrap().rect;
+        move_cursor_onto(&mut app, rect);
+
+        let t0 = std::time::Instant::now();
+        let (changed, _) = app.update_hover_cards(t0);
+        assert!(changed);
+        assert!(hover_card_open(&app, id));
+
+        // Move off-trigger: far outside the fixture's own content.
+        app.pointer.update_cursor_raw(-1000.0, -1000.0);
+        let (changed, deadline) = app.update_hover_cards(t0 + std::time::Duration::from_millis(1));
+        assert!(!changed, "must stay open before close_delay elapses");
+        assert!(hover_card_open(&app, id));
+        assert!(deadline.is_some());
+
+        let (changed, _) = app.update_hover_cards(t0 + std::time::Duration::from_millis(1 + 30));
+        assert!(changed, "must close once close_delay has elapsed");
+        assert!(!hover_card_open(&app, id));
+    }
+
+    /// #582: keyboard focus on the trigger counts as hovering too — same
+    /// accessibility convention Radix's own `HoverCard` follows.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn focusing_the_trigger_opens_the_card_the_same_way_hovering_does() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::HoverCard::new("Hover me")
+                .open_delay(std::time::Duration::from_millis(0)),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let id = hover_card_trigger_node(&app);
+        app.focused_node = Some(id);
+
+        let (changed, _) = app.update_hover_cards(std::time::Instant::now());
+        assert!(changed);
+        assert!(hover_card_open(&app, id));
+    }
+
+    /// #582: Escape force-closes an open card even while still hovering,
+    /// and resets its hover anchor so the very next tick doesn't
+    /// immediately reopen it (see `close_all_open_hover_cards`'s own
+    /// doc for why that reset is necessary).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn escape_closes_an_open_hover_card_and_it_does_not_reopen_on_the_next_tick() {
+        // Real sleeps, not synthetic `Instant` offsets: `apply_escape_
+        // press`'s own reset (inside `close_all_open_hover_cards`) reads
+        // the real wall clock internally, so this test's own `now`
+        // values must live on that same clock to stay comparable —
+        // unlike the other hover-card tests above, which never call a
+        // function with its own internal clock read in between their
+        // explicit, fully-synthetic timestamps.
+        let open_delay = std::time::Duration::from_millis(30);
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::HoverCard::new("Hover me").open_delay(open_delay));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let id = hover_card_trigger_node(&app);
+        let rect = app.hit_tests.iter().find(|h| h.node == id).unwrap().rect;
+        move_cursor_onto(&mut app, rect);
+
+        app.update_hover_cards(std::time::Instant::now());
+        std::thread::sleep(open_delay + std::time::Duration::from_millis(5));
+        app.update_hover_cards(std::time::Instant::now());
+        assert!(hover_card_open(&app, id));
+
+        assert!(app.apply_escape_press());
+        assert!(!hover_card_open(&app, id));
+
+        // Still hovering, but the anchor was just reset by Escape —
+        // must not reopen on the very next tick.
+        let (changed, _) = app.update_hover_cards(std::time::Instant::now());
+        assert!(!changed);
+        assert!(!hover_card_open(&app, id));
+
+        // Review (#672): the bug this whole test exists for only shows
+        // up *after* a full `open_delay` elapses again — an earlier fix
+        // merely reset the anchor's timestamp on Escape, which restarted
+        // the open-delay clock instead of truly suppressing a reopen,
+        // so the card reopened on its own once this much time passed,
+        // with the pointer never having moved at all. `suppressed` must
+        // hold for as long as the pointer never actually leaves.
+        std::thread::sleep(open_delay + std::time::Duration::from_millis(5));
+        let (changed, deadline) = app.update_hover_cards(std::time::Instant::now());
+        assert!(!changed);
+        assert!(!hover_card_open(&app, id));
+        // Suppressed: no timer-driven deadline is pending either — only
+        // the pointer actually leaving can ever change this, and that's
+        // event-driven, not polled.
+        assert!(deadline.is_none());
+    }
+
+    // Review (#672) companion to the test above: once the pointer
+    // actually leaves after Escape, suppression must lift — a later
+    // hover is a fresh interaction, not a continuation of the dismissed
+    // one, so it opens again on its own schedule.
+    #[test]
+    fn escape_suppression_lifts_once_the_pointer_actually_leaves() {
+        let open_delay = std::time::Duration::from_millis(30);
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::HoverCard::new("Hover me").open_delay(open_delay));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let id = hover_card_trigger_node(&app);
+        let rect = app.hit_tests.iter().find(|h| h.node == id).unwrap().rect;
+        move_cursor_onto(&mut app, rect);
+
+        app.update_hover_cards(std::time::Instant::now());
+        std::thread::sleep(open_delay + std::time::Duration::from_millis(5));
+        app.update_hover_cards(std::time::Instant::now());
+        assert!(hover_card_open(&app, id));
+
+        assert!(app.apply_escape_press());
+        assert!(!hover_card_open(&app, id));
+
+        // Pointer actually leaves the trigger.
+        app.pointer.update_cursor_raw(-1000.0, -1000.0);
+        app.update_hover_cards(std::time::Instant::now());
+        assert!(!hover_card_open(&app, id));
+
+        // A fresh hover, well past the original `open_delay`, opens it
+        // again — suppression doesn't linger once the pointer left.
+        move_cursor_onto(&mut app, rect);
+        app.update_hover_cards(std::time::Instant::now());
+        std::thread::sleep(open_delay + std::time::Duration::from_millis(5));
+        let (changed, _) = app.update_hover_cards(std::time::Instant::now());
+        assert!(changed);
+        assert!(hover_card_open(&app, id));
+    }
+
+    /// Review round 4 (adversarial self-review, same class as the DOM
+    /// finding this round named): pressing Escape *during* the opening
+    /// delay — hovering, armed, but not yet open — used to do nothing
+    /// at all. `close_all_open_hover_cards` only wrote `suppressed:
+    /// true` inside its `if close_hover_card(...) { ... }` branch, and
+    /// `close_hover_card` correctly reports `false` here (there's
+    /// nothing open yet to close), so the pending anchor's `suppressed`
+    /// flag was never set — the very next tick past `open_delay` opened
+    /// it right on schedule, as if Escape had never been pressed.
+    #[test]
+    fn escape_during_the_opening_delay_cancels_it_and_it_does_not_open_later() {
+        let open_delay = std::time::Duration::from_millis(30);
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::HoverCard::new("Hover me").open_delay(open_delay));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let id = hover_card_trigger_node(&app);
+        let rect = app.hit_tests.iter().find(|h| h.node == id).unwrap().rect;
+        move_cursor_onto(&mut app, rect);
+
+        // Arm the pending-open timer, well before `open_delay` elapses.
+        app.update_hover_cards(std::time::Instant::now());
+        assert!(!hover_card_open(&app, id), "not open yet — still pending");
+
+        assert!(
+            !app.apply_escape_press(),
+            "nothing was open yet for Escape to visibly close"
+        );
+        assert!(!hover_card_open(&app, id));
+
+        // Still hovering, same pointer position, well past the
+        // original `open_delay` — must stay closed throughout.
+        std::thread::sleep(open_delay + std::time::Duration::from_millis(5));
+        let (changed, deadline) = app.update_hover_cards(std::time::Instant::now());
+        assert!(!changed);
+        assert!(!hover_card_open(&app, id));
+        assert!(
+            deadline.is_none(),
+            "suppressed: no timer-driven deadline is pending"
+        );
+    }
+
+    // #672 round 2: `AlertDialog` — regression tests for finding #1
+    // (the component didn't exist at all).
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn alert_dialog_trigger_node(app: &WgpuApp) -> NodeId {
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let id = core_ref
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger"))
+            .expect("fixture must contain the alert_dialog_trigger node")
+            .id;
+        id
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn center_of(app: &WgpuApp, node: NodeId) -> crate::types::Point {
+        let hit = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == node)
+            .expect("node must be hit-testable")
+            .clone();
+        crate::types::Point::new(
+            hit.rect.origin.x + hit.rect.size.width / 2.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        )
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn renders_on_the_default_registry_and_a_left_click_opens_it() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::AlertDialog::new("Delete")
+                .title("Are you sure?")
+                .description("This cannot be undone."),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = alert_dialog_trigger_node(&app);
+        let press = center_of(&app, trigger_id);
+        let now = std::time::Instant::now();
+
+        app.handle_mouse_press(press, now);
+        assert!(app.handle_mouse_release(press));
+
+        assert!(mikui_core::components::alert_dialog::is_alert_dialog_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn opening_focuses_cancel() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::AlertDialog::new("Delete"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = alert_dialog_trigger_node(&app);
+        let press = center_of(&app, trigger_id);
+        let now = std::time::Instant::now();
+
+        app.handle_mouse_press(press, now);
+        app.handle_mouse_release(press);
+
+        let cancel_id = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            mikui_core::components::alert_dialog::cancel_button_id(core_ref.tree(), trigger_id)
+        };
+        assert_eq!(app.focused_node, cancel_id);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn tab_wraps_between_cancel_and_action_only_while_open() {
+        use mikui_core::components::{Button as CoreButton, Mikui as CoreMikui};
+
+        // A plain `Button` elsewhere on the page: `focus_order` must
+        // *not* include it while the dialog is open (the modal trap),
+        // but must once it's closed again.
+        let core = CoreMikui::new()
+            .child(CoreButton::new("Elsewhere").on_press(|| {}))
+            .child(mikui_core::components::AlertDialog::new("Delete"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = alert_dialog_trigger_node(&app);
+
+        mikui_core::components::alert_dialog::open_alert_dialog(
+            app.core.as_ref().unwrap().borrow_mut().tree_mut(),
+            trigger_id,
+        );
+        let (cancel_id, action_id) = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            (
+                mikui_core::components::alert_dialog::cancel_button_id(core_ref.tree(), trigger_id)
+                    .unwrap(),
+                mikui_core::components::alert_dialog::action_button_id(core_ref.tree(), trigger_id)
+                    .unwrap(),
+            )
+        };
+        let order = app.focus_order();
+        assert_eq!(order, vec![cancel_id, action_id]);
+
+        app.focused_node = Some(cancel_id);
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(action_id));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(
+            app.focused_node,
+            Some(cancel_id),
+            "Tab must wrap back to Cancel"
+        );
+
+        mikui_core::components::alert_dialog::close_alert_dialog(
+            app.core.as_ref().unwrap().borrow_mut().tree_mut(),
+            trigger_id,
+        );
+        let order_after_close = app.focus_order();
+        assert!(
+            !order_after_close.contains(&cancel_id) && !order_after_close.contains(&action_id),
+            "once closed, Cancel/Action (hidden again) must drop out of focus order: {order_after_close:?}"
+        );
+        assert!(
+            order_after_close.contains(&trigger_id),
+            "the rest of the page's focusables are reachable again: {order_after_close:?}"
+        );
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_click_outside_the_dialog_is_swallowed_entirely() {
+        use mikui_core::components::{Button as CoreButton, Mikui as CoreMikui};
+
+        let pressed_elsewhere = Rc::new(Cell::new(false));
+        let pressed_in = Rc::clone(&pressed_elsewhere);
+        let core = CoreMikui::new()
+            .child(CoreButton::new("Elsewhere").on_press(move || pressed_in.set(true)))
+            .child(mikui_core::components::AlertDialog::new("Delete"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = alert_dialog_trigger_node(&app);
+        let elsewhere_id = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node != trigger_id)
+            .expect("the other Button must be hit-testable")
+            .node;
+        let elsewhere_press = center_of(&app, elsewhere_id);
+
+        mikui_core::components::alert_dialog::open_alert_dialog(
+            app.core.as_ref().unwrap().borrow_mut().tree_mut(),
+            trigger_id,
+        );
+        let now = std::time::Instant::now();
+        assert!(
+            !app.handle_mouse_press(elsewhere_press, now),
+            "a press outside the open dialog must not even arm anything"
+        );
+        app.handle_mouse_release(elsewhere_press);
+
+        assert!(!pressed_elsewhere.get());
+        assert!(mikui_core::components::alert_dialog::is_alert_dialog_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    /// Review (PR #672 round 3 adversarial self-review, same class as
+    /// finding #3's DOM focus-stealing bug): `handle_mouse_press`'s own
+    /// modal gate (`mouse_input_allowed_given_open_alert_dialog`) stops
+    /// an outside press from arming anything, but `handle_mouse_release`
+    /// had no matching gate at all — the release still reached
+    /// `sync_focused_node_on_click(None)` (a plain click-miss, since
+    /// nothing was armed), which unconditionally clears `focused_node`
+    /// whenever it disagrees with the miss's own `None`. A swallowed
+    /// press's harmless-looking release silently knocked the Tab focus
+    /// ring off Cancel/Action even though nothing else about the
+    /// dialog's own state changed — confirmed by reverting the fix
+    /// below locally and watching this exact test fail with
+    /// `left: None, right: Some(cancel_id)`.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn an_outside_click_release_does_not_wipe_focus_off_cancel() {
+        use mikui_core::components::{Button as CoreButton, Mikui as CoreMikui};
+
+        let core = CoreMikui::new()
+            .child(CoreButton::new("Elsewhere").on_press(|| {}))
+            .child(mikui_core::components::AlertDialog::new("Delete"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = alert_dialog_trigger_node(&app);
+        let press = center_of(&app, trigger_id);
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+        app.handle_mouse_release(press);
+        let cancel_id = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            mikui_core::components::alert_dialog::cancel_button_id(core_ref.tree(), trigger_id)
+        };
+        assert_eq!(
+            app.focused_node, cancel_id,
+            "sanity: opening via a real click must focus Cancel"
+        );
+
+        let elsewhere_id = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node != trigger_id && Some(h.node) != cancel_id)
+            .expect("the other Button must be hit-testable")
+            .node;
+        let elsewhere_press = center_of(&app, elsewhere_id);
+        app.handle_mouse_press(elsewhere_press, now);
+        app.handle_mouse_release(elsewhere_press);
+
+        assert_eq!(
+            app.focused_node, cancel_id,
+            "focus must still be on Cancel after a swallowed outside click \
+             — its release must be just as inert as its press was"
+        );
+    }
+
+    /// Review (request-changes): pressing Action, dragging outside the
+    /// dialog, and releasing there must not leave Action armed for a
+    /// *later*, unrelated release to accidentally fire. Before this
+    /// fix, `handle_mouse_release`'s own modal gate returned early on
+    /// the drag-outside release without touching `PointerState::armed`
+    /// — a subsequent press outside the dialog is itself swallowed by
+    /// `handle_mouse_press`'s matching gate (so it can't re-arm
+    /// anything either), leaving Action's stale arm from the *first*
+    /// press still in place for whatever release comes next. A release
+    /// landing back on Action then wrongly read as "press and release
+    /// both landed on Action", firing it despite no real press-release
+    /// pair ever having completed on it. Confirmed by reverting the
+    /// `self.pointer.cancel()` call this test exercises and watching it
+    /// fail with the action firing.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_drag_outside_release_does_not_leave_action_armed_for_a_later_release() {
+        let fired = Rc::new(Cell::new(false));
+        let fired_in = Rc::clone(&fired);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::AlertDialog::new("Delete").on_action(move || {
+                fired_in.set(true);
+            }),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = alert_dialog_trigger_node(&app);
+        mikui_core::components::alert_dialog::open_alert_dialog(
+            app.core.as_ref().unwrap().borrow_mut().tree_mut(),
+            trigger_id,
+        );
+        // Opened directly via the tree API above, not a real click —
+        // rebuild so `center_of` below can hit-test Action's own rect.
+        app.rebuild_scene_from_tree();
+        let action_id = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            mikui_core::components::alert_dialog::action_button_id(core_ref.tree(), trigger_id)
+                .unwrap()
+        };
+        let action_press = center_of(&app, action_id);
+        let now = std::time::Instant::now();
+
+        // Press Action (arms it), then drag outside the dialog's own
+        // trigger-plus-content subtree and release there — the modal
+        // gate swallows this release.
+        app.handle_mouse_press(action_press, now);
+        let outside = crate::types::Point::new(-1000.0, -1000.0);
+        app.handle_mouse_release(outside);
+
+        // A press outside the dialog is itself swallowed (same gate),
+        // so it cannot re-arm anything — exactly the scenario that
+        // left the stale arm reachable before this fix.
+        app.handle_mouse_press(outside, now);
+
+        // Releasing back over Action, with no real press of its own
+        // having landed there since the drag began, must not fire it.
+        app.handle_mouse_release(action_press);
+
+        assert!(
+            !fired.get(),
+            "Action must not fire from a release that never had a matching press"
+        );
+        assert!(
+            mikui_core::components::alert_dialog::is_alert_dialog_open(
+                app.core.as_ref().unwrap().borrow().tree(),
+                trigger_id
+            ),
+            "the dialog must still be open — nothing legitimately closed it"
+        );
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn escape_closes_it_and_refocuses_the_trigger() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::AlertDialog::new("Delete"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = alert_dialog_trigger_node(&app);
+        mikui_core::components::alert_dialog::open_alert_dialog(
+            app.core.as_ref().unwrap().borrow_mut().tree_mut(),
+            trigger_id,
+        );
+
+        assert!(app.apply_escape_press());
+
+        assert!(!mikui_core::components::alert_dialog::is_alert_dialog_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+        assert_eq!(app.focused_node, Some(trigger_id));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clicking_action_fires_on_action_and_closes_the_dialog() {
+        let fired = Rc::new(Cell::new(false));
+        let fired_in = Rc::clone(&fired);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::AlertDialog::new("Delete")
+                .on_action(move || fired_in.set(true)),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = alert_dialog_trigger_node(&app);
+        mikui_core::components::alert_dialog::open_alert_dialog(
+            app.core.as_ref().unwrap().borrow_mut().tree_mut(),
+            trigger_id,
+        );
+        app.rebuild_scene_from_tree();
+        let action_id = mikui_core::components::alert_dialog::action_button_id(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id,
+        )
+        .unwrap();
+        let press = center_of(&app, action_id);
+        let now = std::time::Instant::now();
+
+        app.handle_mouse_press(press, now);
+        assert!(app.handle_mouse_release(press));
+
+        assert!(fired.get());
+        assert!(!mikui_core::components::alert_dialog::is_alert_dialog_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+        assert_eq!(app.focused_node, Some(trigger_id));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clicking_cancel_closes_the_dialog_even_with_no_caller_supplied_handler() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::AlertDialog::new("Delete"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = alert_dialog_trigger_node(&app);
+        mikui_core::components::alert_dialog::open_alert_dialog(
+            app.core.as_ref().unwrap().borrow_mut().tree_mut(),
+            trigger_id,
+        );
+        app.rebuild_scene_from_tree();
+        let cancel_id = mikui_core::components::alert_dialog::cancel_button_id(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id,
+        )
+        .unwrap();
+        let press = center_of(&app, cancel_id);
+        let now = std::time::Instant::now();
+
+        app.handle_mouse_press(press, now);
+        app.handle_mouse_release(press);
+
+        assert!(!mikui_core::components::alert_dialog::is_alert_dialog_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn enter_on_the_focused_trigger_opens_it() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::AlertDialog::new("Delete"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let trigger_id = alert_dialog_trigger_node(&app);
+        app.focused_node = Some(trigger_id);
+
+        assert!(app.apply_focused_alert_dialog_key(PhysicalKey::Code(KeyCode::Enter)));
+
+        assert!(mikui_core::components::alert_dialog::is_alert_dialog_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    // #582 round 4: `Collapsible`/`Accordion` — regression tests for
+    // finding #1 (closed content was structurally absent from the tree,
+    // and a `Button::on_press` closure could never reopen it without a
+    // host-driven rebuild).
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn disclosure_trigger_nodes(app: &WgpuApp) -> Vec<NodeId> {
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        core_ref
+            .tree()
+            .nodes()
+            .filter(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "disclosure_trigger"))
+            .map(|n| n.id)
+            .collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn disclosure_content_hidden(app: &WgpuApp, trigger_id: NodeId) -> bool {
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let tree = core_ref.tree();
+        let wrapper_id = tree.get(trigger_id).unwrap().parent.unwrap();
+        let siblings = &tree.get(wrapper_id).unwrap().children;
+        let trigger_index = siblings.iter().position(|&id| id == trigger_id).unwrap();
+        let content_id = siblings[trigger_index + 1];
+        tree.get(content_id).unwrap().resolved.hidden
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clicking_a_closed_collapsible_trigger_opens_it_and_shows_its_content() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Collapsible::new("Section")
+                .child(mikui_core::components::Text::new("content")),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = disclosure_trigger_nodes(&app)[0];
+        assert!(disclosure_content_hidden(&app, trigger_id));
+
+        let press = center_of(&app, trigger_id);
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+        assert!(app.handle_mouse_release(press));
+
+        assert!(mikui_core::components::disclosure::is_disclosure_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+        assert!(!disclosure_content_hidden(&app, trigger_id));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clicking_an_open_collapsible_trigger_closes_it_and_hides_its_content_again() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Collapsible::new("Section").open(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = disclosure_trigger_nodes(&app)[0];
+        assert!(!disclosure_content_hidden(&app, trigger_id));
+
+        let press = center_of(&app, trigger_id);
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+        app.handle_mouse_release(press);
+
+        assert!(!mikui_core::components::disclosure::is_disclosure_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+        assert!(disclosure_content_hidden(&app, trigger_id));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn enter_and_space_on_the_focused_trigger_both_toggle_it() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Collapsible::new("Section"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let trigger_id = disclosure_trigger_nodes(&app)[0];
+        app.focused_node = Some(trigger_id);
+
+        assert!(app.apply_focused_disclosure_key(PhysicalKey::Code(KeyCode::Enter), false));
+        assert!(mikui_core::components::disclosure::is_disclosure_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+
+        assert!(app.apply_focused_disclosure_key(PhysicalKey::Code(KeyCode::Space), false));
+        assert!(!mikui_core::components::disclosure::is_disclosure_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    /// Review (request-changes adversarial self-review): holding Enter
+    /// down on a focused, closed trigger must open it once and not keep
+    /// flapping open/closed on every OS auto-repeat keydown — the same
+    /// `repeat`-must-require-a-fresh-press defect the review's own
+    /// Context Menu finding named, just not yet noticed here.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn holding_enter_does_not_flap_the_trigger_open_and_closed() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Collapsible::new("Section"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let trigger_id = disclosure_trigger_nodes(&app)[0];
+        app.focused_node = Some(trigger_id);
+
+        // The real, non-repeat keydown that opens it.
+        assert!(app.apply_focused_disclosure_key(PhysicalKey::Code(KeyCode::Enter), false));
+        assert!(mikui_core::components::disclosure::is_disclosure_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+
+        // The OS's own auto-repeat keydown, fired while Enter is still
+        // physically held — not a second press.
+        assert!(!app.apply_focused_disclosure_key(PhysicalKey::Code(KeyCode::Enter), true));
+        assert!(
+            mikui_core::components::disclosure::is_disclosure_open(
+                app.core.as_ref().unwrap().borrow().tree(),
+                trigger_id
+            ),
+            "an auto-repeat Enter must not close it back again"
+        );
+
+        // A genuine fresh press, after releasing, must still toggle it.
+        assert!(app.apply_focused_disclosure_key(PhysicalKey::Code(KeyCode::Enter), false));
+        assert!(!mikui_core::components::disclosure::is_disclosure_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clicking_an_accordion_item_in_single_mode_closes_the_previously_open_sibling() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Accordion::new()
+                .item(mikui_core::components::AccordionItem::new("One").open(true))
+                .item(mikui_core::components::AccordionItem::new("Two")),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let triggers = disclosure_trigger_nodes(&app);
+        let (trigger_one, trigger_two) = (triggers[0], triggers[1]);
+        assert!(!disclosure_content_hidden(&app, trigger_one));
+        assert!(disclosure_content_hidden(&app, trigger_two));
+
+        let press = center_of(&app, trigger_two);
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+        app.handle_mouse_release(press);
+
+        assert!(disclosure_content_hidden(&app, trigger_one));
+        assert!(!disclosure_content_hidden(&app, trigger_two));
     }
 }

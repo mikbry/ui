@@ -38,18 +38,31 @@ use std::collections::HashMap;
 
 use mikui_runtime::{AppTree, ClassParseError, NodeId};
 
+pub mod accordion;
+pub mod alert;
+pub mod alert_dialog;
+pub mod avatar;
 pub mod badge;
+pub mod breadcrumb;
 pub mod button;
 pub mod card;
 pub mod checkbox;
+pub mod collapsible;
+pub mod command;
+pub mod context_menu;
+pub mod disclosure;
+pub mod hover_card;
 pub mod image;
+pub mod input_otp;
 pub mod label;
 pub mod menu_list;
+pub mod pagination;
 pub mod radio_group;
 pub mod scroll_area;
 pub mod segmented_select;
 pub mod select;
 pub mod separator;
+pub mod skeleton;
 pub mod slider;
 pub mod table;
 pub mod tabs;
@@ -59,7 +72,19 @@ pub mod textarea;
 pub mod toggle;
 pub mod view;
 
+pub use accordion::*;
+pub use alert::*;
+// Not a glob re-export: same reason `hover_card`'s own comment below
+// gives — `alert_dialog::trigger_for`/`open_trigger_ids` share their
+// names with `context_menu`'s own bare re-exports just below, and
+// `open_alert_dialog`/`close_alert_dialog`/`is_alert_dialog_open` are
+// generic enough to risk a future collision too. Every backend calls
+// these through the fully-qualified `mikui_core::components::
+// alert_dialog::` path.
+pub use alert_dialog::AlertDialog;
+pub use avatar::*;
 pub use badge::*;
+pub use breadcrumb::*;
 pub use button::*;
 pub use card::*;
 // `checkbox`/`toggle` both name their write-back helper `activate`, and
@@ -72,14 +97,45 @@ pub use card::*;
 // flat `components::` glob, so only each builder type itself needs
 // re-exporting here.
 pub use checkbox::Checkbox;
+pub use collapsible::*;
+pub use command::*;
+// Not a glob re-export: `context_menu::move_highlight`/`confirm_highlighted`
+// share their names with `command`'s own (by design — both are the
+// backend-facing half of the shared `highlighted_button_id` dispatcher,
+// see command.rs's own doc on that function) and every backend already
+// calls both through the fully-qualified `mikui_core::components::
+// command::`/`context_menu::` path, never through this crate's flat
+// `components::` glob.
+pub use context_menu::{
+    apply_trigger_key, close_context_menu, is_context_menu_open, open_context_menu,
+    open_trigger_ids, trigger_for, ContextMenu, ContextMenuItem, ContextMenuKey,
+};
+// Not a glob re-export: `hover_card::trigger_for` shares its name with
+// `context_menu::trigger_for` above (and `pending_deadline`/
+// `should_be_open` are generic enough to risk a future collision too) —
+// every backend already calls these through the fully-qualified
+// `mikui_core::components::hover_card::` path, same convention
+// `context_menu`'s own comment above explains.
+pub use hover_card::{
+    all_trigger_ids as hover_card_trigger_ids, close_hover_card, hover_card_close_delay,
+    hover_card_open_delay, is_hover_card_open, open_hover_card, HoverCard,
+};
+// Not a glob re-export, same convention as `context_menu`/`hover_card`
+// above: `is_disclosure_open`/`toggle_disclosure` are generic enough
+// names that every backend calls them through the fully-qualified
+// `mikui_core::components::disclosure::` path instead.
+pub use disclosure::{is_disclosure_open, toggle_disclosure};
 pub use image::*;
+pub use input_otp::*;
 pub use label::*;
 pub use menu_list::*;
+pub use pagination::*;
 pub use radio_group::RadioGroup;
 pub use scroll_area::*;
 pub use segmented_select::*;
 pub use select::Select;
 pub use separator::*;
+pub use skeleton::*;
 pub use slider::*;
 pub use table::*;
 pub use tabs::Tabs;
@@ -172,6 +228,18 @@ impl LoweringRegistry {
         reg.register::<Tabs>();
         reg.register::<Select>();
         reg.register::<Table>();
+        reg.register::<Alert>();
+        reg.register::<Skeleton>();
+        reg.register::<Breadcrumb>();
+        reg.register::<Avatar>();
+        reg.register::<Collapsible>();
+        reg.register::<Accordion>();
+        reg.register::<Pagination>();
+        reg.register::<InputOtp>();
+        reg.register::<Command>();
+        reg.register::<ContextMenu>();
+        reg.register::<HoverCard>();
+        reg.register::<AlertDialog>();
         reg
     }
 

@@ -697,6 +697,19 @@ async fn a_hidden_md_block_cells_visibility_follows_the_viewport_not_its_contain
         .query_selector("table")
         .expect("query_selector")
         .expect("Table must render a <table>");
+    let responsive_cell = table_el
+        .query_selector("td:nth-child(2)")
+        .expect("query_selector")
+        .expect("responsive cell");
+    let cell_display = || {
+        web_sys::window()
+            .unwrap()
+            .get_computed_style(&responsive_cell)
+            .unwrap()
+            .unwrap()
+            .get_property_value("display")
+            .unwrap()
+    };
 
     // A 1024px mocked viewport must keep the `md:block` cell visible
     // even though its real container is only 300px wide.
@@ -706,6 +719,7 @@ async fn a_hidden_md_block_cells_visibility_follows_the_viewport_not_its_contain
          300px container",
     )
     .await;
+    assert_ne!(cell_display(), "none", "the planned column must be visible");
 
     // Resize only the *container* — visibility must not change, since
     // the (mocked) viewport width hasn't.
@@ -734,6 +748,16 @@ async fn a_hidden_md_block_cells_visibility_follows_the_viewport_not_its_contain
          never changed",
     )
     .await;
+    assert_eq!(cell_display(), "none", "the excluded column must be hidden");
+
+    mock_inner_width(1024.0);
+    dispatch_window_resize();
+    wait_until(
+        || col_count(&table_el) == 2,
+        "the responsive column returns",
+    )
+    .await;
+    assert_ne!(cell_display(), "none", "resizing back must reveal the cell");
 
     restore_inner_width();
 }

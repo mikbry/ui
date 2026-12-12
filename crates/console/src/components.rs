@@ -60,7 +60,11 @@ pub struct ConsoleButton {
     /// `(index, generation)` slot-arena guard (see its own doc) is
     /// genuinely persistent: it never changes for as long as this
     /// specific node exists, and never collides with a different node
-    /// that later reuses the same slot.
+    /// that later reuses the same slot. Also (#582) lets
+    /// `high_level::Mikui::is_command_highlighted` recognize this
+    /// specific row as the one a `Command`'s own `highlighted` index
+    /// currently names, without needing a second parallel way to
+    /// identify it.
     pub node: NodeId,
     pub label: String,
     pub variant: ButtonVariant,
@@ -212,6 +216,155 @@ pub struct ConsoleSegmentedSelect {
     /// See [`ConsoleButton::dimmed`]'s own doc.
     pub dimmed: bool,
     /// See [`ConsoleButton::scroll_area`]'s own doc.
+    pub scroll_area: Option<NodeId>,
+}
+
+/// Console-side projection of an `"input_otp"` `NodeKind::Custom` node
+/// (#582).
+///
+/// Carries `node`, same reason [`ConsoleTextField`] does: Enter toggles
+/// typed-input edit mode (same flag, same convention — see
+/// `crate::high_level::Mikui::run`'s own `editing` doc), and each
+/// keystroke while editing writes back to the tree through
+/// `mikui_core::components::input_otp::apply_key`, not just a
+/// construction-time snapshot. Never has a precomputed `on_activate()`
+/// action either, for the same reason [`ConsoleTextField`] doesn't: the
+/// action (if any) isn't known until a keystroke actually completes the
+/// code, not at Enter-to-edit time.
+#[derive(Clone, Debug)]
+pub struct ConsoleInputOtp {
+    pub node: NodeId,
+    pub value: String,
+    pub length: usize,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc (review: this field
+    /// was missing entirely, so an `InputOtp` inside a `ScrollArea`
+    /// could be selected but paging never followed it).
+    pub scroll_area: Option<NodeId>,
+}
+
+/// Console-side projection of a `Command`'s query box — the
+/// `"command_query"` `NodeKind::Custom` node, same shape [`ConsoleInputOtp`]
+/// above is (`node` for write-back, Enter toggles typed-input edit mode,
+/// no precomputed `on_activate()`). Unlike `InputOtp`, Up/Down *also*
+/// work while editing — they move the highlighted item among `Command`'s
+/// own sibling `Button` rows (`mikui_core::components::command::
+/// move_highlight`), not the console's own global row cursor — and Enter
+/// confirms that highlighted item (`confirm_highlighted`) rather than
+/// just leaving edit mode, since a `Command` is a list first, a text
+/// field second (same reasoning `WgpuApp::apply_focused_command_key`'s
+/// own doc gives). The item `Button`/empty-state `Text` rows this filters
+/// are ordinary sibling `Selectable`s elsewhere in this same cursor space
+/// — `mikui_core::components::command::refilter`'s `AppTree::set_class`
+/// writes are what makes `walk_children`'s own `node.resolved.hidden`
+/// check (#582 review: it didn't honor `hidden` at all before this) skip
+/// a filtered-out one on the very next re-walk, no separate console-side
+/// visibility plumbing needed.
+#[derive(Clone, Debug)]
+pub struct ConsoleCommandQuery {
+    pub node: NodeId,
+    pub query: String,
+    pub placeholder: String,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc (review: this field
+    /// was missing entirely).
+    pub scroll_area: Option<NodeId>,
+}
+
+/// Console-side projection of a `ContextMenu`'s trigger — the
+/// `"context_menu_trigger"` `NodeKind::Custom` node (#582). Carries
+/// `node` for write-back (`open_context_menu`/`close_context_menu`/
+/// `move_highlight`), same reason [`ConsoleCommandQuery`] does. `open`
+/// is a read-time snapshot, not live state of its own: `crate::
+/// high_level::Mikui::run`'s dedicated "selected row is an open trigger"
+/// match arm reads it straight from this struct (via `self.selectables`,
+/// rebuilt after every state-changing key) rather than re-querying the
+/// tree, the same convention every other `Console*` struct's own fields
+/// follow. Unlike `CommandQuery`, there's no separate `self.editing`
+/// flag to gate on: `open` *is* the gate, already live tree state with
+/// nothing console-side to duplicate it — see `crate::high_level::
+/// Mikui::is_item_highlighted`'s own doc for the one place that
+/// distinction actually matters.
+#[derive(Clone, Debug)]
+pub struct ConsoleContextMenuTrigger {
+    pub node: NodeId,
+    pub label: String,
+    pub open: bool,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc (review: this field
+    /// was missing entirely).
+    pub scroll_area: Option<NodeId>,
+}
+
+/// Console-side projection of one `"hover_card_trigger"` `NodeKind::Custom`
+/// node (written by `mikui_core::components::HoverCard::lower_to_tree`).
+/// Unlike [`ConsoleContextMenuTrigger`], `open` is never written by a key
+/// handler here — `crate::high_level::Mikui::sync_hover_cards` derives it
+/// every `build_layout` purely from whether this row is the one currently
+/// selected (see that method's own doc for why: a terminal has no
+/// "hovering" to delay against).
+#[derive(Clone, Debug)]
+pub struct ConsoleHoverCardTrigger {
+    pub node: NodeId,
+    pub label: String,
+    pub open: bool,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc (review: this field
+    /// was missing entirely).
+    pub scroll_area: Option<NodeId>,
+}
+
+/// Console-side projection of an `AlertDialog`'s trigger — the
+/// `"alert_dialog_trigger"` `NodeKind::Custom` node (#672 round 2).
+/// Same shape as [`ConsoleContextMenuTrigger`] — `open`/`highlighted`
+/// are read-time snapshots of live tree state, with the run loop's own
+/// "selected row is an open trigger" guard reading them straight from
+/// here, same reason that struct's own doc gives. `highlighted`
+/// identifies Cancel (`0`) or Action (`1`) — see `AlertDialog`'s own
+/// trigger-prop doc for why the console needs this at all when
+/// `mikui-wgpu` doesn't (no real per-`NodeId` Tab focus here).
+#[derive(Clone, Debug)]
+pub struct ConsoleAlertDialogTrigger {
+    pub node: NodeId,
+    pub label: String,
+    pub open: bool,
+    pub highlighted: usize,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc (review: this field
+    /// was missing entirely).
+    pub scroll_area: Option<NodeId>,
+}
+
+/// Console-side projection of a `Collapsible`/`AccordionItem`'s shared
+/// trigger — the `"disclosure_trigger"` `NodeKind::Custom` node (#582
+/// round 4). Unlike [`ConsoleContextMenuTrigger`], there's no submenu
+/// navigation state to carry (no `highlighted`): Enter/Space simply
+/// toggles it, same shape [`ConsoleToggle`] already has — `crate::
+/// high_level::Mikui::activate_selected` special-cases this variant the
+/// same way it already does `Toggle`, calling `mikui_core::components::
+/// disclosure::toggle_disclosure` directly rather than reading
+/// `on_activate()` (which, same reason `Toggle`'s own doc gives, always
+/// returns `None` here).
+#[derive(Clone, Debug)]
+pub struct ConsoleDisclosureTrigger {
+    pub node: NodeId,
+    pub label: String,
+    pub open: bool,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc (review: this field
+    /// was missing entirely).
     pub scroll_area: Option<NodeId>,
 }
 
@@ -388,6 +541,12 @@ pub enum Selectable {
     Checkbox(ConsoleCheckbox),
     Slider(ConsoleSlider),
     SegmentedSelect(ConsoleSegmentedSelect),
+    InputOtp(ConsoleInputOtp),
+    CommandQuery(ConsoleCommandQuery),
+    ContextMenuTrigger(ConsoleContextMenuTrigger),
+    HoverCardTrigger(ConsoleHoverCardTrigger),
+    AlertDialogTrigger(ConsoleAlertDialogTrigger),
+    DisclosureTrigger(ConsoleDisclosureTrigger),
     RadioGroup(ConsoleRadioGroup),
     Tabs(ConsoleTabs),
     Select(ConsoleSelect),
@@ -416,6 +575,24 @@ impl Selectable {
             Selectable::Checkbox(_) => None,
             Selectable::Slider(_) => None,
             Selectable::SegmentedSelect(_) => None,
+            Selectable::InputOtp(_) => None,
+            Selectable::CommandQuery(_) => None,
+            // Enter's meaning (open/confirm) depends on `open`, which
+            // `crate::high_level::Mikui::handle_enter`'s own dedicated
+            // match arm already branches on before ever reaching
+            // `activate_selected` — see that method's own doc.
+            Selectable::ContextMenuTrigger(_) => None,
+            // Non-interactive: a hover card's own open/closed state is
+            // derived purely from selection (`sync_hover_cards`'s own
+            // doc), not fired on Enter.
+            Selectable::HoverCardTrigger(_) => None,
+            // Same reason as `ContextMenuTrigger` just above — `handle_
+            // enter`'s own dedicated match arm opens it instead.
+            Selectable::AlertDialogTrigger(_) => None,
+            // Same reason as `Toggle` just above — `activate_selected`'s
+            // own special case calls `disclosure::toggle_disclosure`
+            // directly instead.
+            Selectable::DisclosureTrigger(_) => None,
             Selectable::RadioGroup(_) => None,
             Selectable::Tabs(_) => None,
             Selectable::Select(_) => None,
@@ -436,6 +613,12 @@ impl Selectable {
                 .get(select.selected)
                 .map(String::as_str)
                 .unwrap_or(""),
+            Selectable::InputOtp(otp) => &otp.value,
+            Selectable::CommandQuery(query) => &query.query,
+            Selectable::ContextMenuTrigger(trigger) => &trigger.label,
+            Selectable::HoverCardTrigger(trigger) => &trigger.label,
+            Selectable::AlertDialogTrigger(trigger) => &trigger.label,
+            Selectable::DisclosureTrigger(trigger) => &trigger.label,
             Selectable::RadioGroup(group) => group
                 .selected
                 .and_then(|i| group.options.get(i))
@@ -490,6 +673,12 @@ impl Selectable {
             Selectable::Checkbox(checkbox) => checkbox.scroll_area,
             Selectable::Slider(slider) => slider.scroll_area,
             Selectable::SegmentedSelect(select) => select.scroll_area,
+            Selectable::InputOtp(otp) => otp.scroll_area,
+            Selectable::CommandQuery(query) => query.scroll_area,
+            Selectable::ContextMenuTrigger(trigger) => trigger.scroll_area,
+            Selectable::HoverCardTrigger(trigger) => trigger.scroll_area,
+            Selectable::AlertDialogTrigger(trigger) => trigger.scroll_area,
+            Selectable::DisclosureTrigger(trigger) => trigger.scroll_area,
             Selectable::RadioGroup(group) => group.scroll_area,
             Selectable::Textarea(textarea) => textarea.scroll_area,
             Selectable::Tabs(tabs) => tabs.scroll_area,
@@ -508,6 +697,12 @@ impl Selectable {
             Selectable::Checkbox(checkbox) => SelectableId::Node(checkbox.node),
             Selectable::Slider(slider) => SelectableId::Node(slider.node),
             Selectable::SegmentedSelect(select) => SelectableId::Node(select.node),
+            Selectable::InputOtp(otp) => SelectableId::Node(otp.node),
+            Selectable::CommandQuery(query) => SelectableId::Node(query.node),
+            Selectable::ContextMenuTrigger(trigger) => SelectableId::Node(trigger.node),
+            Selectable::HoverCardTrigger(trigger) => SelectableId::Node(trigger.node),
+            Selectable::AlertDialogTrigger(trigger) => SelectableId::Node(trigger.node),
+            Selectable::DisclosureTrigger(trigger) => SelectableId::Node(trigger.node),
             Selectable::RadioGroup(group) => SelectableId::Node(group.node),
             Selectable::Textarea(textarea) => SelectableId::Node(textarea.node),
             Selectable::Tabs(tabs) => SelectableId::Node(tabs.node),
@@ -558,6 +753,58 @@ pub enum Line {
     /// see [`ConsoleSlider`]'s own doc for the same Left/Right-adjusts
     /// split.
     SegmentedSelect(usize),
+    /// An `InputOtp` row (#582), referencing its [`Selectable::InputOtp`]
+    /// in the same unified cursor space — see that variant's own doc for
+    /// why Enter toggles typed-input edit mode the same way
+    /// [`Line::TextField`]'s does, rather than going through
+    /// `activate_selected`.
+    InputOtp(usize),
+    /// A `Command`'s query-box row (#582), referencing its
+    /// [`Selectable::CommandQuery`] in the same unified cursor space —
+    /// see that variant's own doc for why Up/Down work differently here
+    /// than any other row (move the highlighted item, not the global
+    /// cursor) while editing.
+    CommandQuery(usize),
+    /// A `ContextMenu`'s trigger row (#582), referencing its
+    /// [`Selectable::ContextMenuTrigger`] in the same unified cursor
+    /// space — see that variant's own doc for why Up/Down/Enter/Esc work
+    /// differently here than any other row while `open`. Its item
+    /// `Button` rows are ordinary sibling `Line::Button`s elsewhere in
+    /// this same flattened layout, pushed by this same `walk_children`
+    /// pass recursing into the content `View` once it's no longer
+    /// `hidden` — same "no separate console-side visibility plumbing
+    /// needed" mechanism [`Line::CommandQuery`]'s own doc describes.
+    ContextMenuTrigger(usize),
+    /// A `HoverCard`'s trigger row (#582), referencing its
+    /// [`Selectable::HoverCardTrigger`] in the same unified cursor
+    /// space. Its own content `Text` row is an ordinary sibling line
+    /// elsewhere in this same flattened layout, pushed by this same
+    /// `walk_children` pass recursing into the content `View` once
+    /// `crate::high_level::Mikui::sync_hover_cards` has cleared its
+    /// `hidden` class — same mechanism [`Line::ContextMenuTrigger`]'s
+    /// own doc describes, minus any key handling of its own: no
+    /// Up/Down/Enter/Esc branch needed, since `open` is derived purely
+    /// from selection, never toggled by a keystroke on this row.
+    HoverCardTrigger(usize),
+    /// An `AlertDialog`'s trigger row (#672 round 2), referencing its
+    /// [`Selectable::AlertDialogTrigger`] in the same unified cursor
+    /// space — same mechanism [`Line::ContextMenuTrigger`]'s own doc
+    /// describes (Up/Down/Enter/Esc work differently here than any
+    /// other row while `open`; its title/description `Text` rows and
+    /// Cancel/Action `Button` rows are ordinary siblings elsewhere in
+    /// this same flattened layout, pushed by this same `walk_children`
+    /// pass once the content `View` is no longer `hidden`).
+    AlertDialogTrigger(usize),
+    /// A `Collapsible`/`AccordionItem`'s shared trigger row (#582 round
+    /// 4), referencing its [`Selectable::DisclosureTrigger`] in the same
+    /// unified cursor space. No special Up/Down/Esc handling unlike
+    /// `ContextMenuTrigger`/`AlertDialogTrigger` above — just Enter/Space
+    /// toggling it, same as [`Line::Toggle`]. Its content rows are
+    /// ordinary siblings elsewhere in this same flattened layout, pushed
+    /// by this same `walk_children` pass once `mikui_core::components::
+    /// disclosure::toggle_disclosure` has cleared the content `View`'s
+    /// own `hidden` class.
+    DisclosureTrigger(usize),
     /// A `RadioGroup` row (#581), referencing its
     /// [`Selectable::RadioGroup`] in the same unified cursor space — see
     /// [`ConsoleRadioGroup`]'s own doc for the same Left/Right-adjusts
@@ -1223,6 +1470,137 @@ fn walk_children(
                 }));
                 layout.push(Line::SegmentedSelect(index));
             }
+            NodeKind::Custom { type_name, props } if type_name == "input_otp" => {
+                let index = selectables.len();
+                selectables.push(Selectable::InputOtp(ConsoleInputOtp {
+                    node: *child_id,
+                    value: props
+                        .get("value")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    length: props.get("length").and_then(|v| v.as_u64()).unwrap_or(6) as usize,
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::InputOtp(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "command_query" => {
+                let index = selectables.len();
+                selectables.push(Selectable::CommandQuery(ConsoleCommandQuery {
+                    node: *child_id,
+                    query: props
+                        .get("query")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    placeholder: props
+                        .get("placeholder")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::CommandQuery(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "context_menu_trigger" => {
+                let index = selectables.len();
+                selectables.push(Selectable::ContextMenuTrigger(ConsoleContextMenuTrigger {
+                    node: *child_id,
+                    label: props
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    open: props.get("open").and_then(|v| v.as_bool()).unwrap_or(false),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::ContextMenuTrigger(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "hover_card_trigger" => {
+                let index = selectables.len();
+                selectables.push(Selectable::HoverCardTrigger(ConsoleHoverCardTrigger {
+                    node: *child_id,
+                    label: props
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    open: props.get("open").and_then(|v| v.as_bool()).unwrap_or(false),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::HoverCardTrigger(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "alert_dialog_trigger" => {
+                let index = selectables.len();
+                selectables.push(Selectable::AlertDialogTrigger(ConsoleAlertDialogTrigger {
+                    node: *child_id,
+                    label: props
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    open: props.get("open").and_then(|v| v.as_bool()).unwrap_or(false),
+                    highlighted: props
+                        .get("highlighted")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as usize,
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::AlertDialogTrigger(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "disclosure_trigger" => {
+                let index = selectables.len();
+                selectables.push(Selectable::DisclosureTrigger(ConsoleDisclosureTrigger {
+                    node: *child_id,
+                    label: props
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    open: props.get("open").and_then(|v| v.as_bool()).unwrap_or(false),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::DisclosureTrigger(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "alert" => {
+                push_alert_lines(props, layout, opacity);
+            }
+            NodeKind::Custom { type_name, props } if type_name == "skeleton" => {
+                push_skeleton_line(props, layout, opacity);
+            }
+            NodeKind::Custom { type_name, props } if type_name == "breadcrumb" => {
+                push_breadcrumb_line(props, layout, selectables, opacity, area_id, *child_id);
+            }
             NodeKind::Custom { type_name, props } if type_name == "radio_group" => {
                 let index = selectables.len();
                 selectables.push(Selectable::RadioGroup(ConsoleRadioGroup {
@@ -1448,6 +1826,47 @@ fn push_scroll_area_lines(
             Line::SegmentedSelect(i) => {
                 remap_selectable(*i, &scoped_selectables, selectables, Line::SegmentedSelect)
             }
+            // Review: these five were falling into the `other` catch-all
+            // below, unchanged — the local (`scoped_selectables`) index
+            // they carried stayed baked into the `Line` even though
+            // nothing of theirs was ever copied into the caller's real
+            // `selectables`. A control on a page that's actually shown
+            // would render with a `Line::*(i)` pointing at whatever
+            // unrelated entry happened to sit at index `i` in the real
+            // list (or past its end), and the control itself was never
+            // reachable by Up/Down at all, same root cause
+            // `remap_selectable`'s own doc already fixes for every
+            // other interactive row type.
+            Line::InputOtp(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::InputOtp)
+            }
+            Line::CommandQuery(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::CommandQuery)
+            }
+            Line::ContextMenuTrigger(i) => remap_selectable(
+                *i,
+                &scoped_selectables,
+                selectables,
+                Line::ContextMenuTrigger,
+            ),
+            Line::HoverCardTrigger(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::HoverCardTrigger)
+            }
+            Line::AlertDialogTrigger(i) => remap_selectable(
+                *i,
+                &scoped_selectables,
+                selectables,
+                Line::AlertDialogTrigger,
+            ),
+            // #582 round 4: same remap every other trigger row above
+            // already needs — see this match's own doc for the bug a
+            // missing arm here causes.
+            Line::DisclosureTrigger(i) => remap_selectable(
+                *i,
+                &scoped_selectables,
+                selectables,
+                Line::DisclosureTrigger,
+            ),
             Line::RadioGroup(i) => {
                 remap_selectable(*i, &scoped_selectables, selectables, Line::RadioGroup)
             }
@@ -1546,6 +1965,115 @@ fn push_badge_line(props: &serde_json::Value, layout: &mut Vec<Line>, opacity: f
         .to_string();
     let variant = console_badge_variant(props.get("variant").and_then(|v| v.as_str()));
     layout.push(dim_if_transparent(Line::Badge { label, variant }, opacity));
+}
+
+/// Push lines for an `"alert"` `NodeKind::Custom` node (#582). Terminal has
+/// no bordered-box chrome, so this reuses `Line::Heading`/`Line::Muted` —
+/// a title line followed by an optional description line, non-interactive.
+fn push_alert_lines(props: &serde_json::Value, layout: &mut Vec<Line>, opacity: f32) {
+    let title = props
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let variant = props
+        .get("variant")
+        .and_then(|v| v.as_str())
+        .unwrap_or("default");
+    let prefix = if variant == "destructive" {
+        "[!] "
+    } else {
+        "[i] "
+    };
+    layout.push(dim_if_transparent(
+        Line::Heading(format!("{prefix}{title}")),
+        opacity,
+    ));
+    if let Some(description) = props
+        .get("description")
+        .and_then(|v| v.as_str())
+        .filter(|d| !d.is_empty())
+    {
+        layout.push(dim_if_transparent(
+            Line::Muted(description.to_string()),
+            opacity,
+        ));
+    }
+    layout.push(Line::Spacer);
+}
+
+/// Push a line for a `"skeleton"` `NodeKind::Custom` node (#582). The
+/// terminal's own "muted placeholder" cue: a `Line::Muted` row of shade
+/// blocks, non-interactive (same as `Line::Image`).
+fn push_skeleton_line(_props: &serde_json::Value, layout: &mut Vec<Line>, opacity: f32) {
+    layout.push(dim_if_transparent(
+        Line::Muted("░░░░░░░░░░░░".to_string()),
+        opacity,
+    ));
+}
+
+/// Push a line for a `"breadcrumb"` `NodeKind::Custom` node (#582): a
+/// single flattened `Line::Body` row, items joined by `" / "` — the
+/// terminal's flat, no-nested-box-model rendering (ADR 0015), same spirit
+/// as `Line::ScrollIndicator`'s own flattening. Non-interactive: a real
+/// `on_select` navigation needs a pointer/focus model this backend's
+/// breadcrumb row doesn't have yet.
+/// Push breadcrumb rows for a `"breadcrumb"` `NodeKind::Custom` node
+/// (#582). Unlike [`push_badge_line`]/[`push_alert_lines`]/
+/// [`push_skeleton_line`], `Breadcrumb::on_select` carries real
+/// `item_actions` (same shape [`push_menu_list_lines`]'s own
+/// `item_actions` reads), so each non-current item becomes a real
+/// [`Selectable::MenuItem`] rather than being flattened into one inert
+/// `Line::Body` — a terminal has no mouse to click an `<a>` with, so the
+/// keyboard-driven `MenuItem` path `push_menu_list_lines` already
+/// established is how a non-current breadcrumb item's action can ever
+/// fire here. The current page renders as a plain, non-selectable
+/// `Line::Muted` row, same as `push_menu_list_lines` never selects
+/// the item it's already on.
+fn push_breadcrumb_line(
+    props: &serde_json::Value,
+    layout: &mut Vec<Line>,
+    selectables: &mut Vec<Selectable>,
+    opacity: f32,
+    area_id: Option<NodeId>,
+    breadcrumb_node: NodeId,
+) {
+    let items: Vec<String> = props
+        .get("items")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let current_index = props
+        .get("current_index")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize)
+        .unwrap_or_else(|| items.len().saturating_sub(1));
+    let item_actions = props
+        .get("item_actions")
+        .and_then(|v| v.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    for (index, label) in items.iter().enumerate() {
+        if index == current_index {
+            layout.push(dim_if_transparent(Line::Muted(label.clone()), opacity));
+            continue;
+        }
+        let on_select = item_actions
+            .get(index)
+            .and_then(|v| serde_json::from_value::<ActionId>(v.clone()).ok());
+        let global_index = selectables.len();
+        selectables.push(Selectable::MenuItem(ConsoleMenuItem {
+            menu_node: breadcrumb_node,
+            item_index: index,
+            label: label.clone(),
+            on_select,
+            initial: false,
+            dimmed: opacity < 1.0,
+            scroll_area: area_id,
+        }));
+        layout.push(Line::MenuListItem(global_index));
+    }
+    layout.push(Line::Spacer);
 }
 
 /// Separates adjacent column cells in a formatted `Table` row — a plain
@@ -2097,7 +2625,7 @@ pub(crate) fn custom_node_plain_text(type_name: &str, props: &serde_json::Value)
 mod tests {
     use super::*;
     use mikui_core::components::{
-        Badge, BadgeVariant, Button, MenuList, Mikui, Separator, Text, TextField, View,
+        Badge, BadgeVariant, Button, InputOtp, MenuList, Mikui, Separator, Text, TextField, View,
     };
     use mikui_core::headless::TextVariant;
     use std::cell::Cell;
@@ -2498,6 +3026,147 @@ mod tests {
     }
 
     #[test]
+    fn walk_tree_produces_an_input_otp_selectable_carrying_its_node_id() {
+        // #582: same shape as the TextField test above — a live `NodeId`
+        // for the console's own `apply_key` write-back, never a
+        // precomputed action.
+        let app = Mikui::new().child(InputOtp::new(4).value("12"));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::InputOtp(0)]));
+        let Selectable::InputOtp(otp) = &selectables[0] else {
+            panic!("expected an InputOtp selectable")
+        };
+        assert_eq!(otp.value, "12");
+        assert_eq!(otp.length, 4);
+        assert!(!otp.disabled);
+        assert_eq!(selectables[0].label(), "12");
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "an InputOtp never has a precomputed action to fire"
+        );
+
+        let node = app.tree().get(otp.node);
+        assert!(
+            node.is_some(),
+            "the carried NodeId must resolve in the tree"
+        );
+    }
+
+    #[test]
+    fn walk_tree_produces_a_command_query_selectable_plus_a_button_per_item() {
+        use mikui_core::components::Command;
+
+        let app = Mikui::new().child(Command::new().item("Apple").item("Banana"));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        // query row + 2 item buttons (the empty-state `Text` stays
+        // `hidden` since both items match the empty query, so it never
+        // produces a `Selectable` or a `Line` at all).
+        assert_eq!(selectables.len(), 3);
+        assert!(matches!(
+            layout.as_slice(),
+            [Line::CommandQuery(0), Line::Button(1), Line::Button(2)]
+        ));
+        let Selectable::CommandQuery(query) = &selectables[0] else {
+            panic!("expected a CommandQuery selectable")
+        };
+        assert_eq!(query.query, "");
+        assert!(!query.disabled);
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a CommandQuery never has a precomputed action to fire"
+        );
+    }
+
+    #[test]
+    fn walk_tree_skips_a_commands_filtered_out_item_button() {
+        // #582: `mikui_core::components::command::set_query`'s own
+        // `AppTree::set_class` writes must actually make a filtered-out
+        // item disappear from this backend's selectable list too, not
+        // just `mikui-wgpu`'s/`mikui-layout`'s — this is the regression
+        // `walk_tree_skips_a_node_classed_hidden` above exists for,
+        // exercised through `Command`'s own real filter path instead of
+        // a bare `set_class` call.
+        use mikui_core::components::Command;
+
+        let mut app = Mikui::new().child(Command::new().item("Apple").item("Banana"));
+        let query_id = {
+            let wrapper = app.tree().get(app.tree().root()).unwrap().children[0];
+            app.tree().get(wrapper).unwrap().children[0]
+        };
+        mikui_core::components::command::set_query(app.tree_mut(), query_id, "an");
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        let labels: Vec<&str> = selectables
+            .iter()
+            .filter_map(|s| match s {
+                Selectable::Button(b) => Some(b.label.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels, vec!["Banana"]);
+    }
+
+    #[test]
+    fn walk_tree_skips_a_node_classed_hidden() {
+        // #582: `Command`'s own live-filter mechanism (and any future
+        // show/hide-in-place component) works by calling `AppTree::
+        // set_class(id, "hidden")` on a built-in node after construction
+        // — `mikui-layout`/`mikui-wgpu` already drop such a node from
+        // flow/paint/hit-testing (`walker.rs`'s own `node.resolved.
+        // at_viewport(...).hidden` check); this is the console-side half
+        // of that same contract.
+        let mut app = Mikui::new()
+            .child(Text::new("visible"))
+            .child(Text::new("hidden me"));
+        let hidden_id = app.tree().get(app.tree().root()).unwrap().children[1];
+        app.tree_mut().set_class(hidden_id, "hidden").unwrap();
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert!(selectables.is_empty());
+        assert_eq!(
+            layout,
+            vec![Line::Body("visible".to_string()), Line::Spacer]
+        );
+    }
+
+    #[test]
     fn walk_tree_produces_a_badge_line_with_no_selectable() {
         // #580: a badge is non-interactive — it must never add a
         // `Selectable`, same as `Line::Image`'s own stub.
@@ -2521,6 +3190,127 @@ mod tests {
                 variant: ConsoleBadgeVariant::Destructive,
             }]
         );
+    }
+
+    #[test]
+    fn walk_tree_produces_an_alert_as_heading_plus_muted_description() {
+        use mikui_core::components::{Alert, AlertVariant};
+
+        let app = Mikui::new().child(
+            Alert::new("Heads up!")
+                .description("Something needs attention.")
+                .variant(AlertVariant::Destructive),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert!(selectables.is_empty(), "an alert is non-interactive");
+        assert_eq!(
+            layout,
+            vec![
+                Line::Heading("[!] Heads up!".to_string()),
+                Line::Muted("Something needs attention.".to_string()),
+                Line::Spacer,
+            ]
+        );
+    }
+
+    #[test]
+    fn walk_tree_produces_a_skeleton_as_a_muted_placeholder_line() {
+        use mikui_core::components::Skeleton;
+
+        let app = Mikui::new().child(Skeleton::new());
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert!(selectables.is_empty());
+        assert!(matches!(layout.as_slice(), [Line::Muted(_)]));
+    }
+
+    #[test]
+    fn walk_tree_renders_non_current_breadcrumb_items_as_selectable_menu_items() {
+        use mikui_core::components::Breadcrumb;
+
+        let app = Mikui::new().child(
+            Breadcrumb::new()
+                .item("Home")
+                .item("Products")
+                .item("Widget"),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        // Home + Products as selectable menu items, Widget (current page)
+        // as a plain muted row, then the trailing spacer.
+        assert_eq!(
+            layout,
+            vec![
+                Line::MenuListItem(0),
+                Line::MenuListItem(1),
+                Line::Muted("Widget".to_string()),
+                Line::Spacer,
+            ]
+        );
+        assert_eq!(selectables.len(), 2);
+        let Selectable::MenuItem(home) = &selectables[0] else {
+            panic!("expected a MenuItem")
+        };
+        assert_eq!(home.label, "Home");
+        let Selectable::MenuItem(products) = &selectables[1] else {
+            panic!("expected a MenuItem")
+        };
+        assert_eq!(products.label, "Products");
+    }
+
+    #[test]
+    fn walk_tree_fires_a_breadcrumb_items_on_select_action() {
+        use mikui_core::components::Breadcrumb;
+        use std::cell::RefCell;
+
+        let selected = Rc::new(RefCell::new(Vec::new()));
+        let selected_in = Rc::clone(&selected);
+        let app = Mikui::new().child(
+            Breadcrumb::new()
+                .item("Home")
+                .item("Widget")
+                .on_select(move |index| selected_in.borrow_mut().push(index)),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        let Selectable::MenuItem(home) = &selectables[0] else {
+            panic!("expected a MenuItem")
+        };
+        app.tree().actions().fire(home.on_select.unwrap());
+        assert_eq!(*selected.borrow(), vec![0]);
     }
 
     #[test]
@@ -3038,6 +3828,12 @@ mod tests {
                 Selectable::Checkbox(_) => panic!("expected only menu items"),
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
+                Selectable::InputOtp(_) => panic!("expected only menu items"),
+                Selectable::CommandQuery(_) => panic!("expected only menu items"),
+                Selectable::ContextMenuTrigger(_) => panic!("expected only menu items"),
+                Selectable::HoverCardTrigger(_) => panic!("expected only menu items"),
+                Selectable::AlertDialogTrigger(_) => panic!("expected only menu items"),
+                Selectable::DisclosureTrigger(_) => panic!("expected only menu items"),
                 Selectable::RadioGroup(_) => panic!("expected only menu items"),
                 Selectable::Tabs(_) => panic!("expected only menu items"),
                 Selectable::Select(_) => panic!("expected only menu items"),
@@ -3080,6 +3876,12 @@ mod tests {
                 Selectable::Checkbox(_) => panic!("expected only menu items"),
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
+                Selectable::InputOtp(_) => panic!("expected only menu items"),
+                Selectable::CommandQuery(_) => panic!("expected only menu items"),
+                Selectable::ContextMenuTrigger(_) => panic!("expected only menu items"),
+                Selectable::HoverCardTrigger(_) => panic!("expected only menu items"),
+                Selectable::AlertDialogTrigger(_) => panic!("expected only menu items"),
+                Selectable::DisclosureTrigger(_) => panic!("expected only menu items"),
                 Selectable::RadioGroup(_) => panic!("expected only menu items"),
                 Selectable::Tabs(_) => panic!("expected only menu items"),
                 Selectable::Select(_) => panic!("expected only menu items"),
