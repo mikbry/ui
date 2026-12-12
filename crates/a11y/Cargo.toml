@@ -14,3 +14,8 @@ mikui-runtime = { path = "../runtime" }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+
+[[test]]
+name = "macos_appkit_node"
+harness = false
+path = "tests/macos_appkit_node.rs"

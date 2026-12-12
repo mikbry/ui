@@ -1,5 +1,11 @@
 # Native accessibility platform vetting for #605
 
+Follow-up after merged #774: the [isolated owned AppKit node proof](appkit-node.md)
+now exercises native element attachment, queries, Press routing and teardown
+without an adapter dependency. It preserves the dependency decision and
+production/physical-AT gates in this earlier #763 report. Reproduce the new
+proof with `python3 docs/reports/native-a11y-605/appkit-node-validate.py`.
+
 2026-12-12, against `0254eb5e` (full revision in `evidence.json`).
 Disposition: **report and reproducible dependency fixtures; no platform adapter
 candidate**. Continue the existing public

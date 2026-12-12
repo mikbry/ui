@@ -1,5 +1,28 @@
 # Native accessibility evidence and adapter scope (#605)
 
+## Isolated AppKit node proof after #774
+
+The [owned AppKit node lifecycle/query proof](../reports/native-a11y-605/appkit-node.md)
+advances #741's projection and #763's platform review using #774's
+process-main-thread, owned-object proof pattern. The new custom-harness test
+in `mikui-a11y` consumes `AccessTree`/`NativeProjection`, attaches one
+`NSAccessibilityElement` button to an owned `NSView` in a hidden owned
+`NSWindow`, and queries actual AppKit objects. It adds no dependencies or
+production adapter. The library remains unsafe-free and #676's APIs remain
+unchanged.
+
+The test covers stable native object identity, current projected focus and
+metadata, a bounded queued Press route with fresh owner-side validation,
+removal/arena reuse, deactivation/reactivation, stale notifications and
+retained callbacks after close/reopen, then measured native deallocation.
+Exact local SDK ABI checks cover both Darwin architectures, including
+Objective-C callback encodings and Intel structure returns. Both arm64 and
+Rosetta x86_64 execute real AppKit in debug and release. This is an isolated
+attachment proof; it does not connect the WGPU snapshot/input owner or prove
+cross-process AX traversal, native keyboard/IME focus or VoiceOver behavior.
+The historical projection/platform evidence below retains its original scope;
+the new report records the supported additional substeps and remaining gates.
+
 ## Platform review after #741
 
 The [2026-12-12 platform vetting and architecture report](../reports/native-a11y-605/README.md)
