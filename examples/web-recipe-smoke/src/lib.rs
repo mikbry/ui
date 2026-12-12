@@ -11,9 +11,14 @@ mod worker_canvas;
 mod worker_ingress;
 mod worker_ingress_model;
 
+mod plain_font;
+
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
     let document = web_sys::window().unwrap().document().unwrap();
+    if document.get_element_by_id("plain-font-proof").is_some() {
+        return plain_font::run();
+    }
     if document.get_element_by_id("contrast-proof").is_some() {
         return contrast::run();
     }

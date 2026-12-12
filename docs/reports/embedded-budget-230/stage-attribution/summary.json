@@ -1,0 +1,878 @@
+{
+  "slug": {
+    "header": {
+      "schema": "1",
+      "mode": "offscreen",
+      "backend": "Metal",
+      "adapter": "Apple M4 Max",
+      "text_lane": "slug",
+      "target_px": "1920x1080",
+      "scene_size": "1920x1080",
+      "format": "Bgra8UnormSrgb",
+      "timestamp_period_ns": "1",
+      "cold_frames": "1",
+      "warm_before_frames": "60",
+      "mutation_frames": "1",
+      "warm_after_frames": "60",
+      "mutation": "quit_selection_cancel_to_quit",
+      "cpu_tessellate_ms": "unavailable",
+      "cpu_pack_ms": "unavailable",
+      "cpu_buffer_create_ms": "unavailable",
+      "cpu_pass_encode_ms": "unavailable",
+      "gpu_cube_ms": "unavailable",
+      "gpu_frame_ms": "unavailable"
+    },
+    "phases": {
+      "cold": {
+        "frames": 1,
+        "timing": {
+          "cpu_update_ms": {
+            "median": 0.0005,
+            "p95": 0.0005,
+            "max": 0.0005
+          },
+          "cpu_build_ms": {
+            "median": 0.058458,
+            "p95": 0.058458,
+            "max": 0.058458
+          },
+          "cpu_encode_ms": {
+            "median": 3.511708,
+            "p95": 3.511708,
+            "max": 3.511708
+          },
+          "ui_cpu_ms": {
+            "median": 3.570666,
+            "p95": 3.570666,
+            "max": 3.570666
+          },
+          "cpu_render_ms": {
+            "median": 6.351292,
+            "p95": 6.351292,
+            "max": 6.351292
+          },
+          "slug_prepare_ms": {
+            "median": 2.724751,
+            "p95": 2.724751,
+            "max": 2.724751
+          },
+          "cpu_encode_other_ms": {
+            "median": 0.786957,
+            "p95": 0.786957,
+            "max": 0.786957
+          },
+          "gpu_hud_ms": {
+            "median": 0.319959,
+            "p95": 0.319959,
+            "max": 0.319959
+          }
+        },
+        "bytes": {
+          "slug_cache_allocated_bytes": [
+            458752,
+            458752
+          ],
+          "slug_cache_used_bytes": [
+            100348,
+            100348
+          ],
+          "slug_cpu_path_bytes": [
+            21436,
+            21436
+          ],
+          "triangle_buffer_allocation_bytes": [
+            91872,
+            91872
+          ],
+          "shadow_buffer_allocation_bytes": [
+            1224,
+            1224
+          ],
+          "slug_draw_buffer_allocation_bytes": [
+            22256,
+            22256
+          ],
+          "transient_buffer_allocation_bytes": [
+            115352,
+            115352
+          ],
+          "triangle_geometry_init_bytes": [
+            91872,
+            91872
+          ],
+          "shadow_geometry_init_bytes": [
+            1224,
+            1224
+          ],
+          "slug_geometry_upload_bytes": [
+            100348,
+            100348
+          ],
+          "geometry_upload_bytes": [
+            193444,
+            193444
+          ],
+          "slug_geometry_resident_bytes": [
+            458752,
+            458752
+          ],
+          "ui_gpu_mem_bytes": [
+            574104,
+            574104
+          ],
+          "host_gpu_mem_bytes": [
+            8294400,
+            8294400
+          ]
+        },
+        "cpu_over_1ms": 1,
+        "gpu_over_0_5ms": 0
+      },
+      "warm_before": {
+        "frames": 60,
+        "timing": {
+          "cpu_update_ms": {
+            "median": 4.2e-05,
+            "p95": 0.000208,
+            "max": 0.0005
+          },
+          "cpu_build_ms": {
+            "median": 0.0030204999999999997,
+            "p95": 0.006458,
+            "max": 0.010667
+          },
+          "cpu_encode_ms": {
+            "median": 0.3865,
+            "p95": 0.498125,
+            "max": 0.552584
+          },
+          "ui_cpu_ms": {
+            "median": 0.39004099999999997,
+            "p95": 0.504542,
+            "max": 0.563626
+          },
+          "cpu_render_ms": {
+            "median": 0.431833,
+            "p95": 0.576,
+            "max": 0.673625
+          },
+          "slug_prepare_ms": {
+            "median": 0.1946025,
+            "p95": 0.26433,
+            "max": 0.272213
+          },
+          "cpu_encode_other_ms": {
+            "median": 0.193124,
+            "p95": 0.256874,
+            "max": 0.283666
+          },
+          "gpu_hud_ms": {
+            "median": 0.11752099999999999,
+            "p95": 0.31075,
+            "max": 0.313417
+          }
+        },
+        "bytes": {
+          "slug_cache_allocated_bytes": [
+            458752,
+            458752
+          ],
+          "slug_cache_used_bytes": [
+            100348,
+            100348
+          ],
+          "slug_cpu_path_bytes": [
+            21436,
+            21436
+          ],
+          "triangle_buffer_allocation_bytes": [
+            91872,
+            91872
+          ],
+          "shadow_buffer_allocation_bytes": [
+            1224,
+            1224
+          ],
+          "slug_draw_buffer_allocation_bytes": [
+            22256,
+            22256
+          ],
+          "transient_buffer_allocation_bytes": [
+            115352,
+            115352
+          ],
+          "triangle_geometry_init_bytes": [
+            91872,
+            91872
+          ],
+          "shadow_geometry_init_bytes": [
+            1224,
+            1224
+          ],
+          "slug_geometry_upload_bytes": [
+            0,
+            0
+          ],
+          "geometry_upload_bytes": [
+            93096,
+            93096
+          ],
+          "slug_geometry_resident_bytes": [
+            458752,
+            458752
+          ],
+          "ui_gpu_mem_bytes": [
+            574104,
+            574104
+          ],
+          "host_gpu_mem_bytes": [
+            8294400,
+            8294400
+          ]
+        },
+        "cpu_over_1ms": 0,
+        "gpu_over_0_5ms": 0
+      },
+      "mutation": {
+        "frames": 1,
+        "timing": {
+          "cpu_update_ms": {
+            "median": 0.000333,
+            "p95": 0.000333,
+            "max": 0.000333
+          },
+          "cpu_build_ms": {
+            "median": 0.0025,
+            "p95": 0.0025,
+            "max": 0.0025
+          },
+          "cpu_encode_ms": {
+            "median": 0.364,
+            "p95": 0.364,
+            "max": 0.364
+          },
+          "ui_cpu_ms": {
+            "median": 0.366833,
+            "p95": 0.366833,
+            "max": 0.366833
+          },
+          "cpu_render_ms": {
+            "median": 0.411625,
+            "p95": 0.411625,
+            "max": 0.411625
+          },
+          "slug_prepare_ms": {
+            "median": 0.187834,
+            "p95": 0.187834,
+            "max": 0.187834
+          },
+          "cpu_encode_other_ms": {
+            "median": 0.176166,
+            "p95": 0.176166,
+            "max": 0.176166
+          },
+          "gpu_hud_ms": {
+            "median": 0.115459,
+            "p95": 0.115459,
+            "max": 0.115459
+          }
+        },
+        "bytes": {
+          "slug_cache_allocated_bytes": [
+            458752,
+            458752
+          ],
+          "slug_cache_used_bytes": [
+            100348,
+            100348
+          ],
+          "slug_cpu_path_bytes": [
+            21436,
+            21436
+          ],
+          "triangle_buffer_allocation_bytes": [
+            91872,
+            91872
+          ],
+          "shadow_buffer_allocation_bytes": [
+            1224,
+            1224
+          ],
+          "slug_draw_buffer_allocation_bytes": [
+            22272,
+            22272
+          ],
+          "transient_buffer_allocation_bytes": [
+            115368,
+            115368
+          ],
+          "triangle_geometry_init_bytes": [
+            91872,
+            91872
+          ],
+          "shadow_geometry_init_bytes": [
+            1224,
+            1224
+          ],
+          "slug_geometry_upload_bytes": [
+            0,
+            0
+          ],
+          "geometry_upload_bytes": [
+            93096,
+            93096
+          ],
+          "slug_geometry_resident_bytes": [
+            458752,
+            458752
+          ],
+          "ui_gpu_mem_bytes": [
+            574120,
+            574120
+          ],
+          "host_gpu_mem_bytes": [
+            8294400,
+            8294400
+          ]
+        },
+        "cpu_over_1ms": 0,
+        "gpu_over_0_5ms": 0
+      },
+      "warm_after": {
+        "frames": 60,
+        "timing": {
+          "cpu_update_ms": {
+            "median": 4.2e-05,
+            "p95": 0.000125,
+            "max": 0.000208
+          },
+          "cpu_build_ms": {
+            "median": 0.002792,
+            "p95": 0.005458,
+            "max": 0.006041
+          },
+          "cpu_encode_ms": {
+            "median": 0.38527049999999996,
+            "p95": 0.4725,
+            "max": 0.540334
+          },
+          "ui_cpu_ms": {
+            "median": 0.38804099999999997,
+            "p95": 0.478583,
+            "max": 0.545335
+          },
+          "cpu_render_ms": {
+            "median": 0.42893749999999997,
+            "p95": 0.54625,
+            "max": 0.612709
+          },
+          "slug_prepare_ms": {
+            "median": 0.198375,
+            "p95": 0.244455,
+            "max": 0.278127
+          },
+          "cpu_encode_other_ms": {
+            "median": 0.18939499999999998,
+            "p95": 0.224748,
+            "max": 0.262207
+          },
+          "gpu_hud_ms": {
+            "median": 0.11889549999999999,
+            "p95": 0.128458,
+            "max": 0.165792
+          }
+        },
+        "bytes": {
+          "slug_cache_allocated_bytes": [
+            458752,
+            458752
+          ],
+          "slug_cache_used_bytes": [
+            100348,
+            100348
+          ],
+          "slug_cpu_path_bytes": [
+            21436,
+            21436
+          ],
+          "triangle_buffer_allocation_bytes": [
+            91872,
+            91872
+          ],
+          "shadow_buffer_allocation_bytes": [
+            1224,
+            1224
+          ],
+          "slug_draw_buffer_allocation_bytes": [
+            22272,
+            22272
+          ],
+          "transient_buffer_allocation_bytes": [
+            115368,
+            115368
+          ],
+          "triangle_geometry_init_bytes": [
+            91872,
+            91872
+          ],
+          "shadow_geometry_init_bytes": [
+            1224,
+            1224
+          ],
+          "slug_geometry_upload_bytes": [
+            0,
+            0
+          ],
+          "geometry_upload_bytes": [
+            93096,
+            93096
+          ],
+          "slug_geometry_resident_bytes": [
+            458752,
+            458752
+          ],
+          "ui_gpu_mem_bytes": [
+            574120,
+            574120
+          ],
+          "host_gpu_mem_bytes": [
+            8294400,
+            8294400
+          ]
+        },
+        "cpu_over_1ms": 0,
+        "gpu_over_0_5ms": 0
+      }
+    }
+  },
+  "bitmap": {
+    "header": {
+      "schema": "1",
+      "mode": "offscreen",
+      "backend": "Metal",
+      "adapter": "Apple M4 Max",
+      "text_lane": "bitmap",
+      "target_px": "1920x1080",
+      "scene_size": "1920x1080",
+      "format": "Bgra8UnormSrgb",
+      "timestamp_period_ns": "1",
+      "cold_frames": "1",
+      "warm_before_frames": "60",
+      "mutation_frames": "1",
+      "warm_after_frames": "60",
+      "mutation": "quit_selection_cancel_to_quit",
+      "cpu_tessellate_ms": "unavailable",
+      "cpu_pack_ms": "unavailable",
+      "cpu_buffer_create_ms": "unavailable",
+      "cpu_pass_encode_ms": "unavailable",
+      "gpu_cube_ms": "unavailable",
+      "gpu_frame_ms": "unavailable"
+    },
+    "phases": {
+      "cold": {
+        "frames": 1,
+        "timing": {
+          "cpu_update_ms": {
+            "median": 0.000625,
+            "p95": 0.000625,
+            "max": 0.000625
+          },
+          "cpu_build_ms": {
+            "median": 0.034667,
+            "p95": 0.034667,
+            "max": 0.034667
+          },
+          "cpu_encode_ms": {
+            "median": 2.064875,
+            "p95": 2.064875,
+            "max": 2.064875
+          },
+          "ui_cpu_ms": {
+            "median": 2.100167,
+            "p95": 2.100167,
+            "max": 2.100167
+          },
+          "cpu_render_ms": {
+            "median": 3.366166,
+            "p95": 3.366166,
+            "max": 3.366166
+          },
+          "slug_prepare_ms": "unavailable",
+          "cpu_encode_other_ms": {
+            "median": 2.064875,
+            "p95": 2.064875,
+            "max": 2.064875
+          },
+          "gpu_hud_ms": {
+            "median": 0.516084,
+            "p95": 0.516084,
+            "max": 0.516084
+          }
+        },
+        "bytes": {
+          "slug_cache_allocated_bytes": [
+            0,
+            0
+          ],
+          "slug_cache_used_bytes": [
+            0,
+            0
+          ],
+          "slug_cpu_path_bytes": [
+            0,
+            0
+          ],
+          "triangle_buffer_allocation_bytes": [
+            3598848,
+            3598848
+          ],
+          "shadow_buffer_allocation_bytes": [
+            1224,
+            1224
+          ],
+          "slug_draw_buffer_allocation_bytes": [
+            0,
+            0
+          ],
+          "transient_buffer_allocation_bytes": [
+            3600072,
+            3600072
+          ],
+          "triangle_geometry_init_bytes": [
+            3598848,
+            3598848
+          ],
+          "shadow_geometry_init_bytes": [
+            1224,
+            1224
+          ],
+          "slug_geometry_upload_bytes": [
+            0,
+            0
+          ],
+          "geometry_upload_bytes": [
+            3600072,
+            3600072
+          ],
+          "slug_geometry_resident_bytes": [
+            0,
+            0
+          ],
+          "ui_gpu_mem_bytes": [
+            3600072,
+            3600072
+          ],
+          "host_gpu_mem_bytes": [
+            8294400,
+            8294400
+          ]
+        },
+        "cpu_over_1ms": 1,
+        "gpu_over_0_5ms": 1
+      },
+      "warm_before": {
+        "frames": 60,
+        "timing": {
+          "cpu_update_ms": {
+            "median": 0.000166,
+            "p95": 0.000458,
+            "max": 0.000625
+          },
+          "cpu_build_ms": {
+            "median": 0.004791999999999999,
+            "p95": 0.007416,
+            "max": 0.009666
+          },
+          "cpu_encode_ms": {
+            "median": 1.189729,
+            "p95": 1.620667,
+            "max": 2.219417
+          },
+          "ui_cpu_ms": {
+            "median": 1.193771,
+            "p95": 1.628042,
+            "max": 2.227042
+          },
+          "cpu_render_ms": {
+            "median": 1.238958,
+            "p95": 1.711375,
+            "max": 2.335208
+          },
+          "slug_prepare_ms": "unavailable",
+          "cpu_encode_other_ms": {
+            "median": 1.189729,
+            "p95": 1.620667,
+            "max": 2.219417
+          },
+          "gpu_hud_ms": {
+            "median": 0.283896,
+            "p95": 0.477125,
+            "max": 0.537708
+          }
+        },
+        "bytes": {
+          "slug_cache_allocated_bytes": [
+            0,
+            0
+          ],
+          "slug_cache_used_bytes": [
+            0,
+            0
+          ],
+          "slug_cpu_path_bytes": [
+            0,
+            0
+          ],
+          "triangle_buffer_allocation_bytes": [
+            3598848,
+            3598848
+          ],
+          "shadow_buffer_allocation_bytes": [
+            1224,
+            1224
+          ],
+          "slug_draw_buffer_allocation_bytes": [
+            0,
+            0
+          ],
+          "transient_buffer_allocation_bytes": [
+            3600072,
+            3600072
+          ],
+          "triangle_geometry_init_bytes": [
+            3598848,
+            3598848
+          ],
+          "shadow_geometry_init_bytes": [
+            1224,
+            1224
+          ],
+          "slug_geometry_upload_bytes": [
+            0,
+            0
+          ],
+          "geometry_upload_bytes": [
+            3600072,
+            3600072
+          ],
+          "slug_geometry_resident_bytes": [
+            0,
+            0
+          ],
+          "ui_gpu_mem_bytes": [
+            3600072,
+            3600072
+          ],
+          "host_gpu_mem_bytes": [
+            8294400,
+            8294400
+          ]
+        },
+        "cpu_over_1ms": 59,
+        "gpu_over_0_5ms": 2
+      },
+      "mutation": {
+        "frames": 1,
+        "timing": {
+          "cpu_update_ms": {
+            "median": 0.000542,
+            "p95": 0.000542,
+            "max": 0.000542
+          },
+          "cpu_build_ms": {
+            "median": 0.002458,
+            "p95": 0.002458,
+            "max": 0.002458
+          },
+          "cpu_encode_ms": {
+            "median": 1.013958,
+            "p95": 1.013958,
+            "max": 1.013958
+          },
+          "ui_cpu_ms": {
+            "median": 1.016958,
+            "p95": 1.016958,
+            "max": 1.016958
+          },
+          "cpu_render_ms": {
+            "median": 1.037,
+            "p95": 1.037,
+            "max": 1.037
+          },
+          "slug_prepare_ms": "unavailable",
+          "cpu_encode_other_ms": {
+            "median": 1.013958,
+            "p95": 1.013958,
+            "max": 1.013958
+          },
+          "gpu_hud_ms": {
+            "median": 0.283041,
+            "p95": 0.283041,
+            "max": 0.283041
+          }
+        },
+        "bytes": {
+          "slug_cache_allocated_bytes": [
+            0,
+            0
+          ],
+          "slug_cache_used_bytes": [
+            0,
+            0
+          ],
+          "slug_cpu_path_bytes": [
+            0,
+            0
+          ],
+          "triangle_buffer_allocation_bytes": [
+            3598848,
+            3598848
+          ],
+          "shadow_buffer_allocation_bytes": [
+            1224,
+            1224
+          ],
+          "slug_draw_buffer_allocation_bytes": [
+            0,
+            0
+          ],
+          "transient_buffer_allocation_bytes": [
+            3600072,
+            3600072
+          ],
+          "triangle_geometry_init_bytes": [
+            3598848,
+            3598848
+          ],
+          "shadow_geometry_init_bytes": [
+            1224,
+            1224
+          ],
+          "slug_geometry_upload_bytes": [
+            0,
+            0
+          ],
+          "geometry_upload_bytes": [
+            3600072,
+            3600072
+          ],
+          "slug_geometry_resident_bytes": [
+            0,
+            0
+          ],
+          "ui_gpu_mem_bytes": [
+            3600072,
+            3600072
+          ],
+          "host_gpu_mem_bytes": [
+            8294400,
+            8294400
+          ]
+        },
+        "cpu_over_1ms": 1,
+        "gpu_over_0_5ms": 0
+      },
+      "warm_after": {
+        "frames": 60,
+        "timing": {
+          "cpu_update_ms": {
+            "median": 4.2e-05,
+            "p95": 0.000125,
+            "max": 0.000167
+          },
+          "cpu_build_ms": {
+            "median": 0.0027705,
+            "p95": 0.004208,
+            "max": 0.005375
+          },
+          "cpu_encode_ms": {
+            "median": 1.063604,
+            "p95": 1.166166,
+            "max": 1.2185
+          },
+          "ui_cpu_ms": {
+            "median": 1.0659585,
+            "p95": 1.168833,
+            "max": 1.222666
+          },
+          "cpu_render_ms": {
+            "median": 1.0925625,
+            "p95": 1.200667,
+            "max": 1.26775
+          },
+          "slug_prepare_ms": "unavailable",
+          "cpu_encode_other_ms": {
+            "median": 1.063604,
+            "p95": 1.166166,
+            "max": 1.2185
+          },
+          "gpu_hud_ms": {
+            "median": 0.284979,
+            "p95": 0.294917,
+            "max": 0.366625
+          }
+        },
+        "bytes": {
+          "slug_cache_allocated_bytes": [
+            0,
+            0
+          ],
+          "slug_cache_used_bytes": [
+            0,
+            0
+          ],
+          "slug_cpu_path_bytes": [
+            0,
+            0
+          ],
+          "triangle_buffer_allocation_bytes": [
+            3598848,
+            3598848
+          ],
+          "shadow_buffer_allocation_bytes": [
+            1224,
+            1224
+          ],
+          "slug_draw_buffer_allocation_bytes": [
+            0,
+            0
+          ],
+          "transient_buffer_allocation_bytes": [
+            3600072,
+            3600072
+          ],
+          "triangle_geometry_init_bytes": [
+            3598848,
+            3598848
+          ],
+          "shadow_geometry_init_bytes": [
+            1224,
+            1224
+          ],
+          "slug_geometry_upload_bytes": [
+            0,
+            0
+          ],
+          "geometry_upload_bytes": [
+            3600072,
+            3600072
+          ],
+          "slug_geometry_resident_bytes": [
+            0,
+            0
+          ],
+          "ui_gpu_mem_bytes": [
+            3600072,
+            3600072
+          ],
+          "host_gpu_mem_bytes": [
+            8294400,
+            8294400
+          ]
+        },
+        "cpu_over_1ms": 56,
+        "gpu_over_0_5ms": 0
+      }
+    }
+  }
+}

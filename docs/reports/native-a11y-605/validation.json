@@ -1,0 +1,975 @@
+{
+  "host": "aarch64-apple-darwin; macOS 15.7.3 (24G419)",
+  "rustc": "1.100.1 (20ddd0171 2026-11-25)",
+  "cargo": "1.100.1 (3acc79c0c 2026-11-05)",
+  "env": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_PROFILE_RELEASE_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0"
+  },
+  "results": [
+    {
+      "label": "fmt",
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--check"
+      ],
+      "exit": 0,
+      "seconds": 1.58
+    },
+    {
+      "label": "workspace-test",
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py",
+        "--all-targets",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 115.36,
+      "test_totals": {
+        "passed": 3303,
+        "failed": 0,
+        "ignored": 2
+      }
+    },
+    {
+      "label": "workspace-doc-test",
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py",
+        "--doc",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 3.3,
+      "test_totals": {
+        "passed": 11,
+        "failed": 0,
+        "ignored": 8
+      }
+    },
+    {
+      "label": "workspace-build",
+      "command": [
+        "cargo",
+        "build",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 2.75
+    },
+    {
+      "label": "workspace-release",
+      "command": [
+        "cargo",
+        "build",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py",
+        "--release",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 84.58
+    },
+    {
+      "label": "workspace-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 27.7
+    },
+    {
+      "label": "console-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "console-showcase",
+        "--locked",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 8.77,
+      "test_totals": {
+        "passed": 0,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "label": "console-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "console-showcase",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 0.35
+    },
+    {
+      "label": "console-showcase-build-release",
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "console-showcase",
+        "--locked",
+        "--release"
+      ],
+      "exit": 0,
+      "seconds": 16.56
+    },
+    {
+      "label": "console-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "console-showcase",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 3.36
+    },
+    {
+      "label": "web-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "web-showcase",
+        "--locked",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 4.03,
+      "test_totals": {
+        "passed": 0,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "label": "web-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "web-showcase",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 0.23
+    },
+    {
+      "label": "web-showcase-build-release",
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "web-showcase",
+        "--locked",
+        "--release"
+      ],
+      "exit": 0,
+      "seconds": 5.12
+    },
+    {
+      "label": "web-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "web-showcase",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 3.04
+    },
+    {
+      "label": "native-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "native-showcase",
+        "--locked",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 17.57,
+      "test_totals": {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "label": "native-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "native-showcase",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 0.53
+    },
+    {
+      "label": "native-showcase-build-release",
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "native-showcase",
+        "--locked",
+        "--release"
+      ],
+      "exit": 0,
+      "seconds": 52.02
+    },
+    {
+      "label": "native-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "native-showcase",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 9.88
+    },
+    {
+      "label": "mikui-py-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-py",
+        "--locked",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "seconds": 11.98,
+      "test_totals": {
+        "passed": 0,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "label": "mikui-py-build",
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "mikui-py",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 2.23
+    },
+    {
+      "label": "mikui-py-build-release",
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "mikui-py",
+        "--locked",
+        "--release"
+      ],
+      "exit": 0,
+      "seconds": 21.44
+    },
+    {
+      "label": "mikui-py-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-py",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 4.41
+    },
+    {
+      "label": "wgpu-no-default-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 41.84,
+      "test_totals": {
+        "passed": 1287,
+        "failed": 0,
+        "ignored": 4
+      }
+    },
+    {
+      "label": "wgpu-no-default-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 5.88
+    },
+    {
+      "label": "native-no-slug-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "native-showcase",
+        "--no-default-features",
+        "--features",
+        "wgpu",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 3.06,
+      "test_totals": {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "label": "native-no-slug-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "native-showcase",
+        "--no-default-features",
+        "--features",
+        "wgpu",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 1.27
+    },
+    {
+      "label": "mikui-core-all-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-core",
+        "--all-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 3.98,
+      "test_totals": {
+        "passed": 578,
+        "failed": 0,
+        "ignored": 2
+      }
+    },
+    {
+      "label": "mikui-core-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-core",
+        "--all-features",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 1.53
+    },
+    {
+      "label": "mikui-runtime-all-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-runtime",
+        "--all-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 4.88,
+      "test_totals": {
+        "passed": 186,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "label": "mikui-runtime-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-runtime",
+        "--all-features",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 1.04
+    },
+    {
+      "label": "mikui-text-all-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-text",
+        "--all-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 7.64,
+      "test_totals": {
+        "passed": 205,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "label": "mikui-text-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-text",
+        "--all-features",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.86
+    },
+    {
+      "label": "mikui-web-all-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-web",
+        "--all-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 10.82,
+      "test_totals": {
+        "passed": 77,
+        "failed": 0,
+        "ignored": 2
+      }
+    },
+    {
+      "label": "mikui-web-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-web",
+        "--all-features",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 2.46
+    },
+    {
+      "label": "mikui-console-all-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-console",
+        "--all-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 2.9,
+      "test_totals": {
+        "passed": 234,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "label": "mikui-console-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-console",
+        "--all-features",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.73
+    },
+    {
+      "label": "mikui-vector2d-all-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-vector2d",
+        "--all-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 1.41,
+      "test_totals": {
+        "passed": 131,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "label": "mikui-vector2d-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-vector2d",
+        "--all-features",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.43
+    },
+    {
+      "label": "mikui-vector2d-wgpu-all-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-vector2d-wgpu",
+        "--all-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 1.28,
+      "test_totals": {
+        "passed": 39,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "label": "mikui-vector2d-wgpu-all-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-vector2d-wgpu",
+        "--all-features",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.56
+    },
+    {
+      "label": "mikui-c-console-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-c",
+        "--no-default-features",
+        "--features",
+        "console",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 7.99,
+      "test_totals": {
+        "passed": 64,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "label": "mikui-c-console-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-c",
+        "--no-default-features",
+        "--features",
+        "console",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 4.35
+    },
+    {
+      "label": "mikui-c-web-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-c",
+        "--no-default-features",
+        "--features",
+        "web",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 2.21,
+      "test_totals": {
+        "passed": 62,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "label": "mikui-c-web-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-c",
+        "--no-default-features",
+        "--features",
+        "web",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 1.57
+    },
+    {
+      "label": "mikui-web-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "web",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 2.93,
+      "test_totals": {
+        "passed": 8,
+        "failed": 0,
+        "ignored": 1
+      }
+    },
+    {
+      "label": "mikui-web-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "web",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.84
+    },
+    {
+      "label": "mikui-console-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "console",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 1.78,
+      "test_totals": {
+        "passed": 12,
+        "failed": 0,
+        "ignored": 1
+      }
+    },
+    {
+      "label": "mikui-console-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "console",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.36
+    },
+    {
+      "label": "mikui-wgpu-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "wgpu",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 2.32,
+      "test_totals": {
+        "passed": 8,
+        "failed": 0,
+        "ignored": 1
+      }
+    },
+    {
+      "label": "mikui-wgpu-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "wgpu",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.59
+    },
+    {
+      "label": "mikui-wgpu-slug-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "wgpu,slug",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 4.08,
+      "test_totals": {
+        "passed": 10,
+        "failed": 0,
+        "ignored": 1
+      }
+    },
+    {
+      "label": "mikui-wgpu-slug-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "wgpu,slug",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 1.36
+    },
+    {
+      "label": "mikui-None-test",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 1.67,
+      "test_totals": {
+        "passed": 11,
+        "failed": 0,
+        "ignored": 1
+      }
+    },
+    {
+      "label": "mikui-None-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.34
+    },
+    {
+      "label": "wgpu-all-compile",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-wgpu",
+        "--all-features",
+        "--no-run",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 7.86
+    }
+  ]
+}

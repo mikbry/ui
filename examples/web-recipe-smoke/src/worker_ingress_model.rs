@@ -158,7 +158,7 @@ mod tests {
             assert!(decode(invalid).is_err(), "{invalid}");
         }
         assert!(decode(&" ".repeat(1025)).is_err());
-        assert!(decode(&format!("[{}]", vec!["[1,2]"; 18].join(","))).is_err());
+        assert!(decode(&format!("[{}]", ["[1,2]"; 18].join(","))).is_err());
         assert_eq!(decode("[[16,42],[1,7]]").unwrap().len(), 2);
     }
 

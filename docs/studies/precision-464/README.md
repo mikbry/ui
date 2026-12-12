@@ -1,5 +1,12 @@
 # Near-black storage study — public #464
 
+After [#744](https://github.com/mikbry/ui/pull/744), the next bounded gate is
+the [real Chrome WebGPU canvas experiment](canvas.md): shipped canvas trace,
+opaque linear8/sRGB storage, 1x/4x resolve, both present views, encoding
+controls and compositor pixels. Its 17-case SwiftShader run passes; browser
+hardware and performance acceptance remain open. Production defaults stay
+unchanged. The earlier studies and their historical execution records follow.
+
 Follow-up after [#708](https://github.com/mikbry/ui/pull/708) and the
 [#734](https://github.com/mikbry/ui/pull/734) snapshot contract:
 [native opaque MSAA/present decision gate](opaque-msaa.md), with measured
