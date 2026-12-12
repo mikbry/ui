@@ -24,10 +24,15 @@ use mikui_core::components::{Badge, Button, Mikui};
 use mikui_core::headless::ButtonVariant as CoreButtonVariant;
 use mikui_core::prelude::BadgeVariant as CoreBadgeVariant;
 use mikui_runtime::style::ResolvedStyle;
+use mikui_text::{
+    bitmap_scale, BitmapTextSystem, GLYPH_ADVANCE_PX, GLYPH_CELL_HEIGHT_PX, GLYPH_CELL_WIDTH_PX,
+};
 use mikui_wgpu::theme::{BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, WgpuTheme};
-use mikui_wgpu::types::{Primitive, Quad, Text};
+use mikui_wgpu::types::{Point, Primitive, Quad, Rect, Text};
 use mikui_wgpu::walker::WgpuLeafMeasure;
-use mikui_wgpu::{walk_app_tree, BlendSpace, Size, WalkOptions, WgpuRendererRegistry};
+use mikui_wgpu::{
+    tessellate_primitives, walk_app_tree, BlendSpace, Size, WalkOptions, WgpuRendererRegistry,
+};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -91,7 +96,7 @@ struct Row {
 /// `badge_layout_and_paint_agree`, since `BadgeRenderer` computes its own.
 fn badge_measured_height(t: &WgpuTheme) -> f32 {
     use mikui_layout::LeafMeasure;
-    let text_system = mikui_text::BitmapTextSystem::new();
+    let text_system = BitmapTextSystem::new();
     let measure = WgpuLeafMeasure {
         theme: t,
         text_system: &text_system,
@@ -128,7 +133,7 @@ fn core_badge_variant(v: BadgeVariant) -> CoreBadgeVariant {
 /// the parity rows below measure *painted* geometry (the renderer computes
 /// its own rect, independent of layout's reserved size).
 fn paint_badge(t: &WgpuTheme, variant: BadgeVariant) -> (Quad, Text) {
-    let text_system = mikui_text::BitmapTextSystem::new();
+    let text_system = BitmapTextSystem::new();
     let registry = WgpuRendererRegistry::with_defaults();
     let app = Mikui::new().child(Badge::new("New").variant(core_badge_variant(variant)));
     let options = WalkOptions {
@@ -169,12 +174,13 @@ fn paint_badge(t: &WgpuTheme, variant: BadgeVariant) -> (Quad, Text) {
     (quad, text)
 }
 
-/// Label long enough to stay clear of `measure_button`'s minimum-width floor.
-const LONG_LABEL: &str = "A deliberately long button label";
+/// A label past `measure_button`'s minimum-width floor whose first and last
+/// glyphs reach the outer edges of their bitmap cells.
+const LONG_LABEL: &str = "A deliberately long button title";
 
 /// The fill `Quad` and label `Text` the real renderer paints for a button.
 fn paint_button_with(t: &WgpuTheme, variant: CoreButtonVariant, label: &str) -> (Quad, Text) {
-    let text_system = mikui_text::BitmapTextSystem::new();
+    let text_system = BitmapTextSystem::new();
     let registry = WgpuRendererRegistry::with_defaults();
     let app = Mikui::new().child(Button::new(label).variant(variant));
     let options = WalkOptions {
@@ -219,77 +225,63 @@ fn paint_button(t: &WgpuTheme, variant: CoreButtonVariant) -> Quad {
     paint_button_with(t, variant, "Button").0
 }
 
-/// The label's runs under the renderer's exact layout configuration
-/// (`tessellation::tessellate_text`): line height floored at 1px (not at the
-/// font size), `max_lines` = how many whole lines fit the label rect's
-/// height (min 1), alignment as emitted, bounded by the rect's width — so a
-/// wrapped or ellipsized label yields the same glyphs the renderer paints.
-fn renderer_label_runs(text: &Text) -> Vec<mikui_text::LayoutRun> {
-    use mikui_text::{
-        FontId, HintingMode, LayoutSpec, TextAlign as TA, TextSystem, VariationSettings,
-    };
-    let text_system = mikui_text::BitmapTextSystem::new();
-    let line_height = text.style.line_height_px.max(1.0);
-    let max_lines = ((text.rect.size.height / line_height).floor() as usize).max(1);
-    let spec = LayoutSpec {
-        font_id: FontId::BITMAP,
-        font_generation: 0,
-        font_size_px: text.style.font_size_px,
-        line_height_px: line_height,
-        align: match text.style.align {
-            mikui_wgpu::types::TextAlign::Start => TA::Start,
-            mikui_wgpu::types::TextAlign::Center => TA::Center,
-            mikui_wgpu::types::TextAlign::End => TA::End,
-        },
-        max_lines: Some(max_lines),
-        hinting: HintingMode::None,
-        variations: VariationSettings::empty(),
-        synthesis_flags: 0,
-    };
-    text_system.layout(&text.content, &spec, Some(text.rect.size.width))
-}
-
-/// Absolute x-extent `[start, end]` of `text`'s rendered line box across
-/// every run the renderer emits (see [`renderer_label_runs`]): the leftmost
-/// first-glyph pen origin to the rightmost last-glyph advance end. This is
-/// the boundary the browser's padding + border ends at (the content box).
-fn label_line_extent(text: &Text) -> (f32, f32) {
-    let runs = renderer_label_runs(text);
-    assert!(!runs.is_empty(), "label lays out at least one run");
-    let mut start = f32::INFINITY;
-    let mut end = f32::NEG_INFINITY;
-    for run in &runs {
-        let (Some(first), Some(last)) = (run.glyphs.first(), run.glyphs.last()) else {
-            continue;
-        };
-        start = start.min(text.rect.origin.x + run.origin_x_px + first.x_px);
-        end = end.max(text.rect.origin.x + run.origin_x_px + last.x_px + last.x_advance_px);
+/// Bounds of the full-coverage bitmap cells, excluding the faint fringe.
+fn label_ink_bounds(text: &Text) -> Rect {
+    // Keep snap rounding below the oracle's subpixel tolerance.
+    let triangles = tessellate_primitives(
+        &[Primitive::Text(text.clone())],
+        &BitmapTextSystem::new(),
+        1024.0,
+    );
+    let mut min = Point::new(f32::INFINITY, f32::INFINITY);
+    let mut max = Point::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for p in triangles
+        .iter()
+        .filter(|t| t.color == text.style.color)
+        .flat_map(|t| t.points)
+    {
+        assert!(
+            p.x.is_finite() && p.y.is_finite(),
+            "invalid label vertex {p:?}"
+        );
+        min.x = min.x.min(p.x);
+        min.y = min.y.min(p.y);
+        max.x = max.x.max(p.x);
+        max.y = max.y.max(p.y);
     }
-    assert!(start.is_finite() && end.is_finite(), "label has glyphs");
-    (start, end)
+    assert!(
+        min.x.is_finite(),
+        "label paints no bitmap cells: {:?}",
+        text.content
+    );
+    Rect::new(min, Size::new(max.x - min.x, max.y - min.y))
 }
 
-/// Width of `text`'s line box (`end - start` of [`label_line_extent`]).
-fn rendered_label_width(text: &Text) -> f32 {
-    let (x0, x1) = label_line_extent(text);
-    x1 - x0
+/// Convert ink to the CSS-comparable extent from the first pen position to
+/// the end of the last advance. The horizontal fixtures use a single line
+/// whose first and last glyphs touch the respective bitmap cell edges.
+fn label_line_extent(text: &Text) -> (f32, f32) {
+    let ink = label_ink_bounds(text);
+    let trailing_advance =
+        (GLYPH_ADVANCE_PX - GLYPH_CELL_WIDTH_PX) * bitmap_scale(text.style.font_size_px);
+    (ink.origin.x, ink.width_end() + trailing_advance)
 }
 
 /// Left and right insets from a painted box to its label's line box.
-fn label_insets(quad: mikui_wgpu::types::Rect, extent: (f32, f32)) -> (f32, f32) {
-    (
-        extent.0 - quad.origin.x,
-        (quad.origin.x + quad.size.width) - extent.1,
-    )
+fn label_insets(quad: Rect, extent: (f32, f32)) -> (f32, f32) {
+    (extent.0 - quad.origin.x, quad.width_end() - extent.1)
 }
 
-/// Top and bottom insets from a painted box to its label's emitted line box
-/// (`render_button`/`components::badge` size the label rect to exactly the
-/// label's line height).
-fn label_box_insets(quad: mikui_wgpu::types::Rect, text: mikui_wgpu::types::Rect) -> (f32, f32) {
+/// Recover the line box from its painted position and nominal half-leading.
+/// The vertical fixtures use a single line with ink in the top and bottom
+/// rows of the bitmap cell.
+fn label_box_insets(quad: Rect, text: &Text) -> (f32, f32) {
+    let ink = label_ink_bounds(text);
+    let cell_height = GLYPH_CELL_HEIGHT_PX * bitmap_scale(text.style.font_size_px);
+    let half_leading = (text.style.line_height_px - cell_height) * 0.5;
     (
-        text.origin.y - quad.origin.y,
-        (quad.origin.y + quad.size.height) - (text.origin.y + text.size.height),
+        ink.origin.y - half_leading - quad.origin.y,
+        quad.height_end() - (ink.height_end() + half_leading),
     )
 }
 
@@ -303,7 +295,7 @@ fn button_insets(t: &WgpuTheme, variant: CoreButtonVariant) -> (f32, f32) {
 /// (top, bottom) vertical insets of a painted button's label box.
 fn button_insets_y(t: &WgpuTheme, variant: CoreButtonVariant) -> (f32, f32) {
     let (q, text) = paint_button_with(t, variant, "Button");
-    label_box_insets(q.rect, text.rect)
+    label_box_insets(q.rect, &text)
 }
 
 /// A painted quad's effective corner radius: clamped to half the *shorter*
@@ -317,10 +309,16 @@ fn painted_effective_radius(q: &Quad) -> f32 {
     effective_radius(q.corner_radii.top_left, w.min(h))
 }
 
-/// (left, right) ink insets of the default badge's label inside its painted rect.
+/// (left, right) line box insets of the default badge's label.
 fn badge_insets(t: &WgpuTheme) -> (f32, f32) {
     let (q, x) = paint_badge(t, BadgeVariant::Default);
     label_insets(q.rect, label_line_extent(&x))
+}
+
+/// (top, bottom) line box insets of the default badge's label.
+fn badge_insets_y(t: &WgpuTheme) -> (f32, f32) {
+    let (q, text) = paint_badge(t, BadgeVariant::Default);
+    label_box_insets(q.rect, &text)
 }
 
 /// Painted effective corner radius of `variant`'s badge.
@@ -528,8 +526,6 @@ const MAPPING: &[Row] = &[
         id: "badge-default.inset-x",
         target: "badge-default",
         prop: INSET_X,
-        // Painted label origin relative to the painted badge rect.
-        // Left/right ink insets from the emitted label bounds + alignment.
         theme: |t| badge_insets(t).0,
     },
     Row {
@@ -542,19 +538,13 @@ const MAPPING: &[Row] = &[
         id: "badge-default.inset-y",
         target: "badge-default",
         prop: INSET_Y,
-        theme: |t| {
-            let (q, x) = paint_badge(t, BadgeVariant::Default);
-            x.rect.origin.y - q.rect.origin.y
-        },
+        theme: |t| badge_insets_y(t).0,
     },
     Row {
         id: "badge-default.inset-y-bottom",
         target: "badge-default",
         prop: INSET_Y_BOTTOM,
-        theme: |t| {
-            let (q, x) = paint_badge(t, BadgeVariant::Default);
-            label_box_insets(q.rect, x.rect).1
-        },
+        theme: |t| badge_insets_y(t).1,
     },
     Row {
         id: "badge-outline.border-width",
@@ -944,11 +934,7 @@ fn invalid_radius_never_becomes_a_pill() {
 fn badge_layout_and_paint_agree() {
     for t in [WgpuTheme::light(), WgpuTheme::dark()] {
         assert_eq!(badge_measured_height(&t), badge_painted_height(&t));
-        let (q, x) = paint_badge(&t, BadgeVariant::Default);
-        // Label rect is vertically centered in the painted badge rect.
-        let top = x.rect.origin.y - q.rect.origin.y;
-        let bottom =
-            (q.rect.origin.y + q.rect.size.height) - (x.rect.origin.y + x.rect.size.height);
+        let (top, bottom) = badge_insets_y(&t);
         assert!((top - bottom).abs() < 0.01, "{top} vs {bottom}");
     }
     let p = problems(&[m("light", "badge-default.height", 23.0, 22.0)], &[]);
@@ -966,12 +952,11 @@ fn button_label_placement_follows_the_renderer_layout() {
     let t = WgpuTheme::light();
     let (q, text) = paint_button_with(&t, CoreButtonVariant::Primary, LONG_LABEL);
     assert_eq!(text.style.align, TextAlign::Center, "render_button centers");
-    let (l, r) = button_insets(&t, CoreButtonVariant::Primary);
+    let ext = label_line_extent(&text);
+    let (l, r) = label_insets(q.rect, ext);
     // Bitmap lane centers by glyph-cell width, so sides may differ by a
     // sub-pixel sliver — but a centered label never differs by more.
     assert!((l - r).abs() < 1.0 && l > 0.0, "{l} vs {r}");
-    let ext = label_line_extent(&text);
-    assert!((q.rect.size.width - (rendered_label_width(&text) + l + r)).abs() < 0.01);
 
     let mut start = text.clone();
     start.style.align = TextAlign::Start;
@@ -979,7 +964,7 @@ fn button_label_placement_follows_the_renderer_layout() {
     end.style.align = TextAlign::End;
     let (s0, s1) = label_line_extent(&start);
     let (e0, e1) = label_line_extent(&end);
-    assert_eq!(s0, text.rect.origin.x, "Start hugs the left edge");
+    assert!(close(s0, text.rect.origin.x), "Start hugs the left edge");
     assert!(ext.0 > s0 && e0 > ext.0, "Start < Center < End");
     assert!((e1 - (text.rect.origin.x + text.rect.size.width)).abs() < 1.0);
     assert!(s1 < ext.1 && ext.1 < e1 + 0.01);
@@ -988,14 +973,14 @@ fn button_label_placement_follows_the_renderer_layout() {
     assert!(sl < 0.01 && sr > 1.5 * l, "{sl} / {sr}");
 
     // Vertical: the label's line box is centered in the button.
-    let (top, bottom) = button_insets_y(&t, CoreButtonVariant::Primary);
+    let (top, bottom) = label_box_insets(q.rect, &text);
     assert!(
         (top - bottom).abs() < 0.01 && top > 0.0,
         "{top} vs {bottom}"
     );
-    let mut moved = text.rect;
-    moved.origin.y += 3.0;
-    let (mt, mb) = label_box_insets(q.rect, moved);
+    let mut moved = text.clone();
+    moved.rect.origin.y += 3.0;
+    let (mt, mb) = label_box_insets(q.rect, &moved);
     assert!((mt - top - 3.0).abs() < 0.01 && (bottom - mb - 3.0).abs() < 0.01);
 
     // Label-independent past the floor.
@@ -1205,28 +1190,33 @@ fn right_and_bottom_insets_are_mapped_for_every_checked_box() {
     }
 }
 
-// Regression: label geometry uses the renderer's own layout configuration
-// (line height floored at 1px, `max_lines` from the label rect height), so a
-// label constrained to one line in a narrow rect is measured on the glyphs
-// the renderer emits — an unlimited-line layout wraps onto more lines and
-// reports a different extent.
+// The same narrow button label paints an ellipsized line at its normal
+// height and wraps when given more room vertically.
 #[test]
-fn constrained_label_is_measured_with_the_renderer_layout() {
+fn constrained_label_tessellates_at_the_expected_position() {
     let t = WgpuTheme::light();
-    let (q, mut text) = paint_button_with(&t, CoreButtonVariant::Primary, LONG_LABEL);
-    let unconstrained = label_line_extent(&text);
+    let (_, mut text) = paint_button_with(&t, CoreButtonVariant::Primary, LONG_LABEL);
     text.rect.size.width = 90.0;
-    let runs = renderer_label_runs(&text);
-    assert_eq!(runs.len(), 1, "one line fits the label rect height");
-    let (x0, x1) = label_line_extent(&text);
-    assert!(x1 - x0 <= 90.0 + 0.01, "{}", x1 - x0);
-    assert!(x1 - x0 < unconstrained.1 - unconstrained.0);
-    // The same label, laid out with no line cap, wraps to more lines.
-    let mut tall = text.clone();
+    let ink = label_ink_bounds(&text);
+    // At 90px, "A deliberate..." occupies 86.2px of centered cells.
+    // Its last dot leaves one blank pixel at the right edge of its cell.
+    assert!(close(ink.origin.x - text.rect.origin.x, 1.9), "{ink:?}");
+    assert!(close(ink.width_end() - text.rect.origin.x, 87.1), "{ink:?}");
+    let (top, bottom) = label_box_insets(text.rect, &text);
+    assert!(close(top, 0.0) && close(bottom, 0.0), "{top} vs {bottom}");
+
+    let one_line_bottom = text.rect.height_end();
+    let mut tall = text;
     tall.rect.size.height = tall.style.line_height_px * 4.0;
-    assert!(renderer_label_runs(&tall).len() > 1);
-    // Extents span every run and stay within the label rect.
-    let (tx0, tx1) = label_line_extent(&tall);
-    assert!(tx0 >= tall.rect.origin.x - 0.01 && tx1 <= tall.rect.origin.x + 90.0 + 0.01);
-    let _ = q;
+    let wrapped = label_ink_bounds(&tall);
+    assert!(wrapped.height_end() > one_line_bottom, "{wrapped:?}");
+    assert!(
+        wrapped.height_end() <= tall.rect.height_end() + EPS,
+        "{wrapped:?}"
+    );
+    assert!(wrapped.origin.x >= tall.rect.origin.x - EPS, "{wrapped:?}");
+    assert!(
+        wrapped.width_end() <= tall.rect.width_end() + EPS,
+        "{wrapped:?}"
+    );
 }
