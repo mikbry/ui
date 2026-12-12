@@ -17,6 +17,11 @@ use std::ptr;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
+#[path = "frames.rs"]
+mod frames;
+#[path = "geometry.rs"]
+mod geometry;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Request {
     session: u64,
@@ -198,6 +203,7 @@ struct Owner {
     output: Option<WalkOutput>,
     revision: Option<u64>,
     routes: HostActions,
+    offsets: std::collections::HashMap<NodeId, f32>,
     shared: Shared,
 }
 impl Owner {
@@ -232,6 +238,7 @@ impl Owner {
             walk: None,
             output: None,
             revision: None,
+            offsets: Default::default(),
             routes: HostActions {
                 focus: true,
                 press: true,
@@ -245,7 +252,6 @@ impl Owner {
     fn publish(&mut self) -> NativeSnapshot {
         let tree = self.tree.borrow();
         let registry = WgpuRendererRegistry::with_defaults();
-        let offsets = Default::default();
         let options = WalkOptions {
             viewport: UiSize::new(400.0, 240.0),
             theme: WgpuTheme::default(),
@@ -255,7 +261,7 @@ impl Owner {
             slug_font_id_medium: None,
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
-            scroll_offsets: &offsets,
+            scroll_offsets: &self.offsets,
             hovered_node: None,
             armed_node: None,
             focused_node: self.router.trapped_focus_node(),
@@ -270,7 +276,7 @@ impl Owner {
             .update(
                 &access,
                 "WGPU native host proof",
-                walk.focused_node,
+                walk.focused_node.filter(|&id| walk.frames.get(id).is_ok()),
                 |access_node| {
                     let id = access_node.id;
                     let executable = tree.get(id).is_some_and(|node| match &node.kind {
@@ -279,7 +285,7 @@ impl Owner {
                             .is_some_and(|action| tree.actions().get(action).is_some()),
                         _ => false,
                     });
-                    if id == self.source && executable {
+                    if id == self.source && executable && walk.frames.get(id).is_ok() {
                         self.routes
                     } else {
                         HostActions::default()
@@ -289,16 +295,15 @@ impl Owner {
             .unwrap()
             .clone();
         if let Some(node) = access.get(self.source) {
-            let hit = output
-                .hit_tests
-                .iter()
-                .find(|hit| hit.node == self.source)
-                .unwrap();
-            assert_eq!(hit.rect.origin.x, node.bounds.origin.x);
-            assert_eq!(hit.rect.origin.y, node.bounds.origin.y);
-            assert_eq!(hit.rect.size.width, node.bounds.size.width);
-            assert_eq!(hit.rect.size.height, node.bounds.size.height);
-            assert_eq!(walk.layout.get(self.source), Some(node.bounds));
+            if let Some(hit) = output.hit_tests.iter().find(|hit| hit.node == self.source) {
+                assert_eq!(hit.rect.origin.x, node.bounds.origin.x);
+                assert_eq!(hit.rect.origin.y, node.bounds.origin.y);
+                assert_eq!(hit.rect.size.width, node.bounds.size.width);
+                assert_eq!(hit.rect.size.height, node.bounds.size.height);
+                assert_eq!(walk.layout.get(self.source), Some(node.bounds));
+            } else {
+                assert!(walk.frames.get(self.source).is_err());
+            }
         }
         self.published_tree = Rc::downgrade(&self.tree);
         self.walk = Some(walk);
@@ -328,6 +333,7 @@ impl Owner {
         }
         mailbox.fence();
         mailbox.closed = true;
+        self.offsets.clear();
         self.router.route_focus_lost();
     }
     fn replace_tree(&mut self, tree: Rc<RefCell<AppTree>>, source: NodeId) -> bool {
@@ -345,6 +351,7 @@ impl Owner {
         self.walk = None;
         self.output = None;
         self.revision = None;
+        self.offsets.clear();
         self.router = InputRouter::new();
         self.router.push_modal(
             tree.borrow().root(),
@@ -449,12 +456,18 @@ struct Attachment<'a> {
     element: Option<Owned<'a>>,
     target: Option<NativeNodeId>,
     shared: Shared,
+    stamp: Option<geometry::Stamp>,
+    frame_generation: Option<u64>,
+    ui_scale: f64,
 }
 impl<'a> Attachment<'a> {
     fn new(main: &'a Main, shared: Shared) -> Self {
         Self {
             main,
             host: Host::new(main),
+            stamp: None,
+            frame_generation: None,
+            ui_scale: 1.0,
             element: None,
             target: None,
             shared,
@@ -463,6 +476,8 @@ impl<'a> Attachment<'a> {
     fn retire(&mut self) {
         ENTRY.with(|entry| *entry.borrow_mut() = None);
         self.target = None;
+        self.stamp = None;
+        self.frame_generation = None;
         if let Some(element) = self.element.take() {
             // No callbacks can route through the registry from this point.
             unsafe {
@@ -488,7 +503,17 @@ impl<'a> Attachment<'a> {
             }
         }
     }
-    fn publish(&mut self, snapshot: &NativeSnapshot, source: NodeId) {
+    fn publish(
+        &mut self,
+        snapshot: &NativeSnapshot,
+        source: NodeId,
+        rendered: UiRect,
+        viewport: UiSize,
+    ) {
+        let stamp = geometry::Stamp::read(&self.host).unwrap();
+        let screen = stamp
+            .screen(&self.host, rendered, viewport, self.ui_scale)
+            .unwrap();
         let Some(node) = snapshot.iter().find(|node| node.source == Some(source)) else {
             self.retire();
             return;
@@ -506,17 +531,6 @@ impl<'a> Attachment<'a> {
             self.target = Some(node.id);
         }
         let object = self.element.as_ref().unwrap().0;
-        let bounds = node.bounds.unwrap();
-        let local = Rect {
-            origin: Point {
-                x: f64::from(bounds.origin.x),
-                y: 240.0 - f64::from(bounds.origin.y + bounds.size.height),
-            },
-            size: Size {
-                width: f64::from(bounds.size.width),
-                height: f64::from(bounds.size.height),
-            },
-        };
         unsafe {
             send1::<_, ()>(object, c"setAccessibilityRole:", NSAccessibilityButtonRole);
             send1::<_, ()>(
@@ -527,10 +541,11 @@ impl<'a> Attachment<'a> {
             send1::<_, ()>(object, c"setAccessibilityElement:", boolean(true));
             send1::<_, ()>(object, c"setAccessibilityEnabled:", boolean(!node.disabled));
             send1::<_, ()>(object, c"setAccessibilityParent:", self.host.view.0);
-            let screen = screen_rect(self.host.window.0, local);
             send1::<_, ()>(object, c"setAccessibilityFrame:", screen);
             children(self.host.view.0, Some(object));
             assert_eq!(frame(object), screen);
+            self.stamp = Some(stamp);
+            self.frame_generation = Some(self.shared.lock().unwrap().generation);
             assert_eq!(
                 send0::<Id>(object, c"accessibilityParent"),
                 self.host.view.0
@@ -554,11 +569,21 @@ impl Drop for Attachment<'_> {
     }
 }
 fn publish(owner: &Rc<RefCell<Owner>>, attachment: &mut Attachment<'_>) {
-    let (snapshot, source) = {
+    let (snapshot, source, rendered, viewport) = {
         let mut owner = owner.borrow_mut();
-        (owner.publish(), owner.source)
+        let snapshot = owner.publish();
+        let walk = owner.walk.as_ref().unwrap();
+        (
+            snapshot,
+            owner.source,
+            walk.frames.get(owner.source),
+            walk.frames.viewport(),
+        )
     };
-    attachment.publish(&snapshot, source);
+    match rendered {
+        Ok(rect) => attachment.publish(&snapshot, source, rect, viewport),
+        Err(_) => attachment.retire(),
+    }
 }
 unsafe fn perform(object: Id) -> bool {
     send0::<Bool>(object, c"accessibilityPerformPress") != boolean(false)
@@ -625,6 +650,7 @@ fn set_disabled(tree: &mut AppTree, source: NodeId, disabled: bool) {
 
 pub fn run() {
     let main = Main::acquire();
+    frames::run(&main);
     owner_binding_regressions();
     replacement_regressions(&main);
     let mut retired: Vec<(Owned<'_>, Request)> = Vec::new();
