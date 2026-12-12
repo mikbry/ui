@@ -208,8 +208,13 @@ impl PreparedRichText {
                     continue;
                 }
                 let index = offset + cluster;
+                let ch = self.chars[index];
+                // The fixed-advance bitmap face has no blank figure-space glyph.
+                if run.render_class == TextRenderClass::Bitmap && ch == '\u{2007}' {
+                    glyph.glyph_id = ' ' as u32;
+                }
                 // Preserve the literal character for outline-extraction fallback.
-                glyph.fallback_char = Some(self.chars[index]);
+                glyph.fallback_char = Some(ch);
                 self.glyphs[index] = Some((run_index, glyph));
             }
             self.runs.push((run, extents));

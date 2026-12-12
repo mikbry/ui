@@ -1,4 +1,4 @@
-use mikui_core::components::{Button, Mikui, Text, View};
+use mikui_core::components::{Button, Mikui, Table, TableCell, TableRow, Text, View};
 use mikui_text::{BitmapTextSystem, FontId, LayoutRun, TextSystem};
 use mikui_wgpu::bridge::WgpuRendererRegistry;
 use mikui_wgpu::types::{Primitive, Size};
@@ -57,64 +57,110 @@ fn runs(out: &WalkOutput) -> Vec<&LayoutRun> {
         .collect()
 }
 
-#[test]
-fn rich_bitmap_nonbreaking_space_survives_layout_and_sets_the_flex_floor() {
-    let system = BitmapTextSystem::new();
-    let leading = walk(Text::from_markup("&nbsp;X"), &system, None, None, 100.0);
-    let run = runs(&leading)[0];
-    assert_eq!(run.glyphs.len(), 2);
-    assert_eq!(run.glyphs[0].fallback_char, Some('\u{a0}'));
-    assert_eq!(run.glyphs[1].x_px, run.glyphs[0].x_advance_px);
+const NONBREAKING_SPACES: [(char, &str); 3] = [
+    ('\u{00a0}', "&nbsp;"),
+    ('\u{202f}', "&#x202f;"),
+    ('\u{2007}', "&#8199;"),
+];
 
-    let glued = walk(Text::from_markup("A&nbsp;B"), &system, None, None, 15.0);
-    let glued_runs = runs(&glued);
-    assert_eq!(glued_runs.len(), 1);
-    assert_eq!(glued_runs[0].glyphs.len(), 3);
-    assert_eq!(
-        glued.layouts[0].rect.size.height,
-        leading.layouts[0].rect.size.height
-    );
+#[test]
+fn rich_bitmap_nonbreaking_spaces_survive_layout_and_set_width_floors() {
+    let system = BitmapTextSystem::new();
     let spaced = walk(Text::from_markup("A B"), &system, None, None, 15.0);
     assert_eq!(runs(&spaced).len(), 2);
-    assert!(spaced.layouts[0].rect.size.height > glued.layouts[0].rect.size.height);
-
-    let app = Mikui::new().child(
-        View::new()
-            .class("flex")
-            .child(
-                View::new()
-                    .class("flex-col")
-                    .child(Text::from_markup("A&nbsp;<small>B</small> C")),
-            )
-            .child(Text::new("X")),
-    );
-    let view = app.tree().get(app.tree().root()).unwrap().children[0];
-    let flex_item = app.tree().get(view).unwrap().children[0];
-    let row = walk_app_tree(
-        app.tree(),
-        &WgpuRendererRegistry::with_defaults(),
-        &options(Size::new(15.0, 160.0), &system),
-    )
-    .unwrap();
-    let row_runs = runs(&row);
-    assert_eq!(row_runs.len(), 3);
-    assert_eq!(
-        row_runs[0].line_y_baseline_px,
-        row_runs[1].line_y_baseline_px
-    );
-    assert!(row_runs[2].line_y_baseline_px > row_runs[1].line_y_baseline_px);
-    let item_rect = row
-        .layouts
-        .iter()
-        .find(|item| item.node == flex_item)
+    let walk_narrow = |app: &Mikui| {
+        walk_app_tree(
+            app.tree(),
+            &WgpuRendererRegistry::with_defaults(),
+            &options(Size::new(15.0, 160.0), &system),
+        )
         .unwrap()
-        .rect;
-    let glued_width = row_runs[..2]
-        .iter()
-        .flat_map(|run| &run.glyphs)
-        .map(|glyph| glyph.x_advance_px)
-        .sum::<f32>();
-    assert!((item_rect.size.width - glued_width).abs() < 0.001);
+    };
+    let rect = |output: &WalkOutput, node| {
+        output
+            .layouts
+            .iter()
+            .find(|item| item.node == node)
+            .unwrap()
+            .rect
+    };
+
+    for (space, entity) in NONBREAKING_SPACES {
+        let literal = space.to_string();
+        for source in [literal.as_str(), entity] {
+            let leading = walk(
+                Text::from_markup(&format!("<p>A</p><p>{source}<strong>B</strong></p>")),
+                &system,
+                None,
+                None,
+                15.0,
+            );
+            let leading_runs = runs(&leading);
+            assert_eq!(leading_runs.len(), 2);
+            let glyphs = &leading_runs[1].glyphs;
+            assert_eq!(glyphs.len(), 2);
+            assert_eq!(glyphs[0].fallback_char, Some(space));
+            assert_eq!(glyphs[0].glyph_id, ' ' as u32);
+            assert!(glyphs[0].x_advance_px > 0.0);
+            assert_eq!(glyphs[1].x_px, glyphs[0].x_advance_px);
+
+            let glued = walk(
+                Text::from_markup(&format!("A{source}B")),
+                &system,
+                None,
+                None,
+                15.0,
+            );
+            let glued_runs = runs(&glued);
+            assert_eq!(glued_runs.len(), 1);
+            assert_eq!(glued_runs[0].glyphs.len(), 3);
+            assert_eq!(glued_runs[0].glyphs[1].fallback_char, Some(space));
+            assert!(spaced.layouts[0].rect.size.height > glued.layouts[0].rect.size.height);
+
+            let text = || Text::from_markup(&format!("A{source}<small>B</small> C"));
+            let flex = Mikui::new().child(
+                View::new()
+                    .class("flex")
+                    .child(View::new().class("flex-col").child(text()))
+                    .child(Text::new("X")),
+            );
+            let tree = flex.tree();
+            let view = tree.get(tree.root()).unwrap().children[0];
+            let flex_item = tree.get(view).unwrap().children[0];
+            let row = walk_narrow(&flex);
+            let row_runs = runs(&row);
+            assert_eq!(row_runs.len(), 3);
+            assert_eq!(
+                row_runs[0].line_y_baseline_px,
+                row_runs[1].line_y_baseline_px
+            );
+            assert!(row_runs[2].line_y_baseline_px > row_runs[1].line_y_baseline_px);
+            let glued_width = row_runs[..2]
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .map(|glyph| glyph.x_advance_px)
+                .sum::<f32>();
+            assert!((rect(&row, flex_item).size.width - glued_width).abs() < 0.001);
+
+            let table = Mikui::new().child(
+                Table::new().row(
+                    TableRow::new()
+                        .cell(TableCell::new().child(text()))
+                        .cell(TableCell::text("X")),
+                ),
+            );
+            let tree = table.tree();
+            let table_node = tree.get(tree.root()).unwrap().children[0];
+            let body = tree.get(table_node).unwrap().children[0];
+            let row_node = tree.get(body).unwrap().children[0];
+            let cells = &tree.get(row_node).unwrap().children;
+            let table_layout = walk_narrow(&table);
+            let first = rect(&table_layout, cells[0]);
+            let second = rect(&table_layout, cells[1]);
+            assert!((first.size.width - glued_width).abs() < 0.001);
+            assert!((second.origin.x - first.width_end()).abs() < 0.001);
+        }
+    }
 }
 
 #[test]
@@ -266,7 +312,7 @@ fn rich_text_embedded_frame_renders_styles_and_breaks() {
         host.format(),
         EmbeddedColorSpace::EncodedUnorm,
     );
-    let mut render_frame = |markup, class, width| {
+    let mut render_frame = |markup: &str, class: &str, width| {
         let mut out = walk(
             Text::from_markup(markup).class(class),
             &system,
@@ -324,18 +370,23 @@ fn rich_text_embedded_frame_renders_styles_and_breaks() {
     assert_eq!(bands.len(), 3);
     assert_eq!(bands[2] - bands[1], 2 * (bands[1] - bands[0]));
 
-    let first_ink_x = |rgba: Vec<u8>| {
+    let first_ink_x = |rgba: &[u8]| {
         rgba.chunks_exact(160 * 4)
             .filter_map(|row| row.chunks_exact(4).position(|pixel| pixel[0] < 240))
             .min()
             .unwrap()
     };
-    let plain_x = first_ink_x(render_frame("X", "text-2xl", 160.0));
-    assert!(first_ink_x(render_frame("&nbsp;X", "text-2xl", 160.0)) > plain_x);
-    assert!(
-        render_frame("A&nbsp;V", "text-2xl", 15.0) == render_frame("A&nbsp;V", "text-2xl", 160.0),
-        "nonbreaking space should keep both painted glyphs on the same line"
-    );
+    let plain_x = first_ink_x(&render_frame("X", "text-2xl", 160.0));
+    for (space, entity) in NONBREAKING_SPACES {
+        let leading = render_frame(&format!("{space}X"), "text-2xl", 15.0);
+        assert!(first_ink_x(&leading) > plain_x, "{space:?}");
+        assert!(leading == render_frame(&format!("{entity}X"), "text-2xl", 160.0));
+        assert!(
+            render_frame(&format!("A{space}V"), "text-2xl", 15.0)
+                == render_frame(&format!("A{entity}V"), "text-2xl", 160.0),
+            "{space:?} should keep both painted glyphs on the same line"
+        );
+    }
     assert!(
         render_frame("A V", "text-2xl", 15.0) != render_frame("A V", "text-2xl", 160.0),
         "a regular space should allow the painted glyphs to wrap"

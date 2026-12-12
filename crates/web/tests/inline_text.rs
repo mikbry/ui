@@ -3,6 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use mikui_core::components::{Mikui, Text};
+use mikui_runtime::TextVariant;
 use mikui_web::{
     render::{render_tree, WebRendererRegistry},
     utils::{document, window},
@@ -75,4 +76,50 @@ fn host_markup_renders_inline_through_the_default_dom_renderer() {
     assert_eq!(plain.text_content().unwrap(), "<em>literal</em>");
     assert_eq!(plain.children().length(), 0);
     wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+fn rich_labels_keep_leading_nonbreaking_spaces_after_paragraph_breaks() {
+    let document = document();
+    for (space, entity) in [
+        ('\u{00a0}', "&nbsp;"),
+        ('\u{202f}', "&#x202f;"),
+        ('\u{2007}', "&#8199;"),
+    ] {
+        let literal = space.to_string();
+        for source in [literal.as_str(), entity] {
+            let label = Text::from_markup(&format!("<p>A</p><p>{source}<strong>B</strong></p>"))
+                .variant(TextVariant::Label);
+            assert_eq!(label.content(), format!("A\n\n{space}B"));
+            let (tree, _) = Mikui::new().child(label).into_parts();
+            let owner = Rc::new(RefCell::new(tree));
+            let wrapper = render_tree(
+                &owner.borrow(),
+                &document,
+                &WebRendererRegistry::with_defaults(),
+                "",
+                &owner,
+            )
+            .unwrap();
+            let label = wrapper.children().item(0).unwrap();
+            assert_eq!(label.tag_name(), "LABEL");
+            label
+                .set_attribute("style", "display:block;width:8px;font:16px monospace")
+                .unwrap();
+            document.body().unwrap().append_child(&wrapper).unwrap();
+
+            assert_eq!(label.text_content().unwrap(), format!("A{space}B"));
+            assert_eq!(label.get_elements_by_tag_name("br").length(), 2);
+            let gap = label.children().item(3).unwrap().get_bounding_client_rect();
+            let bold = label
+                .query_selector("strong")
+                .unwrap()
+                .unwrap()
+                .get_bounding_client_rect();
+            assert!(gap.width() > 0.0, "{space:?}");
+            assert!((bold.left() - gap.right()).abs() < 0.1, "{space:?}");
+            assert!((bold.top() - gap.top()).abs() < 0.1, "{space:?}");
+            wrapper.remove();
+        }
+    }
 }

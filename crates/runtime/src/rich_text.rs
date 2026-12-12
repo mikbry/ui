@@ -80,7 +80,12 @@ impl RichText {
                 .map_or(markup.len(), |i| start + i);
             let text = &markup[..end];
             markup = &markup[end..];
-            if paragraph_break && text.trim().is_empty() {
+            // Ignore inter-tag whitespace while retaining literal nonbreaking spaces.
+            if paragraph_break
+                && text.chars().all(|ch| {
+                    ch.is_whitespace() && !matches!(ch, '\u{00a0}' | '\u{202f}' | '\u{2007}')
+                })
+            {
                 continue;
             }
             if std::mem::take(&mut paragraph_break) {
@@ -236,6 +241,41 @@ fn take_tag(rest: &str) -> (Option<(&str, bool)>, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paragraph_boundaries_preserve_nonbreaking_spaces() {
+        for (space, entity) in [
+            ('\u{00a0}', "&nbsp;"),
+            ('\u{202f}', "&#x202f;"),
+            ('\u{2007}', "&#8199;"),
+        ] {
+            let literal = space.to_string();
+            for source in [literal.as_str(), entity] {
+                let text = RichText::from_markup(&format!(
+                    "<p>A</p>\n\t<p>{source}<strong>B</strong></p>"
+                ));
+                let prefix = format!("A\n\n{space}");
+                assert_eq!(text.as_str(), format!("{prefix}B"));
+                assert_eq!(
+                    text.runs().collect::<Vec<_>>(),
+                    [
+                        (prefix.as_str(), InlineStyle::default()),
+                        (
+                            "B",
+                            InlineStyle {
+                                strong: true,
+                                ..InlineStyle::default()
+                            }
+                        ),
+                    ]
+                );
+            }
+        }
+        assert_eq!(
+            RichText::from_markup("<p>A</p><p> \t<strong>B</strong></p>").as_str(),
+            "A\n\nB"
+        );
+    }
 
     #[test]
     fn allowlist_formats_nested_runs_and_breaks() {

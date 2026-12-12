@@ -2,9 +2,13 @@
 
 use std::ops::Range;
 
+fn is_nonbreaking_space(ch: char) -> bool {
+    matches!(ch, '\u{00a0}' | '\u{202f}' | '\u{2007}')
+}
+
 /// Whitespace that can be trimmed or used as a wrap opportunity in rich text.
 pub fn is_rich_wrap_whitespace(ch: char) -> bool {
-    ch != '\u{a0}' && ch.is_whitespace()
+    ch.is_whitespace() && !is_nonbreaking_space(ch)
 }
 
 /// Word-wrap one paragraph (no `'\n'`) spanning `chars[start..end]` at
@@ -25,7 +29,7 @@ fn wrap_paragraph_by_width(
     start: usize,
     end: usize,
     max_width_px: Option<f32>,
-    protect_nbsp: bool,
+    keep_nonbreaking_spaces: bool,
 ) -> Vec<Range<usize>> {
     if start >= end {
         return Vec::new();
@@ -34,13 +38,15 @@ fn wrap_paragraph_by_width(
         return vec![start..end];
     };
 
-    let breakable_space = if protect_nbsp {
+    let breakable_space = if keep_nonbreaking_spaces {
         is_rich_wrap_whitespace
     } else {
         char::is_whitespace
     };
-    let can_hard_break =
-        |at: usize| !protect_nbsp || (chars[at - 1] != '\u{a0}' && chars[at] != '\u{a0}');
+    let can_hard_break = |at: usize| {
+        !keep_nonbreaking_spaces
+            || (!is_nonbreaking_space(chars[at - 1]) && !is_nonbreaking_space(chars[at]))
+    };
     let mut lines = Vec::new();
     let mut pos = start;
     while pos < end {
@@ -134,7 +140,7 @@ fn wrap_width_based_inner(
     advance_at: impl Fn(usize) -> f32,
     max_width_px: Option<f32>,
     max_lines: usize,
-    protect_nbsp: bool,
+    keep_nonbreaking_spaces: bool,
 ) -> (Vec<Range<usize>>, bool) {
     if max_lines == 0 {
         return (Vec::new(), !chars.is_empty());
@@ -155,7 +161,7 @@ fn wrap_width_based_inner(
             para_start,
             para_end,
             max_width_px,
-            protect_nbsp,
+            keep_nonbreaking_spaces,
         );
         if para_lines.is_empty() {
             lines.push(para_start..para_start);
@@ -173,4 +179,33 @@ fn wrap_width_based_inner(
         para_start = para_end + 1;
     }
     (lines, truncated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nonbreaking_spaces_glue_rich_text_and_keep_legacy_plain_wraps() {
+        for space in ['\u{00a0}', '\u{202f}', '\u{2007}'] {
+            let chars = ['A', space, 'B'];
+            assert_eq!(
+                wrap_rich_width_based(&chars, |_| 1.0, Some(1.0)),
+                std::slice::from_ref(&(0..3))
+            );
+            assert_eq!(
+                wrap_width_based(&chars, |_| 1.0, Some(1.0), usize::MAX),
+                (vec![0..1, 2..3], false)
+            );
+            let leading = [space, 'B'];
+            assert_eq!(
+                wrap_rich_width_based(&leading, |_| 1.0, Some(1.0)),
+                std::slice::from_ref(&(0..2))
+            );
+            assert_eq!(
+                wrap_width_based(&leading, |_| 1.0, Some(1.0), usize::MAX).0,
+                std::slice::from_ref(&(1..2))
+            );
+        }
+    }
 }
