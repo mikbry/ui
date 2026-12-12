@@ -33,6 +33,7 @@
 //! [`mikui_wgpu`]: https://docs.rs/mikui-wgpu
 
 pub mod app;
+pub mod carousel;
 pub mod components;
 pub mod high_level;
 mod measure;
@@ -44,6 +45,7 @@ pub mod renderer;
 pub mod sheet;
 
 pub use app::ConsoleApp;
+pub use carousel::{CarouselFocus, CarouselKeyOutcome, CarouselLine, ConsoleCarousel};
 pub use components::{ConsoleButton, Line};
 pub use high_level::Mikui;
 pub use renderer::ConsoleRenderer;
