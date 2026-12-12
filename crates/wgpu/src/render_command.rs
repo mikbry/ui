@@ -173,7 +173,7 @@ impl RenderCommand {
 /// Slug-class face pass their own classifier to [`build_render_commands`].
 pub fn classify_primitive(primitive: &Primitive) -> RenderLane {
     match primitive {
-        Primitive::Text(_) => RenderLane::BitmapText,
+        Primitive::Text(_) | Primitive::PositionedText { .. } => RenderLane::BitmapText,
         #[cfg(feature = "slug")]
         Primitive::SlugGlyph(_) => RenderLane::SlugGlyphs,
         #[cfg(feature = "slug")]
@@ -464,6 +464,7 @@ mod tests {
     fn push_layer() -> Primitive {
         Primitive::PushLayer(crate::types::DisabledLayerMarker {
             rect: Rect::new(Point::new(0.0, 0.0), Size::new(64.0, 32.0)),
+            opacity: 0.5,
         })
     }
 

@@ -1,5 +1,6 @@
-// The macOS Metal presentation and AppKit text input bridges allow unsafe
-// code locally and document their safety requirements at the call sites.
+// The macOS Metal presentation, AppKit text input, and native vibrancy
+// bridges allow unsafe code locally and document their safety requirements
+// at the call sites. `deny` permits those scoped allows; `forbid` would not.
 #![deny(unsafe_code)]
 //! WGPU backend for mikui.
 //! Renders `mikui-runtime::AppTree` data and low-level `Scene` primitive streams
@@ -121,8 +122,12 @@ pub mod walker;
 #[cfg(feature = "slug")]
 pub mod slug_text;
 
+mod rich_text;
 mod tessellation;
 
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub use app::__debug_apply_vibrancy;
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
 pub use app::__debug_embedded_titlebar_window_attributes;

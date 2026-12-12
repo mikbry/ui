@@ -232,7 +232,7 @@ are documented as ADRs (Architecture Decision Records) under
 [`docs/architecture/`](docs/architecture/README.md):
 
 - [ADR 0001 — `mikui-core` as the contract crate](docs/architecture/0001-mkui-core-as-contract-crate.md)
-- [ADR 0002 — `mikui-text` owns the stack (no external Rust text crates)](docs/architecture/0002-mkui-text-own-the-stack.md)
+- [ADR 0002 — mikui owns the text pipeline](docs/architecture/0002-mkui-text-own-the-stack.md)
 - [ADR 0003 — `mikui-web` registry-based extension](docs/architecture/0003-mkui-web-registry-based-extension.md)
 - [ADR 0004 — `mikui-wgpu` 2D HUD pipeline port](docs/architecture/0004-mkui-wgpu-2d-hud-pipeline-port.md)
 - [ADR 0005 — `mikui-runtime` as the portable AppTree substrate](docs/architecture/0005-mkui-runtime-portable-substrate.md)
