@@ -15,6 +15,14 @@
 //!    the whole `AppTree` it held alive, per trigger ever rendered, for
 //!    the rest of the page's lifetime. Fixed via `add_self_detaching_
 //!    document_listener`'s `Element::is_connected()` check.
+//! 3. ArrowUp/ArrowDown/Enter had the exact same gap Escape's own fix
+//!    (finding 1) already covered: wired only to the trigger's own
+//!    `onkeydown`, they stopped moving between items the moment a real
+//!    keyboard user Tabbed off the trigger onto one of the menu's own
+//!    item `<button>`s. Fixed by moving them into the same
+//!    document-level listener Escape already uses, and by moving real
+//!    DOM focus onto the highlighted item on open and after every move
+//!    so focus and the highlight never drift apart.
 //!
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
@@ -203,4 +211,95 @@ fn trigger_advertises_haspopup_menu_and_the_open_content_has_menu_roles() {
         trigger.get_attribute("aria-expanded").as_deref(),
         Some("false")
     );
+}
+
+/// Review (request-changes, finding 3): opening used to leave real DOM
+/// focus on the trigger, and `ArrowUp`/`ArrowDown` were wired only to
+/// the trigger's own `onkeydown` — once a real keyboard user Tabbed off
+/// the trigger onto one of the menu's own item `<button>`s, arrow keys
+/// stopped moving between items entirely (same gap finding 1 already
+/// fixed for Escape, just not yet fixed for navigation).
+#[wasm_bindgen_test]
+fn opening_focuses_the_first_item_and_arrow_keys_still_navigate_once_tabbed_onto_an_item() {
+    let (trigger, tree) = mount_context_menu(
+        ContextMenu::new("Options")
+            .item("Copy")
+            .item("Paste")
+            .item("Delete"),
+    );
+    let trigger_id = trigger_node_id(&tree);
+
+    let open_event = web_sys::MouseEvent::new("contextmenu").expect("MouseEvent::new");
+    trigger
+        .dispatch_event(&open_event)
+        .expect("dispatch_event should succeed");
+    assert!(mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+
+    let content = trigger.next_element_sibling().expect("content sibling");
+    let items = content.children();
+    let item = |i: u32| {
+        items
+            .item(i)
+            .unwrap()
+            .dyn_into::<web_sys::HtmlElement>()
+            .unwrap()
+    };
+
+    let active = || document().active_element();
+    assert_eq!(
+        active(),
+        Some(item(0).into()),
+        "opening must move real DOM focus onto the first (highlighted) \
+         item, not leave it on the trigger"
+    );
+    assert!(item(0).class_list().contains("command-item-highlighted"));
+
+    // A real keyboard user Tabbing past the highlighted item lands real
+    // DOM focus somewhere the tree's own `highlighted` index doesn't
+    // know about — Tab is native browser behavior, not something this
+    // component's own code runs on. Simulated the same way the Escape
+    // test above does, by focusing an item directly rather than
+    // dispatching a synthetic Tab keypress (which jsdom/Chrome headless
+    // wouldn't act on identically to a real browser's own focus-order
+    // traversal anyway).
+    item(2).focus().expect("focus the third item");
+
+    // ArrowDown, dispatched from the ITEM that now has focus (not the
+    // still-highlighted item, and not the trigger) — must still move
+    // the highlight forward from wherever it actually was (item 0),
+    // and pull real focus back to match it, exactly as it would if the
+    // trigger still had focus.
+    dispatch_keydown(&item(2), "ArrowDown");
+
+    assert!(
+        !item(0).class_list().contains("command-item-highlighted"),
+        "the previously-highlighted item must lose the highlight"
+    );
+    assert!(
+        item(1).class_list().contains("command-item-highlighted"),
+        "ArrowDown must move the highlight forward from wherever it \
+         actually was, regardless of which item Tab had focused"
+    );
+    assert_eq!(
+        active(),
+        Some(item(1).into()),
+        "real DOM focus must follow the new highlight, not stay on the \
+         item Tab last landed on"
+    );
+
+    dispatch_keydown(&item(1), "ArrowDown");
+    assert!(!item(1).class_list().contains("command-item-highlighted"));
+    assert!(item(2).class_list().contains("command-item-highlighted"));
+    assert_eq!(active(), Some(item(2).into()));
+
+    // Enter, dispatched from the focused item, must confirm it and
+    // close the menu, same as it already did from the trigger.
+    dispatch_keydown(&item(2), "Enter");
+    assert!(!mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        trigger_id
+    ));
 }

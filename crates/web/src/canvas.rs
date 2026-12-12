@@ -1611,9 +1611,24 @@ impl CanvasApp {
         // before `admit_release`/the text-field-drag captures can never
         // cut off a legitimate drag-release-outside-the-dialog
         // completion.
+        //
+        // Review (request-changes): see
+        // `cancel_armed_press_if_alert_dialog_blocks_release`'s own doc
+        // for why this can no longer be a bare early return — it must
+        // also cancel any stale armed press, or a later release could
+        // wrongly fire it. `rebuild_and_render` (unlike native,
+        // `armed_node` here is derived fresh on every walk rather than
+        // cached, so no separate sync step is needed) picks up the
+        // now-cleared pressed visual.
         let scale = self.device_pixel_ratio.max(f64::EPSILON);
         let precheck_cursor = Point::new((x / scale) as f32, (y / scale) as f32);
-        if !self.mouse_input_allowed_given_open_alert_dialog(precheck_cursor) {
+        if cancel_armed_press_if_alert_dialog_blocks_release(
+            self.core.tree(),
+            &self.hit_tests,
+            &mut self.pointer,
+            precheck_cursor,
+        ) {
+            self.rebuild_and_render();
             return;
         }
         // #454: `armed_pointer_id`, not `drag_pointer_id` — see this
@@ -3527,6 +3542,34 @@ fn mouse_input_allowed_given_open_alert_dialog(
     open_ids.iter().any(|&trigger_id| {
         mikui_core::components::alert_dialog::trigger_for(tree, hit.node) == Some(trigger_id)
     })
+}
+
+/// Review (request-changes): cancels a stale armed press on a release
+/// [`mouse_input_allowed_given_open_alert_dialog`] above rejects
+/// (landing outside the open dialog's own subtree) — same bug class
+/// the native `WgpuApp::handle_mouse_release`'s own fix addresses. A
+/// press that legitimately armed Cancel/Action *inside* the dialog,
+/// then dragged outside before releasing, used to leave `pointer`'s
+/// armed slot stale: the gate's own press-side check in
+/// `on_pointer_down` swallows a press landing outside the dialog too,
+/// so nothing else ever clears it either, and a *later* release
+/// landing back on that same button — even one whose own press was
+/// itself swallowed — would wrongly read as a real press-release pair
+/// and fire it. Returns whether the release was actually blocked (so
+/// the caller knows a redraw is worth it to clear the pressed visual);
+/// split into a free function, same testability reason
+/// [`open_alert_dialog_trigger`] above is.
+fn cancel_armed_press_if_alert_dialog_blocks_release(
+    tree: &AppTree,
+    hit_tests: &[HitTestEntry],
+    pointer: &mut PointerState,
+    cursor: Point,
+) -> bool {
+    if mouse_input_allowed_given_open_alert_dialog(tree, hit_tests, cursor) {
+        return false;
+    }
+    pointer.cancel();
+    true
 }
 
 /// Blur whichever `TextField` is focused in `tree`, if any (#372), also
@@ -8118,6 +8161,57 @@ mod tests {
         assert!(
             mouse_input_allowed_given_open_alert_dialog(core.tree(), &hit_tests, cancel_cursor),
             "a press on the dialog's own Cancel button must still be allowed"
+        );
+    }
+
+    /// Review (request-changes): pressing Action, dragging outside the
+    /// dialog, and releasing there must not leave Action armed for a
+    /// *later*, unrelated release to accidentally fire — same bug as
+    /// the native `WgpuApp`'s own `handle_mouse_release` fix. Before
+    /// `cancel_armed_press_if_alert_dialog_blocks_release` existed, the
+    /// modal gate's own early return left `PointerState::armed` stale.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_drag_outside_release_cancels_the_stale_armed_press() {
+        let mut core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::AlertDialog::new("Delete account"));
+        let trigger_id = alert_dialog_trigger_node(&core);
+        let mut focused_node: Option<NodeId> = None;
+        open_alert_dialog_trigger(core.tree_mut(), &mut focused_node, trigger_id);
+
+        let hit_tests = walk_output_for_with_focus(&core, &HashMap::new(), None).hit_tests;
+        let action_id =
+            mikui_core::components::alert_dialog::action_button_id(core.tree(), trigger_id)
+                .expect("an open dialog must have an Action button");
+        let action_cursor = center_of(&hit_tests, action_id);
+
+        let mut pointer = PointerState::new();
+        // Press Action inside the dialog — arms it.
+        pointer.on_press(&hit_tests, action_cursor);
+        assert_eq!(pointer.armed(), Some(action_id));
+
+        // Drag outside the dialog's own subtree and release there — the
+        // modal gate rejects this release.
+        let outside_cursor = Point::new(-1000.0, -1000.0);
+        assert!(cancel_armed_press_if_alert_dialog_blocks_release(
+            core.tree(),
+            &hit_tests,
+            &mut pointer,
+            outside_cursor,
+        ));
+        assert_eq!(
+            pointer.armed(),
+            None,
+            "the stale press on Action must be cancelled, not left armed"
+        );
+
+        // A release landing back on Action, with no real press of its
+        // own having happened since the drag began, must not read as
+        // a completed press-release pair.
+        let click = pointer.on_release(&hit_tests, action_cursor);
+        assert_eq!(
+            click.map(|c| c.node),
+            None,
+            "Action must not fire from a release that never had a matching press"
         );
     }
 

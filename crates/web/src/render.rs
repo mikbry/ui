@@ -1598,17 +1598,23 @@ fn set_active_input_otp_slot(slots: &[Element], filled_count: usize) {
 /// element`'s own siblings in the already-rendered `<div>` `render_node`
 /// built for the `Command`'s `View` wrapper.
 ///
-/// `mikui-web`'s DOM mode never gives *any* node's `hidden` class a CSS
-/// effect (`crates/web/styles.css` has no `.hidden` rule at all — unlike
-/// `mikui-wgpu`'s walker/`mikui-console`'s own `walk_children`, which
-/// both read `node.resolved.hidden` directly off the tree every walk);
-/// only `mikui-web`'s *other* render path, the WebGPU `canvas` mode, gets
-/// it for free, because that one *is* `mikui-wgpu`'s walker under the
-/// hood. So unlike `sync_input_otp`'s read-the-tree-back approach, this
-/// sets `style.display` on each sibling DOM element directly rather than
-/// relying on a tree-side class write alone to do anything visible here
-/// — a scope decision this PR makes for `Command`'s own siblings only, not
-/// a general fix for DOM mode's `hidden`/`hidden sm:block` gap.
+/// Review (request-changes): corrected the claim this doc comment used
+/// to make — that `crates/web/styles.css` having no `.hidden` rule of
+/// its own meant DOM mode's `hidden` class never has a CSS effect at
+/// all, so setting each sibling's inline `style.display` directly was
+/// a sufficient, deliberate scope decision. That's exactly backwards on
+/// a real page: `set_content_display`'s own doc (#672 round 4) already
+/// established that a page whose CSS is Tailwind-content-scanned
+/// against this crate (any host built like `examples/web-showcase`)
+/// *does* get a real `.hidden { display: none }` rule the moment
+/// `"hidden"` appears as a literal under `crates/web/src/**/*.rs` — the
+/// exact class this function's own empty-state sibling is mounted with
+/// whenever a query starts with no matches. Setting only the inline
+/// style left that class rule in sole control once the override
+/// cleared, so the empty-state message never actually reappeared on
+/// such a page. Now calls the same shared `set_content_display` every
+/// other toggled-content element in this module already uses, instead
+/// of writing `style.display` directly.
 fn sync_command_visibility(tree: &AppTree, leaf_id: NodeId, leaf_element: &Element, focused: bool) {
     let Some(wrapper_id) = tree.get(leaf_id).and_then(|n| n.parent) else {
         return;
@@ -1653,9 +1659,19 @@ fn sync_command_visibility(tree: &AppTree, leaf_id: NodeId, leaf_element: &Eleme
         let Ok(dom_child) = dom_child.dyn_into::<web_sys::HtmlElement>() else {
             continue;
         };
-        let _ = dom_child
-            .style()
-            .set_property("display", if node.resolved.hidden { "none" } else { "" });
+        // Review (request-changes): `set_content_display` toggles the
+        // `"hidden"` class token alongside the inline `display`, not
+        // just the inline style this used to set alone — same bug
+        // `sync_*_visibility`'s own #672 round 4 fix already covers for
+        // every other toggled-content element in this module (see that
+        // function's own doc). `render_node` mounts this element with
+        // `class="hidden"` whenever the tree starts with an empty
+        // Command query match, and a page whose CSS defines `.hidden {
+        // display: none }` (any page Tailwind-content-scans this crate,
+        // e.g. `examples/web-showcase`) kept that rule in control even
+        // after the inline override cleared, so the empty-state message
+        // never actually reappeared.
+        set_content_display(&dom_child, !node.resolved.hidden);
         let class_list = dom_child.class_list();
         let is_highlighted = highlighted_id == Some(*child_id);
         let _ = if is_highlighted {
@@ -1851,22 +1867,26 @@ fn set_content_display(content_element: &Element, open: bool) {
         .toggle_with_force("hidden", !open);
 }
 
+/// `trigger_id`'s content item `NodeId`s, paired with `content_element`'s
+/// own DOM children in the same order — the lookup both
+/// [`sync_context_menu_visibility`] and [`focus_highlighted_context_menu_
+/// item`] need (tree children by index, position-matched against the
+/// already-rendered DOM, same convention `sync_command_visibility`'s own
+/// doc describes). `None` if `trigger_id`'s wrapper/content shape doesn't
+/// match what `ContextMenu::lower_to_tree` always builds.
+fn context_menu_item_ids(tree: &AppTree, trigger_id: NodeId) -> Option<Vec<NodeId>> {
+    let wrapper_id = tree.get(trigger_id)?.parent?;
+    let content_id = tree.get(wrapper_id)?.children.get(1).copied()?;
+    tree.get(content_id).map(|n| n.children.clone())
+}
+
 fn sync_context_menu_visibility(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
     let is_open = mikui_core::components::is_context_menu_open(tree, trigger_id);
     let _ = trigger_element.set_attribute("aria-expanded", if is_open { "true" } else { "false" });
     if let Some(content_element) = trigger_element.next_element_sibling() {
         set_content_display(&content_element, is_open);
         if let Ok(content_element) = content_element.dyn_into::<web_sys::HtmlElement>() {
-            let Some(wrapper_id) = tree.get(trigger_id).and_then(|n| n.parent) else {
-                return;
-            };
-            let Some(content_id) = tree
-                .get(wrapper_id)
-                .and_then(|n| n.children.get(1).copied())
-            else {
-                return;
-            };
-            let Some(item_ids) = tree.get(content_id).map(|n| n.children.clone()) else {
+            let Some(item_ids) = context_menu_item_ids(tree, trigger_id) else {
                 return;
             };
             let highlighted_id = is_open
@@ -1888,6 +1908,43 @@ fn sync_context_menu_visibility(tree: &AppTree, trigger_id: NodeId, trigger_elem
                 };
             }
         }
+    }
+}
+
+/// Moves real DOM focus onto `trigger_id`'s currently-highlighted menu
+/// item — review (request-changes): opening a `ContextMenu` left focus
+/// on the trigger, and once the user Tabbed onto one of the menu's own
+/// real, focusable item `<button>`s, the trigger's own `onkeydown` never
+/// fired again (a sibling element, outside the trigger's bubble path),
+/// so ArrowUp/ArrowDown stopped moving between items entirely. Called
+/// right after every open (so focus actually lands *in* the menu, the
+/// standard ARIA menu convention Radix follows) and after every
+/// highlight move the new document-level navigation listener applies
+/// (so the highlighted item and real keyboard focus never drift apart —
+/// a class-only highlight with focus left behind would announce the
+/// wrong item to a screen reader). No-op if the trigger/content shape
+/// doesn't match, or nothing is highlighted (menu closed, or empty).
+fn focus_highlighted_context_menu_item(
+    tree: &AppTree,
+    trigger_id: NodeId,
+    content_element: &Element,
+) {
+    let Some(item_ids) = context_menu_item_ids(tree, trigger_id) else {
+        return;
+    };
+    let Some(highlighted_id) =
+        mikui_core::components::command::highlighted_button_id(tree, trigger_id)
+    else {
+        return;
+    };
+    let Some(index) = item_ids.iter().position(|&id| id == highlighted_id) else {
+        return;
+    };
+    let Some(dom_child) = content_element.children().item(index as u32) else {
+        return;
+    };
+    if let Ok(html_element) = dom_child.dyn_into::<web_sys::HtmlElement>() {
+        let _ = html_element.focus();
     }
 }
 
@@ -2082,6 +2139,13 @@ fn render_context_menu_trigger(
                 id,
                 &button_for_contextmenu,
             );
+            if let Some(content_element) = button_for_contextmenu.next_element_sibling() {
+                focus_highlighted_context_menu_item(
+                    &owner_for_contextmenu.borrow(),
+                    id,
+                    &content_element,
+                );
+            }
         }) as Box<dyn FnMut(_)>);
         button.add_event_listener_with_callback(
             "contextmenu",
@@ -2089,58 +2153,36 @@ fn render_context_menu_trigger(
         )?;
         oncontextmenu.forget();
 
+        // Only opens a closed menu — review (request-changes): once the
+        // menu is open, ArrowUp/ArrowDown/Enter/Escape are all handled
+        // by the single document-level listener below instead, which
+        // works no matter which element a keydown actually bubbles up
+        // from. A trigger-only `onkeydown` only ever fires while the
+        // trigger itself still has focus, but opening moves focus onto
+        // the menu's own first item (see the `focus_highlighted_
+        // context_menu_item` call right below `open_context_menu`
+        // here), and from there a real keyboard user Tabbing between
+        // items leaves the trigger — and this handler — behind for the
+        // rest of the gesture.
         let owner_for_keydown = Rc::clone(owner);
         let button_for_keydown = button.clone();
         let onkeydown = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
             let id = NodeId::from_raw(node_index, node_generation);
-            let key = match event.key().as_str() {
-                "ArrowDown" => ContextMenuKey::Open,
-                "ArrowUp" => ContextMenuKey::Up,
-                "Enter" => {
-                    let mut tree = owner_for_keydown.borrow_mut();
-                    if !mikui_core::components::is_context_menu_open(&tree, id) {
-                        mikui_core::components::open_context_menu(&mut tree, id);
-                        drop(tree);
-                        sync_context_menu_visibility(
-                            &owner_for_keydown.borrow(),
-                            id,
-                            &button_for_keydown,
-                        );
-                        event.prevent_default();
-                        return;
-                    }
-                    let outcome =
-                        mikui_core::components::context_menu::confirm_highlighted(&tree, id);
-                    drop(tree);
-                    if let Some(Some(action)) = outcome {
-                        let mut ctx = owner_for_keydown.borrow().actions().fire(action);
-                        if ctx.is_dirty() {
-                            owner_for_keydown.borrow_mut().mark_dirty();
-                        }
-                        ctx.drain_emitted();
-                    }
-                    mikui_core::components::close_context_menu(
-                        &mut owner_for_keydown.borrow_mut(),
-                        id,
-                    );
-                    sync_context_menu_visibility(
-                        &owner_for_keydown.borrow(),
-                        id,
-                        &button_for_keydown,
-                    );
-                    event.prevent_default();
-                    return;
-                }
-                // Escape is handled by the document-level listener
-                // below, not here — review (#672): a trigger-only
-                // `onkeydown` never fires once Tab has moved focus onto
-                // one of the menu's own item `<button>`s (a sibling
-                // element, outside this button's own bubble path), so
-                // Escape pressed there left the menu stuck open.
-                _ => return,
-            };
-            mikui_core::components::apply_trigger_key(&mut owner_for_keydown.borrow_mut(), id, key);
+            if mikui_core::components::is_context_menu_open(&owner_for_keydown.borrow(), id) {
+                return;
+            }
+            if !matches!(event.key().as_str(), "ArrowDown" | "Enter") {
+                return;
+            }
+            mikui_core::components::open_context_menu(&mut owner_for_keydown.borrow_mut(), id);
             sync_context_menu_visibility(&owner_for_keydown.borrow(), id, &button_for_keydown);
+            if let Some(content_element) = button_for_keydown.next_element_sibling() {
+                focus_highlighted_context_menu_item(
+                    &owner_for_keydown.borrow(),
+                    id,
+                    &content_element,
+                );
+            }
             event.prevent_default();
         }) as Box<dyn FnMut(_)>);
         button.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
@@ -2170,37 +2212,97 @@ fn render_context_menu_trigger(
             },
         )?;
 
-        // Escape closes from anywhere, not just while the trigger itself
-        // is focused (review, #672) — `confirm`/Enter already reads live
-        // tree state through `id`, same pattern here: this fires on
-        // every Escape keypress document-wide, so it must check
+        // Escape/ArrowUp/ArrowDown/Enter all act on an already-open menu
+        // from anywhere, not just while the trigger itself is focused
+        // (review, #672 and request-changes) — `confirm`/Enter already
+        // read live tree state through `id`, same pattern here: this
+        // fires on every keydown document-wide, so it must check
         // `is_context_menu_open` itself rather than assume the caller
-        // already knows the menu is this one's.
-        let owner_for_doc_escape = Rc::clone(owner);
-        let button_for_doc_escape = button.clone();
+        // already knows the menu is this one's, and must re-check it
+        // has a real match before acting on any key. Originally only
+        // Escape lived here (a trigger-only `onkeydown` never fires once
+        // Tab has moved focus onto one of the menu's own item
+        // `<button>`s, a sibling element outside the trigger's own
+        // bubble path) — ArrowUp/ArrowDown/Enter had the exact same gap
+        // once focus left the trigger, just not noticed until a later
+        // review found it. `focus_highlighted_context_menu_item` keeps
+        // the highlighted item and real DOM focus in sync on every
+        // move, instead of leaving focus wherever Tab last put it while
+        // the highlight silently moves elsewhere.
+        let owner_for_doc_nav = Rc::clone(owner);
+        let button_for_doc_nav = button.clone();
         add_self_detaching_document_listener::<web_sys::KeyboardEvent, _>(
             document,
             "keydown",
             button.clone().into(),
             move |event| {
-                if event.key() != "Escape" {
-                    return;
-                }
                 let id = NodeId::from_raw(node_index, node_generation);
-                if !mikui_core::components::is_context_menu_open(&owner_for_doc_escape.borrow(), id)
-                {
+                if !mikui_core::components::is_context_menu_open(&owner_for_doc_nav.borrow(), id) {
                     return;
                 }
-                mikui_core::components::close_context_menu(
-                    &mut owner_for_doc_escape.borrow_mut(),
-                    id,
-                );
-                sync_context_menu_visibility(
-                    &owner_for_doc_escape.borrow(),
-                    id,
-                    &button_for_doc_escape,
-                );
-                let _ = button_for_doc_escape.focus();
+                match event.key().as_str() {
+                    "Escape" => {
+                        mikui_core::components::close_context_menu(
+                            &mut owner_for_doc_nav.borrow_mut(),
+                            id,
+                        );
+                        sync_context_menu_visibility(
+                            &owner_for_doc_nav.borrow(),
+                            id,
+                            &button_for_doc_nav,
+                        );
+                        let _ = button_for_doc_nav.focus();
+                    }
+                    "ArrowUp" | "ArrowDown" => {
+                        mikui_core::components::apply_trigger_key(
+                            &mut owner_for_doc_nav.borrow_mut(),
+                            id,
+                            if event.key() == "ArrowUp" {
+                                ContextMenuKey::Up
+                            } else {
+                                ContextMenuKey::Down
+                            },
+                        );
+                        sync_context_menu_visibility(
+                            &owner_for_doc_nav.borrow(),
+                            id,
+                            &button_for_doc_nav,
+                        );
+                        if let Some(content_element) = button_for_doc_nav.next_element_sibling() {
+                            focus_highlighted_context_menu_item(
+                                &owner_for_doc_nav.borrow(),
+                                id,
+                                &content_element,
+                            );
+                        }
+                        event.prevent_default();
+                    }
+                    "Enter" => {
+                        let tree = owner_for_doc_nav.borrow();
+                        let outcome =
+                            mikui_core::components::context_menu::confirm_highlighted(&tree, id);
+                        drop(tree);
+                        if let Some(Some(action)) = outcome {
+                            let mut ctx = owner_for_doc_nav.borrow().actions().fire(action);
+                            if ctx.is_dirty() {
+                                owner_for_doc_nav.borrow_mut().mark_dirty();
+                            }
+                            ctx.drain_emitted();
+                        }
+                        mikui_core::components::close_context_menu(
+                            &mut owner_for_doc_nav.borrow_mut(),
+                            id,
+                        );
+                        sync_context_menu_visibility(
+                            &owner_for_doc_nav.borrow(),
+                            id,
+                            &button_for_doc_nav,
+                        );
+                        let _ = button_for_doc_nav.focus();
+                        event.prevent_default();
+                    }
+                    _ => {}
+                }
             },
         )?;
     }

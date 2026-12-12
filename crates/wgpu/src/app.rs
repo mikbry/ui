@@ -4404,8 +4404,25 @@ impl WgpuApp {
         // gating before the text-field-drag captures just below can
         // never cut off a legitimate drag-release-outside-the-dialog
         // completion.
+        //
+        // Review (request-changes): this early return used to leave
+        // `self.pointer`'s own armed slot untouched — a press that
+        // legitimately armed Cancel/Action *inside* the dialog, then
+        // dragged outside before releasing, left that node still armed
+        // (`handle_mouse_press`'s matching gate never re-arms anything
+        // for a press outside, so nothing else ever clears it either).
+        // A later release landing back on that same button — even one
+        // whose own press was itself swallowed by this same gate —
+        // would then see `PointerState::on_release` compare against a
+        // stale armed node and wrongly fire it. `PointerState::cancel`
+        // clears the slot without firing, the same call `Escape`/
+        // `CursorLeft` already make; `update_armed_node`'s own
+        // `bool` return (whether the pressed visual needs to clear)
+        // replaces the unconditional `false` so that redraw still
+        // happens when needed.
         if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
-            return false;
+            self.pointer.cancel();
+            return self.update_armed_node();
         }
         // #446 regression: a release that ends a text-field drag can
         // land outside the field's own rect (dragging past its edge) —
@@ -14186,6 +14203,78 @@ mod tests {
             app.focused_node, cancel_id,
             "focus must still be on Cancel after a swallowed outside click \
              — its release must be just as inert as its press was"
+        );
+    }
+
+    /// Review (request-changes): pressing Action, dragging outside the
+    /// dialog, and releasing there must not leave Action armed for a
+    /// *later*, unrelated release to accidentally fire. Before this
+    /// fix, `handle_mouse_release`'s own modal gate returned early on
+    /// the drag-outside release without touching `PointerState::armed`
+    /// — a subsequent press outside the dialog is itself swallowed by
+    /// `handle_mouse_press`'s matching gate (so it can't re-arm
+    /// anything either), leaving Action's stale arm from the *first*
+    /// press still in place for whatever release comes next. A release
+    /// landing back on Action then wrongly read as "press and release
+    /// both landed on Action", firing it despite no real press-release
+    /// pair ever having completed on it. Confirmed by reverting the
+    /// `self.pointer.cancel()` call this test exercises and watching it
+    /// fail with the action firing.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_drag_outside_release_does_not_leave_action_armed_for_a_later_release() {
+        let fired = Rc::new(Cell::new(false));
+        let fired_in = Rc::clone(&fired);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::AlertDialog::new("Delete").on_action(move || {
+                fired_in.set(true);
+            }),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = alert_dialog_trigger_node(&app);
+        mikui_core::components::alert_dialog::open_alert_dialog(
+            app.core.as_ref().unwrap().borrow_mut().tree_mut(),
+            trigger_id,
+        );
+        // Opened directly via the tree API above, not a real click —
+        // rebuild so `center_of` below can hit-test Action's own rect.
+        app.rebuild_scene_from_tree();
+        let action_id = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            mikui_core::components::alert_dialog::action_button_id(core_ref.tree(), trigger_id)
+                .unwrap()
+        };
+        let action_press = center_of(&app, action_id);
+        let now = std::time::Instant::now();
+
+        // Press Action (arms it), then drag outside the dialog's own
+        // trigger-plus-content subtree and release there — the modal
+        // gate swallows this release.
+        app.handle_mouse_press(action_press, now);
+        let outside = crate::types::Point::new(-1000.0, -1000.0);
+        app.handle_mouse_release(outside);
+
+        // A press outside the dialog is itself swallowed (same gate),
+        // so it cannot re-arm anything — exactly the scenario that
+        // left the stale arm reachable before this fix.
+        app.handle_mouse_press(outside, now);
+
+        // Releasing back over Action, with no real press of its own
+        // having landed there since the drag began, must not fire it.
+        app.handle_mouse_release(action_press);
+
+        assert!(
+            !fired.get(),
+            "Action must not fire from a release that never had a matching press"
+        );
+        assert!(
+            mikui_core::components::alert_dialog::is_alert_dialog_open(
+                app.core.as_ref().unwrap().borrow().tree(),
+                trigger_id
+            ),
+            "the dialog must still be open — nothing legitimately closed it"
         );
     }
 
