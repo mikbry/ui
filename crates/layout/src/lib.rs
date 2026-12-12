@@ -58,7 +58,7 @@ pub use flex::{
     leaf_padding_px, table_column_widths, table_outer_width, LayoutResult,
     WIDTH_RECOVERY_EPSILON_PX,
 };
-pub use geometry::{Point, Rect, Size};
+pub use geometry::{Insets, Point, Rect, Size};
 pub use measure::{LeafMeasure, Measured};
 
 #[cfg(test)]
