@@ -169,6 +169,16 @@ impl<'a> Window<'a> {
         assert!(size.height.is_finite() && size.height > 0.0);
         unsafe { send1::<_, ()>(self.object, c"setContentSize:", size) }
     }
+    // Test-host seam: resize the actual content view and report its measured
+    // logical size. Consumers must not substitute a virtual recipe viewport.
+    pub(super) fn set_content_size(&self, width: f64, height: f64) -> (f64, f64) {
+        self.resize(Size { width, height });
+        self.content_size()
+    }
+    pub(super) fn content_size(&self) -> (f64, f64) {
+        let size = self.metrics().bounds.size;
+        (size.width, size.height)
+    }
     fn metrics(&self) -> Metrics {
         unsafe {
             let view: Id = send0(self.object, c"contentView");
@@ -440,7 +450,10 @@ pub(super) fn run_with_input(interactive: bool, mut check: impl FnMut(&Window<'_
                     height: 317.0,
                 },
             ] {
-                window.resize(size);
+                assert_eq!(
+                    window.set_content_size(size.width, size.height),
+                    (size.width, size.height)
+                );
                 let metrics = window.metrics();
                 assert_eq!(metrics.bounds.size, size);
                 assert_eq!(metrics.bounds.origin, Point::default());
