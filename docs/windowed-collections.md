@@ -1,0 +1,60 @@
+# Windowed collections (#275)
+
+Use `ScrollArea::windowed(count, row_height, build_row)` with a bounded
+vertical viewport. The row height is a `NonZeroU32` in logical pixels.
+
+```rust
+use std::num::NonZeroU32;
+use mikui_core::components::{Mikui, ScrollArea, Text};
+
+let app = Mikui::new().child(
+    ScrollArea::windowed(10_000, NonZeroU32::new(24).unwrap(), |index| {
+        Text::new(format!("Row {index}"))
+    })
+    .class("w-80 h-48"),
+);
+```
+
+The pixel backends mount the viewport and up to two extra rows on each
+side. The console mounts one page. Shared geometry computes the extent from
+the logical count and row height. Flex sizes the viewport before measuring
+its mounted rows. The DOM gives the browser a full-height element for
+native scrolling. The console derives the page count from the logical row
+count. Row indices are stable keys while mounted. A row that leaves the
+window is freed and rebuilt if it enters again. Keep durable row state in
+the data source. WGPU and the console use the regular tree setters for
+mounted row edits. DOM controls keep their existing event-driven updates.
+
+The WGPU app and WebGPU canvas use `walk_app_tree_windowed`. Low-level
+WGPU hosts can use that entry point with their existing `WalkOptions` and
+optional cache. DOM hosts using `render_tree` can call
+`refresh_windowed_collections` after changing the logical count with
+`AppTree::set_windowed_count`.
+
+Tab and Shift+Tab traverse controls in row order and reveal the destination
+row when it lies outside the mounted window. For sparse interactive rows,
+pass their indices to `ScrollArea::with_focusable_rows`. If those indices
+change, update them with `AppTree::set_windowed_focusable_rows`. Without
+an index, keyboard traversal checks intervening rows one at a time.
+
+Low-level DOM hosts should call `dispose_windowed_collections(&wrapper)`
+before discarding a detached `render_tree` result. Low-level console hosts
+should call `materialize_windowed_page` with the same `ScrollWindow` they
+pass to `walk_tree` or `walk_tree_with_width`.
+
+## Fixed-height gap
+
+Variable and measured row heights are outside #275's initial scope.
+Size each row's content to fit its slot. Pixel viewport sizing is
+independent of row width and height, so provide a width where the
+surrounding flex layout would normally derive one from its children.
+The console supports collections outside other scroll areas and expects
+one printable line per item. Visual scrolling is subject to the browser's
+maximum CSS element height and WGPU's floating-point coordinate precision.
+
+## Verification
+
+The tests named `issue_275` count row construction and measurement,
+check overlapping row identity, and exercise the WGPU scene walker,
+console paginator, and native browser DOM scrolling. The browser test
+also resizes the viewport and shrinks the data set while mounted.

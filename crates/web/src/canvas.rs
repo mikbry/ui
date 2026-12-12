@@ -154,8 +154,8 @@ use mikui_wgpu::components::{word_range_at, ScrollAreaViewport};
 use mikui_wgpu::confirm_dialog::ConfirmDialogController;
 use mikui_wgpu::{
     clamped_physical_size, dispatch_custom_click, growth_target, hit_test, rect_contains,
-    text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit, walk_app_tree, ClickHit,
-    EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor,
+    text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit, walk_app_tree_windowed,
+    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor,
     PointerState, Rect, Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme,
     WheelDelta,
 };
@@ -842,8 +842,14 @@ impl CanvasApp {
     /// definite `height` to pair it with) still hits the loop above on
     /// that very first render, so it isn't a substitute for the pairing.
     fn rebuild_and_render(&mut self) {
+        if let Some(scene) = self.rebuild_scene() {
+            self.draw(&scene);
+        }
+    }
+
+    fn rebuild_scene(&mut self) -> Option<Scene> {
         if self.logical_size.0 <= 0.0 || self.logical_size.1 <= 0.0 {
-            return;
+            return None;
         }
         let viewport = Size::new(self.logical_size.0, self.logical_size.1);
         // #473 review follow-up: this canvas pane walks the tree through
@@ -957,15 +963,16 @@ impl CanvasApp {
             // is_srgb()`, below) — not a hardcoded assumption.
             blend_space: self.renderer.color_space().into(),
         };
-        let output = match walk_app_tree(self.core.tree(), &self.registry, &options) {
-            Ok(output) => output,
-            Err(err) => {
-                web_sys::console::error_1(
-                    &format!("mikui-web canvas: walk_app_tree: {err}").into(),
-                );
-                return;
-            }
-        };
+        let output =
+            match walk_app_tree_windowed(self.core.tree_mut(), &self.registry, &options, None) {
+                Ok((output, _)) => output,
+                Err(err) => {
+                    web_sys::console::error_1(
+                        &format!("mikui-web canvas: walk_app_tree: {err}").into(),
+                    );
+                    return None;
+                }
+            };
         self.hit_tests = output.hit_tests;
         // #445 follow-up (codex review): must run against *this* walk's
         // fresh `hit_tests`, not the previous frame's — unlike the native
@@ -1092,7 +1099,7 @@ impl CanvasApp {
         // scenario — is every pre-#385 frame.
         let mut scene = output.scene;
         self.confirm_dialog.render(&mut scene, &self.theme);
-        self.draw(&scene);
+        Some(scene)
     }
 
     /// Writes the CSS `cursor` [`mikui_wgpu::PointerState::cursor_icon`]
@@ -1845,11 +1852,7 @@ impl CanvasApp {
     /// entirely, at which point [`CanvasApp::on_canvas_blur`] clears
     /// `focused_node` once that focus change actually lands.
     fn apply_tab_press(&mut self, shift: bool) -> bool {
-        let order = focus_order(self.core.tree(), &self.layouts);
-        if tab_escapes_canvas(self.core.tree(), &order, self.focused_node, shift) {
-            return false;
-        }
-        let Some(new_focus) = next_tab_focus(&order, self.focused_node, shift) else {
+        let Some(new_focus) = self.tab_target(self.focused_node, shift) else {
             return false;
         };
         if Some(new_focus) == self.focused_node {
@@ -1876,6 +1879,45 @@ impl CanvasApp {
         self.restart_caret_blink_if_newly_focused(focus_changed);
         self.sync_focus_ring_fade_anchor(focus_changed);
         true
+    }
+
+    fn tab_target(&mut self, current: Option<NodeId>, reverse: bool) -> Option<NodeId> {
+        let order = focus_order(self.core.tree(), &self.layouts);
+        let width = self.logical_size.0;
+        let gaps = mikui_wgpu::windowed_tab_gaps(self.core.tree(), &order, current, reverse, false);
+        for mut gap in gaps {
+            let Some(mut target) = gap.next(self.core.tree_mut(), width) else {
+                continue;
+            };
+            let original_offsets = self.scroll_offsets.clone();
+            self.core.tree_mut().retain_windowed_rows(gap.area);
+            let focus = loop {
+                self.scroll_offsets.insert(gap.area, target.offset);
+                if self.rebuild_scene().is_some() {
+                    let order = focus_order(self.core.tree(), &self.layouts);
+                    if let Some(id) = target.focus(self.core.tree(), &order, reverse) {
+                        break Some(id);
+                    }
+                }
+                let Some(next) = gap.next(self.core.tree_mut(), width) else {
+                    self.scroll_offsets = original_offsets;
+                    self.rebuild_scene();
+                    break None;
+                };
+                target = next;
+            };
+            self.core.tree_mut().release_windowed_rows(gap.area);
+            if focus.is_some() {
+                return focus;
+            }
+        }
+        if current.is_none() {
+            return tab_in_entry(&order, reverse);
+        }
+        if tab_escapes_canvas(self.core.tree(), &order, current, reverse) {
+            return None;
+        }
+        next_tab_focus(&order, current, reverse)
     }
 
     /// Every enclosing `ScrollArea` ancestor of `target`, innermost first,
@@ -2891,10 +2933,9 @@ impl CanvasApp {
         if self.focused_node.is_some() {
             return;
         }
-        let order = focus_order(self.core.tree(), &self.layouts);
         let arrived_from_after = related_target
             .is_some_and(|related| node_follows(self.canvas.unchecked_ref(), &related));
-        let Some(entry) = tab_in_entry(&order, arrived_from_after) else {
+        let Some(entry) = self.tab_target(None, arrived_from_after) else {
             return;
         };
         self.set_focused_node(Some(entry));
@@ -8675,7 +8716,7 @@ mod tests {
 
     // ---- #391: canvas Tab-focus traversal ----
 
-    /// Real [`walk_app_tree`] output for `core`'s current tree — the same
+    /// Real [`mikui_wgpu::walk_app_tree`] output for `core`'s current tree — the same
     /// `layouts` source [`focus_order`] reads natively via `CanvasApp`,
     /// built here with no `CanvasApp`/GPU device at all (`walk_app_tree`
     /// itself is pure tree-walking, independent of the wgpu device/surface
@@ -8699,7 +8740,7 @@ mod tests {
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
         };
-        walk_app_tree(core.tree(), &registry, &options)
+        mikui_wgpu::walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/Button/TextField tree must always walk")
             .layouts
     }
@@ -9243,7 +9284,7 @@ mod tests {
 
     // ---- #416: scroll-into-view on Tab ----
 
-    /// Real [`walk_app_tree`] output for `core`'s current tree, same
+    /// Real [`mikui_wgpu::walk_app_tree`] output for `core`'s current tree, same
     /// pure-walk construction as [`layouts_for`] above but keeping the
     /// full [`mikui_wgpu::WalkOutput`] rather than just `layouts` —
     /// [`scroll_areas_into_view`]'s own tests need `scroll_content_lens`
@@ -9291,7 +9332,7 @@ mod tests {
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
         };
-        walk_app_tree(core.tree(), &registry, &options)
+        mikui_wgpu::walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/ScrollArea/Button tree must always walk")
     }
 
@@ -9439,7 +9480,7 @@ mod tests {
     /// test's own exact fixture (two `Select`s in a 128px `ScrollArea`),
     /// but at the level this module's test suite can actually drive
     /// without a `CanvasApp`/GPU device (see this module's own repeated
-    /// doc note on that limitation): a real [`walk_app_tree`] pass
+    /// doc note on that limitation): a real [`mikui_wgpu::walk_app_tree`] pass
     /// (`walk_output_for`, no GPU involved) stands in for
     /// `CanvasApp::rebuild_and_render`'s own layout half. Proves the
     /// *stale* (pre-close) layout [`CanvasApp::apply_tab_press`] used to
@@ -9574,7 +9615,7 @@ mod tests {
     /// `arrow_down_scrolls_the_newly_highlighted_select_option_row_into_view`
     /// test's own exact fixture and numbers, at the level this module's
     /// test suite can actually drive without a `CanvasApp`/GPU device: a
-    /// real [`walk_app_tree`] pass (`walk_output_for`) for the select's
+    /// real [`mikui_wgpu::walk_app_tree`] pass (`walk_output_for`) for the select's
     /// own rect, [`open_select_highlighted_index`] for its highlighted
     /// index, [`select_highlighted_option_rect`] for the row's own rect,
     /// then [`scroll_areas_into_view`] -- together the exact same
@@ -10098,11 +10139,9 @@ mod tests {
             "the ScrollArea itself is now the first Tab stop, ahead of its button"
         );
 
-        // `ancestor_scroll_areas` walks starting at `entry` itself, so a
-        // `ScrollArea` is its own (sole) ancestor here — but its own
-        // layout rect already equals its own viewport, so scrolling
-        // toward it is a no-op: Tab-in onto an already-on-screen
-        // container has nothing to scroll.
+        // The container is its own first ancestor. Its outer top lies
+        // above the inset viewport, so revealing it requests
+        // an upward shift that clamps to the current zero offset.
         let areas = ancestor_scroll_areas(core.tree(), &scroll_areas, entry);
         let own_rect = output
             .layouts

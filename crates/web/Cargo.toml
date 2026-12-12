@@ -62,6 +62,7 @@ web-sys = { workspace = true, features = [
     "PointerEvent",
     "WheelEvent",
     "DomRect",
+    "DomRectList",
     "ResizeObserver",
     "MutationObserver",
     "MutationObserverInit",

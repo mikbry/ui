@@ -97,6 +97,7 @@ impl Mikui {
         };
 
         self.app.borrow().renderer().append_child(&wrapper)?;
+        crate::render::refresh_windowed_collections(&tree_rc)?;
 
         // #581 review round 11: "A panel with visible text and a
         // button hidden by a host `display: none` rule has no

@@ -277,25 +277,124 @@ pub fn compute_layout_with_viewport(
     viewport_width: f32,
     measure: &dyn LeafMeasure,
 ) -> LayoutResult {
-    let root_id = tree.root();
-    let avail_width = root.width.max(0.0);
+    layout_tree(LayoutTree::Read(tree), root, viewport_width, measure)
+        .expect("read-only layout cannot build rows")
+}
+
+/// Resolve flex viewports before materializing their fixed-height rows.
+pub fn compute_windowed_layout(
+    tree: &mut AppTree,
+    viewport: Size,
+    measure: &dyn LeafMeasure,
+    offsets: &HashMap<NodeId, f32>,
+) -> Result<LayoutResult, mikui_runtime::ClassParseError> {
+    layout_tree(
+        LayoutTree::Write(tree, offsets),
+        viewport,
+        viewport.width,
+        measure,
+    )
+}
+
+enum LayoutTree<'a> {
+    Read(&'a AppTree),
+    Write(&'a mut AppTree, &'a HashMap<NodeId, f32>),
+}
+
+impl LayoutTree<'_> {
+    fn tree(&self) -> &AppTree {
+        match self {
+            Self::Read(tree) => tree,
+            Self::Write(tree, _) => tree,
+        }
+    }
+}
+
+fn layout_tree(
+    mut source: LayoutTree<'_>,
+    root: Size,
+    viewport_width: f32,
+    measure: &dyn LeafMeasure,
+) -> Result<LayoutResult, mikui_runtime::ClassParseError> {
+    let root_id = source.tree().root();
     let viewport_width = viewport_width.max(0.0);
-    let computed = layout_subtree(
-        tree,
+    let mut computed = layout_subtree(
+        source.tree(),
         measure,
         viewport_width,
         root_id,
-        avail_width,
+        root.width.max(0.0),
         Some(root.height.max(0.0)),
     );
-
+    if source.tree().has_windowed_rows() {
+        expand_windows(&mut source, measure, viewport_width, root_id, &mut computed)?;
+    }
     let mut result = LayoutResult::default();
     // The synthetic Root never gets a rect of its own — same precedent as
     // the `mikui-wgpu` walker, which starts painting from `root.children`.
     for (child_id, origin, child) in &computed.children {
         flatten(*child_id, child, *origin, &mut result);
     }
-    result
+    Ok(result)
+}
+
+fn expand_windows(
+    source: &mut LayoutTree<'_>,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    id: NodeId,
+    computed: &mut ComputedNode,
+) -> Result<(), mikui_runtime::ClassParseError> {
+    if let Some(spec) = source.tree().windowed_rows(id) {
+        let node = source.tree().get(id).expect("live layout node");
+        let inset = scroll_area_inset_px(node, measure);
+        let x = inset + padding_x_px(&node.resolved);
+        let padding_y = padding_y_px(&node.resolved);
+        let viewport_height = (computed.size.height - 2.0 * inset).max(0.0);
+        if let LayoutTree::Write(tree, offsets) = source {
+            let offset = offsets.get(&id).copied().unwrap_or_default();
+            let (range, _) = spec.window(
+                offset.into(),
+                viewport_height.into(),
+                padding_y.into(),
+                padding_y.into(),
+            );
+            tree.sync_windowed_rows(id, range)?;
+        }
+
+        let tree = source.tree();
+        let width = (computed.size.width - 2.0 * x).max(0.0);
+        let height = spec.row_height.get() as f32;
+        computed.children = tree
+            .mounted_windowed_rows(id)
+            .iter()
+            .map(|&(index, row)| {
+                let top = inset + padding_y + spec.row_top(index) as f32;
+                let child = layout_subtree_inner(
+                    tree,
+                    measure,
+                    viewport_width,
+                    row,
+                    width,
+                    Some(height),
+                    true,
+                    true,
+                );
+                (row, Point::new(x, top), child)
+            })
+            .collect();
+    }
+    for (child_id, _, child) in &mut computed.children {
+        expand_windows(source, measure, viewport_width, *child_id, child)?;
+    }
+    Ok(())
+}
+
+/// Logical scroll extent of a windowed area, including its content padding.
+pub fn windowed_content_height(tree: &AppTree, id: NodeId) -> Option<f32> {
+    let spec = tree.windowed_rows(id)?;
+    let node = tree.get(id)?;
+    Some((spec.content_height() + 2.0 * f64::from(padding_y_px(&node.resolved))) as f32)
 }
 
 fn flatten(id: NodeId, computed: &ComputedNode, origin: Point, out: &mut LayoutResult) {
@@ -600,6 +699,11 @@ fn visible_children(
     viewport_width: f32,
     node: &Node,
 ) -> Vec<NodeId> {
+    // Windowed content has no intrinsic contribution to its viewport.
+    // It is placed once its final flex box is known.
+    if tree.windowed_rows(node.id).is_some() {
+        return Vec::new();
+    }
     node.children
         .iter()
         .copied()

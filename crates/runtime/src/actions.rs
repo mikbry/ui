@@ -80,6 +80,7 @@ pub struct ActionRegistry {
     /// Indices of removed slots, available for reuse by the next
     /// `register_local_action`/`register_remote` call (#83).
     free: Vec<u32>,
+    pub(crate) row_allocations: Option<Vec<ActionId>>,
     /// Optional hook [`fire`](Self::fire) calls for a live *remote* slot
     /// (#562) — see [`set_remote_hook`](Self::set_remote_hook).
     remote_hook: RefCell<Option<RemoteHook>>,
@@ -161,7 +162,7 @@ impl ActionRegistry {
     /// [`ActionRegistry::remove`]) if one is available, otherwise append a
     /// fresh slot at `generation == 0`.
     fn alloc_slot(&mut self, action: Option<LocalAction>) -> ActionId {
-        if let Some(index) = self.free.pop() {
+        let id = if let Some(index) = self.free.pop() {
             let slot = &mut self.slots[index as usize];
             slot.action = action;
             ActionId {
@@ -178,7 +179,11 @@ impl ActionRegistry {
                 index,
                 generation: 0,
             }
+        };
+        if let Some(record) = &mut self.row_allocations {
+            record.push(id);
         }
+        id
     }
 
     /// Remove `id`'s action: bump the slot's generation and return its index

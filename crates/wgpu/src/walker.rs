@@ -1723,7 +1723,8 @@ pub fn walk_app_tree(
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
 ) -> Result<WalkOutput, MikuiError> {
-    walk_app_tree_inner(tree, registry, options, None, false, None).map(|(output, _stats)| output)
+    walk_app_tree_inner(WalkTree::Read(tree), registry, options, None, false, None)
+        .map(|(output, _stats)| output)
 }
 
 /// Incremental sibling of [`walk_app_tree`] (#229): same output, but a
@@ -1749,8 +1750,6 @@ pub fn walk_app_tree_cached(
     walk_app_tree_cached_with_capabilities(tree, registry, options, cache, false)
 }
 
-/// A live native renderer can isolate all disabled button chrome. Public
-/// walks use the blend-space-specific fallback in `render_button`.
 pub(crate) fn walk_app_tree_cached_with_capabilities(
     tree: &AppTree,
     registry: &WgpuRendererRegistry,
@@ -1777,13 +1776,254 @@ pub(crate) fn walk_app_tree_cached_with_preedit(
     preedit: Option<PreeditPaint<'_>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
     walk_app_tree_inner(
-        tree,
+        WalkTree::Read(tree),
         registry,
         options,
         Some(cache),
         supports_disabled_layers,
         preedit,
     )
+}
+
+/// Walk and reconcile lazy collections against the current scroll viewports.
+pub fn walk_app_tree_windowed(
+    tree: &mut AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    cache: Option<&mut WalkCache>,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_windowed_with_capabilities(tree, registry, options, cache, false)
+}
+
+/// A live native renderer can isolate all disabled button chrome. Public
+/// walks use the blend-space-specific fallback in `render_button`.
+pub(crate) fn walk_app_tree_windowed_with_capabilities(
+    tree: &mut AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    cache: Option<&mut WalkCache>,
+    supports_disabled_layers: bool,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_windowed_with_preedit(
+        tree,
+        registry,
+        options,
+        cache,
+        supports_disabled_layers,
+        None,
+    )
+}
+
+pub(crate) fn walk_app_tree_windowed_with_preedit(
+    tree: &mut AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    cache: Option<&mut WalkCache>,
+    supports_disabled_layers: bool,
+    preedit: Option<PreeditPaint<'_>>,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_inner(
+        WalkTree::Write(tree),
+        registry,
+        options,
+        cache,
+        supports_disabled_layers,
+        preedit,
+    )
+}
+
+pub(crate) fn is_keyboard_focusable(node: &mikui_runtime::Node) -> bool {
+    match &node.kind {
+        NodeKind::Button(button) => !button.disabled && button.on_press.is_some(),
+        NodeKind::TextField(field) => !field.disabled,
+        NodeKind::ScrollArea(_) => !node.children.is_empty(),
+        NodeKind::Custom { type_name, props } => is_keyboard_focusable_custom(type_name, props),
+        _ => false,
+    }
+}
+
+pub(crate) fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> bool {
+    !props
+        .get("disabled")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+        && matches!(
+            type_name,
+            "checkbox"
+                | "radio_group"
+                | "select"
+                | "tabs"
+                | "textarea"
+                | "input_otp"
+                | "command_query"
+                | "context_menu_trigger"
+                | "hover_card_trigger"
+                | "alert_dialog_trigger"
+                | "disclosure_trigger"
+        )
+}
+
+enum WindowedFocusStop {
+    Mounted(NodeId),
+    Gap(NodeId, std::ops::Range<usize>),
+}
+
+fn stops(
+    tree: &AppTree,
+    id: NodeId,
+    mounted: &std::collections::HashSet<NodeId>,
+    out: &mut Vec<WindowedFocusStop>,
+) {
+    if mounted.contains(&id) {
+        out.push(WindowedFocusStop::Mounted(id));
+    }
+    let Some(node) = tree.get(id) else { return };
+    let spec = tree.windowed_rows(id).filter(|_| mounted.contains(&id));
+    let rows = tree.mounted_windowed_rows(id);
+    if let (Some(_), Some(&(first, _))) = (spec, rows.first()) {
+        out.push(WindowedFocusStop::Gap(id, 0..first));
+    }
+    for &child in &node.children {
+        stops(tree, child, mounted, out);
+    }
+    if let (Some(spec), Some(&(last, _))) = (spec, rows.last()) {
+        out.push(WindowedFocusStop::Gap(id, last + 1..spec.count));
+    }
+}
+
+fn row_has_stop(tree: &AppTree, id: NodeId, width: f32) -> bool {
+    let Some(node) = tree.get(id) else {
+        return false;
+    };
+    if node.resolved.at_viewport(width).hidden
+        || matches!(&node.kind, NodeKind::Custom { type_name, props } if custom_is_overlay(type_name, props))
+    {
+        return false;
+    }
+    is_keyboard_focusable(node)
+        || tree.windowed_rows(id).is_some_and(|spec| spec.count > 0)
+        || node
+            .children
+            .iter()
+            .any(|&child| row_has_stop(tree, child, width))
+}
+
+/// A collection row that precedes the next mounted focus stop.
+#[doc(hidden)]
+pub struct WindowedTabTarget {
+    pub area: NodeId,
+    pub index: usize,
+    pub offset: f32,
+}
+
+impl WindowedTabTarget {
+    /// Resolve the directional focus stop inside the row after layout.
+    pub fn focus(&self, tree: &AppTree, order: &[NodeId], reverse: bool) -> Option<NodeId> {
+        let row = tree
+            .mounted_windowed_rows(self.area)
+            .iter()
+            .find_map(|&(index, id)| (index == self.index).then_some(id))?;
+        let mut candidates = order.iter().copied().filter(|&id| {
+            let mut cursor = Some(id);
+            while let Some(node) = cursor {
+                if node == row {
+                    return true;
+                }
+                cursor = tree.get(node).and_then(|node| node.parent);
+            }
+            false
+        });
+        if reverse {
+            candidates.next_back()
+        } else {
+            candidates.next()
+        }
+    }
+}
+
+/// A directional search interval between the original mounted focus stops.
+#[doc(hidden)]
+pub struct WindowedTabGap {
+    pub area: NodeId,
+    range: std::ops::Range<usize>,
+    reverse: bool,
+}
+
+impl WindowedTabGap {
+    /// Find a candidate and advance beyond it. The caller verifies the
+    /// candidate against the focus order of the rebuilt scene.
+    pub fn next(&mut self, tree: &mut AppTree, width: f32) -> Option<WindowedTabTarget> {
+        let index = tree.find_windowed_focus_row(
+            self.area,
+            self.range.clone(),
+            self.reverse,
+            |tree, row| row_has_stop(tree, row, width),
+        )?;
+        if self.reverse {
+            self.range.end = index;
+        } else {
+            self.range.start = index + 1;
+        }
+        let spec = tree.windowed_rows(self.area)?;
+        let (_, padding) = mikui_layout::leaf_padding_px(&tree.get(self.area)?.resolved);
+        Some(WindowedTabTarget {
+            area: self.area,
+            index,
+            offset: spec.row_top(index) as f32 + padding,
+        })
+    }
+}
+
+/// Collect the logical gaps before the next mounted control in Tab order.
+#[doc(hidden)]
+pub fn windowed_tab_gaps(
+    tree: &AppTree,
+    order: &[NodeId],
+    current: Option<NodeId>,
+    reverse: bool,
+    wrap: bool,
+) -> Vec<WindowedTabGap> {
+    if !tree.has_windowed_rows()
+        || !mikui_core::components::alert_dialog::open_trigger_ids(tree).is_empty()
+    {
+        return Vec::new();
+    }
+    let mut entries = Vec::new();
+    stops(
+        tree,
+        tree.root(),
+        &order.iter().copied().collect(),
+        &mut entries,
+    );
+    if reverse {
+        entries.reverse();
+    }
+    let start = current
+        .and_then(|current| {
+            entries
+                .iter()
+                .position(|stop| matches!(stop, WindowedFocusStop::Mounted(id) if *id == current))
+        })
+        .map_or(0, |position| position + 1);
+    let wrapped = if wrap { &entries[..start] } else { &[] };
+    entries[start..]
+        .iter()
+        .chain(wrapped)
+        .map_while(|stop| match stop {
+            WindowedFocusStop::Mounted(_) => None,
+            WindowedFocusStop::Gap(area, range) => Some(WindowedTabGap {
+                area: *area,
+                range: range.clone(),
+                reverse,
+            }),
+        })
+        .filter(|gap| !gap.range.is_empty())
+        .collect()
+}
+
+enum WalkTree<'a> {
+    Read(&'a AppTree),
+    Write(&'a mut AppTree),
 }
 
 /// Apply each live `ScrollArea`'s scroll offset (#328) to its descendants'
@@ -1892,12 +2132,27 @@ fn apply_scroll_offsets(
         // report that 64px as the whole content length and conclude
         // there's nothing to scroll to, even though real content extends
         // further. Walk the whole subtree instead.
-        let descendant_ids = subtree_node_ids(tree, scroll_id);
-        let content_len = descendant_ids
-            .iter()
-            .filter_map(|&id| node_rect(layout, id))
-            .map(|descendant_rect| descendant_rect.height_end() - viewport_top)
-            .fold(viewport_height, f32::max);
+        let descendant_ids = subtree_node_ids(tree, scroll_id, false);
+        let content_len =
+            if let Some(extent) = mikui_layout::windowed_content_height(tree, scroll_id) {
+                extent.max(viewport_height)
+            } else {
+                // A nested collection's rows live in its own scroll space.
+                let extent_ids = if tree.has_windowed_rows() {
+                    subtree_node_ids(tree, scroll_id, true)
+                } else {
+                    Vec::new()
+                };
+                let ids = if tree.has_windowed_rows() {
+                    &extent_ids
+                } else {
+                    &descendant_ids
+                };
+                ids.iter()
+                    .filter_map(|&id| node_rect(layout, id))
+                    .map(|rect| rect.height_end() - viewport_top)
+                    .fold(viewport_height, f32::max)
+            };
         content_lens.insert(scroll_id, content_len);
         let max_offset = (content_len - viewport_height).max(0.0);
         let clamped = raw_offset.clamp(0.0, max_offset);
@@ -1988,11 +2243,14 @@ fn has_scroll_area_ancestor(tree: &AppTree, id: NodeId) -> bool {
 
 /// Every id in `id`'s subtree, not including `id` itself — used to shift
 /// a whole scrolled region's rects in one pass (#328).
-fn subtree_node_ids(tree: &AppTree, id: NodeId) -> Vec<NodeId> {
+fn subtree_node_ids(tree: &AppTree, id: NodeId, stop_at_windows: bool) -> Vec<NodeId> {
     let mut out = Vec::new();
     let mut stack: Vec<NodeId> = tree.get(id).map(|n| n.children.clone()).unwrap_or_default();
     while let Some(next_id) = stack.pop() {
         out.push(next_id);
+        if stop_at_windows && tree.windowed_rows(next_id).is_some() {
+            continue;
+        }
         if let Some(node) = tree.get(next_id) {
             stack.extend(node.children.iter().copied());
         }
@@ -2006,18 +2264,13 @@ struct WalkLayout<'a> {
 }
 
 fn walk_app_tree_inner(
-    tree: &AppTree,
+    source: WalkTree<'_>,
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
     cache: Option<&mut WalkCache>,
     supports_disabled_layers: bool,
     preedit: Option<PreeditPaint<'_>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
-    // The trigger's props can change without revising either item button.
-    // Invalidate cached paint when the resolved highlight moves.
-    let highlighted_node = options
-        .focused_node
-        .and_then(|id| mikui_core::components::command::highlighted_button_id(tree, id));
     let mut scene = Scene::new(options.viewport);
     let mut hit_tests: Vec<HitTestEntry> = Vec::new();
     let mut layouts: Vec<NodeLayout> = Vec::new();
@@ -2038,6 +2291,31 @@ fn walk_app_tree_inner(
         slug_font_id_medium: options.slug_font_id_medium,
         viewport_width: options.viewport.width,
     };
+    let viewport = mikui_layout::Size::new(options.viewport.width, options.viewport.height);
+    let registered_measure = RegisteredLayoutMeasure {
+        leaf: &measure,
+        registry,
+    };
+    let (tree, mut layout_result) = match source {
+        WalkTree::Read(tree) => (
+            tree,
+            mikui_layout::compute_layout(tree, viewport, &registered_measure),
+        ),
+        WalkTree::Write(tree) => {
+            let layout = mikui_layout::compute_windowed_layout(
+                tree,
+                viewport,
+                &registered_measure,
+                options.scroll_offsets,
+            )
+            .map_err(|error| MikuiError::Rendering(error.to_string()))?;
+            (&*tree, layout)
+        }
+    };
+    // A command highlight can move without revising either item button.
+    let highlighted_node = options
+        .focused_node
+        .and_then(|id| mikui_core::components::command::highlighted_button_id(tree, id));
     let cache = cache.and_then(|cache| {
         cache.invalidate_if_stale(
             tree.epoch(),
@@ -2050,14 +2328,6 @@ fn walk_app_tree_inner(
         cache.prune_removed(tree);
         Some(cache)
     });
-    let mut layout_result = mikui_layout::compute_layout(
-        tree,
-        mikui_layout::Size::new(options.viewport.width, options.viewport.height),
-        &RegisteredLayoutMeasure {
-            leaf: &measure,
-            registry,
-        },
-    );
     let (clamped_scroll_offsets, scroll_content_lens, scroll_viewports) = apply_scroll_offsets(
         tree,
         &mut layout_result,
@@ -5057,6 +5327,154 @@ mod tests {
             blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
+    }
+
+    #[test]
+    fn issue_275_wgpu_uses_full_extent_and_paints_the_scrolled_window() {
+        use std::{cell::Cell, num::NonZeroU32, rc::Rc};
+
+        let built = Rc::new(Cell::new(0));
+        let counter = Rc::clone(&built);
+        let mut core = CoreMikui::new().child(
+            ScrollArea::windowed(10_000, NonZeroU32::new(24).unwrap(), move |index| {
+                counter.set(counter.get() + 1);
+                CoreText::new(format!("Row {index}"))
+            })
+            .class("w-80 h-24 p-1"),
+        );
+        let tree = core.tree_mut();
+        let area = tree.get(tree.root()).unwrap().children[0];
+        let theme = WgpuTheme::default();
+        let text = BitmapTextSystem::new();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut cache = WalkCache::new();
+        let mut walk = |tree: &mut AppTree, offset| {
+            let offsets = HashMap::from([(area, offset)]);
+            let options = WalkOptions {
+                viewport: Size::new(320.0, 120.0),
+                theme,
+                text_system: &text,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &offsets,
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
+            };
+            walk_app_tree_windowed(tree, &registry, &options, Some(&mut cache))
+                .unwrap()
+                .0
+        };
+
+        let top = walk(tree, 0.0);
+        let first = built.get();
+        let bottom = walk(tree, f32::MAX);
+        let mounted = tree.mounted_windowed_rows(area);
+        assert!(first <= 7 && mounted.len() <= 7);
+        assert_eq!(built.get(), first + mounted.len());
+        assert_eq!(top.scroll_content_lens[&area], 240_008.0);
+        assert_eq!(bottom.scroll_content_lens[&area], 240_008.0);
+        let viewport = bottom.scroll_viewports[&area].rect;
+        assert_eq!(
+            bottom.scroll_offsets[&area],
+            240_008.0 - viewport.size.height
+        );
+        let (index, row) = mounted.last().copied().unwrap();
+        assert_eq!(index, 9_999);
+        let row_rect = bottom
+            .layouts
+            .iter()
+            .find(|layout| layout.node == row)
+            .unwrap()
+            .rect;
+        assert_eq!(row_rect.height_end(), viewport.height_end() - 4.0);
+        assert!(text_primitives(&bottom.scene).len() <= 7);
+        assert!(!text_primitives(&bottom.scene).is_empty());
+        println!(
+            "#275 wgpu count=10000 extent=240008 first_window={first} end_window={}",
+            mounted.len()
+        );
+    }
+
+    #[test]
+    fn windowed_walk_paints_preedit_and_drops_it_when_the_row_is_evicted() {
+        let mut core = CoreMikui::new().child(
+            ScrollArea::windowed(100, std::num::NonZeroU32::new(32).unwrap(), |_| {
+                mikui_core::components::TextField::new("").placeholder("Email")
+            })
+            .class("w-80 h-24"),
+        );
+        let tree = core.tree_mut();
+        let area = tree.get(tree.root()).unwrap().children[0];
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text = BitmapTextSystem::new();
+        let mut cache = WalkCache::new();
+        let mut preedit = crate::text_edit::TextEditState::new("");
+        preedit.set_composing("日本", Some(6));
+        let mut paint = |tree: &mut AppTree, offset, field| {
+            let offsets = HashMap::from([(area, offset)]);
+            let options = WalkOptions {
+                viewport: Size::new(320.0, 120.0),
+                theme: WgpuTheme::default(),
+                text_system: &text,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &offsets,
+                hovered_node: None,
+                armed_node: None,
+                focused_node: field,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
+            };
+            walk_app_tree_windowed_with_preedit(
+                tree,
+                &registry,
+                &options,
+                Some(&mut cache),
+                false,
+                field.map(|node| PreeditPaint {
+                    node,
+                    state: &preedit,
+                    show_caret: true,
+                }),
+            )
+            .unwrap()
+            .0
+        };
+
+        paint(tree, 0.0, None);
+        let row = tree.mounted_windowed_rows(area)[0].1;
+        let field = tree.get(row).unwrap().children[0];
+        tree.focus_text_field(field);
+        let composing = paint(tree, 0.0, Some(field));
+        assert!(text_primitives(&composing.scene)
+            .iter()
+            .any(|text| text.content == "日本"));
+        assert_eq!(
+            text_primitives(&composing.scene)
+                .iter()
+                .filter(|text| text.content == "Email")
+                .count(),
+            tree.mounted_windowed_rows(area).len() - 1,
+        );
+
+        let scrolled = paint(tree, f32::MAX, Some(field));
+        assert!(tree.get(field).is_none());
+        assert!(tree.focused_text_field().is_none());
+        assert!(!text_primitives(&scrolled.scene)
+            .iter()
+            .any(|text| text.content == "日本"));
+        assert!(text_primitives(&scrolled.scene)
+            .iter()
+            .any(|text| text.content == "Email"));
     }
 
     fn text_primitives(scene: &Scene) -> Vec<&PrimitiveText> {
@@ -11731,8 +12149,15 @@ mod tests {
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
         };
-        let (out, _) = walk_app_tree_inner(disabled.tree(), &registry, &options, None, true, None)
-            .expect("walk");
+        let (out, _) = walk_app_tree_inner(
+            WalkTree::Read(disabled.tree()),
+            &registry,
+            &options,
+            None,
+            true,
+            None,
+        )
+        .expect("walk");
 
         let primitives = &out.scene.primitives;
         let push_at = primitives
@@ -11832,8 +12257,15 @@ mod tests {
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
         };
-        let (out, _) = walk_app_tree_inner(disabled.tree(), &registry, &options, None, true, None)
-            .expect("walk");
+        let (out, _) = walk_app_tree_inner(
+            WalkTree::Read(disabled.tree()),
+            &registry,
+            &options,
+            None,
+            true,
+            None,
+        )
+        .expect("walk");
 
         let primitives = &out.scene.primitives;
         let push_at = primitives

@@ -91,3 +91,6 @@ pub use tree::{
     AppTree, AspectRatioValue, ButtonProps, ImageProps, ImageSource, Node, NodeId, NodeKind,
     TextFieldProps, TextProps, TextureHandle, Transform, ViewProps,
 };
+
+pub mod windowed;
+pub use windowed::WindowedRows;

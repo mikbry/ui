@@ -13,6 +13,7 @@
 //! use mikui_runtime::AppTree;
 //! use wasm_bindgen::JsValue;
 //! use web_sys::{Document, Element};
+
 //!
 //! struct Card;
 //! impl CustomWebRenderable for Card {
@@ -45,6 +46,9 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, Node};
 
+mod windowed;
+pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
+
 /// `window().inner_width()` fallback for #274 review round 8's Table
 /// column-width negotiation (see the `NodeKind::Table` branch below) —
 /// only reached if the browser's own `innerWidth` is somehow missing or
@@ -67,7 +71,7 @@ pub trait CustomWebRenderable: 'static {
     ) -> Result<Element, JsValue>;
 }
 
-type CustomRenderFn = Box<
+type CustomRenderFn = Rc<
     dyn Fn(
         &Document,
         &serde_json::Value,
@@ -81,6 +85,7 @@ type CustomRenderFn = Box<
 /// Built-in node kinds bypass this registry; only `NodeKind::Custom` nodes
 /// look up their renderer here. Unknown types either hit the configured
 /// fallback or surface a `JsValue` error.
+#[derive(Clone)]
 pub struct WebRendererRegistry {
     custom: HashMap<String, CustomRenderFn>,
     fallback: Option<CustomRenderFn>,
@@ -106,7 +111,7 @@ impl WebRendererRegistry {
         let type_name = component.type_name().to_string();
         self.custom.insert(
             type_name,
-            Box::new(move |document, props, registry, tree| {
+            Rc::new(move |document, props, registry, tree| {
                 component.render_custom(document, props, registry, tree)
             }),
         );
@@ -125,7 +130,7 @@ impl WebRendererRegistry {
             ) -> Result<Element, JsValue>
             + 'static,
     {
-        self.fallback = Some(Box::new(f));
+        self.fallback = Some(Rc::new(f));
         self
     }
 
@@ -166,7 +171,8 @@ impl Default for WebRendererRegistry {
 }
 
 /// Render the [`AppTree`] under `document`, returning the wrapper element
-/// containing all top-level children of the runtime root.
+/// containing all top-level children of the runtime root. To discard a
+/// detached wrapper, call [`dispose_windowed_collections`] before dropping it.
 ///
 /// #581 review round 11: a caller that attaches the returned `wrapper`
 /// to the live document itself, rather than going through
@@ -180,6 +186,16 @@ impl Default for WebRendererRegistry {
 /// The renderer installs capture-phase Tab reconciliation on the document
 /// so later host CSS changes are reflected before sequential focus moves.
 pub fn render_tree(
+    tree: &AppTree,
+    document: &Document,
+    registry: &WebRendererRegistry,
+    wrapper_class: &str,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    windowed::render_scope(|| render_tree_inner(tree, document, registry, wrapper_class, owner))
+}
+
+fn render_tree_inner(
     tree: &AppTree,
     document: &Document,
     registry: &WebRendererRegistry,
@@ -221,7 +237,12 @@ pub fn render_tree(
     for (id, table) in tables {
         observe_table_resize(owner, id, &table, document);
     }
-    if wrapper.query_selector(TABS_PANEL_SELECTOR)?.is_some() {
+    install_tabs_keydown(document, &wrapper)?;
+    Ok(wrapper)
+}
+
+fn install_tabs_keydown(document: &Document, root: &Element) -> Result<(), JsValue> {
+    if root.query_selector(TABS_PANEL_SELECTOR)?.is_some() {
         TABS_KEYDOWN.with(|listener| {
             // The browser de-duplicates the same callback on this document.
             document.add_event_listener_with_callback_and_bool(
@@ -231,7 +252,7 @@ pub fn render_tree(
             )
         })?;
     }
-    Ok(wrapper)
+    Ok(())
 }
 
 fn render_inline_text(
@@ -432,9 +453,13 @@ fn render_node(
                 format!("scroll-area {}", node.class.raw())
             };
             el.set_class_name(&class);
-            for child_id in &node.children {
-                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
-                el.append_child(&child)?;
+            if tree.windowed_rows(id).is_some() {
+                windowed::observe(&el, id, document, registry, owner)?;
+            } else {
+                for child_id in &node.children {
+                    let child = render_node(tree, *child_id, document, registry, owner, tables)?;
+                    el.append_child(&child)?;
+                }
             }
             el
         }
@@ -1931,7 +1956,7 @@ fn render_breadcrumb(
                     fire_action(&owner, action_idx, action_gen);
                 }) as Box<dyn FnMut(_)>);
                 link.set_onclick(Some(onclick.as_ref().unchecked_ref()));
-                onclick.forget();
+                windowed::keep_listener(onclick);
             }
             li.append_child(&link)?;
         }
@@ -2055,7 +2080,7 @@ fn render_toggle(
             sync_toggle(&owner, node_index, node_generation);
         }) as Box<dyn FnMut(_)>);
         input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
-        onchange.forget();
+        windowed::keep_listener(onchange);
     }
 
     wrapper.append_child(&input)?;
@@ -2151,7 +2176,7 @@ fn render_checkbox(
             sync_checkbox(&owner, node_index, node_generation);
         }) as Box<dyn FnMut(_)>);
         input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
-        onchange.forget();
+        windowed::keep_listener(onchange);
     }
 
     Ok(input.into())
@@ -2269,7 +2294,7 @@ fn render_slider(
             );
         }) as Box<dyn FnMut(_)>);
         input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
-        oninput.forget();
+        windowed::keep_listener(oninput);
 
         // With `step="any"` always in effect now (see above), the
         // browser's own arrow/Home/End/PageUp/PageDown handling no longer
@@ -2323,7 +2348,7 @@ fn render_slider(
             input.set_value(&new_value.to_string());
         }) as Box<dyn FnMut(_)>);
         input.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
-        onkeydown.forget();
+        windowed::keep_listener(onkeydown);
     }
 
     Ok(input.into())
@@ -2450,7 +2475,7 @@ fn render_segmented_select(
                 }
             }) as Box<dyn FnMut(_)>);
             button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
-            onclick.forget();
+            windowed::keep_listener(onclick);
         }
     }
 
@@ -2563,7 +2588,7 @@ fn render_radio_group(
                 sync_radio_group(&owner, node_index, node_generation, option_index);
             }) as Box<dyn FnMut(_)>);
             input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
-            onchange.forget();
+            windowed::keep_listener(onchange);
         }
 
         label.append_child(&input)?;
@@ -2736,7 +2761,7 @@ fn render_tabs(
                 apply_tabs_selection(&group_click, &buttons_click, new_selected);
             }) as Box<dyn FnMut(_)>);
             button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
-            onclick.forget();
+            windowed::keep_listener(onclick);
 
             let owner_key = Rc::clone(owner);
             let buttons_key = Rc::clone(&buttons);
@@ -2763,7 +2788,7 @@ fn render_tabs(
                 }
             }) as Box<dyn FnMut(_)>);
             button.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
-            onkeydown.forget();
+            windowed::keep_listener(onkeydown);
         }
     }
 
@@ -3375,7 +3400,7 @@ fn render_select(
             sync_select(&owner, node_index, node_generation, index);
         }) as Box<dyn FnMut(_)>);
         select.set_onchange(Some(onchange.as_ref().unchecked_ref()));
-        onchange.forget();
+        windowed::keep_listener(onchange);
     }
 
     Ok(select.into())
@@ -3483,14 +3508,14 @@ fn render_textarea(
             sync_textarea(&owner_for_input, node_idx, node_gen, &textarea_for_input);
         }) as Box<dyn FnMut(_)>);
         textarea.set_oninput(Some(oninput.as_ref().unchecked_ref()));
-        oninput.forget();
+        windowed::keep_listener(oninput);
 
         let owner_for_focus = Rc::clone(owner);
         let onfocus = Closure::wrap(Box::new(move |_event: web_sys::Event| {
             focus_text_field(&owner_for_focus, node_idx, node_gen);
         }) as Box<dyn FnMut(_)>);
         textarea.set_onfocus(Some(onfocus.as_ref().unchecked_ref()));
-        onfocus.forget();
+        windowed::keep_listener(onfocus);
 
         let owner_for_blur = Rc::clone(owner);
         let textarea_for_blur = textarea.clone();
@@ -3499,7 +3524,7 @@ fn render_textarea(
             blur_text_field(&owner_for_blur);
         }) as Box<dyn FnMut(_)>);
         textarea.set_onblur(Some(onblur.as_ref().unchecked_ref()));
-        onblur.forget();
+        windowed::keep_listener(onblur);
 
         let owner_for_selection = Rc::clone(owner);
         let textarea_for_selection = textarea.clone();
@@ -3515,7 +3540,7 @@ fn render_textarea(
             "selectionchange",
             onselectionchange.as_ref().unchecked_ref(),
         )?;
-        onselectionchange.forget();
+        windowed::keep_listener(onselectionchange);
 
         let owner_for_keyup = Rc::clone(owner);
         let textarea_for_keyup = textarea.clone();
@@ -3523,7 +3548,7 @@ fn render_textarea(
             sync_textarea(&owner_for_keyup, node_idx, node_gen, &textarea_for_keyup);
         }) as Box<dyn FnMut(_)>);
         textarea.set_onkeyup(Some(onkeyup.as_ref().unchecked_ref()));
-        onkeyup.forget();
+        windowed::keep_listener(onkeyup);
 
         let owner_for_mouseup = Rc::clone(owner);
         let textarea_for_mouseup = textarea.clone();
@@ -3536,7 +3561,7 @@ fn render_textarea(
             );
         }) as Box<dyn FnMut(_)>);
         textarea.set_onmouseup(Some(onmouseup.as_ref().unchecked_ref()));
-        onmouseup.forget();
+        windowed::keep_listener(onmouseup);
     }
 
     Ok(textarea.into())
@@ -3765,7 +3790,7 @@ fn render_command_query(
             sync_command_visibility(&owner_for_input.borrow(), id, &input, true);
         }) as Box<dyn FnMut(_)>);
         input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
-        oninput.forget();
+        windowed::keep_listener(oninput);
 
         // `ArrowUp`/`ArrowDown` move the highlighted item instead of the
         // native caret (same `preventDefault` convention `render_slider`'s
@@ -3819,7 +3844,7 @@ fn render_command_query(
             event.prevent_default();
         }) as Box<dyn FnMut(_)>);
         input.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
-        onkeydown.forget();
+        windowed::keep_listener(onkeydown);
 
         // #582 review: `wgpu`/`console` show the highlight the instant
         // the query box is focused/edited (`ctx.focused_node == Some(..)`,
@@ -3840,7 +3865,7 @@ fn render_command_query(
             sync_command_visibility(&owner_for_focus.borrow(), id, &input, true);
         }) as Box<dyn FnMut(_)>);
         input.set_onfocus(Some(onfocus.as_ref().unchecked_ref()));
-        onfocus.forget();
+        windowed::keep_listener(onfocus);
 
         let owner_for_blur = Rc::clone(owner);
         let onblur = Closure::wrap(Box::new(move |event: web_sys::Event| {
@@ -3854,7 +3879,7 @@ fn render_command_query(
             sync_command_visibility(&owner_for_blur.borrow(), id, &input, false);
         }) as Box<dyn FnMut(_)>);
         input.set_onblur(Some(onblur.as_ref().unchecked_ref()));
-        onblur.forget();
+        windowed::keep_listener(onblur);
     }
 
     Ok(input.into())
@@ -4072,11 +4097,12 @@ fn reconcile_context_menu_highlight_with_focus(
 /// standard self-cleaning signal for exactly this: once `anchor` is no
 /// longer in the document, the next time this event fires anywhere,
 /// the listener removes itself instead of running `handler`. (Plain
-/// button-local listeners elsewhere in this file don't need this: the
-/// browser's own GC reclaims a detached button's local listeners along
-/// with the button once nothing else references it — it's only a
-/// *document*-level listener, which outlives every button by
-/// definition, that needs to detach itself explicitly.)
+/// eager button-local listeners retain their existing page lifetime).
+/// Lazy rows additionally register immediate removal with their owned
+/// cleanup: disposal must release the captured tree without waiting for
+/// another document event. Local control closures use `keep_listener`
+/// for the same row lifetime, since forgotten Rust closures can retain
+/// their element and tree even after the DOM has been detached.
 fn add_self_detaching_document_listener<E, F>(
     document: &Document,
     event_name: &'static str,
@@ -4141,6 +4167,16 @@ where
         capture,
     )?;
     *slot.borrow_mut() = Some(closure);
+    let document = document.clone();
+    windowed::on_row_dispose(move || {
+        if let Some(closure) = slot.borrow_mut().take() {
+            let _ = document.remove_event_listener_with_callback_and_bool(
+                event_name,
+                closure.as_ref().unchecked_ref(),
+                capture,
+            );
+        }
+    });
     Ok(())
 }
 
@@ -4237,7 +4273,7 @@ fn render_context_menu_trigger(
             "contextmenu",
             oncontextmenu.as_ref().unchecked_ref(),
         )?;
-        oncontextmenu.forget();
+        windowed::keep_listener(oncontextmenu);
 
         // Only opens a closed menu — review (request-changes): once the
         // menu is open, ArrowUp/ArrowDown/Enter/Escape are all handled
@@ -4287,7 +4323,7 @@ fn render_context_menu_trigger(
             event.stop_propagation();
         }) as Box<dyn FnMut(_)>);
         button.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
-        onkeydown.forget();
+        windowed::keep_listener(onkeydown);
 
         for capture in [true, false] {
             let owner_for_doc_click = Rc::clone(owner);
@@ -4788,7 +4824,7 @@ fn render_alert_dialog_trigger(
             }
         }) as Box<dyn FnMut(_)>);
         button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
-        onclick.forget();
+        windowed::keep_listener(onclick);
 
         // Swallows an outside press before the browser's own default
         // mousedown action (shifting DOM focus to the target) ever
@@ -4949,7 +4985,7 @@ fn render_alert_dialog_trigger(
         let owner_for_doc_keydown = Rc::clone(owner);
         let button_for_doc_keydown = button.clone();
         let document_for_keydown = document.clone();
-        add_self_detaching_document_listener::<web_sys::KeyboardEvent, _>(
+        add_self_detaching_capturing_document_listener::<web_sys::KeyboardEvent, _>(
             document,
             "keydown",
             button.clone().into(),
@@ -4963,6 +4999,8 @@ fn render_alert_dialog_trigger(
                 }
                 match event.key().as_str() {
                     "Escape" => {
+                        event.prevent_default();
+                        event.stop_propagation();
                         mikui_core::components::alert_dialog::close_alert_dialog(
                             &mut owner_for_doc_keydown.borrow_mut(),
                             id,
@@ -4979,6 +5017,7 @@ fn render_alert_dialog_trigger(
                             alert_dialog_buttons(&button_for_doc_keydown)
                         {
                             event.prevent_default();
+                            event.stop_propagation();
                             let active = document_for_keydown.active_element();
                             let cancel_el: &web_sys::HtmlElement = &cancel;
                             let on_cancel =
@@ -5358,7 +5397,7 @@ fn render_disclosure_trigger(
             sync_disclosure_group(&owner_for_click.borrow(), id, &button_for_click);
         }) as Box<dyn FnMut(_)>);
         button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
-        onclick.forget();
+        windowed::keep_listener(onclick);
     }
 
     Ok(button.into())
@@ -5427,12 +5466,22 @@ fn render_hover_card_trigger(
             let node_index = id.index();
             let node_generation = id.generation();
             let state = Rc::new(RefCell::new(HoverCardInteraction::new()));
+            let state_for_dispose = Rc::clone(&state);
+            let window_for_dispose = window.clone();
+            windowed::on_row_dispose(move || {
+                let mut state = state_for_dispose.borrow_mut();
+                cancel_hover_card_timer(&mut state.open_timer, &window_for_dispose);
+                cancel_hover_card_timer(&mut state.close_timer, &window_for_dispose);
+            });
 
             // Lazily attaches the content sibling's own mouseenter/
             // mouseleave the first time any trigger event fires — see
             // `HoverCardInteraction::content_listeners_attached`'s own
             // doc for why this can't happen eagerly, at render time.
             let attach_content_listeners = {
+                // Kept by the trigger's row/scope-owned closures, independently
+                // of the render-time listener capture stack.
+                let listeners = windowed::DeferredListeners::default();
                 let state = Rc::clone(&state);
                 let window = window.clone();
                 let owner = Rc::clone(owner);
@@ -5467,7 +5516,7 @@ fn render_hover_card_trigger(
                         "mouseenter",
                         onenter.as_ref().unchecked_ref(),
                     );
-                    onenter.forget();
+                    listeners.keep(&content, "mouseenter", onenter);
 
                     let state_for_leave = Rc::clone(&state);
                     let window_for_leave = window.clone();
@@ -5490,7 +5539,7 @@ fn render_hover_card_trigger(
                         "mouseleave",
                         onleave.as_ref().unchecked_ref(),
                     );
-                    onleave.forget();
+                    listeners.keep(&content, "mouseleave", onleave);
                 }
             };
 
@@ -5517,7 +5566,7 @@ fn render_hover_card_trigger(
                 "mouseenter",
                 ontriggerenter.as_ref().unchecked_ref(),
             )?;
-            ontriggerenter.forget();
+            windowed::keep_event_listener(&button, "mouseenter", ontriggerenter);
 
             let state_for_trigger_leave = Rc::clone(&state);
             let window_for_trigger_leave = window.clone();
@@ -5540,7 +5589,7 @@ fn render_hover_card_trigger(
                 "mouseleave",
                 ontriggerleave.as_ref().unchecked_ref(),
             )?;
-            ontriggerleave.forget();
+            windowed::keep_event_listener(&button, "mouseleave", ontriggerleave);
 
             let state_for_focusin = Rc::clone(&state);
             let window_for_focusin = window.clone();
@@ -5563,7 +5612,7 @@ fn render_hover_card_trigger(
             }) as Box<dyn FnMut(_)>);
             button
                 .add_event_listener_with_callback("focusin", onfocusin.as_ref().unchecked_ref())?;
-            onfocusin.forget();
+            windowed::keep_event_listener(&button, "focusin", onfocusin);
 
             let state_for_focusout = Rc::clone(&state);
             let window_for_focusout = window.clone();
@@ -5586,7 +5635,7 @@ fn render_hover_card_trigger(
                 "focusout",
                 onfocusout.as_ref().unchecked_ref(),
             )?;
-            onfocusout.forget();
+            windowed::keep_event_listener(&button, "focusout", onfocusout);
 
             // Review (#672 round 2): Escape must close the card even
             // while focus sits elsewhere entirely (`document.body`,
@@ -5740,7 +5789,7 @@ fn render_input_otp(
             set_active_input_otp_slot(&slots, chars.len());
         }) as Box<dyn FnMut(_)>);
         input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
-        oninput.forget();
+        windowed::keep_listener(oninput);
     }
 
     wrapper.append_child(&input)?;
@@ -5845,7 +5894,7 @@ fn render_button(
                 .dyn_ref::<web_sys::HtmlElement>()
                 .unwrap()
                 .set_onclick(Some(onclick.as_ref().unchecked_ref()));
-            onclick.forget();
+            windowed::keep_listener(onclick);
         }
     }
 
@@ -5867,11 +5916,9 @@ fn render_button(
 ///
 /// ## If the mount has been dropped
 ///
-/// `render_button` always `Closure::forget()`s the onclick handler, which
-/// deliberately leaks it for the life of the page — so as long as *any* of
-/// a mount's buttons remain wired up, `owner` keeps that mount's tree
-/// alive, and there is no path through this API where `owner` itself can
-/// go stale. The staleness that can happen instead is per-action: `id`'s
+/// Eager button handlers keep their owning tree alive for the life of
+/// the page. Windowed buttons release their handlers with their row.
+/// The `ActionId` can go stale independently of the closure. Its
 /// generation stops matching the tree's slot once the action has been
 /// removed (`ActionRegistry::remove`, e.g. via `AppTree::remove_node`) —
 /// expected when a button's DOM node outlives its tree-side removal because
@@ -6085,14 +6132,14 @@ fn render_text_field(
             sync_text_field_event(&owner_for_input, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
         input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
-        oninput.forget();
+        windowed::keep_listener(oninput);
 
         let owner_for_focus = Rc::clone(owner);
         let onfocus = Closure::wrap(Box::new(move |_event: web_sys::Event| {
             focus_text_field(&owner_for_focus, node_idx, node_gen);
         }) as Box<dyn FnMut(_)>);
         input.set_onfocus(Some(onfocus.as_ref().unchecked_ref()));
-        onfocus.forget();
+        windowed::keep_listener(onfocus);
 
         let owner_for_blur = Rc::clone(owner);
         let onblur = Closure::wrap(Box::new(move |event: web_sys::Event| {
@@ -6100,7 +6147,7 @@ fn render_text_field(
             blur_text_field(&owner_for_blur);
         }) as Box<dyn FnMut(_)>);
         input.set_onblur(Some(onblur.as_ref().unchecked_ref()));
-        onblur.forget();
+        windowed::keep_listener(onblur);
 
         // #329: `input`/`blur` only fire on a value change, so a
         // selection-only change (arrow-key caret movement, a mouse-driven
@@ -6123,21 +6170,21 @@ fn render_text_field(
             "selectionchange",
             onselectionchange.as_ref().unchecked_ref(),
         )?;
-        onselectionchange.forget();
+        windowed::keep_listener(onselectionchange);
 
         let owner_for_keyup = Rc::clone(owner);
         let onkeyup = Closure::wrap(Box::new(move |event: web_sys::Event| {
             sync_text_field_event(&owner_for_keyup, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
         input.set_onkeyup(Some(onkeyup.as_ref().unchecked_ref()));
-        onkeyup.forget();
+        windowed::keep_listener(onkeyup);
 
         let owner_for_mouseup = Rc::clone(owner);
         let onmouseup = Closure::wrap(Box::new(move |event: web_sys::Event| {
             sync_text_field_event(&owner_for_mouseup, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
         input.set_onmouseup(Some(onmouseup.as_ref().unchecked_ref()));
-        onmouseup.forget();
+        windowed::keep_listener(onmouseup);
     }
 
     Ok(input.into())
