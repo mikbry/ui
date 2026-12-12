@@ -1,0 +1,529 @@
+{
+  "checks": "PASS",
+  "browser": {
+    "protocolVersion": "1.3",
+    "product": "Chrome/158.0.8127.108",
+    "revision": "@5ff9b21a37fbc784561076fb23670ae4694bb605",
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "jsVersion": "15.8.62.84",
+    "binary": {
+      "name": "Google Chrome",
+      "sha256": "ba5c0957218608175ae9a97f6641b9ba6228cda4c32145e79b07a4a511ba3065"
+    },
+    "delivery": "loopback HTTP",
+    "launchFlags": [
+      "--headless=new",
+      "--disable-gpu"
+    ]
+  },
+  "artifacts": {
+    "target/sheet-dom-pkg/sheet_dom_bg.wasm": "8c8484d0432ec123eeb4a40eaaf238e72438633c266fb7eb2044c85b9bb2fe07",
+    "target/sheet-reference/reference.js": "c221084727daae77419d37bb5bc952808ed8927b8624fd0baf7822fdedf449a5",
+    "target/sheet-reference/reference.css": "247c96e252b008ff7351c889cd4d0460071236ac6ea932777b9a04c1d3c42913",
+    "target/sheet-reference/tokens.css": "808b7976cf0fb46276c93adf4682b953b2cb1b8eacc5092c49b4f4cc68d63403",
+    "examples/sheet-dom/index.html": "82f2c5be9d388d982fbfdbf16babe3dd1efaa155d1ce6f61858996bc4b15b11a",
+    "examples/sheet-dom/src/lib.rs": "c6e0904da1e1acbfb7b4132cf0e72597c04267cb96d7c06b9fe5d1b64527d8de",
+    "crates/web/src/sheet.rs": "001f016faf6ac076bc359ea3bb6311807ec14e9068fb26fac2dd5d098f2c23fe",
+    "examples/sheet-dom/check.mjs": "94ccc635b40e76867c2811fe838d9d06aa595ecb18f018e65eadde69f7ae7f07",
+    "examples/sheet-dom/measure-parity.mjs": "005bc99a1315d262398b59cafb1ffd3e9a91ccec3b1f45783a24bcce395a5cac",
+    "examples/sheet-dom/inline-resources.mjs": "73b55185645e4312c920c5c4922d5c205b6345d5e6ff831e682fbd61abf1eb50"
+  },
+  "cases": [
+    {
+      "side": "right",
+      "theme": "light",
+      "width": 800,
+      "height": 600,
+      "delta": {
+        "panel": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "close": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "scrollTop": 400,
+        "pixels": {
+          "panel": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scrim": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "border": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "focusRing": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "closeCrop": {
+          "maxChannelDelta": 0,
+          "changedPixels": 0,
+          "changedOutsideRingCorners": 0
+        }
+      },
+      "inputs": {
+        "mikui": {
+          "count": 27,
+          "allTrusted": true
+        },
+        "shadcn": {
+          "count": 33,
+          "allTrusted": true
+        }
+      }
+    },
+    {
+      "side": "left",
+      "theme": "light",
+      "width": 800,
+      "height": 600,
+      "delta": {
+        "panel": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "close": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "scrollTop": 400,
+        "pixels": {
+          "panel": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scrim": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "border": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "focusRing": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "closeCrop": {
+          "maxChannelDelta": 0,
+          "changedPixels": 0,
+          "changedOutsideRingCorners": 0
+        }
+      },
+      "inputs": {
+        "mikui": {
+          "count": 28,
+          "allTrusted": true
+        },
+        "shadcn": {
+          "count": 33,
+          "allTrusted": true
+        }
+      }
+    },
+    {
+      "side": "right",
+      "theme": "dark",
+      "width": 800,
+      "height": 600,
+      "delta": {
+        "panel": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "close": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "scrollTop": 400,
+        "pixels": {
+          "panel": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scrim": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "border": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "focusRing": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "closeCrop": {
+          "maxChannelDelta": 0,
+          "changedPixels": 0,
+          "changedOutsideRingCorners": 0
+        }
+      },
+      "inputs": {
+        "mikui": {
+          "count": 27,
+          "allTrusted": true
+        },
+        "shadcn": {
+          "count": 33,
+          "allTrusted": true
+        }
+      }
+    },
+    {
+      "side": "left",
+      "theme": "dark",
+      "width": 800,
+      "height": 600,
+      "delta": {
+        "panel": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "close": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "scrollTop": 400,
+        "pixels": {
+          "panel": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scrim": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "border": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "focusRing": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "closeCrop": {
+          "maxChannelDelta": 0,
+          "changedPixels": 0,
+          "changedOutsideRingCorners": 0
+        }
+      },
+      "inputs": {
+        "mikui": {
+          "count": 28,
+          "allTrusted": true
+        },
+        "shadcn": {
+          "count": 33,
+          "allTrusted": true
+        }
+      }
+    },
+    {
+      "side": "right",
+      "theme": "light",
+      "width": 360,
+      "height": 480,
+      "delta": {
+        "panel": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "close": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "scrollTop": 400,
+        "pixels": {
+          "panel": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scrim": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "border": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "focusRing": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "closeCrop": {
+          "maxChannelDelta": 7,
+          "changedPixels": 2,
+          "changedOutsideRingCorners": 0
+        }
+      },
+      "inputs": {
+        "mikui": {
+          "count": 27,
+          "allTrusted": true
+        },
+        "shadcn": {
+          "count": 33,
+          "allTrusted": true
+        }
+      }
+    },
+    {
+      "side": "left",
+      "theme": "light",
+      "width": 360,
+      "height": 480,
+      "delta": {
+        "panel": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "close": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "scrollTop": 400,
+        "pixels": {
+          "panel": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scrim": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "border": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "focusRing": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "closeCrop": {
+          "maxChannelDelta": 8,
+          "changedPixels": 5,
+          "changedOutsideRingCorners": 0
+        }
+      },
+      "inputs": {
+        "mikui": {
+          "count": 28,
+          "allTrusted": true
+        },
+        "shadcn": {
+          "count": 33,
+          "allTrusted": true
+        }
+      }
+    },
+    {
+      "side": "right",
+      "theme": "dark",
+      "width": 360,
+      "height": 480,
+      "delta": {
+        "panel": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "close": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "scrollTop": 400,
+        "pixels": {
+          "panel": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scrim": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "border": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "focusRing": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "closeCrop": {
+          "maxChannelDelta": 8,
+          "changedPixels": 2,
+          "changedOutsideRingCorners": 0
+        }
+      },
+      "inputs": {
+        "mikui": {
+          "count": 27,
+          "allTrusted": true
+        },
+        "shadcn": {
+          "count": 33,
+          "allTrusted": true
+        }
+      }
+    },
+    {
+      "side": "left",
+      "theme": "dark",
+      "width": 360,
+      "height": 480,
+      "delta": {
+        "panel": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "close": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "scrollTop": 400,
+        "pixels": {
+          "panel": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scrim": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "border": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "focusRing": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "closeCrop": {
+          "maxChannelDelta": 9,
+          "changedPixels": 5,
+          "changedOutsideRingCorners": 0
+        }
+      },
+      "inputs": {
+        "mikui": {
+          "count": 28,
+          "allTrusted": true
+        },
+        "shadcn": {
+          "count": 33,
+          "allTrusted": true
+        }
+      }
+    }
+  ]
+}
