@@ -26,7 +26,7 @@ struct ScissorOrigin {
     x: u32,
     y: u32,
     opacity: f32,
-    rgb_quantization_scale: f32,
+    unorm_scale: f32,
 }
 
 /// The MSAA backdrop snapshot's own scratch texture, grown (never shrunk)
@@ -594,7 +594,7 @@ impl DisabledLayerCompositor {
             x,
             y,
             opacity,
-            rgb_quantization_scale: match self.format {
+            unorm_scale: match self.format {
                 wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm => 255.0,
                 _ => 0.0,
             },
@@ -2038,8 +2038,38 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
             color: [f32; 4],
             load: bool,
         ) {
+            draw_msaa_samples(
+                device,
+                queue,
+                format,
+                view,
+                sample_count,
+                [None, None, Some(color), Some(color)],
+                load,
+            );
+        }
+
+        fn draw_msaa_samples(
+            device: &wgpu::Device,
+            queue: &wgpu::Queue,
+            format: wgpu::TextureFormat,
+            view: &wgpu::TextureView,
+            sample_count: u32,
+            colors: [Option<[f32; 4]>; 4],
+            load: bool,
+        ) {
+            let cases: String = colors
+                .into_iter()
+                .enumerate()
+                .filter_map(|(sample, color)| {
+                    let [r, g, b, a] = color?;
+                    Some(format!(
+                        "case {sample}u: {{ return vec4<f32>({r}, {g}, {b}, {a}); }}\n"
+                    ))
+                })
+                .collect();
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("disabled_layer MSAA test samples-2-3-only shader"),
+                label: Some("disabled layer test MSAA sample colors"),
                 source: wgpu::ShaderSource::Wgsl(
                     format!(
                         r#"
@@ -2060,25 +2090,26 @@ fn vs_fullscreen(@builtin(vertex_index) vi: u32) -> VsOut {{
 }}
 
 @fragment
-fn fs_samples_2_3_only(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> {{
-    if (idx == 2u || idx == 3u) {{
-        return vec4<f32>({}, {}, {}, {});
+fn fs_sample_color(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> {{
+    switch idx {{
+        {cases}
+        default: {{}}
     }}
     discard;
+    return vec4<f32>(0.0);
 }}
 "#,
-                        color[0], color[1], color[2], color[3]
                     )
                     .into(),
                 ),
             });
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("disabled_layer MSAA test samples-2-3-only layout"),
+                label: Some("disabled layer test MSAA sample colors"),
                 bind_group_layouts: &[],
                 immediate_size: 0,
             });
             let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("disabled_layer MSAA test samples-2-3-only pipeline"),
+                label: Some("disabled layer test MSAA sample colors"),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
@@ -2095,7 +2126,7 @@ fn fs_samples_2_3_only(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some("fs_samples_2_3_only"),
+                    entry_point: Some("fs_sample_color"),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
@@ -2108,11 +2139,11 @@ fn fs_samples_2_3_only(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32
             });
 
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("disabled_layer MSAA test samples-2-3-only encoder"),
+                label: Some("disabled layer test MSAA sample colors"),
             });
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("disabled_layer MSAA test samples-2-3-only pass"),
+                    label: Some("disabled layer test MSAA sample colors"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                         view,
                         depth_slice: None,
@@ -3428,6 +3459,116 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
         }
 
         #[test]
+        fn translucent_msaa_layer_keeps_uniform_straight_color_through_rounding() {
+            const SIZE: u32 = 8;
+            const SAMPLES: u32 = 4;
+            let host = host(SIZE, SIZE);
+            let device = host.device();
+            let queue = host.queue();
+            let view = crate::render::create_msaa_color_view(device, SIZE, SIZE, SAMPLES).unwrap();
+            let scissor = (0, 0, SIZE, SIZE);
+            let mut compositor =
+                DisabledLayerCompositor::new(device, host.format(), SIZE, SIZE, SAMPLES);
+            compositor.ensure_layer_target(device);
+            compositor.ensure_backdrop_snapshot(device, scissor);
+
+            for (straight, backdrop, layer, opacity, expected_alpha, expected_pixel) in [
+                (
+                    [1.0, 1.0, 1.0],
+                    [9, 9, 9, 8],
+                    [22; 4],
+                    0.5,
+                    [20, 20, 20, 19],
+                    [20; 4],
+                ),
+                (
+                    [0.0, 1.0, 1.0],
+                    [8, 9, 8, 9],
+                    [22, 0, 22, 0],
+                    0.5,
+                    [19, 9, 19, 9],
+                    [0, 14, 14, 14],
+                ),
+                (
+                    [1.0, 0.5, 0.0],
+                    [2, 2, 4, 4],
+                    [22; 4],
+                    0.5,
+                    [13, 13, 15, 15],
+                    [14, 7, 0, 14],
+                ),
+                ([1.0, 0.0, 1.0], [0; 4], [3; 4], 0.25, [1; 4], [1, 0, 1, 1]),
+            ] {
+                let colors = |alphas: [u8; 4]| {
+                    alphas.map(|alpha| {
+                        let a = f32::from(alpha) / 255.0;
+                        let [r, g, b] = straight.map(|channel| channel * a);
+                        (alpha > 0).then_some([r, g, b, a])
+                    })
+                };
+                draw_msaa_samples(
+                    device,
+                    queue,
+                    host.format(),
+                    &view,
+                    SAMPLES,
+                    colors(backdrop),
+                    false,
+                );
+                draw_msaa_samples(
+                    device,
+                    queue,
+                    host.format(),
+                    compositor.layer_msaa_view().unwrap(),
+                    SAMPLES,
+                    colors(layer),
+                    false,
+                );
+                let before = read_samples(&host, &view, SAMPLES, 1.0);
+                for (sample, alpha) in before.iter().zip(backdrop) {
+                    assert_eq!(sample[3], alpha);
+                }
+
+                let mut encoder = device.create_command_encoder(&Default::default());
+                compositor.composite(
+                    device,
+                    &mut encoder,
+                    host.texture(),
+                    &view,
+                    scissor,
+                    opacity,
+                );
+                queue.submit(Some(encoder.finish()));
+
+                let after = read_samples(&host, &view, SAMPLES, 1.0);
+                for (i, &[r, g, b, a]) in after.iter().enumerate() {
+                    assert_eq!(a, expected_alpha[i], "{after:?}");
+                    if layer[i] == 0 {
+                        assert_eq!(after[i], before[i]);
+                    }
+                    for (byte, channel) in [r, g, b].into_iter().zip(straight) {
+                        assert!(byte <= a, "{after:?}");
+                        assert!(
+                            (f32::from(byte) - channel * f32::from(a)).abs() <= 0.5,
+                            "{after:?}"
+                        );
+                    }
+                }
+                // The fractional tint's half-byte ties must cancel across
+                // samples. Check the sum before hardware resolve can round it.
+                let alpha_sum: u32 = expected_alpha.into_iter().map(u32::from).sum();
+                for (i, channel) in straight.into_iter().enumerate() {
+                    let sum: u32 = after.iter().map(|sample| u32::from(sample[i])).sum();
+                    assert_eq!(sum as f32, channel * alpha_sum as f32, "{after:?}");
+                }
+                assert_eq!(
+                    resolve_and_read(device, queue, &view, host.format(), SIZE),
+                    expected_pixel,
+                );
+            }
+        }
+
+        #[test]
         fn translucent_msaa_layer_resolves_group_opacity_with_mixed_backdrop_alpha() {
             const SIZE: u32 = 8;
             const SAMPLES: u32 = 4;
@@ -3476,25 +3617,17 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
 
             // The resolved backdrop is black at alpha 271/510. The enabled
             // appearance is linear half-gray at alpha 1. At half opacity,
-            // mix those endpoints in premultiplied sRGB, then decode and
-            // premultiply by the mixed alpha, 781/1020.
-            let resolved = resolve_and_read(device, queue, &view, host.format(), SIZE);
-
-            // Write the reference covered alpha directly. The 135.5/255
-            // sample and its resolve can land on different sides of a
-            // UNORM8 rounding tie on different backends.
-            draw_touching_only_samples_two_and_three(
-                device,
-                queue,
-                host.format(),
-                &view,
-                SAMPLES,
-                [0.0, 0.0, 0.0, 135.5 / 255.0],
-                true,
+            // mix those endpoints in premultiplied sRGB at alpha 781/1020
+            // to get the straight color, then decode and premultiply by
+            // the stored alpha, 780/1020.
+            // The covered 135.5-byte alpha rounds down to 135 before
+            // resolve. The untouched pair still contributes 255 each.
+            assert_eq!(after[2][3], 135);
+            assert_eq!(after[3][3], 135);
+            assert_eq!(
+                resolve_and_read(device, queue, &view, host.format(), SIZE),
+                [38, 38, 38, 195],
             );
-            let reference_alpha = resolve_and_read(device, queue, &view, host.format(), SIZE)[3];
-            assert!([195, 196].contains(&reference_alpha), "{reference_alpha}");
-            assert_eq!(resolved, [38, 38, 38, reference_alpha]);
         }
 
         #[test]

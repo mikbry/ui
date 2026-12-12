@@ -50,7 +50,7 @@ struct ScissorOrigin {
     x: u32,
     y: u32,
     opacity: f32,
-    rgb_quantization_scale: f32,
+    unorm_scale: f32,
 };
 
 // #533 review round 4: the *raw*, still-multisampled layer attachment —
@@ -118,32 +118,54 @@ fn color_fraction(
     return clamp(select(fallback, numerator / safe_denominator, nonzero), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-fn composite_translucent(
-    backdrop: vec4<f32>, enabled: vec4<f32>, sum_backdrop: vec4<f32>, sum_enabled: vec4<f32>,
-    sum_uncovered: vec3<f32>, sum_covered_at_output_alpha: vec4<f32>,
-    prior_backdrop: vec3<f32>, prior_at_output_alpha: vec4<f32>,
-    opacity: f32,
-) -> vec4<f32> {
-    if (sum_backdrop.a == 0.0) {
-        return enabled * opacity;
-    }
+// Nearest byte, with half-byte ties toward the lower byte. Translating by
+// an integer translates the result by that integer, including at ties.
+fn round_bytes(value: vec3<f32>) -> vec3<f32> {
+    return ceil(value - vec3<f32>(0.5));
+}
 
+fn output_alpha(backdrop: f32, layer: f32, opacity: f32, scale: f32) -> f32 {
+    if (scale > 0.0) {
+        // Keep each sample's nearest source-over alpha. Only RGB needs to
+        // distribute the resolve-fit residual across covered samples.
+        let b = round(backdrop * scale);
+        let l = round(layer * scale);
+        // Compare with the half-byte threshold before dividing. A GPU's
+        // approximate reciprocal can otherwise move an exact tie upward.
+        let numerator = opacity * l * (scale - b);
+        let lower = floor(numerator / scale);
+        let increment = select(0.0, 1.0, numerator > (lower + 0.5) * scale);
+        return (b + lower + increment) / scale;
+    }
+    return backdrop + opacity * layer * (1.0 - backdrop);
+}
+
+fn composite_translucent(
+    backdrop_rgb: vec3<f32>, at_output_alpha: vec4<f32>,
+    sum_backdrop: vec4<f32>, sum_enabled: vec4<f32>,
+    sum_uncovered: vec4<f32>, sum_covered_at_output_alpha: vec4<f32>,
+    prior_backdrop: vec3<f32>, prior_at_output_alpha: vec4<f32>,
+    opacity: f32, scale: f32,
+) -> vec4<f32> {
     // Work in sums so the sample count cancels. Compute group opacity in
-    // premultiplied sRGB from the two resolved appearances, then subtract
-    // the linear RGB already supplied by untouched samples.
-    let b = linear_to_srgb(sum_backdrop.rgb / sum_backdrop.a) * sum_backdrop.a;
+    // premultiplied sRGB from the two resolved appearances. Premultiply the
+    // resulting straight color by the alpha the resolve will actually see,
+    // then subtract the RGB already supplied by untouched samples.
+    let b = linear_to_srgb(sum_backdrop.rgb / select(sum_backdrop.a, 1.0, sum_backdrop.a == 0.0))
+        * sum_backdrop.a;
     let e = linear_to_srgb(sum_enabled.rgb / sum_enabled.a) * sum_enabled.a;
     let alpha_sum = mix(sum_backdrop.a, sum_enabled.a, opacity);
-    let covered_target = srgb_to_linear(mix(b, e, opacity) / alpha_sum) * alpha_sum - sum_uncovered;
+    let stored_alpha_sum = sum_uncovered.a + sum_covered_at_output_alpha.a;
+    let covered_target = srgb_to_linear(mix(b, e, opacity) / alpha_sum) * stored_alpha_sum
+        - sum_uncovered.rgb;
 
     // Find a shared RGB blend between the covered backdrop and enabled
     // colors at the output alpha. The same factor distributes over the sum.
-    let alpha = mix(backdrop.a, enabled.a, opacity);
-    let enabled_rgb = enabled.rgb * (alpha / enabled.a);
-    let start = sum_backdrop.rgb - sum_uncovered;
+    let alpha = at_output_alpha.a;
+    let start = sum_backdrop.rgb - sum_uncovered.rgb;
     let end = sum_covered_at_output_alpha.rgb;
     let k = color_fraction(covered_target - start, end - start, vec3<f32>(opacity));
-    let rgb = mix(backdrop.rgb, enabled_rgb, k);
+    let rgb = mix(backdrop_rgb, at_output_alpha.rgb, k);
     let rgb_sum = mix(start, end, k);
 
     // If the target lies beyond those endpoints, use the remaining room
@@ -156,14 +178,14 @@ fn composite_translucent(
     let black = vec3<f32>(0.0);
     let fitted = mix(rgb, select(black, vec3<f32>(alpha), brighten), adjustment);
 
-    // On linear UNORM8 the attachment rounds each sample before resolve.
-    // Round the running RGB sum in sample order so identical fractional
-    // samples share the rounding error instead of all rounding the same way.
-    let scale = composite_origin.rgb_quantization_scale;
+    // Alpha is rounded per sample before fitting RGB, giving each sample an
+    // integer byte budget. Prefix differences distribute RGB rounding error
+    // across covered samples while keeping each channel within that budget.
     if (scale > 0.0) {
         let prior_rgb = mix(prior_backdrop, prior_at_output_alpha.rgb, k);
         let prior_fitted = mix(prior_rgb, select(black, vec3<f32>(prior_at_output_alpha.a), brighten), adjustment);
-        let quantized = round((prior_fitted + fitted) * scale) - round(prior_fitted * scale);
+        let quantized = round_bytes((prior_fitted + fitted) * scale) - round_bytes(prior_fitted * scale);
+        // Guard the premultiplied bound against floating-point error.
         return vec4<f32>(clamp(quantized, black, vec3<f32>(round(alpha * scale))) / scale, alpha);
     }
     return vec4<f32>(fitted, alpha);
@@ -225,8 +247,8 @@ fn fs_copy_backdrop_sample(
 // `@location(0)` output to *only* that sample — never broadcast to the
 // others — so a `discard` here drops exactly one sample, not the whole
 // pixel, and a write here touches exactly one sample, not every one. No
-// rounding, no coverage-fraction reconstruction, no `sample_mask` output:
-// each sample is treated with precisely its own real stored value (#533
+// coverage-fraction reconstruction or `sample_mask` output is needed:
+// each invocation knows its actual stored input sample (#533
 // review round 8 changed *what* gets computed from those values — see
 // this function's own doc below — not this per-sample write discipline).
 //
@@ -329,8 +351,9 @@ fn fs_composite_msaa(
     // same, correct value in every one of this pixel's invocations
     // (covered or not; only the covered ones ever write it).
     let sample_total = i32(textureNumSamples(layer_tex_ms));
+    let scale = composite_origin.unorm_scale;
     var sum_backdrop = vec4<f32>(0.0);
-    var sum_uncovered = vec3<f32>(0.0);
+    var sum_uncovered = vec4<f32>(0.0);
     var sum_enabled = vec4<f32>(0.0);
     var sum_covered_at_output_alpha = vec4<f32>(0.0);
     var prior_backdrop = vec3<f32>(0.0);
@@ -344,7 +367,7 @@ fn fs_composite_msaa(
         sum_backdrop += b;
         sum_enabled += e;
         if (l.a > 0.0) {
-            let alpha = mix(b.a, e.a, opacity);
+            let alpha = output_alpha(b.a, l.a, opacity, scale);
             let at_output_alpha = vec4<f32>(e.rgb * (alpha / e.a), alpha);
             sum_covered_at_output_alpha += at_output_alpha;
             if (s < i32(sample_index)) {
@@ -352,13 +375,15 @@ fn fs_composite_msaa(
                 prior_at_output_alpha += at_output_alpha;
             }
         } else {
-            sum_uncovered += b.rgb;
+            sum_uncovered += b;
         }
     }
     if (!opaque_backdrop) {
+        let alpha = output_alpha(this_backdrop.a, this_layer.a, opacity, scale);
         return composite_translucent(
-            this_backdrop, this_enabled, sum_backdrop, sum_enabled,
-            sum_uncovered, sum_covered_at_output_alpha, prior_backdrop, prior_at_output_alpha, opacity,
+            this_backdrop.rgb, vec4<f32>(this_enabled.rgb * (alpha / this_enabled.a), alpha),
+            sum_backdrop, sum_enabled, sum_uncovered, sum_covered_at_output_alpha,
+            prior_backdrop, prior_at_output_alpha, opacity, scale,
         );
     }
 
