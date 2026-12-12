@@ -299,6 +299,9 @@ shows its fallback message instead of a blank canvas.
 
 ## Screenshot workflow
 
+For the scoped CSS opacity audit and DOM/WGPU readback results, see
+[Translucent token audit (#452)](translucent-token-audit.md).
+
 ```sh
 node examples/shadcn-parity/capture.mjs
 ```
