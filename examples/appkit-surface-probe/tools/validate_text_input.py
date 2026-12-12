@@ -78,6 +78,7 @@ def proof(out, rosetta):
     # additionally establishes that this input proof needs no binding dependency.
     entry = out / "native_only.rs"
     entry.write_text('#![allow(dead_code)]\n' +
+                     f'#[path = "{ROOT / "examples/appkit-surface-probe/src/chrome.rs"}"] mod chrome;\n' +
                      f'#[path = "{ROOT / "examples/appkit-surface-probe/src/text.rs"}"] mod text;\n' +
                      f'#[path = "{ROOT / "examples/appkit-surface-probe/src/appkit.rs"}"] mod appkit;\n' +
                      'fn main() { appkit::text_input::run(); }\n')
@@ -104,10 +105,10 @@ def proof(out, rosetta):
     return steps
 
 
-def main():
+def main(proof_steps=proof, default_out="target/676-text"):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=["proof", "matrix"], default="proof")
-    parser.add_argument("--out", type=Path, default=ROOT / "target/676-text")
+    parser.add_argument("--out", type=Path, default=ROOT / default_out)
     parser.add_argument("--target-dir", type=Path)
     parser.add_argument("--arm64-only", action="store_true")
     parser.add_argument("--host-toolchain", action="store_true", help="use PATH's compiler and its compatible caches")
@@ -136,7 +137,7 @@ def main():
             overrides[f"CARGO_PROFILE_{profile}_STRIP"] = "none"
     env = os.environ.copy()
     env.update(overrides)
-    steps = matrix() if args.mode == "matrix" else proof(out, not args.arm64_only)
+    steps = matrix() if args.mode == "matrix" else proof_steps(out, not args.arm64_only)
     for _, command in steps:
         if command[0] == "cargo" and command[1] != "fmt":
             command.insert(2, "--offline")
