@@ -136,6 +136,8 @@ pub struct BackdropBlur {
     // Test-only pass timestamps: no production API or dispatch change.
     #[cfg(all(test, feature = "gpu-tests"))]
     timing_queries: Option<wgpu::QuerySet>,
+    #[cfg(all(test, feature = "gpu-tests"))]
+    timing_indices: (Option<u32>, Option<u32>),
     format: wgpu::TextureFormat,
     blur_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
@@ -299,6 +301,8 @@ impl BackdropBlur {
         Self {
             #[cfg(all(test, feature = "gpu-tests"))]
             timing_queries: None,
+            #[cfg(all(test, feature = "gpu-tests"))]
+            timing_indices: (Some(0), Some(1)),
             format,
             blur_pipeline,
             composite_pipeline,
@@ -433,13 +437,15 @@ impl BackdropBlur {
                 #[cfg(not(all(test, feature = "gpu-tests")))]
                 timestamp_writes: None,
                 #[cfg(all(test, feature = "gpu-tests"))]
-                timestamp_writes: self.timing_queries.as_ref().map(|query_set| {
-                    wgpu::RenderPassTimestampWrites {
+                timestamp_writes: self
+                    .timing_queries
+                    .as_ref()
+                    .filter(|_| self.timing_indices.0.is_some())
+                    .map(|query_set| wgpu::RenderPassTimestampWrites {
                         query_set,
-                        beginning_of_pass_write_index: Some(0),
+                        beginning_of_pass_write_index: self.timing_indices.0,
                         end_of_pass_write_index: None,
-                    }
-                }),
+                    }),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -516,13 +522,15 @@ impl BackdropBlur {
                 #[cfg(not(all(test, feature = "gpu-tests")))]
                 timestamp_writes: None,
                 #[cfg(all(test, feature = "gpu-tests"))]
-                timestamp_writes: self.timing_queries.as_ref().map(|query_set| {
-                    wgpu::RenderPassTimestampWrites {
+                timestamp_writes: self
+                    .timing_queries
+                    .as_ref()
+                    .filter(|_| self.timing_indices.1.is_some())
+                    .map(|query_set| wgpu::RenderPassTimestampWrites {
                         query_set,
                         beginning_of_pass_write_index: None,
-                        end_of_pass_write_index: Some(1),
-                    }
-                }),
+                        end_of_pass_write_index: self.timing_indices.1,
+                    }),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });

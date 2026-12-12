@@ -1,5 +1,8 @@
 //! #250: measured private seam and the opt-in public host snapshot contract.
 
+#[path = "downsample_study.rs"]
+mod downsample_study;
+
 use super::{BackdropBlur, BackdropCompositeTarget};
 use crate::render::{build_clip_mask_bind_group, build_clip_mask_bind_group_layout};
 use crate::theme::{GlassMode, WgpuTheme};
