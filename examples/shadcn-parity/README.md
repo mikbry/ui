@@ -316,6 +316,18 @@ the committed screenshot set. `PARITY_CAPTURE_CDP=1` uses real compositor
 screenshots and the same in-page self-checks through the shared CDP
 harness, for hosts where CLI screenshot capture cannot produce frames.
 
+After building, `node examples/shadcn-parity/verify-browser-startup.mjs`
+checks the shared CDP launcher's spawn error, early exit/signal, port timeout,
+and stalled HTTP/WebSocket connection paths using fake executables. It checks
+bounded stderr, process reaping and temporary-profile cleanup; it requires OS
+permission to signal its children. CI also runs the separate
+`verify-checkbox-readiness.mjs` gate in real Chrome, including late mounting
+and missing, throwing, unresolved and blank reference modules. Startup keeps
+its 10-second port and connection limits, with no launch retries. Failures
+include the binary/arguments, elapsed time, PID, exit code/signal and at most
+the final 16 KiB of stderr. Page readiness and visual checks remain separate
+gates.
+
 ## Run
 
 ```sh

@@ -1,0 +1,90 @@
+// Launcher lifecycle controls; run after build.sh, with Node 22+ (no Chrome
+// needed). Real fixture readiness is still checked separately in Chrome.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const root = await mkdtemp(join(tmpdir(), 'mikui-launch-controls-'));
+const fake = join(root, 'chrome.mjs');
+const marker = join(root, 'launch.json');
+const measure = new URL('./measure-input-text.mjs', import.meta.url).href;
+await writeFile(fake, `#!${process.execPath}
+import { writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+const profile = process.argv.find(arg => arg.startsWith('--user-data-dir=')).split('=')[1];
+writeFileSync(process.env.LAUNCH_MARKER, JSON.stringify({pid:process.pid, profile, args:process.argv.slice(2)}));
+const mode = process.env.LAUNCH_MODE;
+// Even a host that denies the harness's cleanup signals must eventually
+// release these test-only processes.
+setTimeout(() => process.exit(99), 20000).unref();
+if (mode === 'exit') process.stderr.write('early exit sentinel\\n', () => process.exit(23));
+else if (mode === 'signal') process.stderr.write('signal sentinel\\n', () => process.kill(process.pid, 'SIGTERM'));
+else {
+  // Flood unused stdout as well as stderr; neither may block startup.
+  process.stdout.write('o'.repeat(256 * 1024));
+  process.stderr.write('x'.repeat(64 * 1024) + '\\nstartup tail sentinel\\n');
+  if (mode === 'cdp-hang' || mode === 'cdp-exit' || mode === 'ws-hang') {
+    const server = createServer((req, res) => {
+      if (mode === 'ws-hang') res.end(JSON.stringify([{ type:'page',
+        webSocketDebuggerUrl:'ws://127.0.0.1:' + server.address().port + '/devtools/page/fake' }]));
+    });
+    server.on('upgrade', () => {});
+    server.listen(0, '127.0.0.1', () => {
+      writeFileSync(profile + '/DevToolsActivePort', String(server.address().port) + '\\n');
+      if (mode === 'cdp-exit') setTimeout(() => process.exit(24), 500);
+    });
+  }
+  if (mode === 'timeout') process.on('SIGTERM', () => {});
+  setInterval(() => {}, 1000);
+}
+`, { mode: 0o755 });
+
+async function run(mode, expected, maxMs) {
+  const start = performance.now();
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `
+    import { withPage, closeServer } from ${JSON.stringify(measure)};
+    setTimeout(() => process.exit(98), 20000).unref();
+    try { await withPage('http://127.0.0.1:1/unreachable', () => { throw Error('callback must not run'); }); }
+    catch (error) { console.error(error.message); process.exitCode = 1; }
+    finally { closeServer(); }
+  `], { env: { ...process.env, CHROME_BIN: mode === 'spawn' ? join(root, 'missing-chrome') : fake,
+    CHROME_EXTRA_ARGS: '', TMPDIR: root, LAUNCH_MODE: mode, LAUNCH_MARKER: marker },
+    stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  child.on('error', error => { output += error.message; });
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { output += chunk; });
+  const timer = setTimeout(() => child.kill('SIGKILL'), maxMs);
+  let code, signal;
+  try { [code, signal] = await new Promise(done => child.once('close', (...args) => done(args))); }
+  finally { clearTimeout(timer); }
+  assert.equal(signal, null, `${mode} hung: ${output}`);
+  assert.equal(code, 1, output);
+  if (['timeout', 'cdp-hang', 'ws-hang'].includes(mode)) {
+    assert(performance.now() - start >= 10000, 'do not fail before the real startup deadline');
+  }
+  for (const pattern of expected) assert.match(output, pattern);
+  assert.match(output, /elapsed=\d+ms pid=.*exitCode=.*signal=/);
+  assert(output.length < 19000, 'diagnostics must be bounded');
+  assert(!output.includes('callback must not run'), 'failed launch must not enter the fixture callback');
+  assert.deepEqual((await readdir(root)).filter(name => name.startsWith('mikui-measure-')), [], 'profile cleaned up');
+  if (mode !== 'spawn') {
+    const launch = JSON.parse(await readFile(marker, 'utf8'));
+    assert.throws(() => process.kill(launch.pid, 0), { code: 'ESRCH' }, 'browser process reaped');
+    await assert.rejects(readFile(join(launch.profile, 'DevToolsActivePort')), { code: 'ENOENT' });
+  }
+  console.log(`PASS browser startup ${mode} (${Math.round(performance.now() - start)}ms)`);
+}
+
+try {
+  await run('spawn', [/Chrome spawn failed:.*ENOENT/, /pid=\(none\)/, /stderr:\n\(empty\)/], 5000);
+  await run('exit', [/Chrome exited before CDP was ready/, /exitCode=23/, /early exit sentinel/], 5000);
+  await run('signal', [/Chrome exited before CDP was ready/, /signal=SIGTERM/, /signal sentinel/], 5000);
+  await run('timeout', [/DevToolsActivePort within 10s/, /exitCode=null signal=null/,
+    /stderr \(last 16384 of \d+ bytes\)/, /startup tail sentinel/], 18000);
+  await run('cdp-exit', [/Chrome exited before CDP was ready/, /exitCode=24/, /startup tail sentinel/], 5000);
+  await run('cdp-hang', [/could not open a CDP WebSocket within 10s/, /startup tail sentinel/], 15000);
+  await run('ws-hang', [/could not open a CDP WebSocket within 10s/, /startup tail sentinel/], 15000);
+} finally { await rm(root, { recursive: true, force: true }); }
