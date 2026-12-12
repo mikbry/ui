@@ -1207,14 +1207,25 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         if type_name == "context_menu_trigger"
             || type_name == "hover_card_trigger"
             || type_name == "alert_dialog_trigger"
+            || type_name == "disclosure_trigger"
         {
             // `ContextMenuTriggerRenderer`/`HoverCardTriggerRenderer`/
-            // `AlertDialogTriggerRenderer` all paint this exactly like a
-            // `Ghost`-variant `Button` (see their own doc) — reuse
-            // `measure_button` itself rather than a second copy of its
-            // padding/min-width math that could drift from it.
+            // `AlertDialogTriggerRenderer`/`DisclosureTriggerRenderer` all
+            // paint this exactly like a `Ghost`-variant `Button` (see
+            // their own doc) — reuse `measure_button` itself rather than a
+            // second copy of its padding/min-width math that could drift
+            // from it. `disclosure_trigger`'s own glyph prefix (`>`/`v`,
+            // derived from `open` at render time, see that renderer's own
+            // doc) is a fixed-width monospace-ish prefix already baked
+            // into the label this measures below.
             let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
-            return self.measure_button(label, ButtonVariant::Ghost, style, _max_width_px);
+            let label = if type_name == "disclosure_trigger" {
+                let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+                std::borrow::Cow::Owned(disclosure_label(label, open))
+            } else {
+                std::borrow::Cow::Borrowed(label)
+            };
+            return self.measure_button(&label, ButtonVariant::Ghost, style, _max_width_px);
         }
         let (default_width, default_height) = match type_name {
             "badge" => (80.0, 22.0),
@@ -1268,6 +1279,16 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
     }
 }
 
+/// The exact label text a `"disclosure_trigger"` node paints/measures —
+/// shared by [`WgpuLeafMeasure::measure_custom`]'s own measuring and
+/// `bridge::builtins::DisclosureTriggerRenderer`'s painting, so the glyph
+/// prefix (derived from the *live* `open` prop, never baked into the
+/// trigger's own stored `label`) can never drift between the two.
+pub(crate) fn disclosure_label(label: &str, open: bool) -> String {
+    let glyph = if open { "v" } else { ">" };
+    format!("{glyph} {label}")
+}
+
 /// Whether a `Custom` node type floats over the flow entirely rather than
 /// participating in it — see [`WgpuLeafMeasure::is_overlay`]'s docs.
 /// `Tooltip` floats unconditionally — there is no non-overlay tooltip.
@@ -1298,6 +1319,7 @@ fn custom_needs_node_layout(type_name: &str) -> bool {
             | "context_menu_trigger"
             | "hover_card_trigger"
             | "alert_dialog_trigger"
+            | "disclosure_trigger"
     )
 }
 
@@ -10678,6 +10700,77 @@ mod tests {
             quad_count(&focused),
             quad_count(&plain) + 1,
             "a focused alert_dialog_trigger must emit exactly one extra \
+             Quad for the ring"
+        );
+        let ring = focused
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.rect != trigger_rect => Some(q),
+                _ => None,
+            })
+            .expect("focused trigger must emit a ring Quad outside its own rect");
+        assert_eq!(ring.fill, Color::TRANSPARENT, "the ring must not fill");
+        assert!(ring.stroke.is_some(), "the ring must stroke");
+    }
+
+    /// #582 round 4: `DisclosureTriggerRenderer` (`Collapsible`/
+    /// `AccordionItem`'s shared trigger) is Tab-reachable on both native
+    /// and canvas from this round on — same acceptance shape as
+    /// [`focused_node_paints_the_alert_dialog_triggers_focus_ring`] above.
+    #[test]
+    fn focused_node_paints_the_disclosure_triggers_focus_ring() {
+        fn quad_count(out: &WalkOutput) -> usize {
+            out.scene
+                .primitives
+                .iter()
+                .filter(|p| matches!(p, Primitive::Quad(_)))
+                .count()
+        }
+
+        let core = CoreMikui::new().child(mikui_core::components::Collapsible::new("Section"));
+        let plain = walk(&core);
+        let trigger_id = core
+            .tree()
+            .nodes()
+            .find(|n| {
+                matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "disclosure_trigger")
+            })
+            .expect("fixture must contain the disclosure_trigger node")
+            .id;
+        let trigger_rect = plain
+            .hit_tests
+            .iter()
+            .find(|h| h.node == trigger_id)
+            .expect("trigger must be hit-testable")
+            .rect;
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            highlighted_node: None,
+            focused_node: Some(trigger_id),
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        assert_eq!(
+            quad_count(&focused),
+            quad_count(&plain) + 1,
+            "a focused disclosure_trigger must emit exactly one extra \
              Quad for the ring"
         );
         let ring = focused

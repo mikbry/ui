@@ -49,6 +49,7 @@ pub mod card;
 pub mod collapsible;
 pub mod command;
 pub mod context_menu;
+pub mod disclosure;
 pub mod hover_card;
 pub mod image;
 pub mod input_otp;
@@ -101,6 +102,11 @@ pub use hover_card::{
     all_trigger_ids as hover_card_trigger_ids, close_hover_card, hover_card_close_delay,
     hover_card_open_delay, is_hover_card_open, open_hover_card, HoverCard,
 };
+// Not a glob re-export, same convention as `context_menu`/`hover_card`
+// above: `is_disclosure_open`/`toggle_disclosure` are generic enough
+// names that every backend calls them through the fully-qualified
+// `mikui_core::components::disclosure::` path instead.
+pub use disclosure::{is_disclosure_open, toggle_disclosure};
 pub use image::*;
 pub use input_otp::*;
 pub use menu_list::*;

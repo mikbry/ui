@@ -1692,6 +1692,10 @@ impl CanvasApp {
             // `WgpuApp::handle_mouse_release` already follows.
             self.open_alert_dialog_if_trigger(click.node);
             self.close_alert_dialog_if_button_is_its_own(click.node);
+            // #582 round 4: a click on a disclosure trigger (`Collapsible`/
+            // `AccordionItem`) toggles it, same ordering as the
+            // `AlertDialog` open/close calls just above.
+            self.toggle_disclosure_if_trigger(click.node);
         }
         self.rebuild_and_render();
     }
@@ -2277,6 +2281,20 @@ impl CanvasApp {
             return false;
         }
 
+        // #582 round 4: Enter/Space on a focused disclosure trigger
+        // (`Collapsible`/`AccordionItem`, now Tab-reachable via
+        // `focus_order`'s own fix) toggles it — same repeat-guard
+        // reasoning as the `AlertDialog` branch just above.
+        if key.is_activation() && !event.repeat() {
+            if let Some(focused) = self.focused_node {
+                if self.toggle_disclosure_if_trigger(focused) {
+                    event.prevent_default();
+                    self.rebuild_and_render();
+                    return false;
+                }
+            }
+        }
+
         let ctrl_or_cmd = event.ctrl_key() || event.meta_key();
         if ctrl_or_cmd && self.core.tree().focused_text_field().is_some() {
             match key {
@@ -2841,6 +2859,12 @@ impl CanvasApp {
         activate_alert_dialog_focused_node(self.core.tree_mut(), &mut self.focused_node)
     }
 
+    /// `&mut self` wrapper around [`toggle_disclosure_trigger`] — same
+    /// testability split as [`Self::open_alert_dialog_if_trigger`] above.
+    fn toggle_disclosure_if_trigger(&mut self, node_id: NodeId) -> bool {
+        toggle_disclosure_trigger(self.core.tree_mut(), node_id)
+    }
+
     /// `&self` wrapper around [`mouse_input_allowed_given_open_alert_
     /// dialog`] — same testability split as [`Self::open_alert_dialog_
     /// if_trigger`] above.
@@ -2991,6 +3015,17 @@ fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
             // here, not native's full `custom_is_focus_targetable`
             // allow-list.
             NodeKind::Custom { type_name, props } if type_name == "alert_dialog_trigger" => !props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            // #582 round 4: a `Collapsible`/`AccordionItem` trigger now
+            // has real Enter/Space activation too (see
+            // `toggle_disclosure_trigger` below) — the exact gap this
+            // function's own doc flags `"context_menu_trigger"`/
+            // `"hover_card_trigger"` as still having (a Tab stop with no
+            // matching activation is worse than unreachable), so unlike
+            // those two, this type is safe to admit.
+            NodeKind::Custom { type_name, props } if type_name == "disclosure_trigger" => !props
                 .get("disabled")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
@@ -3444,6 +3479,28 @@ fn activate_alert_dialog_focused_node(
         let _ = ctx.drain_emitted();
     }
     close_alert_dialog_trigger_button(tree, focused_node, node_id);
+    true
+}
+
+/// Toggles `node_id`'s disclosure if it's a `"disclosure_trigger"` node
+/// (#582 round 4) — a left click or focused-trigger Enter/Space both
+/// route here (see [`CanvasApp::toggle_disclosure_if_trigger`]), same two
+/// call sites [`open_alert_dialog_trigger`] has. `mikui_core::components::
+/// disclosure::toggle_disclosure` already has real tree access and
+/// performs the actual single/multiple-mode tree mutation (including any
+/// sibling it must close); this just fires whatever `on_toggle` action it
+/// returns right after — same two-step contract `mikui_core::components::
+/// toggle::activate` already has. `false` for any other node, a disabled
+/// trigger, or a stale `NodeId` — nothing to redraw.
+fn toggle_disclosure_trigger(tree: &mut AppTree, node_id: NodeId) -> bool {
+    let Some(action) = mikui_core::components::disclosure::toggle_disclosure(tree, node_id)
+    else {
+        return false;
+    };
+    if let Some(action) = action {
+        let mut ctx = tree.actions().fire(action);
+        let _ = ctx.drain_emitted();
+    }
     true
 }
 
@@ -8286,5 +8343,111 @@ mod tests {
             &mut focused_node
         ));
         assert_eq!(focused_node, Some(elsewhere_id));
+    }
+
+    // #582 round 4: canvas-pane keyboard reachability/activation for
+    // `Collapsible`/`AccordionItem`'s shared trigger — same gap
+    // `AlertDialog`'s own round-4 tests above cover: before this, the
+    // trigger wasn't a Tab stop at all, and once focused, Enter/Space
+    // toggled nothing.
+
+    fn disclosure_trigger_nodes(core: &mikui_core::components::Mikui) -> Vec<NodeId> {
+        core.tree()
+            .nodes()
+            .filter(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "disclosure_trigger"))
+            .map(|n| n.id)
+            .collect()
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn focus_order_admits_an_enabled_disclosure_trigger_and_skips_a_disabled_one() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Collapsible::new("Section").disabled(false));
+        let trigger_id = disclosure_trigger_nodes(&core)[0];
+        let layouts = layouts_for(&core);
+        let order = focus_order(core.tree(), &layouts);
+        assert_eq!(
+            order,
+            vec![trigger_id],
+            "an enabled trigger must be a Tab stop now: {order:?}"
+        );
+
+        let disabled_core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Collapsible::new("Section").disabled(true));
+        let layouts = layouts_for(&disabled_core);
+        let order = focus_order(disabled_core.tree(), &layouts);
+        assert!(
+            order.is_empty(),
+            "a disabled trigger must never be a Tab stop: {order:?}"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn clicking_a_closed_trigger_opens_it_and_shows_its_content() {
+        let mut core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Collapsible::new("Section")
+                .child(mikui_core::components::Text::new("content")),
+        );
+        let trigger_id = disclosure_trigger_nodes(&core)[0];
+
+        assert!(toggle_disclosure_trigger(core.tree_mut(), trigger_id));
+        assert!(mikui_core::components::disclosure::is_disclosure_open(
+            core.tree(),
+            trigger_id
+        ));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn activate_focused_trigger_toggles_it() {
+        let mut core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Collapsible::new("Section"));
+        let trigger_id = disclosure_trigger_nodes(&core)[0];
+
+        assert!(toggle_disclosure_trigger(core.tree_mut(), trigger_id));
+        assert!(mikui_core::components::disclosure::is_disclosure_open(
+            core.tree(),
+            trigger_id
+        ));
+
+        assert!(toggle_disclosure_trigger(core.tree_mut(), trigger_id));
+        assert!(!mikui_core::components::disclosure::is_disclosure_open(
+            core.tree(),
+            trigger_id
+        ));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn toggling_the_second_accordion_item_in_single_mode_closes_the_first() {
+        let mut core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Accordion::new()
+                .item(mikui_core::components::AccordionItem::new("One").open(true))
+                .item(mikui_core::components::AccordionItem::new("Two")),
+        );
+        let triggers = disclosure_trigger_nodes(&core);
+        let (trigger_one, trigger_two) = (triggers[0], triggers[1]);
+
+        assert!(toggle_disclosure_trigger(core.tree_mut(), trigger_two));
+
+        assert!(!mikui_core::components::disclosure::is_disclosure_open(
+            core.tree(),
+            trigger_one
+        ));
+        assert!(mikui_core::components::disclosure::is_disclosure_open(
+            core.tree(),
+            trigger_two
+        ));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn toggle_disclosure_trigger_on_an_unrelated_node_does_nothing() {
+        let mut core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Button::new("Elsewhere").on_press(|| {}));
+        let elsewhere_id = core
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Button(b) if b.label == "Elsewhere"))
+            .expect("fixture must contain this button")
+            .id;
+        assert!(!toggle_disclosure_trigger(core.tree_mut(), elsewhere_id));
     }
 }

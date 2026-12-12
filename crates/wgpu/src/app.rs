@@ -735,6 +735,7 @@ fn custom_is_focus_targetable(type_name: &str) -> bool {
             | "context_menu_trigger"
             | "hover_card_trigger"
             | "alert_dialog_trigger"
+            | "disclosure_trigger"
     )
 }
 
@@ -3101,6 +3102,33 @@ impl WgpuApp {
         closed
     }
 
+    /// Toggles `node_id`'s disclosure (a [`mikui_core::components::
+    /// Collapsible`] or [`mikui_core::components::AccordionItem`]
+    /// trigger) if it is one — a left click or focused-trigger Enter/
+    /// Space both route here (#582 round 4), the same two call sites
+    /// [`Self::open_alert_dialog_if_trigger`] has. `false` (a no-op) for
+    /// any other node, a disabled trigger, or a stale `NodeId`. Fires
+    /// whatever `on_toggle` action `mikui_core::components::disclosure::
+    /// toggle_disclosure` returns right after the tree mutation it
+    /// already performed — same two-step contract `mikui_core::
+    /// components::toggle::activate` already has.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn toggle_disclosure_if_trigger(&mut self, node_id: NodeId) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let core = Rc::clone(core);
+        let Some(action) =
+            mikui_core::components::disclosure::toggle_disclosure(core.borrow_mut().tree_mut(), node_id)
+        else {
+            return false;
+        };
+        if let Some(action) = action {
+            core.borrow().tree().actions().fire(action);
+        }
+        true
+    }
+
     /// Whether a real `MouseButton::Left` press/right-click at `cursor`
     /// should be allowed to do anything at all, given whatever
     /// `AlertDialog` (if any) is currently open (#672 round 2) — `true`
@@ -4476,6 +4504,10 @@ impl WgpuApp {
         // above already follows for `ContextMenu`'s own items).
         let alert_dialog_opened = self.open_alert_dialog_if_trigger(click.node);
         let alert_dialog_closed = self.close_alert_dialog_if_button_is_its_own(click.node);
+        // #582 round 4: a click on a disclosure trigger (`Collapsible`/
+        // `AccordionItem`) toggles it, same ordering as the `AlertDialog`
+        // open/close calls just above.
+        let disclosure_toggled = self.toggle_disclosure_if_trigger(click.node);
         fired
             || focus_changed
             || keyboard_focus_changed
@@ -4483,6 +4515,7 @@ impl WgpuApp {
             || context_menu_closed
             || alert_dialog_opened
             || alert_dialog_closed
+            || disclosure_toggled
     }
 
     /// Closes every open `ContextMenu` whose trigger `clicked` isn't —
@@ -4898,6 +4931,31 @@ impl WgpuApp {
             return false;
         };
         self.open_alert_dialog_if_trigger(id)
+    }
+
+    /// Keyboard dispatch for a focused `"disclosure_trigger"` node (#582
+    /// round 4): `Enter` or `Space` toggles it, same `Enter`-and-`Space`
+    /// pair a real `Button` accepts (unlike `AlertDialog`'s/`ContextMenu`'s
+    /// own triggers above, which each take only one special-purpose key —
+    /// a disclosure trigger has no modal/menu semantics of its own, it
+    /// just shows or hides its content, so both activation keys apply).
+    /// No press-then-release arming dance like [`Self::
+    /// handle_activation_key`]'s `Button` path: same immediate-on-
+    /// key-down shape [`Self::apply_focused_alert_dialog_key`]/[`Self::
+    /// apply_focused_context_menu_key`] already use for every other
+    /// `Custom`-leaf trigger.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_disclosure_key(&mut self, physical_key: PhysicalKey) -> bool {
+        if !matches!(
+            physical_key,
+            PhysicalKey::Code(KeyCode::Enter) | PhysicalKey::Code(KeyCode::Space)
+        ) {
+            return false;
+        }
+        let Some(id) = self.focused_node else {
+            return false;
+        };
+        self.toggle_disclosure_if_trigger(id)
     }
 
     /// Ctrl/Cmd+C's and +X's shared read-only half (#447): read the
@@ -5768,6 +5826,7 @@ impl ApplicationHandler for WgpuApp {
                             .apply_focused_command_key(event.physical_key, event.text.as_deref())
                         || self.apply_focused_context_menu_key(event.physical_key)
                         || self.apply_focused_alert_dialog_key(event.physical_key)
+                        || self.apply_focused_disclosure_key(event.physical_key)
                         || self.apply_focused_text_field_key(
                             event.physical_key,
                             event.text.as_deref(),
@@ -14236,5 +14295,128 @@ mod tests {
             app.core.as_ref().unwrap().borrow().tree(),
             trigger_id
         ));
+    }
+
+    // #582 round 4: `Collapsible`/`Accordion` — regression tests for
+    // finding #1 (closed content was structurally absent from the tree,
+    // and a `Button::on_press` closure could never reopen it without a
+    // host-driven rebuild).
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn disclosure_trigger_nodes(app: &WgpuApp) -> Vec<NodeId> {
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        core_ref
+            .tree()
+            .nodes()
+            .filter(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "disclosure_trigger"))
+            .map(|n| n.id)
+            .collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn disclosure_content_hidden(app: &WgpuApp, trigger_id: NodeId) -> bool {
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let tree = core_ref.tree();
+        let wrapper_id = tree.get(trigger_id).unwrap().parent.unwrap();
+        let siblings = &tree.get(wrapper_id).unwrap().children;
+        let trigger_index = siblings.iter().position(|&id| id == trigger_id).unwrap();
+        let content_id = siblings[trigger_index + 1];
+        tree.get(content_id).unwrap().resolved.hidden
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clicking_a_closed_collapsible_trigger_opens_it_and_shows_its_content() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Collapsible::new("Section")
+                .child(mikui_core::components::Text::new("content")),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = disclosure_trigger_nodes(&app)[0];
+        assert!(disclosure_content_hidden(&app, trigger_id));
+
+        let press = center_of(&app, trigger_id);
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+        assert!(app.handle_mouse_release(press));
+
+        assert!(mikui_core::components::disclosure::is_disclosure_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+        assert!(!disclosure_content_hidden(&app, trigger_id));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clicking_an_open_collapsible_trigger_closes_it_and_hides_its_content_again() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Collapsible::new("Section").open(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = disclosure_trigger_nodes(&app)[0];
+        assert!(!disclosure_content_hidden(&app, trigger_id));
+
+        let press = center_of(&app, trigger_id);
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+        app.handle_mouse_release(press);
+
+        assert!(!mikui_core::components::disclosure::is_disclosure_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+        assert!(disclosure_content_hidden(&app, trigger_id));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn enter_and_space_on_the_focused_trigger_both_toggle_it() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Collapsible::new("Section"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let trigger_id = disclosure_trigger_nodes(&app)[0];
+        app.focused_node = Some(trigger_id);
+
+        assert!(app.apply_focused_disclosure_key(PhysicalKey::Code(KeyCode::Enter)));
+        assert!(mikui_core::components::disclosure::is_disclosure_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+
+        assert!(app.apply_focused_disclosure_key(PhysicalKey::Code(KeyCode::Space)));
+        assert!(!mikui_core::components::disclosure::is_disclosure_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clicking_an_accordion_item_in_single_mode_closes_the_previously_open_sibling() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Accordion::new()
+                .item(mikui_core::components::AccordionItem::new("One").open(true))
+                .item(mikui_core::components::AccordionItem::new("Two")),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let triggers = disclosure_trigger_nodes(&app);
+        let (trigger_one, trigger_two) = (triggers[0], triggers[1]);
+        assert!(!disclosure_content_hidden(&app, trigger_one));
+        assert!(disclosure_content_hidden(&app, trigger_two));
+
+        let press = center_of(&app, trigger_two);
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+        app.handle_mouse_release(press);
+
+        assert!(disclosure_content_hidden(&app, trigger_one));
+        assert!(!disclosure_content_hidden(&app, trigger_two));
     }
 }

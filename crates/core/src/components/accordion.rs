@@ -1,6 +1,10 @@
-use mikui_runtime::{AppTree, ButtonVariant, ClassParseError, NodeId, StyleClass};
+use std::cell::RefCell;
+use std::rc::Rc;
 
-use super::{Button, Component, LowerToTree, LoweringRegistry};
+use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass};
+
+use super::disclosure;
+use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::Accordion as HeadlessAccordion;
 
 /// One trigger + its content, as given to [`Accordion::item`].
@@ -30,18 +34,29 @@ impl AccordionItem {
     }
 }
 
-/// Cross-platform `Accordion` (#582) — a managed set of [`super::
-/// Collapsible`]-style disclosure items, single- or multiple-open.
+/// Cross-platform `Accordion` (#582) — a managed set of disclosure items,
+/// single- or multiple-open.
 ///
-/// Composition over [`super::View`]/[`Button`], same zero-new-backend-code
-/// shape [`super::Collapsible`] uses and for the same reason (a
-/// `NodeKind::Custom` node's children never get a layout pass — see that
-/// type's own doc comment). The single/multiple-open invariant itself —
-/// the one piece of real interaction logic here — is
-/// [`crate::headless::Accordion`], run once at construction time over
-/// every item's initial `open` flag so the tree this lowers never
-/// disagrees with that invariant, even if the caller passed more than one
-/// `AccordionItem::open(true)` under single mode.
+/// ## Round 4: shared `"disclosure_trigger"` leaves, live tree state
+///
+/// Each item's trigger is the same [`disclosure`] `Custom` leaf
+/// [`super::Collapsible`] uses (see that module's own doc for why: no
+/// `RuntimeCtx` has tree access, so a `Button::on_press` closure can never
+/// enforce the single/multiple-open invariant on *itself*, let alone its
+/// siblings). Every backend's click/keyboard dispatch calls
+/// [`disclosure::toggle_disclosure`] directly; it reads every sibling
+/// trigger's *live* `open` prop from the tree (not a construction-time
+/// snapshot) and applies the single/multiple invariant via
+/// [`crate::headless::Accordion`], so repeated presses stay correct with
+/// no host rebuild in between — the exact bug `on_toggle`'s own
+/// construction-time snapshot had before round 4.
+///
+/// `on_toggle` itself still fires with a plain `Vec<bool>`, but now reads
+/// a shared, mutable mirror (one per `Accordion`, written by the very
+/// same closure that reports it) instead of re-deriving a fresh snapshot
+/// per item — see [`Accordion::lower_to_tree`]'s own comment on why that
+/// mirror, not the tree, is what the closure reads (a registered action's
+/// closure has no tree access either).
 pub struct Accordion {
     items: Vec<AccordionItem>,
     multiple: bool,
@@ -123,28 +138,50 @@ impl LowerToTree for Accordion {
         let _ = style.parse()?;
         let wrapper_id = tree.push_view_unchecked(parent, style);
 
-        for (index, mut item) in items.into_iter().enumerate() {
-            let open = headless.is_open(index);
-            let glyph = if open { "v" } else { ">" };
-            let mut trigger = Button::new(format!("{glyph} {}", item.trigger_label))
-                .variant(ButtonVariant::Ghost);
-            if let Some(on_toggle) = on_toggle.clone() {
-                let open_snapshot = normalized_open.clone();
-                trigger = trigger.on_press(move || {
-                    let mut next = HeadlessAccordion::builder()
-                        .multiple(multiple)
-                        .items_from(open_snapshot.clone())
-                        .build();
-                    next.toggle(index);
-                    on_toggle((0..item_count).map(|i| next.is_open(i)).collect());
-                });
-            }
-            registry.lower_boxed(Box::new(trigger), tree, wrapper_id)?;
+        // Shared across every item's own registered action — each one,
+        // when fired, reads *and* writes this same mirror through
+        // `disclosure::next_open`, the identical function
+        // `disclosure::toggle_disclosure` applies to the tree's own
+        // props. Neither side has access to the other (no tree access
+        // inside a registered action; `toggle_disclosure` has no access
+        // to this Rust closure's captures), but both compute the same
+        // deterministic single/multiple invariant from the same starting
+        // point, so they never disagree in practice.
+        let mirror = on_toggle
+            .as_ref()
+            .map(|_| Rc::new(RefCell::new(normalized_open.clone())));
 
-            if open {
-                for child in std::mem::take(&mut item.content) {
-                    registry.lower_boxed(child, tree, wrapper_id)?;
+        for (index, mut item) in items.into_iter().enumerate() {
+            let open = normalized_open[index];
+            let on_toggle_action = match (&on_toggle, &mirror) {
+                (Some(handler), Some(mirror)) => {
+                    let handler = Rc::clone(handler);
+                    let mirror = Rc::clone(mirror);
+                    Some(tree.actions_mut().register_local(move |ctx| {
+                        let next = {
+                            let current = mirror.borrow();
+                            disclosure::next_open(&current, multiple, index)
+                        };
+                        *mirror.borrow_mut() = next.clone();
+                        handler(next);
+                        ctx.mark_dirty();
+                    }))
                 }
+                _ => None,
+            };
+
+            let (_, content_id) = disclosure::push_disclosure_trigger(
+                tree,
+                wrapper_id,
+                std::mem::take(&mut item.trigger_label),
+                open,
+                false,
+                multiple,
+                on_toggle_action,
+            )?;
+
+            for child in std::mem::take(&mut item.content) {
+                registry.lower_boxed(child, tree, content_id)?;
             }
         }
 
@@ -155,38 +192,42 @@ impl LowerToTree for Accordion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::disclosure;
     use crate::components::{Mikui, Text};
     use mikui_runtime::NodeKind;
 
+    fn wrapper_id(app: &Mikui) -> NodeId {
+        app.tree().get(app.tree().root()).unwrap().children[0]
+    }
+
+    fn trigger_id(app: &Mikui, wrapper: NodeId, item_index: usize) -> NodeId {
+        app.tree().get(wrapper).unwrap().children[item_index * 2]
+    }
+
+    fn content_hidden(app: &Mikui, wrapper: NodeId, item_index: usize) -> bool {
+        let content = app.tree().get(wrapper).unwrap().children[item_index * 2 + 1];
+        app.tree().get(content).unwrap().resolved.hidden
+    }
+
     #[test]
-    fn single_mode_only_the_open_items_content_is_rendered() {
+    fn single_mode_lowers_every_item_as_a_trigger_plus_its_always_present_content() {
         let app = Mikui::new().child(
             Accordion::new()
                 .item(AccordionItem::new("One").open(true).child(Text::new("1")))
                 .item(AccordionItem::new("Two").child(Text::new("2"))),
         );
 
-        let root = app.tree().get(app.tree().root()).unwrap();
-        let wrapper = app.tree().get(root.children[0]).unwrap();
-        // trigger "One" + its content + trigger "Two" (closed, no content)
-        assert_eq!(wrapper.children.len(), 3);
+        let wrapper = wrapper_id(&app);
+        // trigger + content per item, regardless of open state.
+        assert_eq!(app.tree().get(wrapper).unwrap().children.len(), 4);
 
-        let trigger_one = app.tree().get(wrapper.children[0]).unwrap();
-        let NodeKind::Button(b) = &trigger_one.kind else {
-            panic!("expected a Button")
-        };
-        assert_eq!(b.label, "v One");
-
+        let trigger_one = app.tree().get(trigger_id(&app, wrapper, 0)).unwrap();
         assert!(matches!(
-            app.tree().get(wrapper.children[1]).unwrap().kind,
-            NodeKind::Text(_)
+            &trigger_one.kind,
+            NodeKind::Custom { type_name, .. } if type_name == "disclosure_trigger"
         ));
-
-        let trigger_two = app.tree().get(wrapper.children[2]).unwrap();
-        let NodeKind::Button(b) = &trigger_two.kind else {
-            panic!("expected a Button")
-        };
-        assert_eq!(b.label, "> Two");
+        assert!(!content_hidden(&app, wrapper, 0));
+        assert!(content_hidden(&app, wrapper, 1));
     }
 
     #[test]
@@ -197,22 +238,15 @@ mod tests {
                 .item(AccordionItem::new("Two").open(true).child(Text::new("2"))),
         );
 
-        let root = app.tree().get(app.tree().root()).unwrap();
-        let wrapper = app.tree().get(root.children[0]).unwrap();
+        let wrapper = wrapper_id(&app);
         // Only "One" (the first item) stays open per the headless
-        // invariant's first-wins rule, so "Two"'s content never renders:
-        // two triggers + zero content children.
-        assert_eq!(wrapper.children.len(), 2);
-
-        let trigger_one = app.tree().get(wrapper.children[0]).unwrap();
-        let NodeKind::Button(b) = &trigger_one.kind else {
-            panic!("expected a Button")
-        };
-        assert_eq!(b.label, "v One");
+        // invariant's first-wins rule.
+        assert!(!content_hidden(&app, wrapper, 0));
+        assert!(content_hidden(&app, wrapper, 1));
     }
 
     #[test]
-    fn multiple_mode_renders_every_open_items_content() {
+    fn multiple_mode_shows_every_open_items_content() {
         let app = Mikui::new().child(
             Accordion::new()
                 .multiple(true)
@@ -220,94 +254,74 @@ mod tests {
                 .item(AccordionItem::new("Two").open(true).child(Text::new("2"))),
         );
 
-        let root = app.tree().get(app.tree().root()).unwrap();
-        let wrapper = app.tree().get(root.children[0]).unwrap();
-        // Two triggers, both open, both with content: 4 children.
-        assert_eq!(wrapper.children.len(), 4);
+        let wrapper = wrapper_id(&app);
+        assert!(!content_hidden(&app, wrapper, 0));
+        assert!(!content_hidden(&app, wrapper, 1));
     }
 
     #[test]
     fn on_toggle_fires_with_the_resulting_open_vec_not_just_the_index() {
         use std::cell::RefCell;
-        use std::rc::Rc;
 
         let fired = Rc::new(RefCell::new(Vec::new()));
         let fired_in = Rc::clone(&fired);
-        let app = Mikui::new().child(
+        let mut app = Mikui::new().child(
             Accordion::new()
                 .item(AccordionItem::new("One"))
                 .item(AccordionItem::new("Two"))
                 .on_toggle(move |open| *fired_in.borrow_mut() = open),
         );
 
-        let root = app.tree().get(app.tree().root()).unwrap();
-        let wrapper = app.tree().get(root.children[0]).unwrap();
-        let trigger_two = app.tree().get(wrapper.children[1]).unwrap();
-        let NodeKind::Button(b) = &trigger_two.kind else {
-            panic!("expected a Button")
-        };
-        app.tree().actions().fire(b.on_press.unwrap());
+        let wrapper = wrapper_id(&app);
+        let trigger_two = trigger_id(&app, wrapper, 1);
+        let action = disclosure::toggle_disclosure(app.tree_mut(), trigger_two)
+            .flatten()
+            .expect("on_toggle registers an action");
+        app.tree().actions().fire(action);
         assert_eq!(*fired.borrow(), vec![false, true]);
     }
 
-    /// Regression for the bug the index-only contract had: a host that
-    /// held `[true, false]` and flipped the pressed index on its own
-    /// would get `[true, true]`, which single mode then collapses back
-    /// to `[true, false]` on rebuild — item 1 could never open. The host
-    /// must use the vec `on_toggle` reports, not toggle the index itself.
+    /// Regression for round 4's actual finding: pressing item 1, then
+    /// item 0, then item 0 again, with *no rebuild* in between, must keep
+    /// both the tree's own visible state and the reported vec in lockstep
+    /// at every step — the construction-time-only snapshot this used to
+    /// read went stale after the very first press.
     #[test]
-    fn single_mode_round_trips_through_a_rebuild_using_the_reported_vec() {
+    fn repeated_presses_with_no_rebuild_keep_the_tree_and_the_reported_vec_in_sync() {
         use std::cell::RefCell;
-        use std::rc::Rc;
 
-        let host_open = Rc::new(RefCell::new(vec![true, false]));
-
-        let build = |open: &[bool]| {
-            let host_open = Rc::clone(&host_open);
+        let reported = Rc::new(RefCell::new(Vec::new()));
+        let reported_in = Rc::clone(&reported);
+        let mut app = Mikui::new().child(
             Accordion::new()
-                .item(
-                    AccordionItem::new("One")
-                        .open(open[0])
-                        .child(Text::new("1")),
-                )
-                .item(
-                    AccordionItem::new("Two")
-                        .open(open[1])
-                        .child(Text::new("2")),
-                )
-                .on_toggle(move |next| *host_open.borrow_mut() = next)
-        };
-
-        let app = Mikui::new().child(build(&host_open.borrow().clone()));
-        let root = app.tree().get(app.tree().root()).unwrap();
-        let wrapper = app.tree().get(root.children[0]).unwrap();
-        let trigger_two = app.tree().get(wrapper.children[2]).unwrap();
-        let NodeKind::Button(b) = &trigger_two.kind else {
-            panic!("expected a Button")
-        };
-        app.tree().actions().fire(b.on_press.unwrap());
-        assert_eq!(
-            *host_open.borrow(),
-            vec![false, true],
-            "pressing item 1 must open it and close item 0"
+                .item(AccordionItem::new("One").open(true))
+                .item(AccordionItem::new("Two"))
+                .on_toggle(move |open| *reported_in.borrow_mut() = open),
         );
+        let wrapper = wrapper_id(&app);
+        let trigger_one = trigger_id(&app, wrapper, 0);
+        let trigger_two = trigger_id(&app, wrapper, 1);
 
-        // Rebuild from the reported state, as the real host would.
-        let next_open = host_open.borrow().clone();
-        let app = Mikui::new().child(build(&next_open));
-        let root = app.tree().get(app.tree().root()).unwrap();
-        let wrapper = app.tree().get(root.children[0]).unwrap();
-        // trigger "One" (closed) + trigger "Two" + its content.
-        assert_eq!(wrapper.children.len(), 3);
-        let trigger_one = app.tree().get(wrapper.children[0]).unwrap();
-        let NodeKind::Button(b) = &trigger_one.kind else {
-            panic!("expected a Button")
+        let press = |app: &mut Mikui, trigger: NodeId| {
+            let action = disclosure::toggle_disclosure(app.tree_mut(), trigger)
+                .flatten()
+                .expect("on_toggle registers an action");
+            app.tree().actions().fire(action);
         };
-        assert_eq!(b.label, "> One");
-        let trigger_two = app.tree().get(wrapper.children[1]).unwrap();
-        let NodeKind::Button(b) = &trigger_two.kind else {
-            panic!("expected a Button")
-        };
-        assert_eq!(b.label, "v Two");
+
+        press(&mut app, trigger_two);
+        assert_eq!(*reported.borrow(), vec![false, true]);
+        assert!(content_hidden(&app, wrapper, 0));
+        assert!(!content_hidden(&app, wrapper, 1));
+
+        press(&mut app, trigger_one);
+        assert_eq!(*reported.borrow(), vec![true, false]);
+        assert!(!content_hidden(&app, wrapper, 0));
+        assert!(content_hidden(&app, wrapper, 1));
+
+        press(&mut app, trigger_one);
+        assert_eq!(*reported.borrow(), vec![false, false]);
+        assert!(content_hidden(&app, wrapper, 0));
+        assert!(content_hidden(&app, wrapper, 1));
     }
 }

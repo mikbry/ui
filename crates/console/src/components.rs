@@ -320,6 +320,29 @@ pub struct ConsoleAlertDialogTrigger {
     pub scroll_area: Option<NodeId>,
 }
 
+/// Console-side projection of a `Collapsible`/`AccordionItem`'s shared
+/// trigger — the `"disclosure_trigger"` `NodeKind::Custom` node (#582
+/// round 4). Unlike [`ConsoleContextMenuTrigger`], there's no submenu
+/// navigation state to carry (no `highlighted`): Enter/Space simply
+/// toggles it, same shape [`ConsoleToggle`] already has — `crate::
+/// high_level::Mikui::activate_selected` special-cases this variant the
+/// same way it already does `Toggle`, calling `mikui_core::components::
+/// disclosure::toggle_disclosure` directly rather than reading
+/// `on_activate()` (which, same reason `Toggle`'s own doc gives, always
+/// returns `None` here).
+#[derive(Clone, Debug)]
+pub struct ConsoleDisclosureTrigger {
+    pub node: NodeId,
+    pub label: String,
+    pub open: bool,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc (review: this field
+    /// was missing entirely).
+    pub scroll_area: Option<NodeId>,
+}
+
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
 /// node (written by `mikui_core::components::MenuList::lower_to_tree`).
 #[derive(Clone, Debug)]
@@ -397,6 +420,7 @@ pub enum Selectable {
     ContextMenuTrigger(ConsoleContextMenuTrigger),
     HoverCardTrigger(ConsoleHoverCardTrigger),
     AlertDialogTrigger(ConsoleAlertDialogTrigger),
+    DisclosureTrigger(ConsoleDisclosureTrigger),
 }
 
 impl Selectable {
@@ -434,6 +458,10 @@ impl Selectable {
             // Same reason as `ContextMenuTrigger` just above — `handle_
             // enter`'s own dedicated match arm opens it instead.
             Selectable::AlertDialogTrigger(_) => None,
+            // Same reason as `Toggle` just above — `activate_selected`'s
+            // own special case calls `disclosure::toggle_disclosure`
+            // directly instead.
+            Selectable::DisclosureTrigger(_) => None,
         }
     }
 
@@ -454,6 +482,7 @@ impl Selectable {
             Selectable::ContextMenuTrigger(trigger) => &trigger.label,
             Selectable::HoverCardTrigger(trigger) => &trigger.label,
             Selectable::AlertDialogTrigger(trigger) => &trigger.label,
+            Selectable::DisclosureTrigger(trigger) => &trigger.label,
         }
     }
 
@@ -487,6 +516,7 @@ impl Selectable {
             Selectable::ContextMenuTrigger(trigger) => trigger.scroll_area,
             Selectable::HoverCardTrigger(trigger) => trigger.scroll_area,
             Selectable::AlertDialogTrigger(trigger) => trigger.scroll_area,
+            Selectable::DisclosureTrigger(trigger) => trigger.scroll_area,
         }
     }
 
@@ -505,6 +535,7 @@ impl Selectable {
             Selectable::ContextMenuTrigger(trigger) => SelectableId::Node(trigger.node),
             Selectable::HoverCardTrigger(trigger) => SelectableId::Node(trigger.node),
             Selectable::AlertDialogTrigger(trigger) => SelectableId::Node(trigger.node),
+            Selectable::DisclosureTrigger(trigger) => SelectableId::Node(trigger.node),
         }
     }
 }
@@ -587,6 +618,16 @@ pub enum Line {
     /// this same flattened layout, pushed by this same `walk_children`
     /// pass once the content `View` is no longer `hidden`).
     AlertDialogTrigger(usize),
+    /// A `Collapsible`/`AccordionItem`'s shared trigger row (#582 round
+    /// 4), referencing its [`Selectable::DisclosureTrigger`] in the same
+    /// unified cursor space. No special Up/Down/Esc handling unlike
+    /// `ContextMenuTrigger`/`AlertDialogTrigger` above — just Enter/Space
+    /// toggling it, same as [`Line::Toggle`]. Its content rows are
+    /// ordinary siblings elsewhere in this same flattened layout, pushed
+    /// by this same `walk_children` pass once `mikui_core::components::
+    /// disclosure::toggle_disclosure` has cleared the content `View`'s
+    /// own `hidden` class.
+    DisclosureTrigger(usize),
     /// Top border of a `Card` node's bordered box (#270) — the console's
     /// own native primitive for the card chrome every other backend paints
     /// as a filled/stroked rect. Everything between a `CardTop` and its
@@ -1241,6 +1282,25 @@ fn walk_children(
                 }));
                 layout.push(Line::AlertDialogTrigger(index));
             }
+            NodeKind::Custom { type_name, props } if type_name == "disclosure_trigger" => {
+                let index = selectables.len();
+                selectables.push(Selectable::DisclosureTrigger(ConsoleDisclosureTrigger {
+                    node: *child_id,
+                    label: props
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    open: props.get("open").and_then(|v| v.as_bool()).unwrap_or(false),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::DisclosureTrigger(index));
+            }
             NodeKind::Custom { type_name, props } if type_name == "alert" => {
                 push_alert_lines(props, layout, opacity);
             }
@@ -1386,6 +1446,12 @@ fn push_scroll_area_lines(
                 selectables,
                 Line::AlertDialogTrigger,
             ),
+            // #582 round 4: same remap every other trigger row above
+            // already needs — see this match's own doc for the bug a
+            // missing arm here causes.
+            Line::DisclosureTrigger(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::DisclosureTrigger)
+            }
             other => other.clone(),
         };
         layout.push(remapped);
@@ -2488,6 +2554,7 @@ mod tests {
                 Selectable::ContextMenuTrigger(_) => panic!("expected only menu items"),
                 Selectable::HoverCardTrigger(_) => panic!("expected only menu items"),
                 Selectable::AlertDialogTrigger(_) => panic!("expected only menu items"),
+                Selectable::DisclosureTrigger(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(menu_items[0].label, "New Game");
@@ -2529,6 +2596,7 @@ mod tests {
                 Selectable::ContextMenuTrigger(_) => panic!("expected only menu items"),
                 Selectable::HoverCardTrigger(_) => panic!("expected only menu items"),
                 Selectable::AlertDialogTrigger(_) => panic!("expected only menu items"),
+                Selectable::DisclosureTrigger(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);

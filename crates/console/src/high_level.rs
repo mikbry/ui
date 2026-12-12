@@ -18,8 +18,8 @@ use mikui_runtime::{ButtonVariant, ColorRole};
 use crate::app::ConsoleApp;
 use crate::components::{
     walk_tree, ConsoleAlertDialogTrigger, ConsoleBadgeVariant, ConsoleCommandQuery,
-    ConsoleContextMenuTrigger, ConsoleHoverCardTrigger, ConsoleInputOtp, ConsoleSegmentedSelect,
-    ConsoleSlider, ConsoleToggle, Line, ScrollWindow, Selectable,
+    ConsoleContextMenuTrigger, ConsoleDisclosureTrigger, ConsoleHoverCardTrigger, ConsoleInputOtp,
+    ConsoleSegmentedSelect, ConsoleSlider, ConsoleToggle, Line, ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -420,6 +420,33 @@ impl Mikui {
             // `ConsoleToggle::checked` (what `render`'s `Line::Toggle` arm
             // actually reads) goes stale until some unrelated action
             // happens to trigger a rebuild.
+            self.core.tree_mut().mark_dirty();
+            if let Some(action_id) = action_id {
+                let ctx = self.core.tree().actions().fire(action_id);
+                if ctx.is_dirty() {
+                    self.core.tree_mut().mark_dirty();
+                }
+            }
+            self.build_layout();
+            return;
+        }
+
+        // #582 round 4: same special case as `Toggle` just above, same
+        // reason — the action to fire (if any) isn't known until
+        // `disclosure::toggle_disclosure` has actually mutated the tree
+        // (and, in single-mode `Accordion`, possibly closed a sibling
+        // too), so there's nothing for `Selectable::on_activate` to
+        // precompute.
+        if let Selectable::DisclosureTrigger(trigger) = selectable {
+            if trigger.disabled {
+                return;
+            }
+            let node = trigger.node;
+            let Some(action_id) =
+                mikui_core::components::disclosure::toggle_disclosure(self.core.tree_mut(), node)
+            else {
+                return;
+            };
             self.core.tree_mut().mark_dirty();
             if let Some(action_id) = action_id {
                 let ctx = self.core.tree().actions().fire(action_id);
@@ -1252,6 +1279,22 @@ impl Mikui {
                         current_row += 1;
                     }
                 }
+                Line::DisclosureTrigger(index) => {
+                    if let Some(Selectable::DisclosureTrigger(trigger)) =
+                        self.selectables.get(*index)
+                    {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                disclosure_trigger_styled_content(trigger, is_selected),
+                                trigger.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
             }
         }
 
@@ -1438,6 +1481,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::ContextMenuTrigger(_)
         | Line::HoverCardTrigger(_)
         | Line::AlertDialogTrigger(_)
+        | Line::DisclosureTrigger(_)
         | Line::Dimmed(_) => None,
     }
 }
@@ -1989,6 +2033,32 @@ fn hover_card_trigger_styled_content(
     is_selected: bool,
 ) -> StyledContent<String> {
     let text = format!("({})", trigger.label);
+
+    if trigger.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue()
+    } else {
+        text.white()
+    }
+}
+
+/// `Collapsible`/`AccordionItem`'s shared trigger row (#582 round 4) —
+/// same `[▾ ]`/`[▸ ]` disclosure-marker shape as [`context_menu_trigger_
+/// styled_content`] (Enter/Space toggles this one too), minus any
+/// submenu-navigation color state — there is none here.
+fn disclosure_trigger_styled_content(
+    trigger: &ConsoleDisclosureTrigger,
+    is_selected: bool,
+) -> StyledContent<String> {
+    let marker = if trigger.open { "▾" } else { "▸" };
+    let text = format!("[{marker} {}]", trigger.label);
 
     if trigger.disabled {
         return if is_selected {
@@ -2929,6 +2999,71 @@ mod tests {
             cancel_id,
             "must wrap back to Cancel"
         );
+    }
+
+    // #582 round 4: `Collapsible`/`Accordion` — regression tests for
+    // finding #1 (the trigger had no console-side `Selectable`/`Line` at
+    // all, so it fell into `walk_children`'s unrecognized-`Custom`
+    // catch-all and was neither visible nor selectable).
+
+    #[test]
+    fn a_collapsible_trigger_is_selectable_and_enter_toggles_its_content_row() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Collapsible::new("Section")
+                .child(mikui_core::components::Text::new("content")),
+        );
+        app.build_layout();
+        assert!(matches!(app.layout.as_slice(), [Line::DisclosureTrigger(0)]));
+
+        app.handle_enter();
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::DisclosureTrigger(0), Line::Body(_), Line::Spacer]
+        ));
+
+        app.handle_enter();
+        assert!(matches!(app.layout.as_slice(), [Line::DisclosureTrigger(0)]));
+    }
+
+    #[test]
+    fn selecting_the_second_accordion_item_in_single_mode_closes_the_first() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Accordion::new()
+                .item(
+                    mikui_core::components::AccordionItem::new("One")
+                        .open(true)
+                        .child(mikui_core::components::Text::new("1")),
+                )
+                .item(
+                    mikui_core::components::AccordionItem::new("Two")
+                        .child(mikui_core::components::Text::new("2")),
+                ),
+        );
+        app.build_layout();
+        assert!(matches!(
+            app.layout.as_slice(),
+            [
+                Line::DisclosureTrigger(0),
+                Line::Body(_),
+                Line::Spacer,
+                Line::DisclosureTrigger(1)
+            ]
+        ));
+
+        app.app.set_selected_index(1);
+        app.handle_enter();
+
+        assert!(matches!(
+            app.layout.as_slice(),
+            [
+                Line::DisclosureTrigger(0),
+                Line::DisclosureTrigger(1),
+                Line::Body(_),
+                Line::Spacer
+            ]
+        ));
     }
 
     #[test]
@@ -3985,6 +4120,55 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// #582 round 4: same bug the review comment just above this test
+    /// documents, for the one `Line`/`Selectable` pair that didn't exist
+    /// yet when that fix landed — `push_scroll_area_lines`'s remap match
+    /// falls through to the untouched `other.clone()` catch-all for any
+    /// variant missing its own explicit arm, silently keeping a stale
+    /// local index baked into the `Line` kept in the real `layout`.
+    #[test]
+    fn disclosure_trigger_remains_selectable_inside_a_scroll_area() {
+        let mut app = Mikui::new().expect("init mikui-console").child(
+            mikui_core::components::ScrollArea::new()
+                .child(CoreButton::new("Anchor"))
+                .child(
+                    mikui_core::components::Collapsible::new("Section")
+                        .child(mikui_core::components::Text::new("content")),
+                ),
+        );
+        app.build_layout();
+
+        let area_id = find_scroll_area_node_id(app.core.tree(), "Anchor");
+
+        let trigger_index = app
+            .selectables
+            .iter()
+            .position(|s| matches!(s, Selectable::DisclosureTrigger(_)))
+            .expect("the disclosure trigger must be a real entry in the global selection list");
+        assert_eq!(
+            app.selectables[trigger_index].scroll_area(),
+            Some(area_id)
+        );
+
+        assert!(
+            app.layout.contains(&Line::DisclosureTrigger(trigger_index)),
+            "the kept Line must reference the trigger's real, remapped global index"
+        );
+
+        app.app.set_selected_index(trigger_index);
+        app.handle_enter();
+        assert!(
+            mikui_core::components::disclosure::is_disclosure_open(
+                app.core.tree(),
+                match &app.selectables[trigger_index] {
+                    Selectable::DisclosureTrigger(trigger) => trigger.node,
+                    _ => unreachable!(),
+                }
+            ),
+            "toggling through the remapped index must still reach the real tree node"
+        );
     }
 
     /// Review follow-up to #345: the exact bug report, reproduced

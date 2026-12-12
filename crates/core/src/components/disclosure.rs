@@ -1,0 +1,334 @@
+use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind, StyleClass};
+use serde_json::json;
+
+use crate::headless::Accordion as HeadlessAccordion;
+
+/// Shared `NodeKind::Custom` leaf (`type_name = "disclosure_trigger"`)
+/// backing both [`super::Collapsible`] and each [`super::AccordionItem`]'s
+/// own trigger (#582 round 4).
+///
+/// ## Why one Custom leaf, not a `Button::on_press` closure
+///
+/// `mikui_runtime::RuntimeCtx` (the only thing a registered action's
+/// closure ever sees) carries no tree access at all — just `dirty: bool`
+/// and `emitted: Vec<RuntimeSignal>` — so a `Button`'s `on_press` closure
+/// can never flip its *own* node's `open` prop, let alone a sibling's.
+/// [`toggle_disclosure`] is the one place with real `&mut AppTree` access;
+/// every backend's own click/keyboard dispatch calls it directly, the same
+/// way it already calls [`super::context_menu::open_context_menu`] or
+/// [`super::toggle::activate`] — never through an action closure.
+///
+/// ## Why `multiple` lives on every trigger's own props
+///
+/// A standalone [`super::Collapsible`] and an [`super::AccordionItem`]
+/// both lower to this exact shape, so [`toggle_disclosure`] treats them
+/// identically: it reads *every* `"disclosure_trigger"` directly under the
+/// pressed one's own wrapper (its siblings), and applies [`next_open`] to
+/// all of them. `Collapsible` always stores `multiple: true` — with no
+/// siblings to close, the flag is inert — rather than needing a second,
+/// `Option`-shaped code path.
+///
+/// ## Why the content `View` is always present
+///
+/// Closed content used to be omitted from the tree entirely (round
+/// 3-and-earlier's shape), which is structurally invisible to
+/// accessibility tooling and to any assistive tech reading the DOM, and —
+/// the actual round-4 finding — unreachable: there was no live,
+/// self-mutating path that could ever turn it on again without the host
+/// rebuilding from scratch. Now the content `View` is pushed unconditionally
+/// right after its trigger (mirroring [`super::context_menu::ContextMenu`]'s
+/// own trigger-then-content shape) and toggled purely through
+/// [`mikui_runtime::AppTree::set_class`]'s `"hidden"` class — every
+/// backend already renders `node.resolved.hidden` correctly today, so no
+/// backend-specific visibility sync is needed at all.
+struct DisclosureState {
+    open: bool,
+    disabled: bool,
+    multiple: bool,
+    on_toggle_action: Option<ActionId>,
+}
+
+fn read_disclosure_state(tree: &AppTree, id: NodeId) -> Option<DisclosureState> {
+    let node = tree.get(id)?;
+    let NodeKind::Custom { type_name, props } = &node.kind else {
+        return None;
+    };
+    if type_name != "disclosure_trigger" {
+        return None;
+    }
+    Some(DisclosureState {
+        open: props.get("open").and_then(|v| v.as_bool()).unwrap_or(false),
+        disabled: props
+            .get("disabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        multiple: props
+            .get("multiple")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        on_toggle_action: props
+            .get("on_toggle_action")
+            .and_then(|v| serde_json::from_value(v.clone()).ok()),
+    })
+}
+
+fn write_disclosure_open(tree: &mut AppTree, id: NodeId, open: bool) -> bool {
+    let Some(node) = tree.get(id) else {
+        return false;
+    };
+    let NodeKind::Custom { props, .. } = &node.kind else {
+        return false;
+    };
+    let mut new_props = props.clone();
+    new_props["open"] = json!(open);
+    tree.set_custom_props(id, &new_props)
+}
+
+/// `trigger_id`'s content `View` — its only sibling, pushed right after it
+/// by [`push_disclosure_trigger`]. Same fixed-adjacency shape as
+/// [`super::context_menu`]'s own `content_id_of`.
+fn content_id_of(tree: &AppTree, trigger_id: NodeId) -> Option<NodeId> {
+    let wrapper_id = tree.get(trigger_id)?.parent?;
+    let children = tree.get(wrapper_id)?.children.clone();
+    let trigger_index = children.iter().position(|&c| c == trigger_id)?;
+    children.get(trigger_index + 1).copied()
+}
+
+/// Every `"disclosure_trigger"` directly under `wrapper_id`, in
+/// construction order — a standalone [`super::Collapsible`]'s own wrapper
+/// has exactly one; an [`super::Accordion`]'s wrapper has one per item.
+fn disclosure_trigger_ids(tree: &AppTree, wrapper_id: NodeId) -> Vec<NodeId> {
+    let Some(wrapper) = tree.get(wrapper_id) else {
+        return Vec::new();
+    };
+    wrapper
+        .children
+        .iter()
+        .copied()
+        .filter(|&id| read_disclosure_state(tree, id).is_some())
+        .collect()
+}
+
+/// The open/closed state every item in a disclosure group ends up in after
+/// toggling `index`, computed once through [`crate::headless::Accordion`]
+/// so [`toggle_disclosure`] (which writes the tree) and the `on_toggle`
+/// reporting closure built in [`super::Accordion::lower_to_tree`] (which
+/// has no tree access) can never disagree — both call this, never
+/// reimplement the single/multiple invariant themselves.
+pub(crate) fn next_open(current: &[bool], multiple: bool, index: usize) -> Vec<bool> {
+    let mut headless = HeadlessAccordion::builder()
+        .multiple(multiple)
+        .items_from(current.iter().copied())
+        .build();
+    headless.toggle(index);
+    (0..current.len()).map(|i| headless.is_open(i)).collect()
+}
+
+/// Push one trigger + its (always-present) content `View` under
+/// `wrapper_id` — the one shape [`super::Collapsible`] and each
+/// [`super::AccordionItem`] both lower to. Returns `(trigger_id,
+/// content_id)`.
+pub(crate) fn push_disclosure_trigger(
+    tree: &mut AppTree,
+    wrapper_id: NodeId,
+    label: String,
+    open: bool,
+    disabled: bool,
+    multiple: bool,
+    on_toggle_action: Option<ActionId>,
+) -> Result<(NodeId, NodeId), ClassParseError> {
+    let props = json!({
+        "label": label,
+        "open": open,
+        "disabled": disabled,
+        "multiple": multiple,
+        "on_toggle_action": on_toggle_action,
+    });
+    let trigger_id = tree.push_custom(wrapper_id, "disclosure_trigger", props, "disclosure-trigger")?;
+
+    let content_class = if open { "" } else { "hidden" };
+    let content_style = StyleClass::from_str(content_class.to_string());
+    let _ = content_style.parse()?;
+    let content_id = tree.push_view_unchecked(wrapper_id, content_style);
+
+    Ok((trigger_id, content_id))
+}
+
+pub fn is_disclosure_open(tree: &AppTree, id: NodeId) -> bool {
+    read_disclosure_state(tree, id).is_some_and(|s| s.open)
+}
+
+/// Native/console/canvas/web entry point for every disclosure trigger
+/// press (#582 round 4). Reads `id`'s whole sibling group under its
+/// wrapper, applies [`next_open`], writes every changed sibling's `open`
+/// prop plus its content `View`'s `"hidden"` class, and returns the
+/// pressed trigger's own pre-registered `on_toggle` action for the caller
+/// to fire right after (same two-step contract [`super::toggle::activate`]
+/// already has).
+///
+/// `None` means `id` isn't a `"disclosure_trigger"` node, or is disabled —
+/// nothing changed, nothing to fire. `Some(action)` means the tree changed
+/// (every backend must re-sync/repaint now) and `action` (if present) is
+/// what to fire next; a plain [`super::Collapsible`] with no `on_toggle`
+/// still returns `Some(None)` here, since the tree still changed.
+pub fn toggle_disclosure(tree: &mut AppTree, id: NodeId) -> Option<Option<ActionId>> {
+    let state = read_disclosure_state(tree, id)?;
+    if state.disabled {
+        return None;
+    }
+
+    let wrapper_id = tree.get(id)?.parent?;
+    let siblings = disclosure_trigger_ids(tree, wrapper_id);
+    let index = siblings.iter().position(|&sid| sid == id)?;
+    let current: Vec<bool> = siblings
+        .iter()
+        .map(|&sid| read_disclosure_state(tree, sid).is_some_and(|s| s.open))
+        .collect();
+    let next = next_open(&current, state.multiple, index);
+
+    for (i, &sid) in siblings.iter().enumerate() {
+        if next[i] != current[i] {
+            write_disclosure_open(tree, sid, next[i]);
+            if let Some(content_id) = content_id_of(tree, sid) {
+                let _ = tree.set_class(content_id, if next[i] { "" } else { "hidden" });
+            }
+        }
+    }
+
+    Some(state.on_toggle_action)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::{Accordion, AccordionItem, Collapsible, Mikui, Text};
+
+    fn wrapper_id(app: &Mikui) -> NodeId {
+        app.tree().get(app.tree().root()).unwrap().children[0]
+    }
+
+    fn trigger_id(app: &Mikui, wrapper: NodeId, item_index: usize) -> NodeId {
+        app.tree().get(wrapper).unwrap().children[item_index * 2]
+    }
+
+    #[test]
+    fn toggle_disclosure_opens_a_collapsible_with_no_on_toggle_and_un_hides_its_content() {
+        let mut app = Mikui::new().child(
+            Collapsible::new("Section")
+                .open(false)
+                .child(Text::new("content")),
+        );
+        let wrapper = wrapper_id(&app);
+        let trigger = trigger_id(&app, wrapper, 0);
+        let content = content_id_of(app.tree(), trigger).unwrap();
+        assert!(app.tree().get(content).unwrap().resolved.hidden);
+
+        let result = toggle_disclosure(app.tree_mut(), trigger);
+        assert_eq!(result, Some(None), "tree changed, no action to fire");
+        assert!(is_disclosure_open(app.tree(), trigger));
+        assert!(!app.tree().get(content).unwrap().resolved.hidden);
+    }
+
+    #[test]
+    fn toggle_disclosure_closes_an_open_collapsible_and_hides_its_content_again() {
+        let mut app = Mikui::new().child(Collapsible::new("Section").open(true));
+        let wrapper = wrapper_id(&app);
+        let trigger = trigger_id(&app, wrapper, 0);
+        toggle_disclosure(app.tree_mut(), trigger);
+        assert!(!is_disclosure_open(app.tree(), trigger));
+        let content = content_id_of(app.tree(), trigger).unwrap();
+        assert!(app.tree().get(content).unwrap().resolved.hidden);
+    }
+
+    #[test]
+    fn toggle_disclosure_on_a_disabled_collapsible_returns_none() {
+        let mut app = Mikui::new().child(Collapsible::new("Section").disabled(true));
+        let wrapper = wrapper_id(&app);
+        let trigger = trigger_id(&app, wrapper, 0);
+        assert_eq!(toggle_disclosure(app.tree_mut(), trigger), None);
+        assert!(!is_disclosure_open(app.tree(), trigger));
+    }
+
+    #[test]
+    fn toggle_disclosure_in_single_mode_closes_every_other_item_and_shows_only_its_own_content() {
+        let mut app = Mikui::new().child(
+            Accordion::new()
+                .item(AccordionItem::new("One").open(true).child(Text::new("1")))
+                .item(AccordionItem::new("Two").child(Text::new("2"))),
+        );
+        let wrapper = wrapper_id(&app);
+        let trigger_one = trigger_id(&app, wrapper, 0);
+        let trigger_two = trigger_id(&app, wrapper, 1);
+
+        toggle_disclosure(app.tree_mut(), trigger_two);
+
+        assert!(!is_disclosure_open(app.tree(), trigger_one));
+        assert!(is_disclosure_open(app.tree(), trigger_two));
+        let content_one = content_id_of(app.tree(), trigger_one).unwrap();
+        let content_two = content_id_of(app.tree(), trigger_two).unwrap();
+        assert!(app.tree().get(content_one).unwrap().resolved.hidden);
+        assert!(!app.tree().get(content_two).unwrap().resolved.hidden);
+    }
+
+    #[test]
+    fn toggle_disclosure_in_multiple_mode_leaves_other_open_items_alone() {
+        let mut app = Mikui::new().child(
+            Accordion::new()
+                .multiple(true)
+                .item(AccordionItem::new("One").open(true))
+                .item(AccordionItem::new("Two")),
+        );
+        let wrapper = wrapper_id(&app);
+        let trigger_one = trigger_id(&app, wrapper, 0);
+        let trigger_two = trigger_id(&app, wrapper, 1);
+
+        toggle_disclosure(app.tree_mut(), trigger_two);
+
+        assert!(is_disclosure_open(app.tree(), trigger_one));
+        assert!(is_disclosure_open(app.tree(), trigger_two));
+    }
+
+    /// Regression for the exact bug a stale, construction-time-only
+    /// snapshot had: pressing item 1 then item 0 then item 0 again must
+    /// keep matching the *live* tree state at every step, with no rebuild
+    /// in between.
+    #[test]
+    fn repeated_presses_with_no_rebuild_keep_matching_live_tree_state() {
+        let mut app = Mikui::new().child(
+            Accordion::new()
+                .item(AccordionItem::new("One").open(true))
+                .item(AccordionItem::new("Two")),
+        );
+        let wrapper = wrapper_id(&app);
+        let trigger_one = trigger_id(&app, wrapper, 0);
+        let trigger_two = trigger_id(&app, wrapper, 1);
+
+        toggle_disclosure(app.tree_mut(), trigger_two);
+        assert!(!is_disclosure_open(app.tree(), trigger_one));
+        assert!(is_disclosure_open(app.tree(), trigger_two));
+
+        toggle_disclosure(app.tree_mut(), trigger_one);
+        assert!(is_disclosure_open(app.tree(), trigger_one));
+        assert!(!is_disclosure_open(app.tree(), trigger_two));
+
+        toggle_disclosure(app.tree_mut(), trigger_one);
+        assert!(!is_disclosure_open(app.tree(), trigger_one));
+        assert!(!is_disclosure_open(app.tree(), trigger_two));
+    }
+
+    #[test]
+    fn next_open_in_single_mode_opening_one_closes_every_other() {
+        assert_eq!(
+            next_open(&[true, false, false], false, 1),
+            vec![false, true, false]
+        );
+    }
+
+    #[test]
+    fn next_open_in_multiple_mode_only_flips_the_pressed_index() {
+        assert_eq!(
+            next_open(&[true, false], true, 1),
+            vec![true, true]
+        );
+    }
+}
