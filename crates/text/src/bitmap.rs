@@ -446,8 +446,8 @@ pub fn is_fallback_glyph(bits: &[u8; 7]) -> bool {
 /// symbols in that range, `×` and `÷` (see
 /// [`normalize_bitmap_char`] for how those two still render), the œ/Œ and
 /// æ/Æ ligatures (Latin Extended-A — the only characters from that block
-/// this table needs), guillemets, curly quotes, and ellipsis. Latin-1
-/// Supplement coverage is exhaustively checked by
+/// this table needs), Spanish inverted punctuation, guillemets, curly quotes,
+/// and ellipsis. Latin-1 Supplement coverage is exhaustively checked by
 /// `latin1_supplement_letters_have_no_fallback_glyph` in this module's
 /// tests, which iterates every codepoint in the block and asserts none of
 /// them render [`FALLBACK_GLYPH`] (after [`normalize_bitmap_char`], which
@@ -699,6 +699,8 @@ pub fn bitmap_glyph(character: char) -> [u8; 7] {
         // marks share a baseline footprint; row 4 is blank to separate the
         // bar from the dot, matching ':''s gap convention.
         '!' => [0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00110, 0b00110],
+        // Inverted punctuation rotates the upright glyph 180° in its cell.
+        '¡' => [0b01100, 0b01100, 0b00000, 0b00100, 0b00100, 0b00100, 0b00100],
         // ';': ':''s upper dot (rows 1-2) over ','s descending tail
         // (rows 4-6), the same composition French typography uses to build
         // ';' from ':' + ','.
@@ -712,6 +714,7 @@ pub fn bitmap_glyph(character: char) -> [u8; 7] {
         '\'' => [0b00100, 0b00100, 0b00010, 0b00000, 0b00000, 0b00000, 0b00000],
         '=' => [0b00000, 0b11111, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000],
         '?' => [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b00000, 0b00100],
+        '¿' => [0b00100, 0b00000, 0b00100, 0b01000, 0b10000, 0b10001, 0b01110],
         '#' => [0b01010, 0b01010, 0b11111, 0b01010, 0b11111, 0b01010, 0b01010],
         '·' => [0b00000, 0b00000, 0b00000, 0b00100, 0b00000, 0b00000, 0b00000],
         // Guillemets sit at mid-x-height, like a hyphen, rather than the
@@ -822,7 +825,7 @@ mod tests {
     #[test]
     fn fallback_glyph_is_distinct_from_every_mapped_character() {
         let mapped_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\
-            :.,;!+-/|()'=?#· «»“”…àâäéèêëîïôöùûüÿçœŒÀÂÄÉÈÊËÎÏÔÖÙÛÜŸæÆñÑßøØáíóúãåõìòýÁÍÓÚÃÅÕÌÒÝÐðÞþ";
+            :.,;!¡+-/|()'=?¿#· «»“”…àâäéèêëîïôöùûüÿçœŒÀÂÄÉÈÊËÎÏÔÖÙÛÜŸæÆñÑßøØáíóúãåõìòýÁÍÓÚÃÅÕÌÒÝÐðÞþ";
         for ch in mapped_chars.chars() {
             let bits = bitmap_glyph(ch);
             assert!(
@@ -845,7 +848,7 @@ mod tests {
         // those two pairs, so a future addition can't reintroduce the
         // same class of bug silently.
         let mapped_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\
-            :.,;!+-/|()'=?#· «»“”…àâäéèêëîïôöùûüÿçœŒÀÂÄÉÈÊËÎÏÔÖÙÛÜŸæÆñÑßøØáíóúãåõìòýÁÍÓÚÃÅÕÌÒÝÐðÞþ";
+            :.,;!¡+-/|()'=?¿#· «»“”…àâäéèêëîïôöùûüÿçœŒÀÂÄÉÈÊËÎÏÔÖÙÛÜŸæÆñÑßøØáíóúãåõìòýÁÍÓÚÃÅÕÌÒÝÐðÞþ";
         let mut seen: Vec<(char, [u8; 7])> = Vec::new();
         for ch in mapped_chars.chars() {
             let bits = bitmap_glyph(ch);
@@ -1180,6 +1183,44 @@ mod tests {
                         "char {ch:?} in {sentence:?} rasterized as the fallback glyph"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn spanish_sample_preserves_and_rasterizes_inverted_punctuation() {
+        let sample = "¡Mañana hará sol! ¿Salimos?";
+        let system = BitmapTextSystem::new();
+        let spec = LayoutSpec {
+            font_size_px: REFERENCE_FONT_SIZE_PX,
+            ..LayoutSpec::default()
+        };
+        let fallback = system
+            .rasterize(cache_key_for('\u{E000}', spec.font_size_px))
+            .expect("fallback glyph must rasterize");
+        let runs = system.layout(sample, &spec, None);
+        let glyphs = runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter().map(move |glyph| (run, glyph)));
+
+        assert_eq!(glyphs.clone().count(), sample.chars().count());
+        for (ch, (run, glyph)) in sample.chars().zip(glyphs) {
+            assert_eq!(glyph.glyph_id, ch as u32, "{ch:?} changed during layout");
+            let image = system.rasterize(run.cache_key(glyph)).unwrap();
+            assert_ne!(image.data, fallback.data, "{ch:?} used the fallback glyph");
+
+            if let Some(upright) = match ch {
+                '¡' => Some('!'),
+                '¿' => Some('?'),
+                _ => None,
+            } {
+                let upright = system
+                    .rasterize(cache_key_for(upright, spec.font_size_px))
+                    .unwrap();
+                assert!(
+                    image.data.iter().eq(upright.data.iter().rev()),
+                    "{ch:?} must rasterize as a 180-degree rotation of its upright form"
+                );
             }
         }
     }
