@@ -375,6 +375,10 @@ async fn detached_iframe_documents_can_be_collected() {
     );
     let (text_field_doc, input) =
         detached_iframe_refs(Mikui::new().child(TextField::new("Example")), "input");
+    let (table_doc, table) = detached_iframe_refs(
+        Mikui::new().child(Table::new().row(TableRow::new().cell(TableCell::text("Example")))),
+        "table",
+    );
 
     for _ in 0..5 {
         // A later task releases the keep-alive from creating or dereferencing a WeakRef.
@@ -392,6 +396,8 @@ async fn detached_iframe_documents_can_be_collected() {
             button.deref().is_none(),
             text_field_doc.deref().is_none(),
             input.deref().is_none(),
+            table_doc.deref().is_none(),
+            table.deref().is_none(),
         ];
         if all_collected.into_iter().all(|collected| collected) {
             return;
@@ -405,6 +411,10 @@ async fn detached_iframe_documents_can_be_collected() {
     assert!(
         text_field_doc.deref().is_none() && input.deref().is_none(),
         "text field or its iframe document is still reachable"
+    );
+    assert!(
+        table_doc.deref().is_none() && table.deref().is_none(),
+        "table or its iframe document is still reachable"
     );
 }
 
@@ -427,6 +437,7 @@ fn detached_iframe_refs(
     doc.body().unwrap().append_child(&wrapper).unwrap();
     let doc_ref = js_sys::WeakRef::new(&doc);
     let control_ref = js_sys::WeakRef::new(&wrapper.query_selector(selector).unwrap().unwrap());
+    // Remove the iframe in the same task as mounting, before ResizeObserver can run.
     iframe.remove();
     (doc_ref, control_ref)
 }

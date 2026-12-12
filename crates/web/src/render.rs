@@ -879,10 +879,14 @@ struct TableResizeSubscription {
     table: Element,
     observer: Option<(web_sys::ResizeObserver, ResizeObserverCallback)>,
     window_listener: Option<(web_sys::Window, WindowResizeCallback)>,
+    frame_observer: Option<(web_sys::MutationObserver, Closure<dyn FnMut()>)>,
 }
 
 impl Drop for TableResizeSubscription {
     fn drop(&mut self) {
+        if let Some((observer, _callback)) = &self.frame_observer {
+            observer.disconnect();
+        }
         if let Some((observer, _callback)) = &self.observer {
             observer.disconnect();
         }
@@ -903,6 +907,38 @@ pub(crate) fn dispose_table_resize_subscriptions(root: &Element) {
     TABLE_RESIZE_SUBSCRIPTIONS.with_borrow_mut(|subscriptions| {
         subscriptions.retain(|subscription| !root.contains(Some(&subscription.table)));
     });
+}
+
+fn observe_table_frame_removal(
+    table: &Element,
+    window: &web_sys::Window,
+) -> Option<(web_sys::MutationObserver, Closure<dyn FnMut()>)> {
+    let frame = window.frame_element().ok().flatten()?;
+    let embedding_document = frame.owner_document()?;
+    let embedding_root = frame.get_root_node();
+    let table = table.clone();
+    let window = window.clone();
+    // The embedding document can report iframe removal even if the table's
+    // first ResizeObserver callback has yet to run.
+    let callback = Closure::new(move || {
+        if !frame.is_connected() || window.frame_element().ok().flatten().as_ref() != Some(&frame) {
+            dispose_table_resize_subscriptions(&table);
+        }
+    });
+    let observer = web_sys::MutationObserver::new(callback.as_ref().unchecked_ref()).ok()?;
+    let options = web_sys::MutationObserverInit::new();
+    options.set_child_list(true);
+    options.set_subtree(true);
+    observer
+        .observe_with_options(&embedding_document, &options)
+        .ok()?;
+    if !embedding_root.is_same_node(Some(&embedding_document)) {
+        // Document subtree observers do not see inside a shadow root.
+        observer
+            .observe_with_options(&embedding_root, &options)
+            .ok()?;
+    }
+    Some((observer, callback))
 }
 
 fn observe_table_resize(
@@ -981,11 +1017,15 @@ fn observe_table_resize(
     });
 
     if observer.is_some() || window_listener.is_some() {
+        let frame_observer = document
+            .default_view()
+            .and_then(|window| observe_table_frame_removal(table_el, &window));
         TABLE_RESIZE_SUBSCRIPTIONS.with_borrow_mut(|subscriptions| {
             subscriptions.push(TableResizeSubscription {
                 table: table_el.clone(),
                 observer,
                 window_listener,
+                frame_observer,
             });
         });
     }

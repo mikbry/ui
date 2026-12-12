@@ -61,6 +61,8 @@ web-sys = { workspace = true, features = [
     "WheelEvent",
     "DomRect",
     "ResizeObserver",
+    "MutationObserver",
+    "MutationObserverInit",
     "FocusEvent",
     # Real OS clipboard, both for the `webgpu` canvas path's Ctrl/Cmd+C/X/V
     # (#447) and for the default DOM path's `WebPlatformHost` (#220) —
