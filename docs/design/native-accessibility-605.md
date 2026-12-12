@@ -1,5 +1,17 @@
 # Native accessibility evidence and adapter scope (#605)
 
+## Platform review after #741
+
+The [2026-12-12 platform vetting and architecture report](../reports/native-a11y-605/README.md)
+advances the existing #605 after #741 shipped this projection. It supersedes
+the dependency/release assessment below: current AccessKit retains adapter-side
+`objc2` on macOS, contrary to #676's requirement for new owned macOS code,
+and the separately resolved Unix graph fails existing unmaintained-advisory
+policy. Independent locked fixtures, per-target trees/metadata, package
+provenance and exact follow-up are included. No production adapter or
+dependency is added. #56 is satisfied; platform attachment, host ownership
+handoffs and physical assistive-technology acceptance remain open in #605.
+
 ## Disposition
 
 Audit refreshed 2026-12-12 against `4ab210af9ae2ade53bc5651aef5ecdbe178cdcf2`.
