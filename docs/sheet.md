@@ -78,6 +78,26 @@ survives that refresh. After a valid resize the host explicitly calls `open`
 with current dimensions, controls and trigger; focus starts at the first
 control. The host owns background redraw and any validated focus restoration.
 
+## Responsive horizontal DOM recipe (#276)
+
+The standalone DOM recipe also offers `/?presentation=responsive`, compared
+against #787's pinned shadcn fixture. Left/right width is 75% of the layout
+viewport, capped at 384px above the 640px breakpoint. The host updates the
+owned adapter with `WebSheet::set_extent` on resize. That method reuses
+`Sheet::extent` validation and bounded geometry and updates the open overlay
+bounds; it does not open/close, move focus, or change body scrolling.
+Invalid thickness requests retain the existing extent, as chained
+`Sheet::extent` calls do.
+
+The host presentation uses an icon on the same owned native Close button,
+with a hidden accessible “Close” name, reference geometry and a themed keyboard
+focus ring. It keeps Close first in DOM order, the existing initial focus and
+focus restoration, panel scrolling and host body overflow. Public `Sheet` and
+`WebSheet::new` defaults, top/bottom and other backends stay unchanged.
+See the [measured follow-up](reports/sheet-276/responsive/README.md) for paired
+geometry/pixels, full Chrome delivery limits and the remaining scroll,
+typography, padding, focus-order and motion differences.
+
 ## Shared router API addition
 
 `InputRouter::push_modal_with_trigger(node, panel_rect, owned, Option<NodeId>)`
@@ -104,8 +124,9 @@ It extends Dialog and supports four physical edges, as described in the
 The dedicated native fixture reuses `mikui_conformance::Oracle`, `CaseResult`
 and `Report` for its measured geometry/pixels/input acceptance. The dedicated
 DOM fixture uses trusted CDP input and Chrome's accessibility tree. Their
-fixed extent is a fixture choice; it is not shadcn's responsive 3/4 width or
-content-sized horizontal panel. This is bounded semantic/placement parity,
+fixed extent is the default fixture choice; the optional responsive DOM
+presentation above measures shadcn's responsive 3/4 left/right width.
+Top/bottom remain fixed rather than content sized. This is bounded parity,
 not an assertion of pixel-identical React/Radix rendering or motion parity.
 
 | Acceptance | Shared/headless | DOM browser | Native scene | Console |
