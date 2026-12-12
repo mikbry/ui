@@ -21,3 +21,7 @@ unicode-width = { workspace = true }
 # `Table` (#274 review round 6) grapheme-cluster-aware truncation — see
 # the workspace manifest's own comment on this dependency.
 unicode-segmentation = { workspace = true }
+
+[[example]]
+name = "worker_ingress"
+test = true
