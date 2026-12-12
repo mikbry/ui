@@ -66,7 +66,9 @@
 //! everything upstream of the GPU (this crate's `pack`, `mikui-vector2d`'s
 //! encoders) is rule-agnostic geometry.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+
+mod quadratic_stroke;
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
@@ -217,7 +219,7 @@ pub struct PlacedVectorPath {
 
 /// A [`Stroke`]d centreline [`VectorPath`] placed on screen.
 ///
-/// The stroke is expanded to a fillable outline on the CPU (`stroke_to_fill`:
+/// The baseline expands the stroke to a fillable outline on the CPU (`stroke_to_fill`:
 /// caps, joins, dashing — all in the centreline's own local space) and then
 /// encoded like any other fill, always as a non-zero outline regardless of
 /// the centreline's own `path.fill` (see `stroke_to_fill`'s docs). The
@@ -526,6 +528,8 @@ pub struct SlugAdapter {
     pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     geometry: Mutex<geometry::GeometryCache>,
+    quadratic: OnceLock<quadratic_stroke::Pipeline>,
+    quadratic_config: Option<quadratic_stroke::Config>,
     /// The #511 (`mikui-wgpu`) rounded-clip-mask-aware pipeline, present
     /// only when this adapter was built via
     /// [`Self::with_fragment_entry_point_clip_masked`] — `None` for every
@@ -630,6 +634,15 @@ impl SlugAdapter {
             bind_group_layout,
             clip_masked_pipeline: None,
             geometry: Mutex::default(),
+            quadratic: OnceLock::new(),
+            quadratic_config: match fragment_entry_point {
+                "fs_slug" | "fs_slug_encode_srgb" => Some(quadratic_stroke::Config {
+                    format: target_format,
+                    sample_count,
+                    encode_srgb: fragment_entry_point == "fs_slug_encode_srgb",
+                }),
+                _ => None,
+            },
         }
     }
 
@@ -832,6 +845,77 @@ impl SlugAdapter {
         self.prepare_batch(device, viewport_px, batch)
     }
 
+    /// Prepare paints in scene order, using analytic coverage for eligible
+    /// solid-color quadratic strokes. Consecutive baseline paints share a
+    /// Slug batch. Use [`Self::prepare_rotated_path_paints`] when a rounded
+    /// clip mask is active. Rectangular scissoring works with both lanes.
+    ///
+    /// The analytic lane accepts straight and quadratic segments, butt or
+    /// round caps, and round joins. It supports solid closed contours and
+    /// open dashes with positive, even-length interval arrays. Gradients,
+    /// affine transforms that deform the circular pen, and geometry outside
+    /// the lane's numerical and work limits use the baseline.
+    pub fn prepare_vector_paints(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        viewport_px: [f32; 2],
+        device_pixel_ratio: f32,
+        paints: &[PathPaint],
+        rotation: f32,
+    ) -> Vec<PreparedSlug> {
+        let fallback = |paints: &[PathPaint]| {
+            if paints.is_empty() {
+                return None;
+            }
+            self.prepare_rotated_path_paints(
+                device,
+                queue,
+                viewport_px,
+                device_pixel_ratio,
+                paints,
+                rotation,
+            )
+        };
+        let Some(config) = self.quadratic_config else {
+            return fallback(paints).into_iter().collect();
+        };
+        if !rotation.is_finite() {
+            return Vec::new();
+        }
+        let mut draws = Vec::new();
+        let mut baseline_start = 0;
+        for (index, paint) in paints.iter().enumerate() {
+            let PathPaint::Stroke(stroke) = paint else {
+                continue;
+            };
+            let Some(draw) = quadratic_stroke::prepare(
+                device,
+                config,
+                &self.quadratic,
+                viewport_px,
+                device_pixel_ratio,
+                stroke,
+                rotation,
+            ) else {
+                continue;
+            };
+            draws.extend(fallback(&paints[baseline_start..index]));
+            baseline_start = index + 1;
+            if let Some(draw) = draw {
+                draws.push(PreparedSlug {
+                    instance_count: 1,
+                    memory_bytes: draw.bytes,
+                    geometry_uploaded_bytes: draw.geometry_bytes,
+                    arena: None,
+                    resources: PreparedResources::Quadratic(draw),
+                });
+            }
+        }
+        draws.extend(fallback(&paints[baseline_start..]));
+        draws
+    }
+
     /// Retained path and GPU arena usage, excluding transient draw buffers
     /// and older arenas still owned by callers or in flight.
     pub fn geometry_cache_stats(&self) -> GeometryCacheStats {
@@ -910,7 +994,6 @@ impl SlugAdapter {
         });
 
         Some(PreparedSlug {
-            bind_group,
             instance_count,
             memory_bytes: viewport_buffer.size()
                 + glyph_buffer.size()
@@ -921,7 +1004,10 @@ impl SlugAdapter {
                 },
             geometry_uploaded_bytes: uploaded_bytes,
             arena,
-            _buffers: [viewport_buffer, curves, bands, indices, glyph_buffer],
+            resources: PreparedResources::Slug {
+                bind_group,
+                _buffers: [viewport_buffer, curves, bands, indices, glyph_buffer],
+            },
         })
     }
 
@@ -929,8 +1015,12 @@ impl SlugAdapter {
     /// dilated quad). The caller owns the render pass, its clear/load/store, and
     /// submission — this only binds the pipeline and issues the draw.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, prepared: &PreparedSlug) {
+        let PreparedResources::Slug { bind_group, .. } = &prepared.resources else {
+            self.draw_quadratic(pass, prepared);
+            return;
+        };
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &prepared.bind_group, &[]);
+        pass.set_bind_group(0, bind_group, &[]);
         pass.draw(0..6, 0..prepared.instance_count);
         self.geometry
             .lock()
@@ -943,17 +1033,23 @@ impl SlugAdapter {
     /// `prepared`'s own curve data at `@group(0)`. Panics if this adapter
     /// was not built via [`Self::with_fragment_entry_point_clip_masked`]
     /// — see that constructor's own doc for which callers that is.
+    /// For analytic strokes prepared by [`Self::prepare_vector_paints`],
+    /// the supplied mask must be the renderer's no-op mask.
     pub fn draw_clipped(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         prepared: &PreparedSlug,
         clip_mask_bind_group: &wgpu::BindGroup,
     ) {
+        let PreparedResources::Slug { bind_group, .. } = &prepared.resources else {
+            self.draw_quadratic(pass, prepared);
+            return;
+        };
         let pipeline = self.clip_masked_pipeline.as_ref().expect(
             "draw_clipped requires an adapter built via with_fragment_entry_point_clip_masked",
         );
         pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &prepared.bind_group, &[]);
+        pass.set_bind_group(0, bind_group, &[]);
         pass.set_bind_group(1, clip_mask_bind_group, &[]);
         pass.draw(0..6, 0..prepared.instance_count);
         self.geometry
@@ -961,21 +1057,43 @@ impl SlugAdapter {
             .unwrap()
             .track_draw(pass, prepared.arena.as_ref());
     }
+
+    fn draw_quadratic(&self, pass: &mut wgpu::RenderPass<'_>, prepared: &PreparedSlug) {
+        if let PreparedResources::Quadratic(draw) = &prepared.resources {
+            self.quadratic
+                .get()
+                .expect("prepared quadratic pipeline")
+                .draw(pass, draw);
+        }
+    }
 }
 
 /// Per-frame Slug GPU resources, ready to [`SlugAdapter::draw`]. Holds its
 /// buffers alive for the lifetime of the draw.
 #[derive(Debug)]
 pub struct PreparedSlug {
-    bind_group: wgpu::BindGroup,
     instance_count: u32,
     memory_bytes: u64,
     geometry_uploaded_bytes: u64,
     arena: Option<geometry::ArenaAllocation>,
-    _buffers: [wgpu::Buffer; 5],
+    resources: PreparedResources,
+}
+
+#[derive(Debug)]
+enum PreparedResources {
+    Slug {
+        bind_group: wgpu::BindGroup,
+        _buffers: [wgpu::Buffer; 5],
+    },
+    Quadratic(quadratic_stroke::Draw),
 }
 
 impl PreparedSlug {
+    /// Whether this draw uses analytic quadratic stroke coverage.
+    pub fn is_quadratic_stroke(&self) -> bool {
+        matches!(self.resources, PreparedResources::Quadratic(_))
+    }
+
     /// Number of glyph instances (quads) this frame draws.
     pub fn instance_count(&self) -> u32 {
         self.instance_count

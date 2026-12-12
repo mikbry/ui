@@ -614,6 +614,14 @@ pub mod capture;
 #[cfg(all(test, feature = "gpu-tests", feature = "slug"))]
 mod slug_gpu;
 
+#[cfg(all(
+    test,
+    not(target_arch = "wasm32"),
+    feature = "gpu-tests",
+    feature = "slug"
+))]
+mod quadratic_stroke_gpu;
+
 /// Font-backed Slug GPU acceptance tests (#67 Phase 2) — the licensed Abel
 /// fixture rendered through the real `SfntTextSystem` → #65 encoder → #66 lane
 /// on #106's Lavapipe harness. Same dual gate as [`slug_gpu`].
@@ -1698,22 +1706,40 @@ impl Renderer {
                     {
                         let paths = scene_vector_paths(&primitives[range]);
                         let (paints, rotation) = vector_path_paints(&paths, transform_stack.last());
-                        if let Some(prepared) = self.slug_adapter.prepare_rotated_path_paints(
-                            &self.device,
-                            &self.queue,
-                            [scene.viewport.width, scene.viewport.height],
-                            device_pixel_ratio,
-                            &paints,
-                            rotation,
-                        ) {
-                            lane_draws.push(LaneDraw::Slug(
-                                prepared,
-                                clip_stack.last().copied(),
-                                self.clip_mask_bind_group(
-                                    &mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
+                        let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                        let viewport = [scene.viewport.width, scene.viewport.height];
+                        let prepared = if mask.is_empty() {
+                            self.slug_adapter.prepare_vector_paints(
+                                &self.device,
+                                &self.queue,
+                                viewport,
+                                device_pixel_ratio,
+                                &paints,
+                                rotation,
+                            )
+                        } else {
+                            self.slug_adapter
+                                .prepare_rotated_path_paints(
+                                    &self.device,
+                                    &self.queue,
+                                    viewport,
                                     device_pixel_ratio,
-                                    device_pixel_ratio_y,
-                                ),
+                                    &paints,
+                                    rotation,
+                                )
+                                .into_iter()
+                                .collect()
+                        };
+                        let mask_bind_group = self.clip_mask_bind_group(
+                            &mask,
+                            device_pixel_ratio,
+                            device_pixel_ratio_y,
+                        );
+                        for draw in prepared {
+                            lane_draws.push(LaneDraw::Slug(
+                                draw,
+                                clip_stack.last().copied(),
+                                mask_bind_group.clone(),
                             ));
                         }
                     }

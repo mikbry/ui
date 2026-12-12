@@ -60,6 +60,10 @@ use crate::stroke::{DashPattern, LineCap, LineJoin, Stroke};
 /// Below this length a direction/segment is treated as degenerate and skipped.
 const EPS: f32 = 1e-6;
 
+/// Bound dash cursor work independently of emitted runs, across all contours.
+/// Patterns that exhaust it degrade to solid, like inactive dash descriptors.
+const MAX_DASH_STEPS: usize = 4096;
+
 /// SVG's default miter limit: a miter longer than `miter_limit * width/2` from
 /// the vertex falls back to a bevel. [`Stroke`] carries no miter-limit field, so
 /// the stroker fixes the conventional value (Sprint 8 keeps it non-configurable;
@@ -93,7 +97,14 @@ pub fn stroke_to_fill(path: &VectorPath, stroke: &Stroke) -> VectorPath {
     // expansion; a solid stroke keeps each contour as-is.
     let runs: Vec<Contour> = match stroke.dash.as_ref() {
         Some(dash) if dash_is_active(dash) => {
-            contours.iter().flat_map(|c| apply_dash(c, dash)).collect()
+            let mut steps = MAX_DASH_STEPS;
+            contours
+                .iter()
+                .try_fold(Vec::new(), |mut runs, contour| {
+                    runs.extend(apply_dash(contour, dash, &mut steps)?);
+                    Some(runs)
+                })
+                .unwrap_or(contours)
         }
         _ => contours,
     };
@@ -274,7 +285,10 @@ fn dash_is_active(dash: &DashPattern) -> bool {
         && !dash.intervals.is_empty()
         && dash.intervals.iter().any(|&v| v > EPS)
         && dash.intervals.iter().all(|&v| v >= 0.0)
-        && dash.intervals.iter().sum::<f32>() > EPS
+        && {
+            let total = dash.intervals.iter().sum::<f32>();
+            total.is_finite() && total > EPS
+        }
 }
 
 /// Split a contour into its "on" runs per the dash pattern, walked by arc
@@ -283,7 +297,7 @@ fn dash_is_active(dash: &DashPattern) -> bool {
 /// vertex interior (so it takes the configured join, not two caps), and a
 /// pattern that never switches off within the perimeter yields a single
 /// *closed* run. All other runs are open.
-fn apply_dash(contour: &Contour, dash: &DashPattern) -> Vec<Contour> {
+fn apply_dash(contour: &Contour, dash: &DashPattern, steps: &mut usize) -> Option<Vec<Contour>> {
     let mut pts = contour.points.clone();
     if contour.closed {
         if let Some(&first) = pts.first() {
@@ -298,6 +312,7 @@ fn apply_dash(contour: &Contour, dash: &DashPattern) -> Vec<Contour> {
     let mut on = true;
     // Advance the pattern cursor to the offset position.
     loop {
+        *steps = steps.checked_sub(1)?;
         let seg = dash.intervals[idx];
         if phase < seg || (idx == dash.intervals.len() - 1 && phase <= seg) {
             break;
@@ -315,11 +330,11 @@ fn apply_dash(contour: &Contour, dash: &DashPattern) -> Vec<Contour> {
     // its visibility: keep the cap-dot contour when the pattern is "on" at its
     // position (a closed degenerate paints nothing downstream either way).
     if pts.len() < 2 {
-        return if started_on && !contour.closed {
+        return Some(if started_on && !contour.closed {
             vec![contour.clone()]
         } else {
             Vec::new()
-        };
+        });
     }
 
     let mut runs: Vec<Contour> = Vec::new();
@@ -339,6 +354,7 @@ fn apply_dash(contour: &Contour, dash: &DashPattern) -> Vec<Contour> {
         let mut pos = a;
 
         while seg_len > remaining + EPS {
+            *steps = steps.checked_sub(1)?;
             // A dash boundary falls inside this segment.
             pos = add(pos, scale(dir, remaining));
             seg_len -= remaining;
@@ -377,6 +393,7 @@ fn apply_dash(contour: &Contour, dash: &DashPattern) -> Vec<Contour> {
         // advance suffices — any zero-length intervals that follow are
         // consumed by the next segment's boundary walk as before.
         if remaining <= EPS {
+            *steps = steps.checked_sub(1)?;
             if on {
                 if current.len() >= 2 {
                     runs.push(Contour {
@@ -440,7 +457,7 @@ fn apply_dash(contour: &Contour, dash: &DashPattern) -> Vec<Contour> {
             });
         }
     }
-    runs
+    Some(runs)
 }
 
 // ---- expansion --------------------------------------------------------------
@@ -932,6 +949,91 @@ mod tests {
             winding(&round, Vec2::new(-1.9, -1.9)),
             0,
             "round stays inside the miter apex"
+        );
+    }
+
+    #[test]
+    fn tiny_round_dashes_preserve_dots() {
+        let path = line(Vec2::ZERO, Vec2::new(100.0, 0.0));
+        let stroke = Stroke {
+            cap: LineCap::Round,
+            dash: Some(DashPattern::new(vec![1.5e-6, 10.0], 0.0)),
+            ..Stroke::new(8.0)
+        };
+        let out = stroke_to_fill(&path, &stroke);
+        assert_ne!(winding(&out, Vec2::new(0.0, 3.0)), 0);
+        assert_ne!(winding(&out, Vec2::new(10.0, 3.0)), 0);
+        assert_eq!(winding(&out, Vec2::new(5.0, 0.0)), 0);
+    }
+
+    #[test]
+    fn dash_budget_exhaustion_uses_complete_solid_stroke() {
+        let path = polyline(&[Vec2::ZERO, Vec2::new(100.0, 0.0), Vec2::new(100.0, 20.0)]);
+        let solid = Stroke {
+            cap: LineCap::Round,
+            ..Stroke::new(8.0)
+        };
+        let mut dashed = solid.clone();
+        dashed.dash = Some(DashPattern::new(vec![1.5e-6; 2], 0.0));
+        let contour = Contour {
+            points: vec![Vec2::ZERO, Vec2::new(100.0, 0.0)],
+            closed: false,
+        };
+        let mut steps = MAX_DASH_STEPS;
+        assert!(apply_dash(&contour, dashed.dash.as_ref().unwrap(), &mut steps).is_none());
+        assert_eq!(
+            steps, 0,
+            "even transitions with no f32 progress are bounded"
+        );
+        assert_eq!(
+            stroke_to_fill(&path, &dashed),
+            stroke_to_fill(&path, &solid)
+        );
+
+        // The budget also covers phase scanning through zero intervals.
+        dashed.dash = Some(DashPattern::new(
+            std::iter::repeat_n(0.0, MAX_DASH_STEPS + 1)
+                .chain([10.0])
+                .collect(),
+            0.0,
+        ));
+        assert_eq!(
+            stroke_to_fill(&path, &dashed),
+            stroke_to_fill(&path, &solid)
+        );
+        dashed.dash = Some(DashPattern::new(vec![f32::MAX; 2], 0.0));
+        assert_eq!(
+            stroke_to_fill(&path, &dashed),
+            stroke_to_fill(&path, &solid)
+        );
+    }
+
+    #[test]
+    fn dash_budget_is_shared_and_discards_prior_contour_runs() {
+        let mut path = line(Vec2::ZERO, Vec2::new(2.0, 0.0));
+        path.commands.extend([
+            PathCommand::MoveTo(Vec2::new(0.0, 20.0)),
+            PathCommand::LineTo(Vec2::new(2.0, 20.0)),
+        ]);
+        let solid = Stroke::new(8.0);
+        let dashed = Stroke {
+            dash: Some(DashPattern::new(
+                std::iter::repeat_n(0.0, MAX_DASH_STEPS / 2)
+                    .chain([1.0, 10.0])
+                    .collect(),
+                0.0,
+            )),
+            ..solid.clone()
+        };
+        let contours = flatten_contours(&path);
+        let mut steps = MAX_DASH_STEPS;
+        let first = apply_dash(&contours[0], dashed.dash.as_ref().unwrap(), &mut steps).unwrap();
+        assert_eq!(first.len(), 1);
+        assert!(apply_dash(&contours[1], dashed.dash.as_ref().unwrap(), &mut steps).is_none());
+        assert_eq!(steps, 0);
+        assert_eq!(
+            stroke_to_fill(&path, &dashed),
+            stroke_to_fill(&path, &solid)
         );
     }
 
