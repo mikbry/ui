@@ -667,15 +667,16 @@ pub fn commands(harness: bool) -> View {
 /// `mikui_core::components::ContextMenu`'s own doc) opens it.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn context_menus(harness: bool) -> View {
+    let menu = ContextMenu::new("Right-click here")
+        .item("Copy")
+        .item("Paste")
+        .item("Delete")
+        .class(harness_class("parity-context-menu", harness));
+    #[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
+    let menu = menu.on_select(canvas_demo::record_context_menu_selection);
     View::new()
         .class(harness_class("parity-context-menu-row mt-6", harness))
-        .child(
-            ContextMenu::new("Right-click here")
-                .item("Copy")
-                .item("Paste")
-                .item("Delete")
-                .class(harness_class("parity-context-menu", harness)),
-        )
+        .child(menu)
 }
 
 /// Alert Dialog row (#672 round 2, review finding #1: the component
@@ -1264,6 +1265,7 @@ mod canvas_demo {
         /// value of its own for a browser test to hold onto.
         static CANVAS_HANDLE: RefCell<Option<mikui_web::canvas::CanvasHandle>> =
             const { RefCell::new(None) };
+        static CONTEXT_MENU_SELECTIONS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     }
 
     /// Test/debug introspection only — see [`mikui_web::canvas::CanvasHandle::debug_is_armed`].
@@ -1281,6 +1283,16 @@ mod canvas_demo {
                 .as_ref()
                 .map_or_else(|| "null".into(), |handle| handle.debug_context_menu())
         })
+    }
+
+    pub(super) fn record_context_menu_selection(index: usize) {
+        CONTEXT_MENU_SELECTIONS.with_borrow_mut(|selections| selections.push(index as u32));
+    }
+
+    /// Callback history for the WebGPU Context Menu interaction smoke.
+    #[wasm_bindgen]
+    pub fn debug_context_menu_selections() -> Vec<u32> {
+        CONTEXT_MENU_SELECTIONS.with_borrow(Clone::clone)
     }
 
     /// Test/debug introspection only — see
@@ -1507,6 +1519,7 @@ mod canvas_demo {
         // with `shadcn.html` in the same page (`webgpu.html`/`index.html`)
         // for pixel-level diffing, so it keeps the `parity-*` marker
         // classes `canvas_root()`'s own doc comment describes.
+        CONTEXT_MENU_SELECTIONS.with_borrow_mut(Vec::clear);
         let core = mikui_core::components::Mikui::new().child(canvas_root(true));
         let registry = WgpuRendererRegistry::with_defaults();
 

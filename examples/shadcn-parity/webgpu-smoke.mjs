@@ -1465,6 +1465,7 @@ try {
         const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', {
           expression: `import('./pkg-canvas/shadcn_parity.js').then((module) => {
             window.readContextMenu = () => JSON.parse(module.debug_context_menu());
+            window.readContextMenuSelections = () => Array.from(module.debug_context_menu_selections());
           })`,
           awaitPromise: true,
         });
@@ -1487,31 +1488,48 @@ try {
             throw new Error(`expected Context Menu focused=${focused} and open=${open}, got ${JSON.stringify(menu)}`);
           }
         };
-        const key = async (name, virtualKey, { shift = false, autoRepeat = false } = {}) => {
-          const params = { key: name, code: name, windowsVirtualKeyCode: virtualKey, modifiers: shift ? 8 : 0 };
-          await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...params, autoRepeat });
-          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...params });
+        const expectSelections = async (expected) => {
+          const selections = await evaluate(cdp, 'readContextMenuSelections()');
+          if (JSON.stringify(selections) !== JSON.stringify(expected)) {
+            throw new Error(`expected Context Menu selections ${JSON.stringify(expected)}, got ${JSON.stringify(selections)}`);
+          }
+        };
+        const dispatchKey = (type, name, virtualKey, { shift = false, autoRepeat = false } = {}) =>
+          cdp.send('Input.dispatchKeyEvent', {
+            type, key: name, code: name, windowsVirtualKeyCode: virtualKey,
+            modifiers: shift ? 8 : 0, autoRepeat,
+          });
+        const key = async (name, virtualKey, options) => {
+          await dispatchKey('rawKeyDown', name, virtualKey, options);
+          await dispatchKey('keyUp', name, virtualKey, options);
         };
         await expectMenu(true, true);
         await key('Tab', 9, { shift: true });
         await expectMenu(false, false);
         await key('Tab', 9);
         await expectMenu(true, false);
-        await key('Enter', 13);
+        await dispatchKey('rawKeyDown', 'Enter', 13);
         await expectMenu(true, true);
-        await key('Enter', 13, { autoRepeat: true });
+        await dispatchKey('rawKeyDown', 'Enter', 13, { autoRepeat: true });
         await expectMenu(true, true);
+        await expectSelections([]);
+        await dispatchKey('keyUp', 'Enter', 13);
         await key('ArrowDown', 40);
-        await key('Enter', 13);
+        await dispatchKey('rawKeyDown', 'Enter', 13);
+        await expectMenu(true, false);
+        await expectSelections([1]);
+        await dispatchKey('rawKeyDown', 'Enter', 13, { autoRepeat: true });
+        await dispatchKey('keyUp', 'Enter', 13);
         await expectMenu(true, false);
         await key('F10', 121, { shift: true });
         await expectMenu(true, true);
         await key('Escape', 27);
         await expectMenu(true, false);
+        await expectSelections([1]);
       },
     });
     if (smokeState(dom) !== 'pass') throw new Error('Context Menu smoke did not mount');
-    console.log('PASS: Context Menu opens on secondary click and trusted keyboard input, and Tab resumes in order');
+    console.log('PASS: trusted Context Menu input opens on secondary click and keyboard, resumes Tab order, and selects Paste once with ArrowDown and Enter despite key repeat');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

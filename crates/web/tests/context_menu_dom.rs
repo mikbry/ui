@@ -8,13 +8,9 @@
 //!    bubble path), Escape pressed there left the menu stuck open.
 //!    Fixed by installing a document-level `keydown` listener instead
 //!    (see that fn's own doc).
-//! 2. The document-level `click` listener that closes the menu on an
-//!    outside click was a permanent `add_event_listener_with_callback`
-//!    + `.forget()`, never paired with a removal — a host that mounts
-//!    a fresh app repeatedly would leak one forgotten `Closure`, and
-//!    the whole `AppTree` it held alive, per trigger ever rendered, for
-//!    the rest of the page's lifetime. Fixed via `add_self_detaching_
-//!    document_listener`'s `Element::is_connected()` check.
+//! 2. Document-level click listeners leaked the `Closure` and its
+//!    `AppTree` when hosts repeatedly mounted a fresh app. Listeners now
+//!    detach on the first event after the trigger leaves the document.
 //! 3. ArrowUp/ArrowDown/Enter had the exact same gap Escape's own fix
 //!    (finding 1) already covered: wired only to the trigger's own
 //!    `onkeydown`, they stopped moving between items the moment a real
@@ -74,13 +70,17 @@ wasm_bindgen_test_configure!(run_in_browser);
 
 #[wasm_bindgen_test]
 fn selecting_an_item_restores_trigger_focus_but_an_outside_click_preserves_focus() {
-    let selected = Rc::new(Cell::new(None));
+    let selected = Rc::new(RefCell::new(Vec::new()));
     let selected_in = Rc::clone(&selected);
     let (trigger, tree) = mount_context_menu(
         ContextMenu::new("Options")
             .item("Copy")
             .item("Paste")
-            .on_select(move |index| selected_in.set(Some(index))),
+            .on_select(move |index| {
+                selected_in
+                    .borrow_mut()
+                    .push((index, document().active_element()));
+            }),
     );
     let trigger_id = trigger_node_id(&tree);
     let doc = document();
@@ -108,7 +108,12 @@ fn selecting_an_item_restores_trigger_focus_but_an_outside_click_preserves_focus
     dispatch_keydown(&trigger, "Enter");
     item.focus().unwrap();
     label.dispatch_event(&click).unwrap();
-    assert_eq!(selected.get(), Some(1));
+    {
+        let selected = selected.borrow();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].0, 1);
+        assert!(selected[0].1.as_ref().unwrap().is_same_node(Some(&item)));
+    }
     assert!(!mikui_core::components::is_context_menu_open(
         &tree.borrow(),
         trigger_id
@@ -123,6 +128,58 @@ fn selecting_an_item_restores_trigger_focus_but_an_outside_click_preserves_focus
         trigger_id
     ));
     assert!(doc.active_element().unwrap().is_same_node(Some(&outside)));
+    assert_eq!(selected.borrow().len(), 1);
+    outside.remove();
+    trigger.parent_element().unwrap().remove();
+}
+
+#[wasm_bindgen_test]
+fn outside_click_dismisses_before_a_focused_button_stops_propagation() {
+    let selections = Rc::new(Cell::new(0));
+    let selections_in = Rc::clone(&selections);
+    let (trigger, tree) = mount_context_menu(
+        ContextMenu::new("Options")
+            .item("Copy")
+            .on_select(move |_| selections_in.set(selections_in.get() + 1)),
+    );
+    let trigger_id = trigger_node_id(&tree);
+    let doc = document();
+    let outside = doc
+        .create_element("button")
+        .unwrap()
+        .dyn_into::<web_sys::HtmlButtonElement>()
+        .unwrap();
+    doc.body().unwrap().append_child(&outside).unwrap();
+    let closed_at_target = Rc::new(Cell::new(None));
+    let closed_at_target_in = Rc::clone(&closed_at_target);
+    let tree_in = Rc::clone(&tree);
+    let onclick = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(
+        move |event: web_sys::Event| {
+            event.stop_propagation();
+            closed_at_target_in.set(Some(!mikui_core::components::is_context_menu_open(
+                &tree_in.borrow(),
+                trigger_id,
+            )));
+        },
+    );
+    outside.set_onclick(Some(onclick.as_ref().unchecked_ref()));
+
+    dispatch_keydown(&trigger, "Enter");
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("true")
+    );
+    outside.focus().unwrap();
+    outside.click();
+
+    assert_eq!(closed_at_target.get(), Some(true));
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
+    assert!(doc.active_element().unwrap().is_same_node(Some(&outside)));
+    assert_eq!(selections.get(), 0);
+    outside.set_onclick(None);
     outside.remove();
     trigger.parent_element().unwrap().remove();
 }

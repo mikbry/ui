@@ -3930,13 +3930,8 @@ where
     add_self_detaching_document_listener_with_capture(document, event_name, anchor, false, handler)
 }
 
-/// Capture-phase twin of [`add_self_detaching_document_listener`] (#672
-/// round 2) — used only by `render_alert_dialog_trigger`'s own outside-
-/// click swallow, which must run *before* the click ever reaches its
-/// real target (a capture-phase document listener fires on the way
-/// down, ahead of any bubble-phase listener on the target itself),
-/// where every other document listener in this file reacts only
-/// *after* the target's own handler already ran.
+/// Capture-phase twin of [`add_self_detaching_document_listener`], used
+/// when handling an event before it reaches its target.
 fn add_self_detaching_capturing_document_listener<E, F>(
     document: &Document,
     event_name: &'static str,
@@ -4007,22 +4002,10 @@ where
 /// backend doesn't need to match: a `<button>`'s native focus-on-click
 /// already covers it for free.
 ///
-/// Closing has two parts, both attached once here (this function runs
-/// once per node's lifetime, same as `render_command_query`) through
-/// [`add_self_detaching_document_listener`]: a document-level `click`
-/// listener closes on *any* click once the menu is open — covers both
-/// "select an item, then close" (the item's own `onclick`, wired by the
-/// ordinary `render_button` path below this element in the DOM, fires
-/// first in the bubble order since it's closer to the actual target)
-/// and "click elsewhere entirely" in one rule, the same unification
-/// `WgpuApp::close_open_context_menus_elsewhere`'s own doc describes —
-/// and a document-level `keydown` listener closes on `Escape` from
-/// *anywhere* (review, #672: the trigger's own local `onkeydown` only
-/// ever saw it while the trigger itself was focused, so Escape pressed
-/// after Tab moved focus onto one of the menu's own items — a sibling
-/// element, outside the trigger's bubble path — left the menu stuck
-/// open), then returns focus to the trigger, matching Radix's own
-/// `ContextMenu` convention.
+/// Document listeners dismiss non-item clicks during capture, even if
+/// the target stops propagation. Item clicks close during bubbling so
+/// the button's action runs before focus returns to the trigger. Escape
+/// also closes and restores trigger focus from anywhere in the document.
 fn render_context_menu_trigger(
     node: &mikui_runtime::Node,
     id: NodeId,
@@ -4146,39 +4129,47 @@ fn render_context_menu_trigger(
         button.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
         onkeydown.forget();
 
-        let owner_for_doc_click = Rc::clone(owner);
-        let button_for_doc_click = button.clone();
-        add_self_detaching_document_listener::<web_sys::Event, _>(
-            document,
-            "click",
-            button.clone().into(),
-            move |event| {
-                let id = NodeId::from_raw(node_index, node_generation);
-                if !mikui_core::components::is_context_menu_open(&owner_for_doc_click.borrow(), id)
-                {
-                    return;
-                }
-                let selected_item = context_menu_event_target_item_id(
-                    &owner_for_doc_click.borrow(),
-                    id,
-                    &button_for_doc_click,
-                    event.target(),
-                )
-                .is_some();
-                mikui_core::components::close_context_menu(
-                    &mut owner_for_doc_click.borrow_mut(),
-                    id,
-                );
-                sync_context_menu_visibility(
-                    &owner_for_doc_click.borrow(),
-                    id,
-                    &button_for_doc_click,
-                );
-                if selected_item {
-                    let _ = button_for_doc_click.focus();
-                }
-            },
-        )?;
+        for capture in [true, false] {
+            let owner_for_doc_click = Rc::clone(owner);
+            let button_for_doc_click = button.clone();
+            add_self_detaching_document_listener_with_capture::<web_sys::Event, _>(
+                document,
+                "click",
+                button.clone().into(),
+                capture,
+                move |event| {
+                    let id = NodeId::from_raw(node_index, node_generation);
+                    let tree = owner_for_doc_click.borrow();
+                    if !mikui_core::components::is_context_menu_open(&tree, id) {
+                        return;
+                    }
+                    let selected_item = context_menu_event_target_item_id(
+                        &tree,
+                        id,
+                        &button_for_doc_click,
+                        event.target(),
+                    )
+                    .is_some();
+                    // Item activation runs at the target, before bubble-phase dismissal.
+                    if selected_item == capture {
+                        return;
+                    }
+                    drop(tree);
+                    mikui_core::components::close_context_menu(
+                        &mut owner_for_doc_click.borrow_mut(),
+                        id,
+                    );
+                    sync_context_menu_visibility(
+                        &owner_for_doc_click.borrow(),
+                        id,
+                        &button_for_doc_click,
+                    );
+                    if selected_item {
+                        let _ = button_for_doc_click.focus();
+                    }
+                },
+            )?;
+        }
 
         // Escape/ArrowUp/ArrowDown/Enter all act on an already-open menu
         // from anywhere, not just while the trigger itself is focused
