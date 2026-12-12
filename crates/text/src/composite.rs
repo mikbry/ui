@@ -48,8 +48,8 @@ use crate::font_id::{FontId, FontIdAllocator};
 use crate::outline::{GlyphOutline, OutlineKey};
 use crate::sfnt::{apply_transform, SfntError, SfntFace};
 use crate::system::{
-    FontQuery, GlyphCacheKey, GlyphFormat, GlyphImage, LayoutGlyph, LayoutRun, LayoutSpec,
-    TextAlign, TextError, TextRenderClass, TextSystem,
+    FontQuery, FontRegistryRevision, GlyphCacheKey, GlyphFormat, GlyphImage, LayoutGlyph,
+    LayoutRun, LayoutSpec, TextAlign, TextError, TextRenderClass, TextSystem,
 };
 
 /// Where a registered face's data originates — modeled **separately** from
@@ -447,132 +447,6 @@ impl SfntProvider {
     }
 }
 
-/// Word-wrap one paragraph (no `'\n'`) spanning `chars[start..end]` at
-/// `max_width_px`, using each character's real `shaped[..].advance_px`
-/// instead of a fixed per-glyph advance. Mirrors
-/// [`wrap_paragraph`](crate::bitmap) char-for-char (skip leading whitespace,
-/// break at the last whitespace in range, hard-break mid-word with at least
-/// one character per line) but width- rather than count-bounded. An
-/// unbounded (`None`/non-finite/non-positive) width never wraps — the whole
-/// paragraph is one line, matching the bitmap lane's `None`-width contract.
-// allow: a single-element `Vec<Range<usize>>` (one unbroken line) is the
-// correct result here, not a range of indices to collect — clippy's own
-// suggested rewrite would change the element type.
-#[allow(clippy::single_range_in_vec_init)]
-fn wrap_paragraph_by_width(
-    chars: &[char],
-    shaped: &[Shaped],
-    start: usize,
-    end: usize,
-    max_width_px: Option<f32>,
-) -> Vec<Range<usize>> {
-    if start >= end {
-        return Vec::new();
-    }
-    let Some(max_width) = max_width_px.filter(|w| w.is_finite() && *w > 0.0) else {
-        return vec![start..end];
-    };
-
-    let mut lines = Vec::new();
-    let mut pos = start;
-    while pos < end {
-        while pos < end && chars[pos].is_whitespace() {
-            pos += 1;
-        }
-        if pos >= end {
-            break;
-        }
-
-        let mut cursor = pos;
-        let mut width = 0.0f32;
-        let mut last_break: Option<usize> = None;
-        while cursor < end {
-            let advance = shaped[cursor].advance_px;
-            if width + advance > max_width && cursor > pos {
-                break;
-            }
-            width += advance;
-            if chars[cursor].is_whitespace() {
-                last_break = Some(cursor);
-            }
-            cursor += 1;
-        }
-
-        if cursor >= end {
-            lines.push(pos..end);
-            break;
-        }
-        // The character the loop stopped on (`cursor`) is the one that
-        // didn't fit — it was never added to `width` and so never got a
-        // chance to be recorded as `last_break`. When that very character is
-        // whitespace, the content before it already fits exactly as-is: break
-        // here directly rather than falling back to an earlier (shorter)
-        // `last_break`, which would wrap a word that actually fit onto the
-        // next line.
-        if chars[cursor].is_whitespace() {
-            lines.push(pos..cursor);
-            pos = cursor + 1;
-            continue;
-        }
-        match last_break {
-            Some(idx) if idx > pos => {
-                lines.push(pos..idx);
-                pos = idx + 1;
-            }
-            _ => {
-                let hard_end = cursor.max(pos + 1);
-                lines.push(pos..hard_end);
-                pos = hard_end;
-            }
-        }
-    }
-    lines
-}
-
-/// Break `chars` into display lines: hard breaks at `'\n'` (never wrapped
-/// across), each resulting paragraph word-wrapped by
-/// [`wrap_paragraph_by_width`], capped at `max_lines` total. Returns the
-/// line ranges plus whether the output was truncated (so the caller knows to
-/// ellipsize the final line). `max_lines == 0` degenerately yields no lines
-/// at all, matching the bitmap lane's `wrap_text_lines` contract.
-fn wrap_width_based(
-    chars: &[char],
-    shaped: &[Shaped],
-    max_width_px: Option<f32>,
-    max_lines: usize,
-) -> (Vec<Range<usize>>, bool) {
-    if max_lines == 0 {
-        return (Vec::new(), !chars.is_empty());
-    }
-
-    let n = chars.len();
-    let mut lines: Vec<Range<usize>> = Vec::new();
-    let mut truncated = false;
-    let mut para_start = 0usize;
-    loop {
-        let mut para_end = para_start;
-        while para_end < n && chars[para_end] != '\n' {
-            para_end += 1;
-        }
-        let para_lines = wrap_paragraph_by_width(chars, shaped, para_start, para_end, max_width_px);
-        if para_lines.is_empty() {
-            lines.push(para_start..para_start);
-        } else {
-            lines.extend(para_lines);
-        }
-        if lines.len() > max_lines {
-            truncated = true;
-            lines.truncate(max_lines);
-            break;
-        }
-        if para_end >= n {
-            break;
-        }
-        para_start = para_end + 1;
-    }
-    (lines, truncated)
-}
-
 /// One run-in-progress while segmenting a line into Slug + fallback runs.
 struct PendingRun {
     routing: RoutedRun,
@@ -784,7 +658,12 @@ impl FontProvider for SfntProvider {
         }
 
         let max_lines = spec.max_lines.unwrap_or(usize::MAX);
-        let (line_ranges, truncated) = wrap_width_based(&chars, &shaped, max_width_px, max_lines);
+        let (line_ranges, truncated) = crate::wrap::wrap_width_based(
+            &chars,
+            |i| shaped[i].advance_px,
+            max_width_px,
+            max_lines,
+        );
         let last_line_index = line_ranges.len().saturating_sub(1);
 
         let mut runs: Vec<PendingRun> = Vec::new();
@@ -961,6 +840,7 @@ fn next_generation(current: u32, font_id: FontId) -> Result<u32, RegistryError> 
 pub struct CompositeTextSystem {
     providers: Vec<Box<dyn FontProvider>>,
     registry: FontRegistry,
+    registry_revision: FontRegistryRevision,
     /// The shared #61 allocator handle. The registry owns it and is the only
     /// thing that mints public [`FontId`] values (the bitmap face uses the
     /// reserved [`FontId::BITMAP`], not the allocator).
@@ -990,6 +870,7 @@ impl CompositeTextSystem {
         let mut system = Self {
             providers: Vec::new(),
             registry: FontRegistry::default(),
+            registry_revision: FontRegistryRevision::fresh(),
             allocator: FontIdAllocator::new(),
         };
 
@@ -1094,6 +975,7 @@ impl CompositeTextSystem {
                 .or_default()
                 .push(font_id);
         }
+        self.registry_revision = FontRegistryRevision::fresh();
         Ok(font_id)
     }
 
@@ -1125,6 +1007,7 @@ impl CompositeTextSystem {
         let next = next_generation(record.generation, font_id)?;
         record.generation = next;
         record.source = source;
+        self.registry_revision = FontRegistryRevision::fresh();
         Ok(next)
     }
 
@@ -1261,6 +1144,10 @@ impl CompositeTextSystem {
 }
 
 impl TextSystem for CompositeTextSystem {
+    fn font_registry_revision(&self) -> Option<FontRegistryRevision> {
+        Some(self.registry_revision)
+    }
+
     fn resolve_font(&self, query: &FontQuery) -> Option<FontId> {
         // Family index first: registered faces resolve directly by family,
         // picking among that family's weight/italic variants (#181) when it
@@ -1975,11 +1862,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(sys.font_generation(id), Some(0));
+        let registered_revision = sys.font_registry_revision();
 
         assert_eq!(sys.reload_face(id, FontSource::Bytes), Ok(1));
         assert_eq!(sys.font_generation(id), Some(1));
+        let reloaded_revision = sys.font_registry_revision();
+        assert_ne!(registered_revision, reloaded_revision);
         assert_eq!(sys.reload_face(id, FontSource::Bytes), Ok(2));
         assert_eq!(sys.font_generation(id), Some(2));
+        assert_ne!(reloaded_revision, sys.font_registry_revision());
 
         // Public identity + render class preserved across reloads.
         assert_eq!(sys.render_class(id), Some(TextRenderClass::Outline));
@@ -2001,6 +1892,7 @@ mod tests {
         // Drive the generation to the ceiling via the private registry (a
         // descendant module can reach the parent's private fields).
         sys.registry.reverse.get_mut(&id).unwrap().generation = u32::MAX;
+        let revision = sys.font_registry_revision();
 
         assert_eq!(
             sys.reload_face(id, FontSource::Builtin),
@@ -2009,6 +1901,7 @@ mod tests {
         // Old mapping intact: generation unchanged, source not replaced.
         assert_eq!(sys.font_generation(id), Some(u32::MAX));
         assert_eq!(sys.font_source(id), Some(FontSource::Bytes));
+        assert_eq!(sys.font_registry_revision(), revision);
     }
 
     // ---- Source vs render class are orthogonal ---------------------------
