@@ -10,15 +10,18 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind},
     style::{Color, StyledContent, Stylize},
 };
-use mikui_core::components::Component;
+use mikui_core::components::command::CommandKey;
+use mikui_core::components::{Component, InputOtpKey};
 use mikui_core::headless::TextEditState;
 use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
 use crate::components::{
-    materialize_windowed_areas, walk_tree_with_width, ConsoleBadgeVariant, ConsoleCheckbox,
-    ConsoleRadioGroup, ConsoleSegmentedSelect, ConsoleSelect, ConsoleSlider, ConsoleTabs,
-    ConsoleToggle, Line, ScrollWindow, Selectable,
+    materialize_windowed_areas, walk_tree_with_width, ConsoleAlertDialogTrigger,
+    ConsoleBadgeVariant, ConsoleCheckbox, ConsoleCommandQuery, ConsoleContextMenuTrigger,
+    ConsoleDisclosureTrigger, ConsoleHoverCardTrigger, ConsoleInputOtp, ConsoleRadioGroup,
+    ConsoleSegmentedSelect, ConsoleSelect, ConsoleSlider, ConsoleTabs, ConsoleToggle, Line,
+    ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -168,6 +171,93 @@ impl Mikui {
                     kind: KeyEventKind::Release,
                     ..
                 }) => continue,
+                // #582: a `CommandQuery` row in edit mode takes Up/Down
+                // *and* Enter for its own list-navigation purposes
+                // (move/confirm the highlighted item, not the global
+                // cursor/leave-edit-mode those keys mean everywhere
+                // else) — checked first, same reason the `InputOtp` arm
+                // below is, so it doesn't fall into `TextField`'s
+                // generic branch, whose Up/Down/Enter all mean something
+                // else entirely.
+                Event::Key(KeyEvent { code, .. })
+                    if self.editing
+                        && matches!(
+                            self.selectables.get(self.app.selected_index()),
+                            Some(Selectable::CommandQuery(_))
+                        ) =>
+                {
+                    match code {
+                        KeyCode::Esc => self.stop_editing(),
+                        KeyCode::Enter => self.confirm_command(),
+                        KeyCode::Up => self.move_command_highlight(-1),
+                        KeyCode::Down => self.move_command_highlight(1),
+                        KeyCode::Backspace => {
+                            self.edit_selected_command_query(CommandKey::Backspace)
+                        }
+                        KeyCode::Char(c) => self.edit_selected_command_query(CommandKey::Insert(c)),
+                        _ => {}
+                    }
+                }
+                // #582: an open `ContextMenu` trigger row takes its own
+                // Up/Down/Enter/Esc — same reasoning as the `CommandQuery`
+                // arm just above (not gated on `self.editing`: `open` is
+                // already the live gate, see [`ConsoleContextMenuTrigger`]'s
+                // own doc), checked first so `Esc` closes the menu here
+                // instead of falling into the generic arm's `KeyCode::Char('q')
+                // | KeyCode::Esc => break` (quit).
+                Event::Key(KeyEvent { code, kind, .. })
+                    if matches!(
+                        self.selectables.get(self.app.selected_index()),
+                        Some(Selectable::ContextMenuTrigger(trigger))
+                            if trigger.open || code == KeyCode::Enter
+                    ) =>
+                {
+                    self.handle_context_menu_key(code, kind);
+                }
+                // #672 round 2: an open `AlertDialog` trigger row — same
+                // reasoning and shape as the `ContextMenu` arm just
+                // above, except Up/Down there only ever has two stops
+                // (Cancel/Action — see `ConsoleAlertDialogTrigger`'s own
+                // doc) and `Enter` both fires the highlighted button's
+                // own action *and* closes the dialog (see
+                // `confirm_alert_dialog`'s own doc for why closing can't
+                // happen inside either `Button`'s `on_press` itself,
+                // same reasoning `AlertDialog`'s own doc gives).
+                Event::Key(KeyEvent { code, .. })
+                    if matches!(
+                        self.selectables.get(self.app.selected_index()),
+                        Some(Selectable::AlertDialogTrigger(trigger)) if trigger.open
+                    ) =>
+                {
+                    match code {
+                        KeyCode::Esc => self.close_selected_alert_dialog(),
+                        KeyCode::Enter => self.confirm_alert_dialog(),
+                        KeyCode::Up => self.move_alert_dialog_highlight(-1),
+                        KeyCode::Down => self.move_alert_dialog_highlight(1),
+                        _ => {}
+                    }
+                }
+                // #582: an `InputOtp` row in edit mode takes its own,
+                // narrower key set (just Backspace/Char — no mid-string
+                // caret, no Delete/Home/End, see `mikui_core::components::
+                // InputOtp`'s own doc for why), checked first so it
+                // doesn't fall into `TextField`'s branch below (whose
+                // `edit_selected_text_field` would just silently no-op
+                // for it, per that method's own defensive pattern-match).
+                Event::Key(KeyEvent { code, .. })
+                    if self.editing
+                        && matches!(
+                            self.selectables.get(self.app.selected_index()),
+                            Some(Selectable::InputOtp(_))
+                        ) =>
+                {
+                    match code {
+                        KeyCode::Enter | KeyCode::Esc => self.stop_editing(),
+                        KeyCode::Backspace => self.edit_selected_input_otp(InputOtpKey::Backspace),
+                        KeyCode::Char(c) => self.edit_selected_input_otp(InputOtpKey::Insert(c)),
+                        _ => {}
+                    }
+                }
                 // #581: a `Textarea` row in edit mode needs a different
                 // key vocabulary from a `TextField`'s — see
                 // `apply_textarea_editing_key`'s own doc comment.
@@ -181,7 +271,7 @@ impl Mikui {
                     self.apply_textarea_editing_key(code);
                 }
                 Event::Key(KeyEvent { code, .. }) if self.editing => match code {
-                    KeyCode::Enter | KeyCode::Esc => self.editing = false,
+                    KeyCode::Enter | KeyCode::Esc => self.stop_editing(),
                     KeyCode::Backspace => self.edit_selected_text_field(|state| state.backspace()),
                     KeyCode::Delete => self.edit_selected_text_field(|state| state.delete()),
                     KeyCode::Left => self.edit_selected_text_field(|state| state.move_left(false)),
@@ -219,21 +309,7 @@ impl Mikui {
                         self.app.select_next(self.selectables.len());
                         self.sync_focused_scroll_area();
                     }
-                    KeyCode::Enter => match self.selectables.get(self.app.selected_index()) {
-                        Some(Selectable::TextField(field)) if !field.disabled => {
-                            self.editing = true;
-                        }
-                        Some(Selectable::Textarea(field)) if !field.disabled => {
-                            self.editing = true;
-                        }
-                        // Space-only, like native `<input type="checkbox">`
-                        // and `mikui_core::headless::Checkbox::
-                        // handle_key_down` — Enter is reserved for form
-                        // submission, unlike `Toggle`, which activates on
-                        // both (see `ConsoleCheckbox`'s own doc).
-                        Some(Selectable::Checkbox(_)) => {}
-                        _ => self.activate_selected(),
-                    },
+                    KeyCode::Enter => self.handle_enter(),
                     KeyCode::Char(' ') => self.activate_selected(),
                     KeyCode::PageDown => {
                         self.app.scroll_page_down();
@@ -274,6 +350,59 @@ impl Mikui {
         Ok(())
     }
 
+    /// `run`'s own `KeyCode::Enter` arm, pulled out so a test can drive
+    /// it directly rather than re-implementing the same selection match
+    /// a second time (#582 review). An enabled `TextField`/`InputOtp`
+    /// starts typed-input edit mode (#312/#582); anything else activates
+    /// normally.
+    fn handle_enter(&mut self) {
+        match self.selectables.get(self.app.selected_index()) {
+            Some(Selectable::TextField(field)) if !field.disabled => {
+                self.editing = true;
+            }
+            Some(Selectable::Textarea(field)) if !field.disabled => {
+                self.editing = true;
+            }
+            // Native checkboxes activate on Space.
+            Some(Selectable::Checkbox(_)) => {}
+            Some(Selectable::InputOtp(otp)) if !otp.disabled => {
+                self.editing = true;
+            }
+            Some(Selectable::CommandQuery(query)) if !query.disabled => {
+                self.editing = true;
+            }
+            // #582: opens the menu — no `self.editing` flag to set
+            // (unlike `TextField`/`InputOtp`/`CommandQuery`): `open` is
+            // already live tree state, read straight back by `run`'s own
+            // dedicated "selected row is an open trigger" match arm (see
+            // [`ConsoleContextMenuTrigger`]'s own doc for why there's no
+            // console-side duplicate of it).
+            Some(Selectable::ContextMenuTrigger(trigger)) if !trigger.disabled => {
+                let node = trigger.node;
+                mikui_core::components::open_context_menu(self.core.tree_mut(), node);
+                self.build_layout();
+            }
+            // #672 round 2: opens the dialog — same shape as
+            // `ContextMenuTrigger` just above, same reason.
+            Some(Selectable::AlertDialogTrigger(trigger)) if !trigger.disabled => {
+                let node = trigger.node;
+                mikui_core::components::alert_dialog::open_alert_dialog(self.core.tree_mut(), node);
+                self.build_layout();
+            }
+            _ => self.activate_selected(),
+        }
+    }
+
+    /// End typed-input edit mode (#312/#582) — `run`'s shared Enter/Esc
+    /// arm inside both the `TextField` and `InputOtp` editing branches,
+    /// pulled out (#582 review) so a test can confirm it's what those
+    /// branches actually call, not just assert on `self.editing`
+    /// directly (which a test can set regardless of whether `run`'s own
+    /// code path still reaches it).
+    fn stop_editing(&mut self) {
+        self.editing = false;
+    }
+
     /// Fire the currently-selected control's registered action (Enter/Space
     /// on a `Button`/`MenuList` item), if it has one. Split out of `run`'s
     /// match arms so Enter's `TextField`-vs-everything-else branch (#312)
@@ -305,6 +434,33 @@ impl Mikui {
             // `ConsoleToggle::checked` (what `render`'s `Line::Toggle` arm
             // actually reads) goes stale until some unrelated action
             // happens to trigger a rebuild.
+            self.core.tree_mut().mark_dirty();
+            if let Some(action_id) = action_id {
+                let ctx = self.core.tree().actions().fire(action_id);
+                if ctx.is_dirty() {
+                    self.core.tree_mut().mark_dirty();
+                }
+            }
+            self.build_layout();
+            return;
+        }
+
+        // #582 round 4: same special case as `Toggle` just above, same
+        // reason — the action to fire (if any) isn't known until
+        // `disclosure::toggle_disclosure` has actually mutated the tree
+        // (and, in single-mode `Accordion`, possibly closed a sibling
+        // too), so there's nothing for `Selectable::on_activate` to
+        // precompute.
+        if let Selectable::DisclosureTrigger(trigger) = selectable {
+            if trigger.disabled {
+                return;
+            }
+            let node = trigger.node;
+            let Some(action_id) =
+                mikui_core::components::disclosure::toggle_disclosure(self.core.tree_mut(), node)
+            else {
+                return;
+            };
             self.core.tree_mut().mark_dirty();
             if let Some(action_id) = action_id {
                 let ctx = self.core.tree().actions().fire(action_id);
@@ -551,6 +707,285 @@ impl Mikui {
         self.build_layout();
     }
 
+    /// Apply `key` to the currently-selected `InputOtp`'s live value
+    /// through `mikui_core::components::input_otp::apply_key` — the
+    /// console's own keystroke-by-keystroke dispatch, same role
+    /// [`edit_selected_text_field`] plays for a `TextField`, and the same
+    /// defensive no-op-if-the-selection-moved guard that method's own doc
+    /// explains. Fires `on_complete` the moment `apply_key` reports the
+    /// value just became complete, the same "fire whatever it hands
+    /// back" step `activate_selected`'s own `Toggle` special case takes.
+    fn edit_selected_input_otp(&mut self, key: mikui_core::components::InputOtpKey) {
+        let Some(Selectable::InputOtp(otp)) = self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if otp.disabled {
+            return;
+        }
+        let node = otp.node;
+        let outcome = mikui_core::components::input_otp::apply_key(self.core.tree_mut(), node, key);
+        if let Some(Some(action_id)) = outcome {
+            let mut ctx = self.core.tree().actions().fire(action_id);
+            if ctx.is_dirty() {
+                self.core.tree_mut().mark_dirty();
+            }
+            ctx.drain_emitted();
+        }
+        self.build_layout();
+    }
+
+    /// Mirrors [`Self::edit_selected_input_otp`]'s own shape: defensive
+    /// guard, delegate to the core function, fire any returned action,
+    /// rebuild. `mikui_core::components::command::apply_query_key` never
+    /// returns an action itself (only `confirm_command`'s `Enter` does),
+    /// so there's nothing to fire here, just a changed-or-not signal to
+    /// rebuild on.
+    fn edit_selected_command_query(&mut self, key: CommandKey) {
+        let Some(Selectable::CommandQuery(query)) = self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if query.disabled {
+            return;
+        }
+        let node = query.node;
+        mikui_core::components::command::apply_query_key(self.core.tree_mut(), node, key);
+        self.build_layout();
+    }
+
+    /// Move the highlighted item among a `Command`'s own sibling
+    /// `Button` rows — `Up`/`Down` while editing a `CommandQuery` row,
+    /// not the console's own global selection cursor (see
+    /// [`ConsoleCommandQuery`]'s own doc for why).
+    fn move_command_highlight(&mut self, delta: i32) {
+        let Some(Selectable::CommandQuery(query)) = self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if query.disabled {
+            return;
+        }
+        let node = query.node;
+        mikui_core::components::command::move_highlight(self.core.tree_mut(), node, delta);
+        self.build_layout();
+    }
+
+    /// `Enter` while editing a `CommandQuery` row — confirms the
+    /// currently-highlighted item instead of leaving edit mode (see
+    /// [`ConsoleCommandQuery`]'s own doc for why).
+    fn confirm_command(&mut self) {
+        let Some(Selectable::CommandQuery(query)) = self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if query.disabled {
+            return;
+        }
+        let node = query.node;
+        let outcome = mikui_core::components::command::confirm_highlighted(self.core.tree(), node);
+        if let Some(Some(action_id)) = outcome {
+            let mut ctx = self.core.tree().actions().fire(action_id);
+            if ctx.is_dirty() {
+                self.core.tree_mut().mark_dirty();
+            }
+            ctx.drain_emitted();
+        }
+        self.build_layout();
+    }
+
+    /// Whether `node` is the `Button` a `Command`'s or an open
+    /// `ContextMenu`'s own `highlighted` index currently names, while
+    /// that component's own row is the one currently selected —
+    /// `Line::Button`'s own render arm folds this into `is_selected`
+    /// (reusing the existing white-on-blue "selected" look rather than a
+    /// new color state), since the console's own row cursor stays
+    /// parked on the `CommandQuery`/`ContextMenuTrigger` row itself the
+    /// whole time (Up/Down are intercepted for the item highlight
+    /// instead, see [`ConsoleCommandQuery`]'s own doc) — without this,
+    /// there would be no visible cue at all for which item Enter is
+    /// about to confirm. One method dispatching on which `Selectable` is
+    /// actually selected, not two near-identical copies — mirrors
+    /// `mikui_core::components::command::highlighted_button_id`'s own
+    /// "one call site per backend, not one per component" reasoning.
+    /// `CommandQuery` additionally gates on `self.editing` (it shares
+    /// the same row cursor as every other control, "selected" alone
+    /// doesn't mean "currently being navigated"); `ContextMenuTrigger`
+    /// doesn't need to — `trigger.open` already is that gate, live tree
+    /// state with nothing console-side to duplicate (see
+    /// [`crate::components::ConsoleContextMenuTrigger`]'s own doc).
+    fn is_item_highlighted(&self, node: mikui_runtime::NodeId) -> bool {
+        match self.selectables.get(self.app.selected_index()) {
+            Some(Selectable::CommandQuery(query)) if self.editing => {
+                mikui_core::components::command::highlighted_button_id(self.core.tree(), query.node)
+                    == Some(node)
+            }
+            Some(Selectable::ContextMenuTrigger(trigger)) if trigger.open => {
+                mikui_core::components::command::highlighted_button_id(
+                    self.core.tree(),
+                    trigger.node,
+                ) == Some(node)
+            }
+            // #672 round 2: same shared dispatcher, now also covering
+            // `AlertDialog` — see that fn's own doc.
+            Some(Selectable::AlertDialogTrigger(trigger)) if trigger.open => {
+                mikui_core::components::command::highlighted_button_id(
+                    self.core.tree(),
+                    trigger.node,
+                ) == Some(node)
+            }
+            _ => false,
+        }
+    }
+
+    fn handle_context_menu_key(&mut self, code: KeyCode, kind: KeyEventKind) {
+        match code {
+            KeyCode::Enter if kind == KeyEventKind::Press => {
+                if matches!(
+                    self.selectables.get(self.app.selected_index()),
+                    Some(Selectable::ContextMenuTrigger(trigger)) if trigger.open
+                ) {
+                    self.confirm_context_menu();
+                } else {
+                    self.handle_enter();
+                }
+            }
+            KeyCode::Esc => self.close_selected_context_menu(),
+            KeyCode::Up => self.move_context_menu_highlight(-1),
+            KeyCode::Down => self.move_context_menu_highlight(1),
+            _ => {}
+        }
+    }
+
+    /// Move an open `ContextMenu`'s highlighted item — `run`'s own
+    /// "selected row is an open trigger" match arm's `Up`/`Down` (see
+    /// [`ConsoleContextMenuTrigger`]'s own doc for why there's no
+    /// `self.editing`-style flag gating this, unlike
+    /// [`Self::move_command_highlight`]'s `CommandQuery` case).
+    fn move_context_menu_highlight(&mut self, delta: i32) {
+        let Some(Selectable::ContextMenuTrigger(trigger)) =
+            self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if !trigger.open {
+            return;
+        }
+        let node = trigger.node;
+        mikui_core::components::context_menu::move_highlight(self.core.tree_mut(), node, delta);
+        self.build_layout();
+    }
+
+    /// `Enter` on an open `ContextMenu` trigger — confirms the
+    /// highlighted item, fires its action, and closes (see
+    /// [`mikui_core::components::ContextMenu`]'s own doc for why closing
+    /// can't happen inside the item's own `on_press`).
+    fn confirm_context_menu(&mut self) {
+        let Some(Selectable::ContextMenuTrigger(trigger)) =
+            self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if !trigger.open {
+            return;
+        }
+        let node = trigger.node;
+        let outcome =
+            mikui_core::components::context_menu::confirm_highlighted(self.core.tree(), node);
+        if let Some(Some(action_id)) = outcome {
+            let mut ctx = self.core.tree().actions().fire(action_id);
+            if ctx.is_dirty() {
+                self.core.tree_mut().mark_dirty();
+            }
+            ctx.drain_emitted();
+        }
+        mikui_core::components::close_context_menu(self.core.tree_mut(), node);
+        self.build_layout();
+    }
+
+    /// `Esc` on an open `ContextMenu` trigger — closes without
+    /// confirming anything. Checked before `run`'s own generic
+    /// `KeyCode::Esc => break` (quit) arm, the same way `CommandQuery`'s
+    /// own editing-mode `Esc` arm takes priority over it.
+    fn close_selected_context_menu(&mut self) {
+        let Some(Selectable::ContextMenuTrigger(trigger)) =
+            self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        let node = trigger.node;
+        mikui_core::components::close_context_menu(self.core.tree_mut(), node);
+        self.build_layout();
+    }
+
+    /// `Up`/`Down` on an open `AlertDialog` trigger (#672 round 2) —
+    /// `ConsoleAlertDialogTrigger`'s own console-only equivalent of
+    /// `mikui-wgpu`'s real Tab-focus trap between Cancel/Action: moves
+    /// the highlighted button (the console has no per-`NodeId` cursor
+    /// of its own, see `AlertDialog`'s trigger-prop doc), wrapping
+    /// between the two.
+    fn move_alert_dialog_highlight(&mut self, delta: i32) {
+        let Some(Selectable::AlertDialogTrigger(trigger)) =
+            self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if !trigger.open {
+            return;
+        }
+        let node = trigger.node;
+        mikui_core::components::alert_dialog::move_highlight(self.core.tree_mut(), node, delta);
+        self.build_layout();
+    }
+
+    /// `Enter` on an open `AlertDialog` trigger — fires the highlighted
+    /// button's (Cancel's or Action's) own action, then closes the
+    /// dialog and refocuses the trigger row — same "caller closes it,
+    /// not the button's own `on_press`" shape `ContextMenu`'s own
+    /// `confirm_context_menu` follows, for the same reason
+    /// (`AlertDialog`'s own doc).
+    fn confirm_alert_dialog(&mut self) {
+        let Some(Selectable::AlertDialogTrigger(trigger)) =
+            self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if !trigger.open {
+            return;
+        }
+        let node = trigger.node;
+        if let Some(button_id) =
+            mikui_core::components::alert_dialog::highlighted_button_id(self.core.tree(), node)
+        {
+            if let mikui_runtime::NodeKind::Button(b) =
+                &self.core.tree().get(button_id).unwrap().kind
+            {
+                if let Some(action_id) = b.on_press {
+                    let mut ctx = self.core.tree().actions().fire(action_id);
+                    if ctx.is_dirty() {
+                        self.core.tree_mut().mark_dirty();
+                    }
+                    ctx.drain_emitted();
+                }
+            }
+        }
+        mikui_core::components::alert_dialog::close_alert_dialog(self.core.tree_mut(), node);
+        self.build_layout();
+    }
+
+    /// `Esc` on an open `AlertDialog` trigger — closes without
+    /// confirming anything, same shape as `close_selected_context_menu`.
+    fn close_selected_alert_dialog(&mut self) {
+        let Some(Selectable::AlertDialogTrigger(trigger)) =
+            self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        let node = trigger.node;
+        mikui_core::components::alert_dialog::close_alert_dialog(self.core.tree_mut(), node);
+        self.build_layout();
+    }
+
     /// Apply `edit` to the currently-selected `Textarea`'s live edit
     /// state (#581) — the textarea counterpart of
     /// `edit_selected_text_field`, but simpler: it hands the whole
@@ -630,6 +1065,23 @@ impl Mikui {
     }
 
     fn build_layout(&mut self) {
+        self.build_layout_pass();
+        // #582: every `HoverCard` trigger's own `open` is derived purely
+        // from selection, so it must be re-synced after *every*
+        // `build_layout` call, not just a specific key handler — see
+        // `sync_hover_cards`'s own doc. A second pass only runs when
+        // something actually changed, picking up the newly shown/hidden
+        // content row; one extra pass is always enough here, since this
+        // fixture's own hover-card content never sits *before* its own
+        // trigger in document order, so toggling it can't shift which
+        // selectable index the trigger itself (or anything above it)
+        // occupies.
+        if self.sync_hover_cards() {
+            self.build_layout_pass();
+        }
+    }
+
+    fn build_layout_pass(&mut self) {
         let (width, height) = self.app.renderer().size();
         // Review follow-up to #345: capture which control is actually
         // selected, by persistent identity, before `self.selectables` is
@@ -701,6 +1153,30 @@ impl Mikui {
         self.has_scroll_area = stats.scroll_area_count > 0;
         self.scroll_area_count = stats.scroll_area_count;
         self.scroll_area_ids = area_ids;
+    }
+
+    /// Opens whichever `HoverCard` trigger is the currently selected row
+    /// and closes every other one — no open/close delay at all here (a
+    /// terminal has no continuous "hovering" to delay against; moving
+    /// the selection cursor is already a discrete, deliberate gesture).
+    /// Returns whether any trigger's state actually changed, so
+    /// `build_layout` knows whether a second pass is needed to pick up
+    /// the newly shown/hidden content row.
+    fn sync_hover_cards(&mut self) -> bool {
+        let selected_trigger = match self.selectables.get(self.app.selected_index()) {
+            Some(Selectable::HoverCardTrigger(trigger)) => Some(trigger.node),
+            _ => None,
+        };
+        let tree = self.core.tree_mut();
+        let mut changed = false;
+        for trigger_id in mikui_core::components::hover_card_trigger_ids(tree) {
+            changed |= if Some(trigger_id) == selected_trigger {
+                mikui_core::components::open_hover_card(tree, trigger_id)
+            } else {
+                mikui_core::components::close_hover_card(tree, trigger_id)
+            };
+        }
+        changed
     }
 
     /// React to the terminal having resized since the last frame (#337
@@ -823,7 +1299,8 @@ impl Mikui {
                 Line::Spacer => current_row += 1,
                 Line::Button(index) => {
                     if let Some(Selectable::Button(button)) = self.selectables.get(*index) {
-                        let is_selected = self.app.selected_index() == *index;
+                        let is_selected = self.app.selected_index() == *index
+                            || self.is_item_highlighted(button.node);
                         renderer.print_styled(
                             4,
                             current_row,
@@ -940,6 +1417,100 @@ impl Mikui {
                             dim_if(
                                 segmented_select_styled_content(select, is_selected),
                                 select.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
+                Line::InputOtp(index) => {
+                    if let Some(Selectable::InputOtp(otp)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        let is_editing = is_selected && editing;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                input_otp_styled_content(otp, is_selected, is_editing),
+                                otp.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
+                Line::CommandQuery(index) => {
+                    if let Some(Selectable::CommandQuery(query)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        let is_editing = is_selected && editing;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                command_query_styled_content(query, is_selected, is_editing),
+                                query.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
+                Line::ContextMenuTrigger(index) => {
+                    if let Some(Selectable::ContextMenuTrigger(trigger)) =
+                        self.selectables.get(*index)
+                    {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                context_menu_trigger_styled_content(trigger, is_selected),
+                                trigger.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
+                Line::HoverCardTrigger(index) => {
+                    if let Some(Selectable::HoverCardTrigger(trigger)) =
+                        self.selectables.get(*index)
+                    {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                hover_card_trigger_styled_content(trigger, is_selected),
+                                trigger.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
+                Line::AlertDialogTrigger(index) => {
+                    if let Some(Selectable::AlertDialogTrigger(trigger)) =
+                        self.selectables.get(*index)
+                    {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                alert_dialog_trigger_styled_content(trigger, is_selected),
+                                trigger.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
+                Line::DisclosureTrigger(index) => {
+                    if let Some(Selectable::DisclosureTrigger(trigger)) =
+                        self.selectables.get(*index)
+                    {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                disclosure_trigger_styled_content(trigger, is_selected),
+                                trigger.dimmed,
                             ),
                         )?;
                         current_row += 1;
@@ -1211,6 +1782,12 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::Select(_)
         | Line::Textarea(_, _)
         | Line::ScrollIndicator { .. }
+        | Line::InputOtp(_)
+        | Line::CommandQuery(_)
+        | Line::ContextMenuTrigger(_)
+        | Line::HoverCardTrigger(_)
+        | Line::AlertDialogTrigger(_)
+        | Line::DisclosureTrigger(_)
         | Line::Dimmed(_) => None,
     }
 }
@@ -1915,6 +2492,205 @@ fn textarea_styled_content(
     }
 }
 
+/// Decide the styled text for one `InputOtp` row (#582).
+///
+/// Shows one space-separated character per slot, `_` for an unfilled
+/// one — `[1 2 _ _]`, the same bracketed "this is a control" convention
+/// [`text_field_styled_content`] uses, with no placeholder concept (an
+/// OTP field has none). A field in typed-input edit mode shows a block
+/// cursor in the first unfilled slot (there is no mid-string caret to
+/// place — see `mikui_core::components::InputOtp`'s own doc for why the
+/// active slot is always just `value.chars().count()`).
+fn input_otp_styled_content(
+    otp: &ConsoleInputOtp,
+    is_selected: bool,
+    is_editing: bool,
+) -> StyledContent<String> {
+    const CURSOR: &str = "\u{2588}";
+    let filled: Vec<char> = otp.value.chars().collect();
+    let mut slots = String::new();
+    for i in 0..otp.length {
+        if i > 0 {
+            slots.push(' ');
+        }
+        match filled.get(i) {
+            Some(ch) => slots.push(*ch),
+            None if is_editing && i == filled.len() => slots.push_str(CURSOR),
+            None => slots.push('_'),
+        }
+    }
+    let text = format!("[{slots}]");
+
+    if otp.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_editing {
+        return text.black().on_white().bold();
+    }
+
+    if is_selected {
+        text.white().on_blue()
+    } else {
+        text.white()
+    }
+}
+
+/// Mirrors [`input_otp_styled_content`]'s own shape — a `[query...]`
+/// box with a block cursor at the end of the typed text while editing,
+/// the placeholder shown dimmed when `query` is empty and not editing.
+fn command_query_styled_content(
+    query: &ConsoleCommandQuery,
+    is_selected: bool,
+    is_editing: bool,
+) -> StyledContent<String> {
+    const CURSOR: &str = "\u{2588}";
+    let shown = if query.query.is_empty() && !is_editing {
+        query.placeholder.as_str()
+    } else {
+        query.query.as_str()
+    };
+    let text = if is_editing {
+        format!("[{shown}{CURSOR}]")
+    } else {
+        format!("[{shown}]")
+    };
+
+    if query.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_editing {
+        return text.black().on_white().bold();
+    }
+
+    if is_selected {
+        text.white().on_blue()
+    } else {
+        text.white()
+    }
+}
+
+/// Mirrors [`command_query_styled_content`]'s own bracketing/color
+/// shape, swapping its editing-cursor glyph for an open/closed disclosure
+/// marker (`▾`/`▸`, the same pair `mikui-web`'s chevron-rotation idiom
+/// and `mikui-wgpu`'s accordion caret both already use elsewhere in this
+/// codebase for "this expands") — a trigger has no text content of its
+/// own to show a caret inside, only a label and a binary open state.
+fn context_menu_trigger_styled_content(
+    trigger: &ConsoleContextMenuTrigger,
+    is_selected: bool,
+) -> StyledContent<String> {
+    let marker = if trigger.open { "▾" } else { "▸" };
+    let text = format!("[{marker} {}]", trigger.label);
+
+    if trigger.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue()
+    } else {
+        text.white()
+    }
+}
+
+/// `AlertDialog`'s own trigger row (#672 round 2) — same `[▾ ]`/`[▸ ]`
+/// disclosure-marker shape as [`context_menu_trigger_styled_content`]
+/// (Enter/Esc toggle this one too, same as a `ContextMenu` trigger), with
+/// a `!` instead of a `▾`/`▸` prefix once open: a reminder this is the
+/// one trigger row whose own open content isn't just more browsable
+/// items — it's always asking the user to decide Cancel or Action
+/// before anything else on the page can be reached again (the modal
+/// restriction every backend's own input-handling enforces).
+fn alert_dialog_trigger_styled_content(
+    trigger: &ConsoleAlertDialogTrigger,
+    is_selected: bool,
+) -> StyledContent<String> {
+    let marker = if trigger.open { "!" } else { "▸" };
+    let text = format!("[{marker} {}]", trigger.label);
+
+    if trigger.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue()
+    } else {
+        text.white()
+    }
+}
+
+/// `HoverCard`'s own trigger row (#582) — parens rather than
+/// `context_menu_trigger_styled_content`'s `[▾ ]`/`[▸ ]` brackets,
+/// deliberately with no open/closed disclosure marker of its own: unlike
+/// a `ContextMenu` trigger, this row's `open` is never toggled by a
+/// keystroke on it (`crate::high_level::Mikui::sync_hover_cards`'s own
+/// doc) — the content row showing or not, directly below this one the
+/// instant it's selected, is the only cue needed.
+fn hover_card_trigger_styled_content(
+    trigger: &ConsoleHoverCardTrigger,
+    is_selected: bool,
+) -> StyledContent<String> {
+    let text = format!("({})", trigger.label);
+
+    if trigger.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue()
+    } else {
+        text.white()
+    }
+}
+
+/// `Collapsible`/`AccordionItem`'s shared trigger row (#582 round 4) —
+/// same `[▾ ]`/`[▸ ]` disclosure-marker shape as [`context_menu_trigger_
+/// styled_content`] (Enter/Space toggles this one too), minus any
+/// submenu-navigation color state — there is none here.
+fn disclosure_trigger_styled_content(
+    trigger: &ConsoleDisclosureTrigger,
+    is_selected: bool,
+) -> StyledContent<String> {
+    let marker = if trigger.open { "▾" } else { "▸" };
+    let text = format!("[{marker} {}]", trigger.label);
+
+    if trigger.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue()
+    } else {
+        text.white()
+    }
+}
+
 /// Apply a `hover:` state-variant's `(background, foreground)` `ColorRole`
 /// override to `text`. `None` roles fall back to the terminal default for
 /// that channel (no explicit color set).
@@ -1986,7 +2762,7 @@ mod tests {
     use super::*;
     use mikui_core::components::{Button as CoreButton, MenuList, Text, View};
     use mikui_core::headless::TextVariant;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     /// #562 follow-up: `activate_selected` (the real Enter/Space handler,
@@ -2453,6 +3229,560 @@ mod tests {
             panic!("expected a TextField selectable")
         };
         assert_eq!(field.value, "ab");
+    }
+
+    #[test]
+    fn edit_selected_input_otp_inserts_and_backspaces_through_the_tree() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::InputOtp::new(4));
+        app.build_layout();
+
+        app.edit_selected_input_otp(InputOtpKey::Insert('1'));
+        app.edit_selected_input_otp(InputOtpKey::Insert('2'));
+
+        let Selectable::InputOtp(otp) = &app.selectables[0] else {
+            panic!("expected an InputOtp selectable")
+        };
+        assert_eq!(otp.value, "12");
+
+        app.edit_selected_input_otp(InputOtpKey::Backspace);
+        let Selectable::InputOtp(otp) = &app.selectables[0] else {
+            panic!("expected an InputOtp selectable")
+        };
+        assert_eq!(otp.value, "1");
+    }
+
+    #[test]
+    fn edit_selected_input_otp_fires_on_complete_exactly_once_when_the_value_fills() {
+        let fired = Rc::new(Cell::new(0u32));
+        let fired_in = Rc::clone(&fired);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::InputOtp::new(2).on_complete(move || {
+                fired_in.set(fired_in.get() + 1);
+            }),
+        );
+        app.build_layout();
+
+        app.edit_selected_input_otp(InputOtpKey::Insert('1'));
+        assert_eq!(fired.get(), 0, "not complete after one digit");
+
+        app.edit_selected_input_otp(InputOtpKey::Insert('2'));
+        assert_eq!(fired.get(), 1, "on_complete fires once the value fills");
+    }
+
+    #[test]
+    fn enter_on_an_input_otp_row_starts_editing_and_enter_again_ends_it() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::InputOtp::new(4));
+        app.build_layout();
+        assert!(!app.editing);
+
+        app.handle_enter();
+        assert!(
+            app.editing,
+            "handle_enter must start edit mode on an enabled InputOtp row"
+        );
+
+        app.edit_selected_input_otp(InputOtpKey::Insert('1'));
+        let Selectable::InputOtp(otp) = &app.selectables[0] else {
+            panic!("expected an InputOtp selectable")
+        };
+        assert_eq!(otp.value, "1");
+
+        app.stop_editing();
+        assert!(
+            !app.editing,
+            "stop_editing must be what run()'s Enter/Esc-while-editing arms call"
+        );
+    }
+
+    #[test]
+    fn handle_enter_on_a_button_activates_it_instead_of_starting_edit_mode() {
+        let fired = Rc::new(Cell::new(0u32));
+        let fired_in = Rc::clone(&fired);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Button::new("Save").on_press(move || {
+                fired_in.set(fired_in.get() + 1);
+            }),
+        );
+        app.build_layout();
+
+        app.handle_enter();
+
+        assert!(!app.editing);
+        assert_eq!(
+            fired.get(),
+            1,
+            "handle_enter's fallback branch must actually activate the button"
+        );
+    }
+
+    #[test]
+    fn edit_selected_input_otp_moving_the_selection_away_rejects_a_stray_keystroke() {
+        // Mirrors `edit_selected_text_field`'s own defensive guard test:
+        // a stray keystroke against a selection that isn't (or is no
+        // longer) an enabled `InputOtp` must be a no-op, not a panic.
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Button::new("Save").on_press(|| {}));
+        app.build_layout();
+
+        app.edit_selected_input_otp(InputOtpKey::Insert('1'));
+        assert!(matches!(app.selectables[0], Selectable::Button(_)));
+    }
+
+    #[test]
+    fn edit_selected_command_query_filters_as_it_types() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana"),
+        );
+        app.build_layout();
+
+        app.edit_selected_command_query(CommandKey::Insert('b'));
+
+        let visible: Vec<&str> = app
+            .selectables
+            .iter()
+            .filter_map(|s| match s {
+                Selectable::Button(b) if !b.dimmed => Some(b.label.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(visible, vec!["Banana"]);
+    }
+
+    #[test]
+    fn move_command_highlight_then_confirm_activates_the_second_item() {
+        let picked = Rc::new(RefCell::new(None));
+        let picked_in = Rc::clone(&picked);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana")
+                .on_select(move |index| *picked_in.borrow_mut() = Some(index)),
+        );
+        app.build_layout();
+
+        app.move_command_highlight(1);
+        app.confirm_command();
+
+        assert_eq!(*picked.borrow(), Some(1));
+    }
+
+    #[test]
+    fn is_command_highlighted_follows_the_highlight_only_while_editing() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana"),
+        );
+        app.build_layout();
+
+        let button_node = |app: &Mikui, label: &str| -> mikui_runtime::NodeId {
+            app.selectables
+                .iter()
+                .find_map(|s| match s {
+                    Selectable::Button(b) if b.label == label => Some(b.node),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let apple = button_node(&app, "Apple");
+        let banana = button_node(&app, "Banana");
+
+        // Not editing yet: neither item's Button row claims the highlight,
+        // even though `highlighted` always defaults to index 0 internally.
+        assert!(!app.is_item_highlighted(apple));
+
+        app.handle_enter();
+        assert!(app.is_item_highlighted(apple));
+        assert!(!app.is_item_highlighted(banana));
+
+        app.move_command_highlight(1);
+        assert!(!app.is_item_highlighted(apple));
+        assert!(app.is_item_highlighted(banana));
+
+        app.stop_editing();
+        assert!(!app.is_item_highlighted(banana));
+    }
+
+    #[test]
+    fn enter_opens_a_context_menu_and_reveals_its_item_rows() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::ContextMenu::new("Open menu")
+                .item("Copy")
+                .item("Paste"),
+        );
+        app.build_layout();
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::ContextMenuTrigger(0)]
+        ));
+
+        app.handle_enter();
+
+        assert!(matches!(
+            app.layout.as_slice(),
+            [
+                Line::ContextMenuTrigger(0),
+                Line::Button(1),
+                Line::Button(2)
+            ]
+        ));
+    }
+
+    #[test]
+    fn only_a_fresh_enter_confirms_the_open_context_menu() {
+        let picked = Rc::new(RefCell::new(None));
+        let picked_in = Rc::clone(&picked);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::ContextMenu::new("Open menu")
+                .item("Copy")
+                .item("Paste")
+                .on_select(move |index| *picked_in.borrow_mut() = Some(index)),
+        );
+        app.build_layout();
+
+        app.handle_context_menu_key(KeyCode::Enter, KeyEventKind::Press);
+        app.handle_context_menu_key(KeyCode::Enter, KeyEventKind::Repeat);
+        assert_eq!(*picked.borrow(), None);
+        assert!(matches!(
+            app.selectables.first(),
+            Some(Selectable::ContextMenuTrigger(trigger)) if trigger.open
+        ));
+
+        app.handle_context_menu_key(KeyCode::Down, KeyEventKind::Press);
+        app.handle_context_menu_key(KeyCode::Enter, KeyEventKind::Press);
+        app.handle_context_menu_key(KeyCode::Enter, KeyEventKind::Repeat);
+
+        assert_eq!(*picked.borrow(), Some(1));
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::ContextMenuTrigger(0)]
+        ));
+    }
+
+    #[test]
+    fn esc_on_an_open_context_menu_closes_it_without_firing_anything() {
+        let picked = Rc::new(Cell::new(false));
+        let picked_in = Rc::clone(&picked);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::ContextMenu::new("Open menu")
+                .item("Copy")
+                .on_select(move |_| picked_in.set(true)),
+        );
+        app.build_layout();
+
+        app.handle_enter();
+        app.close_selected_context_menu();
+
+        assert!(!picked.get());
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::ContextMenuTrigger(0)]
+        ));
+    }
+
+    // #672 round 2: `AlertDialog` console regression tests (finding #1
+    // from the review — the component didn't exist at all).
+
+    #[test]
+    fn enter_opens_an_alert_dialog_and_reveals_its_content_rows() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::AlertDialog::new("Delete")
+                .title("Are you sure?")
+                .description("This cannot be undone."),
+        );
+        app.build_layout();
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::AlertDialogTrigger(0)]
+        ));
+
+        app.handle_enter();
+
+        // Trigger, then title/description `Body` text (each followed by
+        // its own `Spacer`, same mechanism every other `Text` sibling
+        // gets), then Cancel/Action buttons — all ordinary siblings once
+        // unhidden, same "no separate console-side visibility plumbing"
+        // mechanism `Line::ContextMenuTrigger`'s own doc describes.
+        assert_eq!(app.layout.len(), 7);
+        assert!(matches!(app.layout[0], Line::AlertDialogTrigger(0)));
+        assert!(matches!(app.layout[5], Line::Button(_)));
+        assert!(matches!(app.layout[6], Line::Button(_)));
+    }
+
+    #[test]
+    fn down_then_enter_on_an_open_alert_dialog_fires_action_and_closes() {
+        let fired = Rc::new(Cell::new(false));
+        let fired_in = Rc::clone(&fired);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::AlertDialog::new("Delete")
+                .on_action(move || fired_in.set(true)),
+        );
+        app.build_layout();
+
+        app.handle_enter();
+        app.move_alert_dialog_highlight(1);
+        app.confirm_alert_dialog();
+
+        assert!(fired.get());
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::AlertDialogTrigger(0)]
+        ));
+    }
+
+    #[test]
+    fn enter_on_an_open_alert_dialog_without_moving_confirms_cancel() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::AlertDialog::new("Delete"));
+        app.build_layout();
+
+        app.handle_enter();
+        app.confirm_alert_dialog();
+
+        // Closes even with no caller-supplied `on_cancel` — see
+        // `AlertDialog`'s own doc on why Cancel always carries an
+        // `on_press`.
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::AlertDialogTrigger(0)]
+        ));
+    }
+
+    #[test]
+    fn esc_on_an_open_alert_dialog_closes_it_without_firing_anything() {
+        let fired = Rc::new(Cell::new(false));
+        let fired_in = Rc::clone(&fired);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::AlertDialog::new("Delete")
+                .on_action(move || fired_in.set(true)),
+        );
+        app.build_layout();
+
+        app.handle_enter();
+        app.close_selected_alert_dialog();
+
+        assert!(!fired.get());
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::AlertDialogTrigger(0)]
+        ));
+    }
+
+    #[test]
+    fn move_alert_dialog_highlight_wraps_between_cancel_and_action() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::AlertDialog::new("Delete"));
+        app.build_layout();
+        app.handle_enter();
+
+        let trigger_node = match app.selectables.first() {
+            Some(Selectable::AlertDialogTrigger(trigger)) => trigger.node,
+            other => panic!("expected an AlertDialogTrigger, got {other:?}"),
+        };
+        let cancel_id =
+            mikui_core::components::alert_dialog::cancel_button_id(app.core.tree(), trigger_node);
+        let action_id =
+            mikui_core::components::alert_dialog::action_button_id(app.core.tree(), trigger_node);
+
+        assert_eq!(
+            mikui_core::components::alert_dialog::highlighted_button_id(
+                app.core.tree(),
+                trigger_node
+            ),
+            cancel_id
+        );
+        app.move_alert_dialog_highlight(1);
+        assert_eq!(
+            mikui_core::components::alert_dialog::highlighted_button_id(
+                app.core.tree(),
+                trigger_node
+            ),
+            action_id
+        );
+        app.move_alert_dialog_highlight(1);
+        assert_eq!(
+            mikui_core::components::alert_dialog::highlighted_button_id(
+                app.core.tree(),
+                trigger_node
+            ),
+            cancel_id,
+            "must wrap back to Cancel"
+        );
+    }
+
+    // #582 round 4: `Collapsible`/`Accordion` — regression tests for
+    // finding #1 (the trigger had no console-side `Selectable`/`Line` at
+    // all, so it fell into `walk_children`'s unrecognized-`Custom`
+    // catch-all and was neither visible nor selectable).
+
+    #[test]
+    fn a_collapsible_trigger_is_selectable_and_enter_toggles_its_content_row() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Collapsible::new("Section")
+                .child(mikui_core::components::Text::new("content")),
+        );
+        app.build_layout();
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::DisclosureTrigger(0)]
+        ));
+
+        app.handle_enter();
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::DisclosureTrigger(0), Line::Body(_), Line::Spacer]
+        ));
+
+        app.handle_enter();
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::DisclosureTrigger(0)]
+        ));
+    }
+
+    #[test]
+    fn selecting_the_second_accordion_item_in_single_mode_closes_the_first() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Accordion::new()
+                .item(
+                    mikui_core::components::AccordionItem::new("One")
+                        .open(true)
+                        .child(mikui_core::components::Text::new("1")),
+                )
+                .item(
+                    mikui_core::components::AccordionItem::new("Two")
+                        .child(mikui_core::components::Text::new("2")),
+                ),
+        );
+        app.build_layout();
+        assert!(matches!(
+            app.layout.as_slice(),
+            [
+                Line::DisclosureTrigger(0),
+                Line::Body(_),
+                Line::Spacer,
+                Line::DisclosureTrigger(1)
+            ]
+        ));
+
+        app.app.set_selected_index(1);
+        app.handle_enter();
+
+        assert!(matches!(
+            app.layout.as_slice(),
+            [
+                Line::DisclosureTrigger(0),
+                Line::DisclosureTrigger(1),
+                Line::Body(_),
+                Line::Spacer
+            ]
+        ));
+    }
+
+    #[test]
+    fn selecting_a_hover_card_trigger_opens_it_and_reveals_its_content_row() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app
+            .child(mikui_core::components::Button::new("Elsewhere"))
+            .child(
+                mikui_core::components::HoverCard::new("Hover me").content("Here are the details"),
+            );
+        app.build_layout();
+        // Selection seeds to the first row (the `Button`): the card
+        // starts closed, so there's nothing yet to separate it from
+        // with a `Spacer`.
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::Button(0), Line::HoverCardTrigger(1)]
+        ));
+
+        app.app.set_selected_index(1);
+        app.build_layout();
+
+        assert!(matches!(
+            app.layout.as_slice(),
+            [
+                Line::Button(0),
+                Line::HoverCardTrigger(1),
+                Line::Body(_),
+                Line::Spacer
+            ]
+        ));
+    }
+
+    #[test]
+    fn moving_selection_away_from_a_hover_card_trigger_closes_it_immediately() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app
+            .child(
+                mikui_core::components::HoverCard::new("Hover me").content("Here are the details"),
+            )
+            .child(mikui_core::components::Button::new("Elsewhere"));
+        app.build_layout();
+        // Selection seeds to the trigger (row 0): already open. A
+        // `Spacer` separates each top-level child, same as every other
+        // row in this flattened layout.
+        assert!(matches!(
+            app.layout.as_slice(),
+            [
+                Line::HoverCardTrigger(0),
+                Line::Body(_),
+                Line::Spacer,
+                Line::Button(1)
+            ]
+        ));
+
+        // No delay on console (sync_hover_cards' own doc): moving away
+        // closes it on this very `build_layout` call, not after a tick.
+        // Index 2 — the `Button`'s own position while the card is still
+        // open (trigger=0, its content Body=1, Button=2).
+        app.app.set_selected_index(2);
+        app.build_layout();
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::HoverCardTrigger(0), Line::Button(1)]
+        ));
+    }
+
+    #[test]
+    fn enter_on_a_command_query_row_starts_editing_and_esc_ends_it() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Command::new().item("Apple"));
+        app.build_layout();
+        assert!(!app.editing);
+
+        app.handle_enter();
+        assert!(app.editing);
+
+        app.stop_editing();
+        assert!(!app.editing);
+    }
+
+    #[test]
+    fn edit_selected_command_query_moving_the_selection_away_rejects_a_stray_keystroke() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Button::new("Save").on_press(|| {}));
+        app.build_layout();
+
+        app.edit_selected_command_query(CommandKey::Insert('a'));
+        assert!(matches!(app.selectables[0], Selectable::Button(_)));
     }
 
     #[test]
@@ -3793,6 +5123,146 @@ mod tests {
             Some(inside_area_id),
             "landing on a control outside every ScrollArea must not reset scroll \
              focus — it has nowhere sensible to reset it to"
+        );
+    }
+
+    /// Review (PR #672 round 3): `push_scroll_area_lines`'s own remap
+    /// `match` fell through to the catch-all `other.clone()` for these
+    /// five `Line` variants — each kept the *local* `scoped_selectables`
+    /// index it was built with, and nothing of theirs was ever copied
+    /// into the caller's real `selectables` (the only place `Mikui`'s
+    /// unified cursor, and `remap_selectable`'s own global-index
+    /// bookkeeping, ever look). An `InputOtp`/`Command`/`ContextMenu`/
+    /// `HoverCard`/`AlertDialog` trigger inside a `ScrollArea` was
+    /// therefore both unreachable by Up/Down and a landmine: the
+    /// `Line::*(i)` kept in `layout` still carried that stale local
+    /// index, which `render()` would read straight back out of the
+    /// *real* `selectables` — pointing at whatever unrelated entry
+    /// happened to sit at `i`, or past the list's end. A plain anchor
+    /// `Button` is included purely so `find_scroll_area_node_id` has a
+    /// label to search for, same convention every other scroll-area
+    /// test in this file already uses.
+    #[test]
+    fn input_otp_command_context_menu_hover_card_and_alert_dialog_remain_selectable_inside_a_scroll_area(
+    ) {
+        let mut app = Mikui::new().expect("init mikui-console").child(
+            mikui_core::components::ScrollArea::new()
+                .child(CoreButton::new("Anchor"))
+                .child(mikui_core::components::InputOtp::new(4))
+                .child(mikui_core::components::Command::new())
+                .child(mikui_core::components::ContextMenu::new("Open menu").item("Copy"))
+                .child(mikui_core::components::HoverCard::new("Hover me").content("Details"))
+                .child(mikui_core::components::AlertDialog::new("Delete")),
+        );
+        app.build_layout();
+
+        let area_id = find_scroll_area_node_id(app.core.tree(), "Anchor");
+
+        let kinds: Vec<&str> = app
+            .selectables
+            .iter()
+            .map(|s| match s {
+                Selectable::Button(_) => "button",
+                Selectable::InputOtp(_) => "input_otp",
+                Selectable::CommandQuery(_) => "command_query",
+                Selectable::ContextMenuTrigger(_) => "context_menu_trigger",
+                Selectable::HoverCardTrigger(_) => "hover_card_trigger",
+                Selectable::AlertDialogTrigger(_) => "alert_dialog_trigger",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                "button",
+                "input_otp",
+                "command_query",
+                "context_menu_trigger",
+                "hover_card_trigger",
+                "alert_dialog_trigger",
+            ],
+            "all six controls must be real, ordered entries in the global \
+             selection list — not silently dropped by push_scroll_area_\
+             lines's own remap"
+        );
+
+        for selectable in &app.selectables {
+            assert_eq!(
+                selectable.scroll_area(),
+                Some(area_id),
+                "every control here is inside the one ScrollArea and must \
+                 be tagged with it, so Page Up/Down follows whichever one \
+                 is selected (review: these five Console* structs had no \
+                 scroll_area field of their own at all until now)"
+            );
+        }
+
+        // Every selected index must actually resolve — the layout's own
+        // `Line::*(i)` indices must agree with `selectables`'s real
+        // length, not just happen to not panic in this particular test's
+        // own control count.
+        for line in &app.layout {
+            let referenced_index = match line {
+                Line::Button(i)
+                | Line::InputOtp(i)
+                | Line::CommandQuery(i)
+                | Line::ContextMenuTrigger(i)
+                | Line::HoverCardTrigger(i)
+                | Line::AlertDialogTrigger(i) => Some(*i),
+                _ => None,
+            };
+            if let Some(i) = referenced_index {
+                assert!(
+                    i < app.selectables.len(),
+                    "Line index {i} must be in bounds of the real selectables list"
+                );
+            }
+        }
+    }
+
+    /// #582 round 4: same bug the review comment just above this test
+    /// documents, for the one `Line`/`Selectable` pair that didn't exist
+    /// yet when that fix landed — `push_scroll_area_lines`'s remap match
+    /// falls through to the untouched `other.clone()` catch-all for any
+    /// variant missing its own explicit arm, silently keeping a stale
+    /// local index baked into the `Line` kept in the real `layout`.
+    #[test]
+    fn disclosure_trigger_remains_selectable_inside_a_scroll_area() {
+        let mut app = Mikui::new().expect("init mikui-console").child(
+            mikui_core::components::ScrollArea::new()
+                .child(CoreButton::new("Anchor"))
+                .child(
+                    mikui_core::components::Collapsible::new("Section")
+                        .child(mikui_core::components::Text::new("content")),
+                ),
+        );
+        app.build_layout();
+
+        let area_id = find_scroll_area_node_id(app.core.tree(), "Anchor");
+
+        let trigger_index = app
+            .selectables
+            .iter()
+            .position(|s| matches!(s, Selectable::DisclosureTrigger(_)))
+            .expect("the disclosure trigger must be a real entry in the global selection list");
+        assert_eq!(app.selectables[trigger_index].scroll_area(), Some(area_id));
+
+        assert!(
+            app.layout.contains(&Line::DisclosureTrigger(trigger_index)),
+            "the kept Line must reference the trigger's real, remapped global index"
+        );
+
+        app.app.set_selected_index(trigger_index);
+        app.handle_enter();
+        assert!(
+            mikui_core::components::disclosure::is_disclosure_open(
+                app.core.tree(),
+                match &app.selectables[trigger_index] {
+                    Selectable::DisclosureTrigger(trigger) => trigger.node,
+                    _ => unreachable!(),
+                }
+            ),
+            "toggling through the remapped index must still reach the real tree node"
         );
     }
 
