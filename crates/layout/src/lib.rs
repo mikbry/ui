@@ -165,6 +165,57 @@ mod tests {
         }
     }
 
+    #[test]
+    fn aspect_ratio_uses_constrained_width_and_fills_content_without_intrinsic_height() {
+        use mikui_runtime::{AspectRatioValue, NodeKind};
+        for (w, h) in [(16, 9), (1, 1), (9, 16)] {
+            let mut tree = AppTree::new();
+            let wrapper = tree.push_view(tree.root(), "max-w-48 px-4").unwrap();
+            let frame = tree.push_view(wrapper, "").unwrap();
+            let NodeKind::View(props) = &mut tree.get_mut(frame).unwrap().kind else {
+                unreachable!()
+            };
+            props.aspect_ratio = AspectRatioValue::new(w, h);
+            let content = tree.push_view(frame, "bg-card").unwrap();
+            tree.push_view(content, "h-96").unwrap();
+            let sibling = tree.push_view(wrapper, "h-4").unwrap();
+            for viewport in [320.0, 96.0, 0.0] {
+                let result = compute_layout(&tree, Size::new(viewport, 20.0), &FakeMeasure::new());
+                let frame_rect = result.get(frame).unwrap();
+                let width = (viewport.min(192.0) - 32.0).max(0.0);
+                let height = width * h as f32 / w as f32;
+                assert!((frame_rect.size.width - width).abs() < 0.001);
+                assert!((frame_rect.size.height - height).abs() < 0.001);
+                assert_eq!(frame_rect, result.get(content).unwrap());
+                assert!((result.get(sibling).unwrap().origin.y - height).abs() < 0.001);
+            }
+            tree.set_class(frame, "hidden").unwrap();
+            let result = compute_layout(&tree, Size::new(320.0, 200.0), &FakeMeasure::new());
+            assert!(result.get(frame).is_none());
+            assert!(result.get(content).is_none());
+            assert_eq!(result.get(sibling).unwrap().origin.y, 0.0);
+        }
+    }
+
+    #[test]
+    fn ratio_recomputes_after_row_shrink_and_ignores_content_minimum_width() {
+        use mikui_runtime::{AspectRatioValue, NodeKind};
+        let mut tree = AppTree::new();
+        let row = tree.push_view(tree.root(), "flex items-center").unwrap();
+        let wrapper = tree.push_view(row, "w-80").unwrap();
+        let frame = tree.push_view(wrapper, "").unwrap();
+        let NodeKind::View(props) = &mut tree.get_mut(frame).unwrap().kind else {
+            unreachable!()
+        };
+        props.aspect_ratio = AspectRatioValue::new(16, 9);
+        let content = tree.push_view(frame, "").unwrap();
+        tree.push_view(content, "w-96 h-96").unwrap();
+        tree.push_view(row, "w-20 shrink-0").unwrap();
+        let result = compute_layout(&tree, Size::new(240.0, 400.0), &FakeMeasure::new());
+        let rect = result.get(frame).unwrap();
+        assert_eq!(rect.size, Size::new(160.0, 90.0));
+    }
+
     /// Deterministic fake measurer — exact-pixel assertions on the
     /// canonical showcase tree must not depend on real glyph metrics, which
     /// can legitimately change as `mikui-text` grows. 8px per character,

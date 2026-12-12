@@ -69,10 +69,10 @@ pub mod world_anchor;
 pub mod prelude {
     // Components (high-level cross-platform components)
     pub use crate::components::{
-        Accordion, AccordionItem, Alert, AlertDialog, AlertVariant, Avatar, Badge, BadgeSize,
-        BadgeVariant, Breadcrumb, Button, Card, Checkbox, Collapsible, Command, Component,
-        ContextMenu, HoverCard, Image, ImageFit, ImageSource, InputOtp, InputOtpKey, Label,
-        MenuList, Mikui, Pagination, RadioGroup, ScrollArea, SegmentedSelect,
+        Accordion, AccordionItem, Alert, AlertDialog, AlertVariant, AspectRatio, Avatar, Badge,
+        BadgeSize, BadgeVariant, Breadcrumb, Button, Card, Checkbox, Collapsible, Command,
+        Component, ContextMenu, HoverCard, Image, ImageFit, ImageSource, InputOtp, InputOtpKey,
+        Label, MenuList, Mikui, Pagination, RadioGroup, ScrollArea, SegmentedSelect,
         Select as SelectComponent, Separator, SeparatorOrientation, Skeleton, Slider, Table,
         TableCell, TableRow, Tabs, Text, TextField, Textarea, TextureHandle, Toggle, View,
     };

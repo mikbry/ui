@@ -738,6 +738,12 @@ fn natural_width(
     let Some(node) = tree.get(id) else {
         return 0.0;
     };
+    // The reference takes content out of flow: it cannot set the frame's
+    // intrinsic width (notably in a flex row).
+    if matches!(&node.kind, NodeKind::View(p) if p.aspect_ratio.is_some()) {
+        let width = explicit_width_px(&node.resolved).unwrap_or(0.0);
+        return max_width_px(&node.resolved).map_or(width, |max| width.min(max));
+    }
     let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
         // #274 review round 4 (P1): a `Table`'s own intrinsic width must
@@ -939,6 +945,9 @@ fn min_content_width(
     let Some(node) = tree.get(id) else {
         return 0.0;
     };
+    if matches!(&node.kind, NodeKind::View(p) if p.aspect_ratio.is_some()) {
+        return 0.0;
+    }
     let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
         // #274 review round 4 (P1): same reasoning as `natural_width`'s
@@ -1354,6 +1363,37 @@ fn layout_container(
         box_width = box_width.min(max);
     }
     let inner_width = (box_width - horizontal_padding).max(0.0);
+
+    // Ratio frames reserve space from their final, constrained width, never
+    // their children's natural height or a parent's cross-axis stretch.
+    let ratio_height = match &node.kind {
+        NodeKind::View(props) => props.aspect_ratio.map(|r| r.height_for_width(box_width)),
+        _ => None,
+    };
+    if let Some(height) = ratio_height {
+        let children = visible_children(tree, measure, viewport_width, node)
+            .into_iter()
+            .map(|id| {
+                let child = layout_subtree_inner(
+                    tree,
+                    measure,
+                    viewport_width,
+                    id,
+                    box_width,
+                    Some(height),
+                    true,
+                    true,
+                );
+                (id, Point::new(0.0, 0.0), child)
+            })
+            .collect();
+        return ComputedNode {
+            size: Size::new(box_width, height),
+            children,
+            text_content_width: None,
+            custom_content_offset: None,
+        };
+    }
 
     // The definite main-size budget THIS box resolves to, if any: an
     // explicit `h-*` wins outright; `h-auto` opts out of whatever the
@@ -2314,6 +2354,7 @@ fn layout_column_children(
     let child_widths: Vec<f32> = plans
         .iter()
         .map(|p| match align_mode {
+            _ if matches!(&tree.get(p.id).unwrap().kind, NodeKind::View(v) if v.aspect_ratio.is_some()) => inner_width,
             Align::Stretch => inner_width,
             Align::Center => natural_width(tree, measure, viewport_width, p.id).min(inner_width),
         })
@@ -2472,7 +2513,14 @@ fn layout_row_children(
 
     let basis: Vec<f32> = plans
         .iter()
-        .map(|p| natural_width(tree, measure, viewport_width, p.id))
+        .map(|p| {
+            if matches!(&tree.get(p.id).unwrap().kind, NodeKind::View(v) if v.aspect_ratio.is_some()) {
+                // Radix's wrapper has width:100%, including as a row item.
+                inner_width
+            } else {
+                natural_width(tree, measure, viewport_width, p.id)
+            }
+        })
         .collect();
 
     // Bucket into lines. `flex-wrap` only applies in Row direction (see

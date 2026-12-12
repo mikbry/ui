@@ -23,6 +23,16 @@ use crate::types::{
 };
 use mikui_style::{ColorTokens, Oklch};
 
+/// A deliberate CSS fill match, resolved for its actual target/backdrop.
+/// Used by the built-in neutral CSS fills (#452), not arbitrary authored
+/// materials. Custom chromatic colors retain the helper's approximation.
+pub(crate) fn css_neutral_fill(fill: Color, backdrop: Color, space: BlendSpace) -> Color {
+    match space {
+        BlendSpace::Linear => fill.with_alpha(linear_alpha_for_srgb_blend(fill, backdrop, fill.a)),
+        BlendSpace::SrgbDirect => fill,
+    }
+}
+
 /// Converts a [`mikui_style::Oklch`] catalog value into this renderer's own
 /// sRGB-perceptual [`Color`] — oklch -> OKLab -> linear sRGB (Björn
 /// Ottosson's matrices) -> gamma-encoded sRGB via [`linear_to_srgb`].
@@ -2517,26 +2527,11 @@ impl WgpuTheme {
     /// reviews_cited_value_under_srgb_direct_blend_space` below — and a
     /// hardcoded `card_fill` backdrop is simply wrong over any backdrop
     /// that isn't actually `card_fill`.
-    /// Every other variant's fill is a flat, non-translucent token with no
-    /// backdrop dependency at all, so this only changes `Outline`'s
-    /// result — and only for a caller that actually has a live
-    /// `blend_space`/`backdrop` to pass. Audited every `button_style`
-    /// call site (#492 review): `walker::resolve_button_colors` is the
-    /// only one that does (it's the real tree-walk paint path, shared by
-    /// both `render_button` and `conformance.rs`'s ancestor-aware
-    /// snapshot builder, and already threads a live `blend_space`/
-    /// `backdrop` through `ButtonColorInput` for `disabled_dim`/
-    /// `composite_over` just below its own `button_style` call) — this
-    /// is the one updated to call this method instead of
-    /// [`Self::button_style`]. Every other call site either has no real
-    /// backdrop/blend_space to offer at all (`components::button`/
-    /// `button_with`'s own doc comment: no renderer to ask,
-    /// `BlendSpace::Linear` is the only pipeline it paints through today
-    /// — same for `chip_group`, and for `UiBuilder::number_row`'s
-    /// stepper buttons, which route through that same context-free
-    /// `components::button`) or resolves a variant whose fill doesn't
-    /// depend on either in the first place (`app.rs`'s own test
-    /// assertion and `number_row`'s steppers both use `Default`/`Ghost`).
+    /// #452 also calibrates Default's CSS `/90` active fill here (measured
+    /// `92` versus DOM `46` over white before correction). Ghost's CSS hover
+    /// fallback is resolved separately by the walker. The walker supplies
+    /// the actual backdrop and blend space. Context-free callers retain
+    /// [`Self::button_style`]'s Linear/card backdrop assumption.
     /// Same "new method, not a changed signature" precedent as
     /// [`Self::input`] vs. [`Self::input_and_blend_space`].
     pub fn button_style_for_blend_space(
@@ -2581,7 +2576,11 @@ impl WgpuTheme {
                 idle_fill: self.tokens.button_default_idle_fill,
                 idle_stroke: Color::TRANSPARENT,
                 idle_label: self.tokens.button_default_idle_label,
-                active_fill: self.tokens.button_default_active_fill,
+                active_fill: css_neutral_fill(
+                    self.tokens.button_default_active_fill,
+                    backdrop,
+                    blend_space,
+                ),
                 active_stroke: Color::TRANSPARENT,
                 active_label: self.tokens.button_default_active_label,
                 corner_radius,

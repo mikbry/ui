@@ -4175,6 +4175,10 @@ pub(crate) struct ButtonColorInput<'a> {
     pub blend_space: BlendSpace,
 }
 
+#[cfg(all(test, feature = "gpu-tests"))]
+#[path = "translucent_theme_gpu.rs"]
+mod translucent_theme_gpu;
+
 /// Resolves a [`mikui_runtime::NodeKind::Button`]'s fill/stroke/label for
 /// the current frame (#589, promoted from `render_button`'s own inline
 /// logic so `crate::conformance`'s ancestor-aware snapshot builder can
@@ -4311,11 +4315,15 @@ pub(crate) fn resolve_button_colors(
             style.idle_label,
         ),
         (true, ThemeButtonVariant::Ghost) => (
-            theme
-                .tokens
-                .accent
-                .with_alpha(1.0)
-                .lerp(theme.tokens.accent.with_alpha(0.5), dark_mix),
+            crate::theme::css_neutral_fill(
+                theme
+                    .tokens
+                    .accent
+                    .with_alpha(1.0)
+                    .lerp(theme.tokens.accent.with_alpha(0.5), dark_mix),
+                input.backdrop,
+                input.blend_space,
+            ),
             style.idle_stroke,
             theme.tokens.accent_foreground.with_alpha(1.0),
         ),
@@ -14466,6 +14474,115 @@ mod tests {
             value_text, enabled_style.text_color,
             "inside the layer, the value text must be the real, undimmed enabled-look color"
         );
+    }
+
+    #[test]
+    fn translucent_button_fallbacks_calibrate_once_from_named_tokens() {
+        for mut theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+            // Distinct from primary and the built-in palette, with authored alpha.
+            theme.tokens.button_default_active_fill = Color::rgba(0.25, 0.25, 0.25, 0.63);
+            theme.tokens.accent = Color::rgba(0.65, 0.65, 0.65, 0.2);
+            let default_fill = theme.tokens.button_default_active_fill;
+            let ghost_fill = theme.tokens.accent.with_alpha(1.0).lerp(
+                theme.tokens.accent.with_alpha(0.5),
+                theme.tokens.input_idle_fill_opacity,
+            );
+            for backdrop in [
+                Color::from_srgb(0.04, 0.04, 0.04),
+                Color::from_srgb(1.0, 1.0, 1.0),
+            ] {
+                for blend_space in [BlendSpace::Linear, BlendSpace::SrgbDirect] {
+                    for (variant, css_fill) in [
+                        (ThemeButtonVariant::Default, default_fill),
+                        (ThemeButtonVariant::Ghost, ghost_fill),
+                    ] {
+                        for armed in [false, true] {
+                            let (_, fill, ..) = resolve_button_colors(
+                                &theme,
+                                variant,
+                                ButtonSize::Default,
+                                ButtonColorInput {
+                                    resolved: &ResolvedStyle::default(),
+                                    disabled: false,
+                                    hovered: true,
+                                    armed,
+                                    highlighted: false,
+                                    backdrop,
+                                    blend_space,
+                                },
+                            );
+                            if blend_space == BlendSpace::SrgbDirect {
+                                assert_eq!(fill, css_fill, "encoded targets retain CSS alpha");
+                            }
+                            // Compare the visible composite with CSS, rather than
+                            // reproducing the calibration helper in the assertion.
+                            let visible = composite_over(fill, backdrop, blend_space);
+                            let expected =
+                                composite_over(css_fill, backdrop, BlendSpace::SrgbDirect);
+                            for (actual, expected) in [
+                                (visible.r, expected.r),
+                                (visible.g, expected.g),
+                                (visible.b, expected.b),
+                                (visible.a, expected.a),
+                            ] {
+                                assert!((actual - expected).abs() < 1e-5,
+                                    "{variant:?}/{blend_space:?} held={armed}: {visible:?} != {expected:?}");
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(theme.tokens.button_default_active_fill, default_fill);
+            assert_eq!(theme.tokens.accent.a, 0.2);
+        }
+    }
+
+    #[test]
+    fn translucent_button_state_overrides_keep_authored_alpha() {
+        use mikui_runtime::style::StateStyle;
+
+        let mut theme = WgpuTheme::dark();
+        theme.tokens.card_fill = Color::rgba(0.3, 0.4, 0.5, 0.37);
+        theme.tokens.button_ghost_active_fill = Color::rgba(0.6, 0.5, 0.4, 0.61);
+        let resolved = ResolvedStyle {
+            hover: Some(StateStyle {
+                background: Some(ColorRole::Accent),
+                foreground: None,
+            }),
+            active: Some(StateStyle {
+                background: Some(ColorRole::Card),
+                foreground: None,
+            }),
+            ..ResolvedStyle::default()
+        };
+        for blend_space in [BlendSpace::Linear, BlendSpace::SrgbDirect] {
+            for variant in [ThemeButtonVariant::Default, ThemeButtonVariant::Ghost] {
+                for armed in [false, true] {
+                    let (_, fill, ..) = resolve_button_colors(
+                        &theme,
+                        variant,
+                        ButtonSize::Default,
+                        ButtonColorInput {
+                            resolved: &resolved,
+                            disabled: false,
+                            hovered: true,
+                            armed,
+                            highlighted: false,
+                            backdrop: Color::from_srgb(1.0, 1.0, 1.0),
+                            blend_space,
+                        },
+                    );
+                    assert_eq!(
+                        fill,
+                        if armed {
+                            theme.tokens.card_fill
+                        } else {
+                            theme.tokens.button_ghost_active_fill
+                        }
+                    );
+                }
+            }
+        }
     }
 
     /// #492 review: `resolve_button_colors` must thread its real
