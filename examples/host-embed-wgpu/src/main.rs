@@ -39,7 +39,9 @@
 //! the same CI-smoke convention `native-window`/`native-showcase` use.
 //! `cargo run -p host-embed-wgpu --release --features game` enables host-side
 //! controller input. Press Start to open or close the pause menu and use
-//! D-pad Up/Down to move focus. Focusing Quit shows its tooltip.
+//! D-pad Up/Down or the left stick to move focus. South confirms; East backs
+//! out. The quit dialog starts on Cancel. Focusing Quit shows its tooltip.
+//! See `NAVIGATION.md` for the bounded #203 scope and pending hardware checks.
 //!
 //! ## Manual profiling
 //!
@@ -164,6 +166,8 @@
 //! `HEADLESS=1` never reaches any of this code (see `main` below), so the
 //! CI-smoke path pays none of it.
 
+#[cfg(any(feature = "game", test))]
+mod controller;
 mod mat4;
 mod world_labels;
 
@@ -180,8 +184,8 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use mikui_core::headless::{Combobox, Dropdown, KeyboardInteractable, MenuList, Select};
-use mikui_core::input::Key;
+use mikui_core::headless::{Combobox, Dropdown, MenuList, Select};
+use mikui_core::input::{Key, NavigationDelegate, NavigationIntent};
 use mikui_core::overlay::{place_anchored, Anchor, OverlayBinding, OverlayStack, Side};
 use mikui_core::world_anchor::WorldAnchorLayout;
 use mikui_runtime::NodeId;
@@ -1414,6 +1418,7 @@ impl ComposedDemo {
 struct HudState {
     overlay: OverlayState,
     menu: MenuList,
+    quit_menu: MenuList,
     /// Toggled by `M` while the overlay is open — the one genuinely
     /// keyboard-interactive settings control; `volume`/`quality` below are
     /// rendered but held static, satisfying the issue's "at least one"
@@ -1435,6 +1440,7 @@ impl HudState {
         Self {
             overlay: OverlayState::Closed,
             menu: build_pause_menu(),
+            quit_menu: MenuList::builder().item("Cancel").item("Quit").build(),
             mute: false,
             volume: 0.65,
             quality: 1,
@@ -1446,8 +1452,14 @@ impl HudState {
 
     /// The host maps keyboard arrows and controller directions to the same keys.
     fn navigate_pause_menu(&mut self, key: Key) {
-        if let Some(key) = key.as_str() {
-            self.menu.handle_key_down(key);
+        match key {
+            Key::Up => {
+                self.menu.navigate(NavigationIntent::Previous);
+            }
+            Key::Down => {
+                self.menu.navigate(NavigationIntent::Next);
+            }
+            _ => {}
         }
     }
 
@@ -1684,10 +1696,10 @@ const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(400);
 const TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(120);
 
 /// Paints the pause menu with a highlight on its current selection.
-fn render_menu(scene: &mut Scene, rect: Rect, menu: &MenuList, theme: &WgpuTheme) {
+fn render_menu(scene: &mut Scene, rect: Rect, menu: &MenuList, theme: &WgpuTheme, active: bool) {
     for (index, item) in menu.items().iter().enumerate() {
         let row_rect = pause_menu_row_rect(rect, index);
-        if menu.is_selected(index) {
+        if active && menu.is_selected(index) {
             scene.quad(Quad {
                 rect: row_rect,
                 fill: Color::rgba(0.4, 0.6, 0.9, 0.35),
@@ -1874,7 +1886,13 @@ fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: 
         ),
     );
 
-    render_menu(scene, menu_rect, &hud.menu, theme);
+    render_menu(
+        scene,
+        menu_rect,
+        &hud.menu,
+        theme,
+        hud.overlay == OverlayState::Open,
+    );
     render_settings(scene, settings_rect, hud, theme);
 
     if hud.overlay == OverlayState::Open && hud.tooltip.is_visible() {
@@ -1890,8 +1908,8 @@ fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: 
 
     if hud.overlay == OverlayState::QuitConfirm {
         let confirm_rect = Rect::new(
-            Point::new(viewport.width * 0.5 - 160.0, viewport.height * 0.5 - 70.0),
-            Size::new(320.0, 140.0),
+            Point::new(viewport.width * 0.5 - 160.0, viewport.height * 0.5 - 110.0),
+            Size::new(320.0, 220.0),
         );
         let confirm_content = titled_dialog(
             scene,
@@ -1900,12 +1918,7 @@ fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: 
             theme.dialog(),
             theme.title_style(),
         );
-        label(
-            scene,
-            confirm_content,
-            "Enter to confirm, Esc to cancel",
-            theme.text_style(TextVariant::Muted),
-        );
+        render_menu(scene, confirm_content, &hud.quit_menu, theme, true);
     }
 }
 
@@ -1953,6 +1966,8 @@ struct HostApp {
     window_focused: bool,
     #[cfg(feature = "game")]
     gamepad: Option<gilrs::Gilrs>,
+    #[cfg(feature = "game")]
+    sticks: std::collections::HashMap<gilrs::GamepadId, controller::VerticalStick>,
     last_toast_at: f32,
     toast_cycle: usize,
     /// Latest `CursorMoved` position, in logical window coordinates —
@@ -1987,6 +2002,8 @@ impl HostApp {
             window_focused: true,
             #[cfg(feature = "game")]
             gamepad: None,
+            #[cfg(feature = "game")]
+            sticks: std::collections::HashMap::new(),
             // Negative, not zero: the first `RedrawRequested` (elapsed ≈ 0)
             // must already satisfy `elapsed - last_toast_at >=
             // TOAST_INTERVAL_SECS`, so the first toast fires promptly
@@ -2053,6 +2070,8 @@ impl HostApp {
     /// a router.
     fn on_focus_lost(&mut self) {
         self.window_focused = false;
+        #[cfg(feature = "game")]
+        self.sticks.clear();
         self.cursor_pos = None;
         self.hud.composed.dismiss_on_focus_lost();
     }
@@ -2074,10 +2093,13 @@ impl HostApp {
     }
 
     /// Routes keyboard and controller navigation to the active overlay (ADR 0012).
-    fn handle_navigation(&mut self, key: Key) {
+    fn handle_navigation(&mut self, key: Key) -> bool {
+        if !self.window_focused {
+            return false;
+        }
         if self.hud.composed.is_open() {
             self.hud.composed.handle_key(key);
-            return;
+            return false;
         }
         match (self.hud.overlay, key) {
             (OverlayState::Closed, Key::Escape) => {
@@ -2086,24 +2108,61 @@ impl HostApp {
             }
             (OverlayState::Open, Key::Escape) => self.hud.overlay = OverlayState::Closed,
             (OverlayState::Open, key @ (Key::Up | Key::Down)) => self.hud.navigate_pause_menu(key),
+            (OverlayState::Open, key) if key.is_activation() => {
+                self.hud.menu.navigate(NavigationIntent::Activate);
+                match self
+                    .hud
+                    .menu
+                    .selected_item()
+                    .filter(|item| !item.is_disabled())
+                    .map(|item| item.label())
+                {
+                    Some("Resume") => self.hud.overlay = OverlayState::Closed,
+                    Some("Quit") => {
+                        self.hud.quit_menu =
+                            MenuList::builder().item("Cancel").item("Quit").build();
+                        self.hud.overlay = OverlayState::QuitConfirm;
+                    }
+                    _ => {}
+                }
+            }
             (OverlayState::QuitConfirm, Key::Escape) => self.hud.overlay = OverlayState::Open,
+            (OverlayState::QuitConfirm, key @ (Key::Up | Key::Down)) => {
+                self.hud.quit_menu.navigate(if key == Key::Up {
+                    NavigationIntent::Previous
+                } else {
+                    NavigationIntent::Next
+                });
+            }
+            (OverlayState::QuitConfirm, key) if key.is_activation() => {
+                self.hud.quit_menu.navigate(NavigationIntent::Activate);
+                if self.hud.quit_menu.is_selected(1) {
+                    return true;
+                }
+                self.hud.overlay = OverlayState::Open;
+            }
             _ => {}
         }
+        false
+    }
+
+    /// Returns an exit request; only the host event loop can terminate the app.
+    fn handle_intent(&mut self, intent: NavigationIntent, now: Instant) -> bool {
+        let exit = self.handle_navigation(intent.menu_key());
+        self.update_tooltip(now);
+        exit
     }
 
     #[cfg(feature = "game")]
-    fn handle_gamepad_button(&mut self, button: gilrs::Button, now: Instant) {
-        if !self.window_focused {
-            return;
-        }
-        let key = match button {
-            gilrs::Button::Start => Key::Escape,
-            gilrs::Button::DPadUp => Key::Up,
-            gilrs::Button::DPadDown => Key::Down,
-            _ => return,
+    fn handle_gamepad_button(&mut self, button: gilrs::Button, now: Instant) -> bool {
+        let intent = match button {
+            gilrs::Button::Start | gilrs::Button::East => NavigationIntent::Back,
+            gilrs::Button::South => NavigationIntent::Activate,
+            gilrs::Button::DPadUp => NavigationIntent::Previous,
+            gilrs::Button::DPadDown => NavigationIntent::Next,
+            _ => return false,
         };
-        self.handle_navigation(key);
-        self.update_tooltip(now);
+        self.handle_intent(intent, now)
     }
 
     /// Host-owned keyboard routing (ADR 0012).
@@ -2114,13 +2173,16 @@ impl HostApp {
             return;
         }
         let navigation = match &event.logical_key {
-            WinitKey::Named(NamedKey::Escape) => Some(Key::Escape),
-            WinitKey::Named(NamedKey::ArrowUp) => Some(Key::Up),
-            WinitKey::Named(NamedKey::ArrowDown) => Some(Key::Down),
+            WinitKey::Named(NamedKey::Escape) => Some(NavigationIntent::Back),
+            WinitKey::Named(NamedKey::ArrowUp) => Some(NavigationIntent::Previous),
+            WinitKey::Named(NamedKey::ArrowDown) => Some(NavigationIntent::Next),
+            WinitKey::Named(NamedKey::Enter) => Some(NavigationIntent::Activate),
             _ => None,
         };
         if let Some(key) = navigation {
-            self.handle_navigation(key);
+            if self.handle_intent(key, Instant::now()) {
+                event_loop.exit();
+            }
             return;
         }
 
@@ -2159,30 +2221,12 @@ impl HostApp {
                     self.sync_composed_rect();
                 }
             }
-            OverlayState::Open => match &event.logical_key {
-                WinitKey::Named(NamedKey::Enter) => {
-                    let selected = self
-                        .hud
-                        .menu
-                        .selected_item()
-                        .map(|item| item.label().to_string());
-                    match selected.as_deref() {
-                        Some("Resume") => self.hud.overlay = OverlayState::Closed,
-                        Some("Quit") => self.hud.overlay = OverlayState::QuitConfirm,
-                        _ => {}
-                    }
-                }
-                _ => {
-                    if event.physical_key == PhysicalKey::Code(KeyCode::KeyM) {
-                        self.hud.mute = !self.hud.mute;
-                    }
-                }
-            },
-            OverlayState::QuitConfirm => {
-                if matches!(&event.logical_key, WinitKey::Named(NamedKey::Enter)) {
-                    event_loop.exit();
+            OverlayState::Open => {
+                if event.physical_key == PhysicalKey::Code(KeyCode::KeyM) {
+                    self.hud.mute = !self.hud.mute;
                 }
             }
+            OverlayState::QuitConfirm => {}
         }
     }
 }
@@ -2316,11 +2360,29 @@ impl ApplicationHandler for HostApp {
     }
 
     #[cfg(feature = "game")]
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         // The host's continuous redraws already wake the event loop.
         while let Some(event) = self.gamepad.as_mut().and_then(gilrs::Gilrs::next_event) {
-            if let gilrs::EventType::ButtonPressed(button, _) = event.event {
-                self.handle_gamepad_button(button, Instant::now());
+            let now = Instant::now();
+            let exit = match event.event {
+                gilrs::EventType::ButtonPressed(button, _) => {
+                    self.handle_gamepad_button(button, now)
+                }
+                gilrs::EventType::AxisChanged(gilrs::Axis::LeftStickY, value, _)
+                    if self.window_focused =>
+                {
+                    let intent = self.sticks.entry(event.id).or_default().update(value);
+                    intent.is_some_and(|intent| self.handle_intent(intent, now))
+                }
+                gilrs::EventType::Disconnected => {
+                    self.sticks.remove(&event.id);
+                    false
+                }
+                _ => false,
+            };
+            if exit {
+                event_loop.exit();
+                break;
             }
         }
     }
@@ -2361,6 +2423,103 @@ mod tests {
     use super::*;
     use mikui_wgpu::Primitive;
 
+    #[test]
+    fn controller_intent_tour_at_handheld_size() {
+        let mut app = HostApp::new();
+        app.viewport = Size::new(1280.0, 800.0);
+        let now = app.tooltip_updated_at;
+        let started = Instant::now();
+        let mut scenes = 0;
+        for (intent, overlay, selected) in [
+            (NavigationIntent::Back, OverlayState::Open, 0),
+            (NavigationIntent::Previous, OverlayState::Open, 1),
+            (NavigationIntent::Next, OverlayState::Open, 0),
+            (NavigationIntent::Activate, OverlayState::Closed, 0),
+            (NavigationIntent::Back, OverlayState::Open, 0),
+            (NavigationIntent::Next, OverlayState::Open, 1),
+            (NavigationIntent::Activate, OverlayState::QuitConfirm, 0),
+            (NavigationIntent::Activate, OverlayState::Open, 1),
+            (NavigationIntent::Activate, OverlayState::QuitConfirm, 0),
+            (NavigationIntent::Next, OverlayState::QuitConfirm, 1),
+            (NavigationIntent::Back, OverlayState::Open, 1),
+            (NavigationIntent::Activate, OverlayState::QuitConfirm, 0),
+            (NavigationIntent::Previous, OverlayState::QuitConfirm, 1),
+        ] {
+            assert!(!app.handle_intent(intent, now));
+            assert_eq!(app.hud.overlay, overlay);
+            let menu = if overlay == OverlayState::QuitConfirm {
+                &app.hud.quit_menu
+            } else {
+                &app.hud.menu
+            };
+            assert!(menu.is_selected(selected));
+            let scene = demo_scene(app.viewport, 0.0, &app.hud, &app.theme);
+            let highlights: Vec<_> = scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q) if q.fill == Color::rgba(0.4, 0.6, 0.9, 0.35) => Some(q),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                highlights.len(),
+                usize::from(overlay != OverlayState::Closed)
+            );
+            for quad in highlights {
+                assert!(quad.rect.origin.x >= 0.0 && quad.rect.origin.y >= 0.0);
+                assert!(quad.rect.width_end() <= 1280.0 && quad.rect.height_end() <= 800.0);
+                assert_eq!(quad.rect.size.height, 36.0);
+            }
+            for primitive in &scene.primitives {
+                if let Primitive::Text(text) = primitive {
+                    assert!(
+                        text.rect.origin.x >= 0.0 && text.rect.origin.y >= 0.0,
+                        "{}",
+                        text.content
+                    );
+                    assert!(
+                        text.rect.width_end() <= 1280.0 && text.rect.height_end() <= 800.0,
+                        "{}",
+                        text.content
+                    );
+                }
+            }
+            scenes += 1;
+        }
+        assert!(app.handle_intent(NavigationIntent::Activate, now));
+        app.on_focus_lost();
+        assert!(!app.handle_intent(NavigationIntent::Activate, now));
+        assert!(!app.handle_intent(NavigationIntent::Back, now));
+        assert_eq!(app.hud.overlay, OverlayState::QuitConfirm);
+        println!(
+            "navigation_tour viewport=1280x800 scenes={scenes} cpu_tour_us={} mode=cpu_scene_only",
+            started.elapsed().as_micros()
+        );
+    }
+
+    #[cfg(feature = "game")]
+    #[test]
+    fn controller_buttons_confirm_cancel_and_respect_window_focus() {
+        use gilrs::Button;
+        let mut app = HostApp::new();
+        let now = app.tooltip_updated_at;
+        for button in [Button::Start, Button::DPadDown, Button::South] {
+            assert!(!app.handle_gamepad_button(button, now));
+        }
+        assert_eq!(app.hud.overlay, OverlayState::QuitConfirm);
+        assert!(!app.handle_gamepad_button(Button::East, now));
+        assert_eq!(app.hud.overlay, OverlayState::Open);
+        assert!(app.hud.menu.is_selected(QUIT_ROW));
+        assert!(!app.handle_gamepad_button(Button::South, now));
+        assert!(!app.handle_gamepad_button(Button::DPadDown, now));
+        assert!(app.handle_gamepad_button(Button::South, now));
+        app.on_focus_lost();
+        assert!(!app.handle_gamepad_button(Button::South, now));
+        assert!(!app.handle_gamepad_button(Button::East, now));
+        assert_eq!(app.hud.overlay, OverlayState::QuitConfirm);
+    }
+
     /// Run with `cargo test --release -p host-embed-wgpu profile_embedded_hud_geometry
     /// -- --ignored --nocapture` on a machine with a WebGPU adapter.
     #[cfg(feature = "slug")]
@@ -2379,7 +2538,11 @@ mod tests {
             ..Default::default()
         }))
         .expect("HUD profiling requires real GPU timestamp queries");
-        let (width, height) = (1920, 1080);
+        let (width, height) = if std::env::var_os("MIKUI_HUD_PROFILE_HANDHELD").is_some() {
+            (1280, 800)
+        } else {
+            (1920, 1080)
+        };
         let format = wgpu::TextureFormat::Bgra8UnormSrgb;
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Embedded HUD profiling target"),
