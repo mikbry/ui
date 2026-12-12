@@ -66,7 +66,10 @@ fn mount_tabs_tree() -> (
         Tabs::new()
             .tab("A", View::new().child(Text::new("a")))
             .tab("B", View::new().child(Text::new("b")))
-            .tab("C", View::new().child(Button::new("click me"))),
+            .tab(
+                "C",
+                View::new().child(Button::new("click me").on_press(|| {})),
+            ),
     );
     let (tree, _unused_registry) = core.into_parts();
     let tree_rc = Rc::new(RefCell::new(tree));
@@ -268,9 +271,11 @@ fn mount_tabs_tree_with_a_hidden_button_in_one_panel() -> (
         Tabs::new()
             .tab(
                 "D",
-                View::new()
-                    .child(Text::new("visible text"))
-                    .child(View::new().class("hidden").child(Button::new("click me"))),
+                View::new().child(Text::new("visible text")).child(
+                    View::new()
+                        .class("hidden")
+                        .child(Button::new("click me").on_press(|| {})),
+                ),
             )
             .tab("A", View::new().child(Text::new("a"))),
     );
@@ -373,7 +378,7 @@ fn mount_tabs_tree_with_a_compound_class_hidden_button_in_one_panel() -> (
                 View::new().child(Text::new("visible text")).child(
                     View::new()
                         .class("hidden flex-col")
-                        .child(Button::new("click me")),
+                        .child(Button::new("click me").on_press(|| {})),
                 ),
             )
             .tab("A", View::new().child(Text::new("a"))),
@@ -477,7 +482,7 @@ fn mount_tabs_tree_with_a_directly_hidden_button_in_one_panel() -> (
                 "D",
                 View::new()
                     .child(Text::new("visible text"))
-                    .child(Button::new("More").class("hidden")),
+                    .child(Button::new("More").class("hidden").on_press(|| {})),
             )
             .tab("A", View::new().child(Text::new("a"))),
     );

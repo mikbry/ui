@@ -2353,6 +2353,25 @@ impl CanvasApp {
             // touch `self.focused_node` — the trigger stays the
             // keyboard-focus ring's target, same as native leaves it.
             let select_closed = close_focused_open_select(self.core.tree_mut(), self.focused_node);
+            // #581 review round 11 (ported from the identical native
+            // `WgpuApp::apply_escape_press` fix — see that method's own
+            // doc for the full rationale): "Closing a keyboard-opened
+            // Select can leave its focused trigger entirely offscreen."
+            // Escape leaves focus on the very same, now-closed select —
+            // nothing ever scrolled *it* back into view the way
+            // `apply_tab_press` already scrolls a *new* Tab-away target.
+            // Rebuilds first (closing shrinks the measured height, same
+            // stale-geometry lesson round 8's `apply_tab_press` fix
+            // already applied) before scrolling the trigger itself into
+            // view — the final `rebuild_and_render` below (shared with
+            // the `blurred`/`drag_cancelled`/`was_armed` cases) then
+            // paints the corrected offset.
+            if select_closed {
+                self.rebuild_and_render();
+                if let Some(focused) = self.focused_node {
+                    self.scroll_into_view(focused);
+                }
+            }
             let blurred = blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node);
             if blurred {
                 // #457: no fade to animate into idle chrome on an Escape blur.
@@ -2498,7 +2517,30 @@ impl CanvasApp {
                     Some(NodeKind::Custom { type_name, .. }) if type_name == "select"
                 ) {
                     self.rebuild_and_render();
-                    self.scroll_select_highlight_into_view(focused);
+                    // #581 review round 11 (ported from the identical
+                    // native `WgpuApp::apply_custom_control_key_down`
+                    // fix — see that method's own doc for the full
+                    // rationale): Enter/Space on an *open* select
+                    // confirms the highlight and closes the list
+                    // without moving focus away — the same "trigger can
+                    // have scrolled off-screen while the list was open,
+                    // and nothing ever scrolls it back" gap the Escape
+                    // fix above closes. `scroll_select_highlight_into_
+                    // view` is a no-op once closed, so this branches on
+                    // the post-rebuild open state: still open (either
+                    // Arrow key, or Enter/Space opening it) keeps round
+                    // 10's own highlight-row scroll; closed (confirm)
+                    // scrolls the now-collapsed trigger itself instead.
+                    if matches!(
+                        self.core.tree().get(focused).map(|node| &node.kind),
+                        Some(NodeKind::Custom { type_name, props })
+                            if type_name == "select"
+                                && props.get("open").and_then(|v| v.as_bool()).unwrap_or(false)
+                    ) {
+                        self.scroll_select_highlight_into_view(focused);
+                    } else {
+                        self.scroll_into_view(focused);
+                    }
                 }
                 self.rebuild_and_render();
                 return false;
@@ -2961,12 +3003,36 @@ impl CanvasApp {
         // `mark_dirty`/redraw bookkeeping needed here (unlike the native
         // version): the caller always calls `rebuild_and_render` after a
         // release regardless of whether an action fired.
-        let action_id = match dispatch_custom_click(
+        let clicked_a_select = matches!(
+            self.core.tree().get(click.node).map(|n| &n.kind),
+            Some(NodeKind::Custom { type_name, .. }) if type_name == "select"
+        );
+        let dispatch_result = dispatch_custom_click(
             self.core.tree_mut(),
             click.node,
             click.value_rect.unwrap_or(click.rect),
             cursor,
-        ) {
+        );
+        // #581 review round 11: ported from the identical native
+        // `WgpuApp::fire_action` fix (see its own doc) — a pointer
+        // click closing an open Select (an option row, or re-clicking
+        // its own trigger) leaves `self.focused_node` on it with the
+        // same "list scrolled deep, trigger now offscreen" risk every
+        // keyboard close path already got fixed for this round.
+        if clicked_a_select && self.focused_node == Some(click.node) {
+            self.rebuild_and_render();
+            if matches!(
+                self.core.tree().get(click.node).map(|n| &n.kind),
+                Some(NodeKind::Custom { type_name, props })
+                    if type_name == "select"
+                        && props.get("open").and_then(|v| v.as_bool()).unwrap_or(false)
+            ) {
+                self.scroll_select_highlight_into_view(click.node);
+            } else {
+                self.scroll_into_view(click.node);
+            }
+        }
+        let action_id = match dispatch_result {
             Some(action_id) => action_id,
             None => click.action,
         };
@@ -9028,6 +9094,148 @@ mod tests {
              backend's own border-inset arithmetic differs slightly from native's \
              identical 6px fixture, see the sibling native test's own comment on that \
              discrepancy)"
+        );
+    }
+
+    /// #581 review round 11: "Closing a keyboard-opened Select can leave
+    /// its focused trigger entirely offscreen... an eight-option Select
+    /// at the top of an h-32 ScrollArea and tall content below it.
+    /// Opening the last option scrolls the list into view, but...
+    /// Escape leave[s] the trigger above the viewport." This module's
+    /// test suite still can't drive a real `CanvasApp`/GPU device (same
+    /// limitation the sibling tests above document), so this proves the
+    /// underlying geometry at the pure-function level instead: opening
+    /// the select (scrolling deep into the list toward its last option,
+    /// via the round 10 sequence) leaves `scroll_offsets` holding a
+    /// large offset; [`close_focused_open_select`] then closes it
+    /// without touching that offset at all; a *fresh* walk afterward
+    /// shows the now-collapsed trigger back at content y 1..37 — and
+    /// scrolling *that* rect into view against the walker's own
+    /// re-clamped offset (`rebuild_and_render` always writes `self.
+    /// scroll_offsets = output.scroll_offsets` straight back from every
+    /// walk — mirrored here — so the still-large, pre-close 165 never
+    /// survives to this step either) must bring it almost all the way
+    /// back to the top, the same correction `CanvasApp::on_key_down`'s
+    /// own round 11 fix now performs for both the Escape and the
+    /// Enter/Space-confirm
+    /// paths.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn closing_a_select_scrolled_deep_into_a_long_list_must_scroll_its_trigger_back_to_the_top() {
+        use mikui_core::components::{
+            Mikui as CoreMikui, ScrollArea, Select, Text as CoreText, View,
+        };
+
+        let mut select = Select::new();
+        for label in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+            select = select.option(label);
+        }
+        select = select.selected(7);
+
+        let mut app = CoreMikui::new().child(
+            ScrollArea::new().class("h-32").child(
+                View::new()
+                    .child(select)
+                    .child(CoreText::new("line 1"))
+                    .child(CoreText::new("line 2"))
+                    .child(CoreText::new("line 3"))
+                    .child(CoreText::new("line 4"))
+                    .child(CoreText::new("line 5"))
+                    .child(CoreText::new("line 6"))
+                    .child(CoreText::new("line 7"))
+                    .child(CoreText::new("line 8")),
+            ),
+        );
+        let select_id = app
+            .tree()
+            .nodes()
+            .find(
+                |n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "select"),
+            )
+            .expect("fixture must contain a select")
+            .id;
+
+        // Open it -- highlight seeds at the pre-selected last option.
+        assert!(apply_focused_custom_control_key(
+            app.tree_mut(),
+            select_id,
+            &Key::Space,
+            false
+        ));
+        let open_output = walk_output_for(&app, &HashMap::new());
+        let open_select_rect = open_output
+            .layouts
+            .iter()
+            .find(|l| l.node == select_id)
+            .map(|l| l.rect)
+            .expect("the open select must have a layout entry");
+        let open_scroll_areas = scroll_areas_from(&app, &open_output.layouts);
+        let highlighted = open_select_highlighted_index(app.tree(), select_id)
+            .expect("fixture precondition: the select must be open with a highlight");
+        let open_option_rect = select_highlighted_option_rect(open_select_rect, highlighted);
+        let (scroll_id, _) = open_scroll_areas[0];
+        let mut scroll_offsets = HashMap::new();
+        scroll_areas_into_view(
+            &open_scroll_areas,
+            open_option_rect,
+            &mut scroll_offsets,
+            &open_output.scroll_content_lens,
+        );
+        let opened_offset = scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        assert!(
+            opened_offset > 100.0,
+            "fixture precondition: opening on the last of 8 options must scroll deep \
+             into the list: {opened_offset}"
+        );
+
+        // Close it -- `close_focused_open_select` itself never touches
+        // `scroll_offsets`, same as the real `on_key_down` call sites
+        // before their own round 11 fix.
+        assert!(close_focused_open_select(app.tree_mut(), Some(select_id)));
+
+        // A fresh walk, taken *after* the select has closed -- what the
+        // real fix's own rebuild-before-scroll now reads. Walked with
+        // the still-large, not-yet-corrected `scroll_offsets` (matching
+        // `CanvasApp::rebuild_and_render`'s own `WalkOptions::
+        // scroll_offsets: &self.scroll_offsets` -- every walk bakes the
+        // *current* offset into each descendant's screen-space rect),
+        // not an empty map -- otherwise the trigger's rect would come
+        // back as if already scrolled to the top, and the scroll
+        // correction below would wrongly look like a no-op.
+        let closed_output = walk_output_for(&app, &scroll_offsets);
+        let closed_select_rect = closed_output
+            .layouts
+            .iter()
+            .find(|l| l.node == select_id)
+            .map(|l| l.rect)
+            .expect("the closed select must still have a layout entry");
+        let closed_scroll_areas = scroll_areas_from(&app, &closed_output.layouts);
+        // `rebuild_and_render` always writes `self.scroll_offsets =
+        // output.scroll_offsets` right after a walk (`walk_app_tree`'s
+        // own `apply_scroll_offsets` clamps the raw, still-165 offset
+        // down to this content's real `196 - 128 = 68px` ceiling before
+        // ever using it to position anything) -- mirrored here, or the
+        // scroll correction below would compute against the stale, raw
+        // 165 as its own "current" baseline instead of the walk's own,
+        // already-clamped one.
+        scroll_offsets = closed_output.scroll_offsets.clone();
+        let changed = scroll_areas_into_view(
+            &closed_scroll_areas,
+            closed_select_rect,
+            &mut scroll_offsets,
+            &closed_output.scroll_content_lens,
+        );
+        assert!(
+            changed,
+            "the collapsed trigger (content y 1..37) must need a scroll correction \
+             against the still-large, pre-close offset"
+        );
+        assert_eq!(
+            scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
+            1.0,
+            "closing must scroll the now-collapsed trigger back to (within the \
+             ScrollArea's own 1px border inset of) the very top of its viewport -- \
+             content y 1..37, same inset the fixture's own closed_select_rect already \
+             carries"
         );
     }
 

@@ -159,6 +159,15 @@ impl Default for WebRendererRegistry {
 
 /// Render the [`AppTree`] under `document`, returning the wrapper element
 /// containing all top-level children of the runtime root.
+///
+/// #581 review round 11: a caller that attaches the returned `wrapper`
+/// to the live document itself, rather than going through
+/// [`crate::high_level::Mikui::run`], must also call
+/// [`recheck_tabs_panel_focusability_after_mount`] on it right
+/// afterward — see that function's own doc for why: a `Tabs` panel's
+/// `tabindex` decided here, before `wrapper` is attached to anything,
+/// can only ever see the bundled `.hidden` class convention, never a
+/// host's own CSS rule, no matter how carefully it's written.
 pub fn render_tree(
     tree: &AppTree,
     document: &Document,
@@ -1879,17 +1888,49 @@ fn wire_tabs_panel_aria(wrapper: &Element) {
     }
 }
 
+/// The candidate selector [`panel_has_focusable_content`] and
+/// [`panel_has_focusable_content_after_mount`] both query against — one
+/// shared `const` so neither can drift from the other's idea of what
+/// counts as a real focusable candidate (#581 review round 11
+/// adversarial self-review: an earlier draft of the post-mount version
+/// duplicated this string by hand).
+///
+/// Mirrors the standard native-focusable-element list (anchors with an
+/// `href`, un-disabled form controls) plus anything this crate itself
+/// ever puts a non-negative `tabindex` on (e.g. a `Tabs` bar's own
+/// active trigger, nested inside a panel) — the bare `[tabindex]:not
+/// ([tabindex="-1"])` arm alone would also match `tabindex="0"`, so
+/// it's written as `:not` rather than `[tabindex="0"]` to still catch
+/// any explicit non-`-1`, non-`0` value.
+///
+/// Round 11 adversarial self-review: every other arm now *also*
+/// excludes `[tabindex="-1"]`, not just the bare-`[tabindex]` one — a
+/// `Button` with no `on_press` handler (`mikui_runtime::access_
+/// semantics`'s own `focusable: !button.disabled && button.on_press.
+/// is_some()`) is `focusable: false`, so `apply_aria_attributes` gives
+/// its real `<button>` element `tabindex="-1"` on purpose: it has
+/// nothing a Press action could ever fire, so it's correctly removed
+/// from the Tab sequence. A plain `button:not([disabled])` arm doesn't
+/// know that — it matches *any* enabled `<button>` regardless of its
+/// own `tabindex`, so a panel whose only candidate is one of these
+/// intentionally-inert buttons was wrongly read as "already has a real
+/// Tab stop," leaving the panel at its `"-1"` baseline with nothing
+/// inside it the user could ever actually reach — the exact same
+/// "focusability check misses a real reachability signal" class as
+/// this round's own two named findings, just triggered by an
+/// intentionally non-interactive control instead of CSS.
+const FOCUSABLE_CANDIDATE_SELECTOR: &str = "a[href]:not([tabindex=\"-1\"]), \
+     button:not([disabled]):not([tabindex=\"-1\"]), \
+     input:not([disabled]):not([tabindex=\"-1\"]), \
+     select:not([disabled]):not([tabindex=\"-1\"]), \
+     textarea:not([disabled]):not([tabindex=\"-1\"]), \
+     [tabindex]:not([tabindex=\"-1\"])";
+
 /// Whether `panel` contains at least one element a plain Tab keystroke
 /// can actually land on — used by [`wire_tabs_panel_aria`] (#581 review
 /// round 7) to decide whether the panel itself needs `tabindex="0"`.
-/// The selector alone mirrors the standard native-focusable-element
-/// list (anchors with an `href`, un-disabled form controls) plus
-/// anything this crate itself ever puts a non-negative `tabindex` on
-/// (e.g. a `Tabs` bar's own active trigger, nested inside a panel) —
-/// `[tabindex]:not([tabindex="-1"])` alone would also match
-/// `tabindex="0"`, so it's written as `:not` rather than
-/// `[tabindex="0"]` to still catch any explicit non-`-1`, non-`0`
-/// value.
+/// See [`FOCUSABLE_CANDIDATE_SELECTOR`]'s own doc for the selector
+/// itself and why every arm excludes an explicit `tabindex="-1"`.
 ///
 /// Review round 8: "A panel with visible text and a button inside a
 /// hidden View matches `panel_has_focusable_content`, so the panel
@@ -1909,11 +1950,14 @@ fn wire_tabs_panel_aria(wrapper: &Element) {
 /// switched), which would otherwise make every panel but the active
 /// one report "nothing focusable" regardless of its real content —
 /// moot in practice (an already-`hidden` panel is already out of the
-/// tab order wholesale), but wrong, and risks leaving a stale
-/// `tabindex="0"` double-Tab-stop behind once the user later switches
-/// to a panel whose own content *is* really focusable (this
-/// `tabindex` decision, unlike the `hidden` attribute itself, is never
-/// revisited after mount — see `apply_tabs_selection`'s own doc).
+/// tab order wholesale), but wrong on its own terms regardless.
+///
+/// (Round 11 update: this decision *is* now revisited — not here, but
+/// by `apply_tabs_selection`, every time a selection change actually
+/// attaches a panel to the live, reachable document; see its own doc.
+/// This detached, mount-time pass is still exactly as blind to a
+/// `hidden` ancestor's real reachability as it always was, since
+/// nothing here can read live CSS at all.)
 ///
 /// Review round 9: "Put visible text in the active panel and its only
 /// button inside `View::new().class("hidden flex-col")`. The bundled
@@ -1944,11 +1988,7 @@ fn wire_tabs_panel_aria(wrapper: &Element) {
 /// same [`class_has_token`] check once, uniformly, after its whole
 /// `NodeKind` match, independent of which kind produced the element.
 fn panel_has_focusable_content(panel: &Element) -> bool {
-    let Ok(matches) = panel.query_selector_all(
-        "a[href], button:not([disabled]), input:not([disabled]), \
-         select:not([disabled]), textarea:not([disabled]), \
-         [tabindex]:not([tabindex=\"-1\"])",
-    ) else {
+    let Ok(matches) = panel.query_selector_all(FOCUSABLE_CANDIDATE_SELECTOR) else {
         return false;
     };
     (0..matches.length()).any(|i| {
@@ -1992,6 +2032,170 @@ fn candidate_is_reachable(candidate: &Element, boundary: &Element) -> bool {
 /// `"hidden flex-col"` entirely).
 fn class_has_token(class: &str, token: &str) -> bool {
     class.split_whitespace().any(|t| t == token)
+}
+
+/// #581 review round 11: "A panel with visible text and a button
+/// hidden by a host `display: none` rule has no reachable descendant,
+/// but `candidate_is_reachable` checks only the HTML `hidden`
+/// attribute... The focusability check needs to account for visibility
+/// after mount." `panel_has_focusable_content`'s own doc already
+/// explains why a `getComputedStyle` read can't run reliably during
+/// `render_tree`'s detached build — the whole subtree isn't attached to
+/// the live document yet, so no author CSS (bundled *or* a host's own)
+/// resolves against it there. `wire_tabs_panel_aria`'s attribute-only
+/// check stays exactly as it was for that reason; this is a *second*,
+/// post-mount pass over the identical decision, run once real CSS can
+/// finally answer it — a host's own arbitrary class (one this crate has
+/// never heard of, so `class_has_token`'s bundled-`"hidden"`-only
+/// convention can never catch it) hiding a candidate leaves no trace in
+/// the DOM at all for an attribute-based check to see, no matter how
+/// it's written.
+///
+/// Called once, by [`crate::high_level::Mikui::run`], right after the
+/// whole tree is actually appended to the live document — the one point
+/// `getComputedStyle` is guaranteed to resolve every author rule
+/// correctly. Mirrors `wire_tabs_panel_aria`'s own
+/// `if !panel_has_focusable_content(&panel) { set tabindex="0" }` shape,
+/// but *two-way* (via `reconcile_tabpanel_tabindex`) rather than
+/// "only ever add" — the detached pass can also be too *strict*, not
+/// just too lenient: a `View::new().class("hidden sm:block")` wrapping
+/// a real `Button` gets the real `hidden` attribute (`class_has_token`
+/// matches "hidden" regardless of the compound class), which
+/// `candidate_is_reachable`'s detached, attribute-only walk treats as
+/// unreachable — even though author CSS can and does override the UA's
+/// own `[hidden] { display: none }` default (that's the entire point of
+/// a breakpoint-conditional `sm:block` token) once a real stylesheet is
+/// actually in play, which only happens once this is attached. Setting
+/// only `"0"` here, as an earlier draft of this fix did, would leave a
+/// double Tab stop behind in exactly that case (a real button stop,
+/// plus a redundant panel-level one) for as long as the panel stays
+/// active without ever being switched away from and back — unlike
+/// `apply_tabs_selection`'s own identical reconcile call, this one does
+/// run for the initially active panel, so there would be no later
+/// correction to rely on either.
+///
+/// Deliberately does not skip an *inactive* panel either (one still
+/// carrying round 6's own real `hidden` attribute at mount) — review-
+/// advised fix: an inactive panel does get `apply_tabs_selection`'s own
+/// identical reconcile call eventually, but only once the user actually
+/// switches to it; skipping it here in the meantime would leave the
+/// stale, detached-pass decision in place until then, reintroducing
+/// this exact review finding for however long that is.
+pub fn recheck_tabs_panel_focusability_after_mount(wrapper: &Element) {
+    let window = crate::utils::window();
+    let Ok(panels) = wrapper.query_selector_all("[role=\"tabpanel\"]") else {
+        return;
+    };
+    for i in 0..panels.length() {
+        let Some(panel) = panels
+            .item(i)
+            .and_then(|node| node.dyn_into::<Element>().ok())
+        else {
+            continue;
+        };
+        reconcile_tabpanel_tabindex(&window, &panel);
+    }
+}
+
+/// Sets `panel`'s own `tabindex` from its *live* focusable content —
+/// `"-1"` (the same baseline [`apply_aria_attributes`]'s generic `View`
+/// semantics give every node) once something inside is really
+/// reachable, `"0"` (a real Tab stop of its own) once nothing is.
+/// Shared, two-way counterpart to [`wire_tabs_panel_aria`]'s own
+/// one-way, detached, mount-time decision — called both by
+/// [`recheck_tabs_panel_focusability_after_mount`] (every panel, right
+/// after the whole tree attaches) and by [`apply_tabs_selection`] (the
+/// one panel a real selection change just attached/un-hid), so neither
+/// site can drift from the other's idea of what "reachable" means.
+fn reconcile_tabpanel_tabindex(window: &web_sys::Window, panel: &Element) {
+    let tabindex = if panel_has_focusable_content_after_mount(window, panel) {
+        "-1"
+    } else {
+        "0"
+    };
+    let _ = panel.set_attribute("tabindex", tabindex);
+}
+
+/// Post-mount counterpart to [`panel_has_focusable_content`] (#581
+/// review round 11) — identical candidate selector,
+/// [`candidate_is_reachable_after_mount`]'s real `getComputedStyle`
+/// walk in place of the detached pass's attribute-only one.
+fn panel_has_focusable_content_after_mount(window: &web_sys::Window, panel: &Element) -> bool {
+    let Ok(matches) = panel.query_selector_all(FOCUSABLE_CANDIDATE_SELECTOR) else {
+        return false;
+    };
+    (0..matches.length()).any(|i| {
+        matches
+            .item(i)
+            .and_then(|node| node.dyn_into::<Element>().ok())
+            .is_some_and(|candidate| candidate_is_reachable_after_mount(window, &candidate, panel))
+    })
+}
+
+/// Post-mount counterpart to [`candidate_is_reachable`] (#581 review
+/// round 11) — walks the identical ancestor chain, checking each step's
+/// real, resolved `display` instead of just the `hidden` attribute, so
+/// a host's own CSS rule (any class name at all, not just the bundled
+/// `"hidden"` convention) is caught too.
+///
+/// Also rejects a `candidate` whose own resolved `visibility` is
+/// `hidden`/`collapse` (adversarial self-review of the same finding,
+/// same class of gap as `display: none`: a host CSS rule the attribute
+/// check can never see). Checked just once, on `candidate` itself, not
+/// walked up the ancestor chain like `display` — unlike `display`,
+/// `visibility` *is* an inherited property, so an ancestor's
+/// `visibility: hidden` already shows up in `candidate`'s own computed
+/// value (post-inheritance) unless some element in between explicitly
+/// overrides it back to `visible`, which is exactly the outcome a
+/// real browser's own tab order gives it either way.
+fn candidate_is_reachable_after_mount(
+    window: &web_sys::Window,
+    candidate: &Element,
+    boundary: &Element,
+) -> bool {
+    if element_has_hidden_visibility(window, candidate) {
+        return false;
+    }
+    let mut current = candidate.clone();
+    loop {
+        if current.is_same_node(Some(boundary.as_ref())) {
+            return true;
+        }
+        if element_computes_display_none(window, &current) {
+            return false;
+        }
+        let Some(parent) = current.parent_element() else {
+            return true;
+        };
+        current = parent;
+    }
+}
+
+/// Whether `el`'s *resolved* `display` is `"none"` — only reliable once
+/// `el` is actually attached to the live document (#581 review round
+/// 11's own "needs to account for visibility after mount"); see
+/// [`recheck_tabs_panel_focusability_after_mount`]'s own doc for why
+/// nothing in this file calls this before that point.
+fn element_computes_display_none(window: &web_sys::Window, el: &Element) -> bool {
+    window
+        .get_computed_style(el)
+        .ok()
+        .flatten()
+        .and_then(|style| style.get_property_value("display").ok())
+        .is_some_and(|display| display == "none")
+}
+
+/// Whether `el`'s *resolved* `visibility` is `"hidden"` or `"collapse"`
+/// — see [`candidate_is_reachable_after_mount`]'s own doc for why this
+/// is checked once on the candidate itself rather than walked up an
+/// ancestor chain like [`element_computes_display_none`].
+fn element_has_hidden_visibility(window: &web_sys::Window, el: &Element) -> bool {
+    window
+        .get_computed_style(el)
+        .ok()
+        .flatten()
+        .and_then(|style| style.get_property_value("visibility").ok())
+        .is_some_and(|visibility| visibility == "hidden" || visibility == "collapse")
 }
 
 /// What a `Tabs` trigger's `onclick`/`onkeydown` handler asks
@@ -2095,6 +2299,19 @@ fn apply_tabs_selection(
         // change too, not just the initial mount.
         if active {
             let _ = panel.remove_attribute("hidden");
+            // #581 review round 11 adversarial self-review of its own
+            // second finding: "visibility after mount" is exactly what
+            // a *later* selection change can break just as easily as
+            // the first mount — a host stylesheet that finishes
+            // loading after `run()`, or a class/media-query change made
+            // before the user ever switches to this tab, both leave the
+            // wrong `tabindex` in place until now. `panel` is
+            // definitely attached to the live document by the time a
+            // real click/keydown gets here, so the same
+            // `reconcile_tabpanel_tabindex` the mount-time pass uses is
+            // exactly as reliable here, and keeps this call site from
+            // drifting from that one's idea of what "reachable" means.
+            reconcile_tabpanel_tabindex(&crate::utils::window(), &panel);
         } else {
             let _ = panel.set_attribute("hidden", "");
         }
