@@ -11,6 +11,16 @@ including corrected shadow bytes, all 366 frame rows, and a reproducible
 summary. It is an offscreen fixed-input baseline; representative hardware,
 Windows, and complete memory-ceiling acceptance remain pending.
 
+The [stage attribution experiment](../../docs/reports/embedded-budget-230/stage-attribution/README.md)
+adds a test-only 122-frame sequence in each of the Slug and bitmap lanes:
+cold, unchanged warm frames, one quit-menu selection mutation, then unchanged
+warm frames. It splits host update, scene build, and inclusive UI preparation /
+encode, with allocation and geometry payload counters separate from memory.
+It retains actual Metal timestamp pairs and identifies unavailable inner-stage
+timings. Use `profile_embedded_hud_stages` in the locked release command below,
+and repeat with `--no-default-features` for bitmap. The report includes exact
+commands with two jobs and debug symbols / incremental compilation disabled.
+
 ## Reproduce the offscreen run
 
 Run from the repository root on macOS with a hardware Metal adapter and
