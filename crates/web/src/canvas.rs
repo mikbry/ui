@@ -1747,19 +1747,7 @@ impl CanvasApp {
     /// `focused_node` once that focus change actually lands.
     fn apply_tab_press(&mut self, shift: bool) -> bool {
         let order = focus_order(self.core.tree(), &self.layouts);
-        // Review (#672 round 4): the #423 boundary check below exists
-        // so Tab can escape the canvas into the rest of the page
-        // (avoiding a WCAG 2.1.2 keyboard trap) — correct when nothing
-        // is modal, wrong while an `AlertDialog` is open, since a real
-        // modal dialog's Tab cycle never escapes to the page at all.
-        // `order` is already just `[cancel, action]` in that case (see
-        // `focus_order`'s own doc), so bypassing the boundary check
-        // here is what lets Tab/Shift+Tab cycle between them forever
-        // instead of handing focus back to the browser on the second
-        // press.
-        let modal = !mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree())
-            .is_empty();
-        if !modal && at_tab_cycle_boundary(&order, self.focused_node, shift) {
+        if tab_escapes_canvas(self.core.tree(), &order, self.focused_node, shift) {
             return false;
         }
         let Some(new_focus) = next_tab_focus(&order, self.focused_node, shift) else {
@@ -2283,10 +2271,7 @@ impl CanvasApp {
         // same dialog over and over for one physical press, the same
         // `event.repeat()` guard the #385 dialog-routing branch above
         // already applies for the same reason.
-        if key.is_activation()
-            && !event.repeat()
-            && self.activate_focused_alert_dialog_node()
-        {
+        if key.is_activation() && !event.repeat() && self.activate_focused_alert_dialog_node() {
             event.prevent_default();
             self.rebuild_and_render();
             return false;
@@ -3005,12 +2990,10 @@ fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
             // doc for why only this one `Custom` type name is admitted
             // here, not native's full `custom_is_focus_targetable`
             // allow-list.
-            NodeKind::Custom { type_name, props } if type_name == "alert_dialog_trigger" => {
-                !props
-                    .get("disabled")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false)
-            }
+            NodeKind::Custom { type_name, props } if type_name == "alert_dialog_trigger" => !props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             _ => false,
         }
     }
@@ -3204,6 +3187,29 @@ fn at_tab_cycle_boundary(order: &[NodeId], current: Option<NodeId>, shift: bool)
     } else {
         index + 1 == order.len()
     }
+}
+
+/// Whether [`CanvasApp::apply_tab_press`] should decline this Tab press
+/// and let the browser's own default action move real DOM focus off the
+/// canvas, rather than cycling within `order` — [`at_tab_cycle_boundary`]
+/// alone, *except* while an `AlertDialog` is open (review, #672 round
+/// 4): a real modal dialog's Tab cycle never escapes to the rest of the
+/// page at all, and `order` is already trapped to just `[cancel,
+/// action]` in that case (see [`focus_order`]'s own doc), so escaping
+/// here would be the exact keyboard-trap-shaped bug this round's
+/// finding named (Tab moving real focus off the canvas while the dialog
+/// is still visually open). Split out as its own function — rather than
+/// inlining the `modal` check into [`CanvasApp::apply_tab_press`]
+/// directly — so this interaction has a regression test with no real
+/// `CanvasApp` required, same testability rationale as [`focus_order`].
+fn tab_escapes_canvas(
+    tree: &AppTree,
+    order: &[NodeId],
+    current: Option<NodeId>,
+    shift: bool,
+) -> bool {
+    let modal = !mikui_core::components::alert_dialog::open_trigger_ids(tree).is_empty();
+    !modal && at_tab_cycle_boundary(order, current, shift)
 }
 
 /// Every enclosing `ScrollArea` ancestor of `id` — innermost first, via
@@ -8108,9 +8114,8 @@ mod tests {
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn focus_order_admits_an_enabled_closed_alert_dialog_trigger_and_skips_a_disabled_one() {
-        let core = mikui_core::components::Mikui::new().child(
-            mikui_core::components::AlertDialog::new("Delete account").disabled(false),
-        );
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::AlertDialog::new("Delete account").disabled(false));
         let trigger_id = alert_dialog_trigger_node(&core);
         let layouts = layouts_for(&core);
         let order = focus_order(core.tree(), &layouts);
@@ -8160,13 +8165,53 @@ mod tests {
         // entries (rather than, say, a separate wrap-around helper):
         // `at_tab_cycle_boundary`/`next_tab_focus` already cycle
         // Cancel<->Action correctly over *this* two-entry order with no
-        // further modal-specific logic of their own — `CanvasApp::
-        // apply_tab_press`'s own modal bypass (not exercised directly
-        // here; no real `CanvasApp` to build, see this mod's own doc)
-        // only has to skip the *escape-to-the-page* boundary check, not
+        // further modal-specific logic of their own — `tab_escapes_
+        // canvas`'s own modal bypass (see the test right below) only
+        // has to skip the *escape-to-the-page* boundary check, not
         // reimplement the cycling itself.
         assert!(at_tab_cycle_boundary(&order, Some(action_id), false));
-        assert_eq!(next_tab_focus(&order, Some(action_id), false), Some(cancel_id));
+        assert_eq!(
+            next_tab_focus(&order, Some(action_id), false),
+            Some(cancel_id)
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn tab_escapes_canvas_is_false_while_modal_even_at_the_cycle_boundary() {
+        let mut core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::AlertDialog::new("Delete account"));
+        let trigger_id = alert_dialog_trigger_node(&core);
+        let mut focused_node: Option<NodeId> = None;
+        open_alert_dialog_trigger(core.tree_mut(), &mut focused_node, trigger_id);
+        let action_id =
+            mikui_core::components::alert_dialog::action_button_id(core.tree(), trigger_id)
+                .expect("an open dialog must have an Action button");
+
+        let layouts = layouts_for(&core);
+        let order = focus_order(core.tree(), &layouts);
+        assert!(
+            at_tab_cycle_boundary(&order, Some(action_id), false),
+            "sanity: Action is the last (only other) entry, so the plain \
+             boundary check alone would say yes"
+        );
+        assert!(
+            !tab_escapes_canvas(core.tree(), &order, Some(action_id), false),
+            "but while the dialog is open, Tab must never hand focus back \
+             to the browser — it must keep cycling Cancel<->Action instead"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn tab_escapes_canvas_is_true_at_the_boundary_with_nothing_modal() {
+        let a = NodeId::from_raw(1, 0);
+        let b = NodeId::from_raw(2, 0);
+        let order = [a, b];
+        let core = mikui_core::components::Mikui::new();
+        assert!(
+            tab_escapes_canvas(core.tree(), &order, Some(b), false),
+            "the ordinary non-modal case must keep its existing WCAG \
+             2.1.2-avoiding escape-to-the-page behavior unchanged"
+        );
     }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
@@ -8227,10 +8272,8 @@ mod tests {
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn activate_focused_node_not_related_to_any_alert_dialog_does_nothing() {
-        let mut core =
-            mikui_core::components::Mikui::new().child(mikui_core::components::Button::new(
-                "Elsewhere",
-            ).on_press(|| {}));
+        let mut core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Button::new("Elsewhere").on_press(|| {}));
         let elsewhere_id = core
             .tree()
             .nodes()

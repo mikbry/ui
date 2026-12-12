@@ -13896,7 +13896,10 @@ mod tests {
         let (changed, deadline) = app.update_hover_cards(std::time::Instant::now());
         assert!(!changed);
         assert!(!hover_card_open(&app, id));
-        assert!(deadline.is_none(), "suppressed: no timer-driven deadline is pending");
+        assert!(
+            deadline.is_none(),
+            "suppressed: no timer-driven deadline is pending"
+        );
     }
 
     // #672 round 2: `AlertDialog` — regression tests for finding #1

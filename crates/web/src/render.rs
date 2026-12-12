@@ -3108,10 +3108,8 @@ fn render_hover_card_trigger(
                         return;
                     }
                     let id = NodeId::from_raw(node_index, node_generation);
-                    let is_open = mikui_core::components::is_hover_card_open(
-                        &owner_for_escape.borrow(),
-                        id,
-                    );
+                    let is_open =
+                        mikui_core::components::is_hover_card_open(&owner_for_escape.borrow(), id);
                     let pending_open = state_for_escape.borrow().open_timer.is_some();
                     if !is_open && !pending_open {
                         return;

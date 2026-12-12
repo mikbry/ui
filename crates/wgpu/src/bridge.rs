@@ -391,7 +391,7 @@ pub mod builtins {
 
     use super::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
     use crate::components::{
-        TooltipPlacement, DISABLED_ALPHA_FACTOR, SEGMENTED_SELECT_HEIGHT_PX,
+        TooltipPlacement, DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, SEGMENTED_SELECT_HEIGHT_PX,
         SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_HEIGHT_PX, SLIDER_TRACK_HEIGHT_PX,
         SLIDER_WIDTH_PX, TOOLTIP_GAP_PX,
     };
@@ -401,6 +401,7 @@ pub mod builtins {
     };
     use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Quad, Rect, Size, Stroke};
     use crate::walker::HitTestEntry;
+    use crate::widgets::emit_focus_ring;
     use mikui_runtime::ButtonVariant;
 
     /// Built-in `Badge` renderer. Props:
@@ -849,6 +850,15 @@ pub mod builtins {
                     width: style.stroke_width.max(1.0),
                 }),
             });
+            // Review (#672 round 4): same focus-ring fix as `AlertDialogTriggerRenderer`'s own, see its doc.
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    style.corner_radius,
+                    style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
             let label_style = crate::types::TextStyle {
                 color: label_color,
                 align: crate::types::TextAlign::Center,
@@ -958,6 +968,15 @@ pub mod builtins {
                     width: style.stroke_width.max(1.0),
                 }),
             });
+            // Review (#672 round 4): same focus-ring fix as `AlertDialogTriggerRenderer`'s own, see its doc.
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    style.corner_radius,
+                    style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
             let label_style = crate::types::TextStyle {
                 color: label_color,
                 align: crate::types::TextAlign::Center,
@@ -1063,6 +1082,20 @@ pub mod builtins {
                     width: style.stroke_width.max(1.0),
                 }),
             });
+            // Review (#672 round 4): this `Custom` node can now hold
+            // real keyboard focus (admitted into canvas's own
+            // `focus_order`; already true on native via
+            // `custom_is_focus_targetable`), but nothing ever painted a
+            // ring for it — same halo `render_button`'s own `ctx.
+            // focused_node` check already paints for a plain `Button`.
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    style.corner_radius,
+                    style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
             let label_style = crate::types::TextStyle {
                 color: label_color,
                 align: crate::types::TextAlign::Center,

@@ -608,10 +608,11 @@ fn open_content_has_role_alertdialog_aria_modal_and_text_associations() {
     );
     dispatch_click(&trigger);
 
-    let content = trigger
-        .next_element_sibling()
-        .expect("content sibling");
-    assert_eq!(content.get_attribute("role").as_deref(), Some("alertdialog"));
+    let content = trigger.next_element_sibling().expect("content sibling");
+    assert_eq!(
+        content.get_attribute("role").as_deref(),
+        Some("alertdialog")
+    );
     assert_eq!(content.get_attribute("aria-modal").as_deref(), Some("true"));
 
     let labelledby = content
@@ -620,7 +621,10 @@ fn open_content_has_role_alertdialog_aria_modal_and_text_associations() {
     let title_element = document()
         .get_element_by_id(&labelledby)
         .expect("aria-labelledby must resolve to a real element");
-    assert_eq!(title_element.text_content(), Some("Are you sure?".to_string()));
+    assert_eq!(
+        title_element.text_content(),
+        Some("Are you sure?".to_string())
+    );
 
     let describedby = content
         .get_attribute("aria-describedby")
@@ -710,13 +714,25 @@ fn two_alert_dialogs_on_the_same_page_get_distinct_title_and_description_ids() {
 #[wasm_bindgen_test]
 fn trigger_advertises_haspopup_dialog_and_tracks_aria_expanded() {
     let (trigger, _tree) = mount_alert_dialog(AlertDialog::new("Delete"));
-    assert_eq!(trigger.get_attribute("aria-haspopup").as_deref(), Some("dialog"));
-    assert_eq!(trigger.get_attribute("aria-expanded").as_deref(), Some("false"));
+    assert_eq!(
+        trigger.get_attribute("aria-haspopup").as_deref(),
+        Some("dialog")
+    );
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
 
     dispatch_click(&trigger);
-    assert_eq!(trigger.get_attribute("aria-expanded").as_deref(), Some("true"));
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("true")
+    );
 
     let (cancel, _action) = buttons_of(&trigger);
     dispatch_keydown(&cancel, "Escape");
-    assert_eq!(trigger.get_attribute("aria-expanded").as_deref(), Some("false"));
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
 }

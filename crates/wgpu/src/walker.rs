@@ -10615,6 +10615,84 @@ mod tests {
         );
     }
 
+    /// Review (#672 round 4): `AlertDialogTriggerRenderer` (and its
+    /// `ContextMenuTriggerRenderer`/`HoverCardTriggerRenderer` siblings,
+    /// same copy-pasted shape) never checked `ctx.focused_node` at all
+    /// before this — a keyboard user Tab-ing to the trigger (now
+    /// possible on the canvas pane too, per this round's own
+    /// `focus_order` fix; already true on native via `custom_
+    /// is_focus_targetable`) would land on a visually invisible stop.
+    /// Same acceptance shape as [`focused_node_paints_the_buttons_focus_
+    /// ring`] above, just for a `Custom` leaf instead of a `NodeKind::
+    /// Button`.
+    #[test]
+    fn focused_node_paints_the_alert_dialog_triggers_focus_ring() {
+        fn quad_count(out: &WalkOutput) -> usize {
+            out.scene
+                .primitives
+                .iter()
+                .filter(|p| matches!(p, Primitive::Quad(_)))
+                .count()
+        }
+
+        let core =
+            CoreMikui::new().child(mikui_core::components::AlertDialog::new("Delete account"));
+        let plain = walk(&core);
+        let trigger_id = core
+            .tree()
+            .nodes()
+            .find(|n| {
+                matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger")
+            })
+            .expect("fixture must contain the alert_dialog_trigger node")
+            .id;
+        let trigger_rect = plain
+            .hit_tests
+            .iter()
+            .find(|h| h.node == trigger_id)
+            .expect("trigger must be hit-testable")
+            .rect;
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            highlighted_node: None,
+            focused_node: Some(trigger_id),
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        assert_eq!(
+            quad_count(&focused),
+            quad_count(&plain) + 1,
+            "a focused alert_dialog_trigger must emit exactly one extra \
+             Quad for the ring"
+        );
+        let ring = focused
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.rect != trigger_rect => Some(q),
+                _ => None,
+            })
+            .expect("focused trigger must emit a ring Quad outside its own rect");
+        assert_eq!(ring.fill, Color::TRANSPARENT, "the ring must not fill");
+        assert!(ring.stroke.is_some(), "the ring must stroke");
+    }
+
     /// A disabled button must never show a focus ring even if
     /// `ctx.focused_node` names it — `WgpuApp::focus_order` never puts a
     /// disabled node in the Tab order to begin with, but `render_button`
