@@ -317,6 +317,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::DotRenderer);
         registry.register(builtins::TooltipRenderer);
         registry.register(builtins::ToggleRenderer);
+        registry.register(builtins::MenuListRenderer);
         registry.register(builtins::CheckboxRenderer);
         registry.register(builtins::SegmentedSelectRenderer);
         registry.register(builtins::RadioGroupRenderer);
@@ -1625,6 +1626,73 @@ pub mod builtins {
                 ctx.scene.viewport,
             );
             crate::components::tooltip(ctx.scene, rect, content, ctx.theme);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// In-flow MenuList: one composite node, with separate row hit geometry.
+    pub struct MenuListRenderer;
+
+    impl WgpuRenderable for MenuListRenderer {
+        fn type_name(&self) -> &str {
+            "menu_list"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let menu = mikui_core::components::menu_list::model(props);
+            let rect = Rect::new(
+                Point::new(ctx.content_x, ctx.cursor_y),
+                ctx.resolved_size.unwrap_or(Size::new(0.0, 0.0)),
+            );
+            let rows: Vec<_> = menu
+                .items()
+                .iter()
+                .enumerate()
+                .map(|(index, item)| crate::components::MenuRow {
+                    label: item.label(),
+                    disabled: item.is_disabled(),
+                    highlighted: menu.is_selected(index),
+                    committed: false,
+                })
+                .collect();
+            let content = crate::components::menu_rows(ctx.scene, rect, None, &rows, ctx.theme);
+            let row_height = ctx.theme.body_style().line_height_px + 8.0;
+            for (index, item) in menu.items().iter().enumerate() {
+                let row_rect = Rect::new(
+                    Point::new(
+                        content.origin.x,
+                        content.origin.y + index as f32 * row_height,
+                    ),
+                    Size::new(content.size.width, row_height),
+                );
+                ctx.hits.push(HitTestEntry {
+                    rect: row_rect,
+                    node: node.id,
+                    action: None,
+                    disabled: item.is_disabled(),
+                    corner_radii: CornerRadii::all(0.0),
+                    clip_rect: None,
+                    rounded_clip: None,
+                    value_rect: Some(content),
+                });
+            }
+            if menu.selected_index().is_some() && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    ctx.theme.panel_compact().corner_radius,
+                    ctx.theme
+                        .tokens
+                        .primary_ring
+                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
+            ctx.cursor_y += rect.size.height;
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
     }

@@ -2119,6 +2119,10 @@ fn push_menu_list_lines(
 
     for (local_index, item) in items.iter().enumerate() {
         let label = item.as_str().unwrap_or_default().to_string();
+        if mikui_core::components::menu_list::item_is_disabled(props, local_index) {
+            layout.push(Line::Muted(label));
+            continue;
+        }
         let on_select = item_actions
             .get(local_index)
             .and_then(|v| serde_json::from_value::<ActionId>(v.clone()).ok());
@@ -4168,6 +4172,27 @@ mod tests {
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);
+    }
+
+    #[test]
+    fn menu_list_disabled_rows_are_visible_but_never_selectable() {
+        let app = Mikui::new().child(MenuList::new().item_disabled("Unavailable").item("Play"));
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            80,
+        );
+        assert!(layout.contains(&Line::Muted("Unavailable".into())));
+        assert_eq!(selectables.len(), 1);
+        let Selectable::MenuItem(item) = &selectables[0] else {
+            panic!("menu item")
+        };
+        assert_eq!(item.item_index, 1);
+        assert!(item.initial);
     }
 
     #[test]

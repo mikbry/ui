@@ -1065,6 +1065,31 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
+        if type_name == "menu_list" {
+            let menu = mikui_core::components::menu_list::model(props);
+            let body = self.theme.body_style();
+            let padding = self.theme.panel_compact().padding;
+            let width = menu
+                .items()
+                .iter()
+                .map(|item| {
+                    crate::components::measure_label_width(
+                        self.text_system,
+                        self.slug_font_id.unwrap_or(FontId::BITMAP),
+                        body.font_size_px,
+                        body.line_height_px,
+                        item.label(),
+                    )
+                })
+                .fold(0.0_f32, f32::max)
+                + padding.left
+                + padding.right
+                + 20.0;
+            return Measured::new(
+                mikui_layout::explicit_width_px(style).unwrap_or(width),
+                padding.top + padding.bottom + menu.len() as f32 * (body.line_height_px + 8.0),
+            );
+        }
         if type_name == "slider" {
             // #580/#598 review follow-up: every built-in container honors
             // an explicit `w-*`/`h-*` class by having `layout_container`
@@ -1847,6 +1872,11 @@ pub(crate) fn is_keyboard_focusable(node: &mikui_runtime::Node) -> bool {
 }
 
 pub(crate) fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> bool {
+    if type_name == "menu_list" {
+        return mikui_core::components::menu_list::model(props)
+            .selected_index()
+            .is_some();
+    }
     !props
         .get("disabled")
         .and_then(|value| value.as_bool())

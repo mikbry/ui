@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId};
+use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry};
@@ -10,7 +10,7 @@ use super::{Component, LowerToTree, LoweringRegistry};
 ///
 /// Unlike [`super::View`]/[`super::Text`]/[`super::Button`], `MenuList`
 /// lowers through the
-/// [`NodeKind::Custom`](mikui_runtime::NodeKind::Custom) extension slot
+/// [`NodeKind::Custom`] extension slot
 /// (`type_name = "menu_list"`) rather than a dedicated `NodeKind` variant —
 /// `NodeKind` is not `#[non_exhaustive]`, so a new built-in variant would
 /// break every backend's exhaustive match (console, web, wgpu, C, Python,
@@ -24,11 +24,13 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// state machine lives in [`crate::headless::MenuList`] and is a separate
 /// type, matching how this [`super::Button`] and [`crate::headless::Button`]
 /// are two independent types for two independent jobs. `selected_index`
-/// here is only the *construction-time* default — an interactive backend
-/// (e.g. `mikui-console`) owns the live navigation cursor itself and uses
-/// this only to seed where that cursor starts.
+/// seeds the selection. Native WGPU writes live selection back to these
+/// props; Console retains its existing backend cursor. See the #601
+/// implementation note for the remaining backend integration path.
 pub struct MenuList {
     items: Vec<String>,
+    item_disabled: Vec<bool>,
+    disabled: bool,
     selected_index: Option<usize>,
     class: String,
     on_select: Option<Rc<dyn Fn(usize)>>,
@@ -38,27 +40,41 @@ impl MenuList {
     pub fn new() -> Self {
         Self {
             items: Vec::new(),
+            item_disabled: Vec::new(),
+            disabled: false,
             selected_index: None,
             class: String::new(),
             on_select: None,
         }
     }
 
-    /// Append an item. The first item appended becomes the selection by
-    /// default, so a freshly-built menu always has a visible selection.
+    /// Append an enabled item. The first enabled item is selected by default.
     pub fn item(mut self, label: impl Into<String>) -> Self {
         self.items.push(label.into());
+        self.item_disabled.push(false);
         if self.selected_index.is_none() {
-            self.selected_index = Some(0);
+            self.selected_index = Some(self.items.len() - 1);
         }
+        self
+    }
+
+    /// Append a visible, inert item. Integrated backends skip it during
+    /// navigation and reject both pointer and keyboard activation.
+    pub fn item_disabled(mut self, label: impl Into<String>) -> Self {
+        self.items.push(label.into());
+        self.item_disabled.push(true);
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
     /// Override the selection. Validated once, at lowering time, against
     /// the *final* item count — so this can be called before or after
     /// `.item(...)` calls, in either order. An index that ends up out of
-    /// range is ignored, falling back to the same default `.item()`
-    /// establishes (the first item, if any).
+    /// range or disabled is ignored, falling back to the first enabled item.
     pub fn selected_index(mut self, index: usize) -> Self {
         self.selected_index = Some(index);
         self
@@ -113,6 +129,7 @@ impl LowerToTree for MenuList {
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let items = std::mem::take(&mut self.items);
+        let item_disabled = std::mem::take(&mut self.item_disabled);
         let class = std::mem::take(&mut self.class);
         let on_select = self.on_select.take();
 
@@ -137,21 +154,96 @@ impl LowerToTree for MenuList {
         // Validated here (not in `selected_index()`) so that builder method
         // can be called in either order relative to `.item(...)`: an index
         // that is out of range against the *final* item count falls back
-        // to the first item (matching what `.item()` defaults to), rather
+        // to the first enabled item, rather
         // than silently keeping a now-meaningless value.
-        let selected_index = match self.selected_index {
-            Some(index) if index < items.len() => Some(index),
-            _ if items.is_empty() => None,
-            _ => Some(0),
-        };
+        let selected_index = self
+            .selected_index
+            .filter(|&index| index < items.len() && !item_disabled[index])
+            .or_else(|| item_disabled.iter().position(|disabled| !disabled));
 
         let props = json!({
             "items": items,
             "selected_index": selected_index,
             "item_actions": item_actions,
+            "item_disabled": item_disabled,
+            "disabled": self.disabled,
         });
         tree.push_custom(parent, "menu_list", props, class)
     }
+}
+
+/// Decode the tree representation into the existing immediate headless
+/// navigation model. Missing disabled flags mean enabled for older trees.
+/// Item identity is its index in the ordered `items` array; duplicate labels
+/// are distinct slots. Native integration keeps live selection in these props.
+pub fn model(props: &serde_json::Value) -> crate::headless::MenuList {
+    let mut builder = crate::headless::MenuList::builder();
+    for (index, label) in props["items"].as_array().into_iter().flatten().enumerate() {
+        let label = label.as_str().unwrap_or_default();
+        builder = if item_is_disabled(props, index) {
+            builder.item_disabled(label)
+        } else {
+            builder.item(label)
+        };
+    }
+    let mut menu = builder.build();
+    if let Some(index) = props["selected_index"].as_u64().map(|value| value as usize) {
+        if !menu.is_item_disabled(index) {
+            menu.select_index(index);
+        }
+    }
+    menu
+}
+
+pub fn item_is_disabled(props: &serde_json::Value, index: usize) -> bool {
+    props["disabled"].as_bool().unwrap_or(false)
+        || props["item_disabled"][index].as_bool().unwrap_or(false)
+}
+
+/// Navigate without activation. Tab and dismissal remain host-owned. Both
+/// keyboard and host/gamepad callers use the shared headless delegate.
+pub fn navigate(
+    tree: &mut AppTree,
+    id: NodeId,
+    intent: crate::input::NavigationIntent,
+) -> crate::input::Routed {
+    use crate::input::{NavigationDelegate, NavigationIntent, Routed};
+    if !matches!(intent, NavigationIntent::Next | NavigationIntent::Previous) {
+        return Routed::Ignored;
+    }
+    let Some(NodeKind::Custom { type_name, props }) = tree.get(id).map(|node| &node.kind) else {
+        return Routed::Ignored;
+    };
+    if type_name != "menu_list" {
+        return Routed::Ignored;
+    }
+    let mut menu = model(props);
+    let routed = menu.navigate(intent);
+    if routed.is_consumed() {
+        let mut props = props.clone();
+        props["selected_index"] = json!(menu.selected_index());
+        tree.set_custom_props(id, &props);
+    }
+    routed
+}
+
+/// Select and activate an enabled slot, returning its live action for dispatch
+/// outside the tree borrow. `Some(None)` is a handlerless activation.
+pub fn activate(tree: &mut AppTree, id: NodeId, index: usize) -> Option<Option<ActionId>> {
+    let NodeKind::Custom { type_name, props } = &tree.get(id)?.kind else {
+        return None;
+    };
+    if type_name != "menu_list"
+        || index >= props["items"].as_array()?.len()
+        || item_is_disabled(props, index)
+    {
+        return None;
+    }
+    let action = serde_json::from_value(props["item_actions"][index].clone()).ok();
+    let mut props = props.clone();
+    props["selected_index"] = json!(index);
+    tree.set_custom_props(id, &props);
+    Some(action)
 }
 
 #[cfg(test)]
@@ -160,6 +252,79 @@ mod tests {
     use crate::components::Mikui;
     use mikui_runtime::NodeKind;
     use std::cell::RefCell;
+
+    #[test]
+    fn disabled_slots_share_headless_navigation_and_live_tree_selection() {
+        use crate::input::{NavigationIntent, Routed};
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_in = Rc::clone(&seen);
+        let mut app = Mikui::new().child(
+            MenuList::new()
+                .selected_index(0)
+                .item_disabled("Unavailable")
+                .item("Same")
+                .item_disabled("Unavailable")
+                .item("Same")
+                .on_select(move |index| seen_in.borrow_mut().push(index)),
+        );
+        let id = app.tree().get(app.tree().root()).unwrap().children[0];
+        let selection = |tree: &AppTree| {
+            let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
+                unreachable!()
+            };
+            model(props).selected_index()
+        };
+        assert_eq!(selection(app.tree()), Some(1));
+        assert_eq!(
+            navigate(app.tree_mut(), id, NavigationIntent::Next),
+            Routed::Consumed
+        );
+        assert_eq!(selection(app.tree()), Some(3));
+        assert_eq!(
+            navigate(app.tree_mut(), id, NavigationIntent::Next),
+            Routed::Consumed
+        );
+        assert_eq!(selection(app.tree()), Some(1));
+        assert_eq!(
+            navigate(app.tree_mut(), id, NavigationIntent::Previous),
+            Routed::Consumed
+        );
+        assert_eq!(selection(app.tree()), Some(3));
+        for intent in [NavigationIntent::Activate, NavigationIntent::Back] {
+            assert_eq!(navigate(app.tree_mut(), id, intent), Routed::Ignored);
+        }
+        assert_eq!(activate(app.tree_mut(), id, 0), None);
+        assert_eq!(activate(app.tree_mut(), id, 9), None);
+        let action = activate(app.tree_mut(), id, 1).unwrap().unwrap();
+        assert!(seen.borrow().is_empty(), "caller owns dispatch");
+        app.tree().actions().fire(action);
+        assert_eq!(*seen.borrow(), [1]);
+        assert_eq!(selection(app.tree()), Some(1));
+    }
+
+    #[test]
+    fn empty_disabled_and_handlerless_tree_menus_have_explicit_semantics() {
+        use crate::input::{NavigationIntent, Routed};
+        for menu in [
+            MenuList::new(),
+            MenuList::new().item_disabled("A"),
+            MenuList::new().item("A").disabled(true),
+        ] {
+            let mut app = Mikui::new().child(menu);
+            let id = app.tree().get(app.tree().root()).unwrap().children[0];
+            assert_eq!(
+                navigate(app.tree_mut(), id, NavigationIntent::Next),
+                Routed::Ignored
+            );
+            assert_eq!(activate(app.tree_mut(), id, 0), None);
+        }
+        let mut app = Mikui::new().child(MenuList::new().item("A").item("B"));
+        let id = app.tree().get(app.tree().root()).unwrap().children[0];
+        assert_eq!(activate(app.tree_mut(), id, 1), Some(None));
+        let legacy = json!({"items": ["A", "B"], "selected_index": 1});
+        assert_eq!(model(&legacy).selected_index(), Some(1));
+        assert!(!item_is_disabled(&legacy, 0));
+    }
 
     #[test]
     fn menu_list_lowers_to_a_custom_node_with_items_and_selection() {

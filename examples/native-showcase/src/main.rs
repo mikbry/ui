@@ -58,6 +58,28 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
     mikui_core::components::ScrollArea::new()
         .class("flex-1")
         .child(shadcn_parity::canvas_root(false))
+        .child(
+            // #601: Tab must reveal the first selected row, and Up/Down
+            // (including wrapping) must keep selection visible in both
+            // this short viewport and the enclosing page ScrollArea.
+            mikui_core::components::ScrollArea::new()
+                .class("h-32 shrink-0")
+                .child(
+                    mikui_core::components::MenuList::new()
+                        .item("New game")
+                        .item_disabled("Continue (unavailable)")
+                        .item("Settings")
+                        .item("Load game")
+                        .item("Multiplayer")
+                        .item("Achievements")
+                        .item("Statistics")
+                        .item("Credits")
+                        .item("Help")
+                        .item("Quit")
+                        .class("w-80")
+                        .on_select(|index| println!("Menu item {index} activated")),
+                ),
+        )
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
@@ -280,6 +302,13 @@ mod tests {
             matches!(scroll_wrapper.kind, NodeKind::ScrollArea(_)),
             "showcase_root's own ScrollArea wrapper (#570/#328)"
         );
+        let menu_scroll = app.tree().get(scroll_wrapper.children[1]).unwrap();
+        assert!(matches!(menu_scroll.kind, NodeKind::ScrollArea(_)));
+        assert_eq!(menu_scroll.class.raw(), "h-32 shrink-0");
+        let menu = app.tree().get(menu_scroll.children[0]).unwrap();
+        assert!(matches!(&menu.kind, NodeKind::Custom { type_name, props }
+            if type_name == "menu_list" && props["item_disabled"][1] == true
+                && props["items"].as_array().unwrap().len() == 10));
 
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
