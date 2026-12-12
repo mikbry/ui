@@ -484,9 +484,23 @@ impl InputRouter {
         // (always topmost by construction) or a reopen of what was
         // already topmost — where the entry whose Tab cycle `trap_focus`
         // describes is the very one that just changed shape.
+        //
+        // Review, this round: even when it does land on top, resetting
+        // unconditionally throws away a still-valid Tab position for no
+        // reason — refreshing a dialog to add a third control used to
+        // reset Tab back to its first control, even though the control
+        // actually focused (the second one, say) is still right there
+        // in the refreshed `owned` set. Reset only when the current
+        // position doesn't survive the refresh (it was never set, or it
+        // named a control the new `owned` set no longer has).
         if self.modal_stack.top_node() == Some(node) {
-            self.trap_focus = None;
-            self.boundary_crossed = false;
+            if !self
+                .trap_focus
+                .is_some_and(|focus| self.modal_stack.top_owned().contains(&focus))
+            {
+                self.trap_focus = None;
+                self.boundary_crossed = false;
+            }
         } else if self
             .trap_focus
             .is_some_and(|focus| dropped.contains(&focus))
@@ -859,7 +873,26 @@ impl InputRouter {
             // left open happens to claim `node`. Only fall back to that
             // existing mechanism for `None` (`route_focus_lost`'s own
             // loop, with no independent destination to prefer).
-            if let Some(n) = node {
+            //
+            // Review, this round: trusting `node` outright breaks the
+            // moment a *modal* survives this dismissal — closing a
+            // popover opened from a dialog button while reporting focus
+            // on some plain page control outside the dialog must not
+            // send a bound host's refocus there: the dialog still traps
+            // focus, and that page control is outside its scope
+            // entirely. Trust `node` as-is only when nothing modal is
+            // left to constrain it, or when it's inside whatever is
+            // (the same scope `notify_focus_moved`'s own non-dismissal
+            // branch below already checks); otherwise fall back to the
+            // existing trigger-chain mechanism, same as the `None` case,
+            // so the destination it queues stays inside the surviving
+            // modal's own focus scope.
+            let in_scope = node.is_some_and(|n| {
+                !self.modal_stack.has_modal()
+                    || self.modal_stack.top_owned().contains(&n)
+                    || self.modal_stack.nearest_modal_owned().contains(&n)
+            });
+            if let Some(n) = node.filter(|_| in_scope) {
                 for (_, trigger) in &mut self.last_dismissed {
                     *trigger = Some(n);
                 }
@@ -3130,6 +3163,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn notify_focus_moved_dismissing_a_popover_keeps_the_refocus_destination_inside_a_surviving_modals_scope(
+    ) {
+        // Review, this round: the sibling case the test above doesn't
+        // cover — a popover opened from a dialog *button*, with the
+        // dialog itself still open underneath. Reporting that focus
+        // moved to a plain page-level control entirely outside the
+        // dialog used to be trusted outright as the popover's refocus
+        // destination, even though the dialog still traps focus and
+        // that page control is outside its scope. A host following
+        // that destination would place real DOM focus behind the
+        // dialog while the router still thinks the dialog owns it.
+        let button_a = NodeId::from_raw(10, 0);
+        let dialog = NodeId::from_raw(1, 0);
+        let popover = NodeId::from_raw(2, 0);
+        let page_control = NodeId::from_raw(99, 0);
+        let mut router = InputRouter::new();
+        router.push_modal(dialog, dialog_panel_rect(), vec![button_a]);
+        router.push_overlay_with_trigger(
+            popover,
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            button_a,
+        );
+
+        assert_eq!(router.notify_focus_moved(Some(page_control)), Some(popover));
+        assert_eq!(
+            router.top_modal(),
+            Some(dialog),
+            "the dialog survives the popover's dismissal"
+        );
+        assert_eq!(
+            router.take_dismissed_for(popover),
+            Some(Some(button_a)),
+            "the dialog still traps focus — the destination must stay \
+             inside its own scope (the button that opened the popover), \
+             not the outside page control the host reported"
+        );
+    }
+
     // ---- focus-loss dismissal must actually be wired to a real focus
     // event, not just reachable via `notify_focus_moved` with no
     // production caller. ----
@@ -3831,6 +3905,44 @@ mod tests {
             router.top_modal(),
             Some(overlay),
             "the opted-out overlay itself is untouched"
+        );
+    }
+
+    #[test]
+    fn push_overlay_entry_refreshing_the_topmost_dialog_preserves_a_still_valid_tab_position() {
+        // Review, this round: resetting `trap_focus` unconditionally
+        // whenever a push lands on top threw away a still-valid Tab
+        // position for no reason — refreshing a dialog to add a third
+        // control reset Tab all the way back to its first control,
+        // even though the control actually focused (the second one)
+        // is still right there in the refreshed `owned` set.
+        let c1 = NodeId::from_raw(10, 0);
+        let c2 = NodeId::from_raw(11, 0);
+        let c3 = NodeId::from_raw(12, 0);
+        let dialog = NodeId::from_raw(1, 0);
+        let mut router = InputRouter::new();
+        router.push_modal(dialog, dialog_panel_rect(), vec![c1, c2]);
+        let entries = [
+            button_at(10, Rect::new(Point::new(10.0, 10.0), Size::new(20.0, 20.0))),
+            button_at(11, Rect::new(Point::new(40.0, 10.0), Size::new(20.0, 20.0))),
+            button_at(12, Rect::new(Point::new(70.0, 10.0), Size::new(20.0, 20.0))),
+        ];
+
+        router.route_keyboard(RouterKey::Tab, true, false, &entries);
+        assert_eq!(router.trapped_focus_node(), Some(c1));
+        router.route_keyboard(RouterKey::Tab, true, false, &entries);
+        assert_eq!(router.trapped_focus_node(), Some(c2));
+
+        // The dialog refreshes to add a third control; the first two —
+        // including the one actually focused — stay in its owned set.
+        router.push_modal(dialog, dialog_panel_rect(), vec![c1, c2, c3]);
+
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(c2),
+            "the focused control is still in the refreshed owned set — \
+             Tab position must survive the refresh, not reset to the \
+             first control"
         );
     }
 
