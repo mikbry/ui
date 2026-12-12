@@ -128,10 +128,9 @@ wasm-pack test --headless --chrome crates/web --features webgpu --test menu_list
 wasm-pack test --headless --chrome crates/web --features webgpu --test toggle_keyboard --locked
 ```
 
-For this focus-scroll follow-up, both browser fixtures compiled, but the
-current execution environment blocks ChromeDriver before test execution:
-`session not created: cannot create temp dir for unpacking extensions`.
-The MenuList fixture covers shared row rendering/pointer dispatch, not native
-keyboard scrolling. Canvas MenuList keyboard support remains the next step.
-All 147 Wasm unit tests passed under Node. Native validation uses Homebrew Rust;
-Wasm validation uses Rustup in a separate target directory.
+For this focus-scroll follow-up, both browser fixtures passed in headless
+Chrome with WebGPU during host preflight. The MenuList fixture covers shared
+row rendering/pointer dispatch, not native keyboard scrolling. Canvas MenuList
+keyboard support remains the next step. All 147 Wasm unit tests passed under
+Node. Native validation uses Homebrew Rust; Wasm validation uses Rustup in a
+separate target directory.
