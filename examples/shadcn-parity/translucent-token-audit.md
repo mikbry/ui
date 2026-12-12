@@ -1,5 +1,9 @@
 # Translucent token audit (#452)
 
+Follow-up after #724: [isolated Destructive idle audit](../destructive-token-audit/README.md)
+adds real Chromium DOM/WebGPU captures and native Metal readbacks without
+changing production recipes or public theme fields.
+
 Baseline: public `f72ef830`. Reference: this fixture's pinned neutral tokens,
 Tailwind **4.1.12**, Chromium **156.0.8078.149**, device scale 1, forced sRGB profile. Measurements
 use text-free interiors; they do not claim glyph, edge, shadow, or whole-widget

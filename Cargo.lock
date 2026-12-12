@@ -1899,6 +1899,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "destructive-token-audit"
+version = "0.10.0"
+dependencies = [
+ "mikui-core",
+ "mikui-text",
+ "mikui-wgpu",
+ "pollster",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

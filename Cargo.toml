@@ -25,6 +25,7 @@ members = [
     "examples/web-showcase",   # Web/WASM showcase
     "examples/web-recipe-smoke", # Standalone public web recipe browser smoke
     "examples/shadcn-parity",  # mikui-web vs. pinned shadcn/ui side-by-side parity fixture (#278)
+    "examples/destructive-token-audit", # Isolated #452 DOM/WebGPU/native fill measurements
     "examples/native-window",  # Native winit + wgpu window
     "examples/native-menu-tray", # mikui-native menu bar + tray icon demo (#555)
     "examples/atoms-on-wgpu",  # Wgpu badge + dot atoms via AppTree (Sprint 5)
