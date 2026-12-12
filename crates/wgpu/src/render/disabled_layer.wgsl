@@ -129,52 +129,32 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, cutoff);
 }
 
-// Same `ClipMask` shape/helpers as `backdrop.wgsl`'s own copy (#511) —
-// duplicated rather than shared (no WGSL cross-module include). A rounded
-// `ScrollArea` clip active when `Scene::push_layer` was pushed narrows the
-// composite draw's own footprint the same way it narrows every other
-// lane's.
-struct ClipMaskEntry {
-    center: vec2<f32>,
-    half_size: vec2<f32>,
-    radii: vec4<f32>,
-};
-
-struct ClipMask {
-    len: u32,
-    dpr_x: f32,
-    dpr_y: f32,
-    pad0: u32,
-    entries: array<ClipMaskEntry>,
-};
-
-@group(1) @binding(0) var<storage, read> clip_mask: ClipMask;
-
-fn clip_mask_corner_radius_for(p: vec2<f32>, radii: vec4<f32>) -> f32 {
-    let top = select(radii.x, radii.y, p.x > 0.0);
-    let bottom = select(radii.w, radii.z, p.x > 0.0);
-    return select(top, bottom, p.y > 0.0);
-}
-
-fn clip_mask_sdf(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
-    let r = clamp(clip_mask_corner_radius_for(p, radii), 0.0, min(half_size.x, half_size.y));
-    let d = abs(p) - half_size + vec2<f32>(r, r);
-    return length(max(d, vec2<f32>(0.0, 0.0))) - r + min(max(d.x, d.y), 0.0);
-}
-
-fn clip_mask_excludes(frag_pos: vec2<f32>) -> bool {
-    if (clip_mask.len == 0u) {
-        return false;
-    }
-    let p = frag_pos / vec2<f32>(clip_mask.dpr_x, clip_mask.dpr_y);
-    var max_d = -1e9;
-    for (var i = 0u; i < clip_mask.len; i = i + 1u) {
-        let e = clip_mask.entries[i];
-        let d = clip_mask_sdf(p - e.center, e.half_size, e.radii);
-        max_d = max(max_d, d);
-    }
-    return max_d > 0.0;
-}
+// #558 vibrancy review round 15, Finding 2: this file used to carry its
+// own copy of `ClipMask`/`clip_mask_coverage` (originally a hard
+// `discard`, briefly a fractional coverage ramp mirroring
+// `ui_triangles.wgsl`'s own), re-clipping the composite draw itself
+// against whatever rounded `ScrollArea` clip was active when
+// `Scene::push_layer` was recorded. That was always redundant, and the
+// fractional-ramp version was actively *wrong*: every lane that can sit
+// inside a layer's own children (`ui_triangles.wgsl`'s `Quad`,
+// `image.wgsl`, `shadow.wgsl`, `slug.wgsl` — see each one's own
+// `clip_mask_coverage`) already applies that exact same clip, with the
+// exact same fractional ramp, while filling `layer_tex` in the first
+// place. Re-applying the identical ramp here a second time at composite
+// time squared the coverage at the boundary (a pixel truly at ~38%
+// coverage would land at ~0.38² ≈ 14%, visibly thinner than an enabled
+// sibling's own edge, not just discarded outright).
+//
+// No clip test is needed here at all: `layer_tex` is a scratch target
+// cleared to transparent (`0,0,0,0`) before the children draw, so any
+// pixel the clip (or the children's own geometry) never touched is
+// already `(0,0,0,0)` — and this fragment's own composite math already
+// reduces to exactly `dst` whenever `dimmed.a == 0.0` (`out_a` becomes
+// `dst.a`, and the straight-color lerp below picks the `dst` term with
+// weight `1.0`), with no explicit case needed for it. So the real
+// backdrop shows through unmodified wherever the layer's children left
+// nothing, correctly anti-aliased, because *they* already anti-aliased
+// it — exactly once, not twice.
 
 @fragment
 fn fs_composite(in: FullscreenVsOut) -> @location(0) vec4<f32> {
@@ -203,12 +183,5 @@ fn fs_composite(in: FullscreenVsOut) -> @location(0) vec4<f32> {
     let out_straight_lin = srgb_to_linear(out_straight_srgb);
     let out_premult_lin = out_straight_lin * out_a;
 
-    // Every invocation runs the sampling/math above identically — the
-    // mask test (and its `discard`) comes last, so this never puts it
-    // inside fragment-data-dependent control flow (naga's uniformity
-    // analysis), same discipline as `backdrop.wgsl`'s own `fs_composite`.
-    if (clip_mask_excludes(in.pos.xy)) {
-        discard;
-    }
     return vec4<f32>(out_premult_lin, out_a);
 }

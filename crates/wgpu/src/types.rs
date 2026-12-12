@@ -628,11 +628,35 @@ pub struct DotAnimationInstance {
     pub kind: DotAnimation,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Scene {
     pub viewport: Size,
     pub primitives: Vec<Primitive>,
     pub animations: Vec<DotAnimationInstance>,
+    /// Caches `Scene::in_layer`'s own last answer plus how much of
+    /// `primitives` it had already scanned to reach it (#558 vibrancy
+    /// review round 15, Finding 3) — purely an internal bookkeeping
+    /// optimization, deliberately excluded from this type's own
+    /// hand-written [`PartialEq`] impl below (two scenes with identical
+    /// `viewport`/`primitives`/`animations` must compare equal regardless
+    /// of whether either one happens to have already primed this cache).
+    in_layer: bool,
+    in_layer_scanned_len: usize,
+}
+
+/// Compares only the fields that describe this scene's actual rendered
+/// content — never `Scene::in_layer`/`Scene::in_layer_scanned_len`, which
+/// are a pure performance cache with no semantic meaning of their own
+/// (#558 vibrancy review round 15, Finding 3's own fix: deriving
+/// `PartialEq` across every field, as this type used to, would make two
+/// otherwise-identical scenes compare unequal purely because one of them
+/// happened to call a layer-helper method first and the other didn't).
+impl PartialEq for Scene {
+    fn eq(&self, other: &Self) -> bool {
+        self.viewport == other.viewport
+            && self.primitives == other.primitives
+            && self.animations == other.animations
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1312,6 +1336,8 @@ impl Scene {
             viewport,
             primitives: Vec::new(),
             animations: Vec::new(),
+            in_layer: false,
+            in_layer_scanned_len: 0,
         }
     }
 
@@ -1320,25 +1346,108 @@ impl Scene {
     }
 
     /// Whether a [`Scene::push_layer`] span is currently open, derived
-    /// directly from `self.primitives` itself — never a separately
-    /// tracked flag (#558 vibrancy review round 14, Finding 1: a flag
-    /// mirroring the primitive stream can desync from it, e.g. a caller
-    /// that pairs `Scene::push_layer` with a raw `Scene::push(Primitive
-    /// ::PopLayer)` instead of the matching [`Scene::pop_layer`], or
-    /// mutates the public `primitives` field directly — with the stream
-    /// itself as the only state, there is nothing left to desync).
-    /// Scans backward from the end for the most recent `PushLayer`/
-    /// `PopLayer` marker; `false` if neither has ever been pushed.
-    fn in_layer(&self) -> bool {
-        self.primitives
-            .iter()
-            .rev()
-            .find_map(|p| match p {
-                Primitive::PushLayer(_) => Some(true),
-                Primitive::PopLayer => Some(false),
-                _ => None,
-            })
-            .unwrap_or(false)
+    /// from `self.primitives` itself — never a flag that only
+    /// `push_layer`/`pop_layer` themselves keep in sync (#558 vibrancy
+    /// review round 14, Finding 1: a flag like that can desync from the
+    /// real stream, e.g. a caller that pairs `Scene::push_layer` with a
+    /// raw `Scene::push(Primitive::PopLayer)` instead of the matching
+    /// [`Scene::pop_layer`], or mutates the public `primitives` field
+    /// directly).
+    ///
+    /// Round 14's own first fix re-scanned `primitives` backward from the
+    /// end on every call to stay correct under both of those bypasses —
+    /// correct, but **O(n) every single call**, since a scene with no
+    /// layer markers at all (the overwhelming common case: most scenes
+    /// never use `push_layer`) has nothing to stop the backward scan
+    /// short of the very start. `N` consecutive [`Scene::backdrop`] calls
+    /// on such a scene then cost `O(n)` each, `O(n²)` total (#558
+    /// vibrancy review round 15, Finding 3) — a real regression on the
+    /// ordinary opaque-rendering path this whole mechanism is supposed to
+    /// stay out of the way of.
+    ///
+    /// This version instead caches the answer plus how much of
+    /// `primitives` it had already scanned to reach it
+    /// (`in_layer`/`in_layer_scanned_len`), and on each call only scans
+    /// the **new** suffix since the last check — `primitives.push`
+    /// (whether called through [`Scene::push`] or, bypassing it, directly
+    /// on the public field) only ever *appends*, so that suffix is
+    /// exactly the primitives neither this nor any earlier call has seen
+    /// yet, and every primitive gets scanned at most once over the
+    /// scene's whole lifetime: `O(1)` amortized per call, `O(n)` total
+    /// across any sequence of calls, closing round 14's two bypasses
+    /// (mixing `push_layer` with a raw `push(PopLayer)`, and a direct
+    /// `primitives.push(PopLayer)`) exactly as before.
+    ///
+    /// A mutation that *shrinks* `primitives` (`truncate`/`remove`/
+    /// `drain`/…) is detected here and resets the cache to a full
+    /// rescan from the start — but that shrink check alone is **not**
+    /// a complete answer for every direct mutation: a `primitives.
+    /// clear()` followed by a refill back up to the same length (or
+    /// longer) never shrinks below the old `in_layer_scanned_len`, so
+    /// this method alone can still return a stale answer on its own
+    /// (#558 vibrancy review round 15, advisor-caught follow-up to
+    /// Finding 3). [`Scene::in_layer_rescan`] exists specifically to
+    /// recover from that at the three call sites below, which is where
+    /// the actual guarantee this cache provides lives — see that
+    /// function's own doc. Reachable only by bypassing every `Scene`
+    /// method and mutating the public `primitives` field directly
+    /// (confirmed: no production call site in this workspace does
+    /// this; see `in_layer_rescan`'s doc) — the same residual gap
+    /// `PushClip`/`PushTransform` already have no protection against
+    /// either.
+    fn in_layer(&mut self) -> bool {
+        if self.primitives.len() < self.in_layer_scanned_len {
+            self.in_layer_scanned_len = 0;
+            self.in_layer = false;
+        }
+        for primitive in &self.primitives[self.in_layer_scanned_len..] {
+            match primitive {
+                Primitive::PushLayer(_) => self.in_layer = true,
+                Primitive::PopLayer => self.in_layer = false,
+                _ => {}
+            }
+        }
+        self.in_layer_scanned_len = self.primitives.len();
+        self.in_layer
+    }
+
+    /// Forces a full rescan of `primitives` from the start, bypassing
+    /// [`Scene::in_layer`]'s own suffix cache entirely (#558 vibrancy
+    /// review round 15, advisor-caught follow-up to Finding 3): that
+    /// cache's own shrink check only catches a `primitives` that is
+    /// *smaller* than `in_layer_scanned_len` was the last time it was
+    /// read. A direct `primitives.clear()` followed by a refill back up
+    /// to the same length (or longer) never trips it — `len() <
+    /// scanned_len` is false either way — so the suffix scan resumes
+    /// from the middle of content that no longer has anything to do
+    /// with the stale cached answer, which can then silently stay
+    /// wrong (a `true` surviving a clear that removed the only
+    /// `PushLayer` it came from, say) instead of being invalidated.
+    ///
+    /// Only called from the three `assert!` sites below, and only on
+    /// the branch where the cheap [`Scene::in_layer`] answer would
+    /// otherwise *panic* (`assert!(!self.in_layer() || !self.
+    /// in_layer_rescan(), ...)` and its mirror) — so a stale cache can
+    /// only ever cost a full rescan on a call that was already about to
+    /// pay for one via the panic path, never on the ordinary,
+    /// non-panicking common case `in_layer`'s own `O(1)` amortized cost
+    /// is protecting. This guarantees the cache can never cause a
+    /// *spurious panic* — a valid call rejected only because the cache
+    /// happened to be stale — but it is **not** a complete fix for a
+    /// direct bypass of `primitives`: if the stale cheap answer already
+    /// *agrees* with what the caller's `assert!` wants (even though the
+    /// real, rescanned answer would disagree), the `||` short-circuits
+    /// before this function is ever called, so a stale cache can still
+    /// let a call through that a full rescan would have rejected. That
+    /// residual gap needs a direct `primitives` mutation to reach at
+    /// all (confirmed by grep: no production call site in this
+    /// workspace does one) — the same bypass-only reachability
+    /// `PushClip`/`PushTransform` already have no protection against
+    /// either, just one layer further down the same stack.
+    fn in_layer_rescan(&mut self) -> bool {
+        self.in_layer_scanned_len = 0;
+        self.in_layer = false;
+        self.in_layer()
     }
 
     /// Open a clip scope (#336): see [`Primitive::PushClip`].
@@ -1387,7 +1496,7 @@ impl Scene {
     /// [`Scene::pop_layer`] first.
     pub fn push_layer(&mut self, rect: Rect, opacity: f32) {
         assert!(
-            !self.in_layer(),
+            !self.in_layer() || !self.in_layer_rescan(),
             "Scene::push_layer cannot nest — close the active layer with \
              Scene::pop_layer before opening another one (#558 vibrancy \
              review round 10, Finding 2: the renderer finds a layer's \
@@ -1404,7 +1513,7 @@ impl Scene {
     /// If no layer span is currently open.
     pub fn pop_layer(&mut self) {
         assert!(
-            self.in_layer(),
+            self.in_layer() || self.in_layer_rescan(),
             "Scene::pop_layer called with no active Scene::push_layer scope to close"
         );
         self.push(Primitive::PopLayer);
@@ -1427,7 +1536,7 @@ impl Scene {
     /// instead.
     pub fn backdrop(&mut self, backdrop: Backdrop) {
         assert!(
-            !self.in_layer(),
+            !self.in_layer() || !self.in_layer_rescan(),
             "Scene::backdrop cannot be called inside an active \
              Scene::push_layer span (#558 vibrancy review round 10, \
              Finding 2) — the layer's own offscreen scratch target has \
@@ -2187,6 +2296,187 @@ mod tests {
         });
         scene.push_layer(rect, 0.5);
         scene.pop_layer();
+        scene.backdrop(Backdrop {
+            rect,
+            corner_radii: CornerRadii::all(0.0),
+            blur_radius: 8.0,
+            tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
+        });
+    }
+
+    // #558 vibrancy review round 15, Finding 3: round 14's own first fix
+    // re-scanned the *entire* `primitives` vec backward on every single
+    // `Scene::backdrop`/`push_layer`/`pop_layer` call — `O(n)` per call,
+    // `O(n²)` total for `N` consecutive `backdrop` calls on a scene with
+    // no layer markers at all (the common case, since most scenes never
+    // use `push_layer`). The amortized-cache fix makes each call only
+    // scan the primitives added since the *previous* call, so the total
+    // cost across any sequence of calls is `O(n)`, not `O(n²)`.
+    //
+    // A real duration threshold, not just a correctness assertion,
+    // because the defect this pins is specifically about *cost*, not
+    // about any wrong value — a quadratic version of this loop still
+    // returns the right answer, it just takes dramatically longer to.
+    // `100_000` consecutive calls: comfortably sub-second under the
+    // `O(n)` fix (each call only ever scans ~1 new primitive), but
+    // `O(n²)` would mean on the order of 10 billion comparisons — many
+    // minutes, not milliseconds, on any real machine. `5` seconds is a
+    // wide enough margin to never flake on a loaded CI runner while
+    // still being hopelessly short for the quadratic behavior this test
+    // exists to catch.
+    #[test]
+    fn many_consecutive_backdrops_on_a_scene_with_no_layer_markers_stays_fast() {
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        let start = std::time::Instant::now();
+        for _ in 0..100_000 {
+            scene.backdrop(Backdrop {
+                rect,
+                corner_radii: CornerRadii::all(0.0),
+                blur_radius: 8.0,
+                tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
+            });
+        }
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "100,000 consecutive Scene::backdrop calls on a scene with no \
+             layer markers took {elapsed:?} — Scene::in_layer's own cache \
+             must make each call O(1) amortized, not re-scan the whole \
+             (ever-growing) primitive stream from scratch every time"
+        );
+    }
+
+    // The same amortized cache must still give the exact right answer
+    // when it's actually exercised by real layer spans interleaved with
+    // plain primitives, not just stay fast on a scene that never uses
+    // one at all.
+    #[test]
+    fn in_layer_cache_stays_correct_across_many_interleaved_layer_spans() {
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        for _ in 0..1_000 {
+            scene.backdrop(Backdrop {
+                rect,
+                corner_radii: CornerRadii::all(0.0),
+                blur_radius: 8.0,
+                tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
+            });
+            scene.push_layer(rect, 0.5);
+            scene.quad(Quad {
+                rect,
+                fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            });
+            scene.pop_layer();
+        }
+        // Still open to another `backdrop` immediately after the loop's
+        // last `pop_layer` — proves the cache's final state tracks the
+        // real stream, not just whatever it answered partway through.
+        scene.backdrop(Backdrop {
+            rect,
+            corner_radii: CornerRadii::all(0.0),
+            blur_radius: 8.0,
+            tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
+        });
+    }
+
+    // #558 vibrancy review round 15, advisor-caught follow-up to
+    // Finding 3: `Scene::in_layer`'s suffix-cache shrink check only
+    // catches a `primitives` that is *smaller* than the last recorded
+    // `in_layer_scanned_len` — a direct `primitives.clear()` followed
+    // by a refill back up to the same (or greater) length never trips
+    // it, so the stale cached `true` left over from before the clear
+    // would otherwise survive and wrongly fail the `backdrop` below.
+    // `Scene::in_layer_rescan` exists specifically to recover from
+    // this: the exact repro `in_layer_rescan`'s own doc comment works
+    // through by hand.
+    #[test]
+    fn push_layer_then_clear_then_refill_then_backdrop_does_not_panic() {
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        scene.push_layer(rect, 0.5);
+        scene.quad(Quad {
+            rect,
+            fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        });
+        scene.pop_layer();
+        // Bypasses every `Scene` method, same as the two round-14
+        // bypass tests above — this is the only way to desync the
+        // cache from the real stream at all.
+        scene.primitives.clear();
+        scene.quad(Quad {
+            rect,
+            fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        });
+        scene.quad(Quad {
+            rect,
+            fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        });
+        scene.quad(Quad {
+            rect,
+            fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        });
+        // The real stream now has no `PushLayer`/`PopLayer` at all —
+        // this must succeed, not panic on a stale cached `true` from
+        // before the clear.
+        scene.backdrop(Backdrop {
+            rect,
+            corner_radii: CornerRadii::all(0.0),
+            blur_radius: 8.0,
+            tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
+        });
+    }
+
+    // Same desync, reached by directly reassigning `primitives` wholesale
+    // (`scene.primitives = vec![...]`) rather than clearing and refilling
+    // it in place — just as reachable through the public field, and a
+    // simpler way to land on a *shorter* replacement that still isn't
+    // shorter than the stale `in_layer_scanned_len`, as long as a few
+    // more primitives get pushed afterward before the next check.
+    #[test]
+    fn push_layer_then_reassign_primitives_then_backdrop_does_not_panic() {
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        scene.push_layer(rect, 0.5);
+        scene.quad(Quad {
+            rect,
+            fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        });
+        scene.pop_layer();
+
+        scene.primitives = vec![
+            Primitive::Quad(Quad {
+                rect,
+                fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            }),
+            Primitive::Quad(Quad {
+                rect,
+                fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            }),
+            Primitive::Quad(Quad {
+                rect,
+                fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            }),
+        ];
+
         scene.backdrop(Backdrop {
             rect,
             corner_radii: CornerRadii::all(0.0),

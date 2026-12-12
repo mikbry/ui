@@ -1374,7 +1374,9 @@ impl WgpuApp {
     /// review round 10, Finding 1). `wants_transparent_surface` is what
     /// this app *asked* `Renderer::new` for; the surface may have fallen
     /// back to `wgpu::CompositeAlphaMode::Opaque` if it never advertised
-    /// `PostMultiplied` (`pick_alpha_mode`'s own doc), in which case the
+    /// a real alpha-compositing mode — `PostMultiplied` on Metal,
+    /// `PreMultiplied` everywhere else (`pick_alpha_mode`'s own doc,
+    /// #558 vibrancy review round 15, Finding 1) — in which case the
     /// compositor ignores every pixel's alpha and shows its RGB
     /// unchanged. Clearing to `(theme_rgb, 0.0)` is fine on a surface that
     /// actually honors alpha; premultiplying that same clear on an

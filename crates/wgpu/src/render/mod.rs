@@ -485,7 +485,14 @@ enum LaneDraw {
     /// build time) like any other, and [`Renderer::render`]'s own
     /// dispatch loop retargets them to the scratch layer at *draw* time by
     /// finding this marker's matching `PopLayer`.
-    PushLayer(Rect, f32, ActiveClip, ClipMask),
+    ///
+    /// No [`ClipMask`] field, unlike every other variant here (#558
+    /// vibrancy review round 15, Finding 2) — the composite draw this
+    /// marker eventually triggers applies no rounded clip of its own at
+    /// all; see `disabled_layer.wgsl`'s own doc for why re-clipping it
+    /// would double-apply the clip the layer's own children already
+    /// bake into their scratch texture while drawing.
+    PushLayer(Rect, f32, ActiveClip),
     /// Close the most recently opened `PushLayer` scope and composite the
     /// scratch layer back. See [`crate::types::Primitive::PopLayer`].
     PopLayer,
@@ -534,7 +541,7 @@ impl LaneDraw {
             LaneDraw::Backdrop(_, _, _) => {
                 unreachable!("callers split `lane_draws` at every Backdrop boundary")
             }
-            LaneDraw::PushLayer(_, _, _, _) | LaneDraw::PopLayer => {
+            LaneDraw::PushLayer(_, _, _) | LaneDraw::PopLayer => {
                 unreachable!("callers split `lane_draws` at every PushLayer/PopLayer boundary")
             }
         }
@@ -835,9 +842,12 @@ pub struct Renderer {
     /// [`effective_transparent`]'s own return (#558 vibrancy review round
     /// 10, Finding 1), never the raw `transparent` parameter [`Self::new`]
     /// was *asked* for: a caller can request `transparent: true` on a
-    /// surface that doesn't advertise `PostMultiplied`, which falls back
-    /// to an ordinarily-opaque `wgpu::CompositeAlphaMode::Opaque` (see
-    /// [`pick_alpha_mode`]'s own doc) — this field reflects that fallback,
+    /// surface that doesn't advertise the real alpha-compositing mode
+    /// this backend needs (`PostMultiplied` on Metal, `PreMultiplied`
+    /// everywhere else — #558 vibrancy review round 15, Finding 1), which
+    /// falls back to an ordinarily-opaque `wgpu::CompositeAlphaMode::
+    /// Opaque` (see [`pick_alpha_mode`]'s own doc) — this field reflects
+    /// that fallback,
     /// so [`Self::is_transparent`] always tells the truth about whether
     /// alpha genuinely reaches the compositor, not merely what was asked
     /// for. When `true`, [`Self::set_clear_color`] keeps `color`'s own
@@ -925,10 +935,15 @@ impl Renderer {
     /// configures the surface, builds the UI pipeline.
     ///
     /// `transparent` (#558 vibrancy review Finding 2): when `true`, the
-    /// surface is configured with `wgpu::CompositeAlphaMode::PostMultiplied`
-    /// when the adapter/surface combination advertises it (falls back to
-    /// opaque, with a warning, if it doesn't — see this constructor's own
-    /// `PostMultiplied`-specific reasoning inline), and
+    /// surface is configured with a real alpha-compositing mode when the
+    /// adapter/surface combination advertises one —
+    /// `wgpu::CompositeAlphaMode::PostMultiplied` on Metal,
+    /// `PreMultiplied` on every other backend (#558 vibrancy review round
+    /// 15, Finding 1: `PostMultiplied` is only this renderer's already-
+    /// premultiplied shader output's own real match on Metal's own
+    /// non-standard handling of it — see `pick_alpha_mode`'s own doc for
+    /// why) — falling back to opaque, with a warning, if it advertises
+    /// neither, and
     /// [`Self::set_clear_color`] stops forcing the clear alpha to `1.0` —
     /// so a frame's own alpha actually reaches the window compositor
     /// instead of being discarded. Pass `false` for the ordinary opaque
@@ -974,13 +989,24 @@ impl Renderer {
             .find(|mode| *mode == wgpu::PresentMode::Fifo)
             .or_else(|| capabilities.present_modes.first().copied())
             .ok_or_else(|| MikuiError::initialization("surface advertised no present modes"))?;
-        let alpha_mode = pick_alpha_mode(&capabilities.alpha_modes, transparent)
+        let backend = adapter.get_info().backend;
+        let alpha_mode = pick_alpha_mode(&capabilities.alpha_modes, transparent, backend)
             .ok_or_else(|| MikuiError::initialization("surface advertised no alpha modes"))?;
-        if transparent && alpha_mode != wgpu::CompositeAlphaMode::PostMultiplied {
+        // #558 vibrancy review round 15, Finding 1 (and its own advisor-
+        // caught follow-up): the mode that counts as "got real
+        // transparency" is backend-dependent now, and `pick_alpha_mode`'s
+        // own fallback chain can still land on a mode that *isn't* this
+        // backend's real one (e.g. `PostMultiplied` off Metal, from a
+        // surface advertising only that) — see `effective_transparent`'s
+        // own doc for why only `transparent_alpha_mode_for(backend)`
+        // counts, not any alpha-compositing mode in the abstract.
+        if transparent && !effective_transparent(transparent, alpha_mode, backend) {
             eprintln!(
-                "mikui-wgpu: transparent renderer requested, but this surface advertised no \
-                 PostMultiplied alpha_mode (only {:?}) — falling back to opaque, so \
-                 transparency (e.g. macOS vibrancy) won't be visible through rendered frames",
+                "mikui-wgpu: transparent renderer requested, but this {backend:?} surface \
+                 advertised no {:?} alpha_mode (only {:?}) — falling back to opaque, \
+                 so transparency (e.g. macOS vibrancy) won't be visible through rendered \
+                 frames",
+                transparent_alpha_mode_for(backend),
                 capabilities.alpha_modes
             );
         }
@@ -988,7 +1014,7 @@ impl Renderer {
         // with whether the surface actually ended up transparent — see
         // `effective_transparent`'s own doc for why `self.transparent`
         // must never be the bare request.
-        let transparent = effective_transparent(transparent, alpha_mode);
+        let transparent = effective_transparent(transparent, alpha_mode, backend);
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -1060,14 +1086,8 @@ impl Renderer {
             sample_count,
             &clip_mask_bind_group_layout,
         );
-        let disabled_layer = DisabledLayerCompositor::new(
-            &device,
-            INTERMEDIATE_FORMAT,
-            width,
-            height,
-            sample_count,
-            &clip_mask_bind_group_layout,
-        );
+        let disabled_layer =
+            DisabledLayerCompositor::new(&device, INTERMEDIATE_FORMAT, width, height, sample_count);
 
         let image_textures = ImageTextures::new(&device);
         let image_pipeline = build_image_pipeline_clip_masked(
@@ -1787,7 +1807,6 @@ impl Renderer {
                                     transform_layer_rect(marker.rect, transform_stack.last()),
                                     marker.opacity,
                                     clip_stack.last().copied(),
-                                    mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                                 ));
                             }
                             crate::types::Primitive::PopLayer => {
@@ -1934,11 +1953,10 @@ impl Renderer {
                         i += 1;
                         segment_start = i;
                     }
-                    LaneDraw::PushLayer(rect, opacity, clip, mask) => {
+                    LaneDraw::PushLayer(rect, opacity, clip) => {
                         let rect = *rect;
                         let opacity = *opacity;
                         let clip = *clip;
-                        let mask = mask.clone();
                         // Flush the main segment up to (not including) this
                         // marker, same as the `Backdrop` arm above.
                         draw_pass_segment(
@@ -2026,11 +2044,6 @@ impl Renderer {
                                 resolve_target,
                                 opacity,
                                 scissor,
-                                &self.clip_mask_bind_group(
-                                    &mask,
-                                    device_pixel_ratio,
-                                    device_pixel_ratio_y,
-                                ),
                             );
                         }
                         i = children_end + 1;
@@ -2199,7 +2212,7 @@ fn draw_pass_segment(
             LaneDraw::Backdrop(_, _, _) => {
                 unreachable!("callers split `lane_draws` at every Backdrop boundary")
             }
-            LaneDraw::PushLayer(_, _, _, _) | LaneDraw::PopLayer => {
+            LaneDraw::PushLayer(_, _, _) | LaneDraw::PopLayer => {
                 unreachable!("callers split `lane_draws` at every PushLayer/PopLayer boundary")
             }
             LaneDraw::Image {
@@ -3040,53 +3053,87 @@ fn pick_sample_count(color_flags: wgpu::TextureFormatFeatureFlags, preferred: u3
 }
 
 /// Picks this surface's `wgpu::CompositeAlphaMode` (#558 vibrancy review
-/// Finding 2). `alpha_modes` is whatever `wgpu::SurfaceCapabilities::
-/// alpha_modes` the real adapter/surface combination advertised — a pure
-/// function over that slice (rather than taking the capabilities struct
-/// itself) so this selection is unit-testable without a real GPU.
+/// Finding 2, corrected round 15 Finding 1). `alpha_modes` is whatever
+/// `wgpu::SurfaceCapabilities::alpha_modes` the real adapter/surface
+/// combination advertised — a pure function over that slice and the
+/// real negotiated `backend` (rather than taking the capabilities
+/// struct itself) so this selection is unit-testable without a real GPU.
 ///
 /// `transparent = false` just takes `alpha_modes[0]` (`None` only if the
 /// slice is empty, which [`Renderer::new`]'s own caller turns into an
 /// initialization error — a real adapter always advertises at least one).
 ///
-/// `transparent = true` specifically looks for
-/// `wgpu::CompositeAlphaMode::PostMultiplied`, never `PreMultiplied`:
-/// vibrancy is macOS-only, and wgpu-hal's Metal backend (`wgpu-hal
-/// 30.0.1`'s `src/metal/adapter.rs:468-470`) only ever *advertises*
-/// `[Opaque, PostMultiplied]` — `PreMultiplied` is never even an option on
-/// this platform. `PostMultiplied` itself maps to nothing more than
-/// `CAMetalLayer.setOpaque(false)` (`src/metal/surface.rs:271`); no
-/// premultiply/unpremultiply conversion happens in wgpu-hal at all. Core
-/// Animation's own contract for a non-opaque layer's contents is
-/// premultiplied alpha, which is exactly what this renderer's intermediate
-/// already is once [`set_clear_color`](Renderer::set_clear_color) clears
-/// transparent pixels to `(0,0,0,0)` instead of `(theme_rgb,0)` — see that
-/// function's own doc — so `present.wgsl` passes `c.rgb`/`c.a` straight
-/// through unchanged (no unpremultiply) and `PostMultiplied` is the mode
-/// that matches it, not `PreMultiplied`. So unlike the plain `false` case,
-/// there is no "prefer X, else fall back to whatever's first" here: only
-/// `PostMultiplied` matches this renderer's own shader, so a surface that
-/// doesn't advertise it falls back to `wgpu::CompositeAlphaMode::Opaque`
-/// specifically — **never** `alpha_modes[0]` blindly, because `[0]` could
-/// just as easily be some other mode this function must never pick for a
-/// transparent request; only if even `Opaque` isn't advertised
-/// (degenerate — would mean every real alpha mode is something this
-/// surface declined to offer) does this fall all the way back to
-/// whatever's first. The caller ([`Renderer::new`]) is responsible for
-/// warning when the `PostMultiplied` fallback actually fires.
+/// `transparent = true` must pick whichever mode's *real* wgpu contract
+/// matches this renderer's own shader output — `present.wgsl` passes
+/// `c.rgb`/`c.a` straight through unchanged, i.e. the intermediate is
+/// already premultiplied alpha (see [`set_clear_color`]
+/// (Renderer::set_clear_color)'s own doc: transparent pixels clear to
+/// `(0,0,0,0)`, not `(theme_rgb,0)`, specifically to keep that
+/// invariant). `wgpu::CompositeAlphaMode`'s own documented contract says
+/// `PreMultiplied` is the mode whose compositor does *no* further
+/// multiplication, expecting exactly this input — that is the correct,
+/// portable choice on every backend. **Round 15 Finding 1**: this
+/// function used to prefer `PostMultiplied` unconditionally instead,
+/// which is wrong everywhere *except* Metal — `PostMultiplied`'s real
+/// contract is the opposite (compositor multiplies non-alpha channels by
+/// alpha itself, expecting *straight*, non-premultiplied input), so a
+/// non-Metal backend that advertises it would double-multiply alpha,
+/// darkening/fading every translucent pixel quadratically (a 50%-alpha
+/// white pixel would land at 25% instead of 50%). The old choice only
+/// ever worked by accident, because wgpu-hal's Metal backend (`wgpu-hal
+/// 30.0.1`'s `src/metal/surface.rs:271`) implements `PostMultiplied` as
+/// nothing more than `CAMetalLayer.setOpaque(false)` — no actual
+/// premultiply/unpremultiply conversion — so on Metal specifically it
+/// behaves identically to `PreMultiplied`'s real contract, and Metal's
+/// own `alpha_modes` advertisement (`src/metal/adapter.rs:468-470`) is
+/// `[Opaque, PostMultiplied]`, never offering `PreMultiplied` at all (so
+/// this crate had no way to reach the correct, portable mode on the one
+/// backend vibrancy actually targets without this Metal-specific case).
+/// So: on `wgpu::Backend::Metal`, keep preferring `PostMultiplied` (the
+/// only transparency-capable mode Metal ever advertises, and the one
+/// this crate's own `effective_transparent` already treats as "real
+/// transparency achieved" there); on every other backend, prefer
+/// `PreMultiplied` instead — the mode whose real contract actually
+/// matches the shader, with no shader change needed either way. Both
+/// branches share the same "fall back to `Opaque`, never blindly
+/// `alpha_modes[0]`" shape: only if even `Opaque` isn't advertised
+/// (degenerate — every real alpha mode is something this surface
+/// declined to offer) does this fall all the way back to whatever's
+/// first. The caller ([`Renderer::new`]) is responsible for warning when
+/// that fallback actually fires.
+/// The one `wgpu::CompositeAlphaMode` whose real contract matches this
+/// renderer's already-premultiplied shader output on `backend` (#558
+/// vibrancy review round 15, advisor-caught follow-up to Finding 1):
+/// `PostMultiplied` on Metal (see [`pick_alpha_mode`]'s own doc for why
+/// that backend is the one documented exception), `PreMultiplied`
+/// everywhere else. Shared by [`pick_alpha_mode`] (what to *prefer*) and
+/// [`effective_transparent`] (what counts as *actually achieved*, not
+/// merely *picked*) so the two can never disagree about which mode a
+/// given backend's real transparency looks like.
+#[cfg(not(target_arch = "wasm32"))]
+fn transparent_alpha_mode_for(backend: wgpu::Backend) -> wgpu::CompositeAlphaMode {
+    if backend == wgpu::Backend::Metal {
+        wgpu::CompositeAlphaMode::PostMultiplied
+    } else {
+        wgpu::CompositeAlphaMode::PreMultiplied
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn pick_alpha_mode(
     alpha_modes: &[wgpu::CompositeAlphaMode],
     transparent: bool,
+    backend: wgpu::Backend,
 ) -> Option<wgpu::CompositeAlphaMode> {
     let first = alpha_modes.first().copied();
     if !transparent {
         return first;
     }
+    let preferred = transparent_alpha_mode_for(backend);
     alpha_modes
         .iter()
         .copied()
-        .find(|mode| *mode == wgpu::CompositeAlphaMode::PostMultiplied)
+        .find(|mode| *mode == preferred)
         .or_else(|| {
             alpha_modes
                 .iter()
@@ -3099,20 +3146,35 @@ fn pick_alpha_mode(
 /// Whether a renderer is *really* transparent, after [`pick_alpha_mode`]'s
 /// own fallback — never just the raw `requested` flag (#558 vibrancy
 /// review round 10, Finding 1). `requested: true` only becomes real
-/// transparency if the surface actually ended up on
-/// `wgpu::CompositeAlphaMode::PostMultiplied`; when it fell back to
-/// `Opaque` (the surface didn't advertise `PostMultiplied` at all), the
-/// compositor ignores every pixel's alpha and shows its RGB verbatim —
-/// so [`Renderer::set_clear_color`]'s own alpha-preserving premultiply
-/// must not run either, or a `(theme_rgb, 0.0)` clear color
-/// (intentionally see-through *through* a transparent surface) instead
-/// becomes a stored `(0, 0, 0, 0)` that an opaque compositor paints as
-/// solid black. A pure function over the already-picked `alpha_mode`
-/// (rather than re-deriving it) so it's unit-testable without a real GPU,
-/// mirroring [`pick_alpha_mode`]'s own shape.
+/// transparency if the surface actually ended up on *this specific
+/// backend's* real match for this renderer's premultiplied shader output
+/// ([`transparent_alpha_mode_for`] — `PostMultiplied` on Metal,
+/// `PreMultiplied` everywhere else), not merely *some* alpha-compositing
+/// mode in the abstract (#558 vibrancy review round 15, advisor-caught
+/// follow-up to Finding 1: `pick_alpha_mode`'s own degenerate fallback
+/// chain can still return `PostMultiplied` off Metal — e.g. a surface
+/// advertising only `[PostMultiplied]`, with neither this backend's real
+/// `PreMultiplied` nor even `Opaque` on offer — and an earlier version of
+/// this function accepted *either* mode on *any* backend, which would
+/// have told the caller that degenerate case achieved real transparency
+/// when picking `PostMultiplied` there instead double-multiplies alpha,
+/// exactly the bug Finding 1 itself reports). When the real mode doesn't
+/// match (the fallback above, or a plain `Opaque` fallback), the
+/// compositor either double-multiplies or ignores alpha entirely — so
+/// [`Renderer::set_clear_color`]'s own alpha-preserving premultiply must
+/// not run either, or a `(theme_rgb, 0.0)` clear color (intentionally
+/// see-through *through* a transparent surface) instead becomes a
+/// stored `(0, 0, 0, 0)` that a non-alpha-aware compositor paints as
+/// solid black. A pure function over the already-picked `alpha_mode` and
+/// `backend` (rather than re-deriving either) so it's unit-testable
+/// without a real GPU, mirroring [`pick_alpha_mode`]'s own shape.
 #[cfg(not(target_arch = "wasm32"))]
-fn effective_transparent(requested: bool, alpha_mode: wgpu::CompositeAlphaMode) -> bool {
-    requested && alpha_mode == wgpu::CompositeAlphaMode::PostMultiplied
+fn effective_transparent(
+    requested: bool,
+    alpha_mode: wgpu::CompositeAlphaMode,
+    backend: wgpu::Backend,
+) -> bool {
+    requested && alpha_mode == transparent_alpha_mode_for(backend)
 }
 
 /// Picks this surface's `wgpu::TextureFormat` (#558 vibrancy review round
@@ -3172,9 +3234,11 @@ fn pick_surface_format(
 /// the destination a valid premultiplied-alpha representation from the
 /// very first clear — and, by induction, `ALPHA_BLENDING`'s own formula
 /// keeps it premultiplied through any number of further draws, which is
-/// exactly the representation [`pick_alpha_mode`]'s `PostMultiplied`
-/// choice (see its own doc, citing wgpu-hal's Metal backend) and
-/// `present.wgsl`'s unchanged pass-through both already assume.
+/// exactly the representation `present.wgsl`'s unchanged pass-through
+/// assumes, and exactly what [`pick_alpha_mode`]'s own two
+/// backend-dependent choices (`PreMultiplied` off Metal, `PostMultiplied`
+/// on it — see that function's own doc for why) both exist specifically
+/// to match, each for its own backend.
 ///
 /// The opaque case (`transparent: false`) forces alpha to `1.0` exactly
 /// as `set_clear_color` always has — premultiplying by `1.0` is a no-op,
@@ -3886,11 +3950,11 @@ mod tests {
     use super::*;
     use mikui_text::BitmapTextSystem;
 
-    // #558 vibrancy review Finding 2: pure, no-GPU coverage of the
+    // #558 vibrancy review Finding 2 (round 15 Finding 1 corrected which
+    // mode is preferred per backend): pure, no-GPU coverage of the
     // alpha-mode selection `Renderer::new` can't be unit-tested through
     // directly (it needs a real adapter) — see `pick_alpha_mode`'s own
-    // doc for the reasoning behind preferring `PostMultiplied`
-    // specifically.
+    // doc for the reasoning.
     #[test]
     fn pick_alpha_mode_opaque_request_takes_first_advertised() {
         let modes = [
@@ -3898,45 +3962,116 @@ mod tests {
             wgpu::CompositeAlphaMode::Opaque,
         ];
         assert_eq!(
-            pick_alpha_mode(&modes, false),
+            pick_alpha_mode(&modes, false, wgpu::Backend::Metal),
+            Some(wgpu::CompositeAlphaMode::PostMultiplied)
+        );
+        // The non-opaque-request early return doesn't even look at the
+        // backend, so a non-Metal backend takes the same first entry.
+        assert_eq!(
+            pick_alpha_mode(&modes, false, wgpu::Backend::Vulkan),
             Some(wgpu::CompositeAlphaMode::PostMultiplied)
         );
     }
 
     #[test]
-    fn pick_alpha_mode_transparent_request_prefers_post_multiplied() {
+    fn pick_alpha_mode_transparent_request_prefers_post_multiplied_on_metal() {
         let modes = [
             wgpu::CompositeAlphaMode::Opaque,
             wgpu::CompositeAlphaMode::PostMultiplied,
         ];
         assert_eq!(
-            pick_alpha_mode(&modes, true),
+            pick_alpha_mode(&modes, true, wgpu::Backend::Metal),
             Some(wgpu::CompositeAlphaMode::PostMultiplied)
         );
     }
 
     #[test]
-    fn pick_alpha_mode_transparent_request_never_picks_pre_multiplied() {
-        // `PreMultiplied` is never even advertised by the Metal backend
-        // this matters for (see `pick_alpha_mode`'s own doc), but this
-        // function must still never pick it from a hypothetical
+    fn pick_alpha_mode_transparent_request_never_picks_pre_multiplied_on_metal() {
+        // `PreMultiplied` is never even advertised by the real Metal
+        // backend (see `pick_alpha_mode`'s own doc), but this function
+        // must still never pick it *on Metal* from a hypothetical
         // capabilities list that happens to offer it ahead of `Opaque` —
         // only `PostMultiplied` or (as a last resort) `Opaque` are valid
-        // choices for a transparent request.
+        // choices for a transparent request on this specific backend.
         let modes = [
             wgpu::CompositeAlphaMode::PreMultiplied,
             wgpu::CompositeAlphaMode::Opaque,
         ];
         assert_eq!(
-            pick_alpha_mode(&modes, true),
+            pick_alpha_mode(&modes, true, wgpu::Backend::Metal),
             Some(wgpu::CompositeAlphaMode::Opaque)
+        );
+    }
+
+    // #558 vibrancy review round 15, Finding 1: the defect itself — the
+    // old unconditional `PostMultiplied` preference would have picked
+    // this entry and silently double-multiplied every translucent
+    // pixel's alpha on a real (non-Metal) backend that advertises it.
+    #[test]
+    fn pick_alpha_mode_transparent_request_prefers_pre_multiplied_off_metal() {
+        let modes = [
+            wgpu::CompositeAlphaMode::PostMultiplied,
+            wgpu::CompositeAlphaMode::PreMultiplied,
+            wgpu::CompositeAlphaMode::Opaque,
+        ];
+        for backend in [
+            wgpu::Backend::Vulkan,
+            wgpu::Backend::Dx12,
+            wgpu::Backend::Gl,
+            wgpu::Backend::BrowserWebGpu,
+            wgpu::Backend::Noop,
+        ] {
+            assert_eq!(
+                pick_alpha_mode(&modes, true, backend),
+                Some(wgpu::CompositeAlphaMode::PreMultiplied),
+                "backend {backend:?} must prefer PreMultiplied, never PostMultiplied, since \
+                 PostMultiplied's real contract double-multiplies this renderer's already-\
+                 premultiplied shader output off Metal"
+            );
+        }
+    }
+
+    #[test]
+    fn pick_alpha_mode_transparent_request_falls_back_to_opaque_off_metal_without_pre_multiplied() {
+        let modes = [
+            wgpu::CompositeAlphaMode::PostMultiplied,
+            wgpu::CompositeAlphaMode::Opaque,
+        ];
+        assert_eq!(
+            pick_alpha_mode(&modes, true, wgpu::Backend::Vulkan),
+            Some(wgpu::CompositeAlphaMode::Opaque)
+        );
+    }
+
+    // #558 vibrancy review round 15, advisor-caught follow-up to
+    // Finding 1: a surface advertising *only* `PostMultiplied` (no
+    // `PreMultiplied`, not even `Opaque`) off Metal has nothing valid to
+    // fall back to at all — `pick_alpha_mode`'s own documented last
+    // resort (`.or(first)`) still returns `PostMultiplied` here, which
+    // would double-multiply alpha if `Renderer::new` treated it as real
+    // transparency. Pinning this degenerate return value directly is
+    // exactly *why* `effective_transparent` takes `backend` and checks
+    // `transparent_alpha_mode_for` rather than accepting any
+    // premultiply-flavored mode: `Renderer::new` must only ever ask
+    // `effective_transparent`, never infer "real transparency" from
+    // `pick_alpha_mode`'s return value matching *some*
+    // `PostMultiplied`/`PreMultiplied` variant — see the matching
+    // `effective_transparent_is_false_when_post_multiplied_is_picked_off_metal`
+    // test below, exercised against this exact return value's shape.
+    #[test]
+    fn pick_alpha_mode_degenerate_single_post_multiplied_mode_off_metal_still_returns_it() {
+        let modes = [wgpu::CompositeAlphaMode::PostMultiplied];
+        assert_eq!(
+            pick_alpha_mode(&modes, true, wgpu::Backend::Vulkan),
+            Some(wgpu::CompositeAlphaMode::PostMultiplied)
         );
     }
 
     #[test]
     fn pick_alpha_mode_empty_capabilities_is_none() {
-        assert_eq!(pick_alpha_mode(&[], false), None);
-        assert_eq!(pick_alpha_mode(&[], true), None);
+        assert_eq!(pick_alpha_mode(&[], false, wgpu::Backend::Metal), None);
+        assert_eq!(pick_alpha_mode(&[], true, wgpu::Backend::Metal), None);
+        assert_eq!(pick_alpha_mode(&[], true, wgpu::Backend::Vulkan), None);
     }
 
     // #558 vibrancy review round 10, Finding 1: a requested transparency
@@ -3948,15 +4083,63 @@ mod tests {
     fn effective_transparent_is_false_when_the_alpha_mode_fell_back_to_opaque() {
         assert!(!effective_transparent(
             true,
-            wgpu::CompositeAlphaMode::Opaque
+            wgpu::CompositeAlphaMode::Opaque,
+            wgpu::Backend::Metal
         ));
     }
 
     #[test]
-    fn effective_transparent_is_true_only_when_requested_and_post_multiplied() {
+    fn effective_transparent_is_true_when_requested_and_post_multiplied_on_metal() {
         assert!(effective_transparent(
             true,
-            wgpu::CompositeAlphaMode::PostMultiplied
+            wgpu::CompositeAlphaMode::PostMultiplied,
+            wgpu::Backend::Metal
+        ));
+    }
+
+    // #558 vibrancy review round 15, Finding 1: `PreMultiplied` is the
+    // real (non-fallback) match on every non-Metal backend, so this must
+    // count as effectively transparent there.
+    #[test]
+    fn effective_transparent_is_true_when_requested_and_pre_multiplied_off_metal() {
+        assert!(effective_transparent(
+            true,
+            wgpu::CompositeAlphaMode::PreMultiplied,
+            wgpu::Backend::Vulkan
+        ));
+    }
+
+    // #558 vibrancy review round 15, advisor-caught follow-up to
+    // Finding 1: `pick_alpha_mode`'s own degenerate fallback chain can
+    // still return `PostMultiplied` off Metal (a surface advertising
+    // only `[PostMultiplied]`, with neither this backend's real
+    // `PreMultiplied` nor even `Opaque` on offer) — an earlier version
+    // of `effective_transparent` accepted *either* premultiply
+    // convention on *any* backend, which would have wrongly reported
+    // this exact degenerate case as real transparency, even though
+    // picking `PostMultiplied` there double-multiplies alpha (the
+    // reviewer's own reported bug). `PostMultiplied` off Metal must
+    // never count as effectively transparent.
+    #[test]
+    fn effective_transparent_is_false_when_post_multiplied_is_picked_off_metal() {
+        assert!(!effective_transparent(
+            true,
+            wgpu::CompositeAlphaMode::PostMultiplied,
+            wgpu::Backend::Vulkan
+        ));
+    }
+
+    // The mirror image: `PreMultiplied` on Metal would be just as wrong
+    // to accept — `pick_alpha_mode` never picks it there (Metal's own
+    // `alpha_modes` never advertise it at all — see that function's own
+    // doc), so a caller that somehow got here with it anyway must not
+    // be told it achieved real transparency.
+    #[test]
+    fn effective_transparent_is_false_when_pre_multiplied_is_picked_on_metal() {
+        assert!(!effective_transparent(
+            true,
+            wgpu::CompositeAlphaMode::PreMultiplied,
+            wgpu::Backend::Metal
         ));
     }
 
@@ -3966,7 +4149,8 @@ mod tests {
         // place, regardless of what the surface happens to support.
         assert!(!effective_transparent(
             false,
-            wgpu::CompositeAlphaMode::PostMultiplied
+            wgpu::CompositeAlphaMode::PostMultiplied,
+            wgpu::Backend::Metal
         ));
     }
 

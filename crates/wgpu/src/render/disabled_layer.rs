@@ -89,16 +89,24 @@ impl DisabledLayerCompositor {
     /// `sample_count` — see [`Self::layer_msaa_view`]'s own doc for why
     /// that must match). `width`/`height` are the target's physical-pixel
     /// size; every scratch texture is sized to match and recreated by
-    /// [`Self::resize`]. `clip_mask_layout` (#511) mirrors
-    /// [`super::backdrop::BackdropBlur::new`]'s own parameter — only the
-    /// composite pipeline adds it, at `@group(1)`.
+    /// [`Self::resize`].
+    ///
+    /// Unlike [`super::backdrop::BackdropBlur::new`], this constructor
+    /// takes no `clip_mask_layout` — the composite pipeline has only one
+    /// bind group (#558 vibrancy review round 15, Finding 2: a second
+    /// one used to carry a rounded-clip mask for the composite draw
+    /// itself, removed because every lane that can sit inside a layer's
+    /// own children already applies that exact same clip, with the exact
+    /// same fractional AA ramp, while filling the layer's own scratch
+    /// texture — re-clipping the composite on top of that squared the
+    /// boundary's coverage instead of preserving it; see
+    /// `disabled_layer.wgsl`'s own doc for the full account).
     pub(crate) fn new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         width: u32,
         height: u32,
         sample_count: u32,
-        clip_mask_layout: &wgpu::BindGroupLayout,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mikui-wgpu Disabled Layer Shader"),
@@ -147,7 +155,7 @@ impl DisabledLayerCompositor {
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("mikui-wgpu Disabled Layer Pipeline Layout"),
-            bind_group_layouts: &[Some(&bind_group_layout), Some(clip_mask_layout)],
+            bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
         let composite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -337,13 +345,12 @@ impl DisabledLayerCompositor {
     /// attachment (resolving into `source`'s own view) when MSAA is
     /// active, `source`'s own view directly otherwise — same choice
     /// `BackdropBlur::composite`'s own callers make.
-    /// `clip_mask_bind_group` (#511) is bound at `@group(1)` — the
-    /// caller's own `Renderer::clip_mask_bind_group` result for whatever
-    /// `Primitive::PushClipRounded` scope (if any) was active when this
-    /// layer's `PushLayer` was recorded; a no-op-mask bind group for the
-    /// unclipped case makes `fs_composite`'s own mask test a no-op, same
-    /// as every other #511 clip-masked pipeline.
-    #[allow(clippy::too_many_arguments)] // mirrors BackdropBlur::composite's own escape hatch.
+    ///
+    /// No `clip_mask_bind_group` parameter, unlike `BackdropBlur::
+    /// composite` — see [`Self::new`]'s own doc for why this composite
+    /// draw applies no clip of its own at all (#558 vibrancy review
+    /// round 15, Finding 2).
+    #[allow(clippy::too_many_arguments)] // every argument is load-bearing, borrowed caller state — same escape hatch `super::draw_pass_segment` and `EmbeddedRenderer::render_into` already use.
     pub(crate) fn composite(
         &self,
         device: &wgpu::Device,
@@ -353,7 +360,6 @@ impl DisabledLayerCompositor {
         resolve_target: Option<&wgpu::TextureView>,
         opacity: f32,
         scissor: (u32, u32, u32, u32),
-        clip_mask_bind_group: &wgpu::BindGroup,
     ) {
         let resources = self.resources.as_ref().expect(
             "composite is only ever called after layer_views already allocated the scratch \
@@ -438,7 +444,6 @@ impl DisabledLayerCompositor {
         });
         pass.set_pipeline(&self.composite_pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
-        pass.set_bind_group(1, clip_mask_bind_group, &[]);
         pass.set_scissor_rect(x, y, width, height);
         pass.draw(0..3, 0..1);
     }
@@ -601,13 +606,6 @@ mod tests {
             queue.submit(Some(encoder.finish()));
         }
 
-        fn noop_clip_mask(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
-            let layout = crate::render::build_clip_mask_bind_group_layout(device);
-            let bind_group =
-                crate::render::build_clip_mask_bind_group(device, &layout, &[], 1.0, 1.0);
-            (layout, bind_group)
-        }
-
         /// #558 vibrancy review round 8's own reproduction, run for real
         /// through the GPU compositor rather than hand-derived: a layer
         /// holding a near-invisible enabled fill (alpha `0.1`, chosen away
@@ -621,14 +619,8 @@ mod tests {
         #[test]
         fn composite_scales_layer_alpha_by_opacity_over_a_transparent_backdrop() {
             let host = host(4, 4);
-            let mut compositor = DisabledLayerCompositor::new(
-                host.device(),
-                host.format(),
-                4,
-                4,
-                1,
-                &noop_clip_mask(host.device()).0,
-            );
+            let mut compositor =
+                DisabledLayerCompositor::new(host.device(), host.format(), 4, 4, 1);
             // Premultiplied white at alpha 0.1: (0.1, 0.1, 0.1, 0.1).
             let (layer_view, _) = compositor.layer_views(host.device());
             clear_view(
@@ -655,7 +647,6 @@ mod tests {
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                         label: Some("disabled_layer test composite encoder"),
                     });
-            let (_layout, mask_bind_group) = noop_clip_mask(host.device());
             compositor.composite(
                 host.device(),
                 &mut encoder,
@@ -664,7 +655,6 @@ mod tests {
                 None,
                 0.5,
                 (0, 0, 4, 4),
-                &mask_bind_group,
             );
             host.queue().submit(Some(encoder.finish()));
 
@@ -778,14 +768,8 @@ mod tests {
             );
 
             let host = host(4, 4);
-            let mut compositor = DisabledLayerCompositor::new(
-                host.device(),
-                host.format(),
-                4,
-                4,
-                1,
-                &noop_clip_mask(host.device()).0,
-            );
+            let mut compositor =
+                DisabledLayerCompositor::new(host.device(), host.format(), 4, 4, 1);
             let (layer_view, _) = compositor.layer_views(host.device());
             // Premultiplied: straight alpha times each channel, matching
             // how a real tessellated draw of this same Quad would leave
@@ -815,7 +799,6 @@ mod tests {
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                         label: Some("disabled scene-built button test composite encoder"),
                     });
-            let (_layout, mask_bind_group) = noop_clip_mask(host.device());
             compositor.composite(
                 host.device(),
                 &mut encoder,
@@ -824,7 +807,6 @@ mod tests {
                 None,
                 DISABLED_CSS_ALPHA_FACTOR,
                 (0, 0, 4, 4),
-                &mask_bind_group,
             );
             host.queue().submit(Some(encoder.finish()));
 
@@ -854,14 +836,7 @@ mod tests {
         #[test]
         fn new_does_not_allocate_scratch_resources_eagerly() {
             let host = host(4, 4);
-            let compositor = DisabledLayerCompositor::new(
-                host.device(),
-                host.format(),
-                4,
-                4,
-                1,
-                &noop_clip_mask(host.device()).0,
-            );
+            let compositor = DisabledLayerCompositor::new(host.device(), host.format(), 4, 4, 1);
             assert!(
                 !compositor.has_allocated_resources(),
                 "DisabledLayerCompositor::new must not allocate its \
@@ -878,14 +853,8 @@ mod tests {
         #[test]
         fn layer_views_allocates_lazily_on_first_use_and_stays_allocated() {
             let host = host(4, 4);
-            let mut compositor = DisabledLayerCompositor::new(
-                host.device(),
-                host.format(),
-                4,
-                4,
-                1,
-                &noop_clip_mask(host.device()).0,
-            );
+            let mut compositor =
+                DisabledLayerCompositor::new(host.device(), host.format(), 4, 4, 1);
             assert!(!compositor.has_allocated_resources());
             let _ = compositor.layer_views(host.device());
             assert!(
@@ -909,14 +878,8 @@ mod tests {
         #[test]
         fn composite_with_a_scissor_smaller_than_the_canvas_still_scales_correctly_inside_it() {
             let host = host(8, 8);
-            let mut compositor = DisabledLayerCompositor::new(
-                host.device(),
-                host.format(),
-                8,
-                8,
-                1,
-                &noop_clip_mask(host.device()).0,
-            );
+            let mut compositor =
+                DisabledLayerCompositor::new(host.device(), host.format(), 8, 8, 1);
             let (layer_view, _) = compositor.layer_views(host.device());
             clear_view(
                 host.device(),
@@ -941,7 +904,6 @@ mod tests {
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                         label: Some("disabled_layer scissor test composite encoder"),
                     });
-            let (_layout, mask_bind_group) = noop_clip_mask(host.device());
             // Scissor only the top-left 4x4 quadrant of the 8x8 canvas.
             compositor.composite(
                 host.device(),
@@ -951,7 +913,6 @@ mod tests {
                 None,
                 0.5,
                 (0, 0, 4, 4),
-                &mask_bind_group,
             );
             host.queue().submit(Some(encoder.finish()));
 
@@ -964,6 +925,199 @@ mod tests {
                  alpha (0.2) by the opacity factor (0.5) to ~{expected_alpha} \
                  — got alpha {}",
                 pixel[3]
+            );
+        }
+
+        /// #558 vibrancy review round 15, Finding 2: a disabled control
+        /// crossing a rounded `ScrollArea` clip must keep its antialiased
+        /// edge, scaled by exactly the group-opacity factor — not
+        /// discarded outright (the original bug: a hard `discard` on the
+        /// pixel *center* alone) and not *squared* either (this fix's
+        /// own first, wrong attempt: a composite-level fractional-
+        /// coverage ramp re-applied on top of a boundary pixel that
+        /// already carried the children's own fractional coverage,
+        /// baked into `layer_tex` while they drew — see
+        /// `disabled_layer.wgsl`'s own doc for why the composite applies
+        /// no clip of its own at all now).
+        ///
+        /// Renders the *same* rounded-clip-plus-quad scene twice through
+        /// the real production clip-mask pipeline
+        /// (`render::embedded::EmbeddedRenderer::render_into`, the exact
+        /// mechanism `capture.rs`'s own clip-mask tests use, and the only
+        /// one that can run headless — `EmbeddedRenderer` has no
+        /// disabled-layer support of its own, so it is only ever used
+        /// here to produce a realistic *child* draw, never to exercise
+        /// `PushLayer` itself):
+        ///
+        /// - once straight into the real target (`enabled`) — the
+        ///   boundary pixel's own alpha here *is* the children's real,
+        ///   already-correct fractional clip coverage, whatever it
+        ///   numerically is;
+        /// - once into the layer's own scratch texture, then through
+        ///   this module's real `DisabledLayerCompositor::composite` at
+        ///   `DISABLED_CSS_ALPHA_FACTOR` opacity (`disabled`).
+        ///
+        /// `disabled`'s boundary alpha must land on `enabled`'s own
+        /// boundary alpha times `DISABLED_CSS_ALPHA_FACTOR` — not on
+        /// `0` (old discard) and not on `enabled² × factor` (this fix's
+        /// own first, wrong attempt) — without this test ever needing to
+        /// hand-derive what the real coverage ramp's numeric value is.
+        #[test]
+        fn composite_preserves_the_childrens_own_fractional_clip_coverage_exactly_once() {
+            use crate::components::DISABLED_CSS_ALPHA_FACTOR;
+            use crate::render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
+            use crate::types::{Color, CornerRadii, Point, Primitive, Quad, Rect, Scene, Size};
+            use mikui_text::BitmapTextSystem;
+
+            const SIZE: u32 = 8;
+            let host = host(SIZE, SIZE);
+            let text_system = BitmapTextSystem::new();
+            let mut embedded =
+                EmbeddedRenderer::new(host.device(), host.format(), EmbeddedColorSpace::Linear);
+
+            // A rounded clip (`[1,7]×[1,7]`, corner radius `2`) around an
+            // opaque white quad covering the whole canvas — the clip is
+            // the only source of any fractional edge here. Pixel `(1,1)`
+            // (center `(1.5, 1.5)`) sits right at this clip's own
+            // top-left arc, carrying genuine partial coverage; `(4,4)`
+            // sits deep inside it (full coverage); `(0,0)` sits well
+            // outside it (zero coverage) — three fixed sample points,
+            // reused unchanged across both renders below.
+            let mut scene = Scene::new(Size::new(SIZE as f32, SIZE as f32));
+            scene.push_clip_rounded(
+                Rect::new(Point::new(1.0, 1.0), Size::new(6.0, 6.0)),
+                CornerRadii::all(2.0),
+            );
+            scene.push(Primitive::Quad(Quad {
+                rect: Rect::new(Point::new(0.0, 0.0), Size::new(SIZE as f32, SIZE as f32)),
+                fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            }));
+            scene.pop_clip();
+
+            // `enabled`: the children's own real, uncomposited coverage.
+            let mut enabled_encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("disabled_layer enabled-reference encoder"),
+                    });
+            clear_view(
+                host.device(),
+                host.queue(),
+                host.view(),
+                wgpu::Color::TRANSPARENT,
+            );
+            embedded.render_into(
+                host.device(),
+                host.queue(),
+                &mut enabled_encoder,
+                host.view(),
+                (SIZE, SIZE),
+                &scene,
+                &text_system,
+            );
+            host.queue().submit(Some(enabled_encoder.finish()));
+            let enabled_rgba = host.read_rgba().expect("readback must succeed");
+            let enabled_boundary = pixel_at(&enabled_rgba, SIZE, 1, 1)[3];
+            let enabled_inside = pixel_at(&enabled_rgba, SIZE, 4, 4)[3];
+            let enabled_outside = pixel_at(&enabled_rgba, SIZE, 0, 0)[3];
+            assert!(
+                enabled_outside == 0 && enabled_inside > 250,
+                "sanity check on the reference render itself: (0,0) must be \
+                 fully clipped away and (4,4) fully covered, or the \
+                 boundary pixel (1,1) chosen below isn't actually at the \
+                 clip's own AA edge — got outside={enabled_outside}, \
+                 inside={enabled_inside}"
+            );
+            assert!(
+                enabled_boundary > 0 && enabled_boundary < 250,
+                "the boundary pixel (1,1) must carry genuine partial \
+                 coverage in the reference render for this test to mean \
+                 anything — got alpha {enabled_boundary}"
+            );
+
+            // `disabled`: the exact same children, drawn into the
+            // layer's own scratch texture, then composited back at
+            // `DISABLED_CSS_ALPHA_FACTOR`.
+            let mut compositor =
+                DisabledLayerCompositor::new(host.device(), host.format(), SIZE, SIZE, 1);
+            let (layer_view, _) = compositor.layer_views(host.device());
+            clear_view(
+                host.device(),
+                host.queue(),
+                layer_view,
+                wgpu::Color::TRANSPARENT,
+            );
+            let mut layer_encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("disabled_layer layer-fill encoder"),
+                    });
+            embedded.render_into(
+                host.device(),
+                host.queue(),
+                &mut layer_encoder,
+                layer_view,
+                (SIZE, SIZE),
+                &scene,
+                &text_system,
+            );
+            host.queue().submit(Some(layer_encoder.finish()));
+
+            clear_view(
+                host.device(),
+                host.queue(),
+                host.view(),
+                wgpu::Color::TRANSPARENT,
+            );
+            let mut composite_encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("disabled_layer composite encoder"),
+                    });
+            compositor.composite(
+                host.device(),
+                &mut composite_encoder,
+                host.texture(),
+                host.view(),
+                None,
+                DISABLED_CSS_ALPHA_FACTOR,
+                (0, 0, SIZE, SIZE),
+            );
+            host.queue().submit(Some(composite_encoder.finish()));
+
+            let disabled_rgba = host.read_rgba().expect("readback must succeed");
+            let disabled_boundary = pixel_at(&disabled_rgba, SIZE, 1, 1)[3] as f32;
+
+            let expected = enabled_boundary as f32 * DISABLED_CSS_ALPHA_FACTOR;
+            let double_applied =
+                (enabled_boundary as f32 / 255.0).powi(2) * DISABLED_CSS_ALPHA_FACTOR * 255.0;
+            // If the sample pixel's own real coverage happened to land too
+            // close to full (near `enabled_boundary == 255`), `expected`
+            // and `double_applied` converge — `k` and `k²` are nearly
+            // equal near `k == 1` — and the assertion below could pass
+            // "by accident" even against the old, double-applying bug,
+            // without ever actually distinguishing the two. Pin that this
+            // sample point still discriminates them before trusting the
+            // main assertion's result at all.
+            assert!(
+                (expected - double_applied).abs() > 6.0,
+                "boundary pixel (1,1)'s own real coverage ({enabled_boundary}) is too close to \
+                 full for `expected` ({expected:.1}) and `double_applied` ({double_applied:.1}) \
+                 to be distinguishable at this tolerance — this sample point can no longer tell \
+                 a correct single-application result apart from the old double-application bug; \
+                 move the sample pixel rather than loosening this check"
+            );
+            assert!(
+                (disabled_boundary - expected).abs() <= 3.0,
+                "the boundary pixel must land on the children's own real \
+                 coverage ({enabled_boundary}) times DISABLED_CSS_ALPHA_FACTOR \
+                 ({DISABLED_CSS_ALPHA_FACTOR}) ≈ {expected:.1} — got \
+                 {disabled_boundary} (0.0 would mean the old discard \
+                 reappeared; ≈{double_applied:.1} would mean the clip's \
+                 own coverage got applied twice, once by the children and \
+                 once again by the composite)"
             );
         }
     }
