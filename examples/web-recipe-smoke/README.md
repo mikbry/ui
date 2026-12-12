@@ -368,3 +368,10 @@ prints and retains the compiled fixture directory. Open `tailwind.html`,
 `FAIL: Error: Card border survives base reset`. These pages work with `file://`
 and require no server or network. Remove the printed temporary directory after
 inspection. Compilation alone is not a passing browser regression check.
+
+## DOM worker ingress (#272)
+
+The separate [`worker-ingress.html`](worker-ingress.html) proves real Web
+Worker delivery through an owner-thread latest-value queue into a mounted
+Rust tree and its plain-text DOM output. See [the contract, lifecycle and
+trusted browser checks](WORKER-INGRESS.md) for reproduction and limits.
