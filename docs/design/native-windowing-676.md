@@ -17,6 +17,7 @@ This document uses public upstream sources and this checkout only.
 | [`wgpu/src/input_router.rs`](../../crates/wgpu/src/input_router.rs), [ADR 0011](../architecture/0011-input-routing-contract.md) | Preserve `Routed`, press/repeat/release ownership, gesture capture, modal priority and focus-loss cancellation when adapting native events |
 | [`core/src/headless/text_edit.rs`](../../crates/core/src/headless/text_edit.rs), [`textarea.rs`](../../crates/core/src/headless/textarea.rs) | Existing UTF-8 edit/preedit models are reusable; they do not establish native session provenance |
 | [`macos_embedded_titlebar.rs`](../../crates/wgpu/tests/macos_embedded_titlebar.rs) | Existing structural test verifies native buttons/content layout on arm64; Intel takes a no-op path, so its successful exit is not Intel evidence |
+| [`appkit-surface-probe --text-smoke`](../../examples/appkit-surface-probe/README.md) | Bounded handwritten NSTextInputClient callbacks, immutable native session receivers, UTF-16/UTF-8 conversion, synthetic responder/commit/cancel/teardown and single-caret screen geometry; does not establish physical IME or production integration |
 
 At this revision the standalone shell has no `WindowEvent::Ime` dispatch;
 the headless edit model must not be mistaken for completed native IME wiring.
