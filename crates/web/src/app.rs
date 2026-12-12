@@ -20,6 +20,24 @@ pub enum ContrastMode {
     High,
 }
 
+/// Document preference for explicitly opted-in decorative DOM text.
+///
+/// Install [`crate::PLAIN_FONT_CSS`], put `mikui-font-scope` on the owning
+/// application container and `mikui-font-decorative` on its text/control
+/// leaves. `Plain` uses `--mikui-plain-font-family` (system sans by default).
+/// Unmarked content and other renderers retain their authored fonts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FontMode {
+    #[default]
+    Authored,
+    Plain,
+}
+
+struct DocumentFont {
+    document: web_sys::Document,
+    mode: Rc<Cell<FontMode>>,
+}
+
 struct DocumentContrast {
     document: web_sys::Document,
     mode: Rc<Cell<ContrastMode>>,
@@ -29,6 +47,34 @@ thread_local! {
     // Contrast paints the whole document, so a mount must never keep a stale
     // copy. Retain the selection even after all apps drop or storage fails.
     static DOCUMENT_CONTRAST: RefCell<Option<DocumentContrast>> = const { RefCell::new(None) };
+    static DOCUMENT_FONT: RefCell<Option<DocumentFont>> = const { RefCell::new(None) };
+}
+
+fn document_font_preference() -> Rc<Cell<FontMode>> {
+    DOCUMENT_FONT.with(|preference| {
+        let document = crate::utils::document();
+        let mut preference = preference.borrow_mut();
+        if let Some(active) = preference.as_ref() {
+            if active.document == document {
+                return active.mode.clone();
+            }
+        }
+        let stored = crate::utils::window()
+            .local_storage()
+            .ok()
+            .flatten()
+            .and_then(|storage| storage.get_item("mikui-font-mode").ok().flatten());
+        let mode = Rc::new(Cell::new(if stored.as_deref() == Some("plain") {
+            FontMode::Plain
+        } else {
+            FontMode::Authored
+        }));
+        *preference = Some(DocumentFont {
+            document,
+            mode: mode.clone(),
+        });
+        mode
+    })
 }
 
 fn document_contrast_preference() -> Rc<Cell<ContrastMode>> {
@@ -66,6 +112,7 @@ pub struct WebApp {
     color_theme: ColorTheme,
     cached_theme_class: Option<String>,
     contrast_mode: Rc<Cell<ContrastMode>>,
+    font_mode: Rc<Cell<FontMode>>,
 }
 
 impl WebApp {
@@ -89,6 +136,7 @@ impl WebApp {
             color_theme,
             cached_theme_class,
             contrast_mode: document_contrast_preference(),
+            font_mode: document_font_preference(),
         };
 
         // Load saved theme preferences
@@ -144,6 +192,36 @@ impl WebApp {
         self.contrast_mode.get()
     }
 
+    /// Selects and persists the shared document font preference. CSS reflows
+    /// existing nodes without remounting them or replacing focus/action targets.
+    /// Storage failures still retain the selection across mounts in memory.
+    pub fn set_font_mode(&mut self, mode: FontMode) -> Result<(), JsValue> {
+        self.font_mode.set(mode);
+        if let Ok(Some(storage)) = crate::utils::window().local_storage() {
+            let _ = storage.set_item(
+                "mikui-font-mode",
+                match mode {
+                    FontMode::Authored => "authored",
+                    FontMode::Plain => "plain",
+                },
+            );
+        }
+        self.apply_font_preference()
+    }
+
+    pub fn get_font_mode(&self) -> FontMode {
+        self.font_mode.get()
+    }
+
+    fn apply_font_preference(&self) -> Result<(), JsValue> {
+        let html = crate::utils::document()
+            .document_element()
+            .ok_or_else(|| JsValue::from_str("No html element found"))?;
+        html.class_list()
+            .toggle_with_force("mikui-plain-font", self.get_font_mode() == FontMode::Plain)?;
+        Ok(())
+    }
+
     fn apply_theme(&self) -> Result<(), JsValue> {
         use crate::utils::document;
         let document = document();
@@ -196,7 +274,7 @@ impl WebApp {
             }
         }
 
-        Ok(())
+        self.apply_font_preference()
     }
 
     fn is_system_dark_mode(&self) -> bool {

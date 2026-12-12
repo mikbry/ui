@@ -245,3 +245,57 @@ recipes and other backends require their own measurements. This is one
 application-level DOM path, not a screen-reader or all-components acceptance
 claim. #179's native UI-scale setting is unchanged; the browser fixture
 separately verifies host CSS zoom at 1×, 1.5× and 2×.
+
+### Selectable application plain font (#204)
+
+Install [`plain-font.css`](plain-font.css), exported as `PLAIN_FONT_CSS`, after
+application font rules. Put `mikui-font-scope` on the owning application
+container, and `mikui-font-decorative` on each decorative **leaf** Text,
+Button or TextField. Only those leaves participate; keep icons, code, HUDs and
+independently owned content unmarked. This recipe does not change font sizes,
+weights, styles, line heights or existing defaults.
+
+```rust,no_run
+use mikui_web::{FontMode, Mikui};
+use mikui_core::components::{Button, Card, Text};
+let ui = Mikui::new()?;
+let app = ui.app(); // Capture the real settings owner before run consumes ui.
+ui.child(Card::new().class("mikui-font-scope")
+    .child(Text::new("Decorative heading").class("mikui-font-decorative"))
+    .child(Button::new("Use plain font").on_press(move || {
+        let mut app = app.borrow_mut();
+        let next = if app.get_font_mode() == FontMode::Plain {
+            FontMode::Authored
+        } else {
+            FontMode::Plain
+        };
+        app.set_font_mode(next).unwrap();
+    })))
+    .run()?;
+# Ok::<(), wasm_bindgen::JsValue>(())
+```
+
+`WebApp::set_font_mode(Plain)` selects system sans-serif; `Authored` restores
+the application's original cascade. Optionally set `--mikui-plain-font-family`
+on the scope to a registered body stack ending in `system-ui, sans-serif`.
+The browser handles unavailable faces and missing glyphs through that stack.
+The recipe intentionally replaces only family; author bold/italic semantics
+remain. Consumers must avoid fixed heights or clipping that assume their
+original font metrics, and update any separately cached geometry themselves.
+
+The `mikui-font-mode` local-storage key stores `authored`/`plain`. Missing or
+unknown values start in Authored. The live document selection is shared by
+all `WebApp` instances, survives their drop/remount and cannot be overwritten
+by a stale peer's mount or theme change. Reload reads storage again. Storage
+failure still permits in-memory switching; it cannot promise persistence
+through reload when writes are denied. Tabs do not synchronize live changes.
+
+A class on `<html>` selects the optional recipe, but only marked leaves in
+opted-in containers change. Browsers reflow existing DOM nodes with the same
+resolved fonts used for paint; focus, input selection and action handlers do
+not require remounting. This covers ordinary flowing DOM content; canvas,
+workers, windowed collection metric caches and live DOM reorder changes are
+outside the contract. See the [Chrome evidence](../../docs/reports/plain-font-204/README.md)
+for narrow layout, 2× host CSS zoom, actual painted fonts, hit/focus, field state,
+mount/reload and unavailable storage measurements. This advances one #204
+acceptance case and does not close its native or screen-reader work.

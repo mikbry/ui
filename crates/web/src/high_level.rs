@@ -54,6 +54,12 @@ impl Mikui {
         self
     }
 
+    /// Application settings owner. Capture a clone before `run`/`mount` to
+    /// change document preferences from a control callback without remounting.
+    pub fn app(&self) -> Rc<RefCell<WebApp>> {
+        self.app.clone()
+    }
+
     /// Register a custom component for the web renderer. The Sprint 4 minimum
     /// has no built-in custom components; user code may still plug in its
     /// own via the runtime's `NodeKind::Custom` extension slot.

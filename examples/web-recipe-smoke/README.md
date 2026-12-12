@@ -1,5 +1,29 @@
 # Public web recipe browser smoke
 
+## Selectable application plain font (#204)
+
+[`plain-font.html`](plain-font.html) uses the normal `Mikui` entry point and
+its `app()` settings handle. A visible Button switches marked decorative
+Text/Button/TextField leaves inside the opted-in Card between the registered
+CFF serif test face and system body sans. The face is an existing licensed
+[fixture](../../crates/text/tests/fixtures/cff/PROVENANCE.md); it is not installed
+as a default font. Unmarked body/HUD samples and a marked sample outside the
+owning scope retain their fonts.
+
+```sh
+CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 wasm-pack build examples/web-recipe-smoke --target web --out-dir ../../target/plain-font-pkg --dev -- --locked
+node examples/web-recipe-smoke/check-plain-font.mjs
+```
+
+Set `CHROME_BIN` if needed and `CHROME_EXTRA_ARGS` for host launch arguments.
+`--serve` prints a loopback URL for interactive inspection. The dependency-free
+Node 22+ probe records actual Chrome platform fonts, wrapping, target identity,
+trusted pointer/keyboard activation, focus, editable value/selection, narrow and
+large-scale reflow, peer mounts, reload, malformed/denied storage, unavailable
+body face fallback and a missing-recipe negative control. Measurements and
+screenshots go to `target/plain-font-probe`; see the
+[retained report](../../docs/reports/plain-font-204/README.md).
+
 ## Selectable application contrast (#204)
 
 [`contrast.html`](contrast.html) renders real toolkit Card, Button, TextField

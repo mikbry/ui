@@ -58,6 +58,10 @@ pub const DEFAULT_COMPONENT_CSS: &str = include_str!("../styles.css");
 /// No rules apply until that preference is selected.
 pub const HIGH_CONTRAST_CSS: &str = include_str!("../high-contrast.css");
 
+/// Optional font-role recipe. Only opted-in decorative leaves inside an
+/// application font scope change when [`FontMode::Plain`] is selected.
+pub const PLAIN_FONT_CSS: &str = include_str!("../plain-font.css");
+
 pub mod app;
 #[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 pub mod canvas;
@@ -79,7 +83,7 @@ pub mod toast;
 pub mod tooltip;
 pub mod utils;
 
-pub use app::{ContrastMode, WebApp};
+pub use app::{ContrastMode, FontMode, WebApp};
 pub use components::{WebButton, WebToggle};
 pub use high_level::Mikui;
 pub use live_update::{DomKeyedChildren, DomMount, DomReorderLevel, DomUpdateError};
