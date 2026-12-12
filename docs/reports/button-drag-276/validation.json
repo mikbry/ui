@@ -1,0 +1,264 @@
+{
+  "checks": [
+    {
+      "name": "fmt",
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "workspace-test",
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--locked",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "workspace-build",
+      "command": [
+        "cargo",
+        "build",
+        "--workspace",
+        "--locked",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "workspace-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--locked",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "console-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "console-showcase"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "console-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "console-showcase"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "console-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "console-showcase",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "web-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "web-showcase"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "web-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "web-showcase"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "web-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "web-showcase",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "native-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "native-showcase"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "native-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "native-showcase"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "native-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "native-showcase",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "mikui-py-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-py"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "mikui-py-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "mikui-py"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "mikui-py-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-py",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "wgpu-no-default-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "python-embedded",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-py",
+        "--no-default-features",
+        "--features",
+        "parity-test,console"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "javascript-syntax",
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/measure-button-drag.mjs"
+      ],
+      "exitCode": 0
+    }
+  ],
+  "existingWalkerTests": [
+    "armed_but_not_hovered_still_uses_active_fill",
+    "armed_button_keeps_a_hover_override_while_pressed"
+  ]
+}
