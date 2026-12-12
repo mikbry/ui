@@ -12,7 +12,7 @@ use bevy::render::renderer::{RenderContext, RenderQueue, ViewQuery};
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::render::view::ViewTarget;
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
-use bevy::window::{ExitCondition, PrimaryWindow, WindowEvent};
+use bevy::window::{ExitCondition, PrimaryWindow, RawHandleWrapper, WindowEvent};
 use bevy::winit::WinitPlugin;
 use mikui_text::CompositeTextSystem;
 use mikui_wgpu::{EmbeddedColorSpace, EmbeddedRenderer, Point, Size, WgpuTheme};
@@ -44,23 +44,52 @@ impl Default for Hud {
     }
 }
 
-/// Seed the HUD with the geometry the window was spawned with, before any
+/// The primary window's geometry at the moment the platform window was
+/// created: logical size and display scale. Bevy's winit runner applies the
+/// native resize / scale events of the first batch to the `Window` *before*
+/// the first `app.update()`, so `Startup` can no longer see this geometry on
+/// the window itself; it is captured by an observer at creation instead.
+#[derive(Resource, Default)]
+struct SpawnGeometry(Option<(Size, f32)>);
+
+/// Record the primary window's geometry when `C` is added to it. Registered
+/// for [`RawHandleWrapper`], which `create_windows` inserts right after the
+/// platform window exists and before any native event is delivered.
+fn capture_spawn_geometry<C: Component>(
+    added: On<Add<C>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut spawn: ResMut<SpawnGeometry>,
+) {
+    if spawn.0.is_some() {
+        return;
+    }
+    if let Ok(w) = windows.get(added.entity) {
+        spawn.0 = Some((Size::new(w.width(), w.height()), w.scale_factor()));
+    }
+}
+
+/// Seed the HUD with the geometry the window was created with, before any
 /// window event is replayed: events of the first frame (a click, then a
 /// resize or scale change) resolve against it, never against the window's
-/// already-final state.
+/// already-final state. Falls back to the window's current state when no
+/// creation geometry was captured (no platform window event loop).
 fn seed_hud(
     mut hud: ResMut<Hud>,
+    spawn: Res<SpawnGeometry>,
     windows: Query<&Window, With<PrimaryWindow>>,
     smoke: Option<Res<SmokeTarget>>,
 ) {
     let offscreen = smoke.is_some().then_some(SMOKE_SIZE);
     let window = windows.single().ok();
-    if let Some(viewport) =
-        resolve_viewport(window.map(|w| Size::new(w.width(), w.height())), offscreen)
-    {
+    let seed = spawn.0.or_else(|| {
+        let viewport =
+            resolve_viewport(window.map(|w| Size::new(w.width(), w.height())), offscreen)?;
+        Some((viewport, window.map_or(1.0, |w| w.scale_factor())))
+    });
+    if let Some((viewport, scale)) = seed {
         hud.viewport = viewport;
-        hud.scale = window.map_or(1.0, |w| w.scale_factor());
-        hud.state.scale = hud.scale;
+        hud.scale = scale;
+        hud.state.scale = scale;
     }
 }
 
@@ -97,7 +126,9 @@ pub fn run() -> std::process::ExitCode {
         }));
     }
     app.init_resource::<Hud>()
+        .init_resource::<SpawnGeometry>()
         .init_resource::<CaptureResult>()
+        .add_observer(capture_spawn_geometry::<RawHandleWrapper>)
         .add_systems(Startup, (setup_scene, seed_hud.after(setup_scene)))
         .add_systems(Update, (hud_input, animate_scene).chain())
         .add_systems(Update, screenshot_smoke);
@@ -495,10 +526,14 @@ mod tests {
         );
     }
 
-    /// Spawn a primary window of `spawned` (physical px, scale), run Startup
-    /// (seeding the HUD), then move the window to `end` and run `hud_input`
-    /// once over `events` sent as one batch — what the first frame looks like
-    /// when events arrive after the window already changed.
+    /// Stand-in for the component `create_windows` inserts at creation.
+    #[derive(Component)]
+    struct Created;
+
+    /// Spawn a primary window of `spawned` (physical px, scale), mark it
+    /// created, then — before the very first update — move the window to `end`
+    /// and send `events` as one batch, as Bevy's winit runner does. The single
+    /// `app.update()` runs Startup (seeding the HUD) and `hud_input` together.
     fn run_hud_input(
         spawned: ((u32, u32), f32),
         end: ((u32, u32), f32),
@@ -514,10 +549,12 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .add_message::<WindowEvent>()
             .init_resource::<Hud>()
+            .init_resource::<SpawnGeometry>()
+            .add_observer(capture_spawn_geometry::<Created>)
             .add_systems(Startup, seed_hud)
             .add_systems(Update, hud_input);
         let entity = app.world_mut().spawn((window(spawned), PrimaryWindow)).id();
-        app.update();
+        app.world_mut().entity_mut(entity).insert(Created);
         *app.world_mut().get_mut::<Window>(entity).unwrap() = window(end);
         for e in events {
             app.world_mut().write_message(e);
@@ -622,6 +659,32 @@ mod tests {
         assert_eq!(hud.state.pointer, Some(target));
         assert!(hud.state.dimmed);
         assert_eq!(hud.scale, 1.0);
+    }
+
+    #[test]
+    fn spawn_geometry_is_captured_once_for_the_primary_window_only() {
+        let mut app = App::new();
+        app.init_resource::<SpawnGeometry>()
+            .add_observer(capture_spawn_geometry::<Created>);
+        let secondary = app.world_mut().spawn(Window::default()).id();
+        app.world_mut().entity_mut(secondary).insert(Created);
+        assert!(app.world().resource::<SpawnGeometry>().0.is_none());
+        let primary = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        app.world_mut().entity_mut(primary).insert(Created);
+        let first = app.world().resource::<SpawnGeometry>().0;
+        assert_eq!(first.map(|g| g.0), Some(Size::new(1280.0, 720.0)));
+        app.world_mut()
+            .get_mut::<Window>(primary)
+            .unwrap()
+            .resolution = bevy::window::WindowResolution::new(800, 600);
+        app.world_mut()
+            .entity_mut(primary)
+            .remove::<Created>()
+            .insert(Created);
+        assert_eq!(app.world().resource::<SpawnGeometry>().0, first);
     }
 
     #[test]
