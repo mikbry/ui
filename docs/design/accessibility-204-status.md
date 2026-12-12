@@ -10,6 +10,13 @@ adds registered-face selection/restoration for an owned WGPU app.
 Native attachment and hardware screen-reader acceptance remain open; these
 font recipes do not close #204.
 
+The [opt-in native contrast slice](../reports/native-contrast-204/README.md)
+adds an owner-thread WGPU preference using the shipped DOM semantic colors,
+with real Metal readback at default/nondefault UI scale. It preserves
+unconfigured defaults and restores custom themes. Its explicit control/state
+inventory is narrower than #204's complete P0-screen acceptance, and it does
+not implement or enable #605 or change #281 chrome.
+
 ## Decision and baseline
 
 Audit dated 2026-12-12 against public main

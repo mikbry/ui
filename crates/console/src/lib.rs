@@ -33,6 +33,7 @@
 //! [`mikui_wgpu`]: https://docs.rs/mikui-wgpu
 
 pub mod app;
+pub mod calendar;
 pub mod carousel;
 pub mod components;
 pub mod high_level;
@@ -45,6 +46,7 @@ pub mod renderer;
 pub mod sheet;
 
 pub use app::ConsoleApp;
+pub use calendar::{CalendarFocus, ConsoleCalendar};
 pub use carousel::{CarouselFocus, CarouselKeyOutcome, CarouselLine, ConsoleCarousel};
 pub use components::{ConsoleButton, Line};
 pub use high_level::Mikui;

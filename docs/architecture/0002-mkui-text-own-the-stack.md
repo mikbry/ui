@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted (Sprint 2, 2026-05-22). Amended for static CFF decoding in #223.
+Accepted (Sprint 2, 2026-05-22). Amended for static CFF decoding in #223
+and the bounded opt-in CPU shaping experiment for #302 (2026-12-12).
 
 ## Context
 
@@ -49,6 +50,16 @@ character map. The adapter returns unhinted quadratic outlines to the same
 pipeline as TrueType. SFNT metadata, kerning, font selection, layout, and
 rasterization remain owned by mikui.
 
+The `mikui-text/opentype-shaping` feature permits **HarfRust 0.16.2** only
+behind the standalone `shaping::opentype::shape_latin_span` adapter. This is
+an explicitly requested exception for independent, unwrapped Latin spans,
+not a change to `TextSystem` or renderer defaults. mikui retains registry
+identity, candidate order, whole-span fallback, source mapping, metric
+validation, outline validation and placement. No engine types escape the
+adapter. Script/language, variations, features, bidi, break safety and final
+run integration need separate contracts before expanding its scope.
+See the [dependency/target audit and evidence](../reports/302-opentype-shaping.md).
+
 ## Consequences
 
 - `mkui-text` stays small and reviewable. The round-2 external review named it
@@ -62,7 +73,8 @@ rasterization remain owned by mikui.
 - Build-time and binary size stay bounded — no ~2 MB binary delta from a
   text-stack pull.
 - Release cadence is owned. mkui-text does not block on Linebender or pop-os
-  release schedules for shaping or layout updates.
+  release schedules for default layout updates. The opt-in experiment pins
+  its engine exactly and needs explicit dependency and oracle review to upgrade.
 
 ## Alternatives considered
 

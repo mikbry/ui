@@ -1767,6 +1767,43 @@ pub fn walk_app_tree(
         .map(|(output, _stats)| output)
 }
 
+/// Owned geometry and host focus from a single render walk.
+///
+/// `layout` is the exact post-scroll layout used to paint this walk, before
+/// render transforms and clipping. It is not screen/DPI-correct geometry.
+/// `focused_node` is the caller's current focus supplied in `WalkOptions`,
+/// never a focus-order guess. The host must keep this paired with the same
+/// tree/window and fence retained requests when publishing another generation.
+#[derive(Debug)]
+pub struct WalkSnapshot {
+    pub layout: mikui_layout::LayoutResult,
+    pub focused_node: Option<NodeId>,
+}
+
+/// Opt-in snapshot sibling of [`walk_app_tree`]. Moves out the existing
+/// post-layout result; performs no second layout pass and adds no adapter.
+/// Consume it with the same `tree` before allowing tree/focus mutations.
+pub fn walk_app_tree_with_snapshot(
+    tree: &AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+) -> Result<(WalkOutput, WalkSnapshot), MikuiError> {
+    let mut snapshot = None;
+    let (output, _) = walk_app_tree_inner_with_snapshot(
+        WalkTree::Read(tree),
+        registry,
+        options,
+        None,
+        false,
+        None,
+        Some(&mut snapshot),
+    )?;
+    Ok((
+        output,
+        snapshot.expect("successful walk captures its layout"),
+    ))
+}
+
 /// Incremental sibling of [`walk_app_tree`] (#229): same output, but a
 /// built-in (`View`/`Text`/`Button`) subtree whose
 /// [`AppTree::subtree_revision`] hasn't moved since `cache` last captured
@@ -2317,6 +2354,26 @@ fn walk_app_tree_inner(
     supports_disabled_layers: bool,
     preedit: Option<PreeditPaint<'_>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_inner_with_snapshot(
+        source,
+        registry,
+        options,
+        cache,
+        supports_disabled_layers,
+        preedit,
+        None,
+    )
+}
+
+fn walk_app_tree_inner_with_snapshot(
+    source: WalkTree<'_>,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    cache: Option<&mut WalkCache>,
+    supports_disabled_layers: bool,
+    preedit: Option<PreeditPaint<'_>>,
+    snapshot: Option<&mut Option<WalkSnapshot>>,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
     let mut scene = Scene::new(options.viewport);
     let mut hit_tests: Vec<HitTestEntry> = Vec::new();
     let mut layouts: Vec<NodeLayout> = Vec::new();
@@ -2479,6 +2536,13 @@ fn walk_app_tree_inner(
             }
             result?;
         }
+    }
+
+    if let Some(snapshot) = snapshot {
+        *snapshot = Some(WalkSnapshot {
+            layout: layout_result,
+            focused_node: options.focused_node,
+        });
     }
 
     Ok((
@@ -10816,10 +10880,16 @@ mod tests {
                 .iter()
                 .filter_map(|p| match p {
                     Primitive::Quad(q) if q.fill == style.highlight_fill => Some(q.rect.origin.x),
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path)
+                        if path.fill_color == Some(style.highlight_fill) =>
+                    {
+                        Some(path.origin_px[0])
+                    }
                     _ => None,
                 })
                 .next()
-                .expect("highlight quad present")
+                .expect("highlight chrome present")
         };
 
         let (out_0, _) =

@@ -30,6 +30,12 @@ use crate::theme::WgpuTheme;
 use crate::types::{Scene, Size};
 use mikui_core::theme::ThemeMode;
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "app_contrast.rs"]
+mod contrast;
+#[cfg(not(target_arch = "wasm32"))]
+pub use contrast::{ContrastMode, ContrastPreference};
+
 #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
 #[path = "app_plain_font.rs"]
 mod plain_font;
@@ -146,6 +152,8 @@ pub struct WgpuApp {
     slug_font_id_medium: Option<FontId>,
     #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
     plain_font: Option<plain_font::Selection>,
+    #[cfg(not(target_arch = "wasm32"))]
+    contrast: Option<contrast::Selection>,
     theme: WgpuTheme,
     /// Which [`ThemeMode`] [`WgpuApp::theme`] is currently tracking (#555).
     /// `Light`/`Dark` are pinned — nothing but an explicit
@@ -864,6 +872,8 @@ impl WgpuApp {
             slug_font_id_medium: None,
             #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
             plain_font: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            contrast: None,
             theme: WgpuTheme::default(),
             // #555: light-first, matching `WgpuTheme::default()`'s own
             // light preset (#549/#550) — `System` is an explicit opt-in
@@ -1122,6 +1132,7 @@ impl WgpuApp {
         }
     }
 
+    /// Effective theme, including the native opt-in contrast overlay when enabled.
     pub fn theme(&self) -> &WgpuTheme {
         &self.theme
     }
@@ -1137,6 +1148,17 @@ impl WgpuApp {
     /// next walk — a theme swap is not itself a tree mutation, so without
     /// this it would silently not redraw (#177).
     fn apply_theme(&mut self, theme: WgpuTheme) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let theme = if let Some(selection) = self.contrast.as_mut() {
+            selection.authored = theme;
+            selection.resolve()
+        } else {
+            theme
+        };
+        self.apply_resolved_theme(theme);
+    }
+
+    fn apply_resolved_theme(&mut self, theme: WgpuTheme) {
         if self.theme == theme {
             return;
         }
@@ -1213,9 +1235,10 @@ impl WgpuApp {
             .map(|theme| theme == Theme::Dark)
     }
 
-    /// Swap the active theme. Goes through `WgpuApp::apply_theme` for
+    /// Swap the authored theme (beneath any native contrast overlay).
+    /// Goes through `WgpuApp::apply_theme` for
     /// the actual swap, then pins [`WgpuApp::theme_mode`] to whichever of
-    /// `Light`/`Dark` the resulting [`WgpuApp::theme`] matches (`Light`
+    /// `Light`/`Dark` the supplied theme matches (`Light`
     /// for any theme that isn't literally [`WgpuTheme::dark`] — `ThemeMode`
     /// has no "custom palette" variant of its own, so an arbitrary
     /// non-preset theme is tracked as `Light` the same way `toggle_theme`
@@ -1224,8 +1247,9 @@ impl WgpuApp {
     /// own explicit-choice-wins contract (#555) — see [`WgpuApp::theme_mode`]'s
     /// own doc.
     pub fn set_theme(&mut self, theme: WgpuTheme) {
+        let dark = theme == WgpuTheme::dark();
         self.apply_theme(theme);
-        self.theme_mode = if self.theme == WgpuTheme::dark() {
+        self.theme_mode = if dark {
             ThemeMode::Dark
         } else {
             ThemeMode::Light
@@ -1241,9 +1265,14 @@ impl WgpuApp {
     /// contract. If some *other* custom theme is currently active (neither
     /// preset), this picks `WgpuTheme::dark()` — the same "not currently
     /// dark, so go dark" rule applied to every other non-dark starting
-    /// point.
+    /// point. With native contrast enabled, toggles the underlying authored
+    /// palette while preserving the contrast preference.
     pub fn toggle_theme(&mut self) {
-        let next = if self.theme == WgpuTheme::dark() {
+        #[cfg(not(target_arch = "wasm32"))]
+        let authored = self.contrast.as_ref().map_or(self.theme, |s| s.authored);
+        #[cfg(target_arch = "wasm32")]
+        let authored = self.theme;
+        let next = if authored == WgpuTheme::dark() {
             WgpuTheme::default()
         } else {
             WgpuTheme::dark()
@@ -1578,6 +1607,7 @@ impl WgpuApp {
     fn try_rebuild_scene_from_tree(&mut self) -> bool {
         #[cfg(feature = "slug")]
         self.apply_font_preference();
+        self.apply_contrast_preference();
         if self.core.is_none() || self.registry.is_none() {
             return false;
         }
@@ -1910,6 +1940,7 @@ impl WgpuApp {
     pub fn update_frame(&mut self) -> bool {
         #[cfg(feature = "slug")]
         self.apply_font_preference();
+        self.apply_contrast_preference();
         let Some(core) = self.core.as_ref() else {
             return false;
         };
@@ -7212,6 +7243,7 @@ impl ApplicationHandler for WgpuApp {
             WindowEvent::RedrawRequested => {
                 #[cfg(feature = "slug")]
                 self.apply_font_preference();
+                self.apply_contrast_preference();
                 self.sync_renderer_to_current_window_size();
                 // If the tree dirtied between events, rebuild before
                 // painting — or (#351) if the caret blink phase flipped
@@ -7333,6 +7365,7 @@ impl WgpuApp {
     fn on_about_to_wait_tick(&mut self) -> Option<std::time::Instant> {
         #[cfg(feature = "slug")]
         self.apply_font_preference();
+        self.apply_contrast_preference();
         self.flush_native_text_field_ime();
         self.frame_counter = self.frame_counter.saturating_add(1);
         // #459 review follow-up: drains unconditionally (not folded into

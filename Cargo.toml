@@ -26,7 +26,10 @@ members = [
     "examples/web-recipe-smoke", # Standalone public web recipe browser smoke
     "examples/dropdown-dom",    # Isolated real DOM Dropdown recipe (#597)
     "examples/carousel-dom",    # Isolated real DOM Carousel recipe (#583)
+    "examples/calendar-dom",    # Isolated owned DOM Calendar recipe (#583)
+    "examples/calendar-native", # Isolated registered WGPU Calendar recipe (#583)
     "examples/carousel-native", # Isolated manual WGPU Carousel recipe (#583)
+    "examples/dropdown-native", # Isolated one-level WGPU Dropdown recipe (#597)
     "examples/sheet-dom",       # Isolated owned DOM Sheet recipe (#583)
     "examples/shadcn-parity",  # mikui-web vs. pinned shadcn/ui side-by-side parity fixture (#278)
     "examples/scrollbar-track-audit", # Isolated #452 transparent track measurement

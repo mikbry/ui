@@ -1,0 +1,15 @@
+[package]
+name = "calendar-dom"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mikui-core = { path = "../../crates/core" }
+mikui-web = { path = "../../crates/web" }
+wasm-bindgen.workspace = true
+web-sys.workspace = true
