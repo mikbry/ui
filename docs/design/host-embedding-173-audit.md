@@ -181,25 +181,12 @@ No release-performance claim is made.
   the added step. Existing Cargo unused-dependency manifest warnings and a
   Bevy debug-linker unwind-size warning remain; strict Clippy passed.
 
-The existing Vulkan GPU CI job now runs both probe feature configurations.
-That job was not run locally; no Windows, Vulkan, WASM/browser, physical
-phone, screen-reader, MSRV or live surface result is claimed here. The
-physical gates in #180/#203/#204 and representative macOS/Windows budgets
-in #230 remain open. The existing [profiling report](../../examples/host-embed-wgpu/PROFILING.md)
-already records warm CPU p95 above the 1 ms goal on a larger-than-target
-machine; neither that report nor this small compatibility probe closes it.
+The Vulkan GPU CI job now runs both probe feature configurations. Both
+commands passed on Linux ARM64 Lavapipe, with nine readback cases in each
+configuration. The probe verifies offscreen GPU rendering.
 
-Validation used two build jobs, disabled incremental compilation and debug
-information for disk economy. The environment's selected Xcode and home
-Git-exclude lookup were inaccessible, including a retry. Checks succeeded
-using the installed command-line developer tools, checkout-local temporary
-and XDG-config directories, and an empty global Git config. These are local
-test environment settings; no project dependency, compiler requirement or
-host runtime behavior was changed. No commits, pushes, comments or other
-public writes were made.
-
-### Linux Vulkan verification
-
-Both documented Cargo runs passed on Linux ARM64 Lavapipe, with nine
-readback cases in each feature configuration. The verification covered
-offscreen GPU rendering; no physical surface or platform input was exercised.
+Physical phone, live controller, and screen-reader gates in #180/#203/#204,
+along with representative macOS/Windows budgets in #230, remain open. No
+Windows, WASM/browser, MSRV or live surface checks were run for this probe.
+The [profiling report](../../examples/host-embed-wgpu/PROFILING.md) records
+warm CPU p95 above the 1 ms goal on the tested host.
