@@ -6,14 +6,32 @@
 re-export the same types. The follow-up DOM announcement adapter described below
 uses that lifecycle directly, without conversion or a second state machine.
 
-## Shipped coverage audit
+## Coverage audit (2026-12-12)
 
 | Surface | Before this slice | After this slice |
 | --- | --- | --- |
-| Core | No Toast component or headless lifecycle | Shared `ToastStack`, `ToastId`, `ToastTarget`, `Toast`, and `ToastVariant` |
+| Core | Shared lifecycle from #720 | Same `ToastStack`, `ToastId`, `ToastTarget`, `Toast`, and `ToastVariant`; no new schema |
 | WGPU | Immediate `toast_stack` and `toast_history`, severity theme tokens, hit targets | Same renderer and public paths, consuming core state |
-| DOM | No Toast projection or binding | Explicit accessible announcement adapter; interactive rows remain follow-up work |
+| DOM | Accessible announcement adapter from #733 | Owned interactive `WebToastStack`, composing the same announcer |
 | Console | No Toast projection or input adapter | Remains follow-up work |
+
+For #597's public three-backend bar, DOM is the default web implementation
+([ADR 0013](architecture/0013-mkui-goal-and-three-backend-bar.md)). The current
+source is ahead of the tracker's original coverage snapshot:
+
+| Control family | Current shared/backend contract | Remaining gap |
+| --- | --- | --- |
+| Tooltip | Shared controlled `"tooltip"` custom node and headless `TooltipState`; WGPU atom, DOM projection/binding, console description rows | Integrated host input ownership still varies by backend; see [Tooltip contract](tooltip.md) |
+| Menu | Shared headless menu/overlay primitives, flat `MenuList`, and limited `ContextMenu` projections | Full Menubar/Dropdown/submenu and positioned popup integration |
+| Toast | Shared core lifecycle, WGPU stack/history, DOM announcement and this interactive mount | Custom-node lowering, console projection, integrated three-backend component |
+
+The shared overlay dependency [#271](https://github.com/mikbry/ui/issues/271)
+is closed. This in-flow Toast list has no anchored placement or modal dismissal
+scope; Tooltip and positioned Menu integration keep using the shared overlay
+primitives.
+
+This slice touches only the DOM Toast seam. It does not change parity fixtures,
+console retained-layout paths, WGPU MenuList, shared WGPU walkers, or App routing.
 
 The shipped lifecycle has dismiss, mark-read, minimise/restore, derived unread
 count, history visibility, and a 50-entry history cap. Active storage is oldest
@@ -69,17 +87,62 @@ The host stack and timers survive drop. A new mount starts a new announcement
 lifetime and can announce currently unread active entries again. Use one
 announcer per stack/mount and do not replace its stack with an older snapshot.
 
+## Interactive DOM mount
+
+`mikui_web::toast::WebToastStack` is a contained projection of the core stack,
+following `WebCarousel`'s explicit mount ownership. It appends a named ordered
+list and its own `ToastAnnouncer`. Retain the owner while mounted and call
+`sync()` after host transitions. Mount before pushing, and sync in a later
+host update to allow observation of the empty live region. Do not mount a
+second announcer for the same stack. The host still owns expiry and deadlines.
+
+```rust,ignore
+let stack = Rc::new(RefCell::new(ToastStack::new()));
+let rows = WebToastStack::new(&parent, stack.clone(), host_button)?;
+// In a later host update:
+let id = stack.borrow_mut().push(ToastVariant::Success, "Saved");
+rows.sync()?;
+// In the host's expiry callback:
+stack.borrow_mut().apply(ToastTarget::Dismiss(id));
+rows.sync()?;
+// Before removing this mount:
+drop(rows);
+```
+
+Rows display newest first and retain their DOM identity across insertions and
+removals. Read, minimise/restore, and dismiss dispatch `ToastTarget` with a
+stable ID. Minimise displays a single-line message with overflow clipped;
+restore shows the full message. Both retain the full accessible name.
+Read disables only that row's Mark read control.
+`set_disabled(true)` disables every control and blocks synthetic input too;
+host transitions remain available. No user-defined action callback is added.
+
+New rows never move focus. Native buttons own Tab, Enter, and Space. An
+unmodified, unhandled Escape dismisses only a row containing focus and consumes
+that event; there is no document-level Escape handler or focus trap. A focused
+row's removal moves focus to the nearest surviving Dismiss button, then to the
+supplied connected, focusable host control. Disabling the mount returns focus
+to that host control; marking the focused row read moves focus to its Dismiss
+button. Hosts must supply a focusable return control outside the Toast region.
+Unfocused expiry never moves focus. This in-flow list does not add an
+`OverlayStack` entry or compete for outside presses.
+
+Two delegated listeners capture weak projection references. Drop removes both
+listeners, returns focus if necessary, and removes only the owned list and log.
+Reattaching saved DOM cannot reactivate it, even after a replacement mount.
+Detached mounts ignore input. No action registry, AppTree, timer, or per-row
+callback is retained. Host stack and expiry survive teardown. Visible rows are
+not live regions; read, minimise, history visibility and repaint do not replay
+announcements. Text is inserted literally and the projection adds no motion.
+
 ## Remaining projection gap
 
-The next interactive projection slice needs a shared custom-node schema, DOM
-and terminal rows, and backend input adapters consuming this lifecycle. It should retain
-stable row identity across older/newer insertion and removal, route each control
-to its own ID, and define accessible announcements separately from history
-display so read/minimise/repaint does not repeat notifications. DOM timer/listener
-teardown and stale-row callbacks need actual browser tests when that adapter is
-introduced. Any decorative motion must respect reduced motion without changing
-host expiry deadlines. No shared App routing or walker changes are needed for
-the lifecycle extraction itself. This slice does not close #597's 3/3 goal.
+Shared-tree integration still needs a custom-node schema and terminal rows.
+The explicit DOM seam above does not lower through `NodeKind::Custom`, so it
+does not complete #597's three-backend contract. Future integration should keep
+stable row IDs and separate announcements from history display. Decorative
+motion must respect reduced motion without changing host expiry deadlines.
+No shared App routing or walker changes are needed for this slice.
 
 ## Verification
 
@@ -126,3 +189,32 @@ All five `toast_dom` tests passed under headless Chrome with the Wasm test
 runner. They cover announcement order, stable IDs and actions, disconnected
 mounts, row removal, host-owned expiry, and reduced motion.
 Actual spoken output also remains a manual AT check.
+
+`crates/web/tests/toast_rows_dom.rs` adds six actual-DOM regressions: safe text
+and stable surviving rows; read/minimise/dismiss without replay; local Escape
+and disabled input; teardown/remount and mount isolation; disconnected input
+with host expiry after drop; and nearest-survivor focus after batched expiry.
+The documented API example also compiles as a Rust doctest. The focused browser
+command is `wasm-pack test --headless --chrome crates/web --test toast_rows_dom`.
+These tests dispatch DOM events and inspect real browser focus and state;
+Tab/Enter/Space remain unconsumed, with native trusted-key activation and spoken
+assistive-technology output outside this suite's evidence.
+
+For this interactive DOM slice, the full locked macOS workspace tests, build,
+strict all-target Clippy and strict documentation passed with the showcase and
+Python exclusions above. All four excluded packages independently passed tests,
+build and strict all-target Clippy. The package-aware feature matrix passed:
+compatible core/runtime/text/web/console/vector crates with all features, WGPU
+all-feature test compilation, WGPU bitmap tests and strict Clippy, C web/console,
+and the bridge's separate backend/Slug/no-backend combinations. Strict Wasm
+Clippy passed for DOM including browser tests, WebGPU, and bitmap WGPU. Python
+used its default configuration, not its interpreter-linked feature suites.
+Formatting and diff whitespace checks passed; no dependency or lockfile changed.
+
+All six interactive tests and the five existing announcer tests passed in
+actual Chrome headless shell 159.0.8154.59 with reduced motion requested. The
+macOS host blocked ordinary multiprocess bootstrap, including the escalated
+retry; successful runs used single-process mode and a fresh browser session
+per suite. This is DOM/focus/lifecycle evidence, with the input and AT limits
+described above. It does not certify multiprocess browser startup or complete
+#597's three-backend goal.
