@@ -1747,7 +1747,19 @@ impl CanvasApp {
     /// `focused_node` once that focus change actually lands.
     fn apply_tab_press(&mut self, shift: bool) -> bool {
         let order = focus_order(self.core.tree(), &self.layouts);
-        if at_tab_cycle_boundary(&order, self.focused_node, shift) {
+        // Review (#672 round 4): the #423 boundary check below exists
+        // so Tab can escape the canvas into the rest of the page
+        // (avoiding a WCAG 2.1.2 keyboard trap) — correct when nothing
+        // is modal, wrong while an `AlertDialog` is open, since a real
+        // modal dialog's Tab cycle never escapes to the page at all.
+        // `order` is already just `[cancel, action]` in that case (see
+        // `focus_order`'s own doc), so bypassing the boundary check
+        // here is what lets Tab/Shift+Tab cycle between them forever
+        // instead of handing focus back to the browser on the second
+        // press.
+        let modal = !mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree())
+            .is_empty();
+        if !modal && at_tab_cycle_boundary(&order, self.focused_node, shift) {
             return false;
         }
         let Some(new_focus) = next_tab_focus(&order, self.focused_node, shift) else {
@@ -2262,6 +2274,21 @@ impl CanvasApp {
                 event.prevent_default();
                 self.rebuild_and_render();
             }
+            return false;
+        }
+
+        // Review (#672 round 4): the focused node's own key-repeat
+        // verdict was never this handler's to re-decide — an OS repeat
+        // for a still-held Enter/Space would otherwise open/close the
+        // same dialog over and over for one physical press, the same
+        // `event.repeat()` guard the #385 dialog-routing branch above
+        // already applies for the same reason.
+        if key.is_activation()
+            && !event.repeat()
+            && self.activate_focused_alert_dialog_node()
+        {
+            event.prevent_default();
+            self.rebuild_and_render();
             return false;
         }
 
@@ -2822,6 +2849,13 @@ impl CanvasApp {
         close_alert_dialog_trigger_button(self.core.tree_mut(), &mut self.focused_node, button_id)
     }
 
+    /// `&mut self` wrapper around [`activate_alert_dialog_focused_node`]
+    /// — same testability split as [`Self::open_alert_dialog_if_trigger`]
+    /// above.
+    fn activate_focused_alert_dialog_node(&mut self) -> bool {
+        activate_alert_dialog_focused_node(self.core.tree_mut(), &mut self.focused_node)
+    }
+
     /// `&self` wrapper around [`mouse_input_allowed_given_open_alert_
     /// dialog`] — same testability split as [`Self::open_alert_dialog_
     /// if_trigger`] above.
@@ -2899,24 +2933,23 @@ impl CanvasApp {
 /// `ScrollArea` (#495 — the `<div tabindex="0">`-style scroll-container
 /// stop, matching native's own #390 rule), in document order.
 ///
-/// **Does not actually mirror `mikui_wgpu::app::WgpuApp::focus_order`'s
-/// exact filter any more** (review, PR #672 round 3 — an earlier
-/// version of this doc claimed it did, which was already stale by the
-/// time this round started): #582 extended that native method to admit
-/// any `NodeKind::Custom` type name `custom_is_focus_targetable` names
-/// (`"input_otp"`, `"command_query"`, `"context_menu_trigger"`,
-/// `"hover_card_trigger"`, `"alert_dialog_trigger"`, …) and, as of #672
-/// round 2, to short-circuit to `[cancel, action]` while any
-/// `AlertDialog` is open — neither of which this function does. None of
-/// those `Custom` node types are Tab-reachable in this canvas pane at
-/// all today; porting that (plus the keyboard Enter/Space activation
-/// those triggers would then need, and the modal Tab-trap) is pre-
-/// existing debt from #582 across every trigger type, not unique to
-/// `AlertDialog` — out of scope here. This round's own `AlertDialog` fix
-/// only covers the pointer path (`CanvasApp::on_pointer_down`/`on_
-/// pointer_up`) plus `Escape`-to-close (`CanvasApp::on_key_down`, which
-/// needs no Tab-order change since it's a document-level check, not a
-/// focus-order one).
+/// **Still does not mirror `mikui_wgpu::app::WgpuApp::focus_order`'s
+/// exact filter** (review, PR #672 round 4, correcting round 3's own
+/// scope note above, which the round 4 reviewer flagged as a finding
+/// rather than accepted debt): #582 extended that native method to
+/// admit any `NodeKind::Custom` type name `custom_is_focus_targetable`
+/// names (`"input_otp"`, `"command_query"`, `"context_menu_trigger"`,
+/// `"hover_card_trigger"`, `"alert_dialog_trigger"`, …). This function
+/// now admits `"alert_dialog_trigger"` specifically (see `is_focusable`
+/// below) and mirrors native's own open-dialog `[cancel, action]`
+/// short-circuit, since a keyboard user being unable to reach or
+/// operate an `AlertDialog` at all is the finding this round named.
+/// `"context_menu_trigger"`/`"hover_card_trigger"` are deliberately
+/// left out: admitting them here with no matching Enter/Space
+/// activation (this canvas pane has none for *any* trigger type before
+/// this round) would make them Tab stops that silently do nothing on
+/// every key, which is worse than today's "not reachable at all" —
+/// that remains pre-existing debt, now narrower than before.
 ///
 /// A pre-order walk of `tree`'s own `Node::children` from the root, not a
 /// plain filter over `layouts` in its own iteration order (#495 — the
@@ -2940,6 +2973,26 @@ impl CanvasApp {
 fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
     use std::collections::HashSet;
 
+    // Review (#672 round 4): while an `AlertDialog` is open, Tab must
+    // be trapped to its own two buttons — a real modal dialog's focus
+    // never reaches the rest of the page at all. Reusing this same
+    // function (rather than a separate wrap-around helper) for the
+    // modal case means `CanvasApp::apply_tab_press`'s existing wrap-
+    // around math already cycles Cancel↔Action correctly for free, same
+    // as native `WgpuApp::focus_order`'s own identical short-circuit.
+    if let Some(trigger_id) = mikui_core::components::alert_dialog::open_trigger_ids(tree)
+        .into_iter()
+        .next()
+    {
+        return [
+            mikui_core::components::alert_dialog::cancel_button_id(tree, trigger_id),
+            mikui_core::components::alert_dialog::action_button_id(tree, trigger_id),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+
     let walked: HashSet<NodeId> = layouts.iter().map(|layout| layout.node).collect();
 
     fn is_focusable(node: &mikui_runtime::Node) -> bool {
@@ -2947,6 +3000,17 @@ fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
             NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
             NodeKind::TextField(f) => !f.disabled,
             NodeKind::ScrollArea(_) => !node.children.is_empty(),
+            // Review (#672 round 4): a closed `AlertDialog`'s trigger
+            // was never Tab-reachable at all — see this function's own
+            // doc for why only this one `Custom` type name is admitted
+            // here, not native's full `custom_is_focus_targetable`
+            // allow-list.
+            NodeKind::Custom { type_name, props } if type_name == "alert_dialog_trigger" => {
+                !props
+                    .get("disabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+            }
             _ => false,
         }
     }
@@ -3324,6 +3388,57 @@ fn close_alert_dialog_trigger_button(
     let closed = mikui_core::components::alert_dialog::close_alert_dialog(tree, trigger_id);
     *focused_node = Some(trigger_id);
     closed
+}
+
+/// Activates whatever `AlertDialog`-related node `focused_node` names —
+/// review (#672 round 4): Enter/Space on a focused `alert_dialog_
+/// trigger` (now Tab-reachable via `focus_order`'s own fix) opened
+/// nothing, and Enter/Space on a focused Cancel/Action once open did
+/// nothing either, since this canvas pane had no keyboard-activation
+/// path for *any* `Button` before this. Scoped narrowly to just these
+/// two cases (not a general "Enter/Space activates the focused Button"
+/// feature) because that's what the finding named; a general version
+/// would need its own separate review of exactly which other
+/// components already rely on *not* having one. Split into a free
+/// function — same testability rationale as [`open_alert_dialog_
+/// trigger`] above. Returns whether anything happened, so the caller
+/// knows whether to `prevent_default`/redraw.
+fn activate_alert_dialog_focused_node(
+    tree: &mut AppTree,
+    focused_node: &mut Option<NodeId>,
+) -> bool {
+    let Some(node_id) = *focused_node else {
+        return false;
+    };
+    if open_alert_dialog_trigger(tree, focused_node, node_id) {
+        return true;
+    }
+    let is_own_button = {
+        let Some(trigger_id) = mikui_core::components::alert_dialog::trigger_for(tree, node_id)
+        else {
+            return false;
+        };
+        mikui_core::components::alert_dialog::cancel_button_id(tree, trigger_id) == Some(node_id)
+            || mikui_core::components::alert_dialog::action_button_id(tree, trigger_id)
+                == Some(node_id)
+    };
+    if !is_own_button {
+        return false;
+    }
+    let action_id = match tree.get(node_id).map(|n| &n.kind) {
+        Some(NodeKind::Button(b)) => b.on_press,
+        _ => None,
+    };
+    if let Some(action_id) = action_id {
+        // Same ordering `on_pointer_up` already follows for a real
+        // click on these same buttons: fire the action first, then
+        // close — closing never undoes whatever dirty/redraw state the
+        // action itself just set.
+        let mut ctx = tree.actions().fire(action_id);
+        let _ = ctx.drain_emitted();
+    }
+    close_alert_dialog_trigger_button(tree, focused_node, node_id);
+    true
 }
 
 /// Whether a real press at `cursor` should be allowed to do anything at
@@ -7983,5 +8098,150 @@ mod tests {
             &mut focused_node
         ));
         assert_eq!(focused_node, None);
+    }
+
+    // ---- #672 round 4 review: canvas-pane keyboard reachability/
+    // activation for `AlertDialog` — Tab couldn't reach the trigger at
+    // all, and once open, Tab escaped the modal into the rest of the
+    // page instead of cycling Cancel/Action, and Enter/Space activated
+    // nothing. ----
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn focus_order_admits_an_enabled_closed_alert_dialog_trigger_and_skips_a_disabled_one() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::AlertDialog::new("Delete account").disabled(false),
+        );
+        let trigger_id = alert_dialog_trigger_node(&core);
+        let layouts = layouts_for(&core);
+        let order = focus_order(core.tree(), &layouts);
+        assert_eq!(
+            order,
+            vec![trigger_id],
+            "a closed, enabled trigger must be a Tab stop now: {order:?}"
+        );
+
+        let disabled_core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::AlertDialog::new("Delete account").disabled(true));
+        let layouts = layouts_for(&disabled_core);
+        let order = focus_order(disabled_core.tree(), &layouts);
+        assert!(
+            order.is_empty(),
+            "a disabled trigger must never be a Tab stop: {order:?}"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn focus_order_traps_to_cancel_and_action_while_the_dialog_is_open() {
+        let mut core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Button::new("Elsewhere").on_press(|| {}))
+            .child(mikui_core::components::AlertDialog::new("Delete account"));
+        let trigger_id = alert_dialog_trigger_node(&core);
+        let mut focused_node: Option<NodeId> = None;
+        open_alert_dialog_trigger(core.tree_mut(), &mut focused_node, trigger_id);
+
+        let cancel_id =
+            mikui_core::components::alert_dialog::cancel_button_id(core.tree(), trigger_id)
+                .expect("an open dialog must have a Cancel button");
+        let action_id =
+            mikui_core::components::alert_dialog::action_button_id(core.tree(), trigger_id)
+                .expect("an open dialog must have an Action button");
+
+        let layouts = layouts_for(&core);
+        let order = focus_order(core.tree(), &layouts);
+        assert_eq!(
+            order,
+            vec![cancel_id, action_id],
+            "while modal, Tab order must be trapped to just the dialog's \
+             own two buttons — the page's own \"Elsewhere\" button must \
+             not be reachable: {order:?}"
+        );
+
+        // The real point of trapping `focus_order` to exactly these two
+        // entries (rather than, say, a separate wrap-around helper):
+        // `at_tab_cycle_boundary`/`next_tab_focus` already cycle
+        // Cancel<->Action correctly over *this* two-entry order with no
+        // further modal-specific logic of their own — `CanvasApp::
+        // apply_tab_press`'s own modal bypass (not exercised directly
+        // here; no real `CanvasApp` to build, see this mod's own doc)
+        // only has to skip the *escape-to-the-page* boundary check, not
+        // reimplement the cycling itself.
+        assert!(at_tab_cycle_boundary(&order, Some(action_id), false));
+        assert_eq!(next_tab_focus(&order, Some(action_id), false), Some(cancel_id));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn activate_focused_trigger_opens_the_dialog() {
+        let mut core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::AlertDialog::new("Delete account"));
+        let trigger_id = alert_dialog_trigger_node(&core);
+        let mut focused_node = Some(trigger_id);
+
+        assert!(activate_alert_dialog_focused_node(
+            core.tree_mut(),
+            &mut focused_node
+        ));
+        assert!(mikui_core::components::alert_dialog::is_alert_dialog_open(
+            core.tree(),
+            trigger_id
+        ));
+        let cancel_id =
+            mikui_core::components::alert_dialog::cancel_button_id(core.tree(), trigger_id);
+        assert_eq!(
+            focused_node, cancel_id,
+            "Enter/Space on the trigger must move focus to Cancel, same \
+             as a real click on it already does"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn activate_focused_action_fires_its_handler_and_closes_the_dialog() {
+        let fired = Rc::new(Cell::new(false));
+        let fired_in = Rc::clone(&fired);
+        let mut core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::AlertDialog::new("Delete account")
+                .on_action(move || fired_in.set(true)),
+        );
+        let trigger_id = alert_dialog_trigger_node(&core);
+        let mut focused_node: Option<NodeId> = None;
+        open_alert_dialog_trigger(core.tree_mut(), &mut focused_node, trigger_id);
+        let action_id =
+            mikui_core::components::alert_dialog::action_button_id(core.tree(), trigger_id)
+                .expect("an open dialog must have an Action button");
+        focused_node = Some(action_id);
+
+        assert!(activate_alert_dialog_focused_node(
+            core.tree_mut(),
+            &mut focused_node
+        ));
+        assert!(fired.get(), "Enter/Space on Action must fire its handler");
+        assert!(!mikui_core::components::alert_dialog::is_alert_dialog_open(
+            core.tree(),
+            trigger_id
+        ));
+        assert_eq!(
+            focused_node,
+            Some(trigger_id),
+            "closing must refocus the trigger, same as a real click does"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn activate_focused_node_not_related_to_any_alert_dialog_does_nothing() {
+        let mut core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::Button::new(
+                "Elsewhere",
+            ).on_press(|| {}));
+        let elsewhere_id = core
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Button(b) if b.label == "Elsewhere"))
+            .expect("fixture must contain this button")
+            .id;
+        let mut focused_node = Some(elsewhere_id);
+        assert!(!activate_alert_dialog_focused_node(
+            core.tree_mut(),
+            &mut focused_node
+        ));
+        assert_eq!(focused_node, Some(elsewhere_id));
     }
 }
