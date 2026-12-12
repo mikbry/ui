@@ -599,6 +599,8 @@ try {
     'Invalid TextField: Email',
     'TextField: Keyboard focus',
     'ScrollArea',
+    'Toggle: unchecked',
+    'Toggle: checked',
     'Checkbox: unchecked',
     'Checkbox: checked',
     'Checkbox: indeterminate',
@@ -643,8 +645,8 @@ try {
     const dom = await dumpDom(chrome, `${base}?testButtonActivation=1`);
     assertData(dom, 'smoke', 'pass');
     assertData(dom, 'button-activation-focus', focusOrder[0]);
-    assertData(dom, 'button-enter', 'false,0,false,false,0,true,0,false,1,true,1');
-    assertData(dom, 'button-space', `false,1,false,false,2,${focusOrder[0]}`);
+    assertData(dom, 'button-enter', 'false,0,true,false,0,true,0,false,1,true,1');
+    assertData(dom, 'button-space', `false,1,true,false,2,${focusOrder[0]}`);
     assertData(dom, 'button-after-tab', 'true,2');
     assertData(dom, 'button-pointer-down', 'true,2');
     assertData(dom, 'button-pointer-up', 'false,3,');

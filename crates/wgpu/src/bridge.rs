@@ -757,7 +757,6 @@ pub mod builtins {
                     viewport_width: ctx.viewport_width,
                     blend_space: ctx.blend_space,
                     backdrop: ctx.current_background,
-                    focus_ring_fade_delta: 1.0,
                 },
             );
             let state = crate::text_edit::TextEditState::from_parts(query, caret, anchor);
@@ -1697,7 +1696,11 @@ pub mod builtins {
                 .unwrap_or(ctx.cursor_y);
             let rect = Rect::new(Point::new(x, y), Size::new(width, height));
 
-            let style = ctx.theme.toggle();
+            let mut style = ctx.theme.toggle();
+            if !disabled && ctx.armed_node == Some(node.id) {
+                style.track_stroke = ctx.theme.tokens.primary_ring;
+                style.track_stroke_width = style.track_stroke_width.max(2.0);
+            }
             let style = if disabled {
                 dim_toggle_style(style, DISABLED_ALPHA_FACTOR)
             } else {
@@ -1712,6 +1715,18 @@ pub mod builtins {
                 ctx.text_system,
                 ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
             );
+
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    rect.size.height * 0.5,
+                    ctx.theme
+                        .tokens
+                        .primary_ring
+                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
 
             ctx.hits.push(HitTestEntry {
                 rect: regions.hit_rect,

@@ -325,6 +325,38 @@ mod tests {
     }
 
     #[test]
+    fn activate_uses_live_checked_disabled_and_action_props() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_in = Rc::clone(&seen);
+        let mut app = Mikui::new()
+            .child(Toggle::new().on_change(move |checked| seen_in.borrow_mut().push(checked)));
+        let id = app.tree().get(app.tree().root()).unwrap().children[0];
+        let mut props = props_of(app.tree(), id);
+        props["checked"] = json!(true);
+        props["disabled"] = json!(true);
+        app.tree_mut().set_custom_props(id, &props);
+
+        assert!(activate(app.tree_mut(), id).is_none());
+        assert_eq!(props_of(app.tree(), id), props);
+        assert!(seen.borrow().is_empty());
+
+        props["disabled"] = json!(false);
+        app.tree_mut().set_custom_props(id, &props);
+        let action = activate(app.tree_mut(), id).unwrap();
+        assert_eq!(props_of(app.tree(), id)["checked"], json!(false));
+        assert!(seen.borrow().is_empty(), "the caller owns action dispatch");
+        app.tree().actions().fire(action);
+        assert_eq!(*seen.borrow(), vec![false]);
+
+        let mut props = props_of(app.tree(), id);
+        props["on_check_action"] = json!(null);
+        app.tree_mut().set_custom_props(id, &props);
+        assert!(activate(app.tree_mut(), id).is_none());
+        assert_eq!(props_of(app.tree(), id)["checked"], json!(true));
+        assert_eq!(*seen.borrow(), vec![false]);
+    }
+
+    #[test]
     fn activate_on_a_non_toggle_node_is_a_no_op() {
         let mut app = Mikui::new().child(super::super::Badge::new("x"));
         let root = app.tree().get(app.tree().root()).unwrap();

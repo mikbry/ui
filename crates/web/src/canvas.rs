@@ -277,8 +277,8 @@ struct CanvasApp {
     /// the first Tab press, threaded into [`WalkOptions::focused_node`]
     /// every rebuild so `render_button` can paint the focus ring.
     focused_node: Option<NodeId>,
-    /// The focused button and physical key awaiting a matching release.
-    key_pressed_button: Option<(NodeId, String)>,
+    /// The focused Button/Toggle and physical key awaiting a matching release.
+    key_pressed_button: Option<(NodeId, String, mikui_wgpu::pointer::KeyboardActivation)>,
     /// `true` from [`CanvasApp::on_pointer_down`] until the matching
     /// [`CanvasApp::on_pointer_up`]/[`CanvasApp::on_pointer_leave`] (#423
     /// review round 2): a mousedown on a focusable element — this canvas,
@@ -889,6 +889,7 @@ impl CanvasApp {
             self.focus_ring_fade_anchor_ms = None;
             self.disarm_focus_ring_fade_frame();
         }
+        self.reconcile_keyboard_activation();
         let hovered_node = self
             .pointer
             .hovered(&self.hit_tests, self.device_pixel_ratio);
@@ -907,11 +908,13 @@ impl CanvasApp {
                             if b.variant == mikui_runtime::ButtonVariant::Primary
                     )
             })
-            .or_else(|| self.key_pressed_button.as_ref().map(|(node, _)| *node))
+            .or_else(|| self.key_pressed_button.as_ref().map(|(node, _, _)| *node))
             .filter(|&id| {
-                matches!(
-                    self.core.tree().get(id).map(|n| &n.kind),
-                    Some(NodeKind::Button(b)) if !b.disabled
+                matches!(self.core.tree().get(id).map(|node| &node.kind), Some(NodeKind::Button(b)) if !b.disabled)
+                    || mikui_wgpu::pointer::KeyboardActivation::is_actionable(
+                    self.core.tree(),
+                    id,
+                    viewport.width,
                 )
             });
         // #457: computed once, here, rather than inline in the `WalkOptions`
@@ -1475,6 +1478,7 @@ impl CanvasApp {
             let _ = self.canvas.set_pointer_capture(pointer_id);
         }
         if dialog_was_open || dialog_outcome.routed.is_consumed() {
+            self.key_pressed_button = None;
             self.rebuild_and_render();
             return;
         }
@@ -2454,6 +2458,7 @@ impl CanvasApp {
             // but leaving the browser's native default (e.g. Tab
             // navigating focus out of the page entirely) unprevented,
             // which is exactly the leak a modal is supposed to close off.
+            self.key_pressed_button = None;
             event.prevent_default();
             self.rebuild_and_render();
             return false;
@@ -2606,13 +2611,19 @@ impl CanvasApp {
         let ctrl_or_cmd = event.ctrl_key() || event.meta_key();
         let button_key = button_activation_key(event)
             .filter(|_| !ctrl_or_cmd && !event.alt_key() && !event.is_composing());
-        if let Some((code, (id, _))) = button_key.and_then(|code| {
-            self.focused_actionable_button()
-                .map(|button| (code, button))
-        }) {
+        if let Some((code, id)) =
+            button_key.and_then(|code| self.focused_activation_target().map(|id| (code, id)))
+        {
             event.prevent_default();
             if !event.repeat() && self.key_pressed_button.is_none() {
-                self.key_pressed_button = Some((id, code));
+                if let Some(press) = mikui_wgpu::pointer::KeyboardActivation::new(
+                    self.core.tree(),
+                    id,
+                    self.logical_size.0,
+                    &event.key(),
+                ) {
+                    self.key_pressed_button = Some((id, code, press));
+                }
                 self.rebuild_and_render();
             }
             return false;
@@ -2791,20 +2802,31 @@ impl CanvasApp {
         false
     }
 
-    fn focused_actionable_button(&self) -> Option<(NodeId, ActionId)> {
+    fn focused_activation_target(&self) -> Option<NodeId> {
         let id = self.focused_node?;
-        if self
-            .core
-            .tree()
-            .is_hidden_at_viewport(id, self.logical_size.0)
+        mikui_wgpu::pointer::KeyboardActivation::is_actionable(
+            self.core.tree(),
+            id,
+            self.logical_size.0,
+        )
+        .then_some(id)
+    }
+
+    fn reconcile_keyboard_activation(&mut self) {
+        if self.confirm_dialog.is_open()
+            || self
+                .key_pressed_button
+                .as_ref()
+                .is_some_and(|(id, _, press)| {
+                    !press.is_valid(
+                        self.core.tree(),
+                        *id,
+                        self.focused_node,
+                        self.logical_size.0,
+                    )
+                })
         {
-            return None;
-        }
-        match &self.core.tree().get(id)?.kind {
-            NodeKind::Button(button) if !button.disabled => {
-                button.on_press.map(|action| (id, action))
-            }
-            _ => None,
+            self.key_pressed_button = None;
         }
     }
 
@@ -2839,21 +2861,26 @@ impl CanvasApp {
             self.rebuild_and_render();
         }
         if was_open || modal_consumed {
+            self.key_pressed_button = None;
             return;
         }
-        let Some((armed_node, armed_key)) = self.key_pressed_button.as_ref() else {
+        let Some((_, armed_key, _)) = self.key_pressed_button.as_ref() else {
             return;
         };
         if button_activation_key(event).as_ref() != Some(armed_key) {
             return;
         }
-        let armed_node = *armed_node;
-        self.key_pressed_button = None;
+        let Some((id, _, press)) = self.key_pressed_button.take() else {
+            return;
+        };
         event.prevent_default();
-        if let Some((_, action)) = self
-            .focused_actionable_button()
-            .filter(|(id, _)| *id == armed_node)
-        {
+        if let Some(Some(action)) = press.release(
+            self.core.tree_mut(),
+            id,
+            self.focused_node,
+            self.logical_size.0,
+            &event.key(),
+        ) {
             self.fire_action_id(action);
         }
         self.rebuild_and_render();
@@ -3425,7 +3452,13 @@ fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> b
     !disabled
         && matches!(
             type_name,
-            "checkbox" | "radio_group" | "select" | "tabs" | "textarea" | "context_menu_trigger"
+            "toggle"
+                | "checkbox"
+                | "radio_group"
+                | "select"
+                | "tabs"
+                | "textarea"
+                | "context_menu_trigger"
         )
 }
 
@@ -5422,7 +5455,7 @@ impl CanvasHandle {
     }
 
     /// Test/debug introspection only — whether a node is currently
-    /// pointer-armed (pressed, awaiting release). Exists so a browser smoke
+    /// pressed, awaiting pointer or keyboard release. Exists so a browser smoke
     /// test can assert pointer-input edge cases (a tap with no preceding
     /// `pointermove`, a non-primary-button press that must *not* arm
     /// anything) deterministically, without reading back WebGPU canvas
@@ -5430,7 +5463,8 @@ impl CanvasHandle {
     /// `examples/shadcn-parity/webgpu-smoke.mjs`'s own note on this). Not
     /// part of this module's actual rendering/input contract.
     pub fn debug_is_armed(&self) -> bool {
-        self.inner.borrow().pointer.armed().is_some()
+        let app = self.inner.borrow();
+        app.pointer.armed().is_some() || app.key_pressed_button.is_some()
     }
 
     /// Test/debug introspection only — sum of every tracked `ScrollArea`'s
@@ -5495,6 +5529,8 @@ impl CanvasHandle {
             NodeKind::TextField(field) => format!("TextField: {}", field.placeholder),
             NodeKind::ScrollArea(_) => "ScrollArea".into(),
             NodeKind::Custom { type_name, props } => match type_name.as_str() {
+                "toggle" if props["checked"].as_bool() == Some(true) => "Toggle: checked".into(),
+                "toggle" => "Toggle: unchecked".into(),
                 "checkbox" if props["indeterminate"].as_bool() == Some(true) => {
                     "Checkbox: indeterminate".into()
                 }
@@ -8755,6 +8791,56 @@ mod tests {
         mikui_wgpu::walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/Button/TextField tree must always walk")
             .layouts
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn toggle_keyboard_focus_includes_handlerless_and_skips_disabled_and_hidden() {
+        use mikui_core::components::{Button, Mikui, Toggle};
+        let core = Mikui::new()
+            .child(Button::new("Before").on_press(|| {}))
+            .child(Toggle::new())
+            .child(Toggle::new().disabled(true))
+            .child(Toggle::new().class("hidden"))
+            .child(Button::new("After").on_press(|| {}));
+        let children = &core.tree().get(core.tree().root()).unwrap().children;
+        assert_eq!(
+            focus_order(core.tree(), &layouts_for(&core)),
+            vec![children[0], children[1], children[4]]
+        );
+        assert_eq!(
+            clicked_keyboard_focus(core.tree(), Some(children[1])),
+            Some(children[1])
+        );
+        assert_eq!(clicked_keyboard_focus(core.tree(), Some(children[2])), None);
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn toggle_keyboard_release_uses_live_props_and_mutates_without_a_handler() {
+        use mikui_core::components::{Mikui, Toggle};
+        use mikui_wgpu::pointer::KeyboardActivation;
+        let mut core = Mikui::new().child(Toggle::new());
+        let id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let press = KeyboardActivation::new(core.tree(), id, 800.0, " ").unwrap();
+        core.tree_mut()
+            .set_custom_props(id, &serde_json::json!({"checked": true}));
+        assert!(press.is_valid(core.tree(), id, Some(id), 800.0));
+        assert_eq!(
+            press.release(core.tree_mut(), id, Some(id), 800.0, " "),
+            Some(None)
+        );
+        let NodeKind::Custom { props, .. } = &core.tree().get(id).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props["checked"], false);
+
+        let press = KeyboardActivation::new(core.tree(), id, 800.0, "Enter").unwrap();
+        core.tree_mut()
+            .set_custom_props(id, &serde_json::json!({"checked": false, "disabled": true}));
+        assert!(!press.is_valid(core.tree(), id, Some(id), 800.0));
+        assert_eq!(
+            press.release(core.tree_mut(), id, Some(id), 800.0, "Enter"),
+            None
+        );
     }
 
     /// #391: [`focus_order`] must include only enabled, actionable

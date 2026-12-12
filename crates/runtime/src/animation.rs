@@ -297,8 +297,8 @@ pub fn focus_ring_fade() -> Animation {
 /// current `(mix_factor, done)` pair for `elapsed` time since a field
 /// gained focus. `mikui-runtime` has no `Color` type of its own to return
 /// an already-interpolated value directly (see this module's own "Why
-/// mikui-runtime" doc); each backend lerps its own idle → focused stroke
-/// color by the returned mix factor, the same split [`caret_visible`]
+/// mikui-runtime" doc); the painter scales the focus halo's alpha by
+/// the returned mix factor, the same split [`caret_visible`]
 /// already draws between "pure phase math" (here) and "resolved paint
 /// color" (the backend).
 pub fn focus_ring_fade_progress(elapsed: Duration) -> (f32, bool) {
