@@ -250,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn scroll_area_emits_track_and_thumb_quads() {
+    fn scroll_area_emits_track_and_thumb_chrome() {
         let mut scene = Scene::new(TypesSize::new(300.0, 400.0));
         let theme = WgpuTheme::default();
         let state = ScrollState::new(1200.0, 400.0);
@@ -261,7 +261,13 @@ mod tests {
             .iter()
             .filter(|p| matches!(p, Primitive::Quad(_)))
             .count();
+        #[cfg(not(feature = "slug"))]
         assert_eq!(quads, 2);
+        #[cfg(feature = "slug")]
+        {
+            assert_eq!(quads, 1, "authored transparent track remains a Quad");
+            assert!(matches!(scene.primitives[1], Primitive::VectorPath(_)));
+        }
     }
 
     #[test]
