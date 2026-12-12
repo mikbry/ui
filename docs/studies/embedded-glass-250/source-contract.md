@@ -1,5 +1,8 @@
 # Host-supplied backdrop snapshot (#250 after #716)
 
+The subsequent [downsample study](downsample-study.md) compares an isolated
+candidate with this full-resolution path without changing this contract.
+
 `EmbeddedRenderer::render_into_with_backdrop` makes #716's measured composition
 seam available to hosts. It records the existing full-resolution two-pass blur
 at each backdrop boundary, in the host's encoder. It does not submit, acquire

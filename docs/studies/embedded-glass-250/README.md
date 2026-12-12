@@ -1,5 +1,9 @@
 # Host glass composition and full-resolution probe (#250)
 
+For the subsequent isolated half-resolution comparison, reproducible quality
+metrics, paired timing and threshold decision, see the
+[downsample study](downsample-study.md).
+
 The subsequent [public source contract](source-contract.md) implements the
 bounded snapshot entry point. This document and its timing data describe the
 earlier #716 study; the old entry points retain the behavior measured here.

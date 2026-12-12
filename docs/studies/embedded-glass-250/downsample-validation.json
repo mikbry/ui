@@ -1,0 +1,793 @@
+{
+  "schema": "host-glass-downsample-validation-250/1",
+  "date_utc": "2026-12-12",
+  "public_baseline": "1d05d747",
+  "native_toolchain": "stable Rust 1.100.1",
+  "native_platform": "Darwin 24.6.0 / Apple M4 Max / Metal",
+  "software_platform": "Vulkan / Mesa 22.3.6 llvmpipe LLVM 15.0.6",
+  "quality_cases": 768,
+  "metal_timing_intervals": 9858,
+  "artifact_round_trip": "byte-exact summary and gzip from saved raw samples",
+  "feature_lane_quality": "identical within each adapter",
+  "source_sha256": {
+    "crates/wgpu/src/render/backdrop.rs": "d46cb01d1753bb36741259be98e768a02a050074013680f7b151a94a96d1e7d9",
+    "crates/wgpu/src/render/host_glass_probe.rs": "769208904eb1f52d7a82a5e5eb50f2b825ccfca0c38699e23b0048604a916956",
+    "crates/wgpu/src/render/downsample_study.rs": "333cde48c8462e58b46513b7e5d1b52bf5e58c231bc7b48e291574a3af9db88f",
+    "crates/wgpu/src/render/downsample_study.wgsl": "739780b27a0210281f3b53f83ff534b77868a81f135ee5f5e2015d3b411ea07d"
+  },
+  "checks": [
+    {
+      "name": "workspace-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "9b4c8cdc7a7ed364d51abeed8016d31d08251667cd26ff8f011ba91c15c1d822",
+      "test_result_totals": {
+        "passed": 3283,
+        "failed": 0,
+        "ignored": 10
+      },
+      "status": "passed"
+    },
+    {
+      "name": "workspace-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "965c5a91497cfda6d62a9504ce7263dc121121b5e1a75cc45f711c7122afbdb8",
+      "status": "passed"
+    },
+    {
+      "name": "workspace-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "75feb83a22e13c59c3f4c96a08995f9c4f94065ae2460db97037fa19c31c4e95",
+      "status": "passed"
+    },
+    {
+      "name": "console-showcase-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "console-showcase"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "7a11fc5af6714273c84271a9106c2b6688870bfc41fcd57cb49d139ec00daa72",
+      "test_result_totals": {
+        "passed": 0,
+        "failed": 0,
+        "ignored": 0
+      },
+      "status": "passed"
+    },
+    {
+      "name": "console-showcase-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "console-showcase",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "4de2d360eabc253dc7b67cff914c60bafe0f80103c26c39a79ecbc4a668b2cb6",
+      "status": "passed"
+    },
+    {
+      "name": "console-showcase-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "console-showcase",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "b2fe516d47c90da140d4211e6c23a427a959416ae84acf8fb3aaa8d533280888",
+      "status": "passed"
+    },
+    {
+      "name": "web-showcase-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "web-showcase"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "be75f2fa961fc6c90520d168929c61bb673828bb2a851073aad54628ee8257a9",
+      "test_result_totals": {
+        "passed": 0,
+        "failed": 0,
+        "ignored": 0
+      },
+      "status": "passed"
+    },
+    {
+      "name": "web-showcase-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "web-showcase",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "1d496152cfab5a969f007525f3b7fc3903a4579cc444969ff75c4ec1f8ae4796",
+      "status": "passed"
+    },
+    {
+      "name": "web-showcase-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "web-showcase",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "06621b7e21b0a920538d9b8f0bb9ad776b5a6079ab9293d3ffa9cc743789984d",
+      "status": "passed"
+    },
+    {
+      "name": "native-showcase-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "native-showcase"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "9ccfb9c0b748b6beb129908be7e65e594841f4ffc791d7f4282a3796254b6f9b",
+      "test_result_totals": {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      },
+      "status": "passed"
+    },
+    {
+      "name": "native-showcase-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "native-showcase",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "b8f403d4ebc287ddca552c6af32630cd9809c0aa060a6394c19253ada694bb1d",
+      "status": "passed"
+    },
+    {
+      "name": "native-showcase-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "native-showcase",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "1fba195b41e4a73446ecc3e163331fe834e70a7e60c6e12089df188f674a2508",
+      "status": "passed"
+    },
+    {
+      "name": "mikui-py-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-py"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "521ba90c6ca2d94f1538ae04419d983a927c8461cf2d27426922f4f19c5a65cf",
+      "test_result_totals": {
+        "passed": 0,
+        "failed": 0,
+        "ignored": 0
+      },
+      "status": "passed"
+    },
+    {
+      "name": "mikui-py-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-py",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "50f91576a9088a3fe6bacebb16233487d547e224ca29d2c42659de002c2801bc",
+      "status": "passed"
+    },
+    {
+      "name": "mikui-py-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-py",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "d4d6a8c5497bd0b94283181980ea8c45125b8fb1ad5e6f0392e70dfe2b133c6f",
+      "status": "passed"
+    },
+    {
+      "name": "bitmap-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "9e0f8d7bd43d784794c005574688669419401653ef4b5c54f73cf5085acf3c35",
+      "test_result_totals": {
+        "passed": 1273,
+        "failed": 0,
+        "ignored": 4
+      },
+      "status": "passed"
+    },
+    {
+      "name": "bitmap-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "4a0138be2a3b89033e8fe4e74fc5d897760de57d3bcf8169d8067f2f3e79fc24",
+      "status": "passed"
+    },
+    {
+      "name": "bitmap-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "d44f8264cb1042a04dc1754eea51ba04abe3c6329a693467cd3d9c4e30df219a",
+      "status": "passed"
+    },
+    {
+      "name": "metal-backdrop-slug",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "render::backdrop::",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "80fe61aaaa3ac70364819853ac12bdeec518d496eefbf2f6d0483ef864dd816e",
+      "test_result_totals": {
+        "passed": 20,
+        "failed": 0,
+        "ignored": 3
+      },
+      "status": "passed"
+    },
+    {
+      "name": "metal-backdrop-bitmap",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "render::backdrop::",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "f44058e5ca2db3ee04f469297c456e18f8482075f66ae4df32880eb855da30ef",
+      "test_result_totals": {
+        "passed": 20,
+        "failed": 0,
+        "ignored": 3
+      },
+      "status": "passed"
+    },
+    {
+      "name": "wasm-wgpu",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--target",
+          "wasm32-unknown-unknown"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "ea5d15d80b4e1382c817bddf283593f7c6bbff637e693e815a7eeac5acf5a2d0",
+      "status": "passed"
+    },
+    {
+      "name": "wasm-bitmap",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--target",
+          "wasm32-unknown-unknown"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "2df1de3a3797a049374a7c8da13845a766a5e80437c5cc4e01581a350e38fe69",
+      "status": "passed"
+    },
+    {
+      "name": "metal-timing-1",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "profile_downsample_host_glass",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "18e3f48489b6119586fb917e1fe9d1d62992a29592e582f5d32771eb9dcee7fc",
+      "test_result_totals": {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      },
+      "status": "passed"
+    },
+    {
+      "name": "metal-timing-2",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "profile_downsample_host_glass",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "f7fca31d2f597f90046156f07eaf0d6b26916a0b6a6591af49ef1f93f093f144",
+      "test_result_totals": {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      },
+      "status": "passed"
+    },
+    {
+      "name": "metal-timing-3",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "profile_downsample_host_glass",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "7d352ff9ab81e8d8876cc92fffdfebba08b3a63b77fbac150004cf27332e7327",
+      "test_result_totals": {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      },
+      "status": "passed"
+    },
+    {
+      "name": "metal-quality",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "compare_downsample_quality",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "5b92731f77b709fa5ef4cc352a3cafb9c55630a72e32e68051f4e66a3b4f6cde",
+      "test_result_totals": {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      },
+      "status": "passed"
+    },
+    {
+      "name": "lavapipe-backdrop",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--locked",
+          "--lib",
+          "render::backdrop::",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests,slug",
+          "--locked",
+          "--lib",
+          "render::backdrop::",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "8ca745c9bcecb46be992ee5db706a4d978b9553f7794fc39001508bc1d306d19",
+      "environment": {
+        "backend": "Vulkan",
+        "icd": "Mesa Lavapipe pinned via VK_ICD_FILENAMES",
+        "validation_layers": "VK_LAYER_KHRONOS_validation"
+      },
+      "test_result_totals": {
+        "passed": 40,
+        "failed": 0,
+        "ignored": 6
+      },
+      "status": "passed"
+    },
+    {
+      "name": "lavapipe-quality",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--locked",
+          "--release",
+          "--lib",
+          "compare_downsample_quality",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests,slug",
+          "--locked",
+          "--release",
+          "--lib",
+          "compare_downsample_quality",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "204742e11e7a9e5319dde8be0c53f696e6ab38bffc1e694735a4b559099f5bd9",
+      "environment": {
+        "backend": "Vulkan",
+        "icd": "Mesa Lavapipe pinned via VK_ICD_FILENAMES",
+        "validation_layers": "VK_LAYER_KHRONOS_validation"
+      },
+      "test_result_totals": {
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0
+      },
+      "status": "passed"
+    },
+    {
+      "name": "metal-quality-bitmap",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "compare_downsample_quality",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "b83806031df28df50e11722aa463664e30277218e140784684264f13140a0cf7",
+      "test_result_totals": {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      },
+      "status": "passed"
+    },
+    {
+      "name": "final-fmt",
+      "commands": [
+        [
+          "cargo",
+          "fmt",
+          "--all",
+          "--",
+          "--check"
+        ]
+      ],
+      "exit_code": 0,
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": "passed"
+    },
+    {
+      "name": "final-gpu-clippy-slug",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 101,
+      "log_sha256": "08665e1530f08ed417b6ce40cb56ab8a82da4b3bad1e66765ab88996b32ce30d",
+      "status": "pre-existing supplemental failure",
+      "diagnostic_counts": [
+        4,
+        18
+      ],
+      "diagnostic_files": [
+        "crates/wgpu/src/render/capture.rs",
+        "crates/wgpu/src/render/embedded.rs",
+        "crates/wgpu/src/render/image.rs",
+        "crates/wgpu/src/render/mod.rs",
+        "crates/wgpu/src/render/offscreen.rs",
+        "crates/wgpu/src/render/sfnt_slug_gpu.rs",
+        "crates/wgpu/src/render/shadow.rs",
+        "crates/wgpu/src/render/slug_gpu.rs",
+        "crates/wgpu/src/render/slug_reference_parity.rs"
+      ]
+    },
+    {
+      "name": "final-gpu-clippy-bitmap",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 101,
+      "log_sha256": "1994c81ca71cdf190dd3c82dd2eb0b68fd7b4f033aa313be1003c31f62c8fe1d",
+      "status": "pre-existing supplemental failure",
+      "diagnostic_counts": [
+        4,
+        10
+      ],
+      "diagnostic_files": [
+        "crates/wgpu/src/render/capture.rs",
+        "crates/wgpu/src/render/embedded.rs",
+        "crates/wgpu/src/render/image.rs",
+        "crates/wgpu/src/render/mod.rs",
+        "crates/wgpu/src/render/offscreen.rs",
+        "crates/wgpu/src/render/shadow.rs"
+      ]
+    }
+  ]
+}
