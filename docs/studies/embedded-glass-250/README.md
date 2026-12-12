@@ -4,6 +4,10 @@ For the subsequent isolated half-resolution comparison, reproducible quality
 metrics, paired timing and threshold decision, see the
 [downsample study](downsample-study.md).
 
+For the bounded follow-up after #757, using the same controls and thresholds
+with an exact full-resolution pane footprint, see the
+[selective study](selective-study.md).
+
 The subsequent [public source contract](source-contract.md) implements the
 bounded snapshot entry point. This document and its timing data describe the
 earlier #716 study; the old entry points retain the behavior measured here.
