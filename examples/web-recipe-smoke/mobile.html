@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#180 DOM phone viewport probe</title>
+<style>
+  body { margin: 16px; font: 16px system-ui; }
+  .overlap { position: relative; height: 60px; margin-top: 20px; }
+  .overlap button { position: absolute; width: 200px; height: 60px; left: 0; top: 0; }
+  .overlap .over { width: 100px; }
+</style>
+<h1>DOM phone probe</h1>
+<p>Chromium emulation only. Physical phones, WebGPU and virtual keyboards remain unverified.</p>
+<div id="app"></div>
+<output id="events"></output>
+<script type="module">
+  // Reuse the existing Rust recipe unchanged, including its enabled/disabled
+  // overlap and Rust on_press callbacks. Sizing here belongs to the consumer.
+  try {
+    const { default: init } = await import('./pkg/web_recipe_smoke.js');
+    await init();
+    window.probeEvents = [];
+    for (const type of ['touchstart', 'pointerdown', 'click']) {
+      document.addEventListener(type, event => window.probeEvents.push({
+        type, trusted: event.isTrusted, pointerType: event.pointerType,
+        target: event.target.closest('button')?.className,
+      }), { passive: true });
+    }
+    document.documentElement.dataset.smoke = 'ready';
+  } catch (error) {
+    document.documentElement.dataset.smoke = 'fail';
+    document.querySelector('#events').textContent = String(error.stack || error);
+  }
+</script>
+</html>
