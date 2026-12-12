@@ -201,10 +201,12 @@ Qualifications and evidence:
 ### Example and verification routes
 
 The bounded [Primary Button pointer-drag smoke](../../docs/reports/button-drag-276/README.md)
-targets held/dragged-out/released paint and cancellation on the existing
-button in pinned DOM, mikui DOM and WebGPU canvas. Its first local capture
-is explicitly incomplete because browser startup was blocked; it adds no
-measured parity claim or backend-coverage promotion.
+measures held, dragged-out and released paint in pinned shadcn, Mikui DOM
+and WebGPU canvas in both themes. All six Chromium conditions cancelled
+activation on outside release. WebGPU kept its held fill during drag-out,
+with a maximum RGB channel difference from the reference of 23 in light
+mode and 22 in dark mode. The comparison covers settled interior fill for
+this button.
 
 [`src/lib.rs`](src/lib.rs) is the fixture inventory: `canvas_root()` feeds
 the canvas and native gallery; the DOM `start()` mounts the corresponding
