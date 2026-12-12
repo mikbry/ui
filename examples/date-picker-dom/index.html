@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Owned Date Picker miniature</title>
+<style>
+body { font:16px system-ui; margin:32px; color:#171717; background:#fff; }
+button { font:inherit; border:1px solid #ddd; border-radius:5px; background:white; padding:6px 10px; }
+button:focus-visible { outline:2px solid #2463eb; outline-offset:2px; }
+[aria-disabled=true], :disabled { opacity:.4; }
+.calendar-day[aria-pressed=true] { background:#171717; color:white; }
+.calendar-day { width:36px; height:36px; padding:0; }
+td { padding:1px; text-align:center; } caption { padding:8px; }
+#picker-0, #picker-1 { display:inline-block; margin:16px 8px; }
+[hidden] { display:none !important; }
+</style>
+<h1>Date Picker</h1>
+<p>Optional ISO date, 2024-01-15 through 2024-03-03. No clock or parsing.</p>
+<button id="before">Before</button><div id="picker-0"></div><div id="picker-1"></div><button id="after">After</button>
+<script type="module">
+// Deliberately register before the layer: a foreign host can close its top
+// entry in document capture before the picker's bubbling Escape listener.
+for (const name of ['keydown', 'pointerdown']) document.addEventListener(name, e => {
+  if (window.releaseForeign && (name === 'pointerdown' || e.key === 'Escape')) {
+    window.releaseForeign = false; window.recipe.foreign(false);
+  }
+}, true);
+import init, * as recipe from '/pkg/date_picker_dom.js';
+await init(); window.recipe = recipe;
+</script>
