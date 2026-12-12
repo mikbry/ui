@@ -937,21 +937,27 @@ fn material_raw_value(material: crate::VibrancyMaterial) -> NSInteger {
     }
 }
 
-/// Each `VibrancyMaterial`'s own minimum macOS version (AppKit's
-/// `NSVisualEffectView.Material` documentation, cross-checked against
-/// the raw values above) — `material_raw_value` alone says nothing
-/// about this, and passing `setMaterial:` a raw value the running OS
-/// predates is an unsupported call AppKit's own docs don't characterize
-/// any particular behavior for (#558 vibrancy review round 12: this
-/// module's own doc advertises macOS 10.10+ for vibrancy as a whole,
-/// but `UnderWindowBackground` — this crate's own `#[default]` — needs
-/// 10.14, and every caller free to pick any `VibrancyMaterial` variant
-/// could hit the same gap with `Menu`/`Popover`, which need 10.11).
+/// Each `VibrancyMaterial`'s own minimum macOS version — AppKit's real
+/// SDK header (`AppKit.framework/.../NSVisualEffectView.h`)'s own
+/// `API_AVAILABLE(macos(...))` annotations on each
+/// `NSVisualEffectMaterial` enum case, not a guess — `material_raw_value`
+/// alone says nothing about this, and passing `setMaterial:` a raw value
+/// the running OS predates is an unsupported call AppKit's own docs
+/// don't characterize any particular behavior for (#558 vibrancy review
+/// round 12: this module's own doc advertises macOS 10.10+ for vibrancy
+/// as a whole, but `UnderWindowBackground` — this crate's own
+/// `#[default]` — needs 10.14, and every caller free to pick any
+/// `VibrancyMaterial` variant could hit the same gap with
+/// `Menu`/`Popover`/`Sidebar`, which the SDK header marks 10.11+, NOT
+/// 10.10 — round 12 itself got this wrong for `Sidebar` specifically
+/// (review round 13 caught it: the SDK header is unambiguous, only
+/// `Titlebar`/`Selection` lack their own `API_AVAILABLE` annotation and
+/// so inherit just the enum's blanket 10.10 one).
 fn material_min_macos_version(material: crate::VibrancyMaterial) -> (NSInteger, NSInteger) {
     use crate::VibrancyMaterial::*;
     match material {
-        Titlebar | Selection | Sidebar => (10, 10),
-        Menu | Popover => (10, 11),
+        Titlebar | Selection => (10, 10),
+        Menu | Popover | Sidebar => (10, 11),
         HeaderView
         | Sheet
         | WindowBackground
@@ -1001,12 +1007,14 @@ fn os_at_least(major: NSInteger, minor: NSInteger) -> bool {
 }
 
 /// Pure decision half of [`effective_material`] — substitutes
-/// `VibrancyMaterial::Sidebar` (available since macOS 10.10, this
-/// module's own declared floor for vibrancy as a whole) whenever
-/// `supported` is `false`, i.e. the running OS predates `material`'s
-/// own minimum (#558 vibrancy review round 12). `Sidebar` keeps a
-/// general-purpose translucent panel look rather than refusing to
-/// install vibrancy at all on an older system. Split out from
+/// `VibrancyMaterial::Titlebar` (available since macOS 10.10, this
+/// module's own declared floor for vibrancy as a whole — see
+/// [`material_min_macos_version`]'s own doc for why `Sidebar`, round
+/// 12's original fallback, does *not* qualify) whenever `supported` is
+/// `false`, i.e. the running OS predates `material`'s own minimum
+/// (#558 vibrancy review round 12, corrected in round 13). `Titlebar`
+/// keeps a general-purpose translucent panel look rather than refusing
+/// to install vibrancy at all on an older system. Split out from
 /// [`os_at_least`]'s real AppKit call so this half can be unit-tested
 /// directly with both `true` and `false`, regardless of which macOS
 /// version actually runs the test.
@@ -1017,14 +1025,14 @@ fn select_available_material(
     if supported {
         material
     } else {
-        crate::VibrancyMaterial::Sidebar
+        crate::VibrancyMaterial::Titlebar
     }
 }
 
 /// Substitutes a material the running macOS predates with
-/// `VibrancyMaterial::Sidebar` instead (#558 vibrancy review round 12)
-/// — see [`select_available_material`]'s own doc for the policy and
-/// [`os_at_least`]'s for the real version check.
+/// `VibrancyMaterial::Titlebar` instead (#558 vibrancy review round 12,
+/// corrected round 13) — see [`select_available_material`]'s own doc
+/// for the policy and [`os_at_least`]'s for the real version check.
 fn effective_material(material: crate::VibrancyMaterial) -> crate::VibrancyMaterial {
     let (min_major, min_minor) = material_min_macos_version(material);
     select_available_material(material, os_at_least(min_major, min_minor))
@@ -1280,9 +1288,9 @@ mod tests {
         let expected = [
             (Titlebar, (10, 10)),
             (Selection, (10, 10)),
-            (Sidebar, (10, 10)),
             (Menu, (10, 11)),
             (Popover, (10, 11)),
+            (Sidebar, (10, 11)),
             (HeaderView, (10, 14)),
             (Sheet, (10, 14)),
             (WindowBackground, (10, 14)),
@@ -1298,16 +1306,19 @@ mod tests {
         }
     }
 
-    /// #558 vibrancy review round 12, Finding 2: `UnderWindowBackground`
+    /// #558 vibrancy review round 12, Finding 2 (fallback target
+    /// corrected round 13 — see [`material_min_macos_version`]'s own
+    /// doc for why `Sidebar` doesn't qualify): `UnderWindowBackground`
     /// — this crate's own `#[default]` — needs macOS 10.14.
-    /// `select_available_material` must substitute `Sidebar` (10.10+)
-    /// whenever the running OS doesn't meet a material's own minimum,
-    /// and must leave every material untouched when it does. Exercised
-    /// with an injected bool, independent of `os_at_least`'s real
-    /// `NSProcessInfo` call, so both branches are actually reachable
-    /// regardless of which macOS version happens to run this test.
+    /// `select_available_material` must substitute `Titlebar` (10.10+,
+    /// the real floor per AppKit's own SDK header) whenever the running
+    /// OS doesn't meet a material's own minimum, and must leave every
+    /// material untouched when it does. Exercised with an injected
+    /// bool, independent of `os_at_least`'s real `NSProcessInfo` call,
+    /// so both branches are actually reachable regardless of which
+    /// macOS version happens to run this test.
     #[test]
-    fn select_available_material_substitutes_sidebar_only_when_unsupported() {
+    fn select_available_material_substitutes_titlebar_only_when_unsupported() {
         use crate::VibrancyMaterial::*;
         assert_eq!(
             select_available_material(UnderWindowBackground, true),
@@ -1316,14 +1327,21 @@ mod tests {
         );
         assert_eq!(
             select_available_material(UnderWindowBackground, false),
-            Sidebar,
-            "an unsupported material must fall back to Sidebar (10.10+), not stay as-is \
-             and risk an unsupported setMaterial: raw value"
+            Titlebar,
+            "an unsupported material must fall back to Titlebar (10.10+, the real \
+             floor per AppKit's own SDK header), not stay as-is and risk an \
+             unsupported setMaterial: raw value"
         );
-        // Sidebar itself is this crate's own floor — substituting it for
+        // Titlebar itself is this crate's own floor — substituting it for
         // itself when already unsupported would be a no-op bug hiding
         // behind a passing assertion above, so pin it directly too.
-        assert_eq!(select_available_material(Sidebar, false), Sidebar);
+        assert_eq!(select_available_material(Titlebar, false), Titlebar);
+        // Sidebar (10.11+, round 12's original — wrong — fallback target)
+        // must itself be substituted away on an OS that predates 10.11,
+        // not used as a fallback: this is the exact bug review round 13
+        // caught (a 10.10 system requesting the default material would
+        // have been handed Sidebar, itself unsupported there).
+        assert_eq!(select_available_material(Sidebar, false), Titlebar);
     }
 
     /// #558 vibrancy review round 12, Finding 2: `effective_material`
@@ -1332,13 +1350,13 @@ mod tests {
     /// `cargo test` happens to run this on (safe: unlike
     /// `NSApplication`/`NSMenu`/`NSStatusBar`, `NSProcessInfo` is plain
     /// Foundation, not AppKit, and carries no main-thread requirement).
-    /// `Sidebar`'s own minimum (10.10) predates every macOS this crate
-    /// could plausibly be compiled for and actually run on, so it must
-    /// always come back unchanged — proving the real OS check doesn't
-    /// misfire on the oldest-possible floor.
+    /// `Titlebar`'s own minimum (10.10, corrected round 13) predates
+    /// every macOS this crate could plausibly be compiled for and
+    /// actually run on, so it must always come back unchanged — proving
+    /// the real OS check doesn't misfire on the oldest-possible floor.
     #[test]
     fn effective_material_never_substitutes_a_material_already_at_the_crates_own_floor() {
-        use crate::VibrancyMaterial::Sidebar;
-        assert_eq!(effective_material(Sidebar), Sidebar);
+        use crate::VibrancyMaterial::Titlebar;
+        assert_eq!(effective_material(Titlebar), Titlebar);
     }
 }

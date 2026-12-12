@@ -4063,6 +4063,80 @@ mod tests {
         assert_eq!(transformed.height_end(), 40.0);
     }
 
+    /// #558 vibrancy review round 13: `layer_scissor`'s own doc explains
+    /// its 1-*physical*-pixel pad is sized for ordinary AA/rounded-rect
+    /// edge coverage, not a whole extra primitive painted past the
+    /// layer's own rect. A disabled+focused button's real focus ring
+    /// (`components::button`'s `emit_focus_ring`) paints
+    /// `FOCUS_RING_HALO_WIDTH_PX` (3) *logical* pixels past the plain
+    /// button rect on every side — 6 *physical* pixels at this test's
+    /// 2x device pixel ratio, far past that 1px pad. `button_with`'s own
+    /// fix (`disabled_and_focused_button_with_layer_support_grows_the_
+    /// layer_rect_to_the_focus_ring`, same review round) grows the
+    /// pushed layer's rect to the ring's own outer edge whenever
+    /// focused — this test proves that fix actually closes the gap at
+    /// the scissor level: the *fixed* (expanded) rect's scissor must
+    /// fully contain the ring's own physical bounding box, while the
+    /// *pre-fix* (bare button rect) scissor must NOT — reproducing the
+    /// exact clip the reviewer reported, and proving this test would
+    /// have caught it.
+    #[test]
+    fn layer_scissor_at_2x_must_cover_a_focused_disabled_buttons_real_focus_ring() {
+        let button_rect = Rect::new(
+            crate::types::Point::new(100.0, 100.0),
+            crate::types::Size::new(80.0, 32.0),
+        );
+        let ring_rect = button_rect.expand(crate::components::FOCUS_RING_HALO_WIDTH_PX);
+        let dpr = 2.0;
+        let target_w = 1000;
+        let target_h = 1000;
+
+        let fixed_scissor = layer_scissor(ring_rect, None, dpr, dpr, target_w, target_h)
+            .expect("an on-screen layer rect must produce a real scissor box");
+        let ring_scissor_in_physical_px = {
+            // The ring's own physical-pixel bounding box, independently
+            // derived (not reusing `outward_round_edges`/`layer_scissor`
+            // itself) so this assertion can't pass by construction.
+            let x0 = (ring_rect.origin.x * dpr).floor();
+            let y0 = (ring_rect.origin.y * dpr).floor();
+            let x1 = (ring_rect.width_end() * dpr).ceil();
+            let y1 = (ring_rect.height_end() * dpr).ceil();
+            (x0, y0, x1, y1)
+        };
+        let (fx, fy, fw, fh) = fixed_scissor;
+        let (rx0, ry0, rx1, ry1) = ring_scissor_in_physical_px;
+        assert!(
+            (fx as f32) <= rx0 && (fy as f32) <= ry0,
+            "the fixed (ring-expanded) layer's scissor must start at or before the \
+             ring's own physical top-left, got scissor origin ({fx}, {fy}) vs ring \
+             origin ({rx0}, {ry0})"
+        );
+        assert!(
+            (fx + fw) as f32 >= rx1 && (fy + fh) as f32 >= ry1,
+            "the fixed (ring-expanded) layer's scissor must extend to or past the \
+             ring's own physical bottom-right, got scissor end ({}, {}) vs ring end \
+             ({rx1}, {ry1})",
+            fx + fw,
+            fy + fh
+        );
+
+        // Same ring, but scissored against the pre-fix (bare button rect)
+        // layer bounds: this must NOT cover the ring — proving the test
+        // above is actually exercising the fix, not a tautology.
+        let pre_fix_scissor = layer_scissor(button_rect, None, dpr, dpr, target_w, target_h)
+            .expect("an on-screen layer rect must produce a real scissor box");
+        let (px, py, pw, ph) = pre_fix_scissor;
+        assert!(
+            (px as f32) > rx0
+                || (py as f32) > ry0
+                || ((px + pw) as f32) < rx1
+                || ((py + ph) as f32) < ry1,
+            "sanity: the pre-fix (bare button rect) scissor must fail to cover the \
+             ring — if it already did, this test wouldn't be reproducing the \
+             reviewer's reported clip at all"
+        );
+    }
+
     // #558 vibrancy review round 2, Finding 1: `premultiply_clear`'s own
     // doc explains why a transparent clear's RGB must be scaled by its
     // alpha, not just handed through with `a` overwritten.

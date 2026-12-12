@@ -421,7 +421,24 @@ pub fn button_with(
     };
     let use_layer = disabled && supports_disabled_layers;
     if use_layer {
-        scene.push_layer(rect, DISABLED_CSS_ALPHA_FACTOR);
+        // #558 vibrancy review round 13: a disabled+focused button paints
+        // `emit_focus_ring`'s halo `FOCUS_RING_HALO_WIDTH_PX` logical
+        // pixels past `rect` on every side — `layer_scissor`'s own
+        // composite-time scissor (`render/mod.rs`) only pads the layer's
+        // bounds by a single *physical* pixel (sized for ordinary
+        // AA/rounded-rect edge coverage, not a whole extra primitive), so
+        // pushing a layer at the bare button `rect` scissors away most of
+        // the ring at any scale above 1x (a 3-logical-pixel halo is 6
+        // physical pixels at 2x Retina — far past that 1px pad). Expand
+        // the layer's own bounds to the ring's real outer edge whenever
+        // this button is also focused, so the composite scissor covers
+        // everything this span actually paints.
+        let layer_rect = if focused {
+            rect.expand(FOCUS_RING_HALO_WIDTH_PX)
+        } else {
+            rect
+        };
+        scene.push_layer(layer_rect, DISABLED_CSS_ALPHA_FACTOR);
     } else if disabled {
         // #506 review round 5: `disabled_dim` now reproduces CSS group
         // opacity directly (see its own doc comment). The fill paints
@@ -1096,6 +1113,78 @@ mod tests {
         assert!(
             regions.hit_rect.is_none(),
             "a disabled button must still expose no hit rect, layer or not"
+        );
+    }
+
+    /// #558 vibrancy review round 13: a disabled *and* focused button
+    /// (reachable through `button_with`'s own two independent `disabled`/
+    /// `focused` booleans, even though `walker::render_button` never
+    /// constructs this combination itself) paints `emit_focus_ring`'s
+    /// halo `FOCUS_RING_HALO_WIDTH_PX` logical pixels past `rect` on
+    /// every side. `DisabledLayerMarker::rect`'s own doc says it "must
+    /// contain every primitive pushed between the two markers" — before
+    /// this fix, `push_layer` was handed the bare button `rect`, so the
+    /// ring itself violated that invariant and got clipped away at the
+    /// composite step (`render::layer_scissor`'s own unit test below
+    /// pins the physical-pixel consequence at 2x scale). Pins the fix at
+    /// the `Scene` level: the pushed layer's own rect must grow to the
+    /// ring's real outer edge when focused, and must stay exactly the
+    /// bare button rect when not (no regression to the common case).
+    #[test]
+    fn disabled_and_focused_button_with_layer_support_grows_the_layer_rect_to_the_focus_ring() {
+        let theme = WgpuTheme::default();
+        let style = theme.button_style(ButtonVariant::Default, ButtonSize::Default);
+        let rect = small_rect();
+
+        let mut focused_scene = Scene::new(Size::new(200.0, 80.0));
+        button_with(
+            &mut focused_scene,
+            rect,
+            "Go",
+            ButtonState::Idle,
+            true,
+            true,
+            &style,
+            true,
+        );
+        let focused_layer_rect = focused_scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::PushLayer(marker) => Some(marker.rect),
+                _ => None,
+            })
+            .expect("disabled + supports_disabled_layers: true must push a layer");
+        assert_eq!(
+            focused_layer_rect,
+            rect.expand(FOCUS_RING_HALO_WIDTH_PX),
+            "a disabled+focused button's layer must grow to the focus ring's own \
+             outer edge, or the composite step clips the ring away"
+        );
+
+        let mut unfocused_scene = Scene::new(Size::new(200.0, 80.0));
+        button_with(
+            &mut unfocused_scene,
+            rect,
+            "Go",
+            ButtonState::Idle,
+            true,
+            false,
+            &style,
+            true,
+        );
+        let unfocused_layer_rect = unfocused_scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::PushLayer(marker) => Some(marker.rect),
+                _ => None,
+            })
+            .expect("disabled + supports_disabled_layers: true must push a layer");
+        assert_eq!(
+            unfocused_layer_rect, rect,
+            "an unfocused disabled button must keep the plain button rect as its \
+             layer bounds — no regression to the common (round 12) case"
         );
     }
 
