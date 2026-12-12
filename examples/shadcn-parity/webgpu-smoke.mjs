@@ -590,6 +590,14 @@ try {
     'Invalid TextField: Email',
     'TextField: Keyboard focus',
     'ScrollArea',
+    'Checkbox: unchecked',
+    'Checkbox: checked',
+    'Checkbox: indeterminate',
+    'RadioGroup',
+    'Textarea: filled',
+    'Textarea: empty',
+    'Tabs',
+    'Select',
   ];
 
   function assertData(dom, key, expected) {
@@ -605,7 +613,7 @@ try {
     assertData(dom, 'smoke', 'pass');
     assertData(dom, 'tab-forward', focusOrder.join('|'));
     assertData(dom, 'tab-backward', [...focusOrder].reverse().join('|'));
-    console.log('PASS: WebGPU Tab and Shift+Tab traverse the exact five controls in order');
+    console.log('PASS: WebGPU Tab and Shift+Tab traverse the exact 13 controls in order');
   }
 
   // 9. Real DOM focus selects the Keyboard focus button before keydown.
@@ -630,13 +638,13 @@ try {
     console.log('PASS: Enter, Space and pointer release each activate the button once, with separate focus and pointer state');
   }
 
-  // 10. The five-stop cycle consumes only its four in-canvas advances.
+  // 10. Every in-canvas advance is consumed and the boundary Tabs escape.
   {
     const dom = await dumpDom(chrome, `${base}?testTabEscape=1`);
     assertData(dom, 'smoke', 'pass');
     assertData(dom, 'tab-escape-backward', 'true');
-    assertData(dom, 'tab-escape-forward', 'false,false,false,false,true');
-    console.log('PASS: Tab and Shift+Tab escape the five-stop canvas cycle at its boundaries');
+    assertData(dom, 'tab-escape-forward', [...focusOrder.slice(1).map(() => 'false'), 'true'].join(','));
+    console.log('PASS: Tab and Shift+Tab escape the canvas cycle at its boundaries');
   }
 
   // 11. Backward Tab-in lands on the last stop, not the first
@@ -646,8 +654,7 @@ try {
   // backward Shift+Tab-in — a `FocusEvent` carries no Shift-key state of
   // its own. A single Shift+Tab after that arrival being *consumed*
   // (`dispatchEvent` returning `false`) is only possible if it actually
-  // landed on the last of this fixture's five Tab stops (#495: the
-  // trailing `ScrollArea`, not a `TextField`), not the first.
+  // landed on the last stop, the enabled Select trigger.
   {
     const dom = await dumpDom(chrome, `${base}?testTabInBackward=1`);
     if (smokeState(dom) !== 'pass') {
@@ -730,7 +737,7 @@ try {
   // sentinel itself) -- no cross-frame introspection needed at all. Both
   // assertions run off the same arrival: a Shift+Tab immediately after
   // must re-escape (boundary, proving this landed on the *first* of this
-  // fixture's five stops, not some middle one), and a plain Tab right
+  // fixture's stops), and a plain Tab right
   // after that must still be consumed (still mid-cycle) -- a dispatched
   // `keydown` that isn't consumed never actually moves real DOM focus for
   // a synthetic event, so the first assertion doesn't disturb the second.
@@ -972,6 +979,7 @@ try {
   // `?testWheel=…` already relies on it for the identical reason.
   {
     const dom = await dumpDom(chrome, `${base}?testScrollAreaKeyboardScroll=1`);
+    assertData(dom, 'scroll-area-keyboard-control', 'ScrollArea');
     if (smokeState(dom) !== 'pass') {
       throw new Error(`?testScrollAreaKeyboardScroll=1 run did not mount cleanly\n${dom}`);
     }

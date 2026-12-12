@@ -996,7 +996,8 @@ jobs:
 
   wasm32-browser-tests:
     # #314: actually *runs* mikui-web's `#[wasm_bindgen_test]` browser tests
-    # (aria_attrs.rs, dispatch_scope.rs, slider_off_grid_endpoint.rs,
+    # (aria_attrs.rs, dispatch_scope.rs, radio_group_mount_scope.rs,
+    # slider_off_grid_endpoint.rs, tabs_roving_tabindex.rs,
     # text_field_attrs.rs, theme_default.rs, transform_attrs.rs — all
     # `wasm_bindgen_test_configure!(run_in_browser)`) against a real headless
     # Chrome. The `wasm32` job above only compiles these with `--no-run` (see

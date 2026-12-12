@@ -98,6 +98,20 @@ impl Mikui {
 
         self.app.borrow().renderer().append_child(&wrapper)?;
 
+        // #581 review round 11: "A panel with visible text and a
+        // button hidden by a host `display: none` rule has no
+        // reachable descendant... The focusability check needs to
+        // account for visibility after mount." `render_tree` above
+        // builds (and `wire_tabs_panel_aria` decides every Tabs panel's
+        // own `tabindex`) entirely detached from the live document —
+        // see `recheck_tabs_panel_focusability_after_mount`'s own doc
+        // for why that pass can only ever see the bundled stylesheet's
+        // `hidden` *attribute*, never a host's own arbitrary CSS rule.
+        // Right here, immediately after `append_child` above, is the
+        // one point in this whole pipeline where `getComputedStyle`
+        // can finally resolve every author rule correctly.
+        crate::render::recheck_tabs_panel_focusability_after_mount(&wrapper);
+
         Ok(())
     }
 }

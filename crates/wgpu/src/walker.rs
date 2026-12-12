@@ -251,7 +251,9 @@ pub struct HitTestEntry {
 /// management) can introspect the laid-out geometry without re-running
 /// the walker.
 ///
-/// The walker also records the border box of custom containers.
+/// The walker records custom nodes too, including the border box of
+/// opt-in containers. These entries survive scroll clipping so focus
+/// navigation and scroll-into-view can use the full node geometry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NodeLayout {
     pub node: NodeId,
@@ -1084,6 +1086,224 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .and_then(|v| v.as_f64())
                 .map(|v| v as f32)
                 .unwrap_or((label_style.line_height_px + padding.top + padding.bottom).ceil());
+            return Measured::new(width, height);
+        }
+        if type_name == "separator" {
+            // Same `explicit_width_px`/`explicit_height_px`-wins-over-the-
+            // hardcoded-default treatment `"slider"` above gets (#580/#598
+            // review follow-up) — a `class("w-full")` separator should
+            // span its container, not the bare 100px placeholder below.
+            let vertical = props
+                .get("orientation")
+                .and_then(|v| v.as_str())
+                .map(|s| s == "vertical")
+                .unwrap_or(false);
+            let (default_width, default_height) =
+                if vertical { (1.0, 100.0) } else { (100.0, 1.0) };
+            let width = mikui_layout::explicit_width_px(style)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_width);
+            let height = mikui_layout::explicit_height_px(style)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_height);
+            return Measured::new(width, height);
+        }
+        if type_name == "textarea" {
+            // Review follow-up, same bug class the `"slider"` arm above
+            // was fixed for: `explicit_width_px`/`explicit_height_px`
+            // must win over `props`/the hardcoded default below, or a
+            // `class("w-96")` on a `Textarea` silently does nothing —
+            // the renderer paints/hit-tests via `ctx.resolved_size`
+            // (`TextareaRenderer::render`'s own fix), but that size is
+            // only ever as wide as what this function returns, since
+            // `mikui_layout`'s leaf-size arm takes `Measured` as final
+            // with no separate class override layered on top the way
+            // `layout_container`-based nodes get.
+            //
+            // #581: `rows` reserves `rows * line_height` of text, plus
+            // the same `InputStyle::padding` top/bottom
+            // `components::textarea`'s own paint pass insets its text
+            // rect by — `self.theme.input(true)` (not `(false)`) for
+            // the same reason `caret_for_x`'s own doc gives: active
+            // vs. idle only ever differ in color, never in the
+            // padding/text_style geometry this measurement reads.
+            let rows = props.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as f32;
+            let textarea_style = self.theme.input(true);
+            let line_height = textarea_style
+                .text_style
+                .line_height_px
+                .max(textarea_style.text_style.font_size_px);
+            let default_height =
+                rows * line_height + textarea_style.padding.top + textarea_style.padding.bottom;
+            let width = mikui_layout::explicit_width_px(style)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(crate::components::TEXTAREA_WIDTH_PX);
+            let height = mikui_layout::explicit_height_px(style)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_height);
+            return Measured::new(width, height);
+        }
+        if type_name == "select" {
+            // Review follow-up, same bug class the `"slider"`/`"textarea"`
+            // arms above were fixed for: `explicit_width_px` must win
+            // over `props`/the hardcoded `SELECT_WIDTH_PX` default below,
+            // or `class("w-96")` on a `Select` silently does nothing —
+            // `SelectRenderer::render`'s own fix reads `ctx.resolved_size`
+            // for its trigger/list width, but that size is only ever as
+            // wide as what this function returns.
+            //
+            // #581: in-flow, not a popover — reserves the trigger's own
+            // height plus one row per option *while open*, so
+            // `mikui-layout` pushes later siblings down rather than the
+            // list painting over them. See `crate::components::select`'s
+            // own module doc for the #619/#271 coordination note this
+            // choice avoids needing. Height is not part of this review's
+            // class-sizing fix (a `Select`'s height is always intrinsic
+            // to its trigger/open-row-count, never a caller-supplied
+            // explicit size), so it stays `props`-then-default only,
+            // unlike `width`.
+            let option_count = props
+                .get("options")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+            let list_height = if open {
+                option_count as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX
+            } else {
+                0.0
+            };
+            let default_height = crate::components::SELECT_TRIGGER_HEIGHT_PX + list_height;
+            let width = mikui_layout::explicit_width_px(style)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(crate::components::SELECT_WIDTH_PX);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(default_height);
+            return Measured::new(width, height);
+        }
+        if type_name == "radio_group" {
+            // Review follow-up, same bug class the `"slider"`/
+            // `"textarea"`/`"select"` arms above were fixed for:
+            // `explicit_width_px`/`explicit_height_px` must win over
+            // `props`/the hardcoded defaults below, or a `class("w-96")`/
+            // `class("h-36")` on a `RadioGroup` silently does nothing —
+            // `RadioGroupRenderer::render`'s own fix reads
+            // `ctx.resolved_size`, but that size is only ever as wide/
+            // tall as what this function returns. An explicit height
+            // reaching `components::radio_group`'s own row-geometry fix
+            // this way (not just an explicit `height` *prop*, which
+            // already worked before this arm existed) is what makes
+            // painting and `crate::pointer::row_index_at`'s hit-testing
+            // agree for a `class`-driven height too.
+            let option_count = props
+                .get("options")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            let default_height = option_count as f32 * crate::components::RADIO_GROUP_ROW_HEIGHT_PX;
+            let width = mikui_layout::explicit_width_px(style)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(crate::components::RADIO_GROUP_WIDTH_PX);
+            let height = mikui_layout::explicit_height_px(style)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_height);
+            return Measured::new(width, height);
+        }
+        if type_name == "checkbox" {
+            // Review follow-up (round 3), same bug class the `"slider"`/
+            // `"textarea"`/`"select"`/`"radio_group"` arms above were
+            // fixed for: `explicit_width_px`/`explicit_height_px` must
+            // win over `props`/the hardcoded 18×18 default below, or a
+            // `class("w-12 h-12")` on a `Checkbox` silently does nothing
+            // — `CheckboxRenderer::render`'s own fix reads
+            // `ctx.resolved_size`, but that size is only ever as wide/
+            // tall as what this function returns.
+            let width = mikui_layout::explicit_width_px(style)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(18.0);
+            let height = mikui_layout::explicit_height_px(style)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(18.0);
+            return Measured::new(width, height);
+        }
+        if type_name == "tabs" {
+            // Review follow-up (round 3), same bug class as `"checkbox"`
+            // above: `TabsRenderer` reuses `segmented_select`'s own paint
+            // pass and default sizing (see that renderer's own doc for
+            // the equal-width-segment simplification this mirrors), but
+            // a `class("w-*"/"h-*")` on a `Tabs` silently did nothing
+            // until `TabsRenderer::render`'s own matching fix below.
+            let tab_count = props
+                .get("labels")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            let default_width =
+                tab_count.max(1) as f32 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX;
+            let width = mikui_layout::explicit_width_px(style)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_width);
+            let height = mikui_layout::explicit_height_px(style)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(crate::components::SEGMENTED_SELECT_HEIGHT_PX);
             return Measured::new(width, height);
         }
         let (default_width, default_height) = match type_name {
@@ -1977,15 +2197,15 @@ fn walk_node_dispatch(
             // (#229 — see the module docs): poison this subtree for caching
             // purposes regardless of what it does with its children below.
             stats.saw_custom = true;
+            // Keep the full node rect for focus navigation and scroll-into-view
+            // even when a scroll area clips or removes its hit-test entry.
+            layouts.push(NodeLayout {
+                node: node.id,
+                rect: rect.unwrap_or_else(fallback_rect),
+            });
             let content_origin = layout.custom_content_origin(node.id);
             let inherited_colors =
                 content_origin.map(|_| (ctx.current_foreground, ctx.current_background));
-            if let Some(rect) = rect.filter(|_| content_origin.is_some()) {
-                layouts.push(NodeLayout {
-                    node: node.id,
-                    rect,
-                });
-            }
             let outcome = ctx
                 .registry
                 .render_custom_node(type_name, node, props, ctx)?;
@@ -4194,6 +4414,238 @@ mod tests {
     }
 
     #[test]
+    fn clicking_tabs_second_tab_swaps_which_panels_text_actually_paints() {
+        // #581 review: every other Tabs test (walker's own `measure_
+        // custom` test, `bridge`'s `TabsRenderer` tests, `pointer`'s
+        // `dispatch_custom_click` test) checks a tree mutation in
+        // isolation — this is the one end-to-end proof that clicking a
+        // tab, then walking the tree again from scratch, actually stops
+        // painting panel 0's text and starts painting panel 1's: that
+        // `set_class`'s re-resolve, `mikui_layout::flex::is_visible`'s
+        // hidden-subtree exclusion, and this crate's own paint pass all
+        // agree, with no stale cache in the way.
+        use mikui_core::components::{Mikui as CoreMikui, Tabs};
+        use mikui_core::prelude::{Text as CoreText, View};
+
+        let mut core = CoreMikui::new().child(
+            Tabs::new()
+                .tab(
+                    "Account",
+                    View::new().child(CoreText::new("account panel content")),
+                )
+                .tab(
+                    "Password",
+                    View::new().child(CoreText::new("password panel content")),
+                ),
+        );
+
+        let before = walk(&core);
+        assert!(
+            text_primitives(&before.scene)
+                .iter()
+                .any(|t| t.content == "account panel content"),
+            "tab 0 is selected by default, its panel must paint"
+        );
+        assert!(
+            !text_primitives(&before.scene)
+                .iter()
+                .any(|t| t.content == "password panel content"),
+            "tab 1's panel must not paint while hidden"
+        );
+
+        let root = core.tree().get(core.tree().root()).unwrap();
+        let wrapper = root.children[0];
+        let bar = core.tree().get(wrapper).unwrap().children[0];
+        let bar_rect = before
+            .hit_tests
+            .iter()
+            .find(|h| h.node == bar)
+            .expect("the tabs bar must register a hit entry")
+            .rect;
+
+        let result = pointer::dispatch_custom_click(
+            core.tree_mut(),
+            bar,
+            bar_rect,
+            Point::new(
+                bar_rect.origin.x + bar_rect.size.width - 1.0,
+                bar_rect.origin.y,
+            ),
+        );
+        assert!(result.is_some(), "tabs must be dynamically activated");
+
+        let after = walk(&core);
+        assert!(
+            !text_primitives(&after.scene)
+                .iter()
+                .any(|t| t.content == "account panel content"),
+            "tab 0's panel must stop painting once it's no longer selected"
+        );
+        assert!(
+            text_primitives(&after.scene)
+                .iter()
+                .any(|t| t.content == "password panel content"),
+            "tab 1's panel must paint now that it's selected"
+        );
+    }
+
+    #[test]
+    fn opening_then_picking_a_select_option_swaps_which_labels_actually_paint() {
+        // #581 review (same reasoning as Tabs' own
+        // `clicking_tabs_second_tab_swaps_which_panels_text_actually_
+        // paints` above): every other `Select` test checks a tree
+        // mutation in isolation — this proves clicking the trigger, then
+        // clicking an option row, each actually change what this
+        // crate's own paint pass emits, with no stale cache in the way.
+        use mikui_core::components::{Mikui as CoreMikui, Select};
+
+        let mut core = CoreMikui::new().child(
+            Select::new()
+                .option("Light")
+                .option("Dark")
+                .option("System"),
+        );
+
+        let before = walk(&core);
+        assert!(
+            text_primitives(&before.scene)
+                .iter()
+                .any(|t| t.content == "Light"),
+            "the closed trigger must show the selected option's label"
+        );
+        assert!(
+            !text_primitives(&before.scene)
+                .iter()
+                .any(|t| t.content == "Dark"),
+            "a closed select must not paint any option row"
+        );
+
+        let root = core.tree().get(core.tree().root()).unwrap();
+        let select = root.children[0];
+        let hit_rect = before
+            .hit_tests
+            .iter()
+            .find(|h| h.node == select)
+            .expect("select must register a hit entry")
+            .rect;
+
+        // A release inside the trigger's own band opens the list.
+        let opened = pointer::dispatch_custom_click(
+            core.tree_mut(),
+            select,
+            hit_rect,
+            Point::new(hit_rect.origin.x + 10.0, hit_rect.origin.y + 10.0),
+        );
+        assert!(opened.is_some(), "select must be dynamically activated");
+
+        let after_open = walk(&core);
+        assert!(
+            text_primitives(&after_open.scene)
+                .iter()
+                .any(|t| t.content == "Dark"),
+            "an open select must paint every option row"
+        );
+        let hit_rect_open = after_open
+            .hit_tests
+            .iter()
+            .find(|h| h.node == select)
+            .expect("select must still register a hit entry while open")
+            .rect;
+
+        // A release in the second option row ("Dark") commits it and
+        // closes the list again.
+        let row_height = crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
+        let trigger_height = crate::components::SELECT_TRIGGER_HEIGHT_PX;
+        let picked = pointer::dispatch_custom_click(
+            core.tree_mut(),
+            select,
+            hit_rect_open,
+            Point::new(
+                hit_rect_open.origin.x + 10.0,
+                hit_rect_open.origin.y + trigger_height + row_height * 1.5,
+            ),
+        );
+        assert!(picked.is_some());
+
+        let after_pick = walk(&core);
+        assert!(
+            text_primitives(&after_pick.scene)
+                .iter()
+                .any(|t| t.content == "Dark"),
+            "the trigger must now show the newly committed label"
+        );
+        assert!(
+            !text_primitives(&after_pick.scene)
+                .iter()
+                .any(|t| t.content == "System"),
+            "the list must be closed again after committing"
+        );
+    }
+
+    #[test]
+    fn opening_a_select_pushes_a_later_sibling_down_in_flow() {
+        // #581/#619 review: the whole point of `Select`'s in-flow (not
+        // popover) treatment is that `mikui_layout` actually reserves
+        // the open list's extra height, so a later sibling moves down
+        // rather than the list painting over it — this is the one test
+        // that proves `measure_custom`'s own "select" reservation (see
+        // that test above) is actually consumed by layout, not just
+        // computed and ignored.
+        use mikui_core::components::{Mikui as CoreMikui, Select};
+        use mikui_core::prelude::Text as CoreText;
+
+        let mut core = CoreMikui::new()
+            .child(
+                Select::new()
+                    .option("Light")
+                    .option("Dark")
+                    .option("System"),
+            )
+            .child(CoreText::new("below the select"));
+
+        let before = walk(&core);
+        let y_before = text_primitives(&before.scene)
+            .iter()
+            .find(|t| t.content == "below the select")
+            .expect("the sibling text must paint")
+            .rect
+            .origin
+            .y;
+
+        let root = core.tree().get(core.tree().root()).unwrap();
+        let select = root.children[0];
+        let hit_rect = before
+            .hit_tests
+            .iter()
+            .find(|h| h.node == select)
+            .expect("select must register a hit entry")
+            .rect;
+
+        let opened = pointer::dispatch_custom_click(
+            core.tree_mut(),
+            select,
+            hit_rect,
+            Point::new(hit_rect.origin.x + 10.0, hit_rect.origin.y + 10.0),
+        );
+        assert!(opened.is_some());
+
+        let after = walk(&core);
+        let y_after = text_primitives(&after.scene)
+            .iter()
+            .find(|t| t.content == "below the select")
+            .expect("the sibling text must still paint")
+            .rect
+            .origin
+            .y;
+
+        assert_eq!(
+            y_after,
+            y_before + 3.0 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
+            "the sibling must move down by exactly the 3 newly-open option rows"
+        );
+    }
+
+    #[test]
     fn text_node_emits_one_text_primitive() {
         let core = CoreMikui::new().child(CoreText::new("hello").variant(TextVariant::Heading1));
         let out = walk(&core);
@@ -5602,6 +6054,94 @@ mod tests {
         );
     }
 
+    /// Review finding (round 3): `components::textarea`'s own paint pass
+    /// used to bound each line to a flat per-char advance-width
+    /// approximation (`font_size_px * 0.5`) rather than real glyph
+    /// measurement — reasonable-looking for a monospace guess, but a
+    /// real proportional font's wide glyphs advance well past that
+    /// guess, so the painted `line_rect` ended up narrower than the
+    /// real glyph run, and the real tessellation pass's own
+    /// `max_width_px`-gated ellipsis synthesis (`slug_text::
+    /// expand_slug_text`, same mechanism `toggle_label_survives_real_
+    /// tessellation_without_ellipsis_fallback` above exercises)
+    /// truncated the line — the review's own repro: 100 `W`s (the
+    /// bundled Lato font's widest common glyph) in a default-width box
+    /// still ended in an ellipsis with the caret at the end. Drives the
+    /// real `WgpuLeafMeasure`/render path end to end with a real Lato
+    /// `CompositeTextSystem`, the same way the toggle test above does —
+    /// every one of the 100 `W` glyphs must survive as a real Slug
+    /// glyph, zero truncated into an ellipsis.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
+    #[test]
+    fn textarea_line_survives_real_tessellation_without_ellipsis_fallback() {
+        use mikui_core::components::{Mikui as CoreMikui, Textarea};
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+
+        const LATO: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+
+        let value = "W".repeat(100);
+        let core = CoreMikui::new().child(Textarea::new(value.clone()));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: Some(font_id),
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        let line = text_primitives(&out.scene)
+            .into_iter()
+            .find(|t| t.content == value)
+            .expect("textarea line text primitive present")
+            .clone();
+
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let expanded = crate::slug_text::expand_slug_text(
+            &[Primitive::Text(line)],
+            Some(font_id),
+            None,
+            None,
+            mikui_text::HintingMode::None,
+            1.0,
+            &text_system,
+            &mut cache,
+        );
+        let slug_glyphs = expanded
+            .iter()
+            .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
+            .count();
+        assert_eq!(
+            slug_glyphs, 100,
+            "all 100 \"W\" glyphs must survive as Slug glyphs — fewer \
+             means the painted line was too narrow and the real \
+             tessellation pass ellipsized/truncated it, exactly that bug"
+        );
+        assert!(
+            !expanded
+                .iter()
+                .any(|p| matches!(p, Primitive::Text(t) if t.content == value)),
+            "the line must not survive as an unexpanded bitmap Text \
+             primitive"
+        );
+    }
+
     /// Review finding reproduction: a real `flex` row walk (not just the
     /// measurer in isolation, like the test above) with an explicit
     /// `width: 44.0` *and* a long label on the first toggle — before the
@@ -5792,6 +6332,136 @@ mod tests {
             None,
         );
         assert_eq!(overridden.size.width, 300.0, "an explicit width still wins");
+    }
+
+    /// #581: `bridge::builtins::TabsRenderer` reuses `segmented_select`'s
+    /// own default sizing exactly (see that renderer's own doc for the
+    /// equal-width-segment simplification) — mirroring
+    /// `measure_custom_sizes_a_segmented_select_by_its_option_count`
+    /// above, reading `"labels"` instead of `"options"`.
+    #[test]
+    fn measure_custom_sizes_tabs_by_its_label_count() {
+        use mikui_runtime::style::ResolvedStyle;
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 1024.0,
+        };
+        let style = ResolvedStyle::default();
+
+        let three_tabs = measure.measure_custom(
+            "tabs",
+            &serde_json::json!({ "labels": ["Account", "Password", "Billing"], "selected": 0 }),
+            &style,
+            None,
+        );
+        assert_eq!(
+            three_tabs.size.width,
+            3.0 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX
+        );
+        assert_eq!(
+            three_tabs.size.height,
+            crate::components::SEGMENTED_SELECT_HEIGHT_PX
+        );
+
+        let zero_tabs = measure.measure_custom("tabs", &serde_json::json!({}), &style, None);
+        assert_eq!(
+            zero_tabs.size.width,
+            crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+            "a missing/empty `labels` array must still reserve at least one tab's width"
+        );
+    }
+
+    /// Review follow-up (round 3): if a `"tabs"` node's own `style` ever
+    /// does carry an explicit `w-*`/`h-*` (it doesn't via the public
+    /// `Tabs::class` API — see `components::tabs::lower_to_tree`'s own
+    /// doc for why that targets the wrapper `View`, not this bar node —
+    /// but `measure_custom` has no way to know that from here, and a
+    /// future caller could still push a raw `"tabs"` Custom node with its
+    /// own class, the same way this crate's own tests do for other kinds
+    /// elsewhere), it must win over the label-count-derived default,
+    /// matching `TabsRenderer::render`'s own `ctx.resolved_size` fix.
+    #[test]
+    fn measure_custom_honors_an_explicit_width_and_height_on_a_tabs_node() {
+        use mikui_runtime::style::ResolvedStyle;
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 1024.0,
+        };
+        let style = ResolvedStyle {
+            width: Some(96),
+            height: Some(16),
+            ..ResolvedStyle::default()
+        };
+
+        let sized = measure.measure_custom(
+            "tabs",
+            &serde_json::json!({ "labels": ["Account", "Password"], "selected": 0 }),
+            &style,
+            None,
+        );
+        assert_eq!(sized.size.width, 384.0);
+        assert_eq!(
+            sized.size.height, 64.0,
+            "an explicit `w-96 h-16` must resolve to 384×64, not the \
+             label-count-derived segmented-select default"
+        );
+    }
+
+    #[test]
+    fn measure_custom_reserves_option_rows_for_an_open_select_but_not_a_closed_one() {
+        use mikui_runtime::style::ResolvedStyle;
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 1024.0,
+        };
+        let style = ResolvedStyle::default();
+
+        let closed = measure.measure_custom(
+            "select",
+            &serde_json::json!({ "options": ["A", "B", "C"], "open": false }),
+            &style,
+            None,
+        );
+        assert_eq!(
+            closed.size.height,
+            crate::components::SELECT_TRIGGER_HEIGHT_PX,
+            "a closed select reserves only the trigger's own height"
+        );
+
+        let open = measure.measure_custom(
+            "select",
+            &serde_json::json!({ "options": ["A", "B", "C"], "open": true }),
+            &style,
+            None,
+        );
+        assert_eq!(
+            open.size.height,
+            crate::components::SELECT_TRIGGER_HEIGHT_PX
+                + 3.0 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
+            "an open select pushes later siblings down by one row per option"
+        );
+        assert_eq!(open.size.width, closed.size.width);
     }
 
     /// #311 review follow-up (second gap). `measure_text_inner` reduced a

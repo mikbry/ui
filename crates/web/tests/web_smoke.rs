@@ -93,6 +93,30 @@ fn toggle_lowers_into_runtime_as_a_custom_toggle_node() {
 }
 
 #[test]
+fn checkbox_lowers_into_runtime_as_a_custom_checkbox_node() {
+    // #581: `mikui-web`'s DOM construction (`render_node`'s "checkbox"
+    // special-case) needs a real browser — see the module doc — but the
+    // lowering it consumes, and the write-back `mikui_core::components::
+    // checkbox::activate` helper every backend's activation path calls,
+    // are both host-runnable.
+    let core = mikui_core::components::Mikui::new()
+        .child(Checkbox::new().checked(true).indeterminate(false));
+
+    let mut checkboxes = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "checkbox" {
+                checkboxes += 1;
+                assert_eq!(props["checked"], serde_json::json!(true));
+                assert_eq!(props["indeterminate"], serde_json::json!(false));
+                assert_eq!(props["disabled"], serde_json::json!(false));
+            }
+        }
+    }
+    assert_eq!(checkboxes, 1);
+}
+
+#[test]
 fn slider_lowers_into_runtime_as_a_custom_slider_node() {
     // #580/#598: `mikui-web`'s DOM construction (`render_node`'s "slider"
     // special-case, a real `<input type="range">`) needs a real browser —
@@ -147,6 +171,205 @@ fn segmented_select_lowers_into_runtime_as_a_custom_segmented_select_node() {
 }
 
 #[test]
+fn radio_group_lowers_into_runtime_as_a_custom_radio_group_node() {
+    // #581: `mikui-web`'s DOM construction (`render_node`'s
+    // "radio_group" special-case) needs a real browser — see the module
+    // doc — but the lowering + `mikui_core::components::radio_group::
+    // select` write-back the `onchange` handler calls do not.
+    let core = mikui_core::components::Mikui::new().child(
+        RadioGroup::new()
+            .option("Small")
+            .option("Medium")
+            .option("Large")
+            .selected(1),
+    );
+
+    let mut groups = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "radio_group" {
+                groups += 1;
+                assert_eq!(
+                    props["options"],
+                    serde_json::json!(["Small", "Medium", "Large"])
+                );
+                assert_eq!(props["selected"], serde_json::json!(1));
+                assert_eq!(props["disabled"], serde_json::json!(false));
+            }
+        }
+    }
+    assert_eq!(groups, 1);
+}
+
+#[test]
+fn textarea_lowers_into_runtime_as_a_custom_textarea_node() {
+    // #581: `mikui-web`'s DOM construction (`render_node`'s "textarea"
+    // special-case) needs a real browser — see the module doc — but the
+    // lowering + `mikui_core::components::textarea::edit` write-back the
+    // `oninput`/`onblur`/`selectionchange` handlers call do not.
+    let core = mikui_core::components::Mikui::new().child(Textarea::new("hello\nworld").rows(5));
+
+    let mut textareas = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "textarea" {
+                textareas += 1;
+                assert_eq!(props["value"], serde_json::json!("hello\nworld"));
+                assert_eq!(props["rows"], serde_json::json!(5));
+                assert_eq!(props["disabled"], serde_json::json!(false));
+                assert_eq!(props["caret"], serde_json::json!("hello\nworld".len()));
+                assert_eq!(props["anchor"], serde_json::json!(null));
+            }
+        }
+    }
+    assert_eq!(textareas, 1);
+}
+
+#[test]
+fn textarea_edit_write_back_is_host_runnable_without_a_browser() {
+    // The `sync_textarea`/`render_textarea` DOM glue needs a real
+    // browser, but the write-back path it drives —
+    // `mikui_core::components::textarea::edit` — does not, same as
+    // `radio_group_lowers_into_runtime_as_a_custom_radio_group_node`
+    // above exercises for `select`.
+    let mut core = mikui_core::components::Mikui::new().child(Textarea::new("ab"));
+    let root = core.tree().get(core.tree().root()).unwrap();
+    let id = root.children[0];
+
+    mikui_core::components::textarea::edit(core.tree_mut(), id, |state| {
+        state.move_left(false);
+        state.insert_newline();
+    });
+
+    let NodeKind::Custom { props, .. } = &core.tree().get(id).unwrap().kind else {
+        panic!("expected a Custom node")
+    };
+    assert_eq!(props["value"], serde_json::json!("a\nb"));
+}
+
+#[test]
+fn tabs_lowers_into_runtime_as_a_wrapper_with_a_tabs_bar_and_one_panel_per_tab() {
+    // #581: `mikui-web`'s DOM construction (`render_node`'s "tabs"
+    // special-case) needs a real browser — see the module doc — but the
+    // lowering (`Tabs::lower_to_tree`'s "wrapper View + a Custom bar +
+    // sibling panel Views" shape — see that type's own doc for
+    // why no backend's `Custom` node owns real children) + the
+    // `mikui_core::components::tabs::select` write-back `render_tabs`'s
+    // `onclick`/`onkeydown` handlers call do not.
+    let core = mikui_core::components::Mikui::new().child(
+        Tabs::new()
+            .tab("Account", Text::new("Account panel"))
+            .tab("Password", Text::new("Password panel"))
+            .selected(1),
+    );
+
+    let root = core.tree().get(core.tree().root()).unwrap();
+    let wrapper_id = root.children[0];
+    let wrapper = core.tree().get(wrapper_id).unwrap();
+    assert_eq!(wrapper.children.len(), 3, "one bar + one panel per tab");
+
+    let bar = core.tree().get(wrapper.children[0]).unwrap();
+    let NodeKind::Custom { type_name, props } = &bar.kind else {
+        panic!("expected the first child to be the \"tabs\" Custom bar")
+    };
+    assert_eq!(type_name, "tabs");
+    assert_eq!(props["labels"], serde_json::json!(["Account", "Password"]));
+    assert_eq!(props["selected"], serde_json::json!(1));
+    assert_eq!(props["disabled"], serde_json::json!(false));
+
+    let panel0 = core.tree().get(wrapper.children[1]).unwrap();
+    let panel1 = core.tree().get(wrapper.children[2]).unwrap();
+    assert_eq!(panel0.class.raw(), "hidden");
+    assert_eq!(panel1.class.raw(), "");
+}
+
+#[test]
+fn tabs_select_write_back_is_host_runnable_without_a_browser() {
+    // The `sync_tabs`/`render_tabs` DOM glue needs a real browser, but
+    // the write-back path it drives — `mikui_core::components::tabs::
+    // select`/`select_next` — does not, same as
+    // `textarea_edit_write_back_is_host_runnable_without_a_browser`
+    // above exercises for `edit`.
+    let mut core = mikui_core::components::Mikui::new().child(
+        Tabs::new()
+            .tab("A", Text::new("a"))
+            .tab("B", Text::new("b")),
+    );
+    let root = core.tree().get(core.tree().root()).unwrap();
+    let wrapper_id = root.children[0];
+    let bar_id = core.tree().get(wrapper_id).unwrap().children[0];
+
+    mikui_core::components::tabs::select_next(core.tree_mut(), bar_id);
+
+    let NodeKind::Custom { props, .. } = &core.tree().get(bar_id).unwrap().kind else {
+        panic!("expected a Custom node")
+    };
+    assert_eq!(props["selected"], serde_json::json!(1));
+    let wrapper = core.tree().get(wrapper_id).unwrap();
+    assert_eq!(
+        core.tree().get(wrapper.children[1]).unwrap().class.raw(),
+        "hidden"
+    );
+    assert_eq!(
+        core.tree().get(wrapper.children[2]).unwrap().class.raw(),
+        ""
+    );
+}
+
+#[test]
+fn select_lowers_into_runtime_as_a_custom_select_node() {
+    // #581: `mikui-web`'s DOM construction (`render_node`'s "select"
+    // special-case — a real `<select>`/`<option>` pair) needs a real
+    // browser — see the module doc — but the lowering + `mikui_core::
+    // components::select::select` write-back the `onchange` handler
+    // calls do not.
+    let core = mikui_core::components::Mikui::new().child(
+        SelectComponent::new()
+            .option("Light")
+            .option("Dark")
+            .option("System")
+            .selected(1),
+    );
+
+    let mut selects = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "select" {
+                selects += 1;
+                assert_eq!(
+                    props["options"],
+                    serde_json::json!(["Light", "Dark", "System"])
+                );
+                assert_eq!(props["selected"], serde_json::json!(1));
+                assert_eq!(props["disabled"], serde_json::json!(false));
+            }
+        }
+    }
+    assert_eq!(selects, 1);
+}
+
+#[test]
+fn select_write_back_is_host_runnable_without_a_browser() {
+    // The `sync_select`/`render_select` DOM glue needs a real browser,
+    // but the write-back path it drives — `mikui_core::components::
+    // select::select` — does not, same as
+    // `radio_group_lowers_into_runtime_as_a_custom_radio_group_node`
+    // above exercises for `radio_group::select`.
+    let mut core =
+        mikui_core::components::Mikui::new().child(SelectComponent::new().option("A").option("B"));
+    let root = core.tree().get(core.tree().root()).unwrap();
+    let id = root.children[0];
+
+    mikui_core::components::select::select(core.tree_mut(), id, 1);
+
+    let NodeKind::Custom { props, .. } = &core.tree().get(id).unwrap().kind else {
+        panic!("expected a Custom node")
+    };
+    assert_eq!(props["selected"], serde_json::json!(1));
+    assert_eq!(props["open"], serde_json::json!(false));
+}
+
+#[test]
 fn badge_lowers_into_runtime_as_a_custom_badge_node() {
     // #580: `mikui-web`'s DOM construction (`render_node`'s "badge"
     // special-case) needs a real browser — see the module doc — but the
@@ -170,6 +393,31 @@ fn badge_lowers_into_runtime_as_a_custom_badge_node() {
         }
     }
     assert_eq!(badges, 1);
+}
+
+#[test]
+fn separator_lowers_into_runtime_as_a_custom_separator_node() {
+    // #581: `mikui-web`'s DOM construction (`render_node`'s "separator"
+    // special-case) needs a real browser — see the module doc — but the
+    // lowering it consumes is host-runnable, same as every other case
+    // above.
+    let core = mikui_core::components::Mikui::new().child(
+        Separator::new()
+            .orientation(SeparatorOrientation::Vertical)
+            .decorative(false),
+    );
+
+    let mut separators = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "separator" {
+                separators += 1;
+                assert_eq!(props["orientation"], serde_json::json!("vertical"));
+                assert_eq!(props["decorative"], serde_json::json!(false));
+            }
+        }
+    }
+    assert_eq!(separators, 1);
 }
 
 #[test]

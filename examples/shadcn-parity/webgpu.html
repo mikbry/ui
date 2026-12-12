@@ -529,22 +529,24 @@
           document.documentElement.dataset.wheelOverScrollAreaPrevented =
             String(!overScrollAreaNotPrevented);
         }
-        // #423/#487: focus enters on the Keyboard focus button, advances
-        // through three enabled fields, and ends on the ScrollArea.
+        // #423/#487/#581: the Keyboard focus button opens the 13-stop
+        // cycle, the ScrollArea is fifth, and the enabled Select ends it.
+        const tabStopCount = 13;
+        const scrollAreaTabStop = 5;
         const tab = (shift = false) => canvas.dispatchEvent(new KeyboardEvent('keydown', {
           key: 'Tab', shiftKey: shift, bubbles: true, cancelable: true,
         }));
-        const advanceToLastStop = () => [tab(), tab(), tab(), tab()];
+        const advanceTabs = (count) => Array.from({ length: count }, () => tab());
 
         if (params.get('testTab') === '1') {
           canvas.focus();
           const forward = [debug_focused_control()];
-          for (let i = 0; i < 4; i++) {
+          for (let i = 0; i < tabStopCount - 1; i++) {
             tab();
             forward.push(debug_focused_control());
           }
           const backward = [debug_focused_control()];
-          for (let i = 0; i < 4; i++) {
+          for (let i = 0; i < tabStopCount - 1; i++) {
             tab(true);
             backward.push(debug_focused_control());
           }
@@ -603,7 +605,7 @@
           canvas.focus();
           document.documentElement.dataset.tabEscapeBackward = String(tab(true));
           document.documentElement.dataset.tabEscapeForward =
-            [...advanceToLastStop(), tab()].join(',');
+            [...advanceTabs(tabStopCount - 1), tab()].join(',');
         }
 
         // Focus arriving from an element after the canvas starts at the end.
@@ -620,7 +622,7 @@
         // Reentry with no related target starts a fresh forward traversal.
         if (params.get('testTabOutAndBackIn') === '1') {
           canvas.focus();
-          advanceToLastStop();
+          advanceTabs(tabStopCount - 1);
           document.documentElement.dataset.tabOutAndBackInEscaped = String(tab());
           canvas.blur();
           canvas.focus();
@@ -639,7 +641,7 @@
         // wrong — this page has no scroll chrome of its own, see this
         // file's wheel-consumption checks above). Four forward Tabs from
         // `canvas.focus()` land on the fifth stop (the `ScrollArea`
-        // itself, same as `?testTabEscape=1` above). `debug_scroll_offset_
+        // itself). `debug_scroll_offset_
         // sum()` (test-only, see that function's own doc) is this
         // fixture's only live `ScrollArea`'s offset, so it stands in for
         // the pixel-unreliable WebGPU canvas the same way `?testWheel=…`'s
@@ -653,7 +655,8 @@
         // End jumps to the max, Home jumps back to 0.
         if (params.get('testScrollAreaKeyboardScroll') === '1') {
           canvas.focus();
-          advanceToLastStop();
+          advanceTabs(scrollAreaTabStop - 1);
+          document.documentElement.dataset.scrollAreaKeyboardControl = debug_focused_control();
           const key = (k) => canvas.dispatchEvent(new KeyboardEvent('keydown', {
             key: k, bubbles: true, cancelable: true,
           }));
