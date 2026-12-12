@@ -85,8 +85,9 @@ pub mod prelude {
     pub use crate::headless::{
         pagination_items, Accordion as HeadlessAccordion, AccordionBuilder,
         Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant,
-        Checkbox as HeadlessCheckbox, CheckboxBuilder, Combobox, ComboboxBuilder, Dropdown,
-        DropdownBuilder, Focusable, InputOtp as HeadlessInputOtp, KeyboardInteractable,
+        Carousel as HeadlessCarousel, CarouselBuilder, CarouselEvent, CarouselOrientation,
+        CarouselState, Checkbox as HeadlessCheckbox, CheckboxBuilder, Combobox, ComboboxBuilder,
+        Dropdown, DropdownBuilder, Focusable, InputOtp as HeadlessInputOtp, KeyboardInteractable,
         MenuList as HeadlessMenuList, MenuListBuilder, MenuListItem, PaginationItem,
         RadioGroup as HeadlessRadioGroup, RadioGroupBuilder,
         SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder, Select,

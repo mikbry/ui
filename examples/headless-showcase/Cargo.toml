@@ -7,5 +7,6 @@ license.workspace = true
 
 [dependencies]
 mikui-core = { path = "../../crates/core" }
+mikui-console = { path = "../../crates/console" }
 mikui-web = { path = "../../crates/web" }
 mikui-wgpu = { path = "../../crates/wgpu" }

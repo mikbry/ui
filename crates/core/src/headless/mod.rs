@@ -1,5 +1,6 @@
 pub mod accordion;
 pub mod button;
+pub mod carousel;
 pub mod checkbox;
 pub mod combobox;
 pub mod dropdown;
@@ -20,6 +21,7 @@ pub mod traits;
 
 pub use accordion::*;
 pub use button::*;
+pub use carousel::*;
 pub use checkbox::*;
 pub use combobox::*;
 pub use dropdown::*;
