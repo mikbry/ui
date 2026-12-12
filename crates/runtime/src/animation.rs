@@ -79,10 +79,34 @@ use std::time::Duration;
 
 static REDUCED_MOTION: AtomicBool = AtomicBool::new(false);
 
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static REDUCED_MOTION_OBSERVER: std::cell::OnceCell<fn(bool)> =
+        const { std::cell::OnceCell::new() };
+}
+
 /// Set the global preference for shared animations. The next sample uses
 /// the new setting, including for animations already in progress.
 pub fn set_reduced_motion(enabled: bool) {
     REDUCED_MOTION.store(enabled, Ordering::Relaxed);
+
+    #[cfg(target_arch = "wasm32")]
+    REDUCED_MOTION_OBSERVER.with(|observer| {
+        if let Some(notify) = observer.get() {
+            notify(enabled);
+        }
+    });
+}
+
+/// Connect the DOM backend's preference observer on the browser thread.
+#[cfg(target_arch = "wasm32")]
+#[doc(hidden)]
+pub fn observe_reduced_motion(observer: fn(bool)) {
+    REDUCED_MOTION_OBSERVER.with(|slot| {
+        if slot.set(observer).is_ok() {
+            observer(reduced_motion());
+        }
+    });
 }
 
 /// Whether shared animations currently use reduced motion. Defaults to `false`.

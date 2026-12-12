@@ -397,4 +397,9 @@
     opacity: 0.5;
     pointer-events: auto;
   }
+
+  /* Removing the transition properties also cancels transitions already running. */
+  :where(:root[data-mikui-reduced-motion] :is(.scroll-area, .text-field, .segmented-select-option)) {
+    transition-property: none;
+  }
 }

@@ -165,6 +165,7 @@ pub fn render_tree(
     wrapper_class: &str,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
+    crate::renderer::connect_reduced_motion();
     let wrapper = document.create_element("div")?;
     if !wrapper_class.is_empty() {
         wrapper.set_class_name(wrapper_class);

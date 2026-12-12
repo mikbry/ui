@@ -1,9 +1,12 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use mikui_core::animation::{advance, ease_in_quad, ease_out_quad, set_reduced_motion, Animation};
+use mikui_core::components::{Mikui, TextField};
 use mikui_runtime::AppTree;
-use mikui_wgpu::types::DotAnimationInstance;
-use mikui_wgpu::{Color, DotAnimation, Point, Scene, Size};
+use mikui_text::BitmapTextSystem;
+use mikui_wgpu::walker::{walk_app_tree_cached, WalkCache, WalkOptions};
+use mikui_wgpu::{BlendSpace, Color, Point, Primitive, Size, WgpuRendererRegistry, WgpuTheme};
 
 #[test]
 fn tweens_drive_transforms_position_and_color_and_settle_with_reduced_motion() {
@@ -57,25 +60,71 @@ fn tweens_drive_transforms_position_and_color_and_settle_with_reduced_motion() {
         ),
     );
 
-    let mut scene = Scene::new(Size::new(16.0, 16.0));
-    let pulse = DotAnimationInstance {
-        center: to,
-        radius: 2.0,
-        kind: DotAnimation::Pulse,
-    };
-    scene.animate(pulse);
-    assert_eq!(scene.animations.len(), 1);
-    scene.animations.clear();
-
     set_reduced_motion(true);
     for animation in [ease_in, ease_out] {
-        let (progress, done) = advance(Duration::ZERO, &animation);
+        let (progress, done) = advance(duration / 2, &animation);
         assert!(done);
         assert_eq!(sample(progress), (1.0, 1.5, to, active));
     }
-    scene.animate(pulse);
-    assert!(scene.animations.is_empty());
     set_reduced_motion(false);
-    scene.animate(pulse);
-    assert_eq!(scene.animations.len(), 1);
+
+    check_existing_text_field_playback();
+}
+
+fn check_existing_text_field_playback() {
+    let mut app = Mikui::new().child(TextField::new("hi"));
+    let tree = app.tree_mut();
+    let field = tree.get(tree.root()).unwrap().children[0];
+    tree.focus_text_field(field);
+
+    let registry = WgpuRendererRegistry::with_defaults();
+    let text_system = BitmapTextSystem::new();
+    let mut cache = WalkCache::new();
+    let in_flight = WalkOptions {
+        viewport: Size::new(320.0, 200.0),
+        theme: WgpuTheme::default(),
+        text_system: &text_system,
+        slug_font_id: None,
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        caret_visible: false,
+        focus_ring_fade_delta: 0.5,
+        scroll_offsets: &HashMap::new(),
+        hovered_node: None,
+        armed_node: None,
+        focused_node: None,
+        root_backdrop: None,
+        blend_space: BlendSpace::Linear,
+    };
+    let mut walk = |options: &WalkOptions<'_>| {
+        walk_app_tree_cached(tree, &registry, options, &mut cache)
+            .unwrap()
+            .0
+            .scene
+    };
+
+    let blinking = walk(&in_flight);
+    let visible = walk(&WalkOptions {
+        caret_visible: true,
+        ..in_flight
+    });
+    let settled = walk(&WalkOptions {
+        caret_visible: true,
+        focus_ring_fade_delta: 1.0,
+        ..in_flight
+    });
+    let quads = |primitives: &[Primitive]| {
+        primitives
+            .iter()
+            .filter(|p| matches!(p, Primitive::Quad(_)))
+            .count()
+    };
+    assert_eq!(quads(&visible.primitives), quads(&blinking.primitives) + 1);
+    assert_ne!(visible.primitives, settled.primitives);
+
+    // Reuse the same tree, cache, and in-flight host inputs on each frame.
+    set_reduced_motion(true);
+    assert_eq!(walk(&in_flight).primitives, settled.primitives);
+    set_reduced_motion(false);
+    assert_eq!(walk(&in_flight).primitives, blinking.primitives);
 }

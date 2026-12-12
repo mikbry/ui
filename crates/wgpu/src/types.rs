@@ -534,10 +534,8 @@ pub struct PlacedVectorPath {
     pub scale_px_per_unit: f32,
 }
 
-/// Generic motion primitive emitted by atoms like `dot`. The renderer
-/// interprets the kind into per-frame animation behaviour (alpha pulse,
-/// rotation, …); the static [`Primitive`] list keeps a stationary
-/// representation so headless / golden-image tests stay stable.
+/// Dot motion metadata for hosts that implement playback. Built-in renderers
+/// draw the stationary representation in the [`Primitive`] list.
 ///
 /// `None` is the resting value — atoms only push an instance into
 /// [`Scene::animations`] when the kind is non-`None`.
@@ -551,8 +549,7 @@ pub enum DotAnimation {
     Spin,
 }
 
-/// One active animation in a [`Scene`]. The renderer keys per-frame motion
-/// off `kind`, anchored at `center` with `radius` for amplitude.
+/// Dot motion metadata with its kind, center, and radius.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DotAnimationInstance {
     pub center: Point,
@@ -564,6 +561,7 @@ pub struct DotAnimationInstance {
 pub struct Scene {
     pub viewport: Size,
     pub primitives: Vec<Primitive>,
+    /// Dot motion metadata for custom playback.
     pub animations: Vec<DotAnimationInstance>,
 }
 
@@ -1328,10 +1326,9 @@ impl Scene {
         self.push(Primitive::VectorPath(path));
     }
 
-    /// Record a decorative dot animation when motion is enabled.
-    /// `DotAnimation::None` is a no-op.
+    /// Record a non-`None` dot animation as metadata for custom hosts.
     pub fn animate(&mut self, instance: DotAnimationInstance) {
-        if matches!(instance.kind, DotAnimation::None) || mikui_runtime::reduced_motion() {
+        if matches!(instance.kind, DotAnimation::None) {
             return;
         }
         self.animations.push(instance);
