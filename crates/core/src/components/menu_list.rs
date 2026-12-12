@@ -24,9 +24,9 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// state machine lives in [`crate::headless::MenuList`] and is a separate
 /// type, matching how this [`super::Button`] and [`crate::headless::Button`]
 /// are two independent types for two independent jobs. `selected_index`
-/// seeds the selection. Native WGPU writes live selection back to these
-/// props; Console retains its existing backend cursor. See the #601
-/// implementation note for the remaining backend integration path.
+/// seeds the selection. Native WGPU and opt-in WebGPU canvas write live
+/// selection back to these props; Console retains its existing backend cursor.
+/// See the #601 implementation note for the remaining DOM integration path.
 pub struct MenuList {
     items: Vec<String>,
     item_disabled: Vec<bool>,
@@ -175,7 +175,7 @@ impl LowerToTree for MenuList {
 /// Decode the tree representation into the existing immediate headless
 /// navigation model. Missing disabled flags mean enabled for older trees.
 /// Item identity is its index in the ordered `items` array; duplicate labels
-/// are distinct slots. Native integration keeps live selection in these props.
+/// are distinct slots. Native and canvas integrations keep live selection here.
 pub fn model(props: &serde_json::Value) -> crate::headless::MenuList {
     let mut builder = crate::headless::MenuList::builder();
     for (index, label) in props["items"].as_array().into_iter().flatten().enumerate() {
