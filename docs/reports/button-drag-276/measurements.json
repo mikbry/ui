@@ -1,0 +1,712 @@
+{
+  "sourceRevision": "2f06b7ab66b929f25ed7d1fc280eff7e74982d5d",
+  "chrome": "Google Chrome 158.0.8127.108",
+  "viewport": [
+    1280,
+    800
+  ],
+  "dpr": 1,
+  "settleMs": 500,
+  "reference": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 new-york-v4",
+  "status": "complete",
+  "records": [
+    {
+      "pane": "shadcn",
+      "theme": "light",
+      "center": [
+        367.421875,
+        263
+      ],
+      "samples": [
+        {
+          "state": "idle",
+          "rgba": [
+            23,
+            23,
+            23,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 0,
+            "background": "oklch(0.205 0 0)"
+          }
+        },
+        {
+          "state": "hover",
+          "rgba": [
+            46,
+            46,
+            46,
+            255
+          ],
+          "observed": {
+            "hover": true,
+            "active": false,
+            "clicks": 0,
+            "background": "oklab(0.205 0 0 / 0.9)"
+          }
+        },
+        {
+          "state": "held",
+          "rgba": [
+            46,
+            46,
+            46,
+            255
+          ],
+          "observed": {
+            "hover": true,
+            "active": true,
+            "clicks": 0,
+            "background": "oklab(0.205 0 0 / 0.9)"
+          }
+        },
+        {
+          "state": "drag-out",
+          "rgba": [
+            23,
+            23,
+            23,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 0,
+            "background": "oklch(0.205 0 0)"
+          }
+        },
+        {
+          "state": "released-out",
+          "rgba": [
+            23,
+            23,
+            23,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 0,
+            "background": "oklch(0.205 0 0)"
+          }
+        },
+        {
+          "state": "clicked-left",
+          "rgba": [
+            23,
+            23,
+            23,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 1,
+            "background": "oklch(0.205 0 0)"
+          }
+        }
+      ]
+    },
+    {
+      "pane": "mikui",
+      "theme": "light",
+      "center": [
+        367.421875,
+        263
+      ],
+      "samples": [
+        {
+          "state": "idle",
+          "rgba": [
+            23,
+            23,
+            23,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 0,
+            "background": "oklch(0.205 0 0)"
+          }
+        },
+        {
+          "state": "hover",
+          "rgba": [
+            47,
+            47,
+            47,
+            255
+          ],
+          "observed": {
+            "hover": true,
+            "active": false,
+            "clicks": 0,
+            "background": "oklab(0.205 0 0 / 0.9)"
+          }
+        },
+        {
+          "state": "held",
+          "rgba": [
+            47,
+            47,
+            47,
+            255
+          ],
+          "observed": {
+            "hover": true,
+            "active": true,
+            "clicks": 0,
+            "background": "oklab(0.205 0 0 / 0.9)"
+          }
+        },
+        {
+          "state": "drag-out",
+          "rgba": [
+            23,
+            23,
+            23,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 0,
+            "background": "oklch(0.205 0 0)"
+          }
+        },
+        {
+          "state": "released-out",
+          "rgba": [
+            23,
+            23,
+            23,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 0,
+            "background": "oklch(0.205 0 0)"
+          }
+        },
+        {
+          "state": "clicked-left",
+          "rgba": [
+            23,
+            23,
+            23,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 1,
+            "background": "oklch(0.205 0 0)"
+          }
+        }
+      ]
+    },
+    {
+      "pane": "webgpu",
+      "theme": "light",
+      "center": [
+        365.3924865722656,
+        262
+      ],
+      "samples": [
+        {
+          "state": "idle",
+          "rgba": [
+            23,
+            23,
+            23,
+            255
+          ],
+          "observed": {
+            "armed": false,
+            "clicks": 0
+          }
+        },
+        {
+          "state": "hover",
+          "rgba": [
+            46,
+            46,
+            46,
+            255
+          ],
+          "observed": {
+            "armed": false,
+            "clicks": 0
+          }
+        },
+        {
+          "state": "held",
+          "rgba": [
+            46,
+            46,
+            46,
+            255
+          ],
+          "observed": {
+            "armed": true,
+            "clicks": 0
+          }
+        },
+        {
+          "state": "drag-out",
+          "rgba": [
+            46,
+            46,
+            46,
+            255
+          ],
+          "observed": {
+            "armed": true,
+            "clicks": 0
+          }
+        },
+        {
+          "state": "released-out",
+          "rgba": [
+            23,
+            23,
+            23,
+            255
+          ],
+          "observed": {
+            "armed": false,
+            "clicks": 0
+          }
+        },
+        {
+          "state": "clicked-left",
+          "rgba": [
+            23,
+            23,
+            23,
+            255
+          ],
+          "observed": {
+            "armed": false,
+            "clicks": 1
+          }
+        }
+      ]
+    },
+    {
+      "pane": "shadcn",
+      "theme": "dark",
+      "center": [
+        367.421875,
+        263
+      ],
+      "samples": [
+        {
+          "state": "idle",
+          "rgba": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 0,
+            "background": "oklch(0.922 0 0)"
+          }
+        },
+        {
+          "state": "hover",
+          "rgba": [
+            207,
+            207,
+            207,
+            255
+          ],
+          "observed": {
+            "hover": true,
+            "active": false,
+            "clicks": 0,
+            "background": "oklab(0.922 0 0 / 0.9)"
+          }
+        },
+        {
+          "state": "held",
+          "rgba": [
+            207,
+            207,
+            207,
+            255
+          ],
+          "observed": {
+            "hover": true,
+            "active": true,
+            "clicks": 0,
+            "background": "oklab(0.922 0 0 / 0.9)"
+          }
+        },
+        {
+          "state": "drag-out",
+          "rgba": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 0,
+            "background": "oklch(0.922 0 0)"
+          }
+        },
+        {
+          "state": "released-out",
+          "rgba": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 0,
+            "background": "oklch(0.922 0 0)"
+          }
+        },
+        {
+          "state": "clicked-left",
+          "rgba": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 1,
+            "background": "oklch(0.922 0 0)"
+          }
+        }
+      ]
+    },
+    {
+      "pane": "mikui",
+      "theme": "dark",
+      "center": [
+        367.421875,
+        263
+      ],
+      "samples": [
+        {
+          "state": "idle",
+          "rgba": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 0,
+            "background": "oklch(0.922 0 0)"
+          }
+        },
+        {
+          "state": "hover",
+          "rgba": [
+            207,
+            207,
+            207,
+            255
+          ],
+          "observed": {
+            "hover": true,
+            "active": false,
+            "clicks": 0,
+            "background": "oklab(0.922 0 0 / 0.9)"
+          }
+        },
+        {
+          "state": "held",
+          "rgba": [
+            207,
+            207,
+            207,
+            255
+          ],
+          "observed": {
+            "hover": true,
+            "active": true,
+            "clicks": 0,
+            "background": "oklab(0.922 0 0 / 0.9)"
+          }
+        },
+        {
+          "state": "drag-out",
+          "rgba": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 0,
+            "background": "oklch(0.922 0 0)"
+          }
+        },
+        {
+          "state": "released-out",
+          "rgba": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 0,
+            "background": "oklch(0.922 0 0)"
+          }
+        },
+        {
+          "state": "clicked-left",
+          "rgba": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "observed": {
+            "hover": false,
+            "active": false,
+            "clicks": 1,
+            "background": "oklch(0.922 0 0)"
+          }
+        }
+      ]
+    },
+    {
+      "pane": "webgpu",
+      "theme": "dark",
+      "center": [
+        365.3924865722656,
+        262
+      ],
+      "samples": [
+        {
+          "state": "idle",
+          "rgba": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "observed": {
+            "armed": false,
+            "clicks": 0
+          }
+        },
+        {
+          "state": "hover",
+          "rgba": [
+            207,
+            207,
+            207,
+            255
+          ],
+          "observed": {
+            "armed": false,
+            "clicks": 0
+          }
+        },
+        {
+          "state": "held",
+          "rgba": [
+            207,
+            207,
+            207,
+            255
+          ],
+          "observed": {
+            "armed": true,
+            "clicks": 0
+          }
+        },
+        {
+          "state": "drag-out",
+          "rgba": [
+            207,
+            207,
+            207,
+            255
+          ],
+          "observed": {
+            "armed": true,
+            "clicks": 0
+          }
+        },
+        {
+          "state": "released-out",
+          "rgba": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "observed": {
+            "armed": false,
+            "clicks": 0
+          }
+        },
+        {
+          "state": "clicked-left",
+          "rgba": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "observed": {
+            "armed": false,
+            "clicks": 1
+          }
+        }
+      ]
+    }
+  ],
+  "comparisons": [
+    {
+      "pane": "mikui",
+      "theme": "light",
+      "states": [
+        {
+          "state": "idle",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "hover",
+          "maxChannelDelta": 1
+        },
+        {
+          "state": "held",
+          "maxChannelDelta": 1
+        },
+        {
+          "state": "drag-out",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "released-out",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "clicked-left",
+          "maxChannelDelta": 0
+        }
+      ]
+    },
+    {
+      "pane": "webgpu",
+      "theme": "light",
+      "states": [
+        {
+          "state": "idle",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "hover",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "held",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "drag-out",
+          "maxChannelDelta": 23
+        },
+        {
+          "state": "released-out",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "clicked-left",
+          "maxChannelDelta": 0
+        }
+      ]
+    },
+    {
+      "pane": "mikui",
+      "theme": "dark",
+      "states": [
+        {
+          "state": "idle",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "hover",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "held",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "drag-out",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "released-out",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "clicked-left",
+          "maxChannelDelta": 0
+        }
+      ]
+    },
+    {
+      "pane": "webgpu",
+      "theme": "dark",
+      "states": [
+        {
+          "state": "idle",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "hover",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "held",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "drag-out",
+          "maxChannelDelta": 22
+        },
+        {
+          "state": "released-out",
+          "maxChannelDelta": 0
+        },
+        {
+          "state": "clicked-left",
+          "maxChannelDelta": 0
+        }
+      ]
+    }
+  ]
+}
