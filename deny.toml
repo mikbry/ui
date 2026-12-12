@@ -86,6 +86,14 @@ allow = [
 exceptions = [
     { allow = ["BSL-1.0"], name = "clipboard-win" },
     { allow = ["BSL-1.0"], name = "error-code" },
+    # #665: `host-embed-bevy`'s opt-in `bevy` feature pulls `encase` (+ its two
+    # derive crates) via `bevy_render`/`bevy_color`. All three are MIT-0 (MIT No
+    # Attribution — OSI-approved, strictly more permissive than MIT). Scoped to
+    # exactly these crates, like the BSL-1.0 exceptions above, rather than a
+    # workspace-wide `allow`.
+    { allow = ["MIT-0"], name = "encase" },
+    { allow = ["MIT-0"], name = "encase_derive" },
+    { allow = ["MIT-0"], name = "encase_derive_impl" },
 ]
 
 [[licenses.clarify]]
