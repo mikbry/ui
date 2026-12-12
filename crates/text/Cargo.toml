@@ -5,14 +5,15 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Text-system trait + from-scratch bitmap prototype for mikui (no external text-stack deps)"
+description = "Text-system trait, bitmap rasterization, and SFNT outlines for mikui"
 
 [dependencies]
 thiserror = { workspace = true }
+# Static CFF outline decoding. Keep ttf-parser independent as the test oracle.
+skrifa = { version = "~0.42.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 # Test oracle ONLY — used by #67's parity tests to validate the from-scratch
 # narrow SFNT decoder against a known-correct independent parser. Never a
-# runtime dependency (the crate's "own the stack" forbid-list applies); it
-# appears here under [dev-dependencies] and nowhere else.
+# runtime dependency.
 ttf-parser = "0.25"
