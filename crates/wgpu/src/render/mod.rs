@@ -672,6 +672,10 @@ mod present_premultiply_gpu;
 #[cfg(all(test, feature = "gpu-tests"))]
 mod precision_gpu;
 
+// Native opaque scene / MSAA / present gate following the flat #708 probes.
+#[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]
+mod precision_opaque_gpu;
+
 /// Cross-consumer GPU acceptance test for `Image` (#196): renders the real
 /// textured-quad pipeline on #106's Lavapipe harness and reads back pixels,
 /// proving both source paths render, both fit modes behave correctly, and
