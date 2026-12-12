@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const target = resolve(root, 'target/dropdown-dom-browser');
+const testCase = process.argv.find(arg => arg.startsWith('--case='))?.slice(7) ?? 'all';
+assert(['all', 'cross-mount', 'outside-press', 'focus-departure'].includes(testCase));
 await mkdir(target, { recursive: true });
 await readFile(resolve(root, 'target/dropdown-dom-pkg/dropdown_dom_bg.wasm'));
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
@@ -83,12 +85,13 @@ async function run() {
       window.layerListeners=[];
       const add=EventTarget.prototype.addEventListener, remove=EventTarget.prototype.removeEventListener;
       const tracked=(target,type)=>(target===document||target===window)&&['pointerdown','focusin','blur','resize','scroll'].includes(type);
+      const capture=options=>typeof options==='boolean'?options:!!options?.capture;
       EventTarget.prototype.addEventListener=function(type,listener,options){
-        if(tracked(this,type)) layerListeners.push({target:this,type,listener});
+        if(tracked(this,type)) layerListeners.push({target:this,type,listener,capture:capture(options)});
         return add.call(this,type,listener,options);
       };
       EventTarget.prototype.removeEventListener=function(type,listener,options){
-        if(tracked(this,type)) window.layerListeners=layerListeners.filter(x=>x.target!==this||x.type!==type||x.listener!==listener);
+        if(tracked(this,type)) window.layerListeners=layerListeners.filter(x=>x.target!==this||x.type!==type||x.listener!==listener||x.capture!==capture(options));
         return remove.call(this,type,listener,options);
       };
     `});
@@ -119,6 +122,67 @@ async function run() {
     const open = index => evaluate(`recipe.is_open(${index})`);
     const actions = () => evaluate(`document.querySelector('#actions').textContent`);
     const row = (id, index) => `#${id} [role=menuitem]:nth-child(${index+1})`;
+    if (testCase === 'all' || testCase === 'outside-press') {
+      await evaluate(`window.outsidePresses = 0;
+        const outside = document.createElement('div'); outside.id = 'outside';
+        outside.textContent = 'Nonfocusable outside press';
+        document.querySelector('#after').after(outside);
+        outside.addEventListener('pointerdown', e => {
+          window.outsidePresses++; e.stopPropagation(); e.preventDefault();
+        });`);
+      await click('#files button'); assert(await open(0));
+      await click('#outside');
+      assert.equal(await evaluate('outsidePresses'), 1, 'target stopped the outside pointerdown');
+      assert(!await open(0), 'captured nonfocusable outside press dismisses without a focus departure');
+      assert(await active('#files button'), 'outside press returns focus');
+      await evaluate(`document.querySelector('#outside').remove()`);
+      console.log('PASS captured outside nonfocusable press with stopped propagation');
+    }
+    if (testCase === 'all' || testCase === 'focus-departure') {
+      await evaluate(`window.outsideFocuses = 0; window.stoppedFocus = e => {
+        window.outsideFocuses++; e.stopPropagation();
+      }; document.querySelector('#after').addEventListener('focusin', window.stoppedFocus);`);
+      await click('#files button'); assert(await open(0));
+      // No pointer input or menu Tab dismissal can satisfy this check.
+      await focus('#after');
+      assert.equal(await evaluate('outsideFocuses'), 1, 'target stopped the outside focusin');
+      assert(!await open(0), 'captured focus departure dismisses without an outside press');
+      assert(await active('#after'), 'focus departure preserves the destination');
+      await evaluate(`document.querySelector('#after').removeEventListener('focusin', window.stoppedFocus)`);
+      console.log('PASS captured focus departure with stopped propagation');
+    }
+    if (testCase === 'all' || testCase === 'cross-mount') {
+      for (const [id, index, victim, victimIndex, activation] of [
+        ['cross-enter', 5, 'enter-victim', 6, 'Enter'],
+        ['cross-space', 7, 'space-victim', 8, ' '],
+        ['cross-pointer', 9, 'pointer-victim', 10, 'pointer'],
+      ]) {
+        const before = await actions();
+        await click('#'+victim+' button'); assert(await open(victimIndex));
+        await click('#'+id+' button'); assert(await open(index)); assert(!await open(victimIndex));
+        if (activation === 'pointer') await click(row(id, 0));
+        else await key(activation, activation === ' ' ? 'Space' : activation);
+        assert.equal(await actions(), before+id+':0;', 'cross-mount destruction confirms once');
+        assert.equal(await evaluate(`document.getElementById('${victim}')`), null, 'callback dropped another mounted owner');
+        assert(!await open(index)); assert(await active('#'+id+' button'));
+        // A second action opens another mounted projection synchronously.
+        await click('#'+id+' button'); await key('ArrowDown');
+        if (activation === 'pointer') await click(row(id, 1));
+        else await key(activation, activation === ' ' ? 'Space' : activation);
+        assert.equal(await actions(), before+id+':0;'+id+':1;', 'cross-mount activation confirms once');
+        assert(!await open(index)); assert(await open(1), 'newly activated overlay survives confirmation cleanup');
+        assert(await active(row('tools',0)), 'newly activated overlay retains focus');
+        await key('Escape'); assert(!await open(1)); assert(await active('#tools button'));
+        await evaluate(`recipe.unmount(${index})`);
+      }
+      await evaluate(`document.querySelector('#actions').textContent = ''`);
+      console.log('PASS cross-mount destruction and synchronous activation via Enter, Space and pointer');
+    }
+    if (testCase !== 'all') {
+      assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
+      console.log('PASS isolated regression: '+testCase);
+      return;
+    }
     await focus('#before'); await key('Tab'); assert(await active('#files button'));
     await key('Enter'); assert(await open(0)); assert.equal(await selected(0),0);
     assert(await active(row('files',0)), 'Enter opens and focuses first enabled row');

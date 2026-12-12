@@ -9,7 +9,7 @@ use mikui_core::{
     geometry::{Point, Rect, Size},
     headless::{Dropdown, Focusable},
     input::Key,
-    overlay::{place_anchored, Anchor, OverlayBinding, OverlayStack, Side},
+    overlay::{place_anchored, Anchor, KeyOutcome, OverlayBinding, OverlayStack, Side},
 };
 use mikui_runtime::NodeId;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
@@ -54,8 +54,8 @@ impl WebDropdownLayer {
             .default_view()
             .ok_or_else(|| JsValue::from_str("document has no window"))?;
         for (target, name, capture) in [
-            (document.clone().into(), "pointerdown", false),
-            (document.clone().into(), "focusin", false),
+            (document.clone().into(), "pointerdown", true),
+            (document.clone().into(), "focusin", true),
             (window.clone().into(), "blur", false),
             (window.clone().into(), "resize", false),
             (document.clone().into(), "scroll", true),
@@ -206,9 +206,33 @@ impl Projection {
         Ok(())
     }
     fn key(&mut self, key: Key, event: &Event) -> Result<(), JsValue> {
-        let outcome =
+        let outcome = if key.is_activation() {
+            if !self.model.is_open() || self.layer.stack.borrow().top_node() != Some(self.node) {
+                return Ok(());
+            }
+            let selected = self.model.selected_index();
+            // Confirmation invokes user code, which may destroy or activate
+            // another mount sharing this stack. Hold no stack borrow across
+            // it, and remove only our entry afterward (a new top may exist).
+            self.model.confirm();
+            let refocus = if self.model.is_open() {
+                None
+            } else {
+                self.layer
+                    .stack
+                    .borrow_mut()
+                    .remove(self.node)
+                    .and_then(|entry| entry.trigger)
+            };
+            KeyOutcome {
+                consumed: true,
+                confirmed: selected.filter(|_| !self.model.is_open()),
+                refocus,
+            }
+        } else {
             self.binding
-                .handle_key(&mut self.layer.stack.borrow_mut(), &mut self.model, key);
+                .handle_key(&mut self.layer.stack.borrow_mut(), &mut self.model, key)
+        };
         if outcome.consumed {
             event.prevent_default();
             event.stop_propagation();
@@ -217,7 +241,7 @@ impl Projection {
             self.model.blur();
         }
         self.sync(self.model.is_open())?;
-        if outcome.refocus.is_some() {
+        if outcome.refocus.is_some() && self.layer.stack.borrow().top_node().is_none() {
             self.trigger.focus()?;
         }
         Ok(())
@@ -236,8 +260,9 @@ impl Drop for Projection {
 /// and retain this owner. Drop detaches it, removes its overlay and listeners.
 /// Labels are plain text. Disabled rows cannot be highlighted or activated.
 /// Remount for structural changes; hosts must not mutate owned DOM. Callbacks
-/// must not synchronously query/update this owner; they may drop it. No submenu
-/// or typeahead support.
+/// must not synchronously query/update this owner; they may drop it, destroy
+/// another mount or activate another mount's trigger. No submenu or typeahead
+/// support.
 pub struct WebDropdown {
     projection: Rc<RefCell<Projection>>,
     listeners: Vec<Listener>,

@@ -3,9 +3,13 @@
 This bounded, one-level action menu mounts the existing
 `mikui_core::headless::Dropdown` through `mikui_web::dropdown::WebDropdown`.
 The shared #271 `OverlayBinding`, `OverlayStack` and `place_anchored` own
-keyboard confirmation, Escape/Tab dismissal, outside/focus-loss predicates
-and trigger-relative placement. Pointer highlight uses the model's guarded
-`select_index`; disabled and invalid indices cannot replace its highlight.
+keyboard navigation, Escape/Tab dismissal, outside/focus-loss predicates
+and trigger-relative placement. Activation invokes the model's guarded
+confirmation without borrowing the shared stack, then removes only that
+mount's entry. A callback can destroy another mount or open another menu;
+cleanup preserves the new menu's overlay and focus. Pointer highlight uses
+the model's guarded `select_index`; disabled and invalid indices cannot
+replace its highlight.
 No flat `MenuList` projection changes are needed.
 
 Create one `WebDropdownLayer` for the document and pass it to every independent
@@ -24,9 +28,10 @@ disabled actions. Enter/Space confirm exactly once and return focus. Escape
 returns focus without confirming. Tab/Shift+Tab dismiss and let browser
 traversal continue from the trigger. Outside pointer presses close before
 native pointer focus runs; focus loss preserves the new focus destination.
-Window blur also dismisses. Empty/all-disabled menus focus their menu container
-and cannot confirm. Disabled rows cannot acquire pointer focus. Closed menus
-are hidden from tab order and accessibility. The menu is named by its trigger;
+Outside pointerdown and focusin are captured before descendant handlers can
+stop propagation. Window blur also dismisses. Empty/all-disabled menus focus
+their menu container and cannot confirm. Disabled rows cannot acquire pointer
+focus. Closed menus are hidden from tab order and accessibility. The menu is named by its trigger;
 rows expose `menuitem` and `aria-disabled`. No spoken screen-reader acceptance
 is implied by browser accessibility-tree checks.
 
@@ -52,6 +57,13 @@ native trigger activation, wrap/disabled rows, confirmation counts, Escape,
 Tab/Shift+Tab, outside press/focus loss, viewport-edge placement, scroll,
 independent owners and stale-listener detection after unmount. `--serve` prints
 a URL for manual use. Workspace validation is separate from browser acceptance.
+
+Run `--case=outside-press`, `--case=focus-departure` or `--case=cross-mount`
+for independent regressions. The first uses a nonfocusable outside target
+that stops pointerdown and prevents native focus; the second moves focus
+without any outside pointer event and stops focusin. Cross-mount actions
+destroy another mounted owner and synchronously activate another menu via
+Enter, Space and pointer input. All cases run in the default full fixture.
 
 ## Remaining scope on #597
 

@@ -9,7 +9,19 @@ pub fn start() -> Result<(), JsValue> {
     let document = web_sys::window().unwrap().document().unwrap();
     let layer = WebDropdownLayer::new(&document)?;
     let mut menus = Vec::new();
-    for id in ["files", "tools", "disabled", "empty", "self-removing"] {
+    for id in [
+        "files",
+        "tools",
+        "disabled",
+        "empty",
+        "self-removing",
+        "cross-enter",
+        "enter-victim",
+        "cross-space",
+        "space-victim",
+        "cross-pointer",
+        "pointer-victim",
+    ] {
         let model = match id {
             "disabled" => Dropdown::builder().item_disabled("Unavailable").build(),
             "empty" => Dropdown::builder().build(),
@@ -17,16 +29,38 @@ pub fn start() -> Result<(), JsValue> {
                 .item("Remove this menu")
                 .on_select(|_| unmount(4))
                 .build(),
+            "cross-enter" | "cross-space" | "cross-pointer" => Dropdown::builder()
+                .item("Remove another menu")
+                .item("Remove and open tools")
+                .on_select(move |i| {
+                    unmount(match id {
+                        "cross-enter" => 6,
+                        "cross-space" => 8,
+                        _ => 10,
+                    });
+                    record_action(id, i);
+                    if i == 1 {
+                        // Synchronously activate a different projection while
+                        // the confirming projection's listener is still live.
+                        use wasm_bindgen::JsCast;
+                        web_sys::window()
+                            .unwrap()
+                            .document()
+                            .unwrap()
+                            .query_selector("#tools button")
+                            .unwrap()
+                            .unwrap()
+                            .dyn_into::<web_sys::HtmlElement>()
+                            .unwrap()
+                            .click();
+                    }
+                })
+                .build(),
             _ => Dropdown::builder()
                 .item("Open")
                 .item_disabled("Delete")
                 .item("Duplicate")
-                .on_select(move |i| {
-                    let d = web_sys::window().unwrap().document().unwrap();
-                    let out = d.get_element_by_id("actions").unwrap();
-                    let before = out.text_content().unwrap_or_default();
-                    out.set_text_content(Some(&format!("{before}{id}:{i};")));
-                })
+                .on_select(move |i| record_action(id, i))
                 .build(),
         };
         let menu = WebDropdown::new(&layer, id, model)?;
@@ -39,6 +73,13 @@ pub fn start() -> Result<(), JsValue> {
     }
     MENUS.with(|m| *m.borrow_mut() = menus);
     Ok(())
+}
+
+fn record_action(id: &str, i: usize) {
+    let d = web_sys::window().unwrap().document().unwrap();
+    let out = d.get_element_by_id("actions").unwrap();
+    let before = out.text_content().unwrap_or_default();
+    out.set_text_content(Some(&format!("{before}{id}:{i};")));
 }
 #[wasm_bindgen]
 pub fn is_open(index: usize) -> bool {
