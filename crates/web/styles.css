@@ -492,6 +492,23 @@
     color: var(--accent-foreground, oklch(0.205 0 0));
   }
 
+  @media (forced-colors: active) {
+    /* Native buttons do not paint ARIA checked state. Forced colors can
+       flatten the selected fill, so retain a non-color selection cue.
+       An underline leaves the UA focus outline and layout intact; its
+       color still follows the user's palette (no forced-color opt-out). */
+    :where(.segmented-select-option[aria-checked="true"]) {
+      text-decoration-line: underline;
+      text-decoration-color: ButtonText;
+      text-decoration-thickness: 2px;
+      text-underline-offset: 0.25em;
+    }
+
+    :where(.segmented-select-option[aria-checked="true"]:disabled) {
+      text-decoration-color: GrayText;
+    }
+  }
+
   :where(.segmented-select-option:disabled) {
     opacity: 0.5;
     pointer-events: auto;
