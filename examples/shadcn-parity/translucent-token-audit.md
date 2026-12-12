@@ -55,7 +55,7 @@ backdrop assumption; callers with a real backdrop should use
 ## Remaining inventory and limits
 
 This is an alpha audit, not a claim that every existing palette matches shadcn.
-Additional hover/held WGPU readbacks used the same resolver and render path.
+The original pre-correction hover/held WGPU readbacks used the same resolver and render path.
 Representative interiors (RGB; alpha 255 throughout):
 
 | Background | Recipe | DOM | Native 8-bit linear + encode | Encoded WGPU canvas |
@@ -80,7 +80,7 @@ The following candidates were inspected and intentionally retain their values:
 | Input selection | Already solid `input_selection_fill`, not the obsolete primary/40 cited in the issue. No translucent selection token to calibrate. |
 | Scrollbar track | Already transparent. DOM thumb is opaque 229 light, and approximately 35/46 on the two dark backdrops. WGPU's dark `border` alpha is an authored 0.16 rather than CSS 0.10; calibrating it would not by itself establish the same palette. |
 | Destructive | DOM hover/held is `(233,25,35)` light/white and `(158,64,66)` dark/10, `(163,69,71)` dark/23. The landed dark `/60` replaces, rather than multiplies, the token's authored 0.92 alpha. The helper averages channel solutions: it cannot exactly reproduce a saturated CSS composite using one alpha. Retain the recipe and authored idle palette; a channel-aware material conversion is outside this neutral-alpha correction. |
-| Secondary hover `/80` | DOM interiors are 247/245 light and 32/34 dark. WGPU starts from its authored `button_secondary_idle_fill` (different RGB and, in dark mode, alpha), not literal CSS `secondary`. A reference-color/palette decision is needed before treating a calibrated alpha as DOM parity. |
+| Secondary hover `/80` | Runtime behavior is unchanged. Reproducible baseline and test-only candidate measurements, plus implementation options, are separated below. Native dark quantization remains a separate limitation. |
 | `surface`, `card_fill`, `border`, `card_border`, `secondary`, `accent`, associated labels | Constructors explicitly preserve authored dark HUD/material opacity overrides. These are not literal CSS opacity matches. Do not blanket-convert the shared tokens, which also feed non-CSS components. |
 | `glass_tint`, solid glass fallback | Authored frosted material, no corresponding pinned shadcn glass recipe. Solid fallback must remain opaque. |
 | `backdrop` | Independently authored 0.55 dialog scrim, not a pinned CSS opacity promise. It overlays arbitrary content, not one known flat backdrop. |
@@ -153,3 +153,109 @@ Wasm tests compiled with `--no-run`. Strict Clippy uses `-- -D warnings`.
 Formatting and staged/unstaged whitespace checks passed. Existing DOM captures
 and their fixture were not regenerated or modified. These checks do not
 exercise a live macOS IME session or execute the compiled Wasm browser tests.
+
+## Secondary `/80` measurements after #702 (API-preserving revision)
+
+Source baseline: `8453db61`, including #702. This follow-up contains
+measurements and implementation options, **not a Secondary runtime fix**.
+The proposed optional public `ThemeTokens` field was removed: adding even an
+optional field breaks external exhaustive struct literals. `ThemeTokens`,
+its constructors, the theme resolver, and the fixture theme entry points
+are unchanged from this baseline. Existing callers need no initializer edits.
+Default/global materials and interaction recipes retain their behavior.
+
+The isolated DOM audit was rerun with locked Tailwind 4.1.12, Chromium
+156.0.8078.149, device scale 1 and forced sRGB. All 84 captures completed.
+The script asserts the actual backdrop pixel on every screenshot and all
+12 Secondary idle/hover/held samples, using dispatched pointer events.
+No formula substitutes for screenshot bytes.
+
+The GPU test separately labels `candidate=false` (the unchanged runtime
+resolver) and `candidate=true` (a test-only palette/alpha experiment). The
+candidate uses opaque catalog `secondary` RGB for idle and the existing
+neutral-alpha helper on `secondary.with_alpha(0.8)` for hover/held, against
+the actual backdrop and attachment blend space. It does not configure the
+fixture, add a selector, or run through a new production branch. It cannot
+establish that a shipped Secondary button paints these candidate colors.
+
+Actual GPU readbacks use `EmbeddedRenderer` on Linux ARM64 / Vulkan / Mesa
+llvmpipe 22.3.6 (LLVM 15.0.6). Alpha is 255 throughout. Hover and held match.
+Triples below are RGB bytes; scalar values mean equal R/G/B channels.
+
+| Exact backdrop | DOM idle | Runtime idle: linear sRGB / native / encoded | DOM hover/held | Runtime hover/held: linear sRGB / native / encoded |
+| --- | ---: | --- | ---: | --- |
+| light `#ffffff` | 245 | `(237,237,235)` in all modes | 247 | `(241,241,239)` in all modes |
+| light `#f5f5f5` | 245 | `(237,237,235)` in all modes | 245 | `(239,239,237)` in all modes |
+| dark `#0a0a0a` | 38 | 37 / 38 / 37 | 32 | 34 / 34 / 31 |
+| dark `#171717` | 38 | 38 / 38 / 37 | 34 | 35 / 34 / 35 |
+
+| Exact backdrop | Test-only candidate idle, all modes | Candidate hover/held: linear sRGB attachment | Candidate hover/held: native 8-bit linear + encode | Candidate hover/held: encoded canvas |
+| --- | ---: | ---: | ---: | ---: |
+| light `#ffffff` | 245 | 247 | 247 | 247 |
+| light `#f5f5f5` | 245 | 245 | 245 | 245 |
+| dark `#0a0a0a` | 38 | 33 | 34 | 32 |
+| dark `#171717` | 38 | 35 | 34 | 35 |
+
+The candidate removes the light palette mismatch. Its calibrated linear
+sRGB and encoded results are within one byte of DOM. The native dark/10
+result remains **34 versus DOM 32**, pinned separately rather than widening
+the DOM tolerance. The 8-bit linear intermediate cannot represent every
+desired dark result; changing precision is separate work.
+
+The regression now checks 120 GPU readbacks: the existing 48 Default/Ghost
+hover/held samples, 36 unchanged Secondary runtime idle/hover/held samples,
+and 36 test-only candidate samples, across four backdrops and three modes.
+Runtime samples have their own measured references, including the light
+RGB tint; they are not asserted to match DOM. The existing exhaustive
+`ThemeTokens` literal and Secondary recipe regressions compile unchanged.
+
+### Implementation options for a separate decision
+
+| Option | Scope and limitation |
+| --- | --- |
+| Keep measurements only (this revision) | Preserves source compatibility and runtime behavior; Secondary mismatches remain documented and reproducible. |
+| Fixture-scoped explicit state override | Reuse an existing override only if it can carry the palette and opacity independently, retain hover/held and disabled precedence, and calibrate once against the actual backdrop. Current `StateStyle` background overrides carry named color roles, not an arbitrary Secondary color plus alpha, so they cannot cleanly express this recipe. Reusing unrelated card/accent tokens would change other controls. |
+| Private renderer recipe selected by the fixture | Keep palette and selector configuration out of `ThemeTokens` and global defaults. Requires an actual fixture-to-renderer selection route shared by live rendering and conformance; a GPU-test-only branch would not prove runtime parity. This revision adds no such route. |
+| New public token/configuration | Requires a separately authorized API change or compatibility design. An `Option` field still breaks exhaustive literals and is not included here. |
+
+Limits remain explicit: saturated Destructive still reads DOM
+`(233,25,35)` / `(232,24,34)` light and `(158,64,66)` / `(163,69,71)` dark
+in this Chromium run. Its native mismatch is not solved by the neutral
+candidate. Chromatic/translucent backdrops, glyphs, edges, shadows and
+whole-widget pixel parity are not established. The comparison page has no
+Secondary Button row; these are isolated recipe and GPU measurements, not
+a full-page or browser WebGPU capture. No #281 toggle, #601 focus, or
+application routing changes are included.
+
+### Revision validation
+
+Revised-source validation used Cargo/Clippy 1.99.0, one build job,
+incremental compilation off, and dev/test debug info off:
+
+- Chromium: 84 screenshot captures, including all 12 Secondary assertions.
+- Lavapipe: all 120 translucent readbacks passed; disabled checks passed
+  across library and integration targets, and 140 library focus checks passed.
+- Workspace tests (including doctests and Python), build, and strict
+  all-target Clippy passed with `console-showcase`, `web-showcase`, and
+  `native-showcase` excluded from aggregate commands. Each excluded showcase
+  separately passed tests, build, and strict all-target Clippy.
+- Bitmap-only `mikui-wgpu`: 1,206 library tests and strict all-target Clippy
+  passed.
+- `wasm32-unknown-unknown`: strict library Clippy passed for bitmap-only
+  `mikui-wgpu`, `mikui-web --features webgpu`, and
+  `shadcn-parity --features webgpu-canvas`; the canvas fixture built.
+- Formatting, JavaScript syntax, and whitespace checks passed. The theme,
+  walker, and fixture entry-point source files match the baseline exactly.
+
+All Clippy checks above used `-- -D warnings`. The additional command
+`cargo clippy -p mikui-wgpu --locked --all-targets --features gpu-tests -- -D warnings`
+was rerun on both this revision and a clean source archive of `8453db61`.
+Both fail with the same four unchanged diagnostics: `dead_code` for
+`build_ui_pipeline`, `build_image_pipeline`, and `build_shadow_pipeline`,
+plus `clippy::chunks_exact_to_as_chunks` at
+`crates/wgpu/src/render/capture.rs:375`. No suppressions or unrelated
+renderer edits were added. This feature-specific lint failure is separate
+from the passing workspace/showcase strict Clippy and actual GPU execution.
+
+These runs do not execute the Wasm canvas in a browser or establish
+physical-GPU/Metal parity. No commits or public writes were made.

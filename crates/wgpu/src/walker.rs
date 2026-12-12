@@ -1849,7 +1849,8 @@ pub(crate) fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::
         .unwrap_or(false)
         && matches!(
             type_name,
-            "checkbox"
+            "toggle"
+                | "checkbox"
                 | "radio_group"
                 | "select"
                 | "tabs"
