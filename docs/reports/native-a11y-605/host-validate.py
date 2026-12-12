@@ -66,11 +66,11 @@ print("Focus getter/setter, Press and selector-allowed exact callback encodings 
         for profile in [[], ["--release"]]:
             label = arch + ("-release" if profile else "-debug")
             steps.append((label, ["cargo", "test", *selection, "--features", "offscreen",
-                "--test", "macos_a11y_host", "--test", "walker_snapshot", *profile]))
+                "--test", "macos_a11y_host", "--test", "walker_snapshot", "--test", "walker_frames", *profile]))
         steps.append((arch + "-clippy", ["cargo", "clippy", *selection, "--all-targets", "--", "-D", "warnings"]))
     steps += [
         ("bitmap", ["cargo", "test", "--offline", "--locked", "-p", "mikui-wgpu", "--no-default-features",
-            "--features", "offscreen", "--test", "macos_a11y_host", "--test", "walker_snapshot"]),
+            "--features", "offscreen", "--test", "macos_a11y_host", "--test", "walker_snapshot", "--test", "walker_frames"]),
         ("bitmap-clippy", ["cargo", "clippy", "--offline", "--locked", "-p", "mikui-wgpu", "--no-default-features",
             "--all-targets", "--", "-D", "warnings"]),
         ("fmt", ["cargo", "fmt", "--all", "--check"]), ("diff", ["git", "diff", "--check"]),
@@ -94,7 +94,11 @@ print("Focus getter/setter, Press and selector-allowed exact callback encodings 
             print((out / (label + ".log")).read_text()[-5000:], flush=True)
     sources = ["crates/wgpu/src/walker.rs", "crates/wgpu/tests/macos_a11y_host.rs",
                "crates/wgpu/tests/a11y_host/proof.rs", "crates/wgpu/tests/walker_snapshot.rs",
-               "crates/a11y/tests/appkit_node/ffi.rs", "Cargo.lock"]
+               "crates/wgpu/tests/walker_frames.rs", "crates/wgpu/src/walker/frames.rs",
+               "crates/wgpu/tests/a11y_host/geometry.rs", "crates/wgpu/tests/a11y_host/frames.rs",
+               "crates/a11y/tests/appkit_node/ffi.rs", "crates/a11y/tests/appkit_node/proof.rs",
+               "crates/a11y/tests/appkit_node/audit.py",
+               "docs/reports/native-a11y-605/host-validate.py", "Cargo.lock"]
     evidence = {"sources_sha256": {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in sources},
                 "pixels_sha256": {str(p.relative_to(out)): hashlib.sha256(p.read_bytes()).hexdigest()
                                   for p in sorted((out / "pixels").rglob("*.png"))},

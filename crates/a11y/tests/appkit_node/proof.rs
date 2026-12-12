@@ -364,7 +364,7 @@ impl<'a> Attachment<'a> {
             send1::<_, ()>(
                 object,
                 c"setAccessibilityFrame:",
-                screen_rect(self.host.window.0, local),
+                screen_rect(self.host.window.0, view_rect(self.host.view.0, local)),
             );
             children(self.host.view.0, Some(object));
             assert_eq!(frame(object), screen_rect(self.host.window.0, local));

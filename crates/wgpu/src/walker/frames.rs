@@ -1,0 +1,182 @@
+//! Bounded rectangular frame projection for the opt-in same-layout snapshot.
+//!
+//! Coordinates remain top-left scene logical units. Apply each node's scale
+//! about its post-scroll border-box center (root: viewport center), compose
+//! ancestor-first using the renderer's `ActiveTransform`, then intersect with
+//! each scroll viewport transformed at the scope where its clip was pushed,
+//! and finally the scene viewport. Scroll displacement is already in layout;
+//! it must not be subtracted again. Rounded masks are represented by their
+//! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
+//!
+//! This deliberately supports only built-in View/Card/ScrollArea/Button/Text
+//! paths with zero rotation. Other renderers may introduce their own scopes;
+//! they and all rotations fail closed, including axis-aligned quarter turns.
+//! No native API, second layout, semantics tree or owner/session authority is
+//! added. Hosts must bind this owned snapshot to their tree/window incarnation
+//! and publication generation, then convert it through their actual view.
+
+use std::collections::HashMap;
+
+use mikui_runtime::{AppTree, NodeId, NodeKind};
+
+use crate::components::ScrollAreaViewport;
+use crate::types::{ActiveTransform, NodeTransform, Point, Rect, Size};
+
+/// Absence or a geometry case this bounded projection cannot advertise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameError {
+    /// Hidden, omitted, removed, stale-generation or unknown node.
+    MissingLayout,
+    /// No rectangular area survives scene/scroll clipping or zero scale.
+    FullyClipped,
+    /// The node or an ancestor is fully transparent.
+    Invisible,
+    /// Only zero-rotation axis-aligned scale scopes are supported here.
+    UnsupportedRotation,
+    /// A renderer outside the explicitly bounded built-in set is involved.
+    UnsupportedRenderer,
+    /// Invalid geometry, including non-finite arithmetic.
+    InvalidGeometry,
+}
+
+/// Owned geometry, frozen before the walk's source tree can change.
+#[derive(Debug)]
+pub struct FrameSnapshot {
+    viewport: Size,
+    nodes: HashMap<NodeId, Result<Rect, FrameError>>,
+}
+impl FrameSnapshot {
+    pub fn viewport(&self) -> Size {
+        self.viewport
+    }
+
+    /// Visible rectangular envelope, without DPI/backing-pixel rounding.
+    /// Failure must not be replaced with raw layout bounds by a native host.
+    pub fn get(&self, id: NodeId) -> Result<Rect, FrameError> {
+        self.nodes
+            .get(&id)
+            .copied()
+            .unwrap_or(Err(FrameError::MissingLayout))
+    }
+
+    pub(super) fn capture(
+        tree: &AppTree,
+        layout: &mikui_layout::LayoutResult,
+        scroll: &HashMap<NodeId, ScrollAreaViewport>,
+        viewport: Size,
+    ) -> Self {
+        let mut out = Self {
+            viewport,
+            nodes: HashMap::new(),
+        };
+        let clip = Rect::new(Point::new(0.0, 0.0), viewport);
+        out.visit(
+            tree,
+            layout,
+            scroll,
+            tree.root(),
+            visible(clip).map(|clip| (ActiveTransform::IDENTITY, clip)),
+        );
+        out
+    }
+
+    fn visit(
+        &mut self,
+        tree: &AppTree,
+        layout: &mikui_layout::LayoutResult,
+        scroll: &HashMap<NodeId, ScrollAreaViewport>,
+        id: NodeId,
+        inherited: Result<(ActiveTransform, Rect), FrameError>,
+    ) {
+        let Some(node) = tree.get(id) else { return };
+        let root = id == tree.root();
+        let rect = if root {
+            Rect::new(Point::new(0.0, 0.0), self.viewport)
+        } else {
+            let Some(rect) = super::node_rect(layout, id) else {
+                return;
+            };
+            rect
+        };
+        let state = inherited.and_then(|(active, clip)| {
+            if !matches!(
+                node.kind,
+                NodeKind::Root
+                    | NodeKind::View(_)
+                    | NodeKind::Card(_)
+                    | NodeKind::ScrollArea(_)
+                    | NodeKind::Button(_)
+                    | NodeKind::Text(_)
+            ) {
+                return Err(FrameError::UnsupportedRenderer);
+            }
+            let t = node.transform;
+            if !finite(rect)
+                || !finite(clip)
+                || !t.rotation.is_finite()
+                || !t.scale.is_finite()
+                || !t.opacity.is_finite()
+            {
+                return Err(FrameError::InvalidGeometry);
+            }
+            if t.rotation != 0.0 {
+                return Err(FrameError::UnsupportedRotation);
+            }
+            let active = active.compose_local(NodeTransform {
+                pivot: rect.center(),
+                rotation: t.rotation,
+                scale: t.scale,
+                opacity: t.opacity,
+            });
+            if active.opacity <= 0.0 {
+                return Err(FrameError::Invisible);
+            }
+            if !finite(active.affine.transform_rect_bounds(rect)) {
+                return Err(FrameError::InvalidGeometry);
+            }
+            Ok((active, clip))
+        });
+        if !root {
+            self.nodes.insert(
+                id,
+                state.and_then(|(active, clip)| {
+                    visible(active.affine.transform_rect_bounds(rect).intersect(clip))
+                }),
+            );
+        }
+        // A parent's own box can be offscreen while an overflowing child is
+        // visible. Only a ScrollArea narrows its descendants' inherited clip.
+        let children = state.and_then(|(active, clip)| {
+            if let Some(viewport) = scroll.get(&id) {
+                let clip = clip.intersect(active.affine.transform_rect_bounds(viewport.rect));
+                visible(clip).map(|clip| (active, clip))
+            } else {
+                Ok((active, clip))
+            }
+        });
+        for &child in &node.children {
+            self.visit(tree, layout, scroll, child, children);
+        }
+    }
+}
+fn finite(rect: Rect) -> bool {
+    [
+        rect.origin.x,
+        rect.origin.y,
+        rect.size.width,
+        rect.size.height,
+        rect.width_end(),
+        rect.height_end(),
+    ]
+    .iter()
+    .all(|v| v.is_finite())
+}
+fn visible(rect: Rect) -> Result<Rect, FrameError> {
+    if !finite(rect) {
+        Err(FrameError::InvalidGeometry)
+    } else if rect.size.width <= 0.0 || rect.size.height <= 0.0 {
+        Err(FrameError::FullyClipped)
+    } else {
+        Ok(rect)
+    }
+}
