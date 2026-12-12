@@ -564,6 +564,58 @@ const KNOWN_GAPS: &[Gap] = &[
         reason: "Same as inset-x: shadcn centers the label in a 22px box with 1px border + 2px padding (3px); the theme lays out ceil(line + 2*padding) and centers (2px)." },
 ];
 
+/// A row whose theme value depends on the viewport width (responsive
+/// resolvers like `input_for_viewport`): checked at every captured width.
+struct VpRow {
+    id: &'static str,
+    target: &'static str,
+    prop: &'static str,
+    theme: fn(&WgpuTheme, f32) -> f32,
+}
+
+/// Viewport widths `compare-computed-styles.mjs` captures, with their combo
+/// names in `shadcn_raw`.
+const VIEWPORTS: &[(f32, &str)] = &[(1280.0, "desktop"), (500.0, "narrow")];
+
+const VP_MAPPING: &[VpRow] = &[
+    VpRow {
+        id: "input-default.vp-height",
+        target: "input-default",
+        prop: "height",
+        theme: |t, _| t.tokens.spacing.input_height,
+    },
+    VpRow {
+        id: "input-default.vp-inset-y",
+        target: "input-default",
+        prop: INSET_Y,
+        theme: |t, w| t.input_for_viewport(false, w).padding.top,
+    },
+    VpRow {
+        id: "input-default.vp-inset-y-bottom",
+        target: "input-default",
+        prop: INSET_Y_BOTTOM,
+        theme: |t, w| t.input_for_viewport(false, w).padding.bottom,
+    },
+    VpRow {
+        id: "input-default.vp-font-size",
+        target: "input-default",
+        prop: "fontSize",
+        theme: |t, w| t.input_for_viewport(false, w).text_style.font_size_px,
+    },
+    VpRow {
+        id: "input-default.vp-line-height",
+        target: "input-default",
+        prop: "lineHeight",
+        theme: |t, w| t.input_for_viewport(false, w).text_style.line_height_px,
+    },
+    VpRow {
+        id: "input-default.vp-inset-x",
+        target: "input-default",
+        prop: INSET_X,
+        theme: |t, w| t.input_for_viewport(false, w).padding.left,
+    },
+];
+
 /// One measured (theme, row) pair.
 #[derive(Debug, Clone, PartialEq)]
 struct Measured {
@@ -638,7 +690,21 @@ fn shadcn_px(props: &Value, prop: &str, ctx: &str) -> f32 {
     match prop {
         INSET_X => get("paddingLeft") + get("borderLeftWidth"),
         INSET_X_RIGHT => get("paddingRight") + get("borderRightWidth"),
-        INSET_Y | INSET_Y_BOTTOM => (get("height") - get("lineHeight")) / 2.0,
+        INSET_Y | INSET_Y_BOTTOM => {
+            // Each side: its own padding + border, plus half of the content
+            // box's free space around the line box (negative if the line
+            // overflows it). Symmetric boxes reduce to (height - line) / 2;
+            // asymmetric padding moves the line box, and so the insets.
+            let (pad_t, pad_b) = (get("paddingTop"), get("paddingBottom"));
+            let (bw_t, bw_b) = (get("borderTopWidth"), get("borderBottomWidth"));
+            let content = get("height") - pad_t - pad_b - bw_t - bw_b;
+            let half = (content - get("lineHeight")) / 2.0;
+            if prop == INSET_Y {
+                pad_t + bw_t + half
+            } else {
+                pad_b + bw_b + half
+            }
+        }
         RADIUS_EFFECTIVE => effective_radius(get("borderTopLeftRadius"), get("height")),
         _ => get(prop),
     }
@@ -663,6 +729,35 @@ fn measure() -> Vec<Measured> {
                 theme_px: (row.theme)(&theme),
                 shadcn_px: shadcn_px(props, row.prop, &format!("{scheme}:{}", row.target)),
             });
+        }
+    }
+    for (scheme, theme) in [("light", WgpuTheme::light()), ("dark", WgpuTheme::dark())] {
+        for &(width, name) in VIEWPORTS {
+            let input_combo = &raw[format!("{scheme}-{name}-input")];
+            for row in VP_MAPPING {
+                let props = input_combo.get(row.target).unwrap_or_else(|| {
+                    panic!(
+                        "{scheme}-{name}: target {} missing from fixture",
+                        row.target
+                    )
+                });
+                // Narrow ids get a stable `@narrow` suffix (leaked: test-only).
+                let id: &'static str = if name == "desktop" {
+                    row.id
+                } else {
+                    Box::leak(format!("{}@{name}", row.id).into_boxed_str())
+                };
+                out.push(Measured {
+                    scheme,
+                    id,
+                    theme_px: (row.theme)(&theme, width),
+                    shadcn_px: shadcn_px(
+                        props,
+                        row.prop,
+                        &format!("{scheme}-{name}:{}", row.target),
+                    ),
+                });
+            }
         }
     }
     out
@@ -735,6 +830,8 @@ fn unlisted_mismatch_and_exact_gap() {
 fn inset_pseudo_props_use_border_box_arithmetic() {
     let props = serde_json::json!({
         "paddingLeft": "7px", "borderLeftWidth": "2px",
+        "paddingTop": "0px", "paddingBottom": "0px",
+        "borderTopWidth": "0px", "borderBottomWidth": "0px",
         "height": "30px", "lineHeight": "10px",
     });
     assert_eq!(shadcn_px(&props, INSET_X, "t"), 9.0);
@@ -871,4 +968,66 @@ fn painted_radius_clamps_to_the_shorter_side() {
         ..narrow
     };
     assert_eq!(painted_effective_radius(&wide), 11.0);
+}
+
+// Regression: the oracle's input line height is responsive (20px desktop,
+// 24px narrow), so the expected vertical inset moves from 8px to 6px; the
+// responsive resolver is checked at both captured widths, not just desktop.
+#[test]
+fn input_rows_cover_every_captured_viewport() {
+    let report: Value = serde_json::from_str(REPORT).unwrap();
+    let raw = &report["shadcn_raw"];
+    let top = |combo: &str| shadcn_px(&raw[combo]["input-default"], INSET_Y, combo);
+    // Whatever the fixture says, the two widths must be measured separately.
+    let ms = measure();
+    for id in [
+        "input-default.vp-inset-y",
+        "input-default.vp-inset-y@narrow",
+    ] {
+        assert!(
+            ms.iter().any(|m| m.id == id && m.scheme == "light"),
+            "{id} missing"
+        );
+    }
+    let d = ms
+        .iter()
+        .find(|m| m.id == "input-default.vp-inset-y" && m.scheme == "light")
+        .unwrap();
+    let n = ms
+        .iter()
+        .find(|m| m.id == "input-default.vp-inset-y@narrow" && m.scheme == "light")
+        .unwrap();
+    assert_eq!(d.shadcn_px, top("light-desktop-input"));
+    assert_eq!(n.shadcn_px, top("light-narrow-input"));
+}
+
+// Regression: top/bottom insets use each side's own padding + border plus
+// half the content box's free space, so moving 2px of padding from bottom to
+// top moves the expected insets (the old `(height - line) / 2` for both
+// could not see it).
+#[test]
+fn asymmetric_padding_moves_the_expected_insets() {
+    let sym = serde_json::json!({
+        "paddingTop": "8px", "paddingBottom": "8px",
+        "borderTopWidth": "0px", "borderBottomWidth": "0px",
+        "height": "36px", "lineHeight": "20px",
+    });
+    assert_eq!(shadcn_px(&sym, INSET_Y, "t"), 8.0);
+    assert_eq!(shadcn_px(&sym, INSET_Y_BOTTOM, "t"), 8.0);
+    let asym = serde_json::json!({
+        "paddingTop": "10px", "paddingBottom": "6px",
+        "borderTopWidth": "0px", "borderBottomWidth": "0px",
+        "height": "36px", "lineHeight": "20px",
+    });
+    assert_eq!(shadcn_px(&asym, INSET_Y, "t"), 10.0);
+    assert_eq!(shadcn_px(&asym, INSET_Y_BOTTOM, "t"), 6.0);
+    // Borders count on their own side; an overflowing line box (content
+    // smaller than the line) shares the overflow evenly.
+    let bordered = serde_json::json!({
+        "paddingTop": "8px", "paddingBottom": "8px",
+        "borderTopWidth": "1px", "borderBottomWidth": "1px",
+        "height": "36px", "lineHeight": "20px",
+    });
+    assert_eq!(shadcn_px(&bordered, INSET_Y, "t"), 8.0);
+    assert_eq!(shadcn_px(&bordered, INSET_Y_BOTTOM, "t"), 8.0);
 }
