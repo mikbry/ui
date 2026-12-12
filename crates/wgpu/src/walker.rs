@@ -3250,9 +3250,9 @@ pub(crate) struct ButtonColorInput<'a> {
 /// truth, not a second copy that could drift from it per the #577 "known
 /// gaps" discipline). `input.disabled`, `input.armed` (#366), and
 /// `input.hovered` (#294) each may pick a `ResolvedStyle`-carried color
-/// override for this node's fill/stroke/label. Without one, an armed
-/// button uses the style's `active_*` tokens and a hovered button uses
-/// its variant's hover colors. Precedence,
+/// override for this node's fill/stroke/label. Without one, a hovered
+/// Destructive or Ghost button keeps its hover recipe through a press.
+/// Other armed or hovered buttons use the style's `active_*` tokens. Precedence,
 /// highest first: disabled; then, while armed and/or hovered, a
 /// class-declared `active:`/`hover:` override resolved **per color
 /// channel** (background, foreground independently) — `active:` (while
@@ -3366,12 +3366,10 @@ pub(crate) fn resolve_button_colors(
             fallback_stroke,
             fg_role.map_or(fallback_label, |role| color_role_foreground(role, theme)),
         )
-    } else if armed_here {
-        (style.active_fill, style.active_stroke, style.active_label)
     } else if hovered_here {
-        // #487: use the pinned shadcn hover recipes here so the existing
-        // pointer-press and ButtonState::Active (e.g. selected chips) colors
-        // keep their own semantics.
+        // #487: the pinned shadcn hover recipes still apply during a press
+        // over the button. Their CSS alpha replaces the WGPU token alpha.
+        let dark_mix = theme.tokens.input_idle_fill_opacity;
         match variant {
             ThemeButtonVariant::Destructive => (
                 // The pinned dark:bg-destructive/60 utility follows the
@@ -3379,21 +3377,24 @@ pub(crate) fn resolve_button_colors(
                 theme
                     .tokens
                     .destructive
-                    .multiply_alpha(0.9)
-                    .lerp(style.idle_fill, theme.tokens.input_idle_fill_opacity),
+                    .with_alpha(0.9)
+                    .lerp(theme.tokens.destructive.with_alpha(0.6), dark_mix),
                 style.idle_stroke,
                 style.idle_label,
             ),
             ThemeButtonVariant::Ghost => (
-                theme.tokens.accent.lerp(
-                    theme.tokens.accent.multiply_alpha(0.5),
-                    theme.tokens.input_idle_fill_opacity,
-                ),
+                theme
+                    .tokens
+                    .accent
+                    .with_alpha(1.0)
+                    .lerp(theme.tokens.accent.with_alpha(0.5), dark_mix),
                 style.idle_stroke,
-                theme.tokens.accent_foreground,
+                theme.tokens.accent_foreground.with_alpha(1.0),
             ),
             _ => (style.active_fill, style.active_stroke, style.active_label),
         }
+    } else if armed_here {
+        (style.active_fill, style.active_stroke, style.active_label)
     } else {
         (style.idle_fill, style.idle_stroke, style.idle_label)
     };

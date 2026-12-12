@@ -164,7 +164,8 @@ pub fn card(harness: bool) -> Card {
 /// disabled, and a fourth button both `mikui.html` and `shadcn.html` give
 /// programmatic keyboard focus on load so every screenshot already shows
 /// the `:focus-visible` ring (see README.md's screenshot workflow).
-/// The fourth button is also the first WebGPU Tab stop.
+/// The fourth button is also the first WebGPU Tab stop and reports its
+/// activation count in the browser fixture's status.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn buttons(harness: bool) -> View {
     // `mt-6` = `mikui.css`'s `.parity-button-row { margin-top: 1.5rem }` —
@@ -195,7 +196,22 @@ pub fn buttons(harness: bool) -> View {
         .child(
             Button::new("Keyboard focus")
                 .variant(ButtonVariant::Primary)
-                .on_press(|| {})
+                .on_press(|| {
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(result) = web_sys::window()
+                        .and_then(|window| window.document())
+                        .and_then(|document| document.get_element_by_id("result"))
+                    {
+                        let count = result
+                            .get_attribute("data-button-activations")
+                            .and_then(|value| value.parse::<u32>().ok())
+                            .unwrap_or(0)
+                            + 1;
+                        let _ = result.set_attribute("data-button-activations", &count.to_string());
+                        result
+                            .set_text_content(Some(&format!("Keyboard focus activated ({count})")));
+                    }
+                })
                 .class(harness_class("parity-btn parity-btn-focus-target", harness)),
         )
 }
@@ -941,6 +957,17 @@ mod canvas_demo {
                 String::new,
                 mikui_web::canvas::CanvasHandle::debug_focused_control,
             )
+        })
+    }
+
+    /// Test/debug coordinates for hitting the focused control by pointer.
+    #[wasm_bindgen]
+    pub fn debug_focused_control_center() -> Vec<f32> {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .and_then(mikui_web::canvas::CanvasHandle::debug_focused_control_center)
+                .map_or_else(Vec::new, |center| center.to_vec())
         })
     }
 

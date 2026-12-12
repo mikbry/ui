@@ -289,7 +289,7 @@
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_control, debug_background_color, set_canvas_theme, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close, debug_confirm_dialog_ok_rect } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_control, debug_focused_control_center, debug_background_color, set_canvas_theme, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close, debug_confirm_dialog_ok_rect } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
 
         // `?testThemeDuringLoad=<theme>` (webgpu-smoke.mjs only, #484 review
@@ -556,6 +556,46 @@
         if (params.get('testFocusIn') === '1') {
           canvas.focus();
           document.documentElement.dataset.focusInControl = debug_focused_control();
+        }
+
+        if (params.get('testButtonActivation') === '1') {
+          canvas.focus();
+          const dataset = document.documentElement.dataset;
+          const count = () => result.dataset.buttonActivations ?? '0';
+          const key = (type, key, code, repeat = false) => canvas.dispatchEvent(
+            new KeyboardEvent(type, { key, code, repeat, bubbles: true, cancelable: true }),
+          );
+          dataset.buttonActivationFocus = debug_focused_control();
+          const [x, y] = debug_focused_control_center();
+
+          dataset.buttonEnter = [
+            key('keydown', 'Enter', 'Enter'), count(), debug_is_armed(),
+            key('keydown', 'Enter', 'Enter', true), count(),
+            key('keyup', 'Enter', 'NumpadEnter'), count(),
+            key('keyup', 'Enter', 'Enter'), count(),
+            key('keyup', 'Enter', 'Enter'), count(),
+          ].join(',');
+          dataset.buttonSpace = [
+            key('keydown', ' ', 'Space'), count(), debug_is_armed(),
+            key('keyup', ' ', 'Space'), count(), debug_focused_control(),
+          ].join(',');
+
+          key('keydown', ' ', 'Space');
+          tab();
+          tab(true);
+          dataset.buttonAfterTab = [key('keyup', ' ', 'Space'), count()].join(',');
+
+          const rect = canvas.getBoundingClientRect();
+          const pointer = (type, buttons) => canvas.dispatchEvent(new PointerEvent(type, {
+            clientX: rect.left + x, clientY: rect.top + y, button: 0, buttons, bubbles: true,
+          }));
+          pointer('pointerdown', 1);
+          dataset.buttonPointerDown = [debug_is_armed(), count()].join(',');
+          pointer('pointerup', 0);
+          dataset.buttonPointerUp = [debug_is_armed(), count(), debug_focused_control()].join(',');
+          dataset.buttonAfterPointer = [key('keydown', 'Enter', 'Enter'),
+            key('keyup', 'Enter', 'Enter'), count()].join(',');
+          dataset.buttonActivationStatus = result.textContent;
         }
 
         // An unconsumed boundary Tab lets the browser leave the canvas.

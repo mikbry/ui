@@ -970,28 +970,42 @@ mod tests {
     }
 
     #[test]
-    fn destructive_and_ghost_hover_follow_the_registry_and_preserve_pressed_colors() {
+    fn destructive_and_ghost_hover_colors_match_the_pinned_css_through_pointer_press() {
         use mikui_runtime::ButtonVariant;
 
         let text_system = BitmapTextSystem::new();
-        for (theme, destructive_hover_alpha, ghost_hover_alpha) in [
-            (WgpuTheme::light(), 0.9, 1.0),
-            (WgpuTheme::dark(), 0.6, 0.5),
+        let rgba = |[r, g, b, a]: [u8; 4]| Some(Rgba { r, g, b, a });
+        // RGB bytes are rounded from the pinned OKLCH colors in tokens.css.
+        // Alpha comes from the registry utilities, including the dark
+        // destructive /60 and ghost /50 fills and opaque accent foreground.
+        for (theme, destructive_hover, ghost_hover, ghost_label) in [
+            (
+                WgpuTheme::light(),
+                [231, 0, 11, 230],
+                [245, 245, 245, 255],
+                [23, 23, 23, 255],
+            ),
+            (
+                WgpuTheme::dark(),
+                [255, 100, 103, 153],
+                [38, 38, 38, 128],
+                [250, 250, 250, 255],
+            ),
         ] {
             let measure = headless_measure(&theme, &text_system);
             let tokens = theme.tokens;
             for (variant, hover_fill, hover_label, pressed_fill, pressed_label) in [
                 (
                     ButtonVariant::Destructive,
-                    tokens.destructive.multiply_alpha(destructive_hover_alpha),
-                    tokens.destructive_foreground,
+                    rgba(destructive_hover),
+                    rgba([255, 255, 255, 255]),
                     tokens.destructive,
                     tokens.destructive_foreground,
                 ),
                 (
                     ButtonVariant::Ghost,
-                    tokens.accent.multiply_alpha(ghost_hover_alpha),
-                    tokens.accent_foreground,
+                    rgba(ghost_hover),
+                    rgba(ghost_label),
                     tokens.button_ghost_active_fill,
                     tokens.surface_foreground,
                 ),
@@ -1034,17 +1048,19 @@ mod tests {
                     ),
                     "{variant:?} idle"
                 );
-                assert_eq!(
-                    paint(true, false),
-                    (Some(to_rgba(hover_fill)), Some(to_rgba(hover_label))),
-                    "{variant:?} hover"
-                );
+                let hover = (hover_fill, hover_label);
+                assert_eq!(paint(true, false), hover, "{variant:?} hovered");
+                assert_eq!(paint(true, true), hover, "{variant:?} held over button");
                 let pressed = (Some(to_rgba(pressed_fill)), Some(to_rgba(pressed_label)));
-                assert_eq!(paint(false, true), pressed, "{variant:?} armed");
-                assert_eq!(paint(true, true), pressed, "{variant:?} armed with hover");
+                assert_eq!(
+                    paint(false, true),
+                    pressed,
+                    "{variant:?} armed without hover"
+                );
                 assert_eq!(
                     (style.active_fill, style.active_label),
-                    (pressed_fill, pressed_label)
+                    (pressed_fill, pressed_label),
+                    "{variant:?} active style used by selected chips"
                 );
             }
         }
