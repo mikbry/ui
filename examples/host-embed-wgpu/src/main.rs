@@ -41,6 +41,8 @@
 //! controller input. Press Start to open or close the pause menu and use
 //! D-pad Up/Down or the left stick to move focus. South confirms; East backs
 //! out. The quit dialog starts on Cancel. Focusing Quit shows its tooltip.
+//! Select Settings for audio, volume and quality. Confirm toggles audio or
+//! cycles a value; muted audio disables volume. Back returns to the pause menu.
 //! See `NAVIGATION.md` for the bounded #203 scope and pending hardware checks.
 //!
 //! `cargo run -p host-embed-wgpu --example resolve-compat --locked` runs
@@ -189,7 +191,7 @@ use winit::{
 };
 
 use mikui_core::headless::{Combobox, Dropdown, MenuList, Select};
-use mikui_core::input::{Key, NavigationDelegate, NavigationIntent};
+use mikui_core::input::{Key, NavigationDelegate, NavigationIntent, Routed};
 use mikui_core::overlay::{place_anchored, Anchor, OverlayBinding, OverlayStack, Side};
 use mikui_core::world_anchor::WorldAnchorLayout;
 use mikui_runtime::NodeId;
@@ -1089,8 +1091,8 @@ fn log_frame_stats(cpu_update_ms: f64, stats: &FrameStats, width: u32, height: u
     );
 }
 
-/// Whether the pause/settings overlay is hidden, open, or showing its
-/// nested "quit to desktop?" confirmation. `QuitConfirm` stacks a second
+/// Whether the overlay is hidden, in the pause menu, editing settings, or
+/// showing its nested "quit to desktop?" confirmation. `QuitConfirm` stacks a second
 /// [`titled_dialog`] *on top of* the already-drawn overlay — stacking falls
 /// out of call order, same as [`mikui_wgpu::components::dialog`]'s own doc
 /// comment describes — rather than replacing it, so Escape from
@@ -1099,6 +1101,7 @@ fn log_frame_stats(cpu_update_ms: f64, stats: &FrameStats, width: u32, height: u
 enum OverlayState {
     Closed,
     Open,
+    Settings,
     QuitConfirm,
 }
 
@@ -1107,7 +1110,25 @@ enum OverlayState {
 /// `Closed` to `Open` so a reopened pause menu never remembers a stale
 /// selection from the last time it was open.
 fn build_pause_menu() -> MenuList {
-    MenuList::builder().items(["Resume", "Quit"]).build()
+    MenuList::builder()
+        .items(["Resume", "Settings", "Quit"])
+        .build()
+}
+
+const SETTINGS_ROW: usize = 1;
+const AUDIO_SETTING: usize = 0;
+const VOLUME_SETTING: usize = 1;
+const QUALITY_SETTING: usize = 2;
+const BACK_SETTING: usize = 3;
+
+fn build_settings_menu(mute: bool) -> MenuList {
+    let menu = MenuList::builder().item("Audio (M)");
+    let menu = if mute {
+        menu.item_disabled("Volume (muted)")
+    } else {
+        menu.item("Volume")
+    };
+    menu.item("Quality").item("Back").build()
 }
 
 /// Which of the three #271 composed menus [`ComposedDemo`] is currently
@@ -1425,11 +1446,8 @@ struct HudState {
     overlay: OverlayState,
     menu: MenuList,
     quit_menu: MenuList,
-    /// Toggled by `M` while the overlay is open — the one genuinely
-    /// keyboard-interactive settings control; `volume`/`quality` below are
-    /// rendered but held static, satisfying the issue's "at least one"
-    /// toggle/slider/segmented-select bar without inventing extra input
-    /// plumbing the issue doesn't ask for.
+    settings_menu: MenuList,
+    /// Settings are host-owned demo values, retained when leaving the panel.
     mute: bool,
     volume: f32,
     quality: usize,
@@ -1447,12 +1465,53 @@ impl HudState {
             overlay: OverlayState::Closed,
             menu: build_pause_menu(),
             quit_menu: MenuList::builder().item("Cancel").item("Quit").build(),
+            settings_menu: build_settings_menu(false),
             mute: false,
             volume: 0.65,
             quality: 1,
             tooltip: TooltipState::with_delays(TOOLTIP_SHOW_DELAY, TOOLTIP_HIDE_DELAY),
             toasts: ToastStack::new(),
             composed: ComposedDemo::new(),
+        }
+    }
+
+    fn toggle_mute(&mut self) {
+        self.mute = !self.mute;
+        let selected = self.settings_menu.selected_index();
+        self.settings_menu = build_settings_menu(self.mute);
+        if let Some(index) = selected.filter(|&i| !self.settings_menu.is_item_disabled(i)) {
+            self.settings_menu.select_index(index);
+        }
+    }
+
+    fn navigate_settings(&mut self, intent: NavigationIntent) {
+        if intent == NavigationIntent::Back {
+            self.menu.select_index(SETTINGS_ROW);
+            self.overlay = OverlayState::Open;
+            return;
+        }
+        if self.settings_menu.navigate(intent) != Routed::Consumed
+            || intent != NavigationIntent::Activate
+        {
+            return;
+        }
+        match self.settings_menu.selected_index() {
+            Some(AUDIO_SETTING) => self.toggle_mute(),
+            Some(VOLUME_SETTING) => {
+                // Confirm cycles 10% steps, including both endpoints.
+                let percent = (self.volume * 100.0).round() as u32;
+                self.volume = if percent >= 100 {
+                    0.0
+                } else {
+                    (percent + 10).min(100) as f32 / 100.0
+                };
+            }
+            Some(QUALITY_SETTING) => self.quality = (self.quality + 1) % 3,
+            Some(BACK_SETTING) => {
+                self.menu.select_index(SETTINGS_ROW);
+                self.overlay = OverlayState::Open;
+            }
+            _ => {}
         }
     }
 
@@ -1696,7 +1755,7 @@ fn pause_menu_row_rect(rect: Rect, index: usize) -> Rect {
     )
 }
 
-const QUIT_ROW: usize = 1;
+const QUIT_ROW: usize = 2;
 const QUIT_TOOLTIP: &str = "Exit to desktop.";
 const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(400);
 const TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(120);
@@ -1705,7 +1764,7 @@ const TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(120);
 fn render_menu(scene: &mut Scene, rect: Rect, menu: &MenuList, theme: &WgpuTheme, active: bool) {
     for (index, item) in menu.items().iter().enumerate() {
         let row_rect = pause_menu_row_rect(rect, index);
-        if active && menu.is_selected(index) {
+        if active && menu.is_selected(index) && !item.is_disabled() {
             scene.quad(Quad {
                 rect: row_rect,
                 fill: Color::rgba(0.4, 0.6, 0.9, 0.35),
@@ -1713,7 +1772,10 @@ fn render_menu(scene: &mut Scene, rect: Rect, menu: &MenuList, theme: &WgpuTheme
                 stroke: None,
             });
         }
-        let label_style = theme.body_style();
+        let mut label_style = theme.body_style();
+        if item.is_disabled() {
+            label_style.color.a *= 0.5;
+        }
         let label_rect = Rect::new(
             Point::new(
                 row_rect.origin.x + 12.0,
@@ -1728,9 +1790,35 @@ fn render_menu(scene: &mut Scene, rect: Rect, menu: &MenuList, theme: &WgpuTheme
     }
 }
 
-/// The settings column: an audio status `dot` + mute `toggle`, a volume
-/// labeled `slider`, and a quality `segmented_select` + `badge`.
+/// Focus bounds around the existing settings controls, in logical pixels.
+fn settings_focus_rect(rect: Rect, index: usize) -> Rect {
+    let (offset, height) = match index {
+        AUDIO_SETTING => (-8.0, 36.0),
+        VOLUME_SETTING => (32.0, 48.0),
+        QUALITY_SETTING => (104.0, 56.0),
+        _ => (176.0, 36.0),
+    };
+    Rect::new(
+        Point::new(rect.origin.x - 12.0, rect.origin.y + offset),
+        Size::new(rect.size.width + 24.0, height),
+    )
+}
+
+/// The settings column: audio, volume and quality, plus Back when editing.
 fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTheme) {
+    const VALUE_WIDTH: f32 = 48.0;
+    if hud.overlay == OverlayState::Settings && !hud.composed.is_open() {
+        if let Some(index) = hud.settings_menu.selected_index() {
+            if !hud.settings_menu.is_item_disabled(index) {
+                scene.quad(Quad {
+                    rect: settings_focus_rect(rect, index),
+                    fill: Color::rgba(0.4, 0.6, 0.9, 0.35),
+                    corner_radii: CornerRadii::all(8.0),
+                    stroke: None,
+                });
+            }
+        }
+    }
     let mut y = rect.origin.y;
 
     let dot_point = Point::new(rect.origin.x + 6.0, y + 10.0);
@@ -1764,9 +1852,9 @@ fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTh
         scene,
         Rect::new(
             Point::new(rect.origin.x, y),
-            Size::new(rect.size.width, 18.0),
+            Size::new((rect.size.width - VALUE_WIDTH - 8.0).max(0.0), 18.0),
         ),
-        "Volume",
+        hud.settings_menu.items()[VOLUME_SETTING].label(),
         theme.text_style(TextVariant::Muted),
     );
     y += 20.0;
@@ -1774,17 +1862,19 @@ fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTh
         Point::new(rect.origin.x, y),
         Size::new(rect.size.width, 8.0),
     );
-    let slider_style = theme.slider();
-    let thumb = slider(scene, slider_rect, hud.volume, &slider_style).thumb_rect;
+    let mut slider_style = theme.slider();
+    if hud.mute {
+        slider_style.filled_fill.a *= 0.5;
+        slider_style.thumb_fill.a *= 0.5;
+        slider_style.value_label_style.color.a *= 0.5;
+    }
+    slider(scene, slider_rect, hud.volume, &slider_style);
     let value_style = slider_style.value_label_style;
-    // Reserve room for the widest value (100%) and center it on the thumb.
-    let value_width = 48.0;
+    // Keep the value beside the label so 0%/100% neither overlap "Volume"
+    // nor extend beyond the settings column as the thumb reaches an endpoint.
     let value_rect = Rect::new(
-        Point::new(
-            thumb.origin.x + (thumb.size.width - value_width) * 0.5,
-            thumb.origin.y - value_style.line_height_px - slider_style.value_label_gap,
-        ),
-        Size::new(value_width, value_style.line_height_px),
+        Point::new(rect.width_end() - VALUE_WIDTH, slider_rect.origin.y - 20.0),
+        Size::new(VALUE_WIDTH, value_style.line_height_px),
     );
     label(
         scene,
@@ -1831,6 +1921,23 @@ fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTh
         BadgeSize::Sm,
         theme,
     );
+    if hud.overlay == OverlayState::Settings {
+        label(
+            scene,
+            settings_focus_rect(rect, BACK_SETTING).inset(mikui_wgpu::Insets::all(8.0)),
+            "Back",
+            theme.body_style(),
+        );
+        label(
+            scene,
+            Rect::new(
+                Point::new(rect.origin.x, rect.origin.y + 224.0),
+                Size::new(rect.size.width, 48.0),
+            ),
+            "Up/Down: focus. Enter/South: cycle.\nEsc/East: back.",
+            theme.text_style(TextVariant::Muted),
+        );
+    }
 }
 
 fn pause_panel_rect(viewport: Size) -> Rect {
@@ -1879,7 +1986,11 @@ fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: 
             content.origin,
             Size::new(content.size.width, title_style.line_height_px),
         ),
-        "Paused",
+        if hud.overlay == OverlayState::Settings {
+            "Settings"
+        } else {
+            "Paused"
+        },
         title_style,
     );
     let menu_rect = pause_menu_rect(content, title_style.line_height_px);
@@ -1897,11 +2008,11 @@ fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: 
         menu_rect,
         &hud.menu,
         theme,
-        hud.overlay == OverlayState::Open,
+        hud.overlay == OverlayState::Open && !hud.composed.is_open(),
     );
     render_settings(scene, settings_rect, hud, theme);
 
-    if hud.overlay == OverlayState::Open && hud.tooltip.is_visible() {
+    if hud.overlay == OverlayState::Open && !hud.composed.is_open() && hud.tooltip.is_visible() {
         let bubble_rect = tooltip_rect(
             pause_menu_row_rect(menu_rect, QUIT_ROW),
             Size::new(140.0, 36.0),
@@ -1924,7 +2035,13 @@ fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: 
             theme.dialog(),
             theme.title_style(),
         );
-        render_menu(scene, confirm_content, &hud.quit_menu, theme, true);
+        render_menu(
+            scene,
+            confirm_content,
+            &hud.quit_menu,
+            theme,
+            !hud.composed.is_open(),
+        );
     }
 }
 
@@ -2124,6 +2241,10 @@ impl HostApp {
                     .map(|item| item.label())
                 {
                     Some("Resume") => self.hud.overlay = OverlayState::Closed,
+                    Some("Settings") => {
+                        self.hud.settings_menu = build_settings_menu(self.hud.mute);
+                        self.hud.overlay = OverlayState::Settings;
+                    }
                     Some("Quit") => {
                         self.hud.quit_menu =
                             MenuList::builder().item("Cancel").item("Quit").build();
@@ -2141,7 +2262,9 @@ impl HostApp {
                 });
             }
             (OverlayState::QuitConfirm, key) if key.is_activation() => {
-                self.hud.quit_menu.navigate(NavigationIntent::Activate);
+                if self.hud.quit_menu.navigate(NavigationIntent::Activate) != Routed::Consumed {
+                    return false;
+                }
                 if self.hud.quit_menu.is_selected(1) {
                     return true;
                 }
@@ -2154,7 +2277,15 @@ impl HostApp {
 
     /// Returns an exit request; only the host event loop can terminate the app.
     fn handle_intent(&mut self, intent: NavigationIntent, now: Instant) -> bool {
-        let exit = self.handle_navigation(intent.menu_key());
+        let exit = if self.window_focused
+            && !self.hud.composed.is_open()
+            && self.hud.overlay == OverlayState::Settings
+        {
+            self.hud.navigate_settings(intent);
+            false
+        } else {
+            self.handle_navigation(intent.menu_key())
+        };
         self.update_tooltip(now);
         exit
     }
@@ -2173,23 +2304,36 @@ impl HostApp {
 
     /// Host-owned keyboard routing (ADR 0012).
     fn handle_key(&mut self, event: &KeyEvent, event_loop: &ActiveEventLoop) {
-        if self.hud.composed.is_open() && event.physical_key == PhysicalKey::Code(KeyCode::Tab) {
+        if self.handle_host_key(&event.logical_key, event.physical_key, Instant::now()) {
+            event_loop.exit();
+        }
+    }
+
+    /// The actual winit key adapter, callable without a window or event loop.
+    fn handle_host_key(&mut self, logical: &WinitKey, physical: PhysicalKey, now: Instant) -> bool {
+        if !self.window_focused {
+            return false;
+        }
+        if self.hud.composed.is_open() && physical == PhysicalKey::Code(KeyCode::Tab) {
             self.hud.composed.cycle();
             self.sync_composed_rect();
-            return;
+            return false;
         }
-        let navigation = match &event.logical_key {
+        let navigation = match logical {
             WinitKey::Named(NamedKey::Escape) => Some(NavigationIntent::Back),
             WinitKey::Named(NamedKey::ArrowUp) => Some(NavigationIntent::Previous),
             WinitKey::Named(NamedKey::ArrowDown) => Some(NavigationIntent::Next),
             WinitKey::Named(NamedKey::Enter) => Some(NavigationIntent::Activate),
+            WinitKey::Named(NamedKey::Space) if !self.hud.composed.is_open() => {
+                Some(NavigationIntent::Activate)
+            }
+            WinitKey::Character(s) if s == " " && !self.hud.composed.is_open() => {
+                Some(NavigationIntent::Activate)
+            }
             _ => None,
         };
         if let Some(key) = navigation {
-            if self.handle_intent(key, Instant::now()) {
-                event_loop.exit();
-            }
-            return;
+            return self.handle_intent(key, now);
         }
 
         // The composed-menu demo (#271) takes priority over the pause
@@ -2203,7 +2347,7 @@ impl HostApp {
             // its query on these (see its doc comment); `Dropdown`/
             // `Select` just pass them on to their shared `MenuList`,
             // which already ignores anything that isn't a key it knows.
-            let key = match &event.logical_key {
+            let key = match logical {
                 WinitKey::Named(NamedKey::Enter) => mikui_core::input::Key::Enter,
                 WinitKey::Named(NamedKey::Backspace) => mikui_core::input::Key::Backspace,
                 // `Key::Char(' ')` would also reach Dropdown/Select's own
@@ -2213,27 +2357,28 @@ impl HostApp {
                 WinitKey::Named(NamedKey::Space) => mikui_core::input::Key::Space,
                 WinitKey::Character(s) => match s.chars().next() {
                     Some(c) if s.chars().count() == 1 => mikui_core::input::Key::Char(c),
-                    _ => return,
+                    _ => return false,
                 },
-                _ => return,
+                _ => return false,
             };
             self.hud.composed.handle_key(key);
-            return;
+            return false;
         }
         match self.hud.overlay {
             OverlayState::Closed => {
-                if event.physical_key == PhysicalKey::Code(KeyCode::KeyC) {
+                if physical == PhysicalKey::Code(KeyCode::KeyC) {
                     self.hud.composed.open();
                     self.sync_composed_rect();
                 }
             }
-            OverlayState::Open => {
-                if event.physical_key == PhysicalKey::Code(KeyCode::KeyM) {
-                    self.hud.mute = !self.hud.mute;
+            OverlayState::Open | OverlayState::Settings => {
+                if physical == PhysicalKey::Code(KeyCode::KeyM) {
+                    self.hud.toggle_mute();
                 }
             }
             OverlayState::QuitConfirm => {}
         }
+        false
     }
 }
 
@@ -2429,6 +2574,212 @@ mod tests {
     use super::*;
     use mikui_wgpu::Primitive;
 
+    fn host_key(app: &mut HostApp, key: NamedKey) {
+        assert!(!app.handle_host_key(
+            &WinitKey::Named(key),
+            PhysicalKey::Unidentified(winit::keyboard::NativeKeyCode::Unidentified),
+            app.tooltip_updated_at,
+        ));
+    }
+
+    fn assert_settings_focus(app: &HostApp, selected: usize) {
+        assert_eq!(app.hud.overlay, OverlayState::Settings);
+        assert_eq!(app.hud.settings_menu.selected_index(), Some(selected));
+        let scene = demo_scene(app.viewport, 0.0, &app.hud, &app.theme);
+        let highlights: Vec<_> = scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) if q.fill == Color::rgba(0.4, 0.6, 0.9, 0.35) => Some(q.rect),
+                _ => None,
+            })
+            .collect();
+        let content = pause_panel_rect(app.viewport).inset(app.theme.glass_panel_style().padding);
+        let menu = pause_menu_rect(content, app.theme.title_style().line_height_px);
+        let settings = Rect::new(
+            Point::new(menu.width_end() + 24.0, menu.origin.y),
+            Size::new(
+                content.size.width - menu.size.width - 24.0,
+                menu.size.height,
+            ),
+        );
+        assert_eq!(highlights, [settings_focus_rect(settings, selected)]);
+        for rect in highlights
+            .into_iter()
+            .chain(scene.primitives.iter().filter_map(|p| match p {
+                Primitive::Text(t) => Some(t.rect),
+                _ => None,
+            }))
+        {
+            assert!(rect.origin.x >= 0.0 && rect.origin.y >= 0.0, "{rect:?}");
+            assert!(
+                rect.width_end() <= app.viewport.width && rect.height_end() <= app.viewport.height,
+                "{rect:?}"
+            );
+        }
+        assert!(!has_text(&scene, QUIT_TOOLTIP));
+    }
+
+    #[test]
+    fn settings_keyboard_tour_skips_disabled_volume_and_restores_focus() {
+        let mut app = HostApp::new();
+        app.viewport = Size::new(1280.0, 800.0);
+        for key in [NamedKey::Escape, NamedKey::ArrowDown, NamedKey::Enter] {
+            host_key(&mut app, key);
+        }
+        assert_settings_focus(&app, AUDIO_SETTING);
+        host_key(&mut app, NamedKey::Space);
+        assert!(app.hud.mute);
+        assert!(app.hud.settings_menu.is_item_disabled(VOLUME_SETTING));
+        host_key(&mut app, NamedKey::ArrowDown);
+        assert_settings_focus(&app, QUALITY_SETTING);
+        host_key(&mut app, NamedKey::Enter);
+        assert_eq!(app.hud.quality, 2);
+        host_key(&mut app, NamedKey::Enter);
+        assert_eq!(app.hud.quality, 0);
+        host_key(&mut app, NamedKey::ArrowUp);
+        assert_settings_focus(&app, AUDIO_SETTING);
+        host_key(&mut app, NamedKey::Enter);
+        assert!(!app.hud.mute);
+        host_key(&mut app, NamedKey::ArrowDown);
+        assert_settings_focus(&app, VOLUME_SETTING);
+        for expected in [0.75, 0.85, 0.95, 1.0, 0.0] {
+            host_key(&mut app, NamedKey::Enter);
+            assert_eq!(app.hud.volume, expected);
+            assert_settings_focus(&app, VOLUME_SETTING);
+        }
+        assert_eq!(app.hud.volume, 0.0, "volume cycles through 100% to 0%");
+        host_key(&mut app, NamedKey::Enter);
+        assert_eq!(app.hud.volume, 0.1);
+
+        // The existing shortcut can disable the selected control. Repair focus.
+        assert!(!app.handle_host_key(
+            &WinitKey::Character("m".into()),
+            PhysicalKey::Code(KeyCode::KeyM),
+            app.tooltip_updated_at
+        ));
+        assert_settings_focus(&app, AUDIO_SETTING);
+        app.hud.settings_menu.select_index(VOLUME_SETTING);
+        host_key(&mut app, NamedKey::Enter);
+        assert_eq!(
+            app.hud.volume, 0.1,
+            "even an explicit disabled selection cannot activate"
+        );
+        host_key(&mut app, NamedKey::ArrowUp);
+        host_key(&mut app, NamedKey::ArrowUp);
+        assert_settings_focus(&app, BACK_SETTING);
+        host_key(&mut app, NamedKey::ArrowDown);
+        assert_settings_focus(&app, AUDIO_SETTING);
+        host_key(&mut app, NamedKey::ArrowUp);
+        assert_settings_focus(&app, BACK_SETTING);
+        host_key(&mut app, NamedKey::Enter);
+        assert_eq!(app.hud.overlay, OverlayState::Open);
+        assert!(app.hud.menu.is_selected(SETTINGS_ROW));
+        host_key(&mut app, NamedKey::Enter);
+        assert_settings_focus(&app, AUDIO_SETTING);
+        assert!(app.hud.mute);
+        assert_eq!(app.hud.volume, 0.1);
+        assert_eq!(app.hud.quality, 0);
+        host_key(&mut app, NamedKey::Escape);
+        assert_eq!(app.hud.overlay, OverlayState::Open);
+        assert!(app.hud.menu.is_selected(SETTINGS_ROW));
+        host_key(&mut app, NamedKey::Escape);
+        assert_eq!(app.hud.overlay, OverlayState::Closed);
+    }
+
+    #[test]
+    fn settings_overlays_and_blur_block_underlying_actions() {
+        let mut app = HostApp::new();
+        for key in [NamedKey::Escape, NamedKey::ArrowDown, NamedKey::Enter] {
+            host_key(&mut app, key);
+        }
+        app.hud.composed.open();
+        host_key(&mut app, NamedKey::ArrowDown);
+        assert_eq!(app.hud.settings_menu.selected_index(), Some(AUDIO_SETTING));
+        host_key(&mut app, NamedKey::Enter);
+        assert!(!app.hud.composed.is_open());
+        assert!(
+            !app.hud.mute,
+            "top overlay confirmation must not toggle settings"
+        );
+        app.hud.composed.open();
+        let scene = demo_scene(app.viewport, 0.0, &app.hud, &app.theme);
+        assert!(!scene.primitives.iter().any(
+            |p| matches!(p, Primitive::Quad(q) if q.fill == Color::rgba(0.4, 0.6, 0.9, 0.35))
+        ));
+        host_key(&mut app, NamedKey::Escape);
+        assert_settings_focus(&app, AUDIO_SETTING);
+        app.on_focus_lost();
+        for key in [NamedKey::Enter, NamedKey::ArrowDown, NamedKey::Escape] {
+            host_key(&mut app, key);
+        }
+        assert!(!app.hud.mute);
+        assert_settings_focus(&app, AUDIO_SETTING);
+        app.window_focused = true;
+        host_key(&mut app, NamedKey::Enter);
+        assert!(app.hud.mute);
+
+        // A quit confirmation owns activation; M must not affect audio there.
+        host_key(&mut app, NamedKey::Escape);
+        host_key(&mut app, NamedKey::ArrowDown);
+        host_key(&mut app, NamedKey::Enter);
+        assert_eq!(app.hud.overlay, OverlayState::QuitConfirm);
+        assert!(!app.handle_host_key(
+            &WinitKey::Character("m".into()),
+            PhysicalKey::Code(KeyCode::KeyM),
+            app.tooltip_updated_at
+        ));
+        assert!(app.hud.mute);
+        host_key(&mut app, NamedKey::Space);
+        assert_eq!(app.hud.overlay, OverlayState::Open);
+    }
+
+    #[cfg(feature = "game")]
+    #[test]
+    fn settings_controller_buttons_and_stick_use_the_host_intent_path() {
+        use gilrs::Button;
+        let mut app = HostApp::new();
+        app.viewport = Size::new(1280.0, 800.0);
+        let now = app.tooltip_updated_at;
+        for button in [Button::Start, Button::DPadDown, Button::South] {
+            assert!(!app.handle_gamepad_button(button, now));
+        }
+        assert_settings_focus(&app, AUDIO_SETTING);
+        app.handle_gamepad_button(Button::South, now);
+        assert!(app.hud.mute);
+        let mut stick = controller::VerticalStick::default();
+        let intent = stick.update(-0.7).expect("down tilt");
+        assert!(!app.handle_intent(intent, now));
+        assert_settings_focus(&app, QUALITY_SETTING);
+        assert_eq!(stick.update(-1.0), None, "no held-stick repeat");
+        app.handle_gamepad_button(Button::South, now);
+        assert_eq!(app.hud.quality, 2);
+        app.handle_gamepad_button(Button::DPadDown, now);
+        assert_settings_focus(&app, BACK_SETTING);
+        app.handle_gamepad_button(Button::South, now);
+        assert_eq!(app.hud.overlay, OverlayState::Open);
+        assert!(app.hud.menu.is_selected(SETTINGS_ROW));
+        app.handle_gamepad_button(Button::South, now);
+        assert_settings_focus(&app, AUDIO_SETTING);
+        app.handle_gamepad_button(Button::South, now);
+        assert!(!app.hud.mute);
+        app.handle_gamepad_button(Button::DPadDown, now);
+        assert_settings_focus(&app, VOLUME_SETTING);
+        app.handle_gamepad_button(Button::South, now);
+        assert_eq!(app.hud.volume, 0.75);
+        app.handle_gamepad_button(Button::East, now);
+        assert_eq!(app.hud.overlay, OverlayState::Open);
+        app.handle_gamepad_button(Button::South, now);
+        app.hud.composed.open();
+        app.handle_gamepad_button(Button::South, now);
+        assert!(!app.hud.mute, "top overlay owns confirm");
+        app.on_focus_lost();
+        app.handle_gamepad_button(Button::South, now);
+        app.handle_gamepad_button(Button::East, now);
+        assert!(!app.hud.mute);
+        assert_eq!(app.hud.overlay, OverlayState::Settings);
+    }
+
     #[test]
     fn controller_intent_tour_at_handheld_size() {
         let mut app = HostApp::new();
@@ -2438,16 +2789,16 @@ mod tests {
         let mut scenes = 0;
         for (intent, overlay, selected) in [
             (NavigationIntent::Back, OverlayState::Open, 0),
-            (NavigationIntent::Previous, OverlayState::Open, 1),
+            (NavigationIntent::Previous, OverlayState::Open, QUIT_ROW),
             (NavigationIntent::Next, OverlayState::Open, 0),
             (NavigationIntent::Activate, OverlayState::Closed, 0),
             (NavigationIntent::Back, OverlayState::Open, 0),
-            (NavigationIntent::Next, OverlayState::Open, 1),
+            (NavigationIntent::Previous, OverlayState::Open, QUIT_ROW),
             (NavigationIntent::Activate, OverlayState::QuitConfirm, 0),
-            (NavigationIntent::Activate, OverlayState::Open, 1),
+            (NavigationIntent::Activate, OverlayState::Open, QUIT_ROW),
             (NavigationIntent::Activate, OverlayState::QuitConfirm, 0),
             (NavigationIntent::Next, OverlayState::QuitConfirm, 1),
-            (NavigationIntent::Back, OverlayState::Open, 1),
+            (NavigationIntent::Back, OverlayState::Open, QUIT_ROW),
             (NavigationIntent::Activate, OverlayState::QuitConfirm, 0),
             (NavigationIntent::Previous, OverlayState::QuitConfirm, 1),
         ] {
@@ -2510,7 +2861,7 @@ mod tests {
         use gilrs::Button;
         let mut app = HostApp::new();
         let now = app.tooltip_updated_at;
-        for button in [Button::Start, Button::DPadDown, Button::South] {
+        for button in [Button::Start, Button::DPadUp, Button::South] {
             assert!(!app.handle_gamepad_button(button, now));
         }
         assert_eq!(app.hud.overlay, OverlayState::QuitConfirm);
@@ -2576,7 +2927,11 @@ mod tests {
         let elapsed = 0.0;
         let mvp = world_labels::cube_mvp(viewport, elapsed);
 
-        for overlay in [OverlayState::Open, OverlayState::QuitConfirm] {
+        for overlay in [
+            OverlayState::Open,
+            OverlayState::Settings,
+            OverlayState::QuitConfirm,
+        ] {
             let mut host = HostApp::new();
             host.hud.overlay = overlay;
             maybe_fire_toast(
@@ -2585,11 +2940,14 @@ mod tests {
                 &mut host.toast_cycle,
                 elapsed,
             );
-            host.hud.navigate_pause_menu(Key::Down);
-            host.hud.update_pause_tooltip(Duration::ZERO, true, false);
+            host.hud.menu.select_index(QUIT_ROW);
+            host.hud.settings_menu.select_index(QUALITY_SETTING);
+            let tooltip_active = overlay == OverlayState::Open;
             host.hud
-                .update_pause_tooltip(TOOLTIP_SHOW_DELAY, true, false);
-            assert!(host.hud.tooltip.is_visible());
+                .update_pause_tooltip(Duration::ZERO, tooltip_active, false);
+            host.hud
+                .update_pause_tooltip(TOOLTIP_SHOW_DELAY, tooltip_active, false);
+            assert_eq!(host.hud.tooltip.is_visible(), tooltip_active);
             let mut embedded = EmbeddedRenderer::new(&device, format, EmbeddedColorSpace::Linear);
             embedded.set_slug_font(Some(host.hud_font_id));
 
@@ -3165,7 +3523,7 @@ mod tests {
         app.update_tooltip(now);
         assert!(!app.hud.tooltip.is_visible());
 
-        app.handle_navigation(Key::Down);
+        app.handle_navigation(Key::Up);
         app.update_tooltip(now);
         let scene = demo_scene(app.viewport, 0.0, &app.hud, &app.theme);
         assert!(has_text(&scene, QUIT_TOOLTIP));
@@ -3195,6 +3553,7 @@ mod tests {
         assert_eq!(app.hud.overlay, OverlayState::Open);
         assert!(!app.hud.tooltip.is_visible());
 
+        app.handle_gamepad_button(Button::DPadDown, now);
         app.handle_gamepad_button(Button::DPadDown, now);
         assert!(app.hud.menu.is_selected(QUIT_ROW));
         let scene = demo_scene(app.viewport, 0.0, &app.hud, &app.theme);
@@ -3499,6 +3858,7 @@ mod tests {
         for overlay in [
             OverlayState::Closed,
             OverlayState::Open,
+            OverlayState::Settings,
             OverlayState::QuitConfirm,
         ] {
             let mut hud = HudState::new();
@@ -3507,7 +3867,7 @@ mod tests {
             let mut last_toast_at = -TOAST_INTERVAL_SECS;
             let mut cycle = 0usize;
             maybe_fire_toast(&mut hud.toasts, &mut last_toast_at, &mut cycle, 0.0);
-            hud.navigate_pause_menu(Key::Down);
+            hud.menu.select_index(QUIT_ROW);
             hud.update_pause_tooltip(Duration::ZERO, overlay == OverlayState::Open, false);
 
             let scene = demo_scene(viewport(), 0.0, &hud, &app.theme);
