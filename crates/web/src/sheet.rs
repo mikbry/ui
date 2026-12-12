@@ -41,6 +41,36 @@ fn focusable(element: &HtmlElement) -> bool {
             })
 }
 
+fn tabbable(element: &HtmlElement) -> bool {
+    // tabIndex reflects native HTML controls (including summary and embedded
+    // content), but editing hosts have an implicit stop even when it is -1.
+    // isContentEditable resolves empty/plaintext-only/invalid values and
+    // inheritance, including contenteditable=false boundaries. Nested editable
+    // descendants only get their own stop with an explicit nonnegative index.
+    let editing_host = !element.has_attribute("tabindex")
+        && element.is_content_editable()
+        && !element
+            .parent_element()
+            .and_then(|p| p.dyn_into::<HtmlElement>().ok())
+            .is_some_and(|p| p.is_content_editable());
+    if !(element.tab_index() >= 0 || editing_host) || !focusable(element) {
+        return false;
+    }
+    // Descendants of closed details can still have layout rects in Chrome.
+    // Only the first summary subtree remains available to keyboard navigation.
+    let mut ancestor = element.parent_element();
+    while let Some(parent) = ancestor {
+        if parent.matches("details:not([open])").unwrap_or(false) {
+            let summary = parent.query_selector(":scope > summary").ok().flatten();
+            if !summary.is_some_and(|s| s.contains(Some(element))) {
+                return false;
+            }
+        }
+        ancestor = parent.parent_element();
+    }
+    true
+}
+
 struct Projection {
     document: Document,
     dialog: HtmlDialogElement,
@@ -279,20 +309,12 @@ impl WebSheet {
             // Native dialog makes the page inert, but Chrome may send Tab at
             // the last control to browser chrome. Sheet keeps its local cycle.
             // Re-read mounted controls for every press, including host updates.
-            let candidates = p
-                .dialog
-                .query_selector_all("a[href],button,input,select,textarea,[tabindex]")?;
+            let candidates = p.dialog.query_selector_all("*")?;
             let mut stops = (0..candidates.length())
                 .filter_map(|i| candidates.item(i)?.dyn_into::<HtmlElement>().ok())
-                .filter(|e| e.tab_index() >= 0 && focusable(e))
+                .filter(tabbable)
                 .collect::<Vec<_>>();
-            stops.sort_by_key(|e| {
-                if e.tab_index() > 0 {
-                    e.tab_index()
-                } else {
-                    i16::MAX as i32
-                }
-            });
+            stops.sort_by_key(|e| (e.tab_index() <= 0, e.tab_index().max(0)));
             if !stops.is_empty() {
                 let active = p.document.active_element();
                 let current = stops

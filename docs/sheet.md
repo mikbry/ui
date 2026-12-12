@@ -36,7 +36,11 @@ bridge builder, native AX projection or canvas focus machinery.
 DOM mounts an actual `<dialog>` in the supplied document's body. `showModal`
 provides top-layer placement, background inertness and browser focus recovery.
 The named dialog includes a native Close button. Sheet cycles Tab/Shift+Tab
-through current visible enabled controls, respecting positive tabindex order;
+through current visible enabled native HTML controls, including disclosure
+summaries and contenteditable editing hosts, respecting positive tabindex
+order (ties retain DOM order). Nested editable descendants need an explicit
+nonnegative tabindex for an independent stop; inherited non-editable content,
+negative tabindex, disabled, hidden and inert targets are skipped;
 Chrome's native dialog alone can send boundary Tab to browser chrome. Escape
 and a primary outside press use the shared overlay policy. Interior press does
 not dismiss. Modified/composition keyboard events and content editing keys
@@ -68,6 +72,11 @@ Tab/BackTab/Escape. There is deliberately **no Console pointer dismissal**,
 mouse capture, pixel scrim, terminal editor or background mouse dispatch API.
 The host supplies any editor and content/focus labels. Console paints neither
 controls nor actions after closing, and `close` clears its cursor and stack.
+Refreshing with zero columns or rows closes and clears the entry, returns
+false and emits no focus-return request. No stale activation or painting
+survives that refresh. After a valid resize the host explicitly calls `open`
+with current dimensions, controls and trigger; focus starts at the first
+control. The host owns background redraw and any validated focus restoration.
 
 ## Shared router API addition
 
@@ -146,11 +155,13 @@ workspace tests/build/strict all-target Clippy; each backend showcase checked
 separately; compatible feature suites and binding parity; WGPU all-feature test
 compilation; no-default WGPU tests/Clippy; scene/WebGPU WASM builds and strict
 Clippy; fixture WASM builds/Clippy; formatting and strict rustdoc. The aggregate
-workspace tests passed 3,333 tests with 10 ignored; the separately checked native
+workspace tests passed 3,334 tests with 10 ignored; the separately checked native
 showcase passed one additional test. Clippy used the declared Rust 1.87 MSRV
 through its `msrv` setting, with no lint allow-list. The all-feature GPU test
 binaries require Vulkan/Lavapipe to execute; the dedicated Sheet captures instead
 ran on the actual Apple M4 Max Metal adapter in both feature modes.
+A separate Rust 1.87.0 locked compile check passed for the modified Web and
+Console crates in the P2 round.
 
 The final browser fixture passed in Chrome headless shell 159.0.8154.59 with
 trusted CDP input and accessibility-tree evidence. macOS blocked normal browser
@@ -159,8 +170,19 @@ process startup, including an elevated retry; this run used
 DOM/browser evidence in single-process mode. It is not a normal multiprocess
 Chrome, browser WebGPU rendering or screen-reader acceptance result.
 
+The P2 fix round repeated all 42 steps and the trusted Chrome fixture. A plain
+native dialog supplies the comparison for forward/backward traversal through
+summaries, editing hosts and nested/inherited editable and non-editable content.
+Sheet additionally wraps the cycle and re-reads live content changes. Exclusions
+cover disabled fieldsets (including the first-legend exception), hidden/inert
+content, closed-details descendants and negative tabindex; positive order,
+ties and tabindex 32767 are checked. Console regression covers zero-width,
+zero-height and empty refreshes on every edge, no stale paint/input, and fresh
+ownership after a valid reopen.
+
 The Console adapter's tests and example compilation passed. A macOS terminal
 session exercised all four edges with real pseudo-terminal input: open, Tab,
 save, BackTab, resize, Escape, disabled trigger, host reopen, focus
 restoration and exit. The native capture drives the example's real host adapter
 and router without injecting OS input.
+The same four-edge terminal tour passed on a fresh build after the fix.

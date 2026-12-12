@@ -53,6 +53,9 @@ impl ConsoleSheet {
     /// Dimensions/extent are terminal cells. `owned` is the host's ordered
     /// list of enabled, mounted controls. An empty panel still owns keyboard
     /// input and Escape. Opening again refreshes geometry/controls in place.
+    /// Zero columns or rows close and clear the entry, returning false without
+    /// a focus-return request. After a valid resize, the host must call `open`
+    /// again with current controls/trigger; focus starts at the first control.
     pub fn open(
         &mut self,
         columns: u16,
@@ -62,6 +65,7 @@ impl ConsoleSheet {
     ) -> bool {
         let viewport = Rect::new(Point::ZERO, Size::new(columns as f32, rows as f32));
         let Some(entry) = self.model.entry(node(), trigger, viewport, owned) else {
+            self.close();
             return false;
         };
         if !self.focus.is_some_and(|node| entry.owned.contains(&node)) {
@@ -211,6 +215,48 @@ mod tests {
             let mut bytes = Vec::new();
             sheet.paint(&mut bytes, &["closed"]).unwrap();
             assert!(bytes.is_empty());
+        }
+    }
+
+    #[test]
+    fn invalid_resize_clears_stale_input_and_paint_then_valid_open_recovers() {
+        for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
+            for (columns, rows) in [(0, 4), (8, 0), (0, 0)] {
+                let mut sheet = ConsoleSheet::new(Sheet::new().side(side).extent(4.0));
+                assert!(sheet.open(8, 4, Some(node(9)), vec![node(1), node(2)]));
+                sheet.key(KeyCode::Tab);
+                assert_eq!(sheet.key(KeyCode::Enter).activate, Some(node(2)));
+                let mut bytes = Vec::new();
+                sheet.paint(&mut bytes, &["before resize"]).unwrap();
+                assert!(!bytes.is_empty());
+
+                assert!(!sheet.open(columns, rows, Some(node(9)), vec![node(1), node(2)]));
+                assert!(!sheet.is_open());
+                assert_eq!(sheet.focus(), None);
+                for key in [
+                    KeyCode::Enter,
+                    KeyCode::Char(' '),
+                    KeyCode::Tab,
+                    KeyCode::BackTab,
+                    KeyCode::Esc,
+                ] {
+                    assert_eq!(sheet.key(key), SheetKeyOutcome::default());
+                }
+                bytes.clear();
+                sheet.paint(&mut bytes, &["stale paint"]).unwrap();
+                assert!(bytes.is_empty());
+                assert_eq!(sheet.close(), None);
+
+                // Recovery uses fresh dimensions, controls and return identity.
+                assert!(sheet.open(6, 3, Some(node(8)), vec![node(3), node(4)]));
+                assert_eq!(sheet.focus(), Some(node(3)));
+                assert_eq!(sheet.key(KeyCode::Enter).activate, Some(node(3)));
+                sheet.key(KeyCode::BackTab);
+                assert_eq!(sheet.key(KeyCode::Char(' ')).activate, Some(node(4)));
+                sheet.paint(&mut bytes, &["fresh"]).unwrap();
+                assert!(!bytes.is_empty());
+                assert_eq!(sheet.key(KeyCode::Esc).refocus, Some(node(8)));
+            }
         }
     }
 }

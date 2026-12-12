@@ -84,7 +84,7 @@ async function run() {
     while (!await evaluate('!!window.recipe') && Date.now() < deadlineReady) await delay(50);
     assert(await evaluate('!!window.recipe'), 'WASM recipe mounted');
     await evaluate(`window.inputEvents = []; document.addEventListener('keydown', e => {
-      window.inputEvents.push({key:e.key, trusted:e.isTrusted, prevented:e.defaultPrevented});
+      window.inputEvents.push({key:e.key, shift:e.shiftKey, target:e.target.id || e.target.tagName, trusted:e.isTrusted, prevented:e.defaultPrevented});
     }, true); document.addEventListener('click', e => window.inputEvents.push({click:true, trusted:e.isTrusted}));`);
     const key = async (key, code = key, modifiers = 0) => {
       const windowsVirtualKeyCode = key === 'Escape' ? 27 : key === 'Tab' ? 9 : key === 'Enter' ? 13 : key === ' ' ? 32 : 0;
@@ -126,6 +126,69 @@ async function run() {
       assert(!await evaluate(`recipe.is_open(${index})`));
       assert(await active('#open-'+side), 'Escape restores trigger');
     }
+    // Compare the owned cycle with Chrome's native traversal of the same
+    // light-DOM content. All traversal below uses trusted CDP key events.
+    const nativeContent = `
+      <button id="order-two" tabindex="2">Two</button>
+      <button id="order-one" tabindex="1">One</button>
+      <button id="order-two-peer" tabindex="2">Two peer</button>
+      <button id="order-last-positive" tabindex="32767">Last positive</button>
+      <button id="cycle-start">Start</button>
+      <details><summary id="native-summary">Details</summary><button id="closed-child">Hidden child</button></details>
+      <details open><summary id="open-summary">Open</summary><summary id="extra-summary">Extra summary</summary></details>
+      <summary id="orphan-summary">Not a disclosure</summary>
+      <div id="editable" contenteditable>Editable
+        <span id="inherited-editable">Inherited</span>
+        <span id="invalid-editable" contenteditable="invalid">Inherited invalid value</span>
+        <div id="nested-editable" contenteditable="true">Nested</div>
+        <div id="explicit-nested" contenteditable="true" tabindex="0">Explicit nested</div>
+        <div contenteditable="false"><span id="inherited-noneditable">Non-editable</span>
+          <div id="editing-island" contenteditable="true">Island</div>
+        </div>
+      </div>
+      <div id="plain-editable" contenteditable="plaintext-only">Plain text</div>
+      <div id="negative-editable" contenteditable="true" tabindex="-1">Negative</div>
+      <div contenteditable="false"><div id="invalid-inherited" contenteditable="invalid">Not editable</div></div>
+      <a id="native-link" href="#">Link</a>
+      <button disabled tabindex="1">Disabled</button>
+      <fieldset disabled><legend><button id="legend-button">Legend exception</button></legend><button tabindex="1">Disabled by fieldset</button></fieldset>
+      <div hidden><button tabindex="1">Hidden</button></div>
+      <div style="display:none"><div contenteditable="true">Hidden editor</div></div>
+      <div style="visibility:hidden"><button tabindex="1">Invisible</button></div>
+      <div inert><button tabindex="1">Inert</button><div contenteditable="true">Inert editor</div></div>
+      <button tabindex="-1">Negative</button>
+      <button id="cycle-end">End</button>`;
+    const nativeOrder = ['order-one', 'order-two', 'order-two-peer', 'order-last-positive', 'cycle-start',
+      'native-summary', 'open-summary', 'editable', 'explicit-nested',
+      'editing-island', 'plain-editable', 'native-link', 'legend-button', 'cycle-end'];
+    await evaluate(`window.probe=document.createElement('dialog');
+      probe.innerHTML=${JSON.stringify(nativeContent)}; document.body.append(probe); probe.showModal();`);
+    const traverse = async (order, backwards = false) => {
+      for (const id of order) {
+        await key('Tab', 'Tab', backwards ? 8 : 0);
+        assert(await active('#'+id), `${backwards ? 'backward' : 'forward'} Tab expected ${id}; got ${await evaluate('document.activeElement?.outerHTML')}`);
+      }
+    };
+    await focus('#order-one');
+    await traverse(nativeOrder.slice(1));
+    await traverse(nativeOrder.slice(0, -1).reverse(), true);
+    await evaluate('probe.close();probe.remove()');
+    await evaluate(`window.extra=document.createElement('section'); extra.innerHTML=${JSON.stringify(nativeContent)};
+      document.querySelector(${JSON.stringify(dialog('right'))}).append(extra);recipe.open(0);`);
+    const sheetOrder = [...nativeOrder.slice(0, 4), 'owned-close', 'right-input', 'right-action', ...nativeOrder.slice(4)];
+    await evaluate(`document.querySelector(${JSON.stringify(closeButton('right'))}).id='owned-close'`);
+    await focus('#order-one');
+    await traverse([...sheetOrder.slice(1), sheetOrder[0]]);
+    await traverse([...sheetOrder.slice(1).reverse(), sheetOrder[0]], true);
+    await focus('#plain-editable'); await send('Input.insertText', {text:'typed'});
+    assert((await evaluate(`document.querySelector('#plain-editable').textContent`)).includes('typed'), 'native contenteditable editing');
+    // Host edits are reflected on the very next key press.
+    await evaluate(`document.querySelector('#editable').contentEditable='false';
+      document.querySelector('#native-summary').closest('details').open=true;`);
+    await focus('#native-summary'); await key('Tab'); assert(await active('#closed-child'));
+    await focus('#open-summary'); await key('Tab'); assert(await active('#nested-editable'), 'nested editor becomes a new editing host');
+    await key('Tab', 'Tab', 8); assert(await active('#open-summary'), 'non-editable ancestor and inherited descendants are skipped');
+    await key('Escape'); await evaluate('extra.remove()');
     // A scrollable background has a smaller CSS layout viewport when native
     // scrollbars consume space. The panel must fit that viewport too.
     await evaluate(`document.body.style.minHeight='1200px';recipe.open(0)`);
@@ -186,7 +249,8 @@ async function run() {
     assert(inputs.some(e=>e.click && e.trusted),'trusted pointer');
     assert(inputs.some(e=>e.key==='Escape' && e.trusted),'trusted Escape');
     assert.deepEqual(browserErrors,[],'no browser exceptions or Rust errors');
-    await writeFile(resolve(target,'report.json'),JSON.stringify({browser:browser.product,checks:'PASS',edges,inputEvents:inputs},null,2));
+    assert(inputs.filter(e=>e.key==='Tab').every(e=>e.trusted), 'every Tab is trusted');
+    await writeFile(resolve(target,'report.json'),JSON.stringify({browser:browser.product,checks:'PASS',edges,nativeOrder,sheetOrder,inputEvents:inputs},null,2));
     console.log('PASS: Sheet four edges, named modal AX, trusted keyboard/pointer, focus ownership/wrap/restore, outside press, disabled/absent/removed trigger, resize/scroll, reopen and teardown');
   } finally {
     for (const call of pending.values()) { clearTimeout(call.timer); call.reject(Error('CDP closed')); }

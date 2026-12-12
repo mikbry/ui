@@ -23,3 +23,6 @@ modal accessibility, background inertness, Tab/Shift+Tab wrap, outside press
 without click-through, Escape and Close, focus restore, disabled/absent/removed
 triggers, small viewport clamping/scroll, reopen and drop/listener/ARIA cleanup.
 Generated evidence stays under `target/sheet-dom-browser/`.
+Traversal checks compare a plain native dialog with Sheet using trusted Tab
+and Shift+Tab: summaries, editing hosts/inheritance, nested explicit stops,
+disabled fieldsets, hidden/inert targets and positive tabindex order/ties.
