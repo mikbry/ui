@@ -53,6 +53,9 @@
       screen: document.querySelector('#phone-flow').dataset.screen }), { passive: true });
   }
   try {
+    if (new URL(location.href).searchParams.has('keyboard-probe')) {
+      await import('./phone-keyboard.js');
+    }
     const fixture = await import('./pkg/web_recipe_smoke.js');
     await fixture.default();
     window.flowState = () => JSON.parse(fixture.phone_flow_state());
