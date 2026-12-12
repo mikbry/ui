@@ -1179,7 +1179,7 @@ impl Renderer {
     }
 
     /// Select the registered [`FontId`] component text (every widget renders
-    /// through exactly one [`Primitive::Text`](crate::Primitive::Text) seam)
+    /// through exactly one [`Primitive::Text`] seam)
     /// should route through the Slug lane against, or `None` to keep the
     /// bitmap lane as the sole path (#171 Part B.2's feature-gated
     /// selection). Per glyph/run that still can't be drawn as Slug — the
