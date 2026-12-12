@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DOM worker ingress</title>
+<body>
+<main id="worker-ingress">
+  <h1>DOM worker ingress</h1>
+  <p>Each worker sends three batches. Only the newest progress in each batch is shown.</p>
+  <section id="app-a" data-clicks="0"><h2>Application A</h2></section>
+  <section id="app-b" data-clicks="0"><h2>Application B</h2></section>
+  <button id="dispose">Dispose application A</button>
+  <button id="restart">Restart application A</button>
+  <output id="status">Starting</output>
+</main>
+<script type="module">
+import init, * as api from './pkg/web_recipe_smoke.js';
+import { connect } from './worker-ingress.js';
+const root = document.documentElement;
+try {
+  await init();
+  const params = new URLSearchParams(location.search);
+  let a = connect(api, 'app-a', { noDrain: params.has('no-drain'), disposePending: params.has('dispose-pending') });
+  const b = connect(api, 'app-b');
+  // Capture before the event loop can deliver either worker's first message.
+  const initialButtons = ['a', 'b'].map(n => document.querySelector('#app-' + n + ' button'));
+  const listeners = new AbortController();
+  document.getElementById('dispose').addEventListener('click', () => a.dispose(), { signal: listeners.signal });
+  document.getElementById('restart').addEventListener('click', () => {
+    a.dispose();
+    document.getElementById('app-a').removeAttribute('data-done');
+    document.getElementById('app-a').removeAttribute('data-closed');
+    a = connect(api, 'app-a');
+  }, { signal: listeners.signal });
+  window.addEventListener('pagehide', () => {
+    a.dispose(); b.dispose(); listeners.abort();
+  }, { once: true });
+  // Read-only observation of the live Rust tree and adapter. Test-only calls
+  // below verify late delivery rejection, never drive successful progress.
+  window.ingressProbe = {
+    initialButtons,
+    state: () => ({ a: a.state(), b: b.state() }),
+    lateRejected: id => {
+      try { api.worker_ingress_receive(id, '[[48,0]]'); return false; }
+      catch { return true; }
+    },
+  };
+  document.getElementById('status').textContent = 'Mounted; workers start automatically';
+  if (root.dataset.ingress !== 'fail') root.dataset.ingress = 'ready';
+} catch (error) {
+  document.getElementById('status').textContent = String(error);
+  root.dataset.ingress = 'fail';
+}
+</script>
