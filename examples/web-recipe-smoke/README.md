@@ -98,6 +98,11 @@ land on the menu; a DOM-only package cannot service a WebGPU query itself.
 
 ### Physical-device checklist (pending; no physical execution claimed)
 
+For the bounded virtual-keyboard readiness follow-up after #711 and #742,
+use the [executable Chrome probe and device acceptance protocol](phone-keyboard-acceptance.md).
+It reuses this flow, records optional read-only focus/visualViewport telemetry,
+and keeps actual keyboard tray/caret acceptance separate from desktop checks.
+
 #180's hardware go/no-go remains open. Run on **one physical iPhone using
 Safari/WebGPU and one physical mid-range Android phone using Chrome**. Record
 device model, OS/browser versions, URL, build revision, viewport/DPR, date and
