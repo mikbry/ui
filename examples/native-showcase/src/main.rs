@@ -261,15 +261,11 @@ mod tests {
     /// the exact function `main` calls) must carry `shadcn-parity`'s own
     /// canonical `canvas_root()` fixture (Card, then the Button row, then
     /// the Input row, then the ScrollArea, then the #580 Badge/Toggle/
-    /// Slider/Toggle-Group rows, then #274's Table, in that order) inside
-    /// `showcase_root()`'s `ScrollArea` wrapper, not a separate,
-    /// independently maintained component list — the whole point of this
-    /// crate's switch away from `showcase-common::create_showcase_ui` (see
-    /// this file's own module doc). Lowers into a backend-free
-    /// `mikui_core::components::Mikui` tree, same pattern
-    /// `examples/showcase-common`'s and `examples/shadcn-parity`'s own
-    /// tests already use, so this runs under the default `--workspace`
-    /// test leg with no GPU/display server required.
+    /// Slider/Toggle-Group rows, then #271's menu triggers and #274's
+    /// Table, in that order) inside `showcase_root()`'s `ScrollArea`
+    /// wrapper. The fixture lowers into a backend-free
+    /// `mikui_core::components::Mikui` tree so the default `--workspace`
+    /// test leg can verify it without a GPU or display server.
     #[test]
     fn renders_shadcn_paritys_canonical_fixture_in_order() {
         let app = CoreMikui::new().child(showcase_root());
@@ -283,9 +279,10 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            9,
+            10,
             "canvas_root's own card + button row + input row + scroll area \
-             + #580's badge/toggle/slider/toggle-group rows + #274's table"
+             + #580's badge/toggle/slider/toggle-group rows + #271's menu triggers \
+             + #274's table"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -356,14 +353,27 @@ mod tests {
         assert_custom_row(6, 2, "slider", "slider");
         assert_custom_row(7, 2, "segmented_select", "toggle-group");
 
-        // #274: Table lowers through a dedicated NodeKind (not Custom —
-        // see mikui_core::components::Table's own doc comment), so this
-        // ninth row is asserted by kind like Button/TextField/ScrollArea
-        // above, not by type_name like the four #580 rows.
-        let table = app.tree().get(wrapper.children[8]).unwrap();
+        // #271: decorative-only Dropdown/Select/Combobox trigger visuals —
+        // see `shadcn_parity::menu_triggers`'s own doc comment for why
+        // these are three plain Buttons, not a live composed menu.
+        let menu_triggers = app.tree().get(wrapper.children[8]).unwrap();
+        assert_eq!(
+            menu_triggers.children.len(),
+            3,
+            "dropdown/select/combobox trigger buttons"
+        );
+        for &id in &menu_triggers.children {
+            let node = app.tree().get(id).unwrap();
+            assert!(
+                matches!(node.kind, NodeKind::Button(_)),
+                "every menu_triggers child must be a Button"
+            );
+        }
+
+        let table = app.tree().get(wrapper.children[9]).unwrap();
         assert!(
             matches!(table.kind, NodeKind::Table(_)),
-            "ninth section must be the Table"
+            "tenth section must be the Table"
         );
         assert_eq!(
             table.children.len(),

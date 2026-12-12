@@ -2453,6 +2453,7 @@ version = "0.10.0"
 dependencies = [
  "bytemuck",
  "mikui-core",
+ "mikui-runtime",
  "mikui-text",
  "mikui-vector2d",
  "mikui-wgpu",

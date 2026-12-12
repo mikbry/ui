@@ -7,7 +7,7 @@
 
 use crate::theme::{GlassMode, GlassStyle, PanelStyle};
 use crate::types::{
-    Backdrop, Color, CornerRadii, Point, Quad, Rect, Scene, Shadow, Size, TextStyle,
+    Backdrop, Color, CornerRadii, Point, Primitive, Quad, Rect, Scene, Shadow, Size, TextStyle,
 };
 
 use super::label;
@@ -65,37 +65,64 @@ pub fn titled_panel(
 
 /// Glass panel/sheet chrome (#187): `panel`'s shadow + rounded fill + stroke,
 /// but with a real backdrop blur in [`GlassMode::Blur`] (a translucent
-/// `Primitive::Backdrop` sample instead of a flat fill) or an opaque
+/// backdrop sample) or an opaque
 /// solid-color fallback in [`GlassMode::Solid`] for "reduce transparency" /
 /// low-quality mode. The caller decides the mode — this function has no
 /// notion of accessibility or quality settings, only of what to paint.
+/// The shadow is drawn before the backdrop is sampled.
 ///
 /// [`GlassMode::Solid`] emits exactly the primitives `panel()` would (a
 /// `Shadow` plus one filled-and-stroked `Quad`) — no `Primitive::Backdrop`
 /// at all — so the fallback costs exactly what a plain panel costs, by
 /// construction (#187 acceptance: "no blur cost" in the fallback).
 pub fn glass_panel(scene: &mut Scene, rect: Rect, style: GlassStyle, mode: GlassMode) -> Rect {
+    draw_glass_panel(scene, rect, style, mode, false)
+}
+
+/// Glass panel chrome for an exterior halo, such as the built-in dark
+/// palette's shadow. In blur mode, sample the backdrop before drawing
+/// the halo and composite the blur over it. Solid mode uses the same
+/// chrome as [`glass_panel`].
+pub fn glass_panel_with_exterior_halo(
+    scene: &mut Scene,
+    rect: Rect,
+    style: GlassStyle,
+    mode: GlassMode,
+) -> Rect {
+    draw_glass_panel(scene, rect, style, mode, true)
+}
+
+fn draw_glass_panel(
+    scene: &mut Scene,
+    rect: Rect,
+    style: GlassStyle,
+    mode: GlassMode,
+    exterior_halo: bool,
+) -> Rect {
     let corner_radii = CornerRadii::all(style.corner_radius);
-    emit_shadow(
-        scene,
-        Shadow {
-            rect,
-            blur_radius: style.shadow.blur_radius,
-            spread: style.shadow.spread,
-            color: style.shadow.color,
-            corner_radii,
-            offset_x: style.shadow.offset_x,
-            offset_y: style.shadow.offset_y,
-        },
-    );
+    let shadow = Shadow {
+        rect,
+        blur_radius: style.shadow.blur_radius,
+        spread: style.shadow.spread,
+        color: style.shadow.color,
+        corner_radii,
+        offset_x: style.shadow.offset_x,
+        offset_y: style.shadow.offset_y,
+    };
     match mode {
         GlassMode::Blur => {
-            scene.backdrop(Backdrop {
+            let backdrop = Backdrop {
                 rect,
                 corner_radii,
                 blur_radius: style.blur_radius,
                 tint: style.tint,
-            });
+            };
+            if exterior_halo {
+                scene.push(Primitive::BackdropWithShadow { backdrop, shadow });
+            } else {
+                emit_shadow(scene, shadow);
+                scene.backdrop(backdrop);
+            }
             scene.quad(Quad {
                 rect,
                 fill: Color::TRANSPARENT,
@@ -104,6 +131,7 @@ pub fn glass_panel(scene: &mut Scene, rect: Rect, style: GlassStyle, mode: Glass
             });
         }
         GlassMode::Solid => {
+            emit_shadow(scene, shadow);
             scene.quad(Quad {
                 rect,
                 fill: style.solid_fill,
@@ -119,17 +147,7 @@ pub fn glass_panel(scene: &mut Scene, rect: Rect, style: GlassStyle, mode: Glass
 mod tests {
     use super::*;
     use crate::theme::WgpuTheme;
-    use crate::types::{Primitive, Size};
-
-    /// Whether `scene` carries the shadow's chrome primitive — always a
-    /// `Primitive::Shadow` (#481 round 8 made the shadow lane
-    /// feature-independent).
-    fn shadow_emitted(scene: &Scene) -> bool {
-        scene
-            .primitives
-            .iter()
-            .any(|p| matches!(p, Primitive::Shadow(_)))
-    }
+    use crate::types::Size;
 
     #[test]
     fn titled_panel_returns_content_below_title() {
@@ -162,25 +180,34 @@ mod tests {
         let content = glass_panel(&mut scene, rect, style, GlassMode::Blur);
 
         assert_eq!(content, rect.inset(style.padding));
-        assert!(
-            shadow_emitted(&scene),
-            "glass_panel must emit the shadow's chrome"
-        );
-        assert_eq!(
-            scene
-                .primitives
-                .iter()
-                .filter(|p| matches!(p, Primitive::Backdrop(_)))
-                .count(),
-            1,
-            "blur mode must emit exactly one Backdrop primitive"
-        );
+        assert!(matches!(
+            scene.primitives.as_slice(),
+            [Primitive::Shadow(shadow), Primitive::Backdrop(_), Primitive::Quad(_)]
+                if shadow.color == theme.tokens.shadow.color
+        ));
         // The stroke still paints on top, but with no fill of its own — the
         // Backdrop primitive carries the tint instead.
         assert!(scene.primitives.iter().any(|p| matches!(
             p,
             Primitive::Quad(q) if q.fill == Color::TRANSPARENT && q.stroke.is_some()
         )));
+    }
+
+    #[test]
+    fn glass_panel_keeps_authored_white_shadow_before_the_blur() {
+        let mut scene = Scene::new(Size::new(400.0, 400.0));
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 120.0));
+        let mut theme = WgpuTheme::default();
+        // Use the exact same color as the built-in halo.
+        let white = WgpuTheme::dark().tokens.shadow.color;
+        theme.tokens.shadow.color = white;
+        glass_panel(&mut scene, rect, theme.glass_panel_style(), GlassMode::Blur);
+
+        assert!(matches!(
+            scene.primitives.as_slice(),
+            [Primitive::Shadow(shadow), Primitive::Backdrop(_), Primitive::Quad(_)]
+                if shadow.color == white
+        ));
     }
 
     #[test]

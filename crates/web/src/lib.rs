@@ -59,6 +59,11 @@ pub mod canvas;
 pub mod components;
 pub mod high_level;
 pub mod measure;
+// Shared overlay contract (#271) key mapping + sync glue — not one of the
+// five modules above; see this module's own doc for why. Deliberately
+// not gated on wasm32/webgpu, unlike `canvas`, so its tests run under
+// CI's native `test` leg.
+pub mod overlay;
 pub mod platform;
 pub mod prelude;
 pub mod render;

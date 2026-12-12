@@ -10,6 +10,10 @@
 //! assert node kinds/variants/disabled flags without a wasm runtime, while
 //! `start()` feeds the identical shape into `mikui_web::Mikui` to produce the
 //! actual DOM `shadcn.html`'s hand-written markup is compared against.
+//!
+//! `menu_triggers()` (#271) is the one exception to "every row here is a
+//! live, pixel-compared `NodeKind`" — see its own doc comment for why
+//! `Dropdown`/`Select`/`Combobox` are decorative-only here.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 use mikui_core::prelude::*;
 
@@ -540,12 +544,12 @@ pub fn toggle_groups(harness: bool) -> View {
 /// the author discipline it describes) still holds, since the shared
 /// width class is now the *input* to that negotiation rather than a
 /// workaround for its absence.
-const NAME_COL: &str = "w-40";
-const STATUS_COL: &str = "w-24";
-const ROLE_COL: &str = "flex-1";
-
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn table(harness: bool) -> Table {
+    const NAME_COL: &str = "w-40";
+    const STATUS_COL: &str = "w-24";
+    const ROLE_COL: &str = "flex-1";
+
     // `mt-6` = `mikui.css`'s `.parity-table-row { margin-top: 1.5rem }`
     // (named after the fixture row, not `NodeKind::TableRow` — no relation).
     Table::new()
@@ -589,6 +593,61 @@ pub fn table(harness: bool) -> Table {
                 .cell(TableCell::text("").class(STATUS_COL))
                 .cell(TableCell::text("3 members").class(ROLE_COL)),
         )
+}
+
+/// Closed-state-only trigger visuals for `Dropdown`/`Select`/`Combobox`
+/// (#271) — present so the three new components aren't invisible in the
+/// showcase, but **not** a pixel-parity or interaction claim: three plain
+/// closed-state trigger buttons, no `on_press`, no popover, no keyboard
+/// handling, no `parity-*` marker class.
+///
+/// Unlike `badges()`/`toggles()`/`sliders()`/`toggle_groups()` above
+/// (#580), this row is not given the same `NodeKind::Custom` + per-
+/// backend-renderer + vendored-markup treatment, even though that
+/// treatment doesn't strictly require a dedicated `NodeKind` either (see
+/// those four functions' own precedent) and a pinned shadcn/ui source
+/// does exist for all three — `select.tsx`/`dropdown-menu.tsx`/
+/// `combobox.tsx` are each single registry files at this fixture's
+/// pinned commit, confirmed directly via the GitHub API, not assumed.
+/// The reason is #580's own CHANGELOG entry: Dialog/Toast/Tooltip/Menu-
+/// Dropdown were its P0 tier too, deferred specifically because they
+/// "need #271's shared overlay/dismissal contract first" — i.e. this
+/// PR. Giving `Dropdown`/`Select`/`Combobox` that same full treatment is
+/// therefore the natural next increment *after* #271 lands, not inside
+/// it, matching #580's own call on the identical component family rather
+/// than second-guessing it.
+///
+/// Decided, review (#271, this round): not buildable *inside* this PR
+/// regardless, confirmed rather than assumed from the earlier
+/// uncertainty above — `mikui::Mikui::new()...run()` (`crates/mikui/src/
+/// lib.rs`) is a terminal call with no callback/closure parameter of any
+/// kind, and grepping the runtime/renderer registry
+/// (`crates/runtime/src`, `crates/web/src/render.rs`,
+/// `crates/web/src/renderer.rs`) for anything key-handling-shaped
+/// (`on_key`/`KeyHandler`/`handle_key`) returns nothing: there is no
+/// hook anywhere in this showcase's own rendering path for a specific
+/// `NodeKind::Custom` instance to react to an arbitrary key (Escape,
+/// closing only *while its own* popover is open) the way
+/// `OverlayBinding`/`InputRouter` need. That hook is exactly what #601
+/// (promoting `Dropdown`/`Select`/`Combobox` to a `NodeKind` the walker
+/// produces) would add. Real interaction stays out of this showcase
+/// until #601 lands, not as an open question but as a verified
+/// architectural blocker.
+///
+/// The real *interactive* versions (keyboard nav, open/close, no DOM
+/// re-render loop required) live in `examples/host-embed-wgpu` instead —
+/// the one place in this codebase that already hand-wires a non-
+/// `NodeKind` headless component (its own `MenuList` pause menu) through
+/// its own event loop rather than through `mikui::Mikui::run()`'s managed
+/// one, which `examples/native-showcase` uses and which has no hook for
+/// custom key routing or overlay paint.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn menu_triggers(harness: bool) -> View {
+    View::new()
+        .class(harness_class("flex flex-wrap gap-3 mt-6", harness))
+        .child(Button::new("Dropdown").variant(ButtonVariant::Outline))
+        .child(Button::new("Select an option").variant(ButtonVariant::Outline))
+        .child(Button::new("Search options").variant(ButtonVariant::Outline))
 }
 
 /// #483: the DOM pane (`mikui.html`/`shadcn.html`) gets its uniform page
@@ -658,7 +717,8 @@ pub fn canvas_root(harness: bool) -> View {
         .child(toggles(harness))
         .child(sliders(harness))
         .child(toggle_groups(harness))
-        // #274: same "appended last" convention as #580's four rows above.
+        // Append #271's menu triggers and #274's Table in that order.
+        .child(menu_triggers(harness))
         .child(table(harness))
 }
 
@@ -670,7 +730,8 @@ pub fn canvas_root(harness: bool) -> View {
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
     use super::{
-        badges, buttons, card, inputs, scroll_area, sliders, table, toggle_groups, toggles,
+        badges, buttons, card, inputs, menu_triggers, scroll_area, sliders, table, toggle_groups,
+        toggles,
     };
     use wasm_bindgen::prelude::*;
 
@@ -687,6 +748,11 @@ mod web {
         //
         // #580: the four new rows are appended last, same order as
         // `canvas_root()` above, so both panes stay in lockstep.
+        //
+        // #271: `menu_triggers(true)` carries no `parity-*` markers of its
+        // own (see its own doc comment) — included here anyway, after
+        // #580's rows too, so `Dropdown`/`Select`/`Combobox` are at least
+        // visually present in this pane too, not just the canvas one.
         mikui_web::Mikui::new()?
             .child(card(true))
             .child(buttons(true))
@@ -696,6 +762,7 @@ mod web {
             .child(toggles(true))
             .child(sliders(true))
             .child(toggle_groups(true))
+            .child(menu_triggers(true))
             .child(table(true))
             .run()
     }
@@ -1740,7 +1807,10 @@ mod tests {
             }
         }
         assert_eq!(cards, 1, "exactly one Card node");
-        assert_eq!(button_count, 6, "card footer (2) + button row (4)");
+        assert_eq!(
+            button_count, 9,
+            "card footer (2) + button row (4) + menu_triggers (3)"
+        );
     }
 
     #[test]
@@ -2155,16 +2225,17 @@ mod tests {
                  rebuild_and_render`'s grow-the-canvas fix (#374 review \
                  round 5) has nothing to prove itself against"
             );
-            // #580: the ScrollArea stopped being this fixture's bottommost
-            // top-level sibling once the Badge/Toggle/Slider/Toggle-Group
-            // rows were appended after it (`canvas_root()`'s own doc
-            // comment) — the correct natural content height is now
-            // whichever top-level row's own box reaches furthest down,
-            // plus `canvas_root()`'s own #483 `p-6` bottom padding (24px),
-            // not the ScrollArea's bottom edge specifically. A natural
-            // height noticeably taller than this is exactly the symptom of
-            // accidentally counting the ScrollArea's own unclamped
-            // children instead of stopping at its clipped box.
+            // #580/#271/#274: the ScrollArea stopped being this fixture's
+            // bottommost top-level sibling once the Badge/Toggle/Slider/
+            // Toggle-Group rows, the menu triggers, and the Table were
+            // appended after it (`canvas_root()`'s own doc comment) — the
+            // correct natural content height is now whichever top-level
+            // row's own box reaches furthest down, plus `canvas_root()`'s
+            // own #483 `p-6` bottom padding (24px), not the ScrollArea's
+            // bottom edge specifically. A natural height noticeably taller
+            // than this is exactly the symptom of accidentally counting
+            // the ScrollArea's own unclamped children instead of stopping
+            // at its clipped box.
             const PAGE_MARGIN_PX: f32 = 24.0;
             let canvas_root_wrapper = app
                 .tree()
@@ -2749,7 +2820,7 @@ mod tests {
             DomMatch(f32),
             KnownGap(f32),
         }
-        let expectations: [(&str, RowParity); 9] = [
+        let expectations: [(&str, RowParity); 10] = [
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
@@ -2761,6 +2832,11 @@ mod tests {
             ("toggle-row", RowParity::KnownGap(24.0)),
             ("slider-row", RowParity::KnownGap(64.0)),
             ("toggle-group-row", RowParity::DomMatch(36.0)),
+            // #271: `menu_triggers` carries no `parity-*` markers and has
+            // no `shadcn.html` counterpart of its own to claim parity
+            // against — walker's own current value only, same convention
+            // as `toggle-row`/`slider-row` above.
+            ("menu-triggers", RowParity::KnownGap(36.0)),
             // #274: `render_table_row`'s hairline border + `render_view`'s
             // plain flex-column stacking of 5 rows (header + 3 body + 1
             // footer) is the walker's own internally-consistent value, not
@@ -2803,11 +2879,9 @@ mod tests {
         // other amount (which would mean an unrelated row also shifted).
         let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 1090.0).abs() < 0.5,
-            "natural content height must reflect the row heights above \
-             (card 196 + 8 * mt-6 margins 192 (#274 added table-row's own \
-             margin, now 9 rows / 8 gaps) + the 8 other rows' own heights \
-             36+180+192+22+24+64+36+100=654 + p-6 top/bottom 48 = 1090), \
+            (natural_height - 1150.0).abs() < 0.5,
+            "natural content height must reflect 886px of row heights, \
+             nine 24px row margins, and 48px of page padding, \
              got {natural_height}"
         );
     }
