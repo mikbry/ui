@@ -35,6 +35,9 @@
 pub mod app;
 pub mod components;
 pub mod high_level;
+// Shared overlay contract (#271) key mapping + sync glue — not one of the
+// five modules above; see this module's own doc for why.
+pub mod overlay;
 pub mod prelude;
 pub mod renderer;
 

@@ -17,11 +17,23 @@
 //! edge of the viewport, then clamps into the viewport bounds as a last
 //! resort (e.g. an anchor near a corner with no room on either side).
 //!
+//! As of #271, that flip/clamp placement math itself lives in
+//! [`mikui_core::overlay::place_anchored`] — the shared anchored-placement
+//! primitive underneath every overlay-style surface, not just tooltips.
+//! [`tooltip_rect`] is now a thin wrapper that converts to/from
+//! `mikui-wgpu`'s own geometry at the call site (same pattern
+//! `mikui-layout::geometry` already documents) and keeps its pre-#271
+//! signature — `TooltipPlacement`, `tooltip_rect`, `TOOLTIP_GAP_PX` are all
+//! still public API other call sites (`bridge.rs`,
+//! `examples/host-embed-wgpu`) depend on.
+//!
 //! Paint order is z-order in this immediate-mode [`Scene`]: call [`tooltip`]
 //! **last** in the frame so the bubble always draws over everything else.
 //! [`tooltip`] pushes no [`crate::walker::HitTestEntry`] — the bubble is
 //! display-only and must never itself be hoverable (a hoverable tooltip
 //! could never close once the real cursor left the anchor).
+
+use mikui_core::overlay::{self, Anchor};
 
 use crate::theme::WgpuTheme;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, Text, TextStyle};
@@ -37,15 +49,34 @@ pub enum TooltipPlacement {
     Right,
 }
 
-impl TooltipPlacement {
-    fn flipped(self) -> Self {
-        match self {
-            TooltipPlacement::Top => TooltipPlacement::Bottom,
-            TooltipPlacement::Bottom => TooltipPlacement::Top,
-            TooltipPlacement::Left => TooltipPlacement::Right,
-            TooltipPlacement::Right => TooltipPlacement::Left,
+impl From<TooltipPlacement> for overlay::Side {
+    fn from(placement: TooltipPlacement) -> Self {
+        match placement {
+            TooltipPlacement::Top => overlay::Side::Top,
+            TooltipPlacement::Bottom => overlay::Side::Bottom,
+            TooltipPlacement::Left => overlay::Side::Left,
+            TooltipPlacement::Right => overlay::Side::Right,
         }
     }
+}
+
+fn to_core_point(point: Point) -> mikui_core::geometry::Point {
+    mikui_core::geometry::Point::new(point.x, point.y)
+}
+
+fn to_core_size(size: Size) -> mikui_core::geometry::Size {
+    mikui_core::geometry::Size::new(size.width, size.height)
+}
+
+fn to_core_rect(rect: Rect) -> mikui_core::geometry::Rect {
+    mikui_core::geometry::Rect::new(to_core_point(rect.origin), to_core_size(rect.size))
+}
+
+fn from_core_rect(rect: mikui_core::geometry::Rect) -> Rect {
+    Rect::new(
+        Point::new(rect.origin.x, rect.origin.y),
+        Size::new(rect.size.width, rect.size.height),
+    )
 }
 
 /// Default gap, in pixels, between the anchor's edge and the bubble.
@@ -58,7 +89,8 @@ pub const TOOLTIP_GAP_PX: f32 = 6.0;
 /// `viewport`.
 ///
 /// Pure geometry — no theme, no scene — so callers (and tests) can reuse it
-/// without constructing a [`WgpuTheme`].
+/// without constructing a [`WgpuTheme`]. Delegates to
+/// [`mikui_core::overlay::place_anchored`] (#271).
 pub fn tooltip_rect(
     anchor: Rect,
     content_size: Size,
@@ -66,65 +98,13 @@ pub fn tooltip_rect(
     gap: f32,
     viewport: Size,
 ) -> Rect {
-    let placement = if fits(anchor, content_size, placement, gap, viewport) {
-        placement
-    } else {
-        placement.flipped()
-    };
-    clamp_to_viewport(placed_rect(anchor, content_size, placement, gap), viewport)
-}
-
-fn fits(
-    anchor: Rect,
-    content_size: Size,
-    placement: TooltipPlacement,
-    gap: f32,
-    viewport: Size,
-) -> bool {
-    match placement {
-        TooltipPlacement::Top => anchor.origin.y - gap - content_size.height >= 0.0,
-        TooltipPlacement::Bottom => {
-            anchor.origin.y + anchor.size.height + gap + content_size.height <= viewport.height
-        }
-        TooltipPlacement::Left => anchor.origin.x - gap - content_size.width >= 0.0,
-        TooltipPlacement::Right => {
-            anchor.origin.x + anchor.size.width + gap + content_size.width <= viewport.width
-        }
-    }
-}
-
-fn placed_rect(anchor: Rect, content_size: Size, placement: TooltipPlacement, gap: f32) -> Rect {
-    let origin = match placement {
-        TooltipPlacement::Top => Point::new(
-            anchor.origin.x + (anchor.size.width - content_size.width) * 0.5,
-            anchor.origin.y - gap - content_size.height,
-        ),
-        TooltipPlacement::Bottom => Point::new(
-            anchor.origin.x + (anchor.size.width - content_size.width) * 0.5,
-            anchor.origin.y + anchor.size.height + gap,
-        ),
-        TooltipPlacement::Left => Point::new(
-            anchor.origin.x - gap - content_size.width,
-            anchor.origin.y + (anchor.size.height - content_size.height) * 0.5,
-        ),
-        TooltipPlacement::Right => Point::new(
-            anchor.origin.x + anchor.size.width + gap,
-            anchor.origin.y + (anchor.size.height - content_size.height) * 0.5,
-        ),
-    };
-    Rect::new(origin, content_size)
-}
-
-fn clamp_to_viewport(rect: Rect, viewport: Size) -> Rect {
-    let max_x = (viewport.width - rect.size.width).max(0.0);
-    let max_y = (viewport.height - rect.size.height).max(0.0);
-    Rect::new(
-        Point::new(
-            rect.origin.x.clamp(0.0, max_x),
-            rect.origin.y.clamp(0.0, max_y),
-        ),
-        rect.size,
-    )
+    from_core_rect(overlay::place_anchored(
+        Anchor::Element(to_core_rect(anchor)),
+        to_core_size(content_size),
+        placement.into(),
+        gap,
+        to_core_size(viewport),
+    ))
 }
 
 /// Emit a tooltip bubble into `scene` at `rect` with `content` text.
