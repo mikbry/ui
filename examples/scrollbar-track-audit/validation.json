@@ -1,0 +1,498 @@
+{
+  "environment": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0"
+  },
+  "checks": [
+    {
+      "check": "workspace-tests",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase"
+      ],
+      "exitCode": 0,
+      "seconds": 120.99
+    },
+    {
+      "check": "workspace-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "--all-targets",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase"
+      ],
+      "exitCode": 0,
+      "seconds": 2.57
+    },
+    {
+      "check": "workspace-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "--all-targets",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 23.93
+    },
+    {
+      "check": "console-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "console-showcase"
+      ],
+      "exitCode": 0,
+      "seconds": 7.54
+    },
+    {
+      "check": "console-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "console-showcase",
+        "--all-targets"
+      ],
+      "exitCode": 0,
+      "seconds": 0.24
+    },
+    {
+      "check": "console-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "console-showcase",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 3.61
+    },
+    {
+      "check": "web-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "web-showcase"
+      ],
+      "exitCode": 0,
+      "seconds": 3.85
+    },
+    {
+      "check": "web-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "web-showcase",
+        "--all-targets"
+      ],
+      "exitCode": 0,
+      "seconds": 0.24
+    },
+    {
+      "check": "web-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "web-showcase",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 3.31
+    },
+    {
+      "check": "native-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "native-showcase"
+      ],
+      "exitCode": 0,
+      "seconds": 17.52
+    },
+    {
+      "check": "native-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "native-showcase",
+        "--all-targets"
+      ],
+      "exitCode": 0,
+      "seconds": 0.48
+    },
+    {
+      "check": "native-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "native-showcase",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 8.08
+    },
+    {
+      "check": "wgpu-bitmap-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features"
+      ],
+      "exitCode": 0,
+      "seconds": 36.6
+    },
+    {
+      "check": "wgpu-bitmap-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--all-targets"
+      ],
+      "exitCode": 0,
+      "seconds": 0.17
+    },
+    {
+      "check": "wgpu-bitmap-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 5.14
+    },
+    {
+      "check": "track-native-default",
+      "command": [
+        "cargo",
+        "run",
+        "--locked",
+        "-p",
+        "scrollbar-track-audit",
+        "--",
+        "examples/scrollbar-track-audit/native-metal.json"
+      ],
+      "exitCode": 0,
+      "seconds": 3.26
+    },
+    {
+      "check": "track-clippy-default",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "scrollbar-track-audit",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 1.14
+    },
+    {
+      "check": "track-native-bitmap",
+      "command": [
+        "cargo",
+        "run",
+        "--locked",
+        "-p",
+        "scrollbar-track-audit",
+        "--no-default-features",
+        "--",
+        "examples/scrollbar-track-audit/native-metal.json"
+      ],
+      "exitCode": 0,
+      "seconds": 1.63
+    },
+    {
+      "check": "track-clippy-bitmap",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "scrollbar-track-audit",
+        "--all-targets",
+        "--no-default-features",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 0.31
+    },
+    {
+      "check": "wasm-clippy-track",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "scrollbar-track-audit",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--lib",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 11.06
+    },
+    {
+      "check": "wasm-clippy-track-bitmap",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "scrollbar-track-audit",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--lib",
+        "--no-default-features",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 0.79
+    },
+    {
+      "check": "wasm-clippy-wgpu-bitmap",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--lib",
+        "--no-default-features",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 4.97
+    },
+    {
+      "check": "wasm-clippy-web-webgpu",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-web",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--lib",
+        "--features",
+        "webgpu",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 9.75
+    },
+    {
+      "check": "wasm-clippy-parity-canvas",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "shadcn-parity",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--lib",
+        "--features",
+        "webgpu-canvas",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 6.91
+    },
+    {
+      "check": "wasm-parity-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "shadcn-parity",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--features",
+        "webgpu-canvas"
+      ],
+      "exitCode": 0,
+      "seconds": 14.59
+    },
+    {
+      "check": "python-parity",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-py",
+        "--no-default-features",
+        "--features",
+        "parity-test,console"
+      ],
+      "exitCode": 0,
+      "seconds": 10.7
+    },
+    {
+      "check": "format",
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exitCode": 0,
+      "seconds": 1.77
+    },
+    {
+      "check": "javascript",
+      "command": [
+        "node",
+        "--check",
+        "examples/scrollbar-track-audit/capture.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.03
+    },
+    {
+      "check": "whitespace",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exitCode": 0,
+      "seconds": 0.12
+    }
+  ],
+  "toolchain": {
+    "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "clippy": "clippy 0.1.100 (20ddd01716 2026-11-25)",
+    "python": "Python 3.13.7",
+    "node": "v22.14.0"
+  },
+  "measurements": {
+    "browser": "HeadlessChrome/159.0.8154.59",
+    "browserScreenshots": 12,
+    "nativeReadbacksPerFeature": 24,
+    "nativeFeatureRuns": [
+      "default Slug",
+      "no-default-features bitmap"
+    ],
+    "canvasControlFullFrameMaxDelta": 0,
+    "nativeControlFullFrameMaxDelta": 0
+  },
+  "finalWasmBuild": {
+    "command": [
+      "cargo",
+      "build",
+      "--locked",
+      "-p",
+      "scrollbar-track-audit",
+      "--lib",
+      "--target",
+      "wasm32-unknown-unknown"
+    ],
+    "exitCode": 0
+  },
+  "browserCapture": {
+    "command": [
+      "node",
+      "examples/scrollbar-track-audit/capture.mjs"
+    ],
+    "exitCode": 0
+  },
+  "sourceSha256": {
+    "examples/scrollbar-track-audit/Cargo.toml": "e26f61d28e85ac6609dc25f7906b637249326bc62d9b848cd0dc0a6ed0b073ad",
+    "examples/scrollbar-track-audit/src/lib.rs": "fe603fd70bf1714b14b95e119a03d28cb9de038f59391cd93546a9830a2c5197",
+    "examples/scrollbar-track-audit/src/main.rs": "21c685fbfaef6abda3c0050401c5c194215bd483a6b2db373116e25db1c14c07",
+    "examples/scrollbar-track-audit/capture.mjs": "5fc091dd526694cd4db0af22917da882e14dee2c27acfb9316508b192f1ff6d5",
+    "Cargo.lock": "9372515b941f334565b3f741b6b392507208f206a78942ce6e46e734671d53ff"
+  }
+}
