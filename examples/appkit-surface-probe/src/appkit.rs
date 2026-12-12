@@ -1,6 +1,8 @@
 //! Private main-thread host and scoped child lease. Public SDK signatures;
 //! no GPU dependency or production window/input API.
 
+#[path = "appkit/chrome.rs"]
+pub(super) mod chrome;
 #[path = "appkit/text_input.rs"]
 pub(super) mod text_input;
 
@@ -89,7 +91,6 @@ unsafe fn rect(object: Id, name: &CStr) -> Rect {
         result
     }
 }
-#[cfg(feature = "surface")]
 unsafe fn backing_rect(view: Id, value: Rect) -> Rect {
     let selector = sel_registerName(c"convertRectToBacking:".as_ptr());
     #[cfg(target_arch = "aarch64")]

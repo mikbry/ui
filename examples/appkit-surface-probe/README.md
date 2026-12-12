@@ -1,5 +1,41 @@
 # AppKit surface attachment and resize probe (#676)
 
+## Controlled chrome and materials proof
+
+```sh
+cargo run --locked -p appkit-surface-probe --no-default-features -- --chrome-smoke
+cargo run --locked -p appkit-surface-probe --no-default-features -- --chrome-interactive
+python3 examples/appkit-surface-probe/tools/validate_chrome.py
+python3 examples/appkit-surface-probe/tools/validate_chrome.py --mode matrix
+```
+
+This mode uses the existing owned main-thread host with no WGPU setup.
+Three attachment lifetimes switch normal/full-size content, resize the real
+window, measure content-layout insets and titlebar/traffic-light frames,
+and check native hit tests through the frame and material views. A stable
+foreground button excludes its rectangle from a measured custom drag strip.
+Only the optional 15-second interactive mode can start a drag, using the
+[original native mouse-down event](https://developer.apple.com/documentation/appkit/nswindow/performdrag(with:)).
+Native titlebar events retain ordinary AppKit dispatch; custom-strip
+double-click preferences are not implemented. No synthetic event is injected.
+
+Sidebar/content materials check OS/class/selectors before NSVisualEffectView
+creation, keep blend/state separate, and read Reduce Transparency without
+changing it. Strict rejection preserves the live backdrop; explicit opaque
+fallback is exercised with a fixture-only unavailable capability. Borrowed
+attachments reject window chrome, behind-window effects and dragging. The
+owned lease restores its window snapshot and rejects commands after disposal;
+materials/foreground/container end before the host window. Only this fixture's
+window changes, apart from the existing standalone process launch policy.
+
+The handwritten proof has no normal/build dependencies with surface disabled.
+The installed-SDK audit checks both arm64 and Intel rectangle-return ABIs.
+Runtime transcripts, the window-only capture, regression results and actual
+host limitations are in the [chrome proof record](../../docs/reports/appkit-chrome-676/README.md).
+Scale-1 geometry, native getters and captures do not establish physical input,
+Retina, desktop sampling or visible vibrancy. Accessibility frame projection
+#605, rendering #250, production routing and arbitrary host loops stay separate.
+
 ## Bounded NSTextInputClient proof
 
 `--text-smoke` exercises the private text client without creating a WGPU

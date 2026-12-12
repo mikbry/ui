@@ -1,0 +1,433 @@
+{
+  "current": {
+    "exit": 101,
+    "diagnostics": [
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 10,
+        "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+        "line": 208,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 10,
+        "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+        "line": 241,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 10,
+        "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+        "line": 245,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 14,
+        "file": "crates/wgpu/src/app_contrast_tests.rs",
+        "line": 273,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 16,
+        "file": "crates/wgpu/src/app_plain_font_tests.rs",
+        "line": 423,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 16,
+        "file": "crates/wgpu/src/render/slug_gpu.rs",
+        "line": 325,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 16,
+        "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+        "line": 209,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 18,
+        "file": "crates/wgpu/src/app_plain_font_tests.rs",
+        "line": 397,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 18,
+        "file": "crates/wgpu/src/render/sfnt_slug_gpu.rs",
+        "line": 242,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 18,
+        "file": "crates/wgpu/src/render/sfnt_slug_gpu.rs",
+        "line": 246,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 19,
+        "file": "crates/wgpu/src/render/offscreen.rs",
+        "line": 642,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 23,
+        "file": "crates/wgpu/src/render/capture.rs",
+        "line": 375,
+        "message": "using `chunks_exact_mut` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 24,
+        "file": "crates/wgpu/src/render/embedded.rs",
+        "line": 1732,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 26,
+        "file": "crates/wgpu/src/render/embedded.rs",
+        "line": 3547,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 26,
+        "file": "crates/wgpu/src/render/offscreen.rs",
+        "line": 504,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 26,
+        "file": "crates/wgpu/src/render/offscreen.rs",
+        "line": 532,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 26,
+        "file": "crates/wgpu/src/render/offscreen.rs",
+        "line": 669,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 27,
+        "file": "crates/wgpu/src/app_contrast_tests.rs",
+        "line": 274,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 29,
+        "file": "crates/wgpu/src/app_plain_font_tests.rs",
+        "line": 341,
+        "message": "using `chunks_exact_mut` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 34,
+        "file": "crates/wgpu/src/app_contrast_tests.rs",
+        "line": 185,
+        "message": "using `chunks_exact_mut` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 37,
+        "file": "crates/wgpu/src/render/embedded.rs",
+        "line": 3550,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 38,
+        "file": "crates/wgpu/src/app_plain_font_tests.rs",
+        "line": 398,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 43,
+        "file": "crates/wgpu/src/render/embedded.rs",
+        "line": 3548,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 44,
+        "file": "crates/wgpu/src/render/embedded.rs",
+        "line": 3549,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 7,
+        "file": "crates/wgpu/src/render/slug_gpu.rs",
+        "line": 324,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "dead_code",
+        "column": 15,
+        "file": "crates/wgpu/src/render/image.rs",
+        "line": 211,
+        "message": "function `build_image_pipeline` is never used"
+      },
+      {
+        "code": "dead_code",
+        "column": 15,
+        "file": "crates/wgpu/src/render/mod.rs",
+        "line": 3454,
+        "message": "function `build_ui_pipeline` is never used"
+      },
+      {
+        "code": "dead_code",
+        "column": 15,
+        "file": "crates/wgpu/src/render/shadow.rs",
+        "line": 286,
+        "message": "function `build_shadow_pipeline` is never used"
+      }
+    ]
+  },
+  "base": {
+    "exit": 101,
+    "diagnostics": [
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 10,
+        "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+        "line": 208,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 10,
+        "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+        "line": 241,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 10,
+        "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+        "line": 245,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 14,
+        "file": "crates/wgpu/src/app_contrast_tests.rs",
+        "line": 273,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 16,
+        "file": "crates/wgpu/src/app_plain_font_tests.rs",
+        "line": 423,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 16,
+        "file": "crates/wgpu/src/render/slug_gpu.rs",
+        "line": 325,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 16,
+        "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+        "line": 209,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 18,
+        "file": "crates/wgpu/src/app_plain_font_tests.rs",
+        "line": 397,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 18,
+        "file": "crates/wgpu/src/render/sfnt_slug_gpu.rs",
+        "line": 242,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 18,
+        "file": "crates/wgpu/src/render/sfnt_slug_gpu.rs",
+        "line": 246,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 19,
+        "file": "crates/wgpu/src/render/offscreen.rs",
+        "line": 642,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 23,
+        "file": "crates/wgpu/src/render/capture.rs",
+        "line": 375,
+        "message": "using `chunks_exact_mut` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 24,
+        "file": "crates/wgpu/src/render/embedded.rs",
+        "line": 1732,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 26,
+        "file": "crates/wgpu/src/render/embedded.rs",
+        "line": 3547,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 26,
+        "file": "crates/wgpu/src/render/offscreen.rs",
+        "line": 504,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 26,
+        "file": "crates/wgpu/src/render/offscreen.rs",
+        "line": 532,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 26,
+        "file": "crates/wgpu/src/render/offscreen.rs",
+        "line": 669,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 27,
+        "file": "crates/wgpu/src/app_contrast_tests.rs",
+        "line": 274,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 29,
+        "file": "crates/wgpu/src/app_plain_font_tests.rs",
+        "line": 341,
+        "message": "using `chunks_exact_mut` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 34,
+        "file": "crates/wgpu/src/app_contrast_tests.rs",
+        "line": 185,
+        "message": "using `chunks_exact_mut` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 37,
+        "file": "crates/wgpu/src/render/embedded.rs",
+        "line": 3550,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 38,
+        "file": "crates/wgpu/src/app_plain_font_tests.rs",
+        "line": 398,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 43,
+        "file": "crates/wgpu/src/render/embedded.rs",
+        "line": 3548,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 44,
+        "file": "crates/wgpu/src/render/embedded.rs",
+        "line": 3549,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "column": 7,
+        "file": "crates/wgpu/src/render/slug_gpu.rs",
+        "line": 324,
+        "message": "using `chunks_exact` with a constant chunk size"
+      },
+      {
+        "code": "dead_code",
+        "column": 15,
+        "file": "crates/wgpu/src/render/image.rs",
+        "line": 211,
+        "message": "function `build_image_pipeline` is never used"
+      },
+      {
+        "code": "dead_code",
+        "column": 15,
+        "file": "crates/wgpu/src/render/mod.rs",
+        "line": 3454,
+        "message": "function `build_ui_pipeline` is never used"
+      },
+      {
+        "code": "dead_code",
+        "column": 15,
+        "file": "crates/wgpu/src/render/shadow.rs",
+        "line": 286,
+        "message": "function `build_shadow_pipeline` is never used"
+      }
+    ]
+  },
+  "command": [
+    "cargo",
+    "clippy",
+    "--offline",
+    "--locked",
+    "-p",
+    "mikui-wgpu",
+    "--all-features",
+    "--all-targets",
+    "--message-format=json",
+    "--",
+    "-D",
+    "warnings"
+  ],
+  "identical_diagnostics": true,
+  "affected_files_byte_identical": [
+    "crates/wgpu/src/app_contrast_tests.rs",
+    "crates/wgpu/src/app_plain_font_tests.rs",
+    "crates/wgpu/src/render/capture.rs",
+    "crates/wgpu/src/render/embedded.rs",
+    "crates/wgpu/src/render/image.rs",
+    "crates/wgpu/src/render/mod.rs",
+    "crates/wgpu/src/render/offscreen.rs",
+    "crates/wgpu/src/render/sfnt_slug_gpu.rs",
+    "crates/wgpu/src/render/shadow.rs",
+    "crates/wgpu/src/render/slug_gpu.rs",
+    "crates/wgpu/src/render/slug_reference_parity.rs"
+  ],
+  "base_revision": "641a8baf"
+}

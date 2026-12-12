@@ -1,0 +1,2683 @@
+{
+  "sdk_version": "26.2",
+  "headers_sha256": {
+    "AppKit/NSWindow.h": "50c5682f672e4056ab154c22e67ff87a88d5d75dbb821fad0cff39b1f000677f",
+    "AppKit/NSView.h": "83fc9b98554e147593c5d3540eb935e04138a3c2928423ee8a2c685e9511a8db",
+    "AppKit/NSVisualEffectView.h": "39cd1010675c5ecc9da580b00940b5ee32bf1175fa62852be2f68e67949bd84c",
+    "AppKit/NSAccessibility.h": "03a754431b25b24a2a732a3c9bba3856ddccdbaa5523c0912bd7b5da3b63ef50",
+    "Foundation/NSProcessInfo.h": "c121ba7aa9ca7e96f88447ff70e1d4a5a1ef15d3619426fa5476287239e51d22",
+    "QuartzCore/CALayer.h": "9a3691abc0483baad8927f70a5c64256c2ea9d218d19cdd692956e7cff37dba7"
+  },
+  "material_minimums": {
+    "Sidebar": [
+      7,
+      "10.11"
+    ],
+    "ContentBackground": [
+      18,
+      "10.14"
+    ]
+  },
+  "methods": {
+    "aarch64": [
+      {
+        "name": "Chrome0",
+        "class": "NSApplication",
+        "kind": "-",
+        "selector": "isActive",
+        "result": {
+          "rust": "bool",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "B16@0:8"
+      },
+      {
+        "name": "Chrome1",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "isKeyWindow",
+        "result": {
+          "rust": "bool",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "B16@0:8"
+      },
+      {
+        "name": "Chrome2",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "isVisible",
+        "result": {
+          "rust": "bool",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "B16@0:8"
+      },
+      {
+        "name": "Chrome3",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "occlusionState",
+        "result": {
+          "rust": "usize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "Q16@0:8"
+      },
+      {
+        "name": "Chrome4",
+        "class": "NSObject",
+        "kind": "-",
+        "selector": "respondsToSelector:",
+        "result": {
+          "rust": "bool",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Sel",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "B24@0:8:16"
+      },
+      {
+        "name": "Chrome5",
+        "class": "NSObject",
+        "kind": "+",
+        "selector": "instancesRespondToSelector:",
+        "result": {
+          "rust": "bool",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Sel",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "B24@0:8:16"
+      },
+      {
+        "name": "Chrome6",
+        "class": "NSObject",
+        "kind": "-",
+        "selector": "retain",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome7",
+        "class": "NSObject",
+        "kind": "-",
+        "selector": "release",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "Vv16@0:8"
+      },
+      {
+        "name": "Chrome8",
+        "class": "NSProcessInfo",
+        "kind": "+",
+        "selector": "processInfo",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome9",
+        "class": "NSProcessInfo",
+        "kind": "-",
+        "selector": "isOperatingSystemAtLeastVersion:",
+        "result": {
+          "rust": "bool",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Version",
+            "size": 24,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "B40@0:8{?=qqq}16"
+      },
+      {
+        "name": "Chrome10",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "styleMask",
+        "result": {
+          "rust": "usize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "Q16@0:8"
+      },
+      {
+        "name": "Chrome11",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setStyleMask:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "usize",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8Q16"
+      },
+      {
+        "name": "Chrome12",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "titleVisibility",
+        "result": {
+          "rust": "isize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "q16@0:8"
+      },
+      {
+        "name": "Chrome13",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setTitleVisibility:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "isize",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8q16"
+      },
+      {
+        "name": "Chrome14",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "titlebarAppearsTransparent",
+        "result": {
+          "rust": "bool",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "B16@0:8"
+      },
+      {
+        "name": "Chrome15",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setTitlebarAppearsTransparent:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "bool",
+            "size": 1,
+            "align": 1
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v20@0:8B16"
+      },
+      {
+        "name": "Chrome16",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "isOpaque",
+        "result": {
+          "rust": "bool",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "B16@0:8"
+      },
+      {
+        "name": "Chrome17",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setOpaque:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "bool",
+            "size": 1,
+            "align": 1
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v20@0:8B16"
+      },
+      {
+        "name": "Chrome18",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "isMovableByWindowBackground",
+        "result": {
+          "rust": "bool",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "B16@0:8"
+      },
+      {
+        "name": "Chrome19",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setMovableByWindowBackground:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "bool",
+            "size": 1,
+            "align": 1
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v20@0:8B16"
+      },
+      {
+        "name": "Chrome20",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "backgroundColor",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome21",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setBackgroundColor:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8@16"
+      },
+      {
+        "name": "Chrome22",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "frame",
+        "result": {
+          "rust": "Rect",
+          "size": 32,
+          "align": 8,
+          "fields": [
+            {
+              "name": "origin",
+              "rust": "Point",
+              "offset_bits": 0
+            },
+            {
+              "name": "size",
+              "rust": "Size",
+              "offset_bits": 128
+            }
+          ]
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"
+      },
+      {
+        "name": "Chrome23",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setFrame:display:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Rect",
+            "size": 32,
+            "align": 8,
+            "fields": [
+              {
+                "name": "origin",
+                "rust": "Point",
+                "offset_bits": 0
+              },
+              {
+                "name": "size",
+                "rust": "Size",
+                "offset_bits": 128
+              }
+            ]
+          },
+          {
+            "rust": "bool",
+            "size": 1,
+            "align": 1
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v52@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16B48"
+      },
+      {
+        "name": "Chrome24",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "contentLayoutRect",
+        "result": {
+          "rust": "Rect",
+          "size": 32,
+          "align": 8,
+          "fields": [
+            {
+              "name": "origin",
+              "rust": "Point",
+              "offset_bits": 0
+            },
+            {
+              "name": "size",
+              "rust": "Size",
+              "offset_bits": 128
+            }
+          ]
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"
+      },
+      {
+        "name": "Chrome25",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "contentView",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome26",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "standardWindowButton:",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [
+          {
+            "rust": "usize",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "@24@0:8Q16"
+      },
+      {
+        "name": "Chrome27",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "performWindowDragWithEvent:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8@16"
+      },
+      {
+        "name": "Chrome28",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "windowNumber",
+        "result": {
+          "rust": "isize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "q16@0:8"
+      },
+      {
+        "name": "Chrome29",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "backingScaleFactor",
+        "result": {
+          "rust": "f64",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "d16@0:8"
+      },
+      {
+        "name": "Chrome30",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setContentSize:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Size",
+            "size": 16,
+            "align": 8,
+            "fields": [
+              {
+                "name": "width",
+                "rust": "f64",
+                "offset_bits": 0
+              },
+              {
+                "name": "height",
+                "rust": "f64",
+                "offset_bits": 64
+              }
+            ]
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v32@0:8{CGSize=dd}16"
+      },
+      {
+        "name": "Chrome31",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "initWithFrame:",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [
+          {
+            "rust": "Rect",
+            "size": 32,
+            "align": 8,
+            "fields": [
+              {
+                "name": "origin",
+                "rust": "Point",
+                "offset_bits": 0
+              },
+              {
+                "name": "size",
+                "rust": "Size",
+                "offset_bits": 128
+              }
+            ]
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "@48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"
+      },
+      {
+        "name": "Chrome32",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "setFrame:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Rect",
+            "size": 32,
+            "align": 8,
+            "fields": [
+              {
+                "name": "origin",
+                "rust": "Point",
+                "offset_bits": 0
+              },
+              {
+                "name": "size",
+                "rust": "Size",
+                "offset_bits": 128
+              }
+            ]
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"
+      },
+      {
+        "name": "Chrome33",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "frame",
+        "result": {
+          "rust": "Rect",
+          "size": 32,
+          "align": 8,
+          "fields": [
+            {
+              "name": "origin",
+              "rust": "Point",
+              "offset_bits": 0
+            },
+            {
+              "name": "size",
+              "rust": "Size",
+              "offset_bits": 128
+            }
+          ]
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"
+      },
+      {
+        "name": "Chrome34",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "bounds",
+        "result": {
+          "rust": "Rect",
+          "size": 32,
+          "align": 8,
+          "fields": [
+            {
+              "name": "origin",
+              "rust": "Point",
+              "offset_bits": 0
+            },
+            {
+              "name": "size",
+              "rust": "Size",
+              "offset_bits": 128
+            }
+          ]
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"
+      },
+      {
+        "name": "Chrome35",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "convertRectToBacking:",
+        "result": {
+          "rust": "Rect",
+          "size": 32,
+          "align": 8,
+          "fields": [
+            {
+              "name": "origin",
+              "rust": "Point",
+              "offset_bits": 0
+            },
+            {
+              "name": "size",
+              "rust": "Size",
+              "offset_bits": 128
+            }
+          ]
+        },
+        "arguments": [
+          {
+            "rust": "Rect",
+            "size": 32,
+            "align": 8,
+            "fields": [
+              {
+                "name": "origin",
+                "rust": "Point",
+                "offset_bits": 0
+              },
+              {
+                "name": "size",
+                "rust": "Size",
+                "offset_bits": 128
+              }
+            ]
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "{CGRect={CGPoint=dd}{CGSize=dd}}48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"
+      },
+      {
+        "name": "Chrome36",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "convertRect:fromView:",
+        "result": {
+          "rust": "Rect",
+          "size": 32,
+          "align": 8,
+          "fields": [
+            {
+              "name": "origin",
+              "rust": "Point",
+              "offset_bits": 0
+            },
+            {
+              "name": "size",
+              "rust": "Size",
+              "offset_bits": 128
+            }
+          ]
+        },
+        "arguments": [
+          {
+            "rust": "Rect",
+            "size": 32,
+            "align": 8,
+            "fields": [
+              {
+                "name": "origin",
+                "rust": "Point",
+                "offset_bits": 0
+              },
+              {
+                "name": "size",
+                "rust": "Size",
+                "offset_bits": 128
+              }
+            ]
+          },
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48"
+      },
+      {
+        "name": "Chrome37",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "addSubview:positioned:relativeTo:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          },
+          {
+            "rust": "isize",
+            "size": 8,
+            "align": 8
+          },
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v40@0:8@16q24@32"
+      },
+      {
+        "name": "Chrome38",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "addSubview:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8@16"
+      },
+      {
+        "name": "Chrome39",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "removeFromSuperview",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "v16@0:8"
+      },
+      {
+        "name": "Chrome40",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "subviews",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome41",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "superview",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome42",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "window",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome43",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "setAutoresizingMask:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "usize",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8Q16"
+      },
+      {
+        "name": "Chrome44",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "isHidden",
+        "result": {
+          "rust": "bool",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "B16@0:8"
+      },
+      {
+        "name": "Chrome45",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "isHiddenOrHasHiddenAncestor",
+        "result": {
+          "rust": "bool",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "B16@0:8"
+      },
+      {
+        "name": "Chrome46",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "setHidden:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "bool",
+            "size": 1,
+            "align": 1
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v20@0:8B16"
+      },
+      {
+        "name": "Chrome47",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "hitTest:",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [
+          {
+            "rust": "Point",
+            "size": 16,
+            "align": 8,
+            "fields": [
+              {
+                "name": "x",
+                "rust": "f64",
+                "offset_bits": 0
+              },
+              {
+                "name": "y",
+                "rust": "f64",
+                "offset_bits": 64
+              }
+            ]
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "@32@0:8{CGPoint=dd}16"
+      },
+      {
+        "name": "Chrome48",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "setWantsLayer:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "bool",
+            "size": 1,
+            "align": 1
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v20@0:8B16"
+      },
+      {
+        "name": "Chrome49",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "layer",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome50",
+        "class": "NSControl",
+        "kind": "-",
+        "selector": "isEnabled",
+        "result": {
+          "rust": "bool",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "B16@0:8"
+      },
+      {
+        "name": "Chrome51",
+        "class": "NSButton",
+        "kind": "-",
+        "selector": "setTitle:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8@16"
+      },
+      {
+        "name": "Chrome52",
+        "class": "NSVisualEffectView",
+        "kind": "-",
+        "selector": "material",
+        "result": {
+          "rust": "isize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "q16@0:8"
+      },
+      {
+        "name": "Chrome53",
+        "class": "NSVisualEffectView",
+        "kind": "-",
+        "selector": "setMaterial:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "isize",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8q16"
+      },
+      {
+        "name": "Chrome54",
+        "class": "NSVisualEffectView",
+        "kind": "-",
+        "selector": "blendingMode",
+        "result": {
+          "rust": "isize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "q16@0:8"
+      },
+      {
+        "name": "Chrome55",
+        "class": "NSVisualEffectView",
+        "kind": "-",
+        "selector": "setBlendingMode:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "isize",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8q16"
+      },
+      {
+        "name": "Chrome56",
+        "class": "NSVisualEffectView",
+        "kind": "-",
+        "selector": "state",
+        "result": {
+          "rust": "isize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "q16@0:8"
+      },
+      {
+        "name": "Chrome57",
+        "class": "NSVisualEffectView",
+        "kind": "-",
+        "selector": "setState:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "isize",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8q16"
+      },
+      {
+        "name": "Chrome58",
+        "class": "NSWorkspace",
+        "kind": "+",
+        "selector": "sharedWorkspace",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome59",
+        "class": "NSWorkspace",
+        "kind": "-",
+        "selector": "accessibilityDisplayShouldReduceTransparency",
+        "result": {
+          "rust": "bool",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "B16@0:8"
+      },
+      {
+        "name": "Chrome60",
+        "class": "NSColor",
+        "kind": "+",
+        "selector": "clearColor",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome61",
+        "class": "NSColor",
+        "kind": "+",
+        "selector": "windowBackgroundColor",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome62",
+        "class": "NSColor",
+        "kind": "-",
+        "selector": "CGColor",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "^{CGColor=}16@0:8"
+      },
+      {
+        "name": "Chrome63",
+        "class": "CALayer",
+        "kind": "-",
+        "selector": "setBackgroundColor:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8^{CGColor=}16"
+      },
+      {
+        "name": "Chrome64",
+        "class": "CALayer",
+        "kind": "-",
+        "selector": "setOpaque:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "bool",
+            "size": 1,
+            "align": 1
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v20@0:8B16"
+      },
+      {
+        "name": "Chrome65",
+        "class": "NSEvent",
+        "kind": "-",
+        "selector": "type",
+        "result": {
+          "rust": "usize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "Q16@0:8"
+      },
+      {
+        "name": "Chrome66",
+        "class": "NSEvent",
+        "kind": "-",
+        "selector": "clickCount",
+        "result": {
+          "rust": "isize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "q16@0:8"
+      },
+      {
+        "name": "Chrome67",
+        "class": "NSEvent",
+        "kind": "-",
+        "selector": "windowNumber",
+        "result": {
+          "rust": "isize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "q16@0:8"
+      },
+      {
+        "name": "Chrome68",
+        "class": "NSEvent",
+        "kind": "-",
+        "selector": "locationInWindow",
+        "result": {
+          "rust": "Point",
+          "size": 16,
+          "align": 8,
+          "fields": [
+            {
+              "name": "x",
+              "rust": "f64",
+              "offset_bits": 0
+            },
+            {
+              "name": "y",
+              "rust": "f64",
+              "offset_bits": 64
+            }
+          ]
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "{CGPoint=dd}16@0:8"
+      }
+    ],
+    "x86_64": [
+      {
+        "name": "Chrome0",
+        "class": "NSApplication",
+        "kind": "-",
+        "selector": "isActive",
+        "result": {
+          "rust": "i8",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "c16@0:8"
+      },
+      {
+        "name": "Chrome1",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "isKeyWindow",
+        "result": {
+          "rust": "i8",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "c16@0:8"
+      },
+      {
+        "name": "Chrome2",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "isVisible",
+        "result": {
+          "rust": "i8",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "c16@0:8"
+      },
+      {
+        "name": "Chrome3",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "occlusionState",
+        "result": {
+          "rust": "usize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "Q16@0:8"
+      },
+      {
+        "name": "Chrome4",
+        "class": "NSObject",
+        "kind": "-",
+        "selector": "respondsToSelector:",
+        "result": {
+          "rust": "i8",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Sel",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "c24@0:8:16"
+      },
+      {
+        "name": "Chrome5",
+        "class": "NSObject",
+        "kind": "+",
+        "selector": "instancesRespondToSelector:",
+        "result": {
+          "rust": "i8",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Sel",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "c24@0:8:16"
+      },
+      {
+        "name": "Chrome6",
+        "class": "NSObject",
+        "kind": "-",
+        "selector": "retain",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome7",
+        "class": "NSObject",
+        "kind": "-",
+        "selector": "release",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "Vv16@0:8"
+      },
+      {
+        "name": "Chrome8",
+        "class": "NSProcessInfo",
+        "kind": "+",
+        "selector": "processInfo",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome9",
+        "class": "NSProcessInfo",
+        "kind": "-",
+        "selector": "isOperatingSystemAtLeastVersion:",
+        "result": {
+          "rust": "i8",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Version",
+            "size": 24,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "c40@0:8{?=qqq}16"
+      },
+      {
+        "name": "Chrome10",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "styleMask",
+        "result": {
+          "rust": "usize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "Q16@0:8"
+      },
+      {
+        "name": "Chrome11",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setStyleMask:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "usize",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8Q16"
+      },
+      {
+        "name": "Chrome12",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "titleVisibility",
+        "result": {
+          "rust": "isize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "q16@0:8"
+      },
+      {
+        "name": "Chrome13",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setTitleVisibility:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "isize",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8q16"
+      },
+      {
+        "name": "Chrome14",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "titlebarAppearsTransparent",
+        "result": {
+          "rust": "i8",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "c16@0:8"
+      },
+      {
+        "name": "Chrome15",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setTitlebarAppearsTransparent:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "i8",
+            "size": 1,
+            "align": 1
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v20@0:8c16"
+      },
+      {
+        "name": "Chrome16",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "isOpaque",
+        "result": {
+          "rust": "i8",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "c16@0:8"
+      },
+      {
+        "name": "Chrome17",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setOpaque:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "i8",
+            "size": 1,
+            "align": 1
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v20@0:8c16"
+      },
+      {
+        "name": "Chrome18",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "isMovableByWindowBackground",
+        "result": {
+          "rust": "i8",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "c16@0:8"
+      },
+      {
+        "name": "Chrome19",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setMovableByWindowBackground:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "i8",
+            "size": 1,
+            "align": 1
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v20@0:8c16"
+      },
+      {
+        "name": "Chrome20",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "backgroundColor",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome21",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setBackgroundColor:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8@16"
+      },
+      {
+        "name": "Chrome22",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "frame",
+        "result": {
+          "rust": "Rect",
+          "size": 32,
+          "align": 8,
+          "fields": [
+            {
+              "name": "origin",
+              "rust": "Point",
+              "offset_bits": 0
+            },
+            {
+              "name": "size",
+              "rust": "Size",
+              "offset_bits": 128
+            }
+          ]
+        },
+        "arguments": [],
+        "entry": "objc_msgSend_stret",
+        "encoding": "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"
+      },
+      {
+        "name": "Chrome23",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setFrame:display:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Rect",
+            "size": 32,
+            "align": 8,
+            "fields": [
+              {
+                "name": "origin",
+                "rust": "Point",
+                "offset_bits": 0
+              },
+              {
+                "name": "size",
+                "rust": "Size",
+                "offset_bits": 128
+              }
+            ]
+          },
+          {
+            "rust": "i8",
+            "size": 1,
+            "align": 1
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v52@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16c48"
+      },
+      {
+        "name": "Chrome24",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "contentLayoutRect",
+        "result": {
+          "rust": "Rect",
+          "size": 32,
+          "align": 8,
+          "fields": [
+            {
+              "name": "origin",
+              "rust": "Point",
+              "offset_bits": 0
+            },
+            {
+              "name": "size",
+              "rust": "Size",
+              "offset_bits": 128
+            }
+          ]
+        },
+        "arguments": [],
+        "entry": "objc_msgSend_stret",
+        "encoding": "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"
+      },
+      {
+        "name": "Chrome25",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "contentView",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome26",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "standardWindowButton:",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [
+          {
+            "rust": "usize",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "@24@0:8Q16"
+      },
+      {
+        "name": "Chrome27",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "performWindowDragWithEvent:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8@16"
+      },
+      {
+        "name": "Chrome28",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "windowNumber",
+        "result": {
+          "rust": "isize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "q16@0:8"
+      },
+      {
+        "name": "Chrome29",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "backingScaleFactor",
+        "result": {
+          "rust": "f64",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "d16@0:8"
+      },
+      {
+        "name": "Chrome30",
+        "class": "NSWindow",
+        "kind": "-",
+        "selector": "setContentSize:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Size",
+            "size": 16,
+            "align": 8,
+            "fields": [
+              {
+                "name": "width",
+                "rust": "f64",
+                "offset_bits": 0
+              },
+              {
+                "name": "height",
+                "rust": "f64",
+                "offset_bits": 64
+              }
+            ]
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v32@0:8{CGSize=dd}16"
+      },
+      {
+        "name": "Chrome31",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "initWithFrame:",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [
+          {
+            "rust": "Rect",
+            "size": 32,
+            "align": 8,
+            "fields": [
+              {
+                "name": "origin",
+                "rust": "Point",
+                "offset_bits": 0
+              },
+              {
+                "name": "size",
+                "rust": "Size",
+                "offset_bits": 128
+              }
+            ]
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "@48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"
+      },
+      {
+        "name": "Chrome32",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "setFrame:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Rect",
+            "size": 32,
+            "align": 8,
+            "fields": [
+              {
+                "name": "origin",
+                "rust": "Point",
+                "offset_bits": 0
+              },
+              {
+                "name": "size",
+                "rust": "Size",
+                "offset_bits": 128
+              }
+            ]
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"
+      },
+      {
+        "name": "Chrome33",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "frame",
+        "result": {
+          "rust": "Rect",
+          "size": 32,
+          "align": 8,
+          "fields": [
+            {
+              "name": "origin",
+              "rust": "Point",
+              "offset_bits": 0
+            },
+            {
+              "name": "size",
+              "rust": "Size",
+              "offset_bits": 128
+            }
+          ]
+        },
+        "arguments": [],
+        "entry": "objc_msgSend_stret",
+        "encoding": "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"
+      },
+      {
+        "name": "Chrome34",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "bounds",
+        "result": {
+          "rust": "Rect",
+          "size": 32,
+          "align": 8,
+          "fields": [
+            {
+              "name": "origin",
+              "rust": "Point",
+              "offset_bits": 0
+            },
+            {
+              "name": "size",
+              "rust": "Size",
+              "offset_bits": 128
+            }
+          ]
+        },
+        "arguments": [],
+        "entry": "objc_msgSend_stret",
+        "encoding": "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"
+      },
+      {
+        "name": "Chrome35",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "convertRectToBacking:",
+        "result": {
+          "rust": "Rect",
+          "size": 32,
+          "align": 8,
+          "fields": [
+            {
+              "name": "origin",
+              "rust": "Point",
+              "offset_bits": 0
+            },
+            {
+              "name": "size",
+              "rust": "Size",
+              "offset_bits": 128
+            }
+          ]
+        },
+        "arguments": [
+          {
+            "rust": "Rect",
+            "size": 32,
+            "align": 8,
+            "fields": [
+              {
+                "name": "origin",
+                "rust": "Point",
+                "offset_bits": 0
+              },
+              {
+                "name": "size",
+                "rust": "Size",
+                "offset_bits": 128
+              }
+            ]
+          }
+        ],
+        "entry": "objc_msgSend_stret",
+        "encoding": "{CGRect={CGPoint=dd}{CGSize=dd}}48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"
+      },
+      {
+        "name": "Chrome36",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "convertRect:fromView:",
+        "result": {
+          "rust": "Rect",
+          "size": 32,
+          "align": 8,
+          "fields": [
+            {
+              "name": "origin",
+              "rust": "Point",
+              "offset_bits": 0
+            },
+            {
+              "name": "size",
+              "rust": "Size",
+              "offset_bits": 128
+            }
+          ]
+        },
+        "arguments": [
+          {
+            "rust": "Rect",
+            "size": 32,
+            "align": 8,
+            "fields": [
+              {
+                "name": "origin",
+                "rust": "Point",
+                "offset_bits": 0
+              },
+              {
+                "name": "size",
+                "rust": "Size",
+                "offset_bits": 128
+              }
+            ]
+          },
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend_stret",
+        "encoding": "{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48"
+      },
+      {
+        "name": "Chrome37",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "addSubview:positioned:relativeTo:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          },
+          {
+            "rust": "isize",
+            "size": 8,
+            "align": 8
+          },
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v40@0:8@16q24@32"
+      },
+      {
+        "name": "Chrome38",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "addSubview:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8@16"
+      },
+      {
+        "name": "Chrome39",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "removeFromSuperview",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "v16@0:8"
+      },
+      {
+        "name": "Chrome40",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "subviews",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome41",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "superview",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome42",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "window",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome43",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "setAutoresizingMask:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "usize",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8Q16"
+      },
+      {
+        "name": "Chrome44",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "isHidden",
+        "result": {
+          "rust": "i8",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "c16@0:8"
+      },
+      {
+        "name": "Chrome45",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "isHiddenOrHasHiddenAncestor",
+        "result": {
+          "rust": "i8",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "c16@0:8"
+      },
+      {
+        "name": "Chrome46",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "setHidden:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "i8",
+            "size": 1,
+            "align": 1
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v20@0:8c16"
+      },
+      {
+        "name": "Chrome47",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "hitTest:",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [
+          {
+            "rust": "Point",
+            "size": 16,
+            "align": 8,
+            "fields": [
+              {
+                "name": "x",
+                "rust": "f64",
+                "offset_bits": 0
+              },
+              {
+                "name": "y",
+                "rust": "f64",
+                "offset_bits": 64
+              }
+            ]
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "@32@0:8{CGPoint=dd}16"
+      },
+      {
+        "name": "Chrome48",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "setWantsLayer:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "i8",
+            "size": 1,
+            "align": 1
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v20@0:8c16"
+      },
+      {
+        "name": "Chrome49",
+        "class": "NSView",
+        "kind": "-",
+        "selector": "layer",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome50",
+        "class": "NSControl",
+        "kind": "-",
+        "selector": "isEnabled",
+        "result": {
+          "rust": "i8",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "c16@0:8"
+      },
+      {
+        "name": "Chrome51",
+        "class": "NSButton",
+        "kind": "-",
+        "selector": "setTitle:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8@16"
+      },
+      {
+        "name": "Chrome52",
+        "class": "NSVisualEffectView",
+        "kind": "-",
+        "selector": "material",
+        "result": {
+          "rust": "isize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "q16@0:8"
+      },
+      {
+        "name": "Chrome53",
+        "class": "NSVisualEffectView",
+        "kind": "-",
+        "selector": "setMaterial:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "isize",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8q16"
+      },
+      {
+        "name": "Chrome54",
+        "class": "NSVisualEffectView",
+        "kind": "-",
+        "selector": "blendingMode",
+        "result": {
+          "rust": "isize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "q16@0:8"
+      },
+      {
+        "name": "Chrome55",
+        "class": "NSVisualEffectView",
+        "kind": "-",
+        "selector": "setBlendingMode:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "isize",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8q16"
+      },
+      {
+        "name": "Chrome56",
+        "class": "NSVisualEffectView",
+        "kind": "-",
+        "selector": "state",
+        "result": {
+          "rust": "isize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "q16@0:8"
+      },
+      {
+        "name": "Chrome57",
+        "class": "NSVisualEffectView",
+        "kind": "-",
+        "selector": "setState:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "isize",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8q16"
+      },
+      {
+        "name": "Chrome58",
+        "class": "NSWorkspace",
+        "kind": "+",
+        "selector": "sharedWorkspace",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome59",
+        "class": "NSWorkspace",
+        "kind": "-",
+        "selector": "accessibilityDisplayShouldReduceTransparency",
+        "result": {
+          "rust": "i8",
+          "size": 1,
+          "align": 1
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "c16@0:8"
+      },
+      {
+        "name": "Chrome60",
+        "class": "NSColor",
+        "kind": "+",
+        "selector": "clearColor",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome61",
+        "class": "NSColor",
+        "kind": "+",
+        "selector": "windowBackgroundColor",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "@16@0:8"
+      },
+      {
+        "name": "Chrome62",
+        "class": "NSColor",
+        "kind": "-",
+        "selector": "CGColor",
+        "result": {
+          "rust": "Id",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "^{CGColor=}16@0:8"
+      },
+      {
+        "name": "Chrome63",
+        "class": "CALayer",
+        "kind": "-",
+        "selector": "setBackgroundColor:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "Id",
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v24@0:8^{CGColor=}16"
+      },
+      {
+        "name": "Chrome64",
+        "class": "CALayer",
+        "kind": "-",
+        "selector": "setOpaque:",
+        "result": {
+          "rust": "()",
+          "size": 0,
+          "align": 1
+        },
+        "arguments": [
+          {
+            "rust": "i8",
+            "size": 1,
+            "align": 1
+          }
+        ],
+        "entry": "objc_msgSend",
+        "encoding": "v20@0:8c16"
+      },
+      {
+        "name": "Chrome65",
+        "class": "NSEvent",
+        "kind": "-",
+        "selector": "type",
+        "result": {
+          "rust": "usize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "Q16@0:8"
+      },
+      {
+        "name": "Chrome66",
+        "class": "NSEvent",
+        "kind": "-",
+        "selector": "clickCount",
+        "result": {
+          "rust": "isize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "q16@0:8"
+      },
+      {
+        "name": "Chrome67",
+        "class": "NSEvent",
+        "kind": "-",
+        "selector": "windowNumber",
+        "result": {
+          "rust": "isize",
+          "size": 8,
+          "align": 8
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "q16@0:8"
+      },
+      {
+        "name": "Chrome68",
+        "class": "NSEvent",
+        "kind": "-",
+        "selector": "locationInWindow",
+        "result": {
+          "rust": "Point",
+          "size": 16,
+          "align": 8,
+          "fields": [
+            {
+              "name": "x",
+              "rust": "f64",
+              "offset_bits": 0
+            },
+            {
+              "name": "y",
+              "rust": "f64",
+              "offset_bits": 64
+            }
+          ]
+        },
+        "arguments": [],
+        "entry": "objc_msgSend",
+        "encoding": "{CGPoint=dd}16@0:8"
+      }
+    ]
+  }
+}

@@ -1,6 +1,7 @@
-//! Standalone #676 surface/resize and text-session proofs. No shared renderer integration.
+//! Standalone #676 surface/resize, text-session and chrome proofs. No shared renderer integration.
 #[cfg(target_os = "macos")]
 mod appkit;
+mod chrome;
 mod text;
 
 #[cfg(all(target_os = "macos", feature = "surface"))]
@@ -194,6 +195,11 @@ mod gpu {
 #[cfg(target_os = "macos")]
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if matches!(args.as_slice(), [mode] if mode == "--chrome-smoke" || mode == "--chrome-interactive")
+    {
+        appkit::chrome::run(args[0] == "--chrome-interactive");
+        return;
+    }
     if args == ["--text-smoke"] {
         appkit::text_input::run();
         return;
@@ -202,7 +208,7 @@ fn main() {
     surface(args);
     #[cfg(not(feature = "surface"))]
     {
-        eprintln!("use --text-smoke; surface mode requires the surface feature");
+        eprintln!("use --text-smoke or --chrome-smoke/--chrome-interactive; surface mode requires the surface feature");
         std::process::exit(1);
     }
 }
