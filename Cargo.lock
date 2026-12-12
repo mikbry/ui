@@ -408,6 +408,7 @@ dependencies = [
  "mikui-vector2d",
  "mikui-wgpu",
  "serde_json",
+ "winit",
 ]
 
 [[package]]

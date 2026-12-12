@@ -1,5 +1,6 @@
 [package]
 name = "atoms-on-wgpu"
+default-run = "atoms-on-wgpu"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -13,6 +14,8 @@ license.workspace = true
 # Slug-lane regression test needs `SlugBlobCache`/`SlugConfig` directly, so
 # it rides the same forward rather than becoming its own feature.
 slug = ["mikui-wgpu/slug", "dep:mikui-vector2d"]
+# A real window/adapter is required; ordinary workspace tests stay displayless.
+worker-wake-test = []
 
 [dependencies]
 mikui-core = { path = "../../crates/core" }
@@ -37,3 +40,11 @@ mikui-text = { path = "../../crates/text" }
 # (`SlugBlobCache`/`SlugConfig`) — optional, forwarded by `slug` above, same
 # as `examples/host-embed-wgpu`'s own identical `mikui-vector2d` dependency.
 mikui-vector2d = { path = "../../crates/vector2d", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+winit = { workspace = true }
+
+[[test]]
+name = "worker_wake"
+harness = false
+required-features = ["worker-wake-test"]
