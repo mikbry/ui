@@ -142,6 +142,10 @@ use crate::types::{
     NodeTransform, Point, Primitive, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
+// Isolated #253 diagnostic; no production cache policy is changed by the probe.
+#[cfg(test)]
+mod cache_probe;
+
 /// Every active `ScrollArea` ancestor's own rounded clip shape (#511
 /// second review round 3). The innermost ancestor's own entry lands
 /// first (its own `render_scroll_area` call's hit-filter runs and
