@@ -3853,17 +3853,15 @@ fn context_menu_event_target_item_id(
     tree: &AppTree,
     trigger_id: NodeId,
     trigger: &web_sys::HtmlButtonElement,
-    event: &web_sys::KeyboardEvent,
+    target: Option<web_sys::EventTarget>,
 ) -> Option<NodeId> {
-    let target = event.target()?;
-    let target_node = target.dyn_into::<web_sys::Node>().ok()?;
+    let target_node = target?.dyn_into::<web_sys::Node>().ok()?;
     let content = trigger.next_element_sibling()?;
     let dom_children = content.children();
     let index = (0..dom_children.length()).find(|&i| {
         dom_children
             .item(i)
-            .map(|child| child.is_same_node(Some(&target_node)))
-            .unwrap_or(false)
+            .is_some_and(|child| child.contains(Some(&target_node)))
     })?;
     let item_ids = context_menu_item_ids(tree, trigger_id)?;
     item_ids.get(index as usize).copied()
@@ -3886,7 +3884,8 @@ fn reconcile_context_menu_highlight_with_focus(
     trigger: &web_sys::HtmlButtonElement,
     event: &web_sys::KeyboardEvent,
 ) {
-    if let Some(focused_item) = context_menu_event_target_item_id(tree, trigger_id, trigger, event)
+    if let Some(focused_item) =
+        context_menu_event_target_item_id(tree, trigger_id, trigger, event.target())
     {
         mikui_core::components::context_menu::set_highlighted(tree, trigger_id, focused_item);
     }
@@ -4153,12 +4152,19 @@ fn render_context_menu_trigger(
             document,
             "click",
             button.clone().into(),
-            move |_event| {
+            move |event| {
                 let id = NodeId::from_raw(node_index, node_generation);
                 if !mikui_core::components::is_context_menu_open(&owner_for_doc_click.borrow(), id)
                 {
                     return;
                 }
+                let selected_item = context_menu_event_target_item_id(
+                    &owner_for_doc_click.borrow(),
+                    id,
+                    &button_for_doc_click,
+                    event.target(),
+                )
+                .is_some();
                 mikui_core::components::close_context_menu(
                     &mut owner_for_doc_click.borrow_mut(),
                     id,
@@ -4168,6 +4174,9 @@ fn render_context_menu_trigger(
                     id,
                     &button_for_doc_click,
                 );
+                if selected_item {
+                    let _ = button_for_doc_click.focus();
+                }
             },
         )?;
 

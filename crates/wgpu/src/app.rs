@@ -4853,8 +4853,9 @@ impl WgpuApp {
         }
         let opened =
             mikui_core::components::open_context_menu(core.borrow_mut().tree_mut(), hit.node);
+        let text_focus_changed = self.handle_text_field_focus_click(None);
         let focus_changed = self.sync_focused_node_on_click(Some(hit.node));
-        opened || focus_changed
+        opened || text_focus_changed || focus_changed
     }
 
     /// #446: while [`WgpuApp::text_field_drag`] holds a `(node, anchor)`
@@ -15376,11 +15377,15 @@ mod tests {
     /// there's nothing for a (nonexistent) right-release to fire either.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn right_click_on_the_trigger_opens_the_menu() {
+    fn right_click_on_the_trigger_opens_the_menu_and_blurs_the_textarea() {
         let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Textarea::new("hi"))
             .child(mikui_core::components::ContextMenu::new("Open menu").item("Copy"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = textarea_node(&app);
+        assert!(app.handle_text_field_focus_click(Some(field)));
+        assert!(app.sync_focused_node_on_click(Some(field)));
         assert!(app.update_frame());
         let id = context_menu_trigger_node(&app);
         let rect = app
@@ -15396,6 +15401,8 @@ mod tests {
             id
         ));
         assert_eq!(app.focused_node, Some(id));
+        assert!(!app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::Backspace), None));
+        assert_eq!(textarea_value(&app, field), "hi");
     }
 
     /// #582: a right-click on a plain `Button` elsewhere does nothing —

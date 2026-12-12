@@ -204,19 +204,14 @@ impl Mikui {
                 // own doc), checked first so `Esc` closes the menu here
                 // instead of falling into the generic arm's `KeyCode::Char('q')
                 // | KeyCode::Esc => break` (quit).
-                Event::Key(KeyEvent { code, .. })
+                Event::Key(KeyEvent { code, kind, .. })
                     if matches!(
                         self.selectables.get(self.app.selected_index()),
-                        Some(Selectable::ContextMenuTrigger(trigger)) if trigger.open
+                        Some(Selectable::ContextMenuTrigger(trigger))
+                            if trigger.open || code == KeyCode::Enter
                     ) =>
                 {
-                    match code {
-                        KeyCode::Esc => self.close_selected_context_menu(),
-                        KeyCode::Enter => self.confirm_context_menu(),
-                        KeyCode::Up => self.move_context_menu_highlight(-1),
-                        KeyCode::Down => self.move_context_menu_highlight(1),
-                        _ => {}
-                    }
+                    self.handle_context_menu_key(code, kind);
                 }
                 // #672 round 2: an open `AlertDialog` trigger row — same
                 // reasoning and shape as the `ContextMenu` arm just
@@ -839,6 +834,25 @@ impl Mikui {
                 ) == Some(node)
             }
             _ => false,
+        }
+    }
+
+    fn handle_context_menu_key(&mut self, code: KeyCode, kind: KeyEventKind) {
+        match code {
+            KeyCode::Enter if kind == KeyEventKind::Press => {
+                if matches!(
+                    self.selectables.get(self.app.selected_index()),
+                    Some(Selectable::ContextMenuTrigger(trigger)) if trigger.open
+                ) {
+                    self.confirm_context_menu();
+                } else {
+                    self.handle_enter();
+                }
+            }
+            KeyCode::Esc => self.close_selected_context_menu(),
+            KeyCode::Up => self.move_context_menu_highlight(-1),
+            KeyCode::Down => self.move_context_menu_highlight(1),
+            _ => {}
         }
     }
 
@@ -3421,7 +3435,7 @@ mod tests {
     }
 
     #[test]
-    fn down_then_enter_on_an_open_context_menu_fires_on_select_and_closes() {
+    fn only_a_fresh_enter_confirms_the_open_context_menu() {
         let picked = Rc::new(RefCell::new(None));
         let picked_in = Rc::clone(&picked);
         let app = Mikui::new().expect("init mikui-console");
@@ -3433,9 +3447,17 @@ mod tests {
         );
         app.build_layout();
 
-        app.handle_enter();
-        app.move_context_menu_highlight(1);
-        app.confirm_context_menu();
+        app.handle_context_menu_key(KeyCode::Enter, KeyEventKind::Press);
+        app.handle_context_menu_key(KeyCode::Enter, KeyEventKind::Repeat);
+        assert_eq!(*picked.borrow(), None);
+        assert!(matches!(
+            app.selectables.first(),
+            Some(Selectable::ContextMenuTrigger(trigger)) if trigger.open
+        ));
+
+        app.handle_context_menu_key(KeyCode::Down, KeyEventKind::Press);
+        app.handle_context_menu_key(KeyCode::Enter, KeyEventKind::Press);
+        app.handle_context_menu_key(KeyCode::Enter, KeyEventKind::Repeat);
 
         assert_eq!(*picked.borrow(), Some(1));
         assert!(matches!(

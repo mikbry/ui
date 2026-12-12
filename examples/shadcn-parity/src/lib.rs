@@ -1273,6 +1273,16 @@ mod canvas_demo {
         CANVAS_HANDLE.with(|cell| cell.borrow().as_ref().is_some_and(|h| h.debug_is_armed()))
     }
 
+    /// Test-only state for the WebGPU Context Menu interaction smoke.
+    #[wasm_bindgen]
+    pub fn debug_context_menu() -> String {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map_or_else(|| "null".into(), |handle| handle.debug_context_menu())
+        })
+    }
+
     /// Test/debug introspection only — see
     /// [`mikui_web::canvas::CanvasHandle::debug_scroll_offset_sum`].
     #[wasm_bindgen]

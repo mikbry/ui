@@ -1551,6 +1551,32 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
+    /// Returns whether the browser's context menu should be suppressed.
+    fn on_context_menu(&mut self, cursor: Point) -> bool {
+        if self.confirm_dialog.is_open()
+            || !self.mouse_input_allowed_given_open_alert_dialog(cursor)
+        {
+            return true;
+        }
+        if self.pointer_press_active {
+            return false;
+        }
+        let Some(hit) = mikui_wgpu::pointer::hit_test(&self.hit_tests, cursor) else {
+            return false;
+        };
+        let tree = self.core.tree_mut();
+        if !mikui_core::components::open_context_menu(tree, hit.node)
+            && !mikui_core::components::is_context_menu_open(tree, hit.node)
+        {
+            return false;
+        }
+        self.handle_text_field_focus_click(None);
+        self.set_focused_node(Some(hit.node));
+        let _ = self.canvas.focus();
+        self.rebuild_and_render();
+        true
+    }
+
     /// Same rationale as [`Self::on_pointer_down`]'s `x`/`y`. `pointer_id`
     /// gates the drag-completion handling below to the pointer that
     /// actually owns [`CanvasApp::text_field_drag`] (#446 follow-up, codex
@@ -1717,9 +1743,18 @@ impl CanvasApp {
         // for why a `Button` click still clears a stale Tab-focus ring even
         // though it changes nothing `handle_text_field_focus_click` cares
         // about, same as the native `WgpuApp::sync_focused_node_on_click`.
-        self.set_focused_node(clicked_keyboard_focus(self.core.tree(), focus_target));
+        let menu_trigger = click.and_then(|hit| {
+            use mikui_core::components::context_menu::trigger_for;
+            trigger_for(self.core.tree(), hit.node).filter(|&trigger| trigger != hit.node)
+        });
+        self.set_focused_node(
+            menu_trigger.or_else(|| clicked_keyboard_focus(self.core.tree(), focus_target)),
+        );
         if let Some(click) = click {
             self.fire_action(click, cursor);
+            if let Some(trigger) = menu_trigger {
+                mikui_core::components::close_context_menu(self.core.tree_mut(), trigger);
+            }
             // #672 round 3: a click on a (closed) `AlertDialog` trigger
             // opens it; a click on an open dialog's own Cancel/Action
             // closes it — both after `fire_action` above, so closing
@@ -2366,7 +2401,29 @@ impl CanvasApp {
             return false;
         }
 
-        let key = key_from_dom_key_string(&event.key());
+        let dom_key = event.key();
+        if let Some(focused) = self.focused_node {
+            if apply_context_menu_key(
+                self.core.tree_mut(),
+                focused,
+                &dom_key,
+                event.shift_key(),
+                event.repeat(),
+            ) {
+                event.prevent_default();
+                self.rebuild_and_render();
+                let target = mikui_core::components::command::highlighted_button_id(
+                    self.core.tree(),
+                    focused,
+                )
+                .unwrap_or(focused);
+                if self.scroll_into_view(target) {
+                    self.rebuild_and_render();
+                }
+                return false;
+            }
+        }
+        let key = key_from_dom_key_string(&dom_key);
 
         if key == Key::Escape {
             // #446 follow-up (codex review): Escape must also cancel an
@@ -3255,15 +3312,16 @@ fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> b
     !disabled
         && matches!(
             type_name,
-            "checkbox" | "radio_group" | "select" | "tabs" | "textarea"
+            "checkbox" | "radio_group" | "select" | "tabs" | "textarea" | "context_menu_trigger"
         )
 }
 
 /// Keyboard Tab order for the canvas's current frame, in document order.
 /// Stops include enabled actionable buttons, enabled text fields, nonempty
 /// scroll areas, the controls handled by [`is_keyboard_focusable_custom`],
-/// and enabled disclosure and alert dialog triggers. An open alert dialog
-/// restricts Tab order to its Cancel and Action buttons.
+/// and enabled disclosure and alert dialog triggers. Context menu items
+/// use arrow navigation from their trigger. An open alert dialog restricts
+/// Tab order to its Cancel and Action buttons.
 ///
 /// A pre-order walk of `tree`'s own `Node::children` from the root, not a
 /// plain filter over `layouts` in its own iteration order (#495 — the
@@ -3326,9 +3384,13 @@ fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
 
     let walked: HashSet<NodeId> = layouts.iter().map(|layout| layout.node).collect();
 
-    fn is_focusable(node: &mikui_runtime::Node) -> bool {
+    fn is_focusable(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
         match &node.kind {
-            NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
+            NodeKind::Button(b) => {
+                !b.disabled
+                    && b.on_press.is_some()
+                    && mikui_core::components::context_menu::trigger_for(tree, node.id).is_none()
+            }
             NodeKind::TextField(f) => !f.disabled,
             NodeKind::ScrollArea(_) => !node.children.is_empty(),
             // Review (#672 round 4): a closed `AlertDialog`'s trigger
@@ -3343,10 +3405,7 @@ fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
             // #582 round 4: a `Collapsible`/`AccordionItem` trigger now
             // has real Enter/Space activation too (see
             // `toggle_disclosure_trigger` below) — the exact gap this
-            // function's own doc flags `"context_menu_trigger"`/
-            // `"hover_card_trigger"` as still having (a Tab stop with no
-            // matching activation is worse than unreachable), so unlike
-            // those two, this type is safe to admit.
+            // `"hover_card_trigger"` still has.
             NodeKind::Custom { type_name, props } if type_name == "disclosure_trigger" => !props
                 .get("disabled")
                 .and_then(|v| v.as_bool())
@@ -3360,7 +3419,7 @@ fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
         let Some(node) = tree.get(id) else {
             return;
         };
-        if walked.contains(&id) && is_focusable(node) {
+        if walked.contains(&id) && is_focusable(tree, node) {
             out.push(id);
         }
         for &child in &node.children {
@@ -4502,9 +4561,62 @@ fn set_focused_node(
     if new_focus == *focused_node {
         return false;
     }
-    let closed_a_select = close_focused_open_select(tree, *focused_node);
+    let mut popup_closed = close_focused_open_select(tree, *focused_node);
+    if let Some(previous) = *focused_node {
+        popup_closed |= mikui_core::components::close_context_menu(tree, previous);
+    }
     *focused_node = new_focus;
-    closed_a_select
+    popup_closed
+}
+
+/// Routes the context menu's keys while its trigger holds canvas focus.
+fn apply_context_menu_key(
+    tree: &mut AppTree,
+    trigger: NodeId,
+    key: &str,
+    shift: bool,
+    repeat: bool,
+) -> bool {
+    use mikui_core::components::context_menu::{
+        apply_trigger_key, close_context_menu, confirm_highlighted, is_context_menu_open,
+        open_context_menu, ContextMenuKey,
+    };
+
+    let open = is_context_menu_open(tree, trigger);
+    let operation = match key {
+        "Enter" | "ContextMenu" => ContextMenuKey::Open,
+        "F10" if shift => ContextMenuKey::Open,
+        "ArrowDown" => ContextMenuKey::Open,
+        "ArrowUp" if open => ContextMenuKey::Up,
+        "Escape" if open => ContextMenuKey::Close,
+        _ => return false,
+    };
+    if !matches!(
+        tree.get(trigger).map(|node| &node.kind),
+        Some(NodeKind::Custom { type_name, props })
+            if type_name == "context_menu_trigger"
+                && !props.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false)
+    ) || !mikui_core::components::alert_dialog::open_trigger_ids(tree).is_empty()
+    {
+        return false;
+    }
+    match key {
+        "Enter" if !repeat && open => {
+            if let Some(Some(action)) = confirm_highlighted(tree, trigger) {
+                let mut ctx = tree.actions().fire(action);
+                let _ = ctx.drain_emitted();
+            }
+            close_context_menu(tree, trigger);
+        }
+        "Enter" | "ContextMenu" | "F10" if !repeat => {
+            open_context_menu(tree, trigger);
+        }
+        "Enter" | "ContextMenu" | "F10" => {}
+        _ => {
+            apply_trigger_key(tree, trigger, operation);
+        }
+    }
+    true
 }
 
 /// Routes a real keyboard key to the keyboard-focused `checkbox`/
@@ -5247,6 +5359,33 @@ impl CanvasHandle {
         self.inner.borrow().focused_node.is_some()
     }
 
+    /// Smoke-test snapshot of the first hit-testable context menu trigger.
+    pub fn debug_context_menu(&self) -> String {
+        let app = self.inner.borrow();
+        let tree = app.core.tree();
+        app.hit_tests
+            .iter()
+            .find(|hit| {
+                matches!(
+                    tree.get(hit.node).map(|node| &node.kind),
+                    Some(NodeKind::Custom { type_name, .. }) if type_name == "context_menu_trigger"
+                )
+            })
+            .map_or_else(
+                || "null".into(),
+                |hit| {
+                    let center = hit.rect.center();
+                    serde_json::json!({
+                        "x": center.x,
+                        "y": center.y,
+                        "focused": app.focused_node == Some(hit.node),
+                        "open": mikui_core::components::is_context_menu_open(tree, hit.node),
+                    })
+                    .to_string()
+                },
+            )
+    }
+
     /// Test/debug introspection only (#484 review round 3) — the active
     /// theme's own canvas-background clear color, as `"r,g,b,a"` (each an
     /// `f32` in `0.0..=1.0`; see [`CanvasApp::render`]'s own
@@ -5700,6 +5839,25 @@ fn wire_listeners(
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointerdown", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::MouseEvent| {
+            if event.button() == 2 {
+                let (left, top, _) = canvas_origin(&app);
+                let cursor = Point::new(
+                    (f64::from(event.client_x()) - left) as f32,
+                    (f64::from(event.client_y()) - top) as f32,
+                );
+                if app.borrow_mut().on_context_menu(cursor) {
+                    event.prevent_default();
+                }
+            }
+        }) as Box<dyn FnMut(web_sys::MouseEvent)>);
+        let _ = canvas
+            .add_event_listener_with_callback("contextmenu", closure.as_ref().unchecked_ref());
         closure.forget();
     }
 
@@ -10096,6 +10254,99 @@ mod tests {
     // `focus_order`/`blur_focused_text_field` above.
 
     use std::cell::Cell;
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn context_menu_uses_one_tab_stop_and_requires_a_fresh_enter_to_select() {
+        use mikui_core::components::{
+            alert_dialog::open_alert_dialog, is_context_menu_open, AlertDialog, Button,
+            ContextMenu, Mikui,
+        };
+        let selected = Rc::new(Cell::new(None));
+        let selected_in = Rc::clone(&selected);
+        let mut core = Mikui::new()
+            .child(Button::new("Before").on_press(|| {}))
+            .child(
+                ContextMenu::new("Options")
+                    .item("Copy")
+                    .item("Paste")
+                    .on_select(move |index| selected_in.set(Some(index))),
+            )
+            .child(ContextMenu::new("Disabled").item("Copy").disabled(true))
+            .child(AlertDialog::new("After"));
+        let trigger = core
+            .tree()
+            .nodes()
+            .find(|node| matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "context_menu_trigger"))
+            .unwrap()
+            .id;
+        let dialog = alert_dialog_trigger_node(&core);
+        let order = |core: &Mikui| {
+            let output = walk_output_for_with_focus(core, &HashMap::new(), None);
+            focus_order(core.tree(), &output.layouts)
+        };
+        let closed_order = order(&core);
+        assert_eq!(closed_order.len(), 3);
+        assert_eq!(&closed_order[1..], &[trigger, dialog]);
+
+        assert!(apply_context_menu_key(
+            core.tree_mut(),
+            trigger,
+            "Enter",
+            false,
+            false
+        ));
+        assert!(apply_context_menu_key(
+            core.tree_mut(),
+            trigger,
+            "Enter",
+            false,
+            true
+        ));
+        assert_eq!(selected.get(), None);
+        assert!(is_context_menu_open(core.tree(), trigger));
+        assert_eq!(order(&core), closed_order);
+
+        assert!(apply_context_menu_key(
+            core.tree_mut(),
+            trigger,
+            "ArrowDown",
+            false,
+            false
+        ));
+        assert!(apply_context_menu_key(
+            core.tree_mut(),
+            trigger,
+            "Enter",
+            false,
+            false
+        ));
+        assert_eq!(selected.get(), Some(1));
+        assert!(!is_context_menu_open(core.tree(), trigger));
+
+        assert!(apply_context_menu_key(
+            core.tree_mut(),
+            trigger,
+            "F10",
+            true,
+            false
+        ));
+        let mut focused = Some(trigger);
+        assert!(set_focused_node(
+            core.tree_mut(),
+            &mut focused,
+            Some(dialog)
+        ));
+        assert!(!is_context_menu_open(core.tree(), trigger));
+        assert!(open_alert_dialog(core.tree_mut(), dialog));
+        assert!(!apply_context_menu_key(
+            core.tree_mut(),
+            trigger,
+            "ContextMenu",
+            false,
+            false
+        ));
+        assert!(!is_context_menu_open(core.tree(), trigger));
+    }
 
     fn alert_dialog_trigger_node(core: &mikui_core::components::Mikui) -> NodeId {
         core.tree()

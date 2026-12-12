@@ -154,13 +154,13 @@
     // own content is open or closed — only the *content* is ever
     // hidden). The foundational rows contribute eight more stops (three
     // checkboxes, one radio group, two textareas, one Tabs bar and one
-    // Select trigger), for 17 total. `"context_menu_trigger"`/
+    // Select trigger). The Context Menu trigger brings the total to 18.
     // `"hover_card_trigger"`/`"command_query"`/`"input_otp"` stay out of
     // that allow-list (same doc, pre-existing debt), so they contribute
     // none. Keep this in sync with `focus_order`'s own allow-list if it
     // changes again — a `canvas.focus()` plus this many forward Tabs
     // completes the cycle, and one more escapes it.
-    const REAL_TAB_STOP_COUNT = 17;
+    const REAL_TAB_STOP_COUNT = 18;
 
     // #518: `#result` is out of flow (`position: absolute`, see the
     // `#429`/`#518` comments above) so it has no normal in-flow way to

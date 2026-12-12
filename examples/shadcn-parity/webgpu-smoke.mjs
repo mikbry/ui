@@ -180,7 +180,7 @@ const REAL_WAIT_MS = Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000);
 // guess at a slow operation.
 const SETTLE_MS = 500;
 
-async function dumpDomOnce(chrome, url, { scaleFactor, windowSize }) {
+async function dumpDomOnce(chrome, url, { scaleFactor, windowSize, exercise }) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-webgpu-smoke-'));
   let stderr = '';
   const child = spawn(chrome, [
@@ -236,6 +236,7 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize }) {
     if (state !== null) {
       await new Promise((r) => setTimeout(r, SETTLE_MS));
     }
+    if (state === 'pass' && exercise) await exercise(cdp);
     const outerHTML = await raceTimeout(
       evaluate(cdp, 'document.documentElement.outerHTML'), 5000,
       'Runtime.evaluate (outerHTML) timed out',
@@ -270,8 +271,8 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize }) {
   }
 }
 
-async function dumpDom(chrome, url, { scaleFactor = 1, windowSize = '1280,800' } = {}) {
-  const { dom, elapsedMs, state, stderr } = await dumpDomOnce(chrome, url, { scaleFactor, windowSize });
+async function dumpDom(chrome, url, { scaleFactor = 1, windowSize = '1280,800', exercise } = {}) {
+  const { dom, elapsedMs, state, stderr } = await dumpDomOnce(chrome, url, { scaleFactor, windowSize, exercise });
   // Printed on every call, not just a failure — the whole point of the
   // real-time CDP wait this replaced `--virtual-time-budget`/`--timeout`
   // with (see this function's own history) is that the page gets real
@@ -1456,6 +1457,61 @@ try {
       throw new Error(`expected an Escape dispatched on whichever element is actually focused to reach the canvas and close the dialog, got data-confirm-dialog-focus-escape-closed-is-open="${escapeClosed}"\n${dom}`);
     }
     console.log('PASS: opening the confirm dialog moves real DOM keyboard focus onto the canvas, even when something else was focused first');
+  }
+
+  {
+    const dom = await dumpDom(chrome, base, {
+      exercise: async (cdp) => {
+        const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', {
+          expression: `import('./pkg-canvas/shadcn_parity.js').then((module) => {
+            window.readContextMenu = () => JSON.parse(module.debug_context_menu());
+          })`,
+          awaitPromise: true,
+        });
+        if (exceptionDetails || result.subtype === 'error') {
+          throw new Error('could not load the Context Menu smoke hooks');
+        }
+        const point = await evaluate(cdp, `(() => {
+          const menu = readContextMenu();
+          const canvas = document.getElementById('mikui-canvas');
+          const top = canvas.getBoundingClientRect().top + scrollY;
+          window.scrollTo(0, top + menu.y - innerHeight / 2);
+          const rect = canvas.getBoundingClientRect();
+          return { x: rect.left + menu.x, y: rect.top + menu.y };
+        })()`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'right', buttons: 2, clickCount: 1, ...point });
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'right', buttons: 0, clickCount: 1, ...point });
+        const expectMenu = async (focused, open) => {
+          const menu = await evaluate(cdp, 'readContextMenu()');
+          if (menu?.focused !== focused || menu?.open !== open) {
+            throw new Error(`expected Context Menu focused=${focused} and open=${open}, got ${JSON.stringify(menu)}`);
+          }
+        };
+        const key = async (name, virtualKey, { shift = false, autoRepeat = false } = {}) => {
+          const params = { key: name, code: name, windowsVirtualKeyCode: virtualKey, modifiers: shift ? 8 : 0 };
+          await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...params, autoRepeat });
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...params });
+        };
+        await expectMenu(true, true);
+        await key('Tab', 9, { shift: true });
+        await expectMenu(false, false);
+        await key('Tab', 9);
+        await expectMenu(true, false);
+        await key('Enter', 13);
+        await expectMenu(true, true);
+        await key('Enter', 13, { autoRepeat: true });
+        await expectMenu(true, true);
+        await key('ArrowDown', 40);
+        await key('Enter', 13);
+        await expectMenu(true, false);
+        await key('F10', 121, { shift: true });
+        await expectMenu(true, true);
+        await key('Escape', 27);
+        await expectMenu(true, false);
+      },
+    });
+    if (smokeState(dom) !== 'pass') throw new Error('Context Menu smoke did not mount');
+    console.log('PASS: Context Menu opens on secondary click and trusted keyboard input, and Tab resumes in order');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

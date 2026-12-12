@@ -72,6 +72,61 @@ use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
 
+#[wasm_bindgen_test]
+fn selecting_an_item_restores_trigger_focus_but_an_outside_click_preserves_focus() {
+    let selected = Rc::new(Cell::new(None));
+    let selected_in = Rc::clone(&selected);
+    let (trigger, tree) = mount_context_menu(
+        ContextMenu::new("Options")
+            .item("Copy")
+            .item("Paste")
+            .on_select(move |index| selected_in.set(Some(index))),
+    );
+    let trigger_id = trigger_node_id(&tree);
+    let doc = document();
+    let outside = doc
+        .create_element("button")
+        .unwrap()
+        .dyn_into::<web_sys::HtmlButtonElement>()
+        .unwrap();
+    doc.body().unwrap().append_child(&outside).unwrap();
+    let item = trigger
+        .next_element_sibling()
+        .unwrap()
+        .children()
+        .item(1)
+        .unwrap()
+        .dyn_into::<web_sys::HtmlButtonElement>()
+        .unwrap();
+    // Click a descendant, as can happen when a button has formatted content.
+    let label = doc.create_element("span").unwrap();
+    item.append_child(&label).unwrap();
+    let click_init = web_sys::MouseEventInit::new();
+    click_init.set_bubbles(true);
+    let click = web_sys::MouseEvent::new_with_mouse_event_init_dict("click", &click_init).unwrap();
+
+    dispatch_keydown(&trigger, "Enter");
+    item.focus().unwrap();
+    label.dispatch_event(&click).unwrap();
+    assert_eq!(selected.get(), Some(1));
+    assert!(!mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+    assert!(doc.active_element().unwrap().is_same_node(Some(&trigger)));
+
+    dispatch_keydown(&trigger, "Enter");
+    outside.focus().unwrap();
+    outside.click();
+    assert!(!mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+    assert!(doc.active_element().unwrap().is_same_node(Some(&outside)));
+    outside.remove();
+    trigger.parent_element().unwrap().remove();
+}
+
 /// Mounts a single `ContextMenu` and returns its trigger `<button>` plus
 /// the tree it's backed by.
 fn mount_context_menu(menu: ContextMenu) -> (web_sys::HtmlButtonElement, Rc<RefCell<AppTree>>) {
