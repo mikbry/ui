@@ -68,6 +68,7 @@ pub mod platform;
 pub mod prelude;
 pub mod render;
 pub mod renderer;
+pub mod tooltip;
 pub mod utils;
 
 pub use app::WebApp;

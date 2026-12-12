@@ -645,6 +645,13 @@ fn render_node(
         }
         // `"hover_card_trigger"` (#582) is special-cased for the same
         // `id`/`owner` reason `"context_menu_trigger"` above is.
+        NodeKind::Custom { type_name, props } if type_name == "tooltip" => {
+            let bubble = crate::tooltip::render(document, props)?;
+            if !node.class.raw().is_empty() {
+                bubble.set_class_name(&format!("mikui-tooltip {}", node.class.raw()));
+            }
+            bubble
+        }
         NodeKind::Custom { type_name, props } if type_name == "hover_card_trigger" => {
             render_hover_card_trigger(node, id, props, document, owner)?
         }

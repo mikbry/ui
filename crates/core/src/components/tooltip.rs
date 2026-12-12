@@ -1,0 +1,184 @@
+//! Controlled, display-only tooltip schema shared with the existing WGPU atom.
+
+use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
+use serde_json::{json, Value};
+
+use super::{Component, LowerToTree, LoweringRegistry};
+use crate::geometry::{Point, Rect, Size};
+use crate::headless::TooltipState;
+use crate::overlay::{place_anchored, Anchor, Side};
+
+/// A floating description. The host owns the anchor and [`TooltipState`],
+/// publishes visibility with [`update`], and places this node last for WGPU
+/// paint order. It never takes focus or handles pointer input itself.
+pub struct Tooltip {
+    props: Value,
+    class: String,
+}
+
+impl Tooltip {
+    pub fn new(content: impl Into<String>) -> Self {
+        Self {
+            props: json!({"content": content.into(), "visible": false}),
+            class: String::new(),
+        }
+    }
+
+    pub fn visible(mut self, visible: bool) -> Self {
+        self.props["visible"] = json!(visible);
+        self
+    }
+
+    pub fn anchor(mut self, anchor: Rect) -> Self {
+        write_anchor(&mut self.props, anchor);
+        self
+    }
+
+    pub fn content_size(mut self, size: Size) -> Self {
+        self.props["content_width"] = json!(size.width);
+        self.props["content_height"] = json!(size.height);
+        self
+    }
+
+    pub fn placement(mut self, side: Side) -> Self {
+        self.props["placement"] = json!(match side {
+            Side::Top => "top",
+            Side::Bottom => "bottom",
+            Side::Left => "left",
+            Side::Right => "right",
+        });
+        self
+    }
+
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.props["gap"] = json!(gap);
+        self
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+}
+
+impl Component for Tooltip {}
+
+impl LowerToTree for Tooltip {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        _: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        tree.push_custom(
+            parent,
+            "tooltip",
+            self.props.clone(),
+            std::mem::take(&mut self.class),
+        )
+    }
+}
+
+/// Publish host interaction state without losing placement or extension props.
+/// A removed/recycled row's generational node ID is safely ignored.
+pub fn update(tree: &mut AppTree, id: NodeId, state: &TooltipState, anchor: Rect) -> bool {
+    let Some(node) = tree.get(id) else {
+        return false;
+    };
+    let NodeKind::Custom { type_name, props } = &node.kind else {
+        return false;
+    };
+    if type_name != "tooltip" {
+        return false;
+    }
+    let mut props = props.clone();
+    props["visible"] = json!(state.is_visible());
+    write_anchor(&mut props, anchor);
+    tree.set_custom_props(id, &props)
+}
+
+fn write_anchor(props: &mut Value, anchor: Rect) {
+    props["anchor_x"] = json!(anchor.origin.x);
+    props["anchor_y"] = json!(anchor.origin.y);
+    props["anchor_width"] = json!(anchor.size.width);
+    props["anchor_height"] = json!(anchor.size.height);
+}
+
+/// Placement defaults match WGPU's original `TooltipRenderer` schema.
+pub fn rect(props: &Value, fallback: Point, viewport: Size) -> Rect {
+    let num = |key: &str, default| {
+        props
+            .get(key)
+            .and_then(Value::as_f64)
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite())
+            .unwrap_or(default)
+    };
+    let anchor = Rect::new(
+        Point::new(num("anchor_x", fallback.x), num("anchor_y", fallback.y)),
+        Size::new(num("anchor_width", 0.0), num("anchor_height", 0.0)),
+    );
+    let size = Size::new(num("content_width", 80.0), num("content_height", 22.0));
+    let side = match props.get("placement").and_then(Value::as_str) {
+        Some("bottom") => Side::Bottom,
+        Some("left") => Side::Left,
+        Some("right") => Side::Right,
+        _ => Side::Top,
+    };
+    place_anchored(
+        Anchor::Element(anchor),
+        size,
+        side,
+        num("gap", 6.0),
+        viewport,
+    )
+}
+
+pub fn visible(props: &Value) -> bool {
+    props
+        .get("visible")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+pub fn content(props: &Value) -> &str {
+    props.get("content").and_then(Value::as_str).unwrap_or("")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::Mikui;
+
+    #[test]
+    fn shared_builder_preserves_the_existing_controlled_wgpu_schema() {
+        let mut app = Mikui::new().child(Tooltip::new("Save").gap(9.0));
+        let id = app.tree().get(app.tree().root()).unwrap().children[0];
+        let mut state = TooltipState::new();
+        state.set_focused(true);
+        let anchor = Rect::new(Point::new(5.0, 2.0), Size::new(40.0, 20.0));
+        update(app.tree_mut(), id, &state, anchor);
+        let NodeKind::Custom { type_name, props } = &app.tree().get(id).unwrap().kind else {
+            panic!()
+        };
+        assert_eq!(type_name, "tooltip");
+        assert!(visible(props));
+        assert_eq!(content(props), "Save");
+        assert_eq!(props["gap"], 9.0);
+        let placed = rect(props, Point::new(0.0, 0.0), Size::new(400.0, 300.0));
+        assert_eq!(placed.origin, Point::new(0.0, 31.0));
+        assert_eq!(placed.size, Size::new(80.0, 22.0));
+        state.dismiss();
+        update(app.tree_mut(), id, &state, anchor);
+        let NodeKind::Custom { props, .. } = &app.tree().get(id).unwrap().kind else {
+            panic!()
+        };
+        assert!(!visible(props));
+        assert!(!update(
+            app.tree_mut(),
+            NodeId::from_raw(id.index(), id.generation() + 1),
+            &state,
+            anchor
+        ));
+    }
+}
