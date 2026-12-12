@@ -11,10 +11,8 @@
 //! a dropdown, a select, a combobox) without re-laying-out the rest of the
 //! tree.
 //!
-//! This module is deliberately *not* the world-anchored/camera-projected
-//! placement system #178 tracks (displacement between overlapping bubbles,
-//! hiding an anchor behind the camera, 60fps jitter-free tracking of a
-//! moving 3D point) — #178's anchoring split is the dependency named in
+//! For camera-projected points and displacement between multiple surfaces,
+//! see [`crate::world_anchor`]. The anchoring split is the dependency named in
 //! #271 precisely so this module stays the simple 2D case: a host-supplied
 //! screen point, or a trigger element's rect, placed against a viewport.
 //!
@@ -108,7 +106,17 @@ pub fn place_anchored(
     } else {
         side.flipped()
     };
-    clamp_to_viewport(placed_rect(anchor_rect, content_size, side, gap), viewport)
+    place_on_side(anchor_rect, content_size, side, gap, viewport)
+}
+
+pub(crate) fn place_on_side(
+    anchor: Rect,
+    content_size: Size,
+    side: Side,
+    gap: f32,
+    viewport: Size,
+) -> Rect {
+    clamp_to_viewport(placed_rect(anchor, content_size, side, gap), viewport)
 }
 
 fn fits(anchor: Rect, content_size: Size, side: Side, gap: f32, viewport: Size) -> bool {
