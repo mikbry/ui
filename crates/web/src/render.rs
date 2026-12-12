@@ -168,6 +168,16 @@ impl Default for WebRendererRegistry {
 /// `tabindex` decided here, before `wrapper` is attached to anything,
 /// can only ever see the bundled `.hidden` class convention, never a
 /// host's own CSS rule, no matter how carefully it's written.
+///
+/// #581 review round 12: that same caller must also install its own
+/// capture-phase `keydown` listener on `document`, calling
+/// [`recheck_tabs_panel_focusability_after_mount`] again on every
+/// `"Tab"` press, the same way [`crate::high_level::Mikui::run`]'s own
+/// doc comment on its own listener explains — a one-shot call right
+/// after attaching only ever sees the page's state *at that moment*; a
+/// later, in-place change to an already-active panel (a responsive
+/// breakpoint, a host class toggle), with no selection change in
+/// between, is otherwise never revisited by anything.
 pub fn render_tree(
     tree: &AppTree,
     document: &Document,
@@ -1919,12 +1929,28 @@ fn wire_tabs_panel_aria(wrapper: &Element) {
 /// "focusability check misses a real reachability signal" class as
 /// this round's own two named findings, just triggered by an
 /// intentionally non-interactive control instead of CSS.
+///
+/// Round 12 review: the bare `[tabindex]` arm now *also* excludes
+/// `[disabled]`, the same way every other arm already does — a
+/// disabled, selected `Tabs` trigger carries both `disabled` (round 7's
+/// own `render_tabs` sets it on every trigger whenever the whole bar is
+/// `disabled`, with no exception for the active one) and `tabindex="0"`
+/// (round 7's roving-`tabindex` convention gives the active trigger
+/// `"0"` unconditionally, disabled or not — so arrow-key reactivation
+/// still lands on the right element if the bar is ever re-enabled).
+/// `disabled` always wins in a real browser — a disabled `<button>`
+/// never receives focus, Tab or otherwise, no matter what its own
+/// `tabindex` says — but the bare `[tabindex]` arm didn't check that,
+/// so a panel whose only other content was exactly this (a disabled,
+/// selected nested `Tabs`'s active trigger) was wrongly read as
+/// "already has a real Tab stop," the same false-reachable-candidate
+/// class `button:not([disabled])` was already fixed for in round 11.
 const FOCUSABLE_CANDIDATE_SELECTOR: &str = "a[href]:not([tabindex=\"-1\"]), \
      button:not([disabled]):not([tabindex=\"-1\"]), \
      input:not([disabled]):not([tabindex=\"-1\"]), \
      select:not([disabled]):not([tabindex=\"-1\"]), \
      textarea:not([disabled]):not([tabindex=\"-1\"]), \
-     [tabindex]:not([tabindex=\"-1\"])";
+     [tabindex]:not([tabindex=\"-1\"]):not([disabled])";
 
 /// Whether `panel` contains at least one element a plain Tab keystroke
 /// can actually land on — used by [`wire_tabs_panel_aria`] (#581 review
@@ -2086,7 +2112,25 @@ pub fn recheck_tabs_panel_focusability_after_mount(wrapper: &Element) {
     let Ok(panels) = wrapper.query_selector_all("[role=\"tabpanel\"]") else {
         return;
     };
-    for i in 0..panels.length() {
+    // Reverse document order (#581 review round 12 adversarial self-
+    // review): a nested `Tabs`'s own panel is always *later* in
+    // document order than its enclosing outer panel (a descendant
+    // comes after its ancestor in a pre-order `querySelectorAll`
+    // walk), but an outer panel's own reachability can depend on
+    // whatever tabindex a nested panel ends up with (see
+    // `reconcile_tabpanel_tabindex`'s own doc on the fallback
+    // promotion this reads). Forward order would decide the outer
+    // panel first, against the nested one's *pre-mount* detached-pass
+    // tabindex, then settle the nested one — correct often enough (an
+    // already-reachable nested panel stays reachable), but never
+    // *wrong* in the "Tab skips real content" direction either way:
+    // the worst a stale read here can do is leave a redundant extra
+    // Tab stop on the outer panel it would have otherwise skipped
+    // demoting, never remove one a real control still needs. Reverse
+    // order settles every nested panel using fully-live state before
+    // any enclosing panel's own decision ever reads it, removing that
+    // redundancy too.
+    for i in (0..panels.length()).rev() {
         let Some(panel) = panels
             .item(i)
             .and_then(|node| node.dyn_into::<Element>().ok())
