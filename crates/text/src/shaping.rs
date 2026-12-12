@@ -1,13 +1,16 @@
 //! Experimental horizontal source-cluster contract for #302.
 //!
-//! This consumes already shaped fixture data; it is not an OpenType shaper or
-//! a bidi algorithm. No production `TextSystem` path calls this module.
+//! The line contract consumes supplied geometry; [`ligature`] implements one
+//! explicitly selected GSUB operation. This is not a complete OpenType shaper
+//! or a bidi algorithm. No production `TextSystem` path calls this module.
 //! Source ranges are UTF-8 bytes, unlike the existing scalar-index clusters.
 //! See `docs/proposals/0002-text-shaping.md` for the integration contract.
 
 use std::ops::Range;
 
 use crate::{FontId, TextRenderClass};
+
+pub mod ligature;
 
 /// Direction of a resolved horizontal shaping segment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
