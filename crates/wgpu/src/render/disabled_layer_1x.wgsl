@@ -12,12 +12,15 @@
 // containing every entry point that declares `@builtin(sample_index)`. They
 // used to be one file; splitting them is the fix for a real startup bug —
 // see that file's own top doc for the why. The two files duplicate a few
-// small helpers (`linear_to_srgb`/`srgb_to_linear`/`composite_sample`,
-// `vs_fullscreen`) rather than sharing them, matching this crate's existing
-// convention of each shader file carrying its own copy of anything it needs
-// (no WGSL `#include` mechanism this build has) — see e.g. `ui_triangles.wgsl`/
+// small helpers (`linear_to_srgb`/`srgb_to_linear`, `vs_fullscreen`) rather
+// than sharing them, matching this crate's existing convention of each
+// shader file carrying its own copy of anything it needs (no WGSL
+// `#include` mechanism this build has) — see e.g. `ui_triangles.wgsl`/
 // `present.wgsl`/`backdrop.wgsl` each already doing the same for their own
-// linear/sRGB conversions.
+// linear/sRGB conversions. `composite_sample` below, by contrast, is *not*
+// duplicated into `disabled_layer_msaa.wgsl` (#533 review round 8): that
+// file's own `fs_composite_msaa` needs a materially different computation,
+// not just this same one run per sample — see its own doc for why.
 //
 // `layer_tex` holds whatever the ordinary UI pipeline's own straight-alpha
 // blend (`ui_triangles.wgsl`'s `ALPHA_BLENDING` target) naturally leaves

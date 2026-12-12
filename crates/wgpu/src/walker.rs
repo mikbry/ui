@@ -3483,8 +3483,21 @@ fn render_button(
     // pre-existing limitation. Those paths, and every enabled button, keep
     // painting `fill`/`stroke_color` exactly as before.
     //
+    // #533 review round 8: the Quad below never actually paints at
+    // `style.stroke_width` — it clamps to a minimum 1px hairline
+    // (`effective_stroke_width` just below), same as every other bordered
+    // primitive in this crate (a border that's merely "thin" still has to
+    // rasterize as a real, visible line). Gating this decision on the
+    // *unclamped* `style.stroke_width` instead let a custom theme with
+    // `stroke_width_hairline: 0.0` fall through to the old, buggy
+    // CPU-pre-dimmed path below while still painting a real, visible 1px
+    // border at the AA-mix-order bug's own inner transition — the bug this
+    // whole `use_shader_group_opacity` branch exists to fix. Both
+    // decisions must read the same width the Quad itself will actually
+    // draw.
+    let effective_stroke_width = style.stroke_width.max(1.0);
     // Also gated on the variant actually carrying a visible border
-    // (`base_stroke.a > 0.0 && style.stroke_width > 0.0`): a borderless
+    // (`base_stroke.a > 0.0 && effective_stroke_width > 0.0`): a borderless
     // fill only ever hits `quad_color`'s `aa_mode == 1.0` path, which has
     // no second color to mix in-shader at all — `disabled_dim`'s existing
     // CPU-baked formula is already exactly correct there (no AA-mix-order
@@ -3493,12 +3506,18 @@ fn render_button(
     // fixtures) assert that a disabled `Quad`'s own `fill` field already
     // carries the final, dimmed byte value directly — reusable, provably
     // equivalent CPU state this fix has no reason to disturb for a variant
-    // it was never about.
+    // it was never about. `effective_stroke_width` is clamped to at least
+    // `1.0` (see above), so this second condition is never the one doing
+    // the real exclusion in practice — `base_stroke.a > 0.0` alone is what
+    // tells a genuinely borderless variant (`Default`/`Destructive`'s own
+    // `Color::TRANSPARENT` idle/active stroke) apart from Outline's; kept
+    // anyway so a future variant that legitimately paints zero-width (no
+    // border *drawn* at all, not merely a hairline) stays excluded too.
     let use_shader_group_opacity = button.disabled
         && !use_layer
         && ctx.blend_space == BlendSpace::SrgbDirect
         && base_stroke.a > 0.0
-        && style.stroke_width > 0.0;
+        && effective_stroke_width > 0.0;
     let (quad_fill, quad_stroke) = if use_layer || use_shader_group_opacity {
         (base_fill, base_stroke)
     } else {
@@ -3533,7 +3552,7 @@ fn render_button(
         corner_radii,
         stroke: Some(Stroke {
             color: quad_stroke,
-            width: style.stroke_width.max(1.0),
+            width: effective_stroke_width,
         }),
     });
     if use_shader_group_opacity {
@@ -10397,6 +10416,124 @@ mod tests {
         let blocker = &out.hit_tests[0];
         assert!(blocker.disabled);
         assert_eq!(blocker.action, None);
+    }
+
+    /// #533 review round 8: a disabled Outline button on the `SrgbDirect`
+    /// (no-layer-capability) path must get the shader group-opacity fix
+    /// (`render_button`'s own `use_shader_group_opacity`) even when a
+    /// custom theme's `stroke_width_hairline` is `0.0` — the review's own
+    /// reported bug was the *opposite*: that gate used to read the
+    /// unclamped `style.stroke_width` (`0.0` here), while the Quad it
+    /// gated still painted a real, visible 1px border (the emitted
+    /// `Stroke.width` is clamped to at least `1.0`), so the visible
+    /// border silently fell back to the old, buggy CPU-pre-dimmed colors
+    /// at its own antialiased inner edge. Asserts the *fixed* shape
+    /// directly: a `PushTransform`/`PopTransform` pair at
+    /// `DISABLED_CSS_ALPHA_FACTOR` around a Quad painted at the real
+    /// *enabled*-look `base_fill`/`base_stroke` colors (never the old
+    /// CPU-dimmed `fill`/`stroke_color`), with a real, visible (non-zero)
+    /// stroke width — the shape `use_shader_group_opacity` produces, and
+    /// the old, unfixed gate would have skipped entirely for this exact
+    /// theme.
+    #[test]
+    fn disabled_outline_button_gets_the_shader_group_opacity_fix_even_with_a_zero_hairline_theme() {
+        let mut theme = WgpuTheme::default();
+        theme.tokens.spacing.stroke_width_hairline = 0.0;
+        let idle_style = theme.button_style(ThemeButtonVariant::Outline, ButtonSize::Default);
+        assert_eq!(
+            idle_style.stroke_width, 0.0,
+            "sanity: this test only exercises the reported regression if Outline's \
+             own stroke_width really does track the zeroed hairline token"
+        );
+        assert!(
+            idle_style.idle_stroke.a > 0.0,
+            "sanity: Outline's own idle_stroke must still be a visible color even \
+             though stroke_width is zero — this is exactly the mismatch the review \
+             found (a real border color, painted at a clamped non-zero width, \
+             gated by an unclamped zero width)"
+        );
+
+        let disabled = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Outline)
+                .on_press(|| {})
+                .disabled(true),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::SrgbDirect,
+            supports_disabled_layers: false,
+        };
+        let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
+
+        let primitives = &out.scene.primitives;
+        let push_at = primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushTransform(_)))
+            .expect(
+                "the fixed gate must emit a PushTransform even with a zero \
+                 hairline theme — the old, unclamped gate would have skipped this \
+                 branch entirely here",
+            );
+        let Primitive::PushTransform(transform) = &primitives[push_at] else {
+            unreachable!("position() already matched a PushTransform here");
+        };
+        assert_eq!(
+            transform.opacity, DISABLED_CSS_ALPHA_FACTOR,
+            "the group-opacity push must use the CSS disabled factor, not some \
+             other scale"
+        );
+        let pop_at = primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopTransform))
+            .expect("every PushTransform must have a matching PopTransform");
+        assert!(
+            push_at < pop_at,
+            "PushTransform must precede its own PopTransform, not the reverse"
+        );
+
+        let quad = primitives[push_at + 1..pop_at]
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(*q),
+                _ => None,
+            })
+            .expect("the opacity-pushed span must carry the button's own Quad");
+        assert_eq!(
+            quad.fill, idle_style.idle_fill,
+            "inside the fix's own opacity scope, the Quad must paint the real \
+             *enabled*-look fill (base_fill), not a CPU-pre-dimmed one — the \
+             shader's own opacity scaling does the dimming"
+        );
+        let stroke = quad
+            .stroke
+            .expect("an Outline button's Quad must carry a Stroke");
+        assert_eq!(
+            stroke.color, idle_style.idle_stroke,
+            "inside the fix's own opacity scope, the Quad's stroke must paint the \
+             real *enabled*-look stroke color (base_stroke), not a CPU-pre-dimmed \
+             one"
+        );
+        assert!(
+            stroke.width > 0.0,
+            "the Quad must still paint a real, visible border even though the \
+             theme's own stroke_width is zero — got width {}",
+            stroke.width
+        );
     }
 
     /// #294 acceptance criterion: `mikui-wgpu`'s real pointer hover feeds

@@ -2302,6 +2302,131 @@ fn fs_samples_2_3_only(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32
             }
         }
 
+        /// #533 review round 8: the test above pins *which* samples a
+        /// partial-coverage composite touches, but — as the review itself
+        /// pointed out — it never checks the *color* it writes there,
+        /// because its own "later draw" step overwrites exactly those
+        /// samples before the final readback. This test checks the color
+        /// directly: reads the resolved pixel immediately after
+        /// compositing, with no later draw in between.
+        ///
+        /// The review's own worked example: an opaque black edge that
+        /// truly covers 2 of 4 samples (built via
+        /// [`draw_touching_only_samples_two_and_three`], exactly like the
+        /// test above) over a plain, uniform white backdrop (so this test
+        /// isolates the widget's own partial *coverage* from round 5's
+        /// separate per-sample *backdrop* divergence, which
+        /// `composite_preserves_the_backdrops_own_per_sample_divergence_under_msaa`
+        /// already covers on its own). Hand-derived per `fs_composite_msaa`'s
+        /// round 8 doc: `rb = avg(backdrop) = 1.0` (white, uniform); `re =
+        /// avg(enabled) = 0.5` (2 covered samples at `enabled = 0` — opaque
+        /// black fully replaces the backdrop — and 2 uncovered samples at
+        /// `enabled = backdrop = 1.0`); `css_target =
+        /// srgb_to_linear(mix(srgb(1.0), srgb(0.5), 0.5))` ≈ `0.725` →
+        /// resolved byte ≈ 185. The pre-round-8 formula (mixing each
+        /// covered sample individually, in sRGB space, *before* the
+        /// hardware's own linear resolve) instead lands ≈ 155 — the
+        /// review's own reported bug, reproduced here against the real
+        /// shader rather than only reasoned about by hand.
+        #[test]
+        fn composite_resolves_the_correct_dimmed_color_at_a_partially_covered_msaa_edge() {
+            let size = 32u32;
+            let sample_count = 4u32;
+            let host = host(size, size);
+            let format = host.format();
+
+            // Uniform white backdrop, everywhere — isolates the widget's
+            // own partial coverage from any backdrop divergence.
+            host.clear(wgpu::Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 1.0,
+            });
+
+            let mut compositor =
+                DisabledLayerCompositor::new(host.device(), format, size, size, sample_count);
+            compositor.ensure_layer_target(host.device());
+            compositor.ensure_backdrop_snapshot(host.device(), (0, 0, size, size));
+            // The layer's own geometry genuinely covers only samples 2 and
+            // 3 of every pixel — opaque black, same as the partial-coverage
+            // test above.
+            draw_touching_only_samples_two_and_three(
+                host.device(),
+                host.queue(),
+                format,
+                compositor
+                    .layer_msaa_view()
+                    .expect("ensure_layer_target must build a layer_msaa_view"),
+                sample_count,
+                [0.0, 0.0, 0.0, 1.0],
+                false,
+            );
+
+            let draw_texture = host.device().create_texture(&wgpu::TextureDescriptor {
+                label: Some("disabled_layer MSAA edge-color test draw attachment"),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let draw_view = draw_texture.create_view(&wgpu::TextureViewDescriptor::default());
+            clear_view(
+                host.device(),
+                host.queue(),
+                &draw_view,
+                wgpu::Color {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 1.0,
+                },
+            );
+
+            let mut encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("disabled_layer MSAA edge-color test composite encoder"),
+                    });
+            compositor.composite(
+                host.device(),
+                &mut encoder,
+                host.texture(),
+                &draw_view,
+                None,
+                (0, 0, size, size),
+            );
+            host.queue().submit(Some(encoder.finish()));
+
+            // Read back immediately — no later draw overwrites anything,
+            // unlike the sample-preservation test above.
+            let after = resolve_and_read(host.device(), host.queue(), &draw_view, format, size);
+
+            let expected = 185i32;
+            let tolerance = 6i32;
+            for (channel, name) in [(after[0], "R"), (after[1], "G"), (after[2], "B")] {
+                let diff = (channel as i32 - expected).abs();
+                assert!(
+                    diff <= tolerance,
+                    "{name} channel {channel} should land within {tolerance} of the \
+                     round-8 hand-derived value {expected} for a 2-of-4-samples-\
+                     covered opaque black edge over white — got {after:?}. The \
+                     pre-round-8 formula (dimming each sample before the \
+                     hardware's own linear resolve) would instead land near 155, \
+                     clearly outside this tolerance."
+                );
+            }
+            assert_eq!(after[3], 255, "the composite's own alpha must be opaque");
+        }
+
         /// #533 review round 5 (Finding 3): every scratch texture starts
         /// out unallocated, and only the pair matching `sample_count`
         /// (never both) exists after the matching `ensure_*` call — the
@@ -2522,7 +2647,7 @@ fn fs_solid_color() -> @location(0) vec4<f32> {{
             queue.submit(Some(encoder.finish()));
         }
 
-        /// #533 review round 5, Finding 2: the core regression this round's
+        /// #533 review round 5, Finding 2: the core regression that round's
         /// review caught — the MSAA composite used to read each layer
         /// sample individually but still blend it against the pixel's
         /// *resolved* (averaged) backdrop, losing genuine per-sample
@@ -2534,29 +2659,49 @@ fn fs_solid_color() -> @location(0) vec4<f32> {{
         /// [`draw_sample_pattern`] gives a 4x MSAA attachment with a known,
         /// *uniform* per-sample split (even samples solid red, odd solid
         /// blue) to stand in for that rotated-edge case — a deliberately
-        /// *opaque* white layer (not a translucent one) is used so the
-        /// backdrop enters the composite formula only through the final
-        /// 50% group-opacity mix, never the first (`enabled_lin`) step,
-        /// keeping the hand-derivation in one place. Hand-derived per the
-        /// same two-step `composite_sample` formula `disabled_layer_1x.wgsl`/
-        /// `disabled_layer_msaa.wgsl` document:
+        /// *opaque* white layer (not a translucent one), covering every
+        /// sample identically (no widget-edge coverage variation at all;
+        /// `composite_preserves_msaa_samples_at_partial_layer_coverage`
+        /// covers that separately), is used so the backdrop enters the
+        /// composite formula only through the final 50% mix, never the
+        /// first (`enabled_lin`) step, keeping the hand-derivation in one
+        /// place.
         ///
-        /// - Per-sample-correct: a red sample composites to
-        ///   `srgb_to_linear(mix(linear_to_srgb((1,0,0)), linear_to_srgb((1,1,1)), 0.5))`
-        ///   ≈ `(1.0, 0.214, 0.214)`; a blue sample, symmetrically, ≈
-        ///   `(0.214, 0.214, 1.0)`. The resolve then averages those two
-        ///   *already-composited* linear values (2 of each, 4x MSAA) ≈
-        ///   `(0.607, 0.214, 0.607)` → bytes ≈ `(155, 55, 155)`.
-        /// - Resolved-then-composited (the bug): the backdrop resolves
-        ///   *first* to one averaged red/blue color ≈ `(0.5, 0, 0.5)`, then
-        ///   every sample composites against that *same* single value ≈
-        ///   `(0.726, 0.214, 0.726)` → bytes ≈ `(185, 55, 185)` — uniform
-        ///   across every sample, so the resolve changes nothing further.
+        /// #533 review round 8 changed this test's own expected numbers —
+        /// not by weakening what this test checks, but because round 8
+        /// proved the number this test used to pin was itself wrong. Every
+        /// sample here is covered identically (no AA edge from the
+        /// widget's own geometry), so `fs_composite_msaa`'s own per-channel
+        /// `k` (see its doc) is applied uniformly to every sample, and
+        /// averaging a `mix` at one fixed `k` over several per-sample
+        /// `(backdrop, enabled)` pairs is *algebraically identical* to
+        /// resolving the backdrop first and mixing once — this is forced by
+        /// linearity of averaging, not a choice this fix makes. What this
+        /// test's old doc called "the bug" (resolve-then-composite) is
+        /// exactly the single correct CSS group-opacity answer once every
+        /// sample's own enabled appearance already agrees — CSS `opacity`
+        /// has no sub-pixel concept, so there is exactly one real backdrop
+        /// to blend 50% toward at this one logical pixel, and it must be
+        /// the backdrop's own real average, not an arbitrary per-sample
+        /// split that a flat material's own opacity happens to be blind to
+        /// anyway. Round 5's real finding — a widget whose *own* coverage
+        /// also varies sample-to-sample at the same pixel the backdrop
+        /// diverges at — is still fixed and still covered: see the new
+        /// `composite_resolves_the_correct_dimmed_color_at_a_partially_covered_msaa_edge`
+        /// test below, whose backdrop is uniform but whose *layer* coverage
+        /// is partial, and whose covered samples still each mix against
+        /// their own real per-sample backdrop (`fs_composite_msaa`'s own
+        /// `this_backdrop`, not the averaged `resolved_backdrop`) — not a
+        /// case this test's own uniform-coverage setup can exercise at all.
         ///
-        /// ≈30 bytes apart on R/B — comfortably outside this test's
-        /// tolerance either way, so a regression back to the resolved-
-        /// backdrop formula is unambiguously caught, not just "close
-        /// enough to maybe pass".
+        /// Hand-derived against `fs_composite_msaa`'s round 8 formula: `rb
+        /// = avg(backdrop) = (0.5, 0, 0.5)` (2 red + 2 blue); `re =
+        /// avg(enabled) = (1, 1, 1)` (opaque white, every sample, backdrop-
+        /// independent). `css_target = srgb_to_linear(mix(srgb(rb),
+        /// srgb(re), 0.5))` ≈ `(0.725, 0.214, 0.725)` on R/B (the G channel
+        /// has no real divergence at all — both red `(1,0,0)` and blue
+        /// `(0,0,1)` have `g = 0` — so it is identical to the pre-round-8
+        /// value there). Resolved bytes ≈ `(185, 55, 185)`.
         #[test]
         fn composite_preserves_the_backdrops_own_per_sample_divergence_under_msaa() {
             let size = 32u32;
@@ -2606,7 +2751,7 @@ fn fs_solid_color() -> @location(0) vec4<f32> {{
 
             let after = resolve_and_read(host.device(), host.queue(), &draw_view, format, size);
 
-            let expected = [155i32, 55i32, 155i32];
+            let expected = [185i32, 55i32, 185i32];
             let tolerance = 12i32;
             for (channel, (got, name)) in [after[0], after[1], after[2]]
                 .into_iter()
@@ -2617,10 +2762,10 @@ fn fs_solid_color() -> @location(0) vec4<f32> {{
                 assert!(
                     diff <= tolerance,
                     "{name} channel {got} should land within {tolerance} of the \
-                     per-sample-correct hand-derived value {} — got {after:?}. A \
-                     composite that resolves the backdrop *before* compositing \
-                     (round 4's residual gap) would instead land near 185 on R/B, \
-                     clearly outside this tolerance.",
+                     round-8 hand-derived value {} — got {after:?}. A composite \
+                     that still mixed each sample individually *before* the \
+                     resolve (the pre-round-8 formula) would instead land near \
+                     155 on R/B, clearly outside this tolerance.",
                     expected[channel]
                 );
             }

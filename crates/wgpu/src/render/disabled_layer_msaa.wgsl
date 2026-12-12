@@ -108,14 +108,15 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, cutoff);
 }
 
-// Shared group-opacity math — identical to `disabled_layer_1x.wgsl`'s own
-// copy. `fs_composite_1x` (that file) passes the whole resolved pixel;
-// `fs_composite_msaa` (this file) passes one real, untouched MSAA sample.
-// Round 2's fix (#533 review round 2), unchanged since.
-fn composite_sample(layer: vec4<f32>, backdrop_lin: vec3<f32>) -> vec4<f32> {
-    let enabled_lin = layer.rgb + backdrop_lin * (1.0 - layer.a);
-    let mixed_srgb = mix(linear_to_srgb(backdrop_lin), linear_to_srgb(enabled_lin), 0.5);
-    return vec4<f32>(srgb_to_linear(mixed_srgb), 1.0);
+// #533 review round 8: this file no longer shares `disabled_layer_1x.wgsl`'s
+// `composite_sample` (applying its 50%-sRGB group-opacity mix to one sample
+// at a time, before the hardware's own linear-space MSAA resolve) — see
+// `fs_composite_msaa`'s own doc below for why that was wrong, and what
+// replaces it. `disabled_layer_1x.wgsl` still has its own `composite_sample`
+// unchanged: the 1x path never resolves multiple samples, so the ordering
+// problem below cannot arise there.
+fn enabled_lin(layer: vec4<f32>, backdrop_lin: vec3<f32>) -> vec3<f32> {
+    return layer.rgb + backdrop_lin * (1.0 - layer.a);
 }
 
 // #533 review round 5: fills `backdrop_tex_ms` (scissor-local, one sample
@@ -175,9 +176,9 @@ fn fs_copy_backdrop_sample(
 // others — so a `discard` here drops exactly one sample, not the whole
 // pixel, and a write here touches exactly one sample, not every one. No
 // rounding, no coverage-fraction reconstruction, no `sample_mask` output:
-// each sample is treated with precisely its own real stored value, the
-// same `composite_sample` formula `fs_composite_1x` already uses on its one
-// resolved value.
+// each sample is treated with precisely its own real stored value (#533
+// review round 8 changed *what* gets computed from those values — see
+// this function's own doc below — not this per-sample write discipline).
 //
 // #533 review round 5: the backdrop side of this now gets the same
 // treatment — `backdrop_tex_ms` is read per sample too (`coord - origin`
@@ -186,17 +187,115 @@ fn fs_copy_backdrop_sample(
 // away via `textureSample`. See `disabled_layer_1x.wgsl`'s own top doc for
 // why a resolved backdrop under MSAA was a real, reachable bug (a rotated
 // image's edge), not merely a theoretical one.
+//
+// #533 review round 8: round 5's own fix above introduced a *different*
+// bug at a widget's own partially-covered AA edge. `composite_sample`'s
+// 50% group-opacity mix is a *non-linear* operation (it runs in sRGB-
+// encoded space, `disabled_dim`'s own documented, deliberate choice — see
+// `components::button::disabled_dim`/`composite_over`'s own doc), and a
+// non-linear
+// per-sample operation does not commute with the hardware's own MSAA
+// resolve, which always averages the *stored* per-sample values linearly.
+// Applying the mix to each sample individually (what this function used
+// to do, both before and after round 5) and letting the hardware average
+// those *already-mixed* values gives a materially different, and wrong,
+// final color than mixing once, correctly, against the pixel's real
+// coverage-resolved appearance. The review's own worked example: an
+// opaque black edge truly covering 2 of 4 samples over a plain white
+// backdrop. The *real* enabled (non-disabled) look of that edge, resolved
+// correctly, is sRGB ≈188 (a plain 50/50 linear-space coverage average of
+// black and white); the *correct* disabled look folds one more 50% group-
+// opacity step on top of that, toward the backdrop, in sRGB-direct space:
+// `mix(188, 255, 0.5) ≈ 221`. The old per-sample-then-resolve code instead
+// produced ≈204 — not even between the two references above, because
+// averaging two *already sRGB-mixed-then-linearized* values in linear
+// space is not equivalent to mixing once after a correct linear-space
+// coverage resolve.
+//
+// Fixed by computing the exact linear-space blend factor `k` that makes
+// *this* resolve land on the correct value, then writing each covered
+// sample as `mix(backdrop, enabled, k)` — never a single flattened value
+// broadcast to every sample (round 3's own mistake, see this function's
+// own doc above), so round 5's real per-sample backdrop divergence still
+// reaches the output everywhere both the widget's own coverage *and* the
+// backdrop's own content vary together at one pixel. Only where every
+// sample is covered uniformly (no AA edge from the widget's own geometry
+// at all — `composite_preserves_the_backdrops_own_per_sample_divergence_under_msaa`'s
+// own scenario) does this `k`-weighted write provably collapse to the
+// exact same number a flat resolve-then-mix would give: that is not a
+// loss of precision, it is the CSS group-opacity semantic (one logical
+// pixel, one real backdrop to blend 50% toward) being mathematically
+// forced once every sample already carries the same enabled appearance —
+// see that test's own updated doc for the full derivation.
+//
+// Derivation: let `backdrop_lin`/`enabled_lin` be each sample's own real
+// backdrop and (undimmed) enabled-appearance color (`enabled_lin` happens
+// to equal `backdrop_lin` wherever `layer.a == 0`, i.e. every uncovered
+// sample, which this function still never writes at all — see the
+// `discard` below, unchanged from round 4). Let `rb`/`re` be those two
+// values *averaged over every sample this pixel has* (covered and
+// uncovered alike — what the hardware resolve would give for each on its
+// own). The correct CSS value — `css_target` in the code below — is
+// `srgb_to_linear(mix(linear_to_srgb(rb), linear_to_srgb(re), 0.5))`.
+// Choosing `k = (css_target - rb) / (re - rb)` per channel and writing
+// `mix(backdrop_this, enabled_this, k)` to every *covered* sample
+// (discarding every uncovered one, so it keeps its own already-correct
+// `backdrop_this`) makes the hardware's own linear average work out
+// *exactly* to `css_target`: averaging a linear expression (`mix` at a
+// fixed `k`) distributes over the average, so the resolved result is
+// `rb + k*(re - rb) = css_target`, algebraically, for any split of
+// covered/uncovered samples and any per-sample divergence within each
+// group — not just this function's own hand-derivable worked example.
+// `k` is clamped to `[0, 1]` only as floating-point-rounding insurance
+// (it is mathematically already in that range, since `css_target` always
+// lies between `rb` and `re` by construction), and `re == rb` (a
+// vanishing denominator — the widget's own color coincides with its
+// backdrop) falls back to the uncontroversial `k = 0.5`, since
+// `css_target` then also equals `rb` regardless of `k`'s own value.
 @fragment
 fn fs_composite_msaa(
     in: FullscreenVsOut,
     @builtin(sample_index) sample_index: u32,
 ) -> @location(0) vec4<f32> {
     let coord = vec2<i32>(in.pos.xy);
-    let layer = textureLoad(layer_tex_ms, coord, i32(sample_index));
-    if (layer.a <= 0.0) {
+    let origin = vec2<i32>(i32(composite_origin.x), i32(composite_origin.y));
+
+    let this_layer = textureLoad(layer_tex_ms, coord, i32(sample_index));
+    if (this_layer.a <= 0.0) {
         discard;
     }
-    let origin = vec2<i32>(i32(composite_origin.x), i32(composite_origin.y));
-    let backdrop_lin = textureLoad(backdrop_tex_ms, coord - origin, i32(sample_index)).rgb;
-    return composite_sample(layer, backdrop_lin);
+    let this_backdrop = textureLoad(backdrop_tex_ms, coord - origin, i32(sample_index)).rgb;
+
+    // Average every sample's own real backdrop/enabled-appearance pair —
+    // not just this invocation's own `sample_index` — so `k` below is the
+    // same, correct value in every one of this pixel's invocations
+    // (covered or not; only the covered ones ever write it).
+    let sample_total = i32(textureNumSamples(layer_tex_ms));
+    var sum_backdrop = vec3<f32>(0.0);
+    var sum_enabled = vec3<f32>(0.0);
+    for (var s = 0; s < sample_total; s = s + 1) {
+        let l = textureLoad(layer_tex_ms, coord, s);
+        let b = textureLoad(backdrop_tex_ms, coord - origin, s).rgb;
+        sum_backdrop += b;
+        sum_enabled += enabled_lin(l, b);
+    }
+    let sample_total_f = f32(sample_total);
+    let resolved_backdrop = sum_backdrop / sample_total_f;
+    let resolved_enabled = sum_enabled / sample_total_f;
+    let css_target = srgb_to_linear(mix(
+        linear_to_srgb(resolved_backdrop),
+        linear_to_srgb(resolved_enabled),
+        0.5,
+    ));
+    let denom = resolved_enabled - resolved_backdrop;
+    let denom_is_safe = abs(denom) > vec3<f32>(1e-6);
+    let safe_denom = select(vec3<f32>(1.0), denom, denom_is_safe);
+    let k = clamp(
+        select(vec3<f32>(0.5), (css_target - resolved_backdrop) / safe_denom, denom_is_safe),
+        vec3<f32>(0.0),
+        vec3<f32>(1.0),
+    );
+
+    let this_enabled = enabled_lin(this_layer, this_backdrop);
+    return vec4<f32>(mix(this_backdrop, this_enabled, k), 1.0);
 }
