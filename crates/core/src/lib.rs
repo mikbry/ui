@@ -107,7 +107,8 @@ pub mod prelude {
 
     // Animation primitive (#425) — see `animation` module docs.
     pub use crate::animation::{
-        advance, caret_blink, caret_visible, Animation, Easing, CARET_BLINK_HALF_PERIOD_MS,
+        advance, advance_decorative, caret_blink, caret_visible, ease_in_quad, ease_out_quad,
+        linear, reduced_motion, set_reduced_motion, Animation, Easing, CARET_BLINK_HALF_PERIOD_MS,
     };
 
     // Other modules

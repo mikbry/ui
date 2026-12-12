@@ -22,7 +22,7 @@
 //!   to apply the result.
 //! - [`Animation`] / [`advance`] (#425) — a backend-agnostic
 //!   `{duration, oneshot, easing}` state-transition value type plus the
-//!   pure per-tick driver every backend ports its own timers onto, e.g.
+//!   per-tick driver with shared [reduced motion](set_reduced_motion), e.g.
 //!   [`caret_blink`]/[`caret_visible`] for the caret-blink timer #351/#444
 //!   used to hand-roll per backend.
 //! - JSON snapshots (feature `snapshot`) — canonical, key-sorted
@@ -70,7 +70,8 @@ pub mod snapshot;
 
 pub use actions::{ActionId, ActionRegistry, LocalAction, RuntimeCtx, RuntimeSignal};
 pub use animation::{
-    advance, caret_blink, caret_visible, Animation, Easing, CARET_BLINK_HALF_PERIOD_MS,
+    advance, advance_decorative, caret_blink, caret_visible, ease_in_quad, ease_out_quad, linear,
+    reduced_motion, set_reduced_motion, Animation, Easing, CARET_BLINK_HALF_PERIOD_MS,
 };
 pub use diff::{diff_keyed, DiffOp};
 pub use props::{

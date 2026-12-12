@@ -1,4 +1,4 @@
-//! Shared `Animation` value type + pure per-tick driver (#425).
+//! Shared animation timing, easing curves, and reduced-motion preference.
 //!
 //! Before this module, the only animation-capable primitive in the whole
 //! workspace was `mikui-wgpu`'s `DotAnimation` — a closed enum of named,
@@ -74,12 +74,36 @@
 //! (e.g. a button's hover-fade running while a separate field's
 //! focus-ring is also fading) actually lands.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+static REDUCED_MOTION: AtomicBool = AtomicBool::new(false);
+
+/// Set the global preference for shared animations. The next sample uses
+/// the new setting, including for animations already in progress.
+pub fn set_reduced_motion(enabled: bool) {
+    REDUCED_MOTION.store(enabled, Ordering::Relaxed);
+}
+
+/// Whether shared animations currently use reduced motion. Defaults to `false`.
+pub fn reduced_motion() -> bool {
+    REDUCED_MOTION.load(Ordering::Relaxed)
+}
 
 /// Identity easing: `t` passed straight through. [`Animation::new`]'s
 /// default — matches GPUI's own `Animation::new` default.
 pub fn linear(t: f32) -> f32 {
     t
+}
+
+/// Quadratic ease-in. Starts slowly and accelerates toward the destination.
+pub fn ease_in_quad(t: f32) -> f32 {
+    t * t
+}
+
+/// Quadratic ease-out. Starts quickly and slows toward the destination.
+pub fn ease_out_quad(t: f32) -> f32 {
+    t * (2.0 - t)
 }
 
 /// An easing curve: maps a linear `[0, 1]` progress fraction to an eased
@@ -102,7 +126,7 @@ pub struct Animation {
     /// `true`: plays once and then clamps/stays at `1.0`-eased (`advance`
     /// reports `done = true`). `false`: repeats indefinitely, `delta`
     /// wrapping back to `0.0` at every `duration` boundary, and `done` is
-    /// always `false`.
+    /// always `false` when motion is enabled.
     pub oneshot: bool,
     /// The curve applied to the raw `[0, 1]` progress fraction.
     pub easing: Easing,
@@ -134,11 +158,18 @@ impl Animation {
     }
 }
 
-/// The pure per-tick driver (#425): given how long `animation` has been
+/// The per-tick driver: given how long `animation` has been
 /// running (`elapsed`), returns the eased progress value and whether it has
 /// finished.
 ///
-/// A **oneshot** animation's raw delta is `elapsed / duration`, clamped to
+/// With [reduced motion](set_reduced_motion), a oneshot transition returns
+/// `(1.0, true)` and a repeating animation returns `(0.0, true)`, bypassing
+/// easing in both cases. Apply the returned progress even when `done` is
+/// true so functional transitions reach their destination immediately.
+/// Use [`advance_decorative`] for a decorative oneshot with a neutral start.
+///
+/// With motion enabled, a **oneshot** animation's raw delta is
+/// `elapsed / duration`, clamped to
 /// `1.0` once `elapsed >= duration` — `done` flips to `true` at exactly
 /// that point and stays `true` for any larger `elapsed`. A **repeating**
 /// one wraps the raw delta into `[0, 1)` via `elapsed % duration` and never
@@ -154,6 +185,25 @@ impl Animation {
 /// represent e.g. `500_000_000` nanoseconds exactly, but the *ratio* of two
 /// nanosecond counts within one period always fits.
 pub fn advance(elapsed: Duration, animation: &Animation) -> (f32, bool) {
+    if reduced_motion() {
+        return (if animation.oneshot { 1.0 } else { 0.0 }, true);
+    }
+
+    advance_unrestricted(elapsed, animation)
+}
+
+/// Sample a decorative animation. With [reduced motion](set_reduced_motion),
+/// returns the neutral starting progress `(0.0, true)` for any animation.
+/// For example, use a zero offset as the start of a decorative parallax.
+pub fn advance_decorative(elapsed: Duration, animation: &Animation) -> (f32, bool) {
+    if reduced_motion() {
+        return (0.0, true);
+    }
+
+    advance_unrestricted(elapsed, animation)
+}
+
+fn advance_unrestricted(elapsed: Duration, animation: &Animation) -> (f32, bool) {
     if animation.duration.is_zero() {
         return ((animation.easing)(1.0), animation.oneshot);
     }
@@ -212,9 +262,9 @@ pub const FOCUS_RING_FADE_DURATION_MS: u64 = 150;
 /// The canonical text-field focus-ring fade [`Animation`] (#457): a
 /// **oneshot**, linearly-eased transition — unlike [`caret_blink`]'s
 /// repeating boolean square wave, [`focus_ring_fade_progress`]'s returned
-/// delta is a `[0, 1]` mix factor a backend lerps its own idle/focused
-/// chrome colors by (an actual eased color value, not just an on/off
-/// threshold), clamped at `1.0` once [`advance`] reports `done`.
+/// delta is a `[0, 1]` mix factor a backend uses to interpolate its own
+/// idle and focused chrome colors, reaching `1.0` once [`advance`]
+/// reports `done`.
 pub fn focus_ring_fade() -> Animation {
     Animation::new(Duration::from_millis(FOCUS_RING_FADE_DURATION_MS))
 }

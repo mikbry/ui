@@ -1229,6 +1229,9 @@ impl Color {
     /// `t` just extrapolates, matching every other unclamped `f32` input
     /// this crate's geometry/color types accept.
     pub fn lerp(self, other: Color, t: f32) -> Color {
+        if t == 1.0 {
+            return other;
+        }
         Self {
             r: self.r + (other.r - self.r) * t,
             g: self.g + (other.g - self.g) * t,
@@ -1325,11 +1328,10 @@ impl Scene {
         self.push(Primitive::VectorPath(path));
     }
 
-    /// Record a non-`None` animation. Atoms emit at most one instance per
-    /// call; `DotAnimation::None` is a no-op so callers can pass the value
-    /// straight through without an outer match.
+    /// Record a decorative dot animation when motion is enabled.
+    /// `DotAnimation::None` is a no-op.
     pub fn animate(&mut self, instance: DotAnimationInstance) {
-        if matches!(instance.kind, DotAnimation::None) {
+        if matches!(instance.kind, DotAnimation::None) || mikui_runtime::reduced_motion() {
             return;
         }
         self.animations.push(instance);
