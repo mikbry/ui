@@ -72,6 +72,7 @@ mod badge;
 mod breadcrumb;
 mod button;
 mod card;
+mod carousel;
 mod checkbox;
 mod chip_group;
 mod collection;
@@ -115,6 +116,7 @@ pub use alert::{alert, AlertVariant};
 pub use badge::badge;
 pub use breadcrumb::breadcrumb;
 pub use button::{button, button_with, ButtonRegions, MIN_TOUCH_TARGET_PX};
+pub use carousel::{carousel, CarouselControl, CarouselRegions};
 pub use input_otp::{input_otp, SLOT_GAP_PX as INPUT_OTP_SLOT_GAP_PX};
 // Crate-private: `walker::render_text_field` dims its own disabled chrome
 // by this same nominal factor (#245/#270) — unaffected by #506's

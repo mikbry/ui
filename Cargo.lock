@@ -1563,6 +1563,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "carousel-native"
+version = "0.10.0"
+dependencies = [
+ "mikui-core",
+ "mikui-runtime",
+ "mikui-wgpu",
+ "png 0.17.16",
+ "serde_json",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "cast"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
