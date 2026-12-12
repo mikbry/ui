@@ -23,11 +23,22 @@ web-sys = { workspace = true, features = [
     # children against the tree positionally).
     "HtmlCollection",
     "HtmlInputElement",
+    "HtmlTextAreaElement",
     "HtmlButtonElement",
+# `Element::children()`'s return type (#581's `Tabs` panel-visibility
+# walk, `apply_tabs_selection`) — see `render_tabs`'s own doc for why it
+# resolves panel siblings from the live DOM instead of capturing them at
+# construction time.
+"HtmlCollection",
+    # `Element::query_selector_all`'s return type (#581 review round 8's
+    # `panel_has_focusable_content` fix) -- iterates every match rather
+    # than just the first, so each can be checked for a hidden ancestor.
+    "NodeList",
     "HtmlDivElement",
     "HtmlLabelElement",
     "HtmlHeadElement",
     "HtmlSelectElement",
+"HtmlOptionElement",
     "HtmlCanvasElement",
     "Window",
     "Event",

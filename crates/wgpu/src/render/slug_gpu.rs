@@ -615,7 +615,8 @@ fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
                 | RenderCommand::Image(_)
                 | RenderCommand::Shadow(_)
                 | RenderCommand::Clip(_)
-                | RenderCommand::Transform(_) => {
+                | RenderCommand::Transform(_)
+                | RenderCommand::Layer(_) => {
                     panic!("test scene carries only Slug-pipeline primitives");
                 }
             }

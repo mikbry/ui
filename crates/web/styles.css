@@ -396,6 +396,17 @@
     cursor: not-allowed;
   }
 
+  /* `Checkbox` (#581): a native `<input type="checkbox">`, same
+     `accent-color` reasoning as `.toggle-input` above — no hand-painted
+     box/checkmark to theme. */
+  :where(.checkbox) {
+    accent-color: var(--primary, oklch(0.205 0 0));
+  }
+
+  :where(.checkbox:disabled) {
+    cursor: not-allowed;
+  }
+
   /* `Slider`: a native `<input type="range">`, same reasoning as
      `.toggle-input` above — `accent-color` themes the filled track/thumb
      without a hand-painted track/thumb of its own. */
@@ -484,5 +495,185 @@
   :where(.segmented-select-option:disabled) {
     opacity: 0.5;
     pointer-events: auto;
+  }
+
+  /* `RadioGroup` (#581): real `<input type="radio">` elements, same
+     `accent-color` reasoning as `.toggle-input`/`.checkbox` above — no
+     hand-painted dot to theme, unlike `.segmented-select-option`'s plain
+     `<button>`s (which have no native "checked" look of their own). */
+  :where(.radio-group) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  :where(.radio-group-option) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+  }
+
+  :where(.radio-group-option input[type="radio"]) {
+    accent-color: var(--primary, oklch(0.205 0 0));
+  }
+
+  :where(.radio-group-option input[type="radio"]:disabled) {
+    cursor: not-allowed;
+  }
+
+  /* `Textarea` (#581): a real `<textarea>`, same chrome recipe as
+     `.text-field` above (border/radius/focus-ring/disabled-opacity/
+     invalid tokens all reused) — `font-family: inherit` is the one
+     addition, since a bare `<textarea>` defaults to the UA's monospace
+     font while `<input>` already inherits the page font. */
+  :where(.textarea) {
+    background-color: var(--background, oklch(1 0 0));
+    color: var(--foreground, oklch(0.145 0 0));
+    border: 1px solid var(--input, oklch(0.922 0 0));
+    border-radius: var(--radius-md, 8px);
+    padding: 0.5rem 0.75rem;
+    font-family: inherit;
+    font-size: inherit;
+    resize: vertical;
+    opacity: var(--mikui-disabled-opacity, 1);
+    transition: color 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s;
+  }
+
+  :where(.textarea:focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+
+  :where(.textarea:disabled) {
+    --mikui-disabled-opacity: 0.5;
+    pointer-events: auto;
+  }
+
+  /* `Separator` (#581): a single hairline divider, themed with the same
+     `--border` token `.card`/`.scroll-area` already use above. */
+  :where(.separator) {
+    flex-shrink: 0;
+    background-color: var(--border, oklch(0.922 0 0));
+  }
+
+  :where(.separator-horizontal) {
+    width: 100%;
+    height: 1px;
+  }
+
+  :where(.separator-vertical) {
+    width: 1px;
+    height: 100%;
+  }
+
+  /* `Tabs` (#581): mirrors real shadcn/Radix `TabsList`/`TabsTrigger` —
+     a muted track (`bg-muted`) with the active trigger lifted onto
+     `--background` with a shadow, unlike `.segmented-select`'s flat,
+     background-less track (see that rule's own comment for why those
+     two differ: `ToggleGroup`'s recipe, not `Tabs`'). `aria-selected`
+     (not a `data-[state=active]` attribute Radix itself uses, since
+     `render_tabs` already sets the native ARIA state it needs anyway)
+     is what `.tabs-trigger-active` below keys off for the one state this
+     module's hand-rolled DOM glue can't read a CSS `:checked`-style
+     pseudo-class for — same reason `.segmented-select-option[aria-
+     checked="true"]` above exists. */
+  :where(.tabs-list) {
+    display: inline-flex;
+    /* #581: `styles.css` declares "no reset" (this module's header
+       comment) — without `box-sizing: border-box` here, the `padding`
+       below adds *on top of* `height` under the UA default `content-
+       box`, landing at 2.75rem (44px) instead of the intended 2.25rem
+       (36px) `h-9` recipe (same value `.segmented-select-option`'s own
+       comment pins against the real DOM fixture) — `.segmented-select`
+       itself never hits this because it sets `height` only on its
+       *options*, never alongside `padding` on the track itself. */
+    box-sizing: border-box;
+    height: 2.25rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-md, 8px);
+    background-color: var(--muted, oklch(0.97 0 0));
+    padding: 0.25rem;
+  }
+
+  :where(.tabs-trigger) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    border: none;
+    background-color: transparent;
+    color: inherit;
+    border-radius: var(--radius-sm, 6px);
+    padding: 0.125rem 0.75rem;
+    font-size: 0.875rem;
+    line-height: calc(1.25 / 0.875);
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 0.15s, background-color 0.15s, box-shadow 0.15s;
+  }
+
+  :where(.tabs-trigger-active) {
+    background-color: var(--background, oklch(1 0 0));
+    color: var(--foreground, oklch(0.145 0 0));
+    box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  }
+
+  :where(.tabs-trigger:disabled) {
+    opacity: 0.5;
+    pointer-events: auto;
+  }
+
+  /* `Select` (#581): a real `<select>`, same chrome recipe as
+     `.text-field` above (border/radius/focus-ring/disabled-opacity
+     tokens all reused — shadcn's own `select.tsx` trigger shares
+     `input.tsx`'s exact classes) plus `font-family: inherit` for the
+     same reason `.textarea`'s own comment gives: a bare native form
+     control defaults to the UA font, not the page font. No `appearance:
+     none`/custom chevron — the native disclosure triangle is kept
+     rather than reimplemented, matching every other "lean on a native
+     primitive" choice in this file. */
+  :where(.select) {
+    background-color: var(--background, oklch(1 0 0));
+    color: var(--foreground, oklch(0.145 0 0));
+    border: 1px solid var(--input, oklch(0.922 0 0));
+    border-radius: var(--radius-md, 8px);
+    padding: 0.25rem 0.75rem;
+    font-family: inherit;
+    font-size: inherit;
+    opacity: var(--mikui-disabled-opacity, 1);
+    transition: color 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s;
+  }
+
+  :where(.select:focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+
+  :where(.select:disabled) {
+    --mikui-disabled-opacity: 0.5;
+    pointer-events: auto;
+  }
+
+  /* `Tabs`' panels are plain `View`s the bare `hidden` class on
+     their own `class` toggles (`mikui_core::components::tabs::
+     activate_with`'s write path) — `mikui-wgpu`/`mikui-console` both
+     already read `hidden` through `mikui_runtime::style`'s shared
+     `ResolvedStyle.hidden` (`mikui-layout`'s own flex pass excludes a
+     hidden node from measurement there too). This plain-DOM path reads
+     raw class strings straight through (`render_node`'s own doc), so
+     without this rule `hidden` was a no-op here unless the host page
+     happened to separately load a Tailwind build that defines it (as
+     `web-showcase` does, `examples/shadcn-parity`'s `mikui.html` does
+     not) — this is the one general-purpose safety net, not specific to
+     `Tabs`, so any page loading only this stylesheet gets correct
+     panel-hiding (or any other `hidden`-classed node) for free. */
+  :where(.hidden) {
+    display: none;
   }
 }

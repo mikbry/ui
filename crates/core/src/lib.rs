@@ -64,13 +64,15 @@ pub mod platform;
 pub mod state;
 pub mod style;
 pub mod theme;
+pub mod world_anchor;
 
 pub mod prelude {
     // Components (high-level cross-platform components)
     pub use crate::components::{
-        Badge, BadgeSize, BadgeVariant, Button, Card, Component, Image, ImageFit, ImageSource,
-        MenuList, Mikui, ScrollArea, SegmentedSelect, Slider, Table, TableCell, TableRow, Text,
-        TextField, TextureHandle, Toggle, View,
+        Badge, BadgeSize, BadgeVariant, Button, Card, Checkbox, Component, Image, ImageFit,
+        ImageSource, Label, MenuList, Mikui, RadioGroup, ScrollArea, SegmentedSelect,
+        Select as SelectComponent, Separator, SeparatorOrientation, Slider, Table, TableCell,
+        TableRow, Tabs, Text, TextField, Textarea, TextureHandle, Toggle, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half
@@ -79,12 +81,15 @@ pub mod prelude {
 
     // Headless components (logic-only, no rendering)
     pub use crate::headless::{
-        Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant, Combobox,
-        ComboboxBuilder, Dropdown, DropdownBuilder, Focusable, KeyboardInteractable,
-        MenuList as HeadlessMenuList, MenuListBuilder, MenuListItem,
-        SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder, Select, SelectBuilder,
-        Slider as HeadlessSlider, SliderBuilder, Text as HeadlessText, TextAlign, TextBuilder,
-        TextEditState, TextVariant, TextWeight, Toggle as HeadlessToggle, ToggleBuilder,
+        Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant,
+        Checkbox as HeadlessCheckbox, CheckboxBuilder, Combobox, ComboboxBuilder, Dropdown,
+        DropdownBuilder, Focusable, KeyboardInteractable, MenuList as HeadlessMenuList,
+        MenuListBuilder, MenuListItem, RadioGroup as HeadlessRadioGroup, RadioGroupBuilder,
+        SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder, Select,
+        Select as HeadlessSelect, SelectBuilder, Slider as HeadlessSlider, SliderBuilder,
+        Tabs as HeadlessTabs, TabsBuilder, Text as HeadlessText, TextAlign, TextBuilder,
+        TextEditState, TextVariant, TextWeight, TextareaEditState, Toggle as HeadlessToggle,
+        ToggleBuilder,
     };
 
     // Overlay contract (#271) — shared layering/dismissal + anchored
