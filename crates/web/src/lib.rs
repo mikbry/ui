@@ -63,6 +63,7 @@ pub const HIGH_CONTRAST_CSS: &str = include_str!("../high-contrast.css");
 pub const PLAIN_FONT_CSS: &str = include_str!("../plain-font.css");
 
 pub mod app;
+pub mod calendar;
 #[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 pub mod canvas;
 pub mod carousel;

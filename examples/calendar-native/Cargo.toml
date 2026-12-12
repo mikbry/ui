@@ -1,0 +1,26 @@
+[package]
+name = "calendar-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+default-run = "calendar-native"
+
+[features]
+default = ["slug"]
+slug = ["mikui-wgpu/slug"]
+acceptance = ["mikui-wgpu/offscreen", "dep:wgpu", "dep:png"]
+
+[dependencies]
+mikui-core = { path = "../../crates/core" }
+mikui-runtime = { path = "../../crates/runtime" }
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
+serde_json.workspace = true
+winit.workspace = true
+wgpu = { workspace = true, optional = true }
+png = { workspace = true, optional = true }
+
+[[bin]]
+name = "calendar-native-acceptance"
+path = "src/bin/acceptance.rs"
+required-features = ["acceptance"]
