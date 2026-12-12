@@ -68,6 +68,7 @@ pub mod platform;
 pub mod prelude;
 pub mod render;
 pub mod renderer;
+pub mod toast;
 pub mod tooltip;
 pub mod utils;
 
