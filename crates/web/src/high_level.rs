@@ -20,9 +20,9 @@
 //! returned `RuntimeCtx`** — `ActionRegistry::fire` produces `dirty` +
 //! `RuntimeSignal::RequestRedraw` on the way out, and dropping that context
 //! (the round-7 anti-pattern) means the renderer never knows when to
-//! redraw. We mark the tree dirty and emit a debug log per `RequestRedraw`;
-//! full re-render is a Sprint 5+ follow-up (the substrate carries the
-//! signal correctly now).
+//! redraw. Actions propagate the dirty signal; arbitrary captured application
+//! state is not automatically projected into props. [`Mikui::mount`] returns
+//! a retained [`crate::DomMount`] for explicit plain leaf Text updates (#296).
 
 use crate::app::WebApp;
 use crate::render::{render_tree, WebRendererRegistry};
@@ -76,6 +76,13 @@ impl Mikui {
     }
 
     pub fn run(self) -> Result<(), JsValue> {
+        self.mount()?.persist();
+        Ok(())
+    }
+
+    /// Mount with a retained owner for scoped DOM updates and disposal.
+    /// Keep the returned handle alive while the UI is in use.
+    pub fn mount(self) -> Result<crate::DomMount, JsValue> {
         // Clear the loading message
         self.app.borrow().renderer().clear();
 
@@ -85,7 +92,7 @@ impl Mikui {
         let (tree, _registry_unused) = self.core.into_parts();
         let tree_rc = Rc::new(RefCell::new(tree));
 
-        let wrapper = {
+        let (wrapper, text_targets) = crate::live_update::capture_text_targets(&tree_rc, || {
             let tree_ref = tree_rc.borrow();
             render_tree(
                 &tree_ref,
@@ -93,10 +100,12 @@ impl Mikui {
                 &self.registry,
                 "min-h-screen flex flex-col bg-background text-foreground",
                 &tree_rc,
-            )?
-        };
+            )
+        });
+        let mounted = crate::DomMount::new(tree_rc.clone(), wrapper?, text_targets);
+        let wrapper = mounted.root();
 
-        self.app.borrow().renderer().append_child(&wrapper)?;
+        self.app.borrow().renderer().append_child(wrapper)?;
         crate::render::refresh_windowed_collections(&tree_rc)?;
 
         // #581 review round 11: "A panel with visible text and a
@@ -111,8 +120,8 @@ impl Mikui {
         // Right here, immediately after `append_child` above, is the
         // one point in this whole pipeline where `getComputedStyle`
         // can finally resolve every author rule correctly.
-        crate::render::recheck_tabs_panel_focusability_after_mount(&wrapper);
+        crate::render::recheck_tabs_panel_focusability_after_mount(wrapper);
 
-        Ok(())
+        Ok(mounted)
     }
 }

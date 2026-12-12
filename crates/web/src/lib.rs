@@ -59,6 +59,7 @@ pub mod canvas;
 pub mod carousel;
 pub mod components;
 pub mod high_level;
+pub mod live_update;
 pub mod measure;
 // Shared overlay contract (#271) key mapping + sync glue — not one of the
 // five modules above; see this module's own doc for why. Deliberately
@@ -76,6 +77,7 @@ pub mod utils;
 pub use app::WebApp;
 pub use components::{WebButton, WebToggle};
 pub use high_level::Mikui;
+pub use live_update::DomMount;
 // A real `mikui_core::platform::PlatformHost` backed by `navigator.clipboard`
 // / `navigator.share` (#220) — see `platform`'s own module doc. Not part of
 // the "five-module shape" list above: it's a standalone, application-wired
