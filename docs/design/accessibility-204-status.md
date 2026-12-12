@@ -5,8 +5,10 @@ advances the palette row after #707/#729 using `WebApp` and an opt-in CSS recipe
 The audit below is the historical #707 baseline, not the current implementation
 status of that row. The [opt-in DOM plain-font report](../reports/plain-font-204/README.md)
 adds a persisted, reversible decorative-to-body font case after #750.
-Native attachment, native plain-font selection and hardware
-screen-reader acceptance remain open; the DOM result does not close #204.
+The [opt-in native plain-font slice](../reports/native-plain-font-204/README.md)
+adds registered-face selection/restoration for an owned WGPU app.
+Native attachment and hardware screen-reader acceptance remain open; these
+font recipes do not close #204.
 
 ## Decision and baseline
 

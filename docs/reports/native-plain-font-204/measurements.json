@@ -1,0 +1,43 @@
+{
+  "date": "2026-12-12",
+  "base": "fe979a14d19db418cda4053effdc87ae8ee21f46",
+  "cpuEvidence": [
+    "paragraph authored=Rect { origin: Point { x: 16.0, y: 48.0 }, size: Size { width: 272.05, height: 80.0 } } plain=Rect { origin: Point { x: 16.0, y: 48.0 }, size: Size { width: 272.05, height: 100.0 } }",
+    "scale=1: paragraph height 80 -> 100, first action top 172 -> 212; focus=Some(NodeId { index: 7, generation: 0 }); ordinary regular/bold/medium + positioned SFNT/bitmap passed",
+    "paragraph authored=Rect { origin: Point { x: 16.0, y: 48.0 }, size: Size { width: 272.05, height: 80.0 } } plain=Rect { origin: Point { x: 16.0, y: 48.0 }, size: Size { width: 272.05, height: 100.0 } }",
+    "scale=2: paragraph height 80 -> 100, first action top 172 -> 212; focus=Some(NodeId { index: 7, generation: 0 }); ordinary regular/bold/medium + positioned SFNT/bitmap passed",
+    "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 1331 filtered out; finished in 0.02s"
+  ],
+  "metalEvidence": [
+    "real readback adapter: AdapterInfo { name: \"Apple M4 Max\", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }",
+    "Metal scale=1 positioned=false: 13127 changed pixels",
+    "Metal scale=1 positioned=true: 3102 changed pixels",
+    "Metal scale=2 positioned=false: 42028 changed pixels",
+    "Metal scale=2 positioned=true: 9787 changed pixels",
+    "Metal bitmap-only default paints and rejected preference leaves pixels unchanged",
+    "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1345 filtered out; finished in 1.19s"
+  ],
+  "metalChangedPixels": [
+    {
+      "scale": 1,
+      "path": "ordinary",
+      "pixels": 13127
+    },
+    {
+      "scale": 1,
+      "path": "positioned",
+      "pixels": 3102
+    },
+    {
+      "scale": 2,
+      "path": "ordinary",
+      "pixels": 42028
+    },
+    {
+      "scale": 2,
+      "path": "positioned",
+      "pixels": 9787
+    }
+  ],
+  "screenshots": "Idle-focus Metal readback through a persistent EmbeddedRenderer; CPU focus/hit proof is independent."
+}
