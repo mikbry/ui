@@ -1206,14 +1206,8 @@ pub fn walk_app_tree(
     walk_app_tree_inner(tree, registry, options, None, None).map(|(output, _stats)| output)
 }
 
-/// Sibling of [`walk_app_tree`] that also threads an in-progress IME
-/// composition's node + [`crate::text_edit::TextEditState`] through to
-/// [`WgpuRenderCtx::ime_composing`] (#317), so `render_text_field` paints
-/// the composing underline for whichever `TextField` owns it. A new
-/// parameter here, rather than a new [`WalkOptions`] field, specifically
-/// so every existing `WalkOptions { .. }` construction across this
-/// crate, the web canvas backend, and the examples stays untouched —
-/// [`walk_app_tree`] itself keeps passing `None` through unchanged.
+/// Like [`walk_app_tree`], with the active text field's composition state.
+/// The built-in text field renderer uses it to paint the composing underline.
 pub fn walk_app_tree_with_ime_composing(
     tree: &AppTree,
     registry: &WgpuRendererRegistry,
@@ -1552,7 +1546,6 @@ fn walk_app_tree_inner(
             caret_visible: options.caret_visible,
             focus_ring_fade_delta: options.focus_ring_fade_delta,
             blend_space: options.blend_space,
-            ime_composing,
         };
 
         if let Some(root) = tree.get(tree.root()) {
@@ -1590,6 +1583,7 @@ fn walk_app_tree_inner(
                 &mut layouts,
                 cache,
                 &mut stats,
+                ime_composing,
             );
             if has_root_transform {
                 ctx.scene.pop_transform();
@@ -1631,6 +1625,7 @@ fn walk_children(
     layouts: &mut Vec<NodeLayout>,
     mut cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
+    ime_composing: Option<(NodeId, &crate::text_edit::TextEditState)>,
 ) -> Result<(), MikuiError> {
     let mut flow_cursor_y = ctx.cursor_y;
     for child_id in children {
@@ -1671,6 +1666,7 @@ fn walk_children(
             layouts,
             cache.as_deref_mut(),
             stats,
+            ime_composing,
         )?;
         if let Some(r) = rect {
             // Only a node that actually occupies flow space (i.e. has a
@@ -1713,14 +1709,35 @@ fn walk_node_or_cached(
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
+    ime_composing: Option<(NodeId, &crate::text_edit::TextEditState)>,
 ) -> Result<(), MikuiError> {
     let Some(cache) = cache else {
         stats.walked += 1;
-        return walk_node(tree, node, ctx, layout, rect, layouts, None, stats);
+        return walk_node(
+            tree,
+            node,
+            ctx,
+            layout,
+            rect,
+            layouts,
+            None,
+            stats,
+            ime_composing,
+        );
     };
     let (Some(subtree_revision), Some(rect)) = (tree.subtree_revision(node.id), rect) else {
         stats.walked += 1;
-        return walk_node(tree, node, ctx, layout, rect, layouts, Some(cache), stats);
+        return walk_node(
+            tree,
+            node,
+            ctx,
+            layout,
+            rect,
+            layouts,
+            Some(cache),
+            stats,
+            ime_composing,
+        );
     };
 
     let key = CacheKey {
@@ -1759,6 +1776,7 @@ fn walk_node_or_cached(
         layouts,
         Some(cache),
         stats,
+        ime_composing,
     )?;
 
     let subtree_saw_custom = stats.saw_custom;
@@ -1809,6 +1827,7 @@ fn walk_node(
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
+    ime_composing: Option<(NodeId, &crate::text_edit::TextEditState)>,
 ) -> Result<(), MikuiError> {
     let transform = node.transform;
     let has_transform = !transform.is_identity();
@@ -1823,7 +1842,17 @@ fn walk_node(
             opacity: transform.opacity,
         });
     }
-    let result = walk_node_dispatch(tree, node, ctx, layout, rect, layouts, cache, stats);
+    let result = walk_node_dispatch(
+        tree,
+        node,
+        ctx,
+        layout,
+        rect,
+        layouts,
+        cache,
+        stats,
+        ime_composing,
+    );
     if has_transform {
         ctx.scene.pop_transform();
     }
@@ -1840,6 +1869,7 @@ fn walk_node_dispatch(
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
+    ime_composing: Option<(NodeId, &crate::text_edit::TextEditState)>,
 ) -> Result<(), MikuiError> {
     // A built-in leaf/container with no computed rect only happens through
     // the documented RecurseChildren gap (see the module docs) — fall back
@@ -1860,6 +1890,7 @@ fn walk_node_dispatch(
                 layouts,
                 cache,
                 stats,
+                ime_composing,
             )?;
         }
         NodeKind::View(_) => render_view(
@@ -1871,6 +1902,7 @@ fn walk_node_dispatch(
             layouts,
             cache,
             stats,
+            ime_composing,
         )?,
         NodeKind::Card(_) => render_card(
             tree,
@@ -1881,6 +1913,7 @@ fn walk_node_dispatch(
             layouts,
             cache,
             stats,
+            ime_composing,
         )?,
         NodeKind::ScrollArea(_) => render_scroll_area(
             tree,
@@ -1891,6 +1924,7 @@ fn walk_node_dispatch(
             layouts,
             cache,
             stats,
+            ime_composing,
         )?,
         NodeKind::Text(t) => render_text(
             node,
@@ -1922,6 +1956,7 @@ fn walk_node_dispatch(
                 ctx,
                 rect.unwrap_or_else(fallback_rect),
                 layouts,
+                ime_composing,
             )
         }
         NodeKind::Image(img) => {
@@ -1945,6 +1980,7 @@ fn walk_node_dispatch(
                     layouts,
                     cache,
                     stats,
+                    ime_composing,
                 )?;
             }
         }
@@ -2017,6 +2053,7 @@ fn render_view(
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
+    ime_composing: Option<(NodeId, &crate::text_edit::TextEditState)>,
 ) -> Result<(), MikuiError> {
     let style = &node.resolved;
 
@@ -2076,6 +2113,7 @@ fn render_view(
         layouts,
         cache,
         stats,
+        ime_composing,
     )?;
 
     ctx.current_foreground = saved_foreground;
@@ -2207,6 +2245,7 @@ fn render_card(
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
+    ime_composing: Option<(NodeId, &crate::text_edit::TextEditState)>,
 ) -> Result<(), MikuiError> {
     // #415: the semantic `Card` node is shadcn's real `Card` component,
     // which always paints a `shadow-sm`-equivalent shadow — unlike
@@ -2259,6 +2298,7 @@ fn render_card(
         layouts,
         cache,
         stats,
+        ime_composing,
     )?;
 
     ctx.current_foreground = saved_foreground;
@@ -2349,6 +2389,7 @@ fn render_scroll_area(
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
+    ime_composing: Option<(NodeId, &crate::text_edit::TextEditState)>,
 ) -> Result<(), MikuiError> {
     // #328: never cache this subtree, the same way a `Custom` node's
     // output poisons caching (see `walk_node_or_cached`'s doc comment) —
@@ -2450,6 +2491,7 @@ fn render_scroll_area(
         layouts,
         cache,
         stats,
+        ime_composing,
     )?;
     // #513 review follow-up: this subtree's own hard rectangular clip
     // (above) lets a full-width divider hairline — `render_text_borders`'s
@@ -3544,6 +3586,7 @@ fn render_text_field(
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
+    ime_composing: Option<(NodeId, &crate::text_edit::TextEditState)>,
 ) {
     let theme = ctx.theme;
     let focused = !field.disabled && tree.focused_text_field() == Some(node.id);
@@ -3596,7 +3639,7 @@ fn render_text_field(
     // the next real IME event, even though `apply_focused_text_field_ime`
     // itself already knew to drop the stale state at that point —
     // rendering just never asked the same question.
-    let state = match ctx.ime_composing {
+    let state = match ime_composing {
         Some((composing_node, composing_state))
             if focused
                 && composing_node == node.id

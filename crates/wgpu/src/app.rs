@@ -317,164 +317,26 @@ pub struct WgpuApp {
     /// the real `set_ime_allowed(true)` call the new window still needs.
     #[cfg(not(target_arch = "wasm32"))]
     ime_allowed: bool,
-    /// The `TextField` [`WgpuApp::resolve_ime_on_focus_change`] or
-    /// [`WgpuApp::cancel_ime_composition_and_reset_native_session`] wants
-    /// IME re-enabled for, as soon as this app's own `disable()` call —
-    /// already issued, synchronously, the moment this was set — has had
-    /// one full event-loop iteration to actually reach the compositor.
-    /// `None` whenever no re-enable is outstanding.
-    ///
-    /// **Supersedes rounds 7/8's time-bounded `ime_stale_guard_until`
-    /// entirely (#317 review round 9, P2).** Round 9's own finding 1
-    /// pointed out that *any* filter applied to events arriving after
-    /// B's IME is already re-enabled — content-based (round 6), a fixed
-    /// window (round 7), a narrower window (round 8) — inherits the same
-    /// two failures: it either drops B's own fresh input (inside the
-    /// window) or lets A's stale tail through (past the deadline,
-    /// worsened by a render stall that delays this app's own processing
-    /// without pausing the OS's). Every version was a guess about how
-    /// long A's stale tail might take, raced against the same wall
-    /// clock B's genuinely fresh input runs on — there is no guess that
-    /// doesn't trade one failure for the other.
-    ///
-    /// **The actual fix is not a better guess, it's not needing one.**
-    /// `winit::event::Ime`'s own doc is explicit: "After receiving
-    /// [`Ime::Disabled`] you won't get any more [`Ime::Preedit`] or
-    /// [`Ime::Commit`] events until the next [`Ime::Enabled`]." So long
-    /// as `WgpuApp::ime_allowed` is `false`, any `Preedit`/`Commit` this
-    /// app still receives is — by that contract — provably stale, not a
-    /// guess bounded by a clock (see the drop check at the top of
-    /// [`WgpuApp::apply_focused_text_field_ime`]). The fix, then, is to
-    /// make that `false` window span long enough for the stale tail to
-    /// actually drain, but *only on platforms where there is actually
-    /// something async to drain* — see [`WgpuApp::ime_disable_is_synchronous`]
-    /// and [`WgpuApp::ime_drain_ticks_remaining`]'s own docs (#317 review
-    /// round 10 reworked round 9's single always-deferred design into
-    /// this platform-conditional one; the mechanics below describe what
-    /// survived unchanged).
-    ///
-    /// **Why this actually satisfies round 9's complaint, not just round
-    /// 8's, on the platforms that still defer.** While `ime_allowed` is
-    /// `false`, B cannot possibly have fresh IME input yet — winit's own
-    /// contract above says so, and B's `KeyboardInput` events (ordinary,
-    /// non-IME keystrokes) are unaffected and still reach
-    /// [`WgpuApp::apply_focused_text_field_key`] the whole time — so
-    /// nothing legitimate is ever dropped *there*. (Round 10, finding 2,
-    /// is the other half of that same sentence: on platforms where
-    /// disabling is synchronous, deferring would have suppressed
-    /// *IME-composed* input too, for no benefit — see
-    /// `ime_disable_is_synchronous`'s own doc.) And because a deferred
-    /// re-enable still rides the event loop's own tick boundaries rather
-    /// than a wall clock, a render stall delays *both* halves of the
-    /// race in lockstep (the compositor dispatch that could deliver a
-    /// stale tail *and* this app's own re-enable), instead of only
-    /// letting more real time pass for the stale side while a clock-based
-    /// deadline kept ticking regardless.
-    ///
-    /// **One residual remains on the platforms that still defer, and is
-    /// precisely a protocol-level one, not an app-processing-time one.**
-    /// winit's Wayland backend (pinned 0.30.13 source,
-    /// `platform_impl/linux/wayland/seat/text_input/mod.rs`,
-    /// `TextInputEvent::Done`'s handler) translates the compositor's
-    /// pending preedit/commit state into public `Ime` events
-    /// unconditionally — it does not itself check
-    /// `WindowState::ime_allowed()` first. The `text-input-v3` protocol's
-    /// own `done` spec permits applying a pending state even when its
-    /// serial doesn't match the input method's most recent request, so a
-    /// commit A's input method issues in response to this app's
-    /// `disable()` can, in principle, still race the eventual `enable()`
-    /// *at the compositor*, landing after this app has already
-    /// re-enabled for B. This is a real gap in winit's Wayland
-    /// implementation against its own `Ime` doc, not a tunable this app
-    /// controls — there is no local wall-clock number that closes it,
-    /// and none is claimed to. What the deferred-enable design removes
-    /// is the *other* failure (dropping B's own fresh input), which is
-    /// the one actually caused by this app's own processing time, not
-    /// the compositor's.
-    /// `a_commit_arriving_after_the_drain_resolves_is_treated_as_fresh_input_for_whichever_field_is_now_focused`
-    /// pins this precisely rather than asserting it away.
-    ///
-    /// **Whether disabling this platform's native IME is itself
-    /// synchronous enough that re-enabling immediately afterward is
-    /// safe** — a plain runtime `bool`, not a `cfg`-gated code path,
-    /// specifically so tests can exercise *both* branches regardless of
-    /// which OS actually runs them (#317 review round 10, findings 1 and
-    /// 2). Initialized from `cfg!(...)` at construction (see the
-    /// constructor) and never touched again outside tests.
-    ///
-    /// **macOS and Windows are `true`, confirmed by reading winit
-    /// 0.30.13's own platform backends.** macOS:
-    /// `platform_impl/macos/view.rs`, `WinitView::set_ime_allowed` clears
-    /// `marked_text` and queues `Ime::Disabled` inline, in the same call
-    /// — no compositor, no second process, nothing outstanding by the
-    /// time the call returns. Windows: `platform_impl/windows/ime.rs`,
-    /// `ImeContext::set_ime_allowed` is a direct `ImmAssociateContextEx`
-    /// call — again a synchronous, in-process Win32 API — and
-    /// `platform_impl/windows/event_loop.rs`'s
-    /// `EventLoopThreadExecutor::execute_in_thread` runs its closure
-    /// inline whenever called from the event-loop thread, which every
-    /// call site in this file is. On both, there is nothing async left
-    /// for a later tick to wait out, so this app's own re-enable must not
-    /// wait either — see the next paragraph for what waiting would cost
-    /// there for no benefit.
-    ///
-    /// **Why deferring unconditionally — round 9's actual design — was
-    /// wrong on these platforms, not just unnecessary (review round 10,
-    /// finding 2).** While `ime_allowed` is `false`, macOS's own
-    /// `keyDown:` (`view.rs`) skips `interpretKeyEvents` entirely and
-    /// queues the raw keystroke as a plain `KeyboardInput` instead — not
-    /// merely delayed, but never routed through IME composition for that
-    /// keystroke at all. A user starting a *new* composition in the
-    /// newly-focused field during a deferred window would get literal
-    /// garbage characters inserted into it, not just a short delay before
-    /// correct ones — the exact class of defect round 9's own
-    /// `ordinary_keystrokes_are_never_dropped_while_the_ime_reenable_is_deferred`
-    /// test checked for and, on these platforms, got backwards.
-    ///
-    /// **Linux (Wayland and X11) are `false`.** Wayland's `disable()`/
-    /// `enable()` are queued requests, only flushed to the compositor at
-    /// the top of the *next* event-loop iteration
-    /// (`platform_impl/linux/wayland/event_loop/mod.rs`) — confirmed
-    /// async, hence the drain this field's own sibling,
-    /// `WgpuApp::ime_drain_ticks_remaining`, exists to wait out. X11's
-    /// `set_ime_allowed` (`platform_impl/linux/x11/window.rs`) sends
-    /// through an `mpsc` channel to the main X11 event-processing loop
-    /// (`event_processor.rs`, drained once per `XEvent`) rather than
-    /// calling a synchronous in-process API directly — not proven
-    /// synchronous the way macOS/Windows are, so it stays in the
-    /// conservative (deferred) group by default rather than being
-    /// assumed safe without the same kind of direct evidence.
+    /// Whether this window uses winit's Wayland backend.
     #[cfg(not(target_arch = "wasm32"))]
-    ime_disable_is_synchronous: bool,
-    /// Ticks left before it's safe to re-enable IME after a real disable
-    /// (#317 review round 10, finding 1) — `0` means safe right now; set
-    /// to `2` by [`WgpuApp::sync_ime_allowed`] on every real
-    /// (diff-checked) disable while [`WgpuApp::ime_disable_is_synchronous`]
-    /// is `false`, decremented by exactly one per
-    /// [`WgpuApp::advance_ime_enable`] call (i.e. once per
-    /// `on_about_to_wait_tick`) — two ticks, not one, for the same
-    /// "`disable()` must flush, *and* one full dispatch cycle must run
-    /// before `enable()` is ever queued" reasoning
-    /// [`WgpuApp::ime_pending_enable`]'s old doc worked out against
-    /// winit's Wayland event-loop source; that reasoning didn't change,
-    /// only which platforms it applies to.
+    ime_is_wayland: bool,
+    /// Best-effort Wayland drain across the disable flush and subsequent dispatch.
+    /// Kept across a blur so that a quick refocus still drops events in that interval.
     ///
-    /// Deliberately **not** keyed to a specific target node the way
-    /// round 9's `ime_pending_enable`/`ime_enable_armed` fields were
-    /// (round 10, finding 1's actual bug): blurring A to focus *nothing*
-    /// reset those fields to `None` outright, on the theory that
-    /// "nothing to re-enable for" meant "nothing left to protect
-    /// against." But the disable blur issues for A is exactly as async
-    /// as any other — a stale tail from A can still be in flight when B
-    /// is focused moments later, and A's own disable may already have
-    /// used up part of its drain by then. Tracking "ticks remaining"
-    /// instead of "a specific pending target" means a blur-then-refocus
-    /// inherits whatever drain A's disable already started, rather than
-    /// resetting to "nothing in flight" just because focus passed
-    /// through `None` on the way — see
-    /// [`WgpuApp::try_enable_ime_for_current_focus`]'s own doc for how
-    /// this plays out, and the round-10 regression test named for this
-    /// exact sequence.
+    /// winit 0.30.13's Wayland `seat/text_input/mod.rs` discards the
+    /// `zwp_text_input_v3.done` serial, and `window/mod.rs::set_ime_allowed`
+    /// queues `Ime::Enabled` locally. Neither this countdown nor `Enabled`
+    /// establishes a compositor or input-method acknowledgement. Once
+    /// re-enabled, a delayed commit and a genuine commit-only input for the
+    /// new field have the same public event representation.
+    ///
+    /// A complete fix needs winit to track the protocol's per-object commit
+    /// counter and the serial at each session boundary. It must reject old
+    /// batches and preserve their session identity through event delivery
+    /// so already queued events cannot cross a focus change. Cursor-area
+    /// and purpose updates also increment the counter within the same
+    /// session. The public Wayland extension exposes neither winit's
+    /// text-input object nor its dispatch queue.
     #[cfg(not(target_arch = "wasm32"))]
     ime_drain_ticks_remaining: u8,
     /// The focused `TextField` an in-progress `winit::event::Ime`
@@ -1069,11 +931,8 @@ impl WgpuApp {
             cmd_held: false,
             #[cfg(not(target_arch = "wasm32"))]
             ime_allowed: false,
-            // #317 review round 10: see `WgpuApp::ime_disable_is_synchronous`'s
-            // own doc for exactly which platforms land in which group
-            // and why, sourced from winit 0.30.13 itself.
             #[cfg(not(target_arch = "wasm32"))]
-            ime_disable_is_synchronous: cfg!(any(target_os = "macos", target_os = "windows")),
+            ime_is_wayland: false,
             #[cfg(not(target_arch = "wasm32"))]
             ime_drain_ticks_remaining: 0,
             #[cfg(not(target_arch = "wasm32"))]
@@ -4443,16 +4302,9 @@ impl WgpuApp {
         // see `WgpuApp::resolve_ime_for_current_tree_focus`'s own doc
         // for why every other way focus can change needed this too.
         self.resolve_ime_for_current_tree_focus();
-        // #317 review round 9 (P2): gate on `ime_allowed` itself, not a
-        // guessed time window (see `WgpuApp::ime_disable_is_synchronous`'s
-        // own doc for why rounds 7/8's clock-based guard was replaced
-        // outright).
-        // `winit::event::Ime`'s own doc: no `Preedit`/`Commit` follows a
-        // `Disabled` until the next real `Enabled` — so while this app
-        // hasn't (yet) told winit to re-enable, any `Preedit`/`Commit`
-        // still arriving is provably stale by that contract, not by a
-        // guess. `Enabled`/`Disabled` fall through unaffected; they
-        // never carried text to begin with.
+        // Ignore text events while IME is disallowed. With the public
+        // Wayland API, this cannot identify events from a previous session
+        // once IME is enabled again (see `ime_drain_ticks_remaining`).
         if !self.ime_allowed && matches!(ime, Ime::Preedit(_, _) | Ime::Commit(_)) {
             return false;
         }
@@ -5165,6 +5017,12 @@ impl ApplicationHandler for WgpuApp {
                 return;
             }
         };
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        self.ime_is_wayland = matches!(
+            window.window_handle().map(|handle| handle.as_raw()),
+            Ok(RawWindowHandle::Wayland(_))
+        );
+
         // #555: resolve `System` from the real window's own initial
         // light/dark report before the renderer is constructed, so the
         // `renderer.set_clear_color(self.theme.tokens.surface)` call
@@ -5769,10 +5627,11 @@ impl WgpuApp {
         self.ime_allowed = allowed;
         if !allowed {
             self.ime_cursor_area = None;
-            // #317 review round 10, finding 1: only platforms where
-            // disabling is *not* already synchronous need a drain at
-            // all — see `WgpuApp::ime_disable_is_synchronous`'s own doc.
-            if !self.ime_disable_is_synchronous {
+            // X11 drains both Allow requests together after processing the
+            // current XEvent (winit's x11/event_processor.rs::process_event).
+            // Splitting the pair across ticks leaves XIM filtering off for
+            // intervening keys.
+            if self.ime_is_wayland {
                 self.ime_drain_ticks_remaining = 2;
             }
         }
@@ -5781,25 +5640,9 @@ impl WgpuApp {
         }
     }
 
-    /// Re-enable IME for whatever `TextField` is actually focused right
-    /// now, if any, and if the drain from the last real disable has
-    /// finished (#317 review round 10, finding 1) — the single place
-    /// this app ever calls `sync_ime_allowed(true)`. Deliberately reads
-    /// `AppTree::focused_text_field` fresh each time rather than taking
-    /// a target parameter the way round 9's `arm_ime_enable` did: that
-    /// was exactly what let a blur-then-refocus slip through (see
-    /// [`WgpuApp::ime_drain_ticks_remaining`]'s own doc) — tracking
-    /// "whose turn is it" as separate state from "is the drain done"
-    /// is what let the two fall out of sync.
-    ///
-    /// Called from [`WgpuApp::resolve_ime_on_focus_change`] and
-    /// [`WgpuApp::cancel_ime_composition_and_reset_native_session`]
-    /// immediately after their own `sync_ime_allowed(false)` call — where
-    /// it resolves on the spot whenever the drain is already `0`, either
-    /// because nothing async was actually outstanding or because
-    /// [`WgpuApp::ime_disable_is_synchronous`] skipped arming a drain at
-    /// all — and once per tick from [`WgpuApp::advance_ime_enable`],
-    /// where it resolves once the countdown reaches `0` on its own.
+    /// Enable IME for the current field as soon as the window can request it.
+    /// On Wayland a previous blur may have started a drain before this field
+    /// gained focus. Other backends request the re-enable in the focus handler.
     #[cfg(not(target_arch = "wasm32"))]
     fn try_enable_ime_for_current_focus(&mut self) {
         if self.ime_allowed || self.ime_drain_ticks_remaining > 0 {
@@ -5814,13 +5657,7 @@ impl WgpuApp {
         }
     }
 
-    /// Advance the drain countdown by exactly one tick (#317 review
-    /// round 10, finding 1) — called once per
-    /// [`WgpuApp::on_about_to_wait_tick`]. See
-    /// [`WgpuApp::ime_drain_ticks_remaining`]'s own doc for why two
-    /// ticks, not one, separate a real `disable()` from the matching
-    /// `enable()` on the platforms where this ever runs down from a
-    /// nonzero value at all.
+    /// Let Wayland flush the disable and dispatch once before requesting enable.
     #[cfg(not(target_arch = "wasm32"))]
     fn advance_ime_enable(&mut self) {
         if self.ime_drain_ticks_remaining > 0 {
@@ -5829,63 +5666,9 @@ impl WgpuApp {
         self.try_enable_ime_for_current_focus();
     }
 
-    /// Check whether `AppTree::focused_text_field` has actually changed
-    /// since the last time anything looked (`WgpuApp::ime_focused_node`),
-    /// and if so, resolve IME against it via
-    /// [`WgpuApp::resolve_ime_on_focus_change`] (#317 review round 7,
-    /// P2). Returns the current focused field either way, so a caller
-    /// that also needs it (`WgpuApp::on_about_to_wait_tick`) doesn't have
-    /// to re-query the tree itself.
-    ///
-    /// Called from every place this app's own click/Tab/Escape handling
-    /// can change which `TextField` is focused
-    /// ([`WgpuApp::handle_text_field_focus_click`],
-    /// [`WgpuApp::apply_tab_press`],
-    /// [`WgpuApp::blur_focused_text_field`]) — *synchronously*, before
-    /// returning to the event loop — from `on_about_to_wait_tick` itself
-    /// as a catch-all for any other way focus can change, and —
-    /// adversarial self-review on top of the round-7 report itself —
-    /// from the very top of
-    /// [`WgpuApp::apply_focused_text_field_ime`], before it reads
-    /// `WgpuApp::ime_composing` at all. That last call is what actually
-    /// makes the guarantee unconditional rather than "unconditional for
-    /// the three handlers this app happens to have": tree focus can also
-    /// change through paths none of those three cover at all — an FFI/
-    /// embedder `set_focus`, a focused node silently removed and
-    /// `AppTree::focused_text_field` falling back on its own, a
-    /// `try_rebuild_scene_from_tree` discovering the focused node no
-    /// longer exists — and for every one of those, `on_about_to_wait_tick`
-    /// used to be the *only* resolver, leaving exactly the click/Tab gap
-    /// round 7's P2 reported open for them too. Calling it again here
-    /// is never redundant work in the way calling it from the tick right
-    /// after one of the three handlers is: [`WgpuApp::ime_focused_node`]'s
-    /// own diff-check (unchanged) makes every call a no-op whenever
-    /// nothing has actually changed since the last one, from *any*
-    /// caller, so stacking a fourth call site costs nothing on the
-    /// common path and closes the gap on every uncommon one.
-    ///
-    /// Without any of these calls, a real, perfectly legitimate
-    /// `Ime::Preedit("")` + `Ime::Commit` pair for the field that just
-    /// lost focus (winit sends exactly this pair on *every* commit, not
-    /// only a cancelled one — see `ime_composing`'s own doc) could land
-    /// in the gap between the focus actually changing and whichever
-    /// resolver runs next: the empty `Preedit` resolves through
-    /// `apply_focused_text_field_ime`'s own `reused` snapshot (still
-    /// pinned to the old field via `ime_composing`, unaffected by the
-    /// tree's focus having already moved on) and clears `ime_composing`
-    /// as part of its own cancel-or-make-way handling, but the following
-    /// `Commit` then has nothing left to pin it to the old field with —
-    /// `apply_focused_text_field_ime`'s own "no stored node -> whatever's
-    /// currently focused" fallback picks up the *new* field instead,
-    /// inserting what was meant for the old one there, possibly
-    /// replacing its selection. Resolving before any IME event can read
-    /// `ime_composing` closes that window entirely: by the time any such
-    /// pair is actually matched against a node,
-    /// `resolve_ime_on_focus_change` has already either finalized the
-    /// old field's composition (so `ime_composing` no longer names it at
-    /// all, and the stale-event guard drops the pair outright) or left
-    /// it alone (if focus didn't actually move away from the composing
-    /// field).
+    /// Synchronize IME with the tree before handling input or updating the caret.
+    /// Click, Tab, and Escape call this directly. The IME event handler and idle
+    /// tick also call it to catch programmatic focus changes.
     #[cfg(not(target_arch = "wasm32"))]
     fn resolve_ime_for_current_tree_focus(&mut self) -> Option<NodeId> {
         let focused_node = self
@@ -5899,54 +5682,8 @@ impl WgpuApp {
         focused_node
     }
 
-    /// React to `AppTree::focused_text_field` actually changing to
-    /// `new_focused` (#317 review follow-up) — never called except
-    /// through [`WgpuApp::resolve_ime_for_current_tree_focus`], and only
-    /// when it detects a real change.
-    ///
-    /// **Finalize a stranded composition.** If [`WgpuApp::ime_composing`]
-    /// names a node that isn't `new_focused`, that composition's owner
-    /// just lost focus without an `Ime::Disabled` necessarily having
-    /// arrived for it yet (most platforms do send one on blur, but
-    /// nothing here may assume that ordering — see `ime_composing`'s own
-    /// doc). Finalizing it exactly here, proactively, through
-    /// [`WgpuApp::apply_focused_text_field_ime`]'s own `Ime::Disabled`
-    /// arm — which resolves against the *stored* node, not whatever is
-    /// newly focused — is what actually fixes the bug this follow-up
-    /// exists for: without it, a composition started in field A kept
-    /// targeting A (A's `TextEditState` still matched the tree, since
-    /// nothing else had touched it) even after the user clicked straight
-    /// into field B and started composing *there* too, because a plain
-    /// `Some(A) -> Some(B)` focus change never toggles `ime_allowed` at
-    /// all — both ends are "a field is focused" — so no real
-    /// `Ime::Disabled` would reach this app from the OS until something
-    /// later actually turns IME off.
-    ///
-    /// **Force winit to drop its own marked text on a field-to-field
-    /// change.** [`WgpuApp::sync_ime_allowed`]'s diff-check is exactly
-    /// why that same `Some(A) -> Some(B)` transition needs a push here at
-    /// all: toggling allowed off, then re-enabling — immediately on a
-    /// synchronous platform, or once [`WgpuApp::try_enable_ime_for_current_focus`]
-    /// says the drain is done otherwise (a real no-op from this app's
-    /// own perspective either way: both calls change `self.ime_allowed`,
-    /// so neither is skipped) — is what makes the OS IME actually treat
-    /// B as a fresh input instead of carrying over whatever marked-text
-    /// state it still had cached for A. `new_focused.is_none()` disables
-    /// the same way, just with nothing left to re-enable *for* once the
-    /// drain (if any) finishes.
-    ///
-    /// **Disables unconditionally whenever focus actually changes at all
-    /// — including to `None` — and always tries to re-enable right
-    /// after (#317 review round 10 reworked round 8/9's node-keyed
-    /// arming into this, for the reason in the next paragraph).** Never
-    /// gated on whether [`WgpuApp::ime_composing`] was populated (round
-    /// 8, P2, finding 2's own lesson still holds: a commit-only input
-    /// method can deliver a native session's entire output as a bare
-    /// `Ime::Commit` with no visible `Ime::Preedit` ever arriving first,
-    /// so gating on `ime_composing` would miss that session's trailing
-    /// pair entirely) — any real `TextField` focus brings `ime_allowed`
-    /// with it regardless of whether it's visibly composing, so a real
-    /// disable always needs issuing, drain or no drain.
+    /// Cancel the old field's preedit locally and reset the native IME session.
+    /// The reset also applies to commit-only IMEs, which may have no preedit.
     #[cfg(not(target_arch = "wasm32"))]
     fn resolve_ime_on_focus_change(&mut self, new_focused: Option<NodeId>) {
         // Cancels through `WgpuApp::cancel_composing_in_tree` directly,
@@ -5962,13 +5699,6 @@ impl WgpuApp {
         }
         self.sync_ime_allowed(false);
         self.ime_cursor_area = None;
-        // #317 review round 10, finding 1: deliberately unconditional —
-        // a no-op whenever nothing is focused (nothing to re-enable
-        // for) or the drain from a *previous* disable (A's, from a
-        // blur that already happened) hasn't finished yet. See
-        // `WgpuApp::ime_drain_ticks_remaining`'s own doc for exactly
-        // why a blur-then-refocus must inherit that drain rather than
-        // resetting it.
         self.try_enable_ime_for_current_focus();
     }
 
@@ -12751,8 +12481,8 @@ mod tests {
         let mut app = WgpuApp::with_app_tree(core, registry);
         // #317 review round 10: exercise the deferred (non-synchronous)
         // path explicitly, regardless of which OS actually runs this
-        // test — see `WgpuApp::ime_disable_is_synchronous`'s own doc.
-        app.ime_disable_is_synchronous = false;
+        // test — see `WgpuApp::ime_drain_ticks_remaining`.
+        app.ime_is_wayland = true;
         let root = app.core.as_ref().unwrap().borrow().tree().root();
         let (field_a, field_b) = {
             let core_ref = app.core.as_ref().unwrap().borrow();
@@ -12845,7 +12575,7 @@ mod tests {
             .child(mikui_core::components::TextField::new("ab"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
+        app.ime_is_wayland = true;
         let field = text_field_node(&app);
         app.handle_text_field_focus_click(Some(field));
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
@@ -12878,7 +12608,7 @@ mod tests {
             .child(mikui_core::components::TextField::new("ab"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
+        app.ime_is_wayland = true;
         let field = text_field_node(&app);
         app.handle_text_field_focus_click(Some(field));
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
@@ -12949,7 +12679,7 @@ mod tests {
             .child(mikui_core::components::TextField::new("yo"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
+        app.ime_is_wayland = true;
         let root = app.core.as_ref().unwrap().borrow().tree().root();
         let (field_a, field_b) = {
             let core_ref = app.core.as_ref().unwrap().borrow();
@@ -13558,9 +13288,8 @@ mod tests {
     /// why it's exactly two) — rather than the `std::thread::sleep`-free
     /// `checked_sub` backdating round 7/8's time-bounded guard needed; a
     /// tick-based design has nothing to backdate. Callers must have set
-    /// `app.ime_disable_is_synchronous = false` first — on the
-    /// synchronous path the drain never starts counting down in the
-    /// first place, so there is nothing for ticks to resolve.
+    /// `app.ime_is_wayland = true` first. On other backends the drain
+    /// never starts counting down.
     #[cfg(not(target_arch = "wasm32"))]
     fn drain_ime_enable_ticks(app: &mut WgpuApp) {
         app.on_about_to_wait_tick();
@@ -13853,7 +13582,7 @@ mod tests {
             .child(mikui_core::components::TextField::new("yo"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
+        app.ime_is_wayland = true;
         let root = app.core.as_ref().unwrap().borrow().tree().root();
         let (field_a, field_b) = {
             let core_ref = app.core.as_ref().unwrap().borrow();
@@ -13930,7 +13659,7 @@ mod tests {
     /// outright rather than landing anywhere at all. B's own content is
     /// never put at risk, which is what actually matters here. Only
     /// meaningful on a platform where disabling is itself async (see
-    /// `WgpuApp::ime_disable_is_synchronous`'s own doc) — forced
+    /// `WgpuApp::ime_drain_ticks_remaining`'s own doc) — forced
     /// explicitly below regardless of which OS actually runs this test.
     #[test]
     fn a_commit_delivered_right_after_a_focus_changing_click_is_dropped_not_misrouted() {
@@ -13941,8 +13670,8 @@ mod tests {
         let mut app = WgpuApp::with_app_tree(core, registry);
         // #317 review round 10: a late stale commit for A can only
         // actually arrive on a platform where disabling IME is async —
-        // see `WgpuApp::ime_disable_is_synchronous`'s own doc.
-        app.ime_disable_is_synchronous = false;
+        // see `WgpuApp::ime_drain_ticks_remaining`'s own doc.
+        app.ime_is_wayland = true;
         let root = app.core.as_ref().unwrap().borrow().tree().root();
         let (field_a, field_b) = {
             let core_ref = app.core.as_ref().unwrap().borrow();
@@ -13994,7 +13723,7 @@ mod tests {
             .child(mikui_core::components::TextField::new("yo"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
+        app.ime_is_wayland = true;
         let root = app.core.as_ref().unwrap().borrow().tree().root();
         let (field_a, field_b) = {
             let core_ref = app.core.as_ref().unwrap().borrow();
@@ -14052,7 +13781,7 @@ mod tests {
             .child(mikui_core::components::TextField::new("yo"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
+        app.ime_is_wayland = true;
         let root = app.core.as_ref().unwrap().borrow().tree().root();
         let (field_a, field_b) = {
             let core_ref = app.core.as_ref().unwrap().borrow();
@@ -14108,7 +13837,7 @@ mod tests {
     /// (`WgpuApp::ime_drain_ticks_remaining`'s own doc) actually needs
     /// before B's IME re-enables, which is why a subsequent commit for B
     /// below is still dropped until the second tick resolves it. Forced
-    /// onto the deferred path explicitly (`WgpuApp::ime_disable_is_synchronous`'s
+    /// onto the deferred path explicitly (`WgpuApp::ime_drain_ticks_remaining`'s
     /// own doc) since that's the only platform group where any of this
     /// drain even runs.
     #[test]
@@ -14118,7 +13847,7 @@ mod tests {
             .child(mikui_core::components::TextField::new("yo"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
+        app.ime_is_wayland = true;
         let root = app.core.as_ref().unwrap().borrow().tree().root();
         let (field_a, field_b) = {
             let core_ref = app.core.as_ref().unwrap().borrow();
@@ -14458,7 +14187,7 @@ mod tests {
             .child(mikui_core::components::TextField::new("ab"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
+        app.ime_is_wayland = true;
         let field = text_field_node(&app);
         app.handle_text_field_focus_click(Some(field));
 
@@ -14539,7 +14268,7 @@ mod tests {
             .child(mikui_core::components::TextField::new("yo"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
+        app.ime_is_wayland = true;
         let root = app.core.as_ref().unwrap().borrow().tree().root();
         let (field_a, field_b) = {
             let core_ref = app.core.as_ref().unwrap().borrow();
@@ -14610,7 +14339,7 @@ mod tests {
     /// disabling is async, in exchange for never dropping input once
     /// IME has genuinely re-enabled; forced onto that path explicitly
     /// since it is the only group that pays it at all (round 10, finding
-    /// 2 — `WgpuApp::ime_disable_is_synchronous`'s own doc).
+    /// 2 — `WgpuApp::ime_drain_ticks_remaining`'s own doc).
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_bare_commit_with_no_trailing_event_is_dropped_until_the_deferred_reenable_resolves() {
@@ -14618,7 +14347,7 @@ mod tests {
             mikui_core::components::Mikui::new().child(mikui_core::components::TextField::new(""));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
+        app.ime_is_wayland = true;
         let field = text_field_node(&app);
         app.handle_text_field_focus_click(Some(field));
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
@@ -14672,7 +14401,7 @@ mod tests {
     /// rerouted to plain `KeyboardInput` *by AppKit itself*, before
     /// winit ever hands it to this app, and lands as literal raw text
     /// instead of a composition. See
-    /// `WgpuApp::ime_disable_is_synchronous`'s own doc for why that
+    /// `WgpuApp::ime_drain_ticks_remaining`'s own doc for why that
     /// platform is in the immediate-re-enable group now specifically to
     /// avoid ever opening this window at all, rather than this app
     /// somehow telling the two kinds of `KeyboardInput` apart after the
@@ -14688,7 +14417,7 @@ mod tests {
             .child(mikui_core::components::TextField::new("yo"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
+        app.ime_is_wayland = true;
         let root = app.core.as_ref().unwrap().borrow().tree().root();
         let (field_a, field_b) = {
             let core_ref = app.core.as_ref().unwrap().borrow();
@@ -14713,50 +14442,6 @@ mod tests {
         );
     }
 
-    /// #317 review round 9/10 (P2): pins the exact tick count
-    /// [`WgpuApp::ime_drain_ticks_remaining`]'s own doc argues for — two
-    /// ticks to count down from, not one, which would resolve the
-    /// re-enable in the same flushed batch as `disable()`, exactly what
-    /// this design exists to avoid. Only meaningful on a platform where
-    /// the drain runs at all, so forced there explicitly.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn the_deferred_reenable_takes_exactly_two_ticks_not_one() {
-        let core = mikui_core::components::Mikui::new()
-            .child(mikui_core::components::TextField::new("ab"))
-            .child(mikui_core::components::TextField::new("yo"));
-        let registry = WgpuRendererRegistry::with_defaults();
-        let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
-        let root = app.core.as_ref().unwrap().borrow().tree().root();
-        let (field_a, field_b) = {
-            let core_ref = app.core.as_ref().unwrap().borrow();
-            let children = &core_ref.tree().get(root).unwrap().children;
-            (children[0], children[1])
-        };
-        app.handle_text_field_focus_click(Some(field_a));
-        app.handle_text_field_focus_click(Some(field_b));
-        assert!(!app.ime_allowed, "sanity: the re-enable starts deferred");
-        assert_eq!(app.ime_drain_ticks_remaining, 2);
-
-        app.on_about_to_wait_tick();
-        assert!(
-            !app.ime_allowed,
-            "the first tick must only count the drain down, not resolve \
-             it — resolving here would flush enable() in the same batch \
-             as disable(), exactly what this design exists to avoid"
-        );
-        assert_eq!(app.ime_drain_ticks_remaining, 1);
-
-        app.on_about_to_wait_tick();
-        assert!(
-            app.ime_allowed,
-            "the second tick must actually resolve the re-enable, once \
-             the drain reaches zero"
-        );
-        assert_eq!(app.ime_drain_ticks_remaining, 0);
-    }
-
     /// #317 review round 8 (P2), finding 2: "a commit-only IME can
     /// bypass the guard altogether. If A has a commit in flight without
     /// a preceding nonempty preedit, switching to B leaves
@@ -14779,7 +14464,7 @@ mod tests {
             .child(mikui_core::components::TextField::new("yo"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
+        app.ime_is_wayland = true;
         let root = app.core.as_ref().unwrap().borrow().tree().root();
         let (field_a, field_b) = {
             let core_ref = app.core.as_ref().unwrap().borrow();
@@ -14878,7 +14563,7 @@ mod tests {
             .child(mikui_core::components::TextField::new("yo"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
+        app.ime_is_wayland = true;
         let root = app.core.as_ref().unwrap().borrow().tree().root();
         let (field_a, field_b) = {
             let core_ref = app.core.as_ref().unwrap().borrow();
@@ -14922,110 +14607,42 @@ mod tests {
         // Once the inherited drain actually finishes, B's own input
         // lands normally.
         drain_ime_enable_ticks(&mut app);
-        assert!(app.apply_focused_text_field_ime(Ime::Commit("z".into())));
-        assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yoz");
+        assert!(!app.apply_focused_text_field_ime(Ime::Enabled));
+        assert!(app.apply_focused_text_field_ime(Ime::Commit("你".into())));
+        assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yo你");
     }
 
-    /// #317 review round 10, finding 2 — confirmed by reading winit
-    /// 0.30.13's own macOS/Windows backends (see
-    /// [`WgpuApp::ime_disable_is_synchronous`]'s own doc for the exact
-    /// source citations): disabling IME on those platforms is already
-    /// synchronous, so round 9's unconditional deferred re-enable bought
-    /// nothing there while actively breaking brand-new IME composition
-    /// attempts during the deferral window (AppKit's `keyDown:` skips
-    /// `interpretKeyEvents` whenever `ime_allowed` is `false`, routing
-    /// the raw keystroke as plain `KeyboardInput` instead). This test
-    /// pins the fix: on that platform group, a field-to-field switch
-    /// re-enables immediately, with zero ticks and zero drain.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn a_synchronous_platform_reenables_immediately_with_no_drain() {
-        let core = mikui_core::components::Mikui::new()
-            .child(mikui_core::components::TextField::new("ab"))
-            .child(mikui_core::components::TextField::new("yo"));
-        let registry = WgpuRendererRegistry::with_defaults();
-        let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = true;
-        let root = app.core.as_ref().unwrap().borrow().tree().root();
-        let (field_a, field_b) = {
-            let core_ref = app.core.as_ref().unwrap().borrow();
-            let children = &core_ref.tree().get(root).unwrap().children;
-            (children[0], children[1])
-        };
-        app.handle_text_field_focus_click(Some(field_a));
-        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+    fn x11_reenables_ime_before_the_next_key_on_a_field_switch() {
+        for blur_first in [false, true] {
+            let core = mikui_core::components::Mikui::new()
+                .child(mikui_core::components::TextField::new("ab"))
+                .child(mikui_core::components::TextField::new("yo"));
+            let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+            let (field_a, field_b) = {
+                let core = app.core.as_ref().unwrap().borrow();
+                let tree = core.tree();
+                let children = &tree.get(tree.root()).unwrap().children;
+                (children[0], children[1])
+            };
+            app.handle_text_field_focus_click(Some(field_a));
+            assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+            if blur_first {
+                assert!(app.blur_focused_text_field());
+                assert!(!app.ime_allowed);
+            }
 
-        app.handle_text_field_focus_click(Some(field_b));
-        assert!(
-            app.ime_allowed,
-            "a synchronous platform's own disable already fully settles \
-             before this call returns, so the matching re-enable has \
-             nothing left to wait for"
-        );
-        assert_eq!(app.ime_drain_ticks_remaining, 0);
+            // Pinned winit consumes the queued Allow requests after this
+            // XEvent, before it filters the next key. No idle tick runs here.
+            app.handle_text_field_focus_click(Some(field_b));
+            assert!(app.ime_allowed);
+            assert_eq!(app.ime_drain_ticks_remaining, 0);
+            assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
 
-        // A brand-new composition for B must work immediately — no
-        // deferral window for it to be misrouted into raw keystrokes
-        // during, on this platform group.
-        assert!(app.apply_focused_text_field_ime(Ime::Preedit("x".into(), Some((1, 1)))));
-        assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yox");
-    }
-
-    /// #317 review round 9/10: the one residual this design does not
-    /// claim to fix, pinned precisely rather than asserted away (review
-    /// round 10's own instruction: "record the choice ... with the
-    /// source citation," not a quiet heuristic). On the deferred
-    /// (non-synchronous) platform group, once the drain actually
-    /// resolves and B is re-enabled, this app has no way left to tell a
-    /// *genuinely new* event for B apart from a *stale* one the
-    /// compositor only now got around to delivering for A's old session
-    /// — `WgpuApp::ime_composing` has long since moved on, and winit's
-    /// own Wayland `TextInputEvent::Done` handler does not itself gate
-    /// on `WindowState::ime_allowed()` before translating pending state
-    /// into a public event (`WgpuApp::ime_drain_ticks_remaining`'s own
-    /// doc has the exact pinned source). This is not a bug this app can
-    /// fix from its own side of winit's public API — see that doc for
-    /// why — so this test documents the actual guarantee (everything
-    /// before the drain resolves is dropped unconditionally) without
-    /// overclaiming anything about what happens after.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn a_commit_arriving_after_the_drain_resolves_is_treated_as_fresh_input_for_whichever_field_is_now_focused(
-    ) {
-        let core = mikui_core::components::Mikui::new()
-            .child(mikui_core::components::TextField::new("ab"))
-            .child(mikui_core::components::TextField::new("yo"));
-        let registry = WgpuRendererRegistry::with_defaults();
-        let mut app = WgpuApp::with_app_tree(core, registry);
-        app.ime_disable_is_synchronous = false;
-        let root = app.core.as_ref().unwrap().borrow().tree().root();
-        let (field_a, field_b) = {
-            let core_ref = app.core.as_ref().unwrap().borrow();
-            let children = &core_ref.tree().get(root).unwrap().children;
-            (children[0], children[1])
-        };
-        app.handle_text_field_focus_click(Some(field_a));
-        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
-        app.handle_text_field_focus_click(Some(field_b));
-
-        // The drain fully resolves — B is now genuinely re-enabled.
-        drain_ime_enable_ticks(&mut app);
-        assert!(app.ime_allowed);
-
-        // A commit this app can no longer distinguish from B's own fresh
-        // input — by construction, not by a missed check — lands in B.
-        // This is the documented residual, not a regression: everything
-        // *before* this point was dropped unconditionally (every other
-        // test in this module proves that half).
-        assert!(app.apply_focused_text_field_ime(Ime::Commit("z".into())));
-        assert_eq!(
-            text_field_value_caret_anchor(&app, field_b).0,
-            "yoz",
-            "once re-enabled, this app treats any Preedit/Commit as \
-             belonging to whichever field is now focused — the gap \
-             winit's own Wayland Done handler leaves open, documented \
-             here rather than silently relied upon"
-        );
+            assert!(app.apply_focused_text_field_ime(Ime::Commit("你".into())));
+            assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yo你");
+        }
     }
 
     /// #317 review round 2 (P2): `render_text_field` must not keep

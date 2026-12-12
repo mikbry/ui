@@ -246,26 +246,6 @@ pub struct WgpuRenderCtx<'a> {
     /// Mirrors [`crate::walker::WalkOptions::focus_ring_fade_delta`]
     /// (#457) — see its doc comment.
     pub focus_ring_fade_delta: f32,
-    /// The focused `TextField` an in-progress IME composition is being
-    /// applied to, plus its exact [`crate::text_edit::TextEditState`]
-    /// (composing range included) (#317) — `render_text_field` paints the
-    /// underline `crate::components::text_field_editable` already draws
-    /// for a composing range when this names the node currently being
-    /// painted, instead of the composing-less `TextEditState` it would
-    /// otherwise rebuild fresh from `mikui_runtime::TextFieldProps`
-    /// (which has no `composing` field of its own to rebuild from — see
-    /// `WgpuApp::ime_composing`'s own doc for why). Threaded as a
-    /// constructor parameter on [`crate::walker::walk_app_tree_with_ime_composing`]/
-    /// [`crate::walker::walk_app_tree_cached_with_ime_composing`] rather
-    /// than a new [`crate::walker::WalkOptions`] field, specifically so
-    /// every existing `WalkOptions { .. }` call site in this crate, the
-    /// web canvas backend, and every example stays untouched (review
-    /// follow-up — minimizing the footprint of a change this narrow
-    /// mattered more than keeping every "mirrors `WalkOptions::foo`"
-    /// field naming convention perfectly uniform). `None` for every
-    /// other node, and for the composing node itself whenever nothing is
-    /// actually composing.
-    pub ime_composing: Option<(NodeId, &'a crate::text_edit::TextEditState)>,
 }
 
 /// Registry of custom-component handlers keyed by `type_name`. Built-in
@@ -1234,7 +1214,6 @@ mod tests {
             slug_font_id: None,
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
-            ime_composing: None,
             blend_space: BlendSpace::Linear,
         };
 
@@ -1315,7 +1294,6 @@ mod tests {
             slug_font_id: None,
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
-            ime_composing: None,
             blend_space: BlendSpace::Linear,
         };
 
@@ -1381,7 +1359,6 @@ mod tests {
             slug_font_id: None,
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
-            ime_composing: None,
             blend_space: BlendSpace::Linear,
         }
     }

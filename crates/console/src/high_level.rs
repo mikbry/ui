@@ -12,7 +12,7 @@ use crossterm::{
 };
 use mikui_core::components::Component;
 use mikui_core::headless::TextEditState;
-use mikui_runtime::{ButtonVariant, ColorRole};
+use mikui_runtime::{ButtonVariant, ColorRole, NodeId, NodeKind, TextFieldProps};
 
 use crate::app::ConsoleApp;
 use crate::components::{
@@ -67,9 +67,8 @@ pub struct Mikui {
     /// (#312's own acceptance criteria allowed it for console specifically,
     /// pending `TextEditState`'s promotion out of `mikui-wgpu`) is gone.
     /// Shift+Left/Right/Home/End now extends a real selection (#317),
-    /// via `KeyEvent::modifiers` threaded into `handle_editing_key` —
-    /// `ConsoleTextField::anchor` round-trips it across keystrokes the
-    /// same way `caret` already did.
+    /// via `KeyEvent::modifiers` threaded into `handle_editing_key`.
+    /// The live tree carries the selection anchor across keystrokes.
     ///
     /// A struct field rather than a local in `run()` (#337 round 3) so
     /// `handle_resize` can clear it from outside the loop body too — see
@@ -395,30 +394,30 @@ impl Mikui {
         self.build_layout();
     }
 
-    /// Apply `edit` to the currently-selected `TextField`'s live
-    /// caret/text state — a `TextEditState` built fresh from the node's
-    /// current `value`/`caret`/`anchor` via `TextEditState::from_parts`,
-    /// the same transient-state pattern `mikui-wgpu`/`mikui-web` already
-    /// drive their own text-field key handling through (#449) — then
-    /// write the result back into the tree via
-    /// `mikui_runtime::AppTree::set_text_field_value` and re-walk. Reading
-    /// `field.anchor` back in (#317, rather than always `None`) is what
-    /// lets a Shift+Left/Right selection survive from one keystroke to
-    /// the next — rebuilding from `None` every time would silently
-    /// collapse it back to no selection on the very next key. A no-op if
-    /// the selection isn't an enabled `TextField` — e.g. a stray character
-    /// key pressed while `editing` is somehow still set but the cursor has
-    /// moved (shouldn't happen since `editing` only ever toggles for the
-    /// selected row, but this stays defensive rather than assuming it).
+    fn text_field(&self, node: NodeId) -> Option<&TextFieldProps> {
+        match &self.core.tree().get(node)?.kind {
+            NodeKind::TextField(field) => Some(field),
+            _ => None,
+        }
+    }
+
+    fn text_field_selection(&self, node: NodeId) -> Option<(usize, usize)> {
+        let field = self.text_field(node)?;
+        let anchor = field.anchor?;
+        let caret = field.caret;
+        (anchor != caret).then(|| (anchor.min(caret), anchor.max(caret)))
+    }
+
+    /// Edit the selected text field using its live text, caret, and selection.
     fn edit_selected_text_field(&mut self, edit: impl FnOnce(&mut TextEditState)) {
         let Some(Selectable::TextField(field)) = self.selectables.get(self.app.selected_index())
         else {
             return;
         };
-        if field.disabled {
-            return;
-        }
         let node = field.node;
+        let Some(field) = self.text_field(node).filter(|field| !field.disabled) else {
+            return;
+        };
         let mut state = TextEditState::from_parts(field.value.clone(), field.caret, field.anchor);
         edit(&mut state);
         self.core.tree_mut().set_text_field_value(
@@ -713,7 +712,9 @@ impl Mikui {
                         // Falls through to the single-segment path below
                         // for every other case (not editing, or editing
                         // with the selection collapsed to a plain caret).
-                        if let Some((start, end)) = is_editing.then(|| field.selection()).flatten()
+                        if let Some((start, end)) = is_editing
+                            .then(|| self.text_field_selection(field.node))
+                            .flatten()
                         {
                             for (col, segment) in
                                 text_field_selection_render_plan(field, start, end, 4)
@@ -2001,14 +2002,14 @@ mod tests {
         let Selectable::TextField(field) = &app.selectables[0] else {
             panic!("expected a TextField selectable")
         };
-        assert_eq!(field.selection(), Some((3, 4)));
+        assert_eq!(app.text_field_selection(field.node), Some((3, 4)));
 
         app.edit_selected_text_field(|state| state.move_left(true));
         let Selectable::TextField(field) = &app.selectables[0] else {
             panic!("expected a TextField selectable")
         };
         assert_eq!(
-            field.selection(),
+            app.text_field_selection(field.node),
             Some((2, 4)),
             "a second extending move must grow the same selection, not \
              start a fresh one from a collapsed caret"
@@ -2030,7 +2031,7 @@ mod tests {
         let Selectable::TextField(field) = &app.selectables[0] else {
             panic!("expected a TextField selectable")
         };
-        assert_eq!(field.selection(), Some((2, 4)));
+        assert_eq!(app.text_field_selection(field.node), Some((2, 4)));
 
         // A plain (non-Shift) Left must collapse the selection to its
         // start, matching `TextEditState::move_left`'s own documented
@@ -2039,7 +2040,7 @@ mod tests {
         let Selectable::TextField(field) = &app.selectables[0] else {
             panic!("expected a TextField selectable")
         };
-        assert_eq!(field.selection(), None);
+        assert_eq!(app.text_field_selection(field.node), None);
         assert_eq!(field.caret, 2);
     }
 
@@ -2063,7 +2064,7 @@ mod tests {
         let Selectable::TextField(field) = &app.selectables[0] else {
             panic!("expected a TextField selectable")
         };
-        assert_eq!(field.selection(), Some((0, 2)));
+        assert_eq!(app.text_field_selection(field.node), Some((0, 2)));
 
         // The anchor stays fixed where the Shift-selection began (2), so
         // continuing to extend with Shift+End moves only the caret end —
@@ -2074,7 +2075,7 @@ mod tests {
         let Selectable::TextField(field) = &app.selectables[0] else {
             panic!("expected a TextField selectable")
         };
-        assert_eq!(field.selection(), Some((2, 4)));
+        assert_eq!(app.text_field_selection(field.node), Some((2, 4)));
     }
 
     /// #317: `Enter` must still commit edit mode even with Shift
@@ -2315,7 +2316,6 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "x".to_string(),
             caret: 1,
-            anchor: None,
             placeholder: String::new(),
             disabled: true,
             invalid: false,
@@ -2335,7 +2335,6 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "x".to_string(),
             caret: 1,
-            anchor: None,
             placeholder: String::new(),
             disabled: false,
             invalid: true,
@@ -2356,7 +2355,6 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: String::new(),
             caret: 0,
-            anchor: None,
             placeholder: "Email".to_string(),
             disabled: false,
             invalid: false,
@@ -2373,7 +2371,6 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "ab".to_string(),
             caret: 2,
-            anchor: None,
             placeholder: String::new(),
             disabled: false,
             invalid: false,
@@ -2394,7 +2391,6 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "ac".to_string(),
             caret: 1,
-            anchor: None,
             placeholder: String::new(),
             disabled: false,
             invalid: false,
@@ -2405,34 +2401,27 @@ mod tests {
         assert_eq!(editing.content(), "[a\u{2588}c]");
     }
 
-    /// #317: `ConsoleTextField::selection` must normalize `anchor`/`caret`
-    /// into `(start, end)` with `start <= end` regardless of which one
-    /// the user dragged from, and collapse to `None` once they coincide —
-    /// mirroring `TextEditState::selection`'s own contract exactly, since
-    /// this projection carries the same shape without a live
-    /// `TextEditState` to ask.
     #[test]
-    fn console_text_field_selection_normalizes_either_direction_and_collapses() {
-        let mut field = crate::components::ConsoleTextField {
-            node: mikui_runtime::NodeId::from_raw(0, 0),
-            value: "abcd".to_string(),
-            caret: 3,
-            anchor: Some(1),
-            placeholder: String::new(),
-            disabled: false,
-            invalid: false,
-            dimmed: false,
-            scroll_area: None,
+    fn console_text_field_selection_reads_the_live_tree() {
+        let mut app = Mikui::new()
+            .expect("init mikui-console")
+            .child(mikui_core::components::TextField::new("abcd"));
+        app.build_layout();
+        let Selectable::TextField(field) = &app.selectables[0] else {
+            panic!("expected a TextField selectable")
         };
-        assert_eq!(field.selection(), Some((1, 3)));
+        let node = field.node;
+        for (caret, anchor) in [(3, 1), (1, 3)] {
+            app.core
+                .tree_mut()
+                .set_text_field_value(node, "abcd", caret, Some(anchor));
+            assert_eq!(app.text_field_selection(node), Some((1, 3)));
+        }
 
-        // Reversed: anchor after caret.
-        field.caret = 1;
-        field.anchor = Some(3);
-        assert_eq!(field.selection(), Some((1, 3)));
-
-        field.anchor = Some(1);
-        assert_eq!(field.selection(), None, "anchor == caret must collapse");
+        app.core
+            .tree_mut()
+            .set_text_field_value(node, "abcd", 1, Some(1));
+        assert_eq!(app.text_field_selection(node), None);
     }
 
     /// #317: `text_field_selection_segments` must slice exactly the
@@ -2445,7 +2434,6 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "abcd".to_string(),
             caret: 1,
-            anchor: Some(3),
             placeholder: String::new(),
             disabled: false,
             invalid: false,
@@ -2467,7 +2455,6 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "abcd".to_string(),
             caret: 0,
-            anchor: Some(4),
             placeholder: String::new(),
             disabled: false,
             invalid: true,
@@ -2492,7 +2479,6 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "你a".to_string(),
             caret: 0,
-            anchor: Some(3),
             placeholder: String::new(),
             disabled: false,
             invalid: false,
@@ -2500,7 +2486,7 @@ mod tests {
             scroll_area: None,
         };
         // "你" is 3 UTF-8 bytes, so the selected range is byte offsets
-        // [0, 3) — exactly the field's own selection() contract.
+        // [0, 3).
         let plan = text_field_selection_render_plan(&field, 0, 3, 4);
 
         assert_eq!(
