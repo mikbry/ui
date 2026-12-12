@@ -43,6 +43,10 @@
 //! out. The quit dialog starts on Cancel. Focusing Quit shows its tooltip.
 //! See `NAVIGATION.md` for the bounded #203 scope and pending hardware checks.
 //!
+//! `cargo run -p host-embed-wgpu --example resolve-compat --locked` runs
+//! the displayless host MSAA resolve/color/target-recreation probe. See
+//! `docs/design/host-embedding-173-audit.md` for its scope and tracker evidence.
+//!
 //! ## Manual profiling
 //!
 //! See [HUD profiling](../PROFILING.md) for the offscreen baseline and reproduction steps.
