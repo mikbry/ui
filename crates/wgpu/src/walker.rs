@@ -1243,8 +1243,8 @@ pub fn walk_app_tree_cached(
     walk_app_tree_cached_with_capabilities(tree, registry, options, cache, false)
 }
 
-/// A live native renderer supports disabled-layer markers. The public walk
-/// entry points emit pre-dimmed primitives for use with any renderer.
+/// A live native renderer can isolate all disabled button chrome. Public
+/// walks use the blend-space-specific fallback in `render_button`.
 pub(crate) fn walk_app_tree_cached_with_capabilities(
     tree: &AppTree,
     registry: &WgpuRendererRegistry,
@@ -3506,12 +3506,10 @@ fn render_button(
     } else {
         (fill, stroke_color)
     };
-    // With transparent chrome beneath the glyphs, the label can use the
-    // same opacity scope as the border and blend against the live framebuffer.
-    // A visible fill uses the CPU fallback to avoid blending the glyphs over
-    // an already dimmed fill.
-    let use_shader_group_opacity_for_label = use_shader_group_opacity && base_fill.a <= 0.0;
-    let text_color = if use_layer || use_shader_group_opacity_for_label {
+    // A transparent fill lets the label blend over the live backdrop. Isolate
+    // the label so overlapping glyph coverage is composited before dimming.
+    let use_label_layer = use_shader_group_opacity && base_fill.a <= 0.0;
+    let text_color = if use_layer || use_label_layer {
         base_label
     } else {
         label_color
@@ -3572,7 +3570,7 @@ fn render_button(
             width: effective_stroke_width,
         }),
     });
-    if use_shader_group_opacity && !use_shader_group_opacity_for_label {
+    if use_shader_group_opacity {
         ctx.scene.pop_transform();
     }
 
@@ -3596,15 +3594,15 @@ fn render_button(
         );
     }
 
+    if use_label_layer {
+        ctx.scene.push_layer(rect.union(label_rect));
+    }
     ctx.scene.text(Text {
         rect: label_rect,
         content: button.label.clone(),
         style: label_style,
     });
-    if use_shader_group_opacity_for_label {
-        ctx.scene.pop_transform();
-    }
-    if use_layer {
+    if use_layer || use_label_layer {
         ctx.scene.pop_layer();
     }
 
@@ -10621,23 +10619,8 @@ mod tests {
         );
     }
 
-    /// #533 review round 10 (Finding 1): a disabled Outline button's label
-    /// must paint *inside* the same `PushTransform` opacity scope as its
-    /// Quad — not on its own, separately CPU-dimmed `label_color` — when
-    /// the Quad's own fill is fully transparent (`Outline`'s light-theme
-    /// idle fill: `input_idle_fill_opacity` is `0.0` there, see
-    /// `theme.rs`'s own light-theme override list). `label_color` bakes
-    /// its dimming against `ctx.current_background`'s own *assumed* flat
-    /// backdrop at CPU time; the Quad's own `use_shader_group_opacity`
-    /// path already avoids exactly that by blending the real, undimmed
-    /// `base_fill`/`base_stroke` against whatever the live framebuffer
-    /// really holds. Painting the label the old way next to a border
-    /// fixed this way reproduces the review's own repro exactly: correct
-    /// border, wrong (CPU-baked-background-colored) label, over any real
-    /// backdrop that isn't `ctx.current_background`.
     #[test]
-    fn disabled_outline_buttons_label_joins_the_shader_group_opacity_scope_when_its_fill_is_transparent(
-    ) {
+    fn disabled_outline_button_isolates_its_label_when_its_fill_is_transparent() {
         let theme = WgpuTheme::light();
         let idle_style = theme.button_style(ThemeButtonVariant::Outline, ButtonSize::Default);
         assert_eq!(
@@ -10673,47 +10656,15 @@ mod tests {
         let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
 
         let primitives = &out.scene.primitives;
-        let push_at = primitives
-            .iter()
-            .position(|p| matches!(p, Primitive::PushTransform(_)))
-            .expect("the fixed gate must emit a PushTransform for a transparent-fill Outline");
-        let pop_at = primitives
+        let border_pop = primitives
             .iter()
             .position(|p| matches!(p, Primitive::PopTransform))
-            .expect("every PushTransform must have a matching PopTransform");
-        assert!(push_at < pop_at);
-
-        let text_style = primitives[push_at + 1..pop_at]
-            .iter()
-            .find_map(|p| match p {
-                Primitive::Text(t) => Some(t.style),
-                _ => None,
-            })
-            .expect(
-                "the label must now paint *inside* the opacity scope when the \
-                 fill is transparent — before this fix it was a separate draw \
-                 entirely outside this span",
-            );
-        assert_eq!(
-            text_style.color, idle_style.idle_label,
-            "inside the fix's own opacity scope, the label must paint the real \
-             *enabled*-look label color (base_label), not the old CPU-pre-dimmed \
-             label_color — the shader's own opacity scaling does the dimming \
-             against whatever the real backdrop actually is"
-        );
-
-        assert!(
-            primitives[..push_at]
-                .iter()
-                .chain(primitives[pop_at + 1..].iter())
-                .find_map(|p| match p {
-                    Primitive::Text(_) => Some(()),
-                    _ => None,
-                })
-                .is_none(),
-            "the label must not *also* appear a second time outside the \
-             opacity scope"
-        );
+            .expect("the border has its own opacity transform");
+        assert!(matches!(
+            &primitives[border_pop + 1..],
+            [Primitive::PushLayer(_), Primitive::Text(text), Primitive::PopLayer]
+                if text.style.color == idle_style.idle_label
+        ));
     }
 
     /// #533 review round 10 (Finding 1), the excluded case: a disabled

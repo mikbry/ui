@@ -151,13 +151,9 @@ pub struct Backdrop {
 /// markers are ordinary `Quad`/`Text`/`VectorPath`/etc. primitives at their
 /// real, *enabled*-looking colors, so they classify, Slug-expand, and
 /// tessellate through every existing path unchanged; only the render
-/// pipeline's own pass target is redirected for that span. Native-only (like
-/// [`Primitive::Backdrop`]'s real blur): [`crate::render::embedded::EmbeddedRenderer`]
-/// has no offscreen-texture/frame-sampling capability to run this with (see
-/// that module's own "What it does not (yet) support" doc), so it treats
-/// both markers as a no-op and draws the primitives between them directly,
-/// at their enabled look, with no dimming applied — callers must not push
-/// this pair for a scene an `EmbeddedRenderer`-backed host will draw.
+/// pipeline's own pass target is redirected for that span. The standalone
+/// renderer supports layers in its linear pipeline. The encoded-UNORM
+/// embedded pipeline blends the premultiplied layer over the live target.
 ///
 /// **Flat and backdrop-free, by contract** (#533 review round 3): a
 /// `PushLayer`/`PopLayer` span must never contain another `PushLayer`

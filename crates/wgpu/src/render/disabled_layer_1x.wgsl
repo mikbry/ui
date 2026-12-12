@@ -127,3 +127,10 @@ fn fs_composite_1x(in: FullscreenVsOut) -> @location(0) vec4<f32> {
     let backdrop_lin = textureSample(backdrop_tex, tex_sampler, in.uv).rgb;
     return composite_sample(layer, backdrop_lin);
 }
+
+// The encoded layer and embedded target already share the CSS blend space.
+// Scaling all premultiplied channels applies group opacity in one blend.
+@fragment
+fn fs_composite_encoded(in: FullscreenVsOut) -> @location(0) vec4<f32> {
+    return textureLoad(layer_tex, vec2<i32>(in.pos.xy), 0) * 0.5;
+}

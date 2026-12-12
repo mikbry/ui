@@ -11,8 +11,8 @@
 //! scene. `EmbeddedRenderer` creates **none** of those. It borrows the host's
 //! `Device` at construction (exactly the `mikui-vector2d-wgpu` precedent — ADR
 //! 0007 — of a GPU-resource crate taking a borrowed device/queue/format
-//! rather than owning or re-deriving them) and, per frame, records its one UI
-//! render pass into the host's own [`wgpu::CommandEncoder`] and
+//! rather than owning or re-deriving them) and, per frame, records its UI
+//! render passes into the host's own [`wgpu::CommandEncoder`] and
 //! [`wgpu::TextureView`] — after the host's 3D scene, before the host
 //! presents. There is one command buffer and one `queue.submit` per frame:
 //! the host's. `EmbeddedRenderer` never calls `submit`, never acquires a
@@ -55,7 +55,9 @@
 //! §"Color space + blending"), because the final surface format is picked by
 //! `Renderer::new` itself. `EmbeddedRenderer` has no such freedom — the
 //! host's target format is whatever the host already uses for its own frame
-//! — so it draws directly into it in one pass.
+//! — so it blends UI directly into that target. An encoded-UNORM disabled
+//! layer first paints its own contents into transparent scratch, then
+//! blends those contents once over the host target.
 //!
 //! `target_format.is_srgb()` alone cannot decide how to draw into it: it only
 //! tells us whether the GPU applies a hardware sRGB encode on write. Formats
@@ -116,7 +118,8 @@ use super::shadow::{
 use super::{
     apply_clip_mask_primitive, apply_clip_primitive, build_clip_mask_bind_group,
     build_clip_mask_bind_group_layout, build_ui_pipeline_clip_masked, empty_clip_mask,
-    gui_vertices, resolved_scissor, ClipMask,
+    gui_vertices, layer_scissor, resolved_scissor, transform_layer_rect, validate_layer_primitives,
+    ClipBox, ClipMask,
 };
 #[cfg(feature = "slug")]
 use super::{scene_slug_glyphs, scene_vector_paths, vector_path_paints};
@@ -252,6 +255,7 @@ pub struct EmbeddedRenderer {
     /// [`crate::walker::WalkOptions::blend_space`], instead of guessing
     /// which space the disabled-dim bake must match.
     color_space: EmbeddedColorSpace,
+    disabled_layer: Option<DisabledLayer>,
     ui_pipeline: wgpu::RenderPipeline,
     /// #511: shared bind-group layout for every clip-masked pipeline's
     /// single fragment-visible uniform buffer — mirrors
@@ -402,6 +406,7 @@ impl EmbeddedRenderer {
         );
         Self {
             color_space,
+            disabled_layer: None,
             ui_pipeline,
             clip_mask_bind_group_layout,
             noop_clip_mask_bind_group,
@@ -554,7 +559,7 @@ impl EmbeddedRenderer {
     ///
     /// A thin wrapper over [`render_into_timed`](Self::render_into_timed)
     /// with no timestamp writes — see that method if the host wants
-    /// `wgpu` GPU-timestamp queries bracketing exactly this pass (#264).
+    /// `wgpu` GPU-timestamp queries bracketing the UI work (#264).
     #[allow(clippy::too_many_arguments)] // every argument is load-bearing, borrowed host state (#234 added `queue`); same escape hatch as `components::dot`/`components::button`.
     pub fn render_into(
         &mut self,
@@ -578,16 +583,9 @@ impl EmbeddedRenderer {
         );
     }
 
-    /// Same as [`render_into`](Self::render_into), with one addition:
-    /// `timestamp_writes`, passed straight through to this method's own UI
-    /// render pass — lets a host bracket exactly this pass with `wgpu`
-    /// timestamp queries (`wgpu::Features::TIMESTAMP_QUERY`), rather than
-    /// approximating it indirectly (#264's motivation; see
-    /// `examples/host-embed-wgpu`'s module doc for the marker-pass
-    /// workaround this replaces, and the real-hardware measurement that
-    /// motivated replacing it — a workaround bracketing an *empty* pass
-    /// around this one could sample before/after this pass's own GPU work
-    /// actually retired, misreporting its cost).
+    /// Same as [`render_into`](Self::render_into), with optional GPU timestamp
+    /// writes at the beginning and end of the UI work. Disabled layers can
+    /// split that work across multiple passes.
     ///
     /// When `timestamp_writes` is `Some`, this method records its pass even
     /// on an empty `scene` (skipping the no-op early return
@@ -737,6 +735,13 @@ impl EmbeddedRenderer {
         // itself still silently skipped.
         let commands = build_render_commands(primitives, classify_primitive);
         let mut lane_draws: Vec<LaneDraw> = Vec::new();
+        let composite_layers = self.color_space == EmbeddedColorSpace::EncodedUnorm
+            && commands
+                .iter()
+                .any(|command| matches!(command, RenderCommand::Layer(_)))
+            && validate_layer_primitives(primitives).is_ok();
+        let mut layers = Vec::new();
+        let mut open_layer = None;
         let mut pending_triangles: Option<Range<usize>> = None;
         // #336: see `super::Renderer::render`'s own `clip_stack` for the
         // invariant this relies on (a `Clip` command never coalesces with
@@ -984,19 +989,6 @@ impl EmbeddedRenderer {
                     }
                 }
                 RenderCommand::Layer(_) => {
-                    // Offscreen-layer compositing (#533) is not wired into
-                    // the embedded path — this renderer has no spare
-                    // offscreen texture/frame-sampling capability to run it
-                    // with (see this module's own "What it does not (yet)
-                    // support" doc, same reasoning as `Backdrop`/`Image`
-                    // just above). Flush any open triangle run (same
-                    // lane-flush invariant as every other arm here) and
-                    // silently skip the marker itself — the primitives
-                    // *between* a `PushLayer`/`PopLayer` pair are ordinary
-                    // `Quad`/`Text`/etc. primitives with their own lanes, so
-                    // they still draw normally here, at their real enabled
-                    // look, with no dimming applied. The public walker entry
-                    // points emit pre-dimmed primitives for this renderer.
                     if let Some(open) = pending_triangles.take() {
                         lane_draws.extend(make_triangles(
                             open,
@@ -1004,6 +996,35 @@ impl EmbeddedRenderer {
                             mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
+                    }
+                    if composite_layers {
+                        use crate::Primitive;
+
+                        for primitive in &primitives[range] {
+                            match primitive {
+                                Primitive::PushLayer(marker) => {
+                                    let rect =
+                                        transform_layer_rect(marker.rect, transform_stack.last());
+                                    let scissor = layer_scissor(
+                                        rect,
+                                        clip_stack.last().copied(),
+                                        device_pixel_ratio,
+                                        device_pixel_ratio_y,
+                                        target_width,
+                                        target_height,
+                                    );
+                                    open_layer = Some((lane_draws.len(), scissor));
+                                }
+                                Primitive::PopLayer => {
+                                    if let Some((start, scissor)) = open_layer.take() {
+                                        if start < lane_draws.len() {
+                                            layers.push((start..lane_draws.len(), scissor));
+                                        }
+                                    }
+                                }
+                                _ => unreachable!("layer lane only contains layer markers"),
+                            }
+                        }
                     }
                 }
             }
@@ -1039,74 +1060,218 @@ impl EmbeddedRenderer {
             return;
         }
 
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("mikui-wgpu Embedded UI Pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        for draw in &lane_draws {
-            // #336: see `super::draw_pass_segment`'s own note — every draw
-            // sets its own scissor rect explicitly, even back to the full
-            // target for an unclipped one, since the state persists across
-            // draws within this one pass.
-            let Some((x, y, width, height)) =
-                resolved_scissor(draw.clip(), target_width, target_height)
-            else {
-                continue;
-            };
-            pass.set_scissor_rect(x, y, width, height);
-            match draw {
-                LaneDraw::Triangles {
-                    buffer,
-                    vertex_count,
-                    mask_bind_group,
-                    ..
-                } => {
-                    pass.set_pipeline(&self.ui_pipeline);
-                    pass.set_bind_group(0, mask_bind_group, &[]);
-                    pass.set_vertex_buffer(0, buffer.slice(..));
-                    pass.draw(0..*vertex_count, 0..1);
-                }
-                #[cfg(feature = "slug")]
-                LaneDraw::Slug(prepared, _, mask_bind_group) => {
-                    self.slug_adapter
-                        .draw_clipped(&mut pass, prepared, mask_bind_group);
-                }
-                LaneDraw::Shadow {
-                    buffer,
-                    vertex_count,
-                    mask_bind_group,
-                    ..
-                } => {
-                    pass.set_pipeline(&self.shadow_pipeline);
-                    pass.set_bind_group(0, mask_bind_group, &[]);
-                    pass.set_vertex_buffer(0, buffer.slice(..));
-                    pass.draw(0..*vertex_count, 0..1);
-                }
-                LaneDraw::Image {
-                    buffer,
-                    bind_group,
-                    mask_bind_group,
-                    ..
-                } => {
-                    pass.set_pipeline(&self.image_pipeline);
-                    pass.set_bind_group(0, bind_group, &[]);
-                    pass.set_bind_group(1, mask_bind_group, &[]);
-                    pass.set_vertex_buffer(0, buffer.slice(..));
-                    pass.draw(0..6, 0..1);
+        if layers.iter().any(|(_, scissor)| scissor.is_some())
+            && self
+                .disabled_layer
+                .as_ref()
+                .is_none_or(|layer| layer.size != target_size)
+        {
+            self.disabled_layer = Some(DisabledLayer::new(device, self.target_format, target_size));
+        }
+        let draw_pass = |encoder: &mut wgpu::CommandEncoder,
+                         view: &wgpu::TextureView,
+                         draws: &[LaneDraw],
+                         load,
+                         timestamp_writes,
+                         composite: Option<(&DisabledLayer, ClipBox)>| {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mikui-wgpu Embedded UI Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if let Some((layer, (x, y, width, height))) = composite {
+                pass.set_scissor_rect(x, y, width, height);
+                pass.set_pipeline(&layer.pipeline);
+                pass.set_bind_group(0, &layer.bind_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            for draw in draws {
+                // #336: see `super::draw_pass_segment`'s own note — every draw
+                // sets its own scissor rect explicitly, even back to the full
+                // target for an unclipped one, since the state persists across
+                // draws within this one pass.
+                let Some((x, y, width, height)) =
+                    resolved_scissor(draw.clip(), target_width, target_height)
+                else {
+                    continue;
+                };
+                pass.set_scissor_rect(x, y, width, height);
+                match draw {
+                    LaneDraw::Triangles {
+                        buffer,
+                        vertex_count,
+                        mask_bind_group,
+                        ..
+                    } => {
+                        pass.set_pipeline(&self.ui_pipeline);
+                        pass.set_bind_group(0, mask_bind_group, &[]);
+                        pass.set_vertex_buffer(0, buffer.slice(..));
+                        pass.draw(0..*vertex_count, 0..1);
+                    }
+                    #[cfg(feature = "slug")]
+                    LaneDraw::Slug(prepared, _, mask_bind_group) => {
+                        self.slug_adapter
+                            .draw_clipped(&mut pass, prepared, mask_bind_group);
+                    }
+                    LaneDraw::Shadow {
+                        buffer,
+                        vertex_count,
+                        mask_bind_group,
+                        ..
+                    } => {
+                        pass.set_pipeline(&self.shadow_pipeline);
+                        pass.set_bind_group(0, mask_bind_group, &[]);
+                        pass.set_vertex_buffer(0, buffer.slice(..));
+                        pass.draw(0..*vertex_count, 0..1);
+                    }
+                    LaneDraw::Image {
+                        buffer,
+                        bind_group,
+                        mask_bind_group,
+                        ..
+                    } => {
+                        pass.set_pipeline(&self.image_pipeline);
+                        pass.set_bind_group(0, bind_group, &[]);
+                        pass.set_bind_group(1, mask_bind_group, &[]);
+                        pass.set_vertex_buffer(0, buffer.slice(..));
+                        pass.draw(0..6, 0..1);
+                    }
                 }
             }
+        };
+
+        // A single scratch target can be reused once each layer has been
+        // blended over all earlier draws in scene order.
+        let mut start = 0;
+        let mut composite = None;
+        let mut timestamp_writes = timestamp_writes;
+        for (range, scissor) in layers {
+            let beginning = timestamp_writes.as_mut().and_then(|writes| {
+                let index = writes.beginning_of_pass_write_index.take()?;
+                Some(wgpu::RenderPassTimestampWrites {
+                    query_set: writes.query_set,
+                    beginning_of_pass_write_index: Some(index),
+                    end_of_pass_write_index: None,
+                })
+            });
+            draw_pass(
+                encoder,
+                view,
+                &lane_draws[start..range.start],
+                wgpu::LoadOp::Load,
+                beginning,
+                composite.take(),
+            );
+            if let Some(scissor) = scissor {
+                let layer = self
+                    .disabled_layer
+                    .as_ref()
+                    .expect("visible layer has scratch storage");
+                draw_pass(
+                    encoder,
+                    &layer.view,
+                    &lane_draws[range.clone()],
+                    wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    None,
+                    None,
+                );
+                composite = Some((layer, scissor));
+            }
+            start = range.end;
+        }
+        draw_pass(
+            encoder,
+            view,
+            &lane_draws[start..],
+            wgpu::LoadOp::Load,
+            timestamp_writes.filter(|writes| {
+                writes.beginning_of_pass_write_index.is_some()
+                    || writes.end_of_pass_write_index.is_some()
+            }),
+            composite,
+        );
+    }
+}
+
+/// Scratch uses the host format so existing draw pipelines can render into
+/// it in the same encoded color space as the live target.
+#[derive(Debug)]
+struct DisabledLayer {
+    size: (u32, u32),
+    view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+    pipeline: wgpu::RenderPipeline,
+}
+
+impl DisabledLayer {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, size: (u32, u32)) -> Self {
+        let view = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("mikui-wgpu Embedded Disabled Layer"),
+                size: wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let shader = device.create_shader_module(wgpu::include_wgsl!("disabled_layer_1x.wgsl"));
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("mikui-wgpu Embedded Disabled Layer Composite"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_fullscreen"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_composite_encoded"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mikui-wgpu Embedded Disabled Layer Bind Group"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+        });
+        Self {
+            size,
+            view,
+            bind_group,
+            pipeline,
         }
     }
 }
@@ -2828,7 +2993,6 @@ mod tests {
 
         #[test]
         fn disabled_outline_label_and_border_blend_over_the_same_live_backdrop() {
-            use crate::components::DISABLED_CSS_ALPHA_FACTOR;
             use crate::walker::{walk_app_tree, WalkOptions};
             use crate::{
                 BlendSpace, Color, CornerRadii, Point, Primitive, Quad, Rect, Size,
@@ -2908,16 +3072,6 @@ mod tests {
                 }
             }
 
-            // Bitmap text draws a translucent halo under each solid cell.
-            // Use the enabled glyph's theme color and scale its paint alpha
-            // before rasterization so both draws contribute to the reference.
-            let mut enabled_at_disabled_alpha = enabled;
-            for primitive in &mut enabled_at_disabled_alpha.primitives {
-                if let Primitive::Text(text) = primitive {
-                    text.style.color = text.style.color.multiply_alpha(DISABLED_CSS_ALPHA_FACTOR);
-                }
-            }
-
             let host = host(size, size);
             let mut embedded = EmbeddedRenderer::new(
                 host.device(),
@@ -2940,10 +3094,15 @@ mod tests {
                 host.read_rgba().expect("readback")
             };
             let background = read(&backdrop);
-            let expected_on_white = read(&enabled_at_disabled_alpha);
+            let white_background = read(&Scene::new(viewport));
+            let enabled_on_white = read(&enabled);
             let disabled_on_white = read(&disabled);
+
             let black_patch = backdrop.primitives[0].clone();
             coverage.primitives.insert(0, black_patch.clone());
+            let mut enabled_on_black = enabled;
+            enabled_on_black.primitives.insert(0, black_patch.clone());
+            let enabled_on_black = read(&enabled_on_black);
             disabled.primitives.insert(0, black_patch);
             let coverage = read(&coverage);
             let actual = read(&disabled);
@@ -2975,17 +3134,22 @@ mod tests {
                 pixel_at(&background, size, glyph_x, glyph_y),
                 [0, 0, 0, 255]
             );
-            assert_close(
-                pixel_at(&actual, size, glyph_x, glyph_y),
-                [0, 0, 0, 255],
-                4,
-                "disabled Outline glyph",
+            let glyph = |rgba: &[u8]| pixel_at(rgba, size, glyph_x, glyph_y);
+            let halfway = |enabled: [u8; 4], backdrop: [u8; 4]| {
+                std::array::from_fn(|channel| {
+                    (u16::from(enabled[channel]) + u16::from(backdrop[channel])).div_ceil(2) as u8
+                })
+            };
+            assert_eq!(glyph(&enabled_on_white), [0, 0, 0, 255]);
+            assert_eq!(
+                glyph(&disabled_on_white),
+                halfway(glyph(&enabled_on_white), glyph(&white_background)),
+                "disabled Outline glyph over white"
             );
-            assert_close(
-                pixel_at(&disabled_on_white, size, glyph_x, glyph_y),
-                pixel_at(&expected_on_white, size, glyph_x, glyph_y),
-                4,
-                "the same disabled glyph over white",
+            assert_eq!(
+                glyph(&actual),
+                halfway(glyph(&enabled_on_black), glyph(&background)),
+                "disabled Outline glyph over black"
             );
         }
     }

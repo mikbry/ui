@@ -94,7 +94,6 @@ use crate::CornerRadii;
 use crate::GuiTriangle;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::Scene;
-#[cfg(not(target_arch = "wasm32"))]
 use mikui_core::error::MikuiError;
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_text::TextSystem;
@@ -2641,7 +2640,6 @@ pub(crate) fn resolved_scissor(
 /// `Some` applies [`Affine2::transform_rect_bounds`] — exact under a pure
 /// scale, the documented axis-aligned-bounding-box fallback under
 /// rotation (a GPU scissor can never itself be rotated).
-#[cfg(not(target_arch = "wasm32"))]
 fn transform_layer_rect(rect: Rect, transform: Option<&crate::types::ActiveTransform>) -> Rect {
     match transform {
         Some(t) => t.affine.transform_rect_bounds(rect),
@@ -2653,7 +2651,6 @@ fn transform_layer_rect(rect: Rect, transform: Option<&crate::types::ActiveTrans
 /// [`crate::types::DisabledLayerMarker`]. Both backdrop variants require
 /// their own composite pass and cannot be drawn into the layer's scratch
 /// target. [`Renderer::render`] validates before acquiring a surface frame.
-#[cfg(not(target_arch = "wasm32"))]
 fn validate_layer_primitives(primitives: &[crate::types::Primitive]) -> Result<(), MikuiError> {
     use crate::types::Primitive;
     let mut open_at: Option<usize> = None;
@@ -2697,7 +2694,6 @@ fn validate_layer_primitives(primitives: &[crate::types::Primitive]) -> Result<(
     Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn layer_scissor(
     rect: Rect,
     clip: ActiveClip,
