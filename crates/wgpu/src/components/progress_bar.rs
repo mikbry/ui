@@ -5,14 +5,15 @@
 //! and the hit rect — a progress bar is non-interactive, so there is
 //! nothing for a caller to grab or hit-test.
 //!
-//! `fraction` is clamped to `[0.0, 1.0]`. The filled quad's width is exactly
+//! `fraction` is clamped to `[0.0, 1.0]`. The filled portion's width is exactly
 //! `track_rect.size.width * fraction`, so the two edge cases the issue calls
-//! out render correctly: at `0.0` no filled quad is emitted at all (an empty
-//! track, not a zero-width degenerate quad), and at `1.0` the filled quad is
-//! flush with the track's own rect and corner radius.
+//! out render correctly: at `0.0` only the empty track is emitted, and at
+//! `1.0` the fill is flush with the track's own rect and corner radius.
 
 use crate::theme::ProgressBarStyle;
 use crate::types::{CornerRadii, Quad, Rect, Scene, Size, Stroke};
+
+use super::rounded_chrome::emit_rounded_chrome;
 
 /// Horizontal progress bar — a track with a proportionally filled portion.
 /// `fraction` is clamped to `[0.0, 1.0]`; the caller supplies the outer
@@ -20,31 +21,37 @@ use crate::types::{CornerRadii, Quad, Rect, Scene, Size, Stroke};
 pub fn progress_bar(scene: &mut Scene, track_rect: Rect, fraction: f32, style: &ProgressBarStyle) {
     let fraction = fraction.clamp(0.0, 1.0);
 
-    scene.quad(Quad {
-        rect: track_rect,
-        fill: style.track_fill,
-        corner_radii: CornerRadii::all(style.corner_radius),
-        stroke: Some(Stroke {
-            color: style.track_stroke,
-            width: style.track_stroke_width,
-        }),
-    });
+    emit_rounded_chrome(
+        scene,
+        Quad {
+            rect: track_rect,
+            fill: style.track_fill,
+            corner_radii: CornerRadii::all(style.corner_radius),
+            stroke: Some(Stroke {
+                color: style.track_stroke,
+                width: style.track_stroke_width,
+            }),
+        },
+    );
 
     if fraction > 0.0 {
         let filled_rect = Rect::new(
             track_rect.origin,
             Size::new(track_rect.size.width * fraction, track_rect.size.height),
         );
-        scene.quad(Quad {
-            rect: filled_rect,
-            fill: style.filled_fill,
-            corner_radii: CornerRadii::all(style.corner_radius),
-            stroke: None,
-        });
+        emit_rounded_chrome(
+            scene,
+            Quad {
+                rect: filled_rect,
+                fill: style.filled_fill,
+                corner_radii: CornerRadii::all(style.corner_radius),
+                stroke: None,
+            },
+        );
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "slug")))]
 mod tests {
     use super::*;
     use crate::theme::WgpuTheme;

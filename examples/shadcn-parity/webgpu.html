@@ -529,9 +529,8 @@
           document.documentElement.dataset.wheelOverScrollAreaPrevented =
             String(!overScrollAreaNotPrevented);
         }
-        // #423/#487/#581: the Keyboard focus button opens the 13-stop
-        // cycle, the ScrollArea is fifth, and the enabled Select ends it.
-        const tabStopCount = 13;
+        // The smoke runner asserts the exact focus order in both directions.
+        const tabStopCount = 19;
         const scrollAreaTabStop = 5;
         const tab = (shift = false) => canvas.dispatchEvent(new KeyboardEvent('keydown', {
           key: 'Tab', shiftKey: shift, bubbles: true, cancelable: true,

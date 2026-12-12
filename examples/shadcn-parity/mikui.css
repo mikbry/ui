@@ -301,6 +301,224 @@
   margin-top: 1.5rem;
 }
 
+/* #582: Alert/Skeleton/Breadcrumb/Avatar/Pagination's own chrome. These
+   are approximate (reasonably close, not a hand-matched-to-shadcn.css
+   formula like .badge.parity-badge's own comment above) since none of
+   these components are in parity-targets.mjs's TARGETS list — pixel
+   parity for this tier is tracked separately by #577, not required by
+   #582. Collapsible/Accordion need no rules here: both are pure
+   composition over View/Button (see mikui_core::components::
+   Collapsible's own doc), and Button is already styled above. */
+
+.alert.parity-alert,
+.alert.parity-alert-destructive {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  padding: 1rem;
+  font-size: var(--text-sm);
+}
+
+.alert-destructive.parity-alert-destructive {
+  border-color: color-mix(in oklab, var(--destructive) 40%, transparent);
+  color: var(--destructive);
+}
+
+.alert-title {
+  font-weight: 500;
+}
+
+.alert-description {
+  color: var(--muted-foreground);
+}
+
+.alert-destructive.parity-alert-destructive .alert-description {
+  color: color-mix(in oklab, var(--destructive) 80%, var(--foreground));
+}
+
+.skeleton.parity-skeleton {
+  display: block;
+  border-radius: var(--radius-md);
+  background-color: var(--muted);
+}
+
+.breadcrumb.parity-breadcrumb .breadcrumb-list {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-sm);
+}
+
+.breadcrumb.parity-breadcrumb .breadcrumb-item {
+  display: flex;
+  align-items: center;
+}
+
+.breadcrumb.parity-breadcrumb .breadcrumb-link {
+  color: var(--muted-foreground);
+  text-decoration: none;
+}
+
+.breadcrumb.parity-breadcrumb .breadcrumb-link:hover {
+  color: var(--foreground);
+}
+
+.breadcrumb.parity-breadcrumb .breadcrumb-page {
+  color: var(--foreground);
+}
+
+.breadcrumb.parity-breadcrumb .breadcrumb-separator {
+  color: var(--muted-foreground);
+}
+
+.parity-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.avatar.parity-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: calc(infinity * 1px);
+  background-color: var(--muted);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.avatar-fallback {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.pagination-ellipsis {
+  color: var(--muted-foreground);
+  padding-inline: 0.25rem;
+}
+
+/* `InputOtp` (#582): a `position: relative` label stacking the real,
+   now-transparent `<input>` directly over the painted slots — the same
+   "native control drives the look, invisibly" trick a styled native
+   `<input type="checkbox">` uses elsewhere, just with `opacity: 0`
+   instead of `appearance: none` since this one still needs its own
+   native text caret for the browser's own focus/selection handling to
+   mean anything. `:focus-within` (not `:focus` on the input itself,
+   which `opacity: 0` would make invisible anyway) rings whichever slot
+   is active. */
+.input-otp {
+  position: relative;
+  display: inline-flex;
+  width: fit-content;
+}
+
+.input-otp-slots {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.input-otp-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  color: var(--foreground);
+}
+
+.input-otp:focus-within .input-otp-slot-active {
+  border-color: var(--ring);
+}
+
+.input-otp-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  caret-color: transparent;
+  border: none;
+  padding: 0;
+}
+
+/* `Command` (#582): approximate, not a pixel-matched `TARGETS` entry
+   (same exemption the rest of this tier has — see the Alert/Skeleton/
+   etc. comment above: not in `parity-targets.mjs`'s `TARGETS` list,
+   pixel parity tracked separately by #577, not required by #582) — a
+   bordered column, the query `<input>` on top, its own `Button` item
+   rows (already styled by their own `.btn`-equivalent classes) stacked
+   underneath. */
+.parity-command {
+  display: flex;
+  flex-direction: column;
+  width: 16rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.command-query {
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 0.5rem 0.75rem;
+  font-size: var(--text-sm);
+  outline: none;
+}
+
+/* #582: the keyboard-only `highlighted` item, toggled by
+   `sync_command_visibility`/`sync_context_menu_visibility` on
+   `ArrowUp`/`ArrowDown` — DOM mode has no pointer-hover-equivalent
+   mechanism of its own to piggyback on (unlike `mikui-wgpu`/
+   `mikui-console`, which paint it for free through
+   `ButtonColorInput::highlighted`/`is_item_highlighted` reusing the same
+   look a real pointer hover/press gets there), so this styles it
+   directly with shadcn's own `accent`/`accent-foreground` pair — the same
+   one its `hover:bg-accent` convention uses elsewhere in this file.
+   Shared verbatim by `Command`'s own item rows and `ContextMenu`'s own
+   (`render_context_menu_trigger`'s doc explains why reusing this one
+   class, rather than a second near-identical rule, is deliberate). */
+.command-item-highlighted {
+  background-color: var(--accent);
+  color: var(--accent-foreground);
+}
+
+/* `ContextMenu` (#582): same "approximate, not a pixel-matched `TARGETS`
+   entry" exemption `Command`'s own `.parity-command` comment above
+   explains. Closed by default — `.context-menu-trigger`'s own look
+   comes from the ordinary `btn btn-ghost` classes `render_context_menu_
+   trigger` already merges in, so only the open content panel's layout
+   needs a rule of its own here. No floating/anchored position (a
+   deliberate #582 scope decision — see `mikui_core::components::
+   ContextMenu`'s own doc): it simply stacks below the trigger in normal
+   flow, like `Command`'s own item rows. */
+.parity-context-menu {
+  display: flex;
+  flex-direction: column;
+  width: 12rem;
+}
+
+.parity-context-menu > div {
+  display: flex;
+  flex-direction: column;
+  margin-top: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
 /* Checkbox/RadioGroup/Separator/Label/Textarea row layout (#581) — same
    relationship as the Badge/Toggle/Slider/SegmentedSelect rows above:
    these are plain row/spacing recipes for this comparison page, not a
