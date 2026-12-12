@@ -38,6 +38,8 @@ const REPORT: &str = include_str!("../../../examples/shadcn-parity/oracle/web-re
 /// the fixed-height box. Theme closures for these rows must return the same
 /// quantity, not a raw padding field.
 const INSET_X: &str = "@inset-x";
+/// Right-hand counterpart of [`INSET_X`] (padding-right + border-right).
+const INSET_X_RIGHT: &str = "@inset-x-right";
 const INSET_Y: &str = "@inset-y";
 /// Effective top-left corner radius: the CSS value scaled/clamped to half the
 /// shorter side (CSS Backgrounds 3 corner-overlap; wgpu clamps the same way),
@@ -236,12 +238,40 @@ fn rendered_label_width(text: &Text) -> f32 {
         .fold(0.0_f32, f32::max)
 }
 
-/// Horizontal inset of a centered button label: half of (laid-out button
-/// width − rendered label width). Uses a long label so the minimum-width
-/// floor never masks the padding.
-fn button_inset_x(t: &WgpuTheme, variant: CoreButtonVariant) -> f32 {
+/// Left and right insets between a painted box and its label's ink, derived
+/// from the emitted label rect, its `align`, and the rendered label width —
+/// independently per side, so moving the label (e.g. Center -> Start) shows
+/// up even when the total unused width is unchanged.
+fn label_insets(
+    quad: mikui_wgpu::types::Rect,
+    text: mikui_wgpu::types::Rect,
+    align: mikui_wgpu::types::TextAlign,
+    label_w: f32,
+) -> (f32, f32) {
+    use mikui_wgpu::types::TextAlign;
+    let free = (text.size.width - label_w).max(0.0);
+    let ink_x = text.origin.x
+        + match align {
+            TextAlign::Start => 0.0,
+            TextAlign::Center => free / 2.0,
+            TextAlign::End => free,
+        };
+    (
+        ink_x - quad.origin.x,
+        (quad.origin.x + quad.size.width) - (ink_x + label_w),
+    )
+}
+
+/// (left, right) horizontal insets of a painted button's label. Uses a long
+/// label so the minimum-width floor never masks the padding.
+fn button_insets(t: &WgpuTheme, variant: CoreButtonVariant) -> (f32, f32) {
     let (q, text) = paint_button_with(t, variant, LONG_LABEL);
-    (q.rect.size.width - rendered_label_width(&text)) / 2.0
+    label_insets(
+        q.rect,
+        text.rect,
+        text.style.align,
+        rendered_label_width(&text),
+    )
 }
 
 /// A painted quad's effective corner radius: clamped to half the *shorter*
@@ -251,6 +281,12 @@ fn painted_effective_radius(q: &Quad) -> f32 {
         q.corner_radii.top_left,
         q.rect.size.width.min(q.rect.size.height),
     )
+}
+
+/// (left, right) ink insets of the default badge's label inside its painted rect.
+fn badge_insets(t: &WgpuTheme) -> (f32, f32) {
+    let (q, x) = paint_badge(t, BadgeVariant::Default);
+    label_insets(q.rect, x.rect, x.style.align, rendered_label_width(&x))
 }
 
 /// Painted effective corner radius of `variant`'s badge.
@@ -283,7 +319,13 @@ const MAPPING: &[Row] = &[
         id: "button-default.inset-x",
         target: "button-default",
         prop: INSET_X,
-        theme: |t| button_inset_x(t, CoreButtonVariant::Primary),
+        theme: |t| button_insets(t, CoreButtonVariant::Primary).0,
+    },
+    Row {
+        id: "button-default.inset-x-right",
+        target: "button-default",
+        prop: INSET_X_RIGHT,
+        theme: |t| button_insets(t, CoreButtonVariant::Primary).1,
     },
     Row {
         id: "button-outline.inset-x",
@@ -291,7 +333,13 @@ const MAPPING: &[Row] = &[
         prop: INSET_X,
         // Layout reserves `button_padding_x` per side for every variant
         // (walker.rs `measure_button`); the outline border is not extra space.
-        theme: |t| button_inset_x(t, CoreButtonVariant::Outline),
+        theme: |t| button_insets(t, CoreButtonVariant::Outline).0,
+    },
+    Row {
+        id: "button-outline.inset-x-right",
+        target: "button-outline",
+        prop: INSET_X_RIGHT,
+        theme: |t| button_insets(t, CoreButtonVariant::Outline).1,
     },
     Row {
         id: "button-outline.border-width",
@@ -410,10 +458,14 @@ const MAPPING: &[Row] = &[
         target: "badge-default",
         prop: INSET_X,
         // Painted label origin relative to the painted badge rect.
-        theme: |t| {
-            let (q, x) = paint_badge(t, BadgeVariant::Default);
-            x.rect.origin.x - q.rect.origin.x
-        },
+        // Left/right ink insets from the emitted label bounds + alignment.
+        theme: |t| badge_insets(t).0,
+    },
+    Row {
+        id: "badge-default.inset-x-right",
+        target: "badge-default",
+        prop: INSET_X_RIGHT,
+        theme: |t| badge_insets(t).1,
     },
     Row {
         id: "badge-default.inset-y",
@@ -446,6 +498,8 @@ struct Gap {
 }
 
 const KNOWN_GAPS: &[Gap] = &[
+    Gap { id: "button-outline.inset-x-right", theme_px: 16.0, shadcn_px: 17.0,
+        reason: "Right-hand side of the same border-box gap as button-outline.inset-x." },
     Gap { id: "button-outline.inset-x", theme_px: 16.0, shadcn_px: 17.0,
         reason: "shadcn reserves 16px padding + 1px border per side on the outline button; walker.rs measure_button adds only button_padding_x (16px) around the label for every variant." },
     Gap { id: "badge-secondary.radius", theme_px: 6.0, shadcn_px: 11.0,
@@ -466,8 +520,10 @@ const KNOWN_GAPS: &[Gap] = &[
         reason: "CardStyle::corner_radius is radius_card (8px); shadcn's Card is rounded-xl (14px = radius_panel)." },
     Gap { id: "badge-default.radius", theme_px: 6.0, shadcn_px: 11.0,
         reason: "BadgeStyle uses radius_compact (6px); shadcn's Badge is rounded-full (computed 3.35544e+07px, effective 11px = half the 22px height, a pill); compared by effective radius." },
-    Gap { id: "badge-default.inset-x", theme_px: 8.0, shadcn_px: 9.0,
-        reason: "shadcn badge has a 1px (transparent) border inside its 8px padding; badge.rs offsets the label by padding.left alone (8px), stroke is not layout space." },
+    Gap { id: "badge-default.inset-x", theme_px: 8.3, shadcn_px: 9.0,
+        reason: "shadcn's badge has a 1px (transparent) border inside its 8px padding; the native label's painted ink sits 8px + half the ceil() rounding slack (~0.3px) from the edge, stroke is not layout space." },
+    Gap { id: "badge-default.inset-x-right", theme_px: 8.3, shadcn_px: 9.0,
+        reason: "Right-hand side of badge-default.inset-x." },
     Gap { id: "badge-default.inset-y", theme_px: 2.0, shadcn_px: 3.0,
         reason: "Same as inset-x: shadcn centers the label in a 22px box with 1px border + 2px padding (3px); the theme lays out ceil(line + 2*padding) and centers (2px)." },
 ];
@@ -545,6 +601,7 @@ fn shadcn_px(props: &Value, prop: &str, ctx: &str) -> f32 {
     };
     match prop {
         INSET_X => get("paddingLeft") + get("borderLeftWidth"),
+        INSET_X_RIGHT => get("paddingRight") + get("borderRightWidth"),
         INSET_Y => (get("height") - get("lineHeight")) / 2.0,
         RADIUS_EFFECTIVE => effective_radius(get("borderTopLeftRadius"), get("height")),
         _ => get(prop),
@@ -703,31 +760,48 @@ fn badge_layout_and_paint_agree() {
     assert_eq!(p.len(), 1, "{p:?}");
 }
 
-// Regression: the Button inset rows measure (painted width - rendered label
-// width) / 2 with a label past the minimum-width floor. Any change to
-// `measure_button`'s width (e.g. +4px on every variant) moves this inset, and
-// the inset can't depend on the label text.
+// Regression: the Button inset rows measure the left and right gap between
+// the painted box and the label's emitted bounds/alignment independently. A
+// centered label has equal sides; an `align: Start` label (same total unused
+// width) has a left inset of 0 and a right inset of everything — which the
+// old "unused width / 2" derivation could not tell apart. Also: past the
+// min-width floor, inset is label-independent and a +4px widening shifts it.
 #[test]
-fn button_inset_is_derived_from_painted_width_and_label_width() {
+fn button_insets_follow_the_emitted_label_position_and_alignment() {
+    use mikui_wgpu::types::{Point as P, Rect as R, Size as S, TextAlign};
     let t = WgpuTheme::light();
     let (q, text) = paint_button_with(&t, CoreButtonVariant::Primary, LONG_LABEL);
     let label = rendered_label_width(&text);
-    assert!(label > 0.0);
-    // Past the floor: width is label + 2*inset, not the minimum width.
-    let inset = button_inset_x(&t, CoreButtonVariant::Primary);
-    assert!((q.rect.size.width - (label + 2.0 * inset)).abs() < 0.01);
-    let other = paint_button_with(
-        &t,
-        CoreButtonVariant::Primary,
-        "Another much longer label here",
+    assert_eq!(text.style.align, TextAlign::Center, "render_button centers");
+    let (l, r) = button_insets(&t, CoreButtonVariant::Primary);
+    assert!((l - r).abs() < 0.01 && l > 0.0, "{l} vs {r}");
+    assert!((q.rect.size.width - (label + l + r)).abs() < 0.01);
+
+    // Synthetic: same box and label, Start vs End vs Center alignment.
+    let quad = R::new(P::new(0.0, 0.0), S::new(100.0, 36.0));
+    let rect = R::new(P::new(0.0, 0.0), S::new(100.0, 20.0));
+    assert_eq!(
+        label_insets(quad, rect, TextAlign::Center, 60.0),
+        (20.0, 20.0)
     );
-    let inset2 = (other.0.rect.size.width - rendered_label_width(&other.1)) / 2.0;
-    assert!((inset - inset2).abs() < 0.01, "{inset} vs {inset2}");
-    // A +4px widening would read as a 2px larger inset and be flagged.
-    let p = problems(
-        &[m("light", "button-default.inset-x", inset + 2.0, inset)],
-        &[],
+    assert_eq!(
+        label_insets(quad, rect, TextAlign::Start, 60.0),
+        (0.0, 40.0)
     );
+    assert_eq!(label_insets(quad, rect, TextAlign::End, 60.0), (40.0, 0.0));
+
+    // Label-independent past the floor.
+    let (l2, r2) = {
+        let (q2, t2) = paint_button_with(
+            &t,
+            CoreButtonVariant::Primary,
+            "Another much longer label here",
+        );
+        label_insets(q2.rect, t2.rect, t2.style.align, rendered_label_width(&t2))
+    };
+    assert!((l - l2).abs() < 0.01 && (r - r2).abs() < 0.01);
+    // A +4px widening reads as a 2px larger inset per side and is flagged.
+    let p = problems(&[m("light", "button-default.inset-x", l + 2.0, l)], &[]);
     assert_eq!(p.len(), 1, "{p:?}");
 }
 
