@@ -3750,6 +3750,10 @@ pub(crate) struct ButtonColorInput<'a> {
     pub blend_space: BlendSpace,
 }
 
+#[cfg(all(test, feature = "gpu-tests"))]
+#[path = "translucent_theme_gpu.rs"]
+mod translucent_theme_gpu;
+
 /// Resolves a [`mikui_runtime::NodeKind::Button`]'s fill/stroke/label for
 /// the current frame (#589, promoted from `render_button`'s own inline
 /// logic so `crate::conformance`'s ancestor-aware snapshot builder can
@@ -3886,11 +3890,15 @@ pub(crate) fn resolve_button_colors(
             style.idle_label,
         ),
         (true, ThemeButtonVariant::Ghost) => (
-            theme
-                .tokens
-                .accent
-                .with_alpha(1.0)
-                .lerp(theme.tokens.accent.with_alpha(0.5), dark_mix),
+            crate::theme::css_neutral_fill(
+                theme
+                    .tokens
+                    .accent
+                    .with_alpha(1.0)
+                    .lerp(theme.tokens.accent.with_alpha(0.5), dark_mix),
+                input.backdrop,
+                input.blend_space,
+            ),
             style.idle_stroke,
             theme.tokens.accent_foreground.with_alpha(1.0),
         ),
