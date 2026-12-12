@@ -570,26 +570,35 @@
         }
 
         // `?testTabEscape=1` (webgpu-smoke.mjs only, #423 review,
-        // stop count updated by #495): the keyboard-trap regression.
-        // This fixture's canvas pane has exactly four real Tab stops —
-        // the three enabled `TextField`s (every `Button` here is
-        // decorative, see `fn buttons()`'s own doc) plus `fn
-        // scroll_area()`'s own non-empty `ScrollArea`, now a Tab stop in
-        // its own right (#495) and last in document order, after the
-        // input row. `canvas.focus()` (which, per `on_canvas_focus`,
-        // already lands on the first of the four) plus four more forward
-        // Tabs then move to the second, to the third, to the fourth (the
-        // cycle's end), and that fourth Tab must NOT wrap back to the
-        // first: `CanvasApp::apply_tab_press` must decline to claim it,
-        // so `event.prevent_default()` is never called and
-        // `dispatchEvent` reports the event as *not* prevented (`true`),
-        // the same way the pre-existing wheel-consumption check above
-        // already asserts non-consumption via `dispatchEvent`'s own
-        // return value. A browser receiving that real, non-synthetic Tab
-        // would then run its own default action and move DOM focus off
-        // the canvas entirely — not reproducible here since nothing
-        // after the canvas exists in this bare test page for focus to
-        // land on, but "the event was left alone" is the exact,
+        // stop count updated by #495, then #581 review round 4, then
+        // again by #581 review round 5): the keyboard-trap regression.
+        // This fixture's canvas pane now has exactly twelve real Tab
+        // stops, in document order: the three enabled `TextField`s
+        // (every `Button` here is decorative, see `fn buttons()`'s own
+        // doc), `fn scroll_area()`'s own non-empty `ScrollArea` (#495),
+        // the three enabled `Checkbox`es and the one enabled
+        // `RadioGroup` `fn checkboxes()`/`fn radio_groups()` add right
+        // after it, the two enabled `Textarea`s `fn textareas()` adds
+        // (#581 round 4), and finally the one enabled `Tabs` bar and the
+        // one enabled `Select` trigger `fn tabs()`/`fn selects()` add
+        // (#581 round 5: canvas's own `focus_order` now admits every
+        // enabled `"checkbox"` | `"radio_group"` | `"select"` | `"tabs"`
+        // `Custom` node too, not only `"textarea"` — each row's own
+        // disabled sibling stays excluded, same as it always was).
+        // `canvas.focus()` (which, per `on_canvas_focus`, already lands
+        // on the first of the twelve) plus eleven more forward Tabs then
+        // move through the second through twelfth (the cycle's end),
+        // and a thirteenth Tab must NOT wrap back to the first:
+        // `CanvasApp::apply_tab_press` must decline to claim it, so
+        // `event.prevent_default()` is never called and `dispatchEvent`
+        // reports the event as *not* prevented (`true`), the same way
+        // the pre-existing wheel-consumption check above already
+        // asserts non-consumption via `dispatchEvent`'s own return
+        // value. A browser receiving that real, non-synthetic Tab would
+        // then run its own default action and move DOM focus off the
+        // canvas entirely — not reproducible here since nothing after
+        // the canvas exists in this bare test page for focus to land
+        // on, but "the event was left alone" is the exact,
         // directly-observable half of that behavior this canvas itself
         // is responsible for.
         if (params.get('testTabEscape') === '1') {
@@ -597,12 +606,12 @@
           const tab = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
             key: 'Tab', bubbles: true, cancelable: true,
           }));
-          const secondStopNotPrevented = tab();
-          const thirdStopNotPrevented = tab();
-          const fourthStopNotPrevented = tab();
+          const withinCycleNotPrevented = [
+            tab(), tab(), tab(), tab(), tab(), tab(), tab(), tab(), tab(), tab(), tab(),
+          ];
           const pastLastStopNotPrevented = tab();
           document.documentElement.dataset.tabEscapeConsumedWithinCycle =
-            String(!secondStopNotPrevented && !thirdStopNotPrevented && !fourthStopNotPrevented);
+            String(withinCycleNotPrevented.every((notPrevented) => !notPrevented));
           document.documentElement.dataset.tabEscapeNotConsumedPastLastStop =
             String(pastLastStopNotPrevented);
         }
@@ -616,9 +625,11 @@
         // lost focus sits after the canvas), without needing the browser's
         // own Shift+Tab focus-order traversal itself (unreliable to drive
         // synthetically). `on_canvas_focus` must read this as a backward
-        // arrival and land on the *last* of this fixture's four Tab
-        // stops (#495: the trailing `ScrollArea`, not a `TextField`, is
-        // now the last one), not the first: a single Shift+Tab from
+        // arrival and land on the *last* of this fixture's twelve Tab
+        // stops (#581 round 5: the enabled `Select` trigger, not the
+        // second enabled `Textarea` #581 round 4 made last before it, is
+        // now the last one — see `?testTabEscape=1` above), not the
+        // first: a single Shift+Tab from
         // there is still mid-cycle (not yet `at_tab_cycle_boundary`), so
         // it must be consumed — `dispatchEvent` returning `false` is
         // the proof. Were
@@ -654,19 +665,27 @@
         // every subsequent forward Tab, permanently trapping forward
         // progress at the last stop — the opposite of what #423's
         // original keyboard-trap fix was for. So (stop count updated by
-        // #495, now four — see `?testTabEscape=1` above): Tab to the
-        // fourth stop, Tab again (escapes, not consumed), simulate
-        // "focus returned with nothing before it" via a direct
-        // `blur()`/`focus()` pair (indistinguishable, from here, from a
-        // real window-switch return), then Tab once more — current,
-        // deliberate behavior is that this lands back on the *first*
-        // stop, so this last Tab is consumed (moves to the second), not
-        // left alone.
+        // #495, then #581 round 4, then #581 round 5, now twelve — see
+        // `?testTabEscape=1` above): Tab to the twelfth stop, Tab again
+        // (escapes, not consumed), simulate "focus returned with
+        // nothing before it" via a direct `blur()`/`focus()` pair
+        // (indistinguishable, from here, from a real window-switch
+        // return), then Tab once more — current, deliberate behavior is
+        // that this lands back on the *first* stop, so this last Tab is
+        // consumed (moves to the second), not left alone.
         if (params.get('testTabOutAndBackIn') === '1') {
           const tab = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
             key: 'Tab', bubbles: true, cancelable: true,
           }));
           canvas.focus();
+          tab();
+          tab();
+          tab();
+          tab();
+          tab();
+          tab();
+          tab();
+          tab();
           tab();
           tab();
           tab();
@@ -690,7 +709,10 @@
         // wrong — this page has no scroll chrome of its own, see this
         // file's wheel-consumption checks above). Three forward Tabs from
         // `canvas.focus()` land on the fourth stop (the `ScrollArea`
-        // itself, same as `?testTabEscape=1` above). `debug_scroll_offset_
+        // itself, same as `?testTabEscape=1` above — #581 rounds 4 and 5
+        // both added more stops *after* it, so it is no longer this
+        // fixture's *last* stop, but it is still exactly the fourth).
+        // `debug_scroll_offset_
         // sum()` (test-only, see that function's own doc) is this
         // fixture's only live `ScrollArea`'s offset, so it stands in for
         // the pixel-unreliable WebGPU canvas the same way `?testWheel=…`'s

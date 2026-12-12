@@ -943,6 +943,77 @@ pub struct ToggleStyle {
     pub label_gap: f32,
 }
 
+/// Concrete, resolved checkbox look-and-feel (#581): a square box with a
+/// border, filled solid once checked, with a small inset "indicator"
+/// quad distinguishing checked (a centered square) from indeterminate (a
+/// centered horizontal dash) — see
+/// [`crate::components::checkbox`]'s own doc for why this is quad-only
+/// rather than a drawn checkmark glyph (no icon atlas / bitmap-font glyph
+/// coverage to lean on for one yet).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CheckboxStyle {
+    pub idle_fill: Color,
+    pub checked_fill: Color,
+    pub border: Color,
+    pub border_width: f32,
+    pub corner_radius: f32,
+    /// Fill of the inner checked/indeterminate indicator — shadcn's own
+    /// `text-primary-foreground`, painted on top of `checked_fill`.
+    pub indicator_fill: Color,
+    /// Extra padding added to the hit rect, mirroring
+    /// [`ToggleStyle::hit_padding`].
+    pub hit_padding: f32,
+}
+
+/// Concrete, resolved look-and-feel for `Select`'s open option list
+/// (#581) — a vertical stack of plain-text rows below the trigger, the
+/// `highlighted` one tinted (shadcn's own `SelectItem`'s `focus:bg-accent
+/// focus:text-accent-foreground`), the `selected` one in a distinct label
+/// color, matching every other #580/#581 widget's "the renderer never
+/// invents a palette, only `WgpuTheme` does" rule. The trigger itself
+/// reuses [`InputStyle`] (via `WgpuTheme::input`) directly rather than
+/// its own style struct — see `bridge::builtins::SelectRenderer`'s own
+/// doc for why.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SelectListStyle {
+    pub list_fill: Color,
+    pub list_stroke: Color,
+    pub list_stroke_width: f32,
+    pub corner_radius: f32,
+    /// Row background painted behind the `highlighted` option only.
+    pub option_highlighted_fill: Color,
+    pub label_idle: Color,
+    /// Label color for the `selected` option specifically — shadcn's own
+    /// `SelectItem` has no bold/weight change for this, just this color
+    /// shift (plus a check-mark glyph this minimal implementation omits).
+    pub label_selected: Color,
+    pub label_style: TextStyle,
+}
+
+/// Concrete, resolved radio-group look-and-feel (#581): a vertical stack
+/// of rows, each a circular outline with a centered dot once selected —
+/// unlike [`CheckboxStyle`]'s square box, the ring itself never fills
+/// solid; only the inner dot ([`indicator_fill`](Self::indicator_fill))
+/// appears or disappears, matching shadcn's own `RadioGroupItem` look
+/// (and native `<input type="radio">`'s own rendering).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RadioGroupStyle {
+    pub ring_fill: Color,
+    pub border: Color,
+    pub border_width: f32,
+    /// Diameter of the circular ring each option is drawn into.
+    pub indicator_diameter: f32,
+    /// Fill of the inner dot painted once an option is selected —
+    /// shadcn's own `text-primary` dot.
+    pub indicator_fill: Color,
+    /// Fixed height of each option's row (ring + label), including any
+    /// vertical breathing room around the ring.
+    pub row_height: f32,
+    /// Horizontal gap between the ring and its label.
+    pub label_gap: f32,
+    pub label_style: TextStyle,
+}
+
 /// Concrete, resolved segmented-select look-and-feel — one continuous pill
 /// track with a sliding highlight behind the selected segment.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1822,6 +1893,37 @@ impl WgpuTheme {
         }
     }
 
+    /// Default checkbox look: a recessed-sunken idle box (matching
+    /// `toggle()`'s own idle-track tone), a primary-tinted fill once
+    /// checked, with the inner indicator painted in `primary_foreground`.
+    pub fn checkbox(&self) -> CheckboxStyle {
+        CheckboxStyle {
+            idle_fill: self.tokens.surface_sunken,
+            checked_fill: self.tokens.primary.with_alpha(0.9),
+            border: self.tokens.border.with_alpha(0.4),
+            border_width: self.tokens.spacing.stroke_width_hairline,
+            corner_radius: self.tokens.spacing.radius_tight,
+            indicator_fill: self.tokens.primary_foreground,
+            hit_padding: 6.0,
+        }
+    }
+
+    /// Default radio-group look: an unfilled ring per option, a
+    /// primary-tinted dot once selected — see [`RadioGroupStyle`]'s own
+    /// doc for why the ring itself never fills, unlike [`Self::checkbox`].
+    pub fn radio_group(&self) -> RadioGroupStyle {
+        RadioGroupStyle {
+            ring_fill: self.tokens.surface_sunken,
+            border: self.tokens.border.with_alpha(0.4),
+            border_width: self.tokens.spacing.stroke_width_hairline,
+            indicator_diameter: 16.0,
+            indicator_fill: self.tokens.primary.with_alpha(0.9),
+            row_height: crate::components::RADIO_GROUP_ROW_HEIGHT_PX,
+            label_gap: 8.0,
+            label_style: self.body_style(),
+        }
+    }
+
     /// Default segmented-select look: one continuous pill track, a sliding
     /// primary-tinted highlight behind the selected segment.
     pub fn segmented_select(&self) -> SegmentedStyle {
@@ -1835,6 +1937,45 @@ impl WgpuTheme {
             segment_corner_radius: self.tokens.spacing.radius_tight,
             label_idle: self.tokens.muted_foreground.with_alpha(0.85),
             label_active: self.tokens.primary_foreground,
+            label_style: self.body_style(),
+        }
+    }
+
+    /// Default `Tabs` bar look (#581): same track-plus-sliding-highlight
+    /// shape as [`Self::segmented_select`] — both widgets reuse
+    /// `crate::components::segmented_select`'s paint pass — but a
+    /// distinct palette: real shadcn/Radix `TabsList` sits on a *muted*
+    /// track and lifts the active trigger onto `--background` with no
+    /// primary tint at all (`crates/web/styles.css`'s own `.tabs-list`/
+    /// `.tabs-trigger-active` rule carries the same split), unlike
+    /// `ToggleGroup`'s flat, background-less track with a primary-tinted
+    /// active segment `segmented_select` paints.
+    pub fn tabs_list(&self) -> SegmentedStyle {
+        SegmentedStyle {
+            track_fill: self.tokens.muted,
+            track_stroke: Color::TRANSPARENT,
+            track_stroke_width: 0.0,
+            track_corner_radius: self.tokens.spacing.radius_compact,
+            highlight_fill: self.tokens.card_fill,
+            highlight_inset: 3.0,
+            segment_corner_radius: self.tokens.spacing.radius_tight,
+            label_idle: self.tokens.muted_foreground.with_alpha(0.85),
+            label_active: self.tokens.surface_foreground,
+            label_style: self.body_style(),
+        }
+    }
+
+    /// Default `Select` open-list look (#581) — see [`SelectListStyle`]'s
+    /// own doc.
+    pub fn select_list(&self) -> SelectListStyle {
+        SelectListStyle {
+            list_fill: self.tokens.surface,
+            list_stroke: self.tokens.border.with_alpha(0.18),
+            list_stroke_width: self.tokens.spacing.stroke_width_hairline,
+            corner_radius: self.tokens.spacing.radius_compact,
+            option_highlighted_fill: self.tokens.accent,
+            label_idle: self.tokens.surface_foreground,
+            label_selected: self.tokens.primary,
             label_style: self.body_style(),
         }
     }

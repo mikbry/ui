@@ -314,8 +314,14 @@ impl WgpuRendererRegistry {
         registry.register(builtins::DotRenderer);
         registry.register(builtins::TooltipRenderer);
         registry.register(builtins::ToggleRenderer);
+        registry.register(builtins::CheckboxRenderer);
         registry.register(builtins::SegmentedSelectRenderer);
+        registry.register(builtins::RadioGroupRenderer);
+        registry.register(builtins::TabsRenderer);
+        registry.register(builtins::SelectRenderer);
         registry.register(builtins::SliderRenderer);
+        registry.register(builtins::SeparatorRenderer);
+        registry.register(builtins::TextareaRenderer);
         registry
     }
 
@@ -409,12 +415,13 @@ pub mod builtins {
 
     use super::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
     use crate::components::{
-        TooltipPlacement, DISABLED_ALPHA_FACTOR, SEGMENTED_SELECT_HEIGHT_PX,
-        SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_HEIGHT_PX, SLIDER_TRACK_HEIGHT_PX,
-        SLIDER_WIDTH_PX, TOOLTIP_GAP_PX,
+        emit_focus_ring, TooltipPlacement, DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA,
+        SEGMENTED_SELECT_HEIGHT_PX, SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_HEIGHT_PX,
+        SLIDER_TRACK_HEIGHT_PX, SLIDER_WIDTH_PX, TEXTAREA_WIDTH_PX, TOOLTIP_GAP_PX,
     };
     use crate::theme::{
-        BadgeSize, BadgeVariant, DotSize, DotVariant, SegmentedStyle, SliderStyle, ToggleStyle,
+        BadgeSize, BadgeVariant, CheckboxStyle, DotSize, DotVariant, InputStyle, RadioGroupStyle,
+        SegmentedStyle, SliderStyle, ToggleStyle,
     };
     use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Rect, Size};
     use crate::walker::HitTestEntry;
@@ -537,6 +544,91 @@ pub mod builtins {
             // `overlay == true`: the badge sits on top of an
             // already-laid-out anchor and must not disturb its layout
             // (#192 acceptance criterion #2) — `cursor_y` is left as-is.
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Separator` renderer (#581). Non-interactive — same
+    /// leaf shape as [`BadgeRenderer`], no `HitTestEntry`. Props:
+    ///
+    /// - `orientation` (string, default `"horizontal"`) — `horizontal /
+    ///   vertical`
+    /// - `decorative` (bool, default `true`) — unused for painting (both
+    ///   look identical); carried through only so a caller inspecting the
+    ///   node's own props can read it back. The real `decorative`-vs-not
+    ///   distinction is an accessibility concern (`role="none"` vs
+    ///   `role="separator"`), which `mikui-wgpu` has no ARIA surface to
+    ///   express at all yet — same documented gap `mikui_runtime::
+    ///   semantics` already carries for every other #580/#581 `Custom`
+    ///   component (`"toggle"`/`"segmented_select"` get no `AccessRole`
+    ///   either).
+    /// - `x`, `y` (number, optional) — absolute origin; defaults to the
+    ///   walker's current `(content_x, cursor_y)`
+    /// - `width`, `height` (number, optional) — defaults to a full-width
+    ///   1px line for `"horizontal"`, a full-height 1px line for
+    ///   `"vertical"` (see `crate::walker::WgpuLeafMeasure`'s
+    ///   [`LeafMeasure::measure_custom`](mikui_layout::measure::LeafMeasure::measure_custom)
+    ///   `"separator"` arm, which resolves the "full" dimension against
+    ///   `ctx.viewport_width`/the walker's layout-resolved size)
+    pub struct SeparatorRenderer;
+
+    impl WgpuRenderable for SeparatorRenderer {
+        fn type_name(&self) -> &str {
+            "separator"
+        }
+
+        fn render(
+            &self,
+            _node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let vertical = props
+                .get("orientation")
+                .and_then(|v| v.as_str())
+                .map(|s| s == "vertical")
+                .unwrap_or(false);
+            let (default_width, default_height) =
+                if vertical { (1.0, 100.0) } else { (100.0, 1.0) };
+            let width = ctx
+                .resolved_size
+                .map(|s| s.width)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_width);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_height);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            ctx.scene.quad(crate::types::Quad {
+                rect,
+                fill: ctx.theme.tokens.border,
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
     }
@@ -776,6 +868,144 @@ pub mod builtins {
         }
     }
 
+    /// Built-in `Checkbox` renderer (#581). Like [`ToggleRenderer`], the
+    /// real action depends on which way the box is about to flip, so the
+    /// pushed [`HitTestEntry`] always carries `action: None` — see
+    /// `crate::pointer::is_dynamically_activated_custom`. Props:
+    ///
+    /// - `checked` (bool, default `false`)
+    /// - `indeterminate` (bool, default `false`)
+    /// - `disabled` (bool, default `false`) — dims the box by the same
+    ///   fixed alpha factor [`ToggleRenderer`] uses, and omits the hit
+    ///   entry's action
+    /// - `x`, `y` (number, optional) — absolute origin; defaults to the
+    ///   walker's current `(content_x, cursor_y)`
+    /// - `width`, `height` (number, optional) — defaults to `(18, 18)`
+    pub struct CheckboxRenderer;
+
+    impl WgpuRenderable for CheckboxRenderer {
+        fn type_name(&self) -> &str {
+            "checkbox"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let checked = props
+                .get("checked")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let indeterminate = props
+                .get("indeterminate")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            // Review follow-up (round 3): `ctx.resolved_size` — this
+            // node's own `mikui_layout`-computed size, which already
+            // reflects whatever `WgpuLeafMeasure::measure_custom`'s own
+            // `"checkbox"` arm resolved a `w-*`/`h-*` class to — takes
+            // priority over the `width`/`height` props below, same
+            // reasoning and pattern as `SliderRenderer`/`TextareaRenderer`/
+            // `SelectRenderer`/`RadioGroupRenderer`'s own fixes. Before
+            // this fix, `Checkbox::new().class("w-12 h-12")` painted and
+            // hit-tested at the hardcoded 18×18 default regardless of the
+            // class.
+            let width = ctx
+                .resolved_size
+                .map(|s| s.width)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(18.0);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(18.0);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let style = ctx.theme.checkbox();
+            let style = if disabled {
+                dim_checkbox_style(style, DISABLED_ALPHA_FACTOR)
+            } else {
+                style
+            };
+            let regions =
+                crate::components::checkbox(ctx.scene, rect, checked, indeterminate, &style);
+
+            // #581 review round 3: `WgpuApp::focus_order`/`apply_tab_press`
+            // now include an enabled `"checkbox"` as a real Tab stop (see
+            // their own doc) — paint the same keyboard-focus ring
+            // `walker::render_button` does, via the identical
+            // `ctx.focused_node` signal, so Tab-focusing one is actually
+            // visible, not just functionally wired. `CheckboxStyle` has no
+            // `focus_ring_color` field of its own (unlike `ButtonStyle`/
+            // `InputStyle`) — `ctx.theme.tokens.primary_ring` is the same
+            // underlying token every one of those resolves to.
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    style.corner_radius,
+                    ctx.theme
+                        .tokens
+                        .primary_ring
+                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
+
+            ctx.hits.push(HitTestEntry {
+                rect: regions.hit_rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(style.corner_radius),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Dim every color in a [`CheckboxStyle`] by `factor`, mirroring
+    /// [`dim_toggle_style`]'s own per-field dim (geometry fields —
+    /// `border_width`, `corner_radius`, `hit_padding` — untouched).
+    fn dim_checkbox_style(style: CheckboxStyle, factor: f32) -> CheckboxStyle {
+        CheckboxStyle {
+            idle_fill: style.idle_fill.multiply_alpha(factor),
+            checked_fill: style.checked_fill.multiply_alpha(factor),
+            border: style.border.multiply_alpha(factor),
+            indicator_fill: style.indicator_fill.multiply_alpha(factor),
+            ..style
+        }
+    }
+
     /// Built-in `SegmentedSelect`/"Toggle Group" renderer (#580/#598).
     /// Like [`ToggleRenderer`], this is interactive: it registers one
     /// [`HitTestEntry`] covering the *whole* track rather than one per
@@ -879,6 +1109,591 @@ pub mod builtins {
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `RadioGroup` renderer (#581). Like [`SegmentedSelectRenderer`],
+    /// the real action depends on which row the click landed on, so a
+    /// single whole-group [`HitTestEntry`] is pushed with `action: None`
+    /// — see `crate::pointer::is_dynamically_activated_custom` and its
+    /// `row_index_at` helper, the vertical-stack counterpart to
+    /// `segment_index_at`. Props:
+    ///
+    /// - `options` (array of string, required) — one label per row
+    /// - `selected` (number or null, default `null`)
+    /// - `disabled` (bool, default `false`)
+    /// - `x`, `y` (number, optional) — absolute origin; defaults to the
+    ///   walker's current `(content_x, cursor_y)`
+    /// - `width` (number, optional) — defaults to `160.0`
+    /// - `height` (number, optional) — defaults to
+    ///   `options.len() * style.row_height`
+    pub struct RadioGroupRenderer;
+
+    impl WgpuRenderable for RadioGroupRenderer {
+        fn type_name(&self) -> &str {
+            "radio_group"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let options: Vec<String> = props
+                .get("options")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let selected = props
+                .get("selected")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+
+            let style = ctx.theme.radio_group();
+            let default_height = options.len() as f32 * style.row_height;
+            // Review follow-up: `ctx.resolved_size` — this node's own
+            // `mikui_layout`-computed size, which already reflects
+            // whatever `WgpuLeafMeasure::measure_custom`'s own
+            // `"radio_group"` arm resolved a `w-*`/`h-*` class to — takes
+            // priority over the `width`/`height` props below, same
+            // reasoning and pattern as `SliderRenderer`/`TextareaRenderer`/
+            // `SelectRenderer`'s own fixes. `components::radio_group`'s own
+            // fix divides this `height` evenly among `labels.len()` rows,
+            // so an explicit `class("h-36")` now reaches both painting and
+            // `row_index_at`'s hit-testing consistently, not just an
+            // explicit `height` prop.
+            let width = ctx
+                .resolved_size
+                .map(|s| s.width)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(crate::components::RADIO_GROUP_WIDTH_PX);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_height);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let style = if disabled {
+                dim_radio_group_style(style, DISABLED_ALPHA_FACTOR)
+            } else {
+                style
+            };
+
+            let labels: Vec<&str> = options.iter().map(String::as_str).collect();
+            crate::components::radio_group(ctx.scene, rect, &labels, selected, &style);
+
+            // #581 review round 3: same keyboard-focus ring
+            // `CheckboxRenderer` paints, same `ctx.focused_node` signal —
+            // see that renderer's own doc.
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    0.0,
+                    ctx.theme
+                        .tokens
+                        .primary_ring
+                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
+
+            ctx.hits.push(HitTestEntry {
+                rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(0.0),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Dim every color in a [`RadioGroupStyle`] by `factor`, mirroring
+    /// [`dim_checkbox_style`]'s own per-field dim (geometry fields
+    /// untouched).
+    fn dim_radio_group_style(style: RadioGroupStyle, factor: f32) -> RadioGroupStyle {
+        RadioGroupStyle {
+            ring_fill: style.ring_fill.multiply_alpha(factor),
+            border: style.border.multiply_alpha(factor),
+            indicator_fill: style.indicator_fill.multiply_alpha(factor),
+            ..style
+        }
+    }
+
+    /// Built-in `Tabs` bar renderer (#581). Paints only the `"tabs-list"`
+    /// bar itself — the panels `mikui_core::components::Tabs::
+    /// lower_to_tree` lowers as this node's *siblings* (see that type's
+    /// own doc for why: no backend's `Custom` node owns real children)
+    /// are plain `View`s the walker already recurses into generically,
+    /// toggled visible/hidden by the `"hidden"` class
+    /// `mikui_core::components::tabs::activate_with` writes — nothing
+    /// this renderer needs to touch. Reuses `crate::components::
+    /// segmented_select`'s exact paint pass (same track-plus-sliding-
+    /// highlight shape, see [`crate::theme::WgpuTheme::tabs_list`]'s own doc for the
+    /// palette split) and, like [`SegmentedSelectRenderer`], pushes one
+    /// whole-bar `HitTestEntry` with `action: None` — which tab was
+    /// clicked is resolved from the release position at click time (see
+    /// `crate::pointer::dispatch_custom_click`'s `"tabs"` arm), not
+    /// stored on the hit entry. Props:
+    ///
+    /// - `labels` (array of string, required) — one per tab
+    /// - `selected` (number, default `0`)
+    /// - `disabled` (bool, default `false`)
+    /// - `x`, `y` (number, optional) — absolute origin; defaults to the
+    ///   walker's current `(content_x, cursor_y)`
+    /// - `width` (number, optional) — defaults to
+    ///   `labels.len() * SEGMENTED_SELECT_SEGMENT_WIDTH_PX` (the same
+    ///   equal-width-segment simplification `SegmentedSelectRenderer`
+    ///   uses — real shadcn `TabsTrigger` is fit-content-width, not
+    ///   equal-width; left as a known, documented divergence rather than
+    ///   a new measurement primitive)
+    /// - `height` (number, optional) — defaults to
+    ///   `SEGMENTED_SELECT_HEIGHT_PX`
+    pub struct TabsRenderer;
+
+    impl WgpuRenderable for TabsRenderer {
+        fn type_name(&self) -> &str {
+            "tabs"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let labels: Vec<String> = props
+                .get("labels")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let default_width = labels.len().max(1) as f32 * SEGMENTED_SELECT_SEGMENT_WIDTH_PX;
+            // Review follow-up (round 3): `ctx.resolved_size` — same
+            // reasoning and pattern as `CheckboxRenderer`/`SelectRenderer`/
+            // `RadioGroupRenderer`'s own fixes. Before this fix, a
+            // `class("w-*"/"h-*")` on a `Tabs` silently did nothing.
+            let width = ctx
+                .resolved_size
+                .map(|s| s.width)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_width);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(SEGMENTED_SELECT_HEIGHT_PX);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let style = ctx.theme.tabs_list();
+            let style = if disabled {
+                dim_segmented_style(style, DISABLED_ALPHA_FACTOR)
+            } else {
+                style
+            };
+
+            let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+            let mut scratch_layout: PanelLayout<usize> = PanelLayout::default();
+            crate::components::segmented_select(
+                ctx.scene,
+                &mut scratch_layout,
+                rect,
+                &label_refs,
+                selected,
+                &style,
+                |i| i,
+            );
+
+            // #581 review round 3: same keyboard-focus ring
+            // `CheckboxRenderer` paints, same `ctx.focused_node` signal —
+            // see that renderer's own doc.
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    style.track_corner_radius,
+                    ctx.theme
+                        .tokens
+                        .primary_ring
+                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
+
+            ctx.hits.push(HitTestEntry {
+                rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(style.track_corner_radius),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Select` renderer (#581) — a disclosure trigger plus,
+    /// only while `open`, a vertical list of options stacked directly
+    /// below it (**in-flow**, not a floating popover — see
+    /// `crate::components::select`'s own module doc). `HitTestEntry`
+    /// covers the *whole* control (trigger plus any open list) at
+    /// `action: None`, same reasoning `SegmentedSelectRenderer`'s/
+    /// `RadioGroupRenderer`'s own docs give: which action applies
+    /// depends on *where* the click landed within that rect, resolved at
+    /// click time by `crate::pointer::dispatch_custom_click`'s own
+    /// `"select"` arm — that module's private
+    /// `is_dynamically_activated_custom` predicate carries `"select"`
+    /// for that reason.
+    ///
+    /// Reuses `ctx.theme.input(focused)`/[`InputStyle`] for the trigger
+    /// box directly — the exact same chrome `TextareaRenderer` below
+    /// reuses for the same reason — rather than inventing a dedicated
+    /// trigger style, since a `Select` trigger and a text input share
+    /// shadcn's own chrome recipe. `focused` passed to `ctx.theme.input`
+    /// itself is always `false` (the trigger's *chrome* never grows the
+    /// `InputStyle` focus treatment `TextField` gets) — but #581 review
+    /// round 3 added a real, separate keyboard-focus ring around
+    /// `trigger_rect` via `ctx.focused_node` (`WgpuApp::focus_order`/
+    /// `apply_tab_press` now include an enabled `"select"` as a Tab
+    /// stop), same as `CheckboxRenderer`'s own — so Tab-focusing one is
+    /// visible, on top of whatever `open`/`highlighted` are already
+    /// showing.
+    pub struct SelectRenderer;
+
+    impl WgpuRenderable for SelectRenderer {
+        fn type_name(&self) -> &str {
+            "select"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let options: Vec<String> = props
+                .get("options")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+            let highlighted = props
+                .get("highlighted")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .unwrap_or(selected);
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+
+            // Review follow-up: `ctx.resolved_size` — this node's own
+            // `mikui_layout`-computed size, which already reflects
+            // whatever `WgpuLeafMeasure::measure_custom`'s own `"select"`
+            // arm resolved a `w-*` class to — takes priority over the
+            // `width` prop below, same reasoning and pattern as
+            // `SliderRenderer`/`TextareaRenderer`'s own fixes. Before this
+            // fix, a `Select::new().class("w-96")` painted and hit-tested
+            // at `SELECT_WIDTH_PX` regardless of the class.
+            let width = ctx
+                .resolved_size
+                .map(|s| s.width)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(crate::components::SELECT_WIDTH_PX);
+            let trigger_height = crate::components::SELECT_TRIGGER_HEIGHT_PX;
+            let list_height = if open {
+                options.len() as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX
+            } else {
+                0.0
+            };
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let trigger_rect = Rect::new(Point::new(x, y), Size::new(width, trigger_height));
+            let whole_rect = Rect::new(
+                Point::new(x, y),
+                Size::new(width, trigger_height + list_height),
+            );
+
+            let trigger_style = ctx.theme.input(false);
+            let trigger_style = if disabled {
+                dim_input_style(trigger_style, DISABLED_ALPHA_FACTOR)
+            } else {
+                trigger_style
+            };
+            let list_style = ctx.theme.select_list();
+
+            let trigger_label = options.get(selected).map(String::as_str).unwrap_or("");
+            let option_refs: Vec<&str> = options.iter().map(String::as_str).collect();
+            crate::components::select(
+                ctx.scene,
+                trigger_rect,
+                trigger_label,
+                open,
+                &option_refs,
+                highlighted,
+                (!options.is_empty()).then_some(selected),
+                &trigger_style,
+                &list_style,
+            );
+
+            // #581 review round 3: same keyboard-focus ring
+            // `CheckboxRenderer` paints, same `ctx.focused_node` signal —
+            // around `trigger_rect` specifically (the disclosure control
+            // itself), not `whole_rect` (which grows to include the open
+            // option list) — see this renderer's own doc.
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    trigger_rect,
+                    trigger_style.corner_radius,
+                    ctx.theme
+                        .tokens
+                        .primary_ring
+                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
+
+            ctx.hits.push(HitTestEntry {
+                rect: whole_rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(trigger_style.corner_radius),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+            });
+            ctx.cursor_y = (y + whole_rect.size.height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Textarea` renderer (#581). Not click-to-toggle like
+    /// `CheckboxRenderer`/`RadioGroupRenderer` above — its `HitTestEntry`
+    /// exists only so `WgpuApp::handle_mouse_press`/`place_textarea_caret`
+    /// can resolve a click to this node's rect, through
+    /// `crate::pointer::textarea_caret_hit`, the same way `NodeKind::
+    /// TextField`'s own non-`Custom` click/focus path works — never
+    /// through `crate::pointer::dispatch_custom_click`, which this
+    /// `type_name` is deliberately absent from
+    /// (`is_dynamically_activated_custom`'s own doc). `action: None`
+    /// because a textarea never carries one (same reasoning
+    /// `SliderRenderer`'s own doc gives): the caret/value write-back goes
+    /// through `mikui_core::components::textarea::edit` from the
+    /// app-level click/keyboard handlers instead, never from a fixed
+    /// action resolved at render time.
+    ///
+    /// Reuses `ctx.theme.input(focused)` directly rather than a
+    /// dedicated `TextareaStyle` — the exact same chrome
+    /// `text_field_editable` paints a `TextField` with, at a simpler
+    /// fidelity level (see `components::textarea`'s own module doc for
+    /// why): no viewport-width/blend-space/backdrop/invalid/focus-ring-
+    /// fade resolution `resolve_text_field_style` layers on top for that
+    /// node kind. `focused` comes from `ctx.tree.focused_text_field()` —
+    /// the same singleton `TextField` uses (see `render_textarea`'s own
+    /// doc on `mikui-web`'s side for why that's not a second, textarea-
+    /// specific slot).
+    pub struct TextareaRenderer;
+
+    impl WgpuRenderable for TextareaRenderer {
+        fn type_name(&self) -> &str {
+            "textarea"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let value = props.get("value").and_then(|v| v.as_str()).unwrap_or("");
+            let placeholder = props
+                .get("placeholder")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let rows = props.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as f32;
+            let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let focused = ctx.tree.focused_text_field() == Some(node.id);
+
+            let base_style = ctx.theme.input(focused);
+            let line_height = base_style
+                .text_style
+                .line_height_px
+                .max(base_style.text_style.font_size_px);
+            let default_height =
+                rows * line_height + base_style.padding.top + base_style.padding.bottom;
+
+            // Review follow-up: `ctx.resolved_size` — this node's own
+            // `mikui_layout`-computed size, which already reflects
+            // whatever `WgpuLeafMeasure::measure_custom`'s own
+            // `"textarea"` arm resolved a `w-*`/`h-*` class to — takes
+            // priority over the `width`/`height` props below, same
+            // reasoning and pattern as `SliderRenderer`'s own fix. Before
+            // this fix, a `Textarea::new(..).class("w-96")` painted and
+            // hit-tested at `TEXTAREA_WIDTH_PX` regardless of the class.
+            let width = ctx
+                .resolved_size
+                .map(|s| s.width)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(TEXTAREA_WIDTH_PX);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_height);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let style = if disabled {
+                dim_input_style(base_style, DISABLED_ALPHA_FACTOR)
+            } else {
+                base_style
+            };
+            let painted_caret = focused.then_some(caret);
+            // #581: an empty value shows the placeholder instead, in the
+            // theme's muted placeholder color — same split `render_text_
+            // field`'s own `field.value.is_empty() && !field.placeholder.
+            // is_empty()` branch makes, reusing its own promoted color
+            // resolver rather than duplicating that disabled-dimming
+            // logic a third time.
+            let (display_value, style) = if value.is_empty() && !placeholder.is_empty() {
+                let placeholder_style = InputStyle {
+                    text_color: crate::walker::resolve_text_field_placeholder_color(
+                        ctx.theme, disabled,
+                    ),
+                    ..style
+                };
+                (placeholder, placeholder_style)
+            } else {
+                (value, style)
+            };
+            crate::components::textarea(
+                ctx.scene,
+                rect,
+                display_value,
+                painted_caret,
+                line_height,
+                &style,
+                ctx.text_system,
+                ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
+            );
+
+            ctx.hits.push(HitTestEntry {
+                rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(style.corner_radius),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Dim the four [`InputStyle`] fields `components::textarea` actually
+    /// reads by `factor`, mirroring [`dim_checkbox_style`]'s own
+    /// per-field dim (geometry, and the selection-highlight fields this
+    /// v1 never paints, untouched).
+    fn dim_input_style(style: InputStyle, factor: f32) -> InputStyle {
+        InputStyle {
+            fill: style.fill.multiply_alpha(factor),
+            stroke: style.stroke.multiply_alpha(factor),
+            text_color: style.text_color.multiply_alpha(factor),
+            caret_color: style.caret_color.multiply_alpha(factor),
+            ..style
         }
     }
 
@@ -1133,7 +1948,7 @@ mod tests {
     use super::*;
     use crate::components::BlendSpace;
     use crate::theme::WgpuTheme;
-    use crate::types::{Scene, Size};
+    use crate::types::{Primitive, Scene, Size};
     use mikui_runtime::{AppTree, NodeId};
     use mikui_text::BitmapTextSystem;
 
@@ -1144,6 +1959,12 @@ mod tests {
         assert!(registry.has_renderer_for("dot"));
         assert!(registry.has_renderer_for("tooltip"));
         assert!(registry.has_renderer_for("toggle"));
+        assert!(registry.has_renderer_for("checkbox"));
+        assert!(registry.has_renderer_for("segmented_select"));
+        assert!(registry.has_renderer_for("radio_group"));
+        assert!(registry.has_renderer_for("slider"));
+        assert!(registry.has_renderer_for("separator"));
+        assert!(registry.has_renderer_for("textarea"));
         assert!(!registry.has_renderer_for("anything-else"));
         assert!(!registry.has_fallback());
     }
@@ -1515,6 +2336,71 @@ mod tests {
         );
     }
 
+    // ---- #581: Separator paints a hairline, no hit entry ----
+
+    #[test]
+    fn separator_renderer_paints_one_quad_with_no_hit_entry() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "separator");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("separator", &node, &props, &mut ctx)
+            .expect("separator dispatch ok");
+        assert_eq!(
+            ctx.cursor_y, 11.0,
+            "default horizontal separator is a 1px-tall hairline"
+        );
+
+        assert_eq!(scene.primitives.len(), 1, "exactly one quad, no label");
+        assert!(hits.is_empty(), "a separator is not interactive");
+    }
+
+    #[test]
+    fn vertical_separator_defaults_to_a_tall_thin_rect() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "separator");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "orientation": "vertical", "x": 0.0, "y": 0.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("separator", &node, &props, &mut ctx)
+            .expect("separator dispatch ok");
+
+        let Primitive::Quad(quad) = &scene.primitives[0] else {
+            panic!("expected a quad primitive")
+        };
+        assert_eq!(quad.rect.size.width, 1.0);
+        assert_eq!(quad.rect.size.height, 100.0);
+    }
+
     // ---- #580: Toggle paints a track+thumb and registers a hit entry ----
 
     #[test]
@@ -1657,6 +2543,134 @@ mod tests {
         );
     }
 
+    // ---- #581: Checkbox paints a box (+ indicator) and registers a hit entry ----
+
+    #[test]
+    fn checkbox_renderer_registers_a_hit_entry_with_no_fixed_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "checkbox");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "checked": true, "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("checkbox", &node, &props, &mut ctx)
+            .expect("checkbox dispatch ok");
+        let cursor_y = ctx.cursor_y;
+
+        assert_eq!(
+            hits.len(),
+            1,
+            "checkbox must register exactly one hit entry"
+        );
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None);
+        assert!(!hits[0].disabled);
+        assert_eq!(
+            cursor_y, 28.0,
+            "checkbox must advance the cursor past itself (y + default height 18)"
+        );
+    }
+
+    #[test]
+    fn checkbox_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "checkbox");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "checked": false, "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("checkbox", &node, &props, &mut ctx)
+            .expect("checkbox dispatch ok");
+
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].disabled);
+        assert_eq!(hits[0].action, None);
+    }
+
+    #[test]
+    fn checkbox_renderer_paints_an_indicator_only_when_checked_or_indeterminate() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "checkbox");
+        let node = tree.get(node_id).expect("node").clone();
+
+        let mut unchecked_scene = Scene::new(Size::new(400.0, 300.0));
+        let mut unchecked_hits: Vec<HitTestEntry> = Vec::new();
+        {
+            let mut ctx = render_ctx(
+                &tree,
+                &registry,
+                &mut unchecked_scene,
+                &theme,
+                &mut unchecked_hits,
+                &text_system,
+            );
+            registry
+                .render_custom_node("checkbox", &node, &serde_json::json!({}), &mut ctx)
+                .expect("checkbox dispatch ok");
+        }
+        assert_eq!(
+            unchecked_scene.primitives.len(),
+            1,
+            "unchecked paints only the box"
+        );
+
+        let mut checked_scene = Scene::new(Size::new(400.0, 300.0));
+        let mut checked_hits: Vec<HitTestEntry> = Vec::new();
+        {
+            let mut ctx = render_ctx(
+                &tree,
+                &registry,
+                &mut checked_scene,
+                &theme,
+                &mut checked_hits,
+                &text_system,
+            );
+            registry
+                .render_custom_node(
+                    "checkbox",
+                    &node,
+                    &serde_json::json!({ "checked": true }),
+                    &mut ctx,
+                )
+                .expect("checkbox dispatch ok");
+        }
+        assert_eq!(
+            checked_scene.primitives.len(),
+            2,
+            "checked paints the box plus an indicator"
+        );
+    }
+
     // ---- #580/#598: SegmentedSelect paints a track+segments and
     // registers a single whole-track hit entry ----
 
@@ -1753,6 +2767,480 @@ mod tests {
             "a disabled segmented_select's hit entry must block, not activate"
         );
         assert_eq!(hits[0].action, None);
+    }
+
+    // ---- #581: RadioGroup paints a vertical stack of rows and
+    // registers a single whole-group hit entry ----
+
+    #[test]
+    fn radio_group_renderer_registers_one_whole_group_hit_entry_with_no_fixed_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "radio_group");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "options": ["Small", "Medium", "Large"], "selected": 1, "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("radio_group", &node, &props, &mut ctx)
+            .expect("radio_group dispatch ok");
+        let cursor_y = ctx.cursor_y;
+
+        assert_eq!(
+            hits.len(),
+            1,
+            "radio_group must register exactly one whole-group hit entry"
+        );
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None);
+        assert!(!hits[0].disabled);
+        assert_eq!(
+            hits[0].rect.size.height,
+            3.0 * crate::components::RADIO_GROUP_ROW_HEIGHT_PX,
+            "default height must cover every option"
+        );
+        for label in ["Small", "Medium", "Large"] {
+            assert!(
+                scene
+                    .primitives
+                    .iter()
+                    .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == label)),
+                "every option label must be painted, missing {label:?}"
+            );
+        }
+        assert_eq!(
+            cursor_y,
+            10.0 + 3.0 * crate::components::RADIO_GROUP_ROW_HEIGHT_PX,
+            "radio_group must advance the cursor past itself"
+        );
+    }
+
+    #[test]
+    fn radio_group_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "radio_group");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "options": ["A", "B"], "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("radio_group", &node, &props, &mut ctx)
+            .expect("radio_group dispatch ok");
+
+        assert!(
+            hits[0].disabled,
+            "a disabled radio_group's hit entry must block, not activate"
+        );
+        assert_eq!(hits[0].action, None);
+    }
+
+    // ---- #581: Tabs paints a track+triggers and registers a single
+    // whole-bar hit entry, exactly like SegmentedSelect above ----
+
+    #[test]
+    fn tabs_renderer_registers_one_whole_bar_hit_entry_with_no_fixed_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "tabs");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({
+            "labels": ["Account", "Password"], "selected": 1, "x": 5.0, "y": 10.0
+        });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("tabs", &node, &props, &mut ctx)
+            .expect("tabs dispatch ok");
+        let cursor_y = ctx.cursor_y;
+
+        assert_eq!(
+            hits.len(),
+            1,
+            "tabs must register exactly one whole-bar hit entry"
+        );
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None);
+        assert!(!hits[0].disabled);
+        assert_eq!(
+            hits[0].rect.size.width,
+            2.0 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+            "default width must cover every tab"
+        );
+        for label in ["Account", "Password"] {
+            assert!(
+                scene
+                    .primitives
+                    .iter()
+                    .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == label)),
+                "every tab label must be painted, missing {label:?}"
+            );
+        }
+        assert_eq!(
+            cursor_y,
+            10.0 + crate::components::SEGMENTED_SELECT_HEIGHT_PX,
+            "tabs must advance the cursor past itself"
+        );
+    }
+
+    #[test]
+    fn tabs_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "tabs");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "labels": ["A", "B"], "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("tabs", &node, &props, &mut ctx)
+            .expect("tabs dispatch ok");
+
+        assert!(
+            hits[0].disabled,
+            "a disabled tabs bar's hit entry must block, not activate"
+        );
+        assert_eq!(hits[0].action, None);
+    }
+
+    #[test]
+    fn select_renderer_covers_trigger_and_open_list_in_one_hit_entry_with_no_fixed_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "select");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({
+            "options": ["Light", "Dark", "System"], "selected": 1, "open": true,
+            "highlighted": 2, "x": 5.0, "y": 10.0
+        });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("select", &node, &props, &mut ctx)
+            .expect("select dispatch ok");
+
+        assert_eq!(
+            hits.len(),
+            1,
+            "select must register exactly one whole-control hit entry"
+        );
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None);
+        assert!(!hits[0].disabled);
+        assert_eq!(
+            hits[0].rect.size.height,
+            crate::components::SELECT_TRIGGER_HEIGHT_PX
+                + 3.0 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
+            "the hit rect must cover the trigger plus all 3 open option rows"
+        );
+    }
+
+    #[test]
+    fn select_renderer_covers_only_the_trigger_while_closed() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "select");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "options": ["A", "B"], "selected": 0, "open": false });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("select", &node, &props, &mut ctx)
+            .expect("select dispatch ok");
+
+        assert_eq!(
+            hits[0].rect.size.height,
+            crate::components::SELECT_TRIGGER_HEIGHT_PX
+        );
+    }
+
+    #[test]
+    fn select_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "select");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "options": ["A", "B"], "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("select", &node, &props, &mut ctx)
+            .expect("select dispatch ok");
+
+        assert!(
+            hits[0].disabled,
+            "a disabled select's hit entry must block, not activate"
+        );
+        assert_eq!(hits[0].action, None);
+    }
+
+    #[test]
+    fn textarea_renderer_registers_a_hit_entry_with_no_fixed_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "textarea");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props =
+            serde_json::json!({ "value": "hello", "rows": 3, "caret": 5, "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("textarea", &node, &props, &mut ctx)
+            .expect("textarea dispatch ok");
+
+        assert_eq!(
+            hits.len(),
+            1,
+            "textarea must register exactly one hit entry"
+        );
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None);
+        assert!(!hits[0].disabled);
+        assert!(
+            scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == "hello")),
+            "the value must be painted"
+        );
+    }
+
+    /// #581 review: an empty `Textarea` must paint its placeholder,
+    /// mirroring `text_field_shows_placeholder_only_when_the_value_is_
+    /// empty`'s own coverage for `TextField` — and a non-empty one must
+    /// not show it at all.
+    #[test]
+    fn textarea_renderer_shows_its_placeholder_only_when_the_value_is_empty() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "textarea");
+        let node = tree.get(node_id).expect("node").clone();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "value": "", "placeholder": "Type here" });
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("textarea", &node, &props, &mut ctx)
+            .expect("textarea dispatch ok");
+        assert!(
+            scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == "Type here")),
+            "an empty textarea must paint its placeholder"
+        );
+
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "textarea");
+        let node = tree.get(node_id).expect("node").clone();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "value": "hi", "placeholder": "Type here" });
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("textarea", &node, &props, &mut ctx)
+            .expect("textarea dispatch ok");
+        assert!(
+            !scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == "Type here")),
+            "a non-empty textarea must not show its placeholder"
+        );
+    }
+
+    #[test]
+    fn textarea_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "textarea");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "value": "ab", "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("textarea", &node, &props, &mut ctx)
+            .expect("textarea dispatch ok");
+
+        assert!(
+            hits[0].disabled,
+            "a disabled textarea's hit entry must block, not activate"
+        );
+        assert_eq!(hits[0].action, None);
+    }
+
+    #[test]
+    fn textarea_renderer_paints_a_caret_only_when_this_node_is_the_focused_text_field() {
+        // #581: the caret only shows while this exact node holds the
+        // shared `AppTree::focused_text_field` singleton — matching
+        // `TextField`'s own focused-only caret contract
+        // (`components::textarea`'s own doc).
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "textarea");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let props = serde_json::json!({ "value": "ab", "caret": 1 });
+
+        let mut unfocused_scene = Scene::new(Size::new(400.0, 300.0));
+        let mut unfocused_hits: Vec<HitTestEntry> = Vec::new();
+        {
+            let mut ctx = render_ctx(
+                &tree,
+                &registry,
+                &mut unfocused_scene,
+                &theme,
+                &mut unfocused_hits,
+                &text_system,
+            );
+            registry
+                .render_custom_node("textarea", &node, &props, &mut ctx)
+                .expect("textarea dispatch ok");
+        }
+        let unfocused_quads = unfocused_scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, crate::types::Primitive::Quad(_)))
+            .count();
+        assert_eq!(unfocused_quads, 1, "box only — no caret while unfocused");
+
+        tree.focus_text_field(node_id);
+        let mut focused_scene = Scene::new(Size::new(400.0, 300.0));
+        let mut focused_hits: Vec<HitTestEntry> = Vec::new();
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut focused_scene,
+            &theme,
+            &mut focused_hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("textarea", &node, &props, &mut ctx)
+            .expect("textarea dispatch ok");
+        let focused_quads = focused_scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, crate::types::Primitive::Quad(_)))
+            .count();
+        assert_eq!(focused_quads, 2, "box + caret while focused");
     }
 
     #[test]
