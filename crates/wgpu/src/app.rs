@@ -33,7 +33,7 @@ use mikui_core::theme::ThemeMode;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::{
     application::ApplicationHandler,
-    event::{MouseScrollDelta, WindowEvent},
+    event::{Ime, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow},
     window::{CursorIcon, Theme, Window, WindowAttributes, WindowId},
 };
@@ -44,7 +44,8 @@ use crate::pointer::{left_button_state, PointerCursor, PointerState};
 use crate::render::{RenderOutcome, Renderer};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::walker::{
-    walk_app_tree_cached_with_capabilities, HitTestEntry, NodeLayout, WalkCache, WalkOptions,
+    walk_app_tree_cached_with_preedit, HitTestEntry, NodeLayout, PreeditPaint, WalkCache,
+    WalkOptions,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_core::headless::{Button as HeadlessButton, KeyboardInteractable};
@@ -54,6 +55,15 @@ use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
 use winit::event::ElementState;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
+
+#[cfg(not(target_arch = "wasm32"))]
+struct TextFieldPreedit {
+    node: NodeId,
+    revision: u64,
+    state: crate::text_edit::TextEditState,
+    show_caret: bool,
+    visible: bool,
+}
 
 /// Application shell. Owns the active scene + text system (for the
 /// scene-only escape hatch path) and, when constructed via
@@ -193,6 +203,12 @@ pub struct WgpuApp {
     /// host (#180) can read/write it even before that target gets its own
     /// resize plumbing.
     ui_scale: f32,
+    #[cfg(not(target_arch = "wasm32"))]
+    ime_target: Option<NodeId>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ime_session_active: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    preedit: Option<TextFieldPreedit>,
     /// The real-OS-clipboard seam (#447) a focused `TextField`'s
     /// Ctrl/Cmd+C/X/V routes through, rather than this module calling an
     /// OS clipboard API inline — see
@@ -797,6 +813,12 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             last_resize_frame: None,
             ui_scale: 1.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            ime_target: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            ime_session_active: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            preedit: None,
             platform_host: None,
             theme_toggle_enabled: false,
             theme_toggle_requested: Rc::new(Cell::new(false)),
@@ -1384,6 +1406,7 @@ impl WgpuApp {
         if hidden_focus {
             self.blur_focused_text_field();
         }
+        self.sync_native_text_field_ime();
         // #588 review follow-up: the same idea, generalized to
         // `WgpuApp::focused_node` itself — the keyboard-focus bookkeeping
         // Enter/Space `Button` activation reads, not just the tree's own
@@ -1553,12 +1576,22 @@ impl WgpuApp {
             let (output, scroll_areas) = {
                 let core_ref = core.borrow();
                 // Only a live windowed Renderer can composite layer markers.
-                let (out, _stats) = match walk_app_tree_cached_with_capabilities(
+                let preedit =
+                    self.preedit
+                        .as_ref()
+                        .filter(|preedit| preedit.visible)
+                        .map(|preedit| PreeditPaint {
+                            node: preedit.node,
+                            state: &preedit.state,
+                            show_caret: preedit.show_caret,
+                        });
+                let (out, _stats) = match walk_app_tree_cached_with_preedit(
                     core_ref.tree(),
                     registry,
                     &options,
                     &mut self.walk_cache,
                     self.state.is_some(),
+                    preedit,
                 ) {
                     Ok(pair) => pair,
                     Err(err) => {
@@ -4561,11 +4594,7 @@ impl WgpuApp {
     /// `self.platform_host` instead of wiring an OS clipboard crate in
     /// here directly — see that method's own doc, and
     /// [`mikui_core::platform::PlatformHost`]'s module doc, for why.
-    /// `winit::event::Ime` composition events remain genuinely out of
-    /// scope, same as before — `TextEditState::set_composing` remains
-    /// exactly as #185 shipped it, exercised by its own existing unit
-    /// tests, just not yet wired to an `Ime` event from *this*
-    /// declarative-tree entry point.
+    /// The native event loop delivers composition separately through `WindowEvent::Ime`.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_focused_text_field_key(
         &mut self,
@@ -4627,6 +4656,162 @@ impl WgpuApp {
         // silently invisible for up to half a blink period purely because
         // of when the key happened to land.
         self.restart_caret_blink();
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn text_field_ime_target(&self) -> Option<(NodeId, u64)> {
+        let core = self.core.as_ref()?.borrow();
+        let tree = core.tree();
+        let node = tree.focused_text_field()?;
+        let NodeKind::TextField(field) = &tree.get(node)?.kind else {
+            return None;
+        };
+        if field.disabled || tree.is_hidden_at_viewport(node, self.scene.viewport.width) {
+            return None;
+        }
+        Some((node, tree.subtree_revision(node)?))
+    }
+
+    /// Keep marked text local to this window. A tree edit or focus change
+    /// invalidates the insertion point captured when preedit began.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sync_native_text_field_ime(&mut self) {
+        let target = self.text_field_ime_target();
+        let live_target = target.map(|(node, _)| node).filter(|node| {
+            self.state
+                .as_ref()
+                .map_or(self.ime_target == Some(*node), |state| {
+                    // AppKit resets marked text synchronously when IME is disabled.
+                    // XIM/Wayland require a backend-specific handoff across fields.
+                    cfg!(target_os = "macos") && state.window.has_focus()
+                })
+        });
+        let stale_preedit = self
+            .preedit
+            .as_ref()
+            .is_some_and(|preedit| target != Some((preedit.node, preedit.revision)));
+        if stale_preedit || self.ime_target != live_target {
+            self.reset_native_text_field_ime(live_target);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reset_native_text_field_ime(&mut self, target: Option<NodeId>) {
+        self.preedit = None;
+        // A new AppKit marked-text session announces itself with Ime::Enabled.
+        // Ignore queued text events from the previous session during handoff.
+        self.ime_session_active = false;
+        if let Some(state) = &self.state {
+            if self.ime_target.is_some() {
+                state.window.set_ime_allowed(false);
+            }
+            if target.is_some() {
+                state.window.set_ime_allowed(true);
+            }
+        }
+        self.ime_target = target;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_ime_cursor_area(&self) {
+        // AppKit can ask for the candidate position during the first key
+        // event, before winit delivers the enabled notification.
+        let Some((state, target)) = self.state.as_ref().zip(self.ime_target) else {
+            return;
+        };
+        if let Some(layout) = self.layouts.iter().find(|layout| layout.node == target) {
+            let rect = layout.rect;
+            let scale = self.cursor_scale_factor();
+            state.window.set_ime_cursor_area(
+                winit::dpi::PhysicalPosition::new(
+                    rect.origin.x as f64 * scale,
+                    rect.origin.y as f64 * scale,
+                ),
+                winit::dpi::PhysicalSize::new(
+                    rect.size.width as f64 * scale,
+                    rect.size.height as f64 * scale,
+                ),
+            );
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_text_field_ime(&mut self, event: Ime) -> bool {
+        if event == Ime::Disabled {
+            self.ime_session_active = false;
+            return self.preedit.take().is_some();
+        }
+        let Some((node, revision)) = self
+            .text_field_ime_target()
+            .filter(|(node, _)| self.ime_target == Some(*node))
+        else {
+            return false;
+        };
+        if event == Ime::Enabled {
+            self.ime_session_active = true;
+            return false;
+        }
+        if !self.ime_session_active {
+            return false;
+        }
+        if self
+            .preedit
+            .as_ref()
+            .is_some_and(|preedit| (node, revision) != (preedit.node, preedit.revision))
+        {
+            self.reset_native_text_field_ime(Some(node));
+            return true;
+        }
+
+        // winit sends an empty preedit immediately before a commit, and
+        // also when the user cancels. In either case restore the display
+        // of the committed value and keep the original insertion point.
+        if matches!(&event, Ime::Preedit(text, _) if text.is_empty()) {
+            return self
+                .preedit
+                .as_mut()
+                .is_some_and(|preedit| std::mem::replace(&mut preedit.visible, false));
+        }
+
+        let core = self.core.as_ref().expect("a focused text field has a tree");
+        let preview = self.preedit.take();
+        if matches!(&event, Ime::Commit(text) if text.is_empty()) {
+            return preview.is_some();
+        }
+        let mut edit = if let Some(preview) = preview {
+            preview.state
+        } else {
+            let core = core.borrow();
+            let Some(NodeKind::TextField(field)) = core.tree().get(node).map(|node| &node.kind)
+            else {
+                return false;
+            };
+            crate::text_edit::TextEditState::from_parts(&field.value, field.caret, field.anchor)
+        };
+        match event {
+            Ime::Preedit(text, cursor) => {
+                edit.set_composing(&text, cursor.map(|(_, end)| end));
+                self.preedit = Some(TextFieldPreedit {
+                    node,
+                    revision,
+                    state: edit,
+                    show_caret: cursor.is_some(),
+                    visible: true,
+                });
+            }
+            Ime::Commit(text) => {
+                edit.commit_composing(&text);
+                core.borrow_mut().tree_mut().set_text_field_value(
+                    node,
+                    edit.text(),
+                    edit.caret(),
+                    edit.anchor(),
+                );
+                self.restart_caret_blink();
+            }
+            Ime::Enabled | Ime::Disabled => unreachable!(),
+        }
         true
     }
 
@@ -5494,7 +5679,13 @@ impl ApplicationHandler for WgpuApp {
                     }
                 }
             }
+            WindowEvent::Focused(true) => {
+                self.sync_native_text_field_ime();
+                self.update_ime_cursor_area();
+            }
             WindowEvent::Focused(false) => {
+                let had_preedit = self.preedit.is_some();
+                self.reset_native_text_field_ime(None);
                 // #588 review: the window losing input focus mid-hold must
                 // cancel any pending keyboard activation press — belt and
                 // braces alongside `route_activation_key`'s own
@@ -5504,7 +5695,7 @@ impl ApplicationHandler for WgpuApp {
                 // unfocused). Without this, a button the user was mid-hold
                 // on when they Alt-Tabbed away would otherwise stay
                 // visibly pressed indefinitely.
-                if self.cancel_pending_activation_key() {
+                if self.cancel_pending_activation_key() || had_preedit {
                     self.rebuild_scene_from_tree();
                     if let Some(state) = self.state.as_ref() {
                         state.window.request_redraw();
@@ -5518,6 +5709,15 @@ impl ApplicationHandler for WgpuApp {
                         state.window.request_redraw();
                     }
                 }
+            }
+            WindowEvent::Ime(event) => {
+                if self.apply_text_field_ime(event) {
+                    self.rebuild_scene_from_tree();
+                    if let Some(state) = &self.state {
+                        state.window.request_redraw();
+                    }
+                }
+                self.update_ime_cursor_area();
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 // #312: tracked only so a focused `TextField`'s
@@ -5538,7 +5738,13 @@ impl ApplicationHandler for WgpuApp {
                 if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape))
                     && event.state == ElementState::Pressed
                 {
-                    if self.apply_escape_press() {
+                    let changed = if self.preedit.as_ref().is_some_and(|preedit| preedit.visible) {
+                        self.reset_native_text_field_ime(self.ime_target);
+                        true
+                    } else {
+                        self.apply_escape_press()
+                    };
+                    if changed {
                         self.rebuild_scene_from_tree();
                         if let Some(state) = self.state.as_ref() {
                             state.window.request_redraw();
@@ -5653,7 +5859,12 @@ impl ApplicationHandler for WgpuApp {
                 };
                 match state {
                     ElementState::Pressed => {
-                        if self.handle_mouse_press(cursor, std::time::Instant::now()) {
+                        let had_preedit = self.preedit.is_some();
+                        if had_preedit {
+                            self.reset_native_text_field_ime(self.ime_target);
+                        }
+                        if self.handle_mouse_press(cursor, std::time::Instant::now()) || had_preedit
+                        {
                             self.rebuild_scene_from_tree();
                             if let Some(state) = self.state.as_ref() {
                                 state.window.request_redraw();
@@ -5693,6 +5904,7 @@ impl ApplicationHandler for WgpuApp {
                     self.rebuild_scene_from_tree();
                     self.caret_blink_redraw_pending = false;
                 }
+                self.update_ime_cursor_area();
                 // Render inside a scoped borrow, reconfiguring in place on
                 // `NeedsReconfigure`, then drop the borrow so the first-paint
                 // retry bookkeeping can take `&mut self`.
@@ -13501,6 +13713,100 @@ mod tests {
             mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
             "extending a drag selection must restart the blink as the \
              caret's own end of the selection moves"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn text_field_ime_app() -> (WgpuApp, NodeId) {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("aéz"));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        app.core
+            .as_ref()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_text_field_value(field, "aéz", 3, Some(1));
+        app.ime_target = Some(field);
+        app.apply_text_field_ime(Ime::Enabled);
+        (app, field)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn text_field_ime_paints_transient_preedit_and_commits_after_the_clear() {
+        let (mut app, field) = text_field_ime_app();
+        assert!(app.apply_text_field_ime(Ime::Preedit("ni".into(), None)));
+        assert!(!app.preedit.as_ref().unwrap().show_caret);
+        assert!(app.apply_text_field_ime(Ime::Preedit("に".into(), Some((3, 3)))));
+        let preview = app.preedit.as_ref().unwrap();
+        assert_eq!(preview.state.text(), "aにz");
+        assert_eq!(preview.state.composing(), Some((1, 4)));
+        assert_eq!(preview.state.caret(), 4);
+        app.rebuild_scene_from_tree();
+        let painted = |app: &WgpuApp, expected: &str| {
+            app.scene.primitives.iter().any(|primitive| {
+            matches!(primitive, crate::types::Primitive::Text(text) if text.content == expected)
+        })
+        };
+        assert!(painted(&app, "aにz"));
+        let core = app.core.as_ref().unwrap().clone();
+        assert_eq!(
+            focused_editable_snapshot(&core),
+            Some(FocusedEditableSnapshot::TextField {
+                field,
+                value: "aéz".into(),
+                caret: 3,
+                anchor: Some(1),
+            })
+        );
+        assert!(app.apply_text_field_ime(Ime::Preedit(String::new(), None)));
+        app.rebuild_scene_from_tree();
+        assert!(painted(&app, "aéz"));
+        assert!(app.apply_text_field_ime(Ime::Commit("你".into())));
+        assert!(app.preedit.is_none());
+        assert_eq!(
+            focused_editable_snapshot(&core),
+            Some(FocusedEditableSnapshot::TextField {
+                field,
+                value: "a你z".into(),
+                caret: 4,
+                anchor: None,
+            })
+        );
+        assert!(app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyX), Some("x")));
+        assert!(
+            matches!(focused_editable_snapshot(&core), Some(FocusedEditableSnapshot::TextField { value, .. }) if value == "a你xz")
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn text_field_ime_cancels_and_discards_a_stale_commit_after_a_tree_edit() {
+        let (mut app, field) = text_field_ime_app();
+        let core = app.core.as_ref().unwrap().clone();
+        let original = focused_editable_snapshot(&core);
+        assert!(app.apply_text_field_ime(Ime::Preedit("x".into(), None)));
+        assert!(app.apply_text_field_ime(Ime::Disabled));
+        assert_eq!(focused_editable_snapshot(&core), original);
+
+        app.apply_text_field_ime(Ime::Enabled);
+        assert!(app.apply_text_field_ime(Ime::Preedit("x".into(), None)));
+        assert!(app.apply_text_field_ime(Ime::Preedit(String::new(), None)));
+        core.borrow_mut()
+            .tree_mut()
+            .set_text_field_value(field, "host", 4, None);
+        assert!(app.apply_text_field_ime(Ime::Commit("stale".into())));
+        assert!(!app.apply_text_field_ime(Ime::Commit("stale".into())));
+        assert!(
+            matches!(focused_editable_snapshot(&core), Some(FocusedEditableSnapshot::TextField { value, .. }) if value == "host")
+        );
+        app.apply_text_field_ime(Ime::Enabled);
+        assert!(app.apply_text_field_ime(Ime::Commit("✓".into())));
+        assert!(
+            matches!(focused_editable_snapshot(&core), Some(FocusedEditableSnapshot::TextField { value, .. }) if value == "host✓")
         );
     }
 

@@ -505,14 +505,23 @@ pub struct WalkOutput {
 /// walker made a cache decision about, not every node transitively visited
 /// — a reused `View` with fifty descendants counts once, not 51 times.
 ///
-/// `saw_custom` is bookkeeping private to the walk itself (whether the
-/// subtree currently being decided touched a `NodeKind::Custom` node) and
-/// is not meaningful to a caller once the walk returns.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WalkStats {
     pub walked: u32,
     pub reused: u32,
+}
+
+#[derive(Default)]
+struct WalkTraversal<'a> {
+    counts: WalkStats,
     saw_custom: bool,
+    preedit: Option<PreeditPaint<'a>>,
+}
+
+pub(crate) struct PreeditPaint<'a> {
+    pub node: NodeId,
+    pub state: &'a crate::text_edit::TextEditState,
+    pub show_caret: bool,
 }
 
 /// Everything a cache hit needs to match exactly — see the module docs'
@@ -1492,7 +1501,7 @@ pub fn walk_app_tree(
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
 ) -> Result<WalkOutput, MikuiError> {
-    walk_app_tree_inner(tree, registry, options, None, false).map(|(output, _stats)| output)
+    walk_app_tree_inner(tree, registry, options, None, false, None).map(|(output, _stats)| output)
 }
 
 /// Incremental sibling of [`walk_app_tree`] (#229): same output, but a
@@ -1531,12 +1540,31 @@ pub(crate) fn walk_app_tree_cached_with_capabilities(
     cache: &mut WalkCache,
     supports_disabled_layers: bool,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_cached_with_preedit(
+        tree,
+        registry,
+        options,
+        cache,
+        supports_disabled_layers,
+        None,
+    )
+}
+
+pub(crate) fn walk_app_tree_cached_with_preedit(
+    tree: &AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    cache: &mut WalkCache,
+    supports_disabled_layers: bool,
+    preedit: Option<PreeditPaint<'_>>,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
     walk_app_tree_inner(
         tree,
         registry,
         options,
         Some(cache),
         supports_disabled_layers,
+        preedit,
     )
 }
 
@@ -1760,6 +1788,7 @@ fn walk_app_tree_inner(
     options: &WalkOptions<'_>,
     mut cache: Option<&mut WalkCache>,
     supports_disabled_layers: bool,
+    preedit: Option<PreeditPaint<'_>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
     if let Some(cache) = cache.as_deref_mut() {
         cache.invalidate_if_stale(tree.epoch(), options.viewport, options.theme);
@@ -1769,7 +1798,10 @@ fn walk_app_tree_inner(
     let mut scene = Scene::new(options.viewport);
     let mut hit_tests: Vec<HitTestEntry> = Vec::new();
     let mut layouts: Vec<NodeLayout> = Vec::new();
-    let mut stats = WalkStats::default();
+    let mut stats = WalkTraversal {
+        preedit,
+        ..WalkTraversal::default()
+    };
 
     // The real layout pass (#287): one upfront `mikui_layout::compute_layout`
     // call over the whole tree, before any painting — see the module docs'
@@ -1885,7 +1917,7 @@ fn walk_app_tree_inner(
             scroll_content_lens,
             scroll_viewports,
         },
-        stats,
+        stats.counts,
     ))
 }
 
@@ -1908,7 +1940,7 @@ fn walk_children(
     container_content_x: f32,
     layouts: &mut Vec<NodeLayout>,
     mut cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     let mut flow_cursor_y = ctx.cursor_y;
     for child_id in children {
@@ -1986,14 +2018,14 @@ fn walk_node_or_cached(
     rect: Option<Rect>,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     let Some(cache) = cache else {
-        stats.walked += 1;
+        stats.counts.walked += 1;
         return walk_node(tree, node, ctx, layout, rect, layouts, None, stats);
     };
     let (Some(subtree_revision), Some(rect)) = (tree.subtree_revision(node.id), rect) else {
-        stats.walked += 1;
+        stats.counts.walked += 1;
         return walk_node(tree, node, ctx, layout, rect, layouts, Some(cache), stats);
     };
 
@@ -2013,12 +2045,12 @@ fn walk_node_or_cached(
                 .extend(entry.primitives.iter().cloned());
             ctx.hits.extend(entry.hits.iter().cloned());
             layouts.extend(entry.layouts.iter().copied());
-            stats.reused += 1;
+            stats.counts.reused += 1;
             return Ok(());
         }
     }
 
-    stats.walked += 1;
+    stats.counts.walked += 1;
     let saved_saw_custom = stats.saw_custom;
     stats.saw_custom = false;
     let primitives_start = ctx.scene.primitives.len();
@@ -2082,7 +2114,7 @@ fn walk_node(
     rect: Option<Rect>,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     let transform = node.transform;
     let has_transform = !transform.is_identity();
@@ -2113,7 +2145,7 @@ fn walk_node_dispatch(
     rect: Option<Rect>,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     // Keep the flow-position fallback for legacy renderers that recurse
     // without declaring container layout.
@@ -2215,6 +2247,10 @@ fn walk_node_dispatch(
                 tree,
                 node,
                 f,
+                stats
+                    .preedit
+                    .as_ref()
+                    .filter(|preedit| preedit.node == node.id),
                 ctx,
                 rect.unwrap_or_else(fallback_rect),
                 layouts,
@@ -2331,7 +2367,7 @@ fn render_view(
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     let style = &node.resolved;
 
@@ -2605,7 +2641,7 @@ fn render_table_row(
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     let style = &node.resolved;
 
@@ -2711,7 +2747,7 @@ fn render_card(
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     // #415: the semantic `Card` node is shadcn's real `Card` component,
     // which always paints a `shadow-sm`-equivalent shadow — unlike
@@ -2857,7 +2893,7 @@ fn render_scroll_area(
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     // #328: never cache this subtree, the same way a `Custom` node's
     // output poisons caching (see `walk_node_or_cached`'s doc comment) —
@@ -4245,6 +4281,7 @@ fn render_text_field(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     field: &mikui_runtime::TextFieldProps,
+    preedit: Option<&PreeditPaint<'_>>,
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
@@ -4265,16 +4302,18 @@ fn render_text_field(
         },
     );
 
-    let state =
-        crate::text_edit::TextEditState::from_parts(&field.value, field.caret, field.anchor);
-    // #351: the caret itself additionally blinks on top of `focused` — the
-    // chrome (`style`, from `focused` above) stays steady regardless of
-    // blink phase, matching a real `<input>` whose border doesn't flicker.
-    let show_caret = focused && ctx.caret_visible;
+    let committed;
+    let (state, show_caret) = if let Some(preedit) = preedit.filter(|_| focused) {
+        (preedit.state, preedit.show_caret)
+    } else {
+        committed =
+            crate::text_edit::TextEditState::from_parts(&field.value, field.caret, field.anchor);
+        (&committed, focused && ctx.caret_visible)
+    };
     let text_rect = crate::components::text_field_editable(
         ctx.scene,
         rect,
-        &state,
+        state,
         style,
         ctx.text_system,
         ctx.slug_font_id.unwrap_or(FontId::BITMAP),
@@ -4322,7 +4361,7 @@ fn render_text_field(
     // model has no notion of one) — painted separately, only while the
     // field is empty, so `text_field_editable`'s own signature/tests stay
     // untouched by this promotion.
-    if field.value.is_empty() && !field.placeholder.is_empty() {
+    if state.text().is_empty() && !field.placeholder.is_empty() {
         let muted = resolve_text_field_placeholder_color(theme, field.disabled);
         let placeholder_style = TextStyle {
             align: TextAlign::Start,
@@ -11224,8 +11263,8 @@ mod tests {
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
         };
-        let (out, _) =
-            walk_app_tree_inner(disabled.tree(), &registry, &options, None, true).expect("walk");
+        let (out, _) = walk_app_tree_inner(disabled.tree(), &registry, &options, None, true, None)
+            .expect("walk");
 
         let primitives = &out.scene.primitives;
         let push_at = primitives
@@ -11325,8 +11364,8 @@ mod tests {
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
         };
-        let (out, _) =
-            walk_app_tree_inner(disabled.tree(), &registry, &options, None, true).expect("walk");
+        let (out, _) = walk_app_tree_inner(disabled.tree(), &registry, &options, None, true, None)
+            .expect("walk");
 
         let primitives = &out.scene.primitives;
         let push_at = primitives

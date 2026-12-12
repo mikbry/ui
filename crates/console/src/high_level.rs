@@ -7,7 +7,7 @@
 //! observes them.
 
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEvent, KeyEventKind},
+    event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     style::{Color, StyledContent, Stylize},
 };
 use mikui_core::components::Component;
@@ -67,10 +67,6 @@ pub struct Mikui {
     /// (#449) — the pre-#449 append/remove-at-the-end-only restriction
     /// (#312's own acceptance criteria allowed it for console specifically,
     /// pending `TextEditState`'s promotion out of `mikui-wgpu`) is gone.
-    /// Shift-extended selection stays out of scope here: this loop has no
-    /// modifier-aware key source yet (`crossterm::event::KeyEvent::
-    /// modifiers` is read nowhere in this crate), so only a plain
-    /// (non-extending) caret is wired.
     ///
     /// A struct field rather than a local in `run()` (#337 round 3) so
     /// `handle_resize` can clear it from outside the loop body too — see
@@ -180,19 +176,7 @@ impl Mikui {
                 {
                     self.apply_textarea_editing_key(code);
                 }
-                Event::Key(KeyEvent { code, .. }) if self.editing => match code {
-                    KeyCode::Enter | KeyCode::Esc => self.editing = false,
-                    KeyCode::Backspace => self.edit_selected_text_field(|state| state.backspace()),
-                    KeyCode::Delete => self.edit_selected_text_field(|state| state.delete()),
-                    KeyCode::Left => self.edit_selected_text_field(|state| state.move_left(false)),
-                    KeyCode::Right => {
-                        self.edit_selected_text_field(|state| state.move_right(false))
-                    }
-                    KeyCode::Home => self.edit_selected_text_field(|state| state.move_home(false)),
-                    KeyCode::End => self.edit_selected_text_field(|state| state.move_end(false)),
-                    KeyCode::Char(c) => self.edit_selected_text_field(|state| state.insert_char(c)),
-                    _ => {}
-                },
+                Event::Key(key) if self.editing => self.apply_text_field_editing_key(key),
                 Event::Key(KeyEvent { code, .. }) => match code {
                     // #580/#598: on a `Slider`/`SegmentedSelect` row,
                     // Left/Right adjust the control's own value instead
@@ -519,9 +503,27 @@ impl Mikui {
         self.build_layout();
     }
 
+    fn apply_text_field_editing_key(&mut self, key: KeyEvent) {
+        let extend = key.modifiers.contains(KeyModifiers::SHIFT);
+        match key.code {
+            KeyCode::Enter | KeyCode::Esc => self.editing = false,
+            KeyCode::Backspace => self.edit_selected_text_field(TextEditState::backspace),
+            KeyCode::Delete => self.edit_selected_text_field(TextEditState::delete),
+            KeyCode::Left => self.edit_selected_text_field(|state| state.move_left(extend)),
+            KeyCode::Right => self.edit_selected_text_field(|state| state.move_right(extend)),
+            KeyCode::Home => self.edit_selected_text_field(|state| state.move_home(extend)),
+            KeyCode::End => self.edit_selected_text_field(|state| state.move_end(extend)),
+            KeyCode::Char('a') if key.modifiers == KeyModifiers::CONTROL => {
+                self.edit_selected_text_field(TextEditState::select_all);
+            }
+            KeyCode::Char(c) => self.edit_selected_text_field(|state| state.insert_char(c)),
+            _ => {}
+        }
+    }
+
     /// Apply `edit` to the currently-selected `TextField`'s live
     /// caret/text state — a `TextEditState` built fresh from the node's
-    /// current `value`/`caret` via `TextEditState::from_parts`, the same
+    /// current value, caret and anchor via `TextEditState::from_parts`, the same
     /// transient-state pattern `mikui-wgpu`/`mikui-web` already drive
     /// their own text-field key handling through (#449) — then write the
     /// result back into the tree via
@@ -540,7 +542,7 @@ impl Mikui {
             return;
         }
         let node = field.node;
-        let mut state = TextEditState::from_parts(field.value.clone(), field.caret, None);
+        let mut state = TextEditState::from_parts(field.value.clone(), field.caret, field.anchor);
         edit(&mut state);
         self.core.tree_mut().set_text_field_value(
             node,
@@ -883,14 +885,24 @@ impl Mikui {
                     if let Some(Selectable::TextField(field)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
                         let is_editing = is_selected && editing;
-                        renderer.print_styled(
-                            4,
-                            current_row,
-                            dim_if(
-                                text_field_styled_content(field, is_selected, is_editing),
-                                field.dimmed,
-                            ),
-                        )?;
+                        if let Some([before, selected, after]) =
+                            text_field_selection_content(field, is_editing)
+                        {
+                            renderer.print_styled(
+                                4,
+                                current_row,
+                                format_args!("{before}{selected}{after}"),
+                            )?;
+                        } else {
+                            renderer.print_styled(
+                                4,
+                                current_row,
+                                dim_if(
+                                    text_field_styled_content(field, is_selected, is_editing),
+                                    field.dimmed,
+                                ),
+                            )?;
+                        }
                         current_row += 1;
                     }
                 }
@@ -1741,7 +1753,6 @@ fn text_field_styled_content(
     is_selected: bool,
     is_editing: bool,
 ) -> StyledContent<String> {
-    const CURSOR: &str = "\u{2588}";
     let invalid_marker = if field.invalid { "*" } else { "" };
     let shown = if !is_editing {
         let shown = if field.value.is_empty() {
@@ -1751,11 +1762,11 @@ fn text_field_styled_content(
         };
         shown.to_string()
     } else if field.value.is_empty() {
-        format!("{CURSOR}{}", field.placeholder)
+        format!("{TEXT_FIELD_CURSOR}{}", field.placeholder)
     } else {
         let caret = field.caret.min(field.value.len());
         let (before, after) = field.value.split_at(caret);
-        format!("{before}{CURSOR}{after}")
+        format!("{before}{TEXT_FIELD_CURSOR}{after}")
     };
     let text = format!("[{shown}]{invalid_marker}");
 
@@ -1784,6 +1795,38 @@ fn text_field_styled_content(
     } else {
         text.white()
     }
+}
+
+const TEXT_FIELD_CURSOR: &str = "█";
+
+fn text_field_selection_content(
+    field: &crate::components::ConsoleTextField,
+    is_editing: bool,
+) -> Option<[StyledContent<String>; 3]> {
+    let anchor = field.anchor?;
+    let caret = field.caret;
+    if !is_editing || field.disabled || anchor == caret {
+        return None;
+    }
+    let start = anchor.min(caret);
+    let end = anchor.max(caret);
+    let selected = field.value.get(start..end)?;
+    let left_cursor = if caret == start {
+        TEXT_FIELD_CURSOR
+    } else {
+        ""
+    };
+    let right_cursor = if caret == end { TEXT_FIELD_CURSOR } else { "" };
+    let invalid_marker = if field.invalid { "*" } else { "" };
+    let style = |text: String| dim_if(text.black().on_white().bold(), field.dimmed);
+    Some([
+        style(format!("[{}{left_cursor}", &field.value[..start])),
+        style(selected.to_owned()).reverse(),
+        style(format!(
+            "{right_cursor}{}]{invalid_marker}",
+            &field.value[end..]
+        )),
+    ])
 }
 
 /// 0-based (line_index, column) of `byte_offset` within `value`, scanning
@@ -2430,6 +2473,44 @@ mod tests {
     }
 
     // ---- #312: TextField typed-input edit mode ----
+
+    #[test]
+    fn text_field_shift_selection_round_trips_and_replaces_unicode() {
+        use crossterm::style::Attribute;
+
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(mikui_core::components::TextField::new("aé界"));
+        app.build_layout();
+
+        app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        let Selectable::TextField(field) = &app.selectables[0] else {
+            panic!("expected a TextField selectable")
+        };
+        assert_eq!((field.caret, field.anchor), (1, Some(6)));
+        let [before, selection, after] = text_field_selection_content(field, true).unwrap();
+        assert_eq!(before.content(), "[a█");
+        assert_eq!(selection.content(), "é界");
+        assert!(selection.style().attributes.has(Attribute::Reverse));
+        assert!(!after.style().attributes.has(Attribute::Reverse));
+        assert_eq!(after.content(), "]");
+        assert!(text_field_selection_content(field, false).is_none());
+
+        app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Char('X'), KeyModifiers::SHIFT));
+        let Selectable::TextField(field) = &app.selectables[0] else {
+            panic!("expected a TextField selectable")
+        };
+        assert_eq!((&*field.value, field.caret, field.anchor), ("aX", 2, None));
+
+        app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        app.apply_text_field_editing_key(KeyEvent::new(KeyCode::End, KeyModifiers::SHIFT));
+        app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        let Selectable::TextField(field) = &app.selectables[0] else {
+            panic!("expected a TextField selectable")
+        };
+        assert_eq!((&*field.value, field.caret, field.anchor), ("", 0, None));
+    }
 
     #[test]
     fn edit_selected_text_field_appends_and_backspaces_through_the_tree() {
@@ -3120,6 +3201,7 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "x".to_string(),
             caret: 1,
+            anchor: None,
             placeholder: String::new(),
             disabled: true,
             invalid: false,
@@ -3139,6 +3221,7 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "x".to_string(),
             caret: 1,
+            anchor: None,
             placeholder: String::new(),
             disabled: false,
             invalid: true,
@@ -3159,6 +3242,7 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: String::new(),
             caret: 0,
+            anchor: None,
             placeholder: "Email".to_string(),
             disabled: false,
             invalid: false,
@@ -3175,6 +3259,7 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "ab".to_string(),
             caret: 2,
+            anchor: None,
             placeholder: String::new(),
             disabled: false,
             invalid: false,
@@ -3195,6 +3280,7 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "ac".to_string(),
             caret: 1,
+            anchor: None,
             placeholder: String::new(),
             disabled: false,
             invalid: false,
