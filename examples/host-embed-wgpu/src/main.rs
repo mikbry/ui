@@ -166,6 +166,7 @@
 //! CI-smoke path pays none of it.
 
 mod mat4;
+mod world_labels;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -756,7 +757,7 @@ impl Gpu {
     /// (#263) for `FrameStats`' field semantics.
     fn render(
         &mut self,
-        elapsed_secs: f32,
+        mvp: mat4::Mat4,
         hud_scene: &Scene,
         text_system: &CompositeTextSystem,
     ) -> Option<FrameStats> {
@@ -785,11 +786,6 @@ impl Gpu {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let model = mat4::rotation_y(elapsed_secs * 0.6);
-        let eye = mat4::look_at_rh([2.2, 1.8, 2.6], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-        let aspect = self.config.width as f32 / (self.config.height.max(1) as f32);
-        let proj = mat4::perspective(60f32.to_radians(), aspect, 0.1, 100.0);
-        let mvp = mat4::mul(proj, mat4::mul(eye, model));
         self.queue.write_buffer(
             &self.uniform_buffer,
             0,
@@ -1870,9 +1866,16 @@ fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: 
 /// — like every other `Scene` producer in this crate, nothing here is
 /// retained between frames; `hud` (owned by [`HostApp`] across frames) is
 /// what makes two consecutive calls differ.
-fn build_hud_scene(viewport: Size, elapsed_secs: f32, hud: &HudState, theme: &WgpuTheme) -> Scene {
+fn build_hud_scene(
+    viewport: Size,
+    elapsed_secs: f32,
+    hud: &HudState,
+    theme: &WgpuTheme,
+    mvp: mat4::Mat4,
+) -> Scene {
     let mut scene = Scene::new(viewport);
     draw_base_hud(&mut scene, viewport, elapsed_secs, hud, theme);
+    world_labels::draw(&mut scene, mvp, theme);
     if hud.overlay != OverlayState::Closed {
         draw_pause_overlay(&mut scene, viewport, hud, theme);
     }
@@ -2245,10 +2248,11 @@ impl ApplicationHandler for HostApp {
                     elapsed,
                 );
                 self.update_tooltip(update_start);
-                let scene = build_hud_scene(self.viewport, elapsed, &self.hud, &self.theme);
+                let mvp = world_labels::cube_mvp(self.viewport, elapsed);
+                let scene = build_hud_scene(self.viewport, elapsed, &self.hud, &self.theme, mvp);
                 let cpu_update_ms = update_start.elapsed().as_secs_f64() * 1000.0;
                 if let Some(gpu) = self.gpu.as_mut() {
-                    if let Some(stats) = gpu.render(elapsed, &scene, &self.text_system) {
+                    if let Some(stats) = gpu.render(mvp, &scene, &self.text_system) {
                         log_frame_stats(cpu_update_ms, &stats);
                     }
                 }
@@ -2280,11 +2284,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `resumed` never runs to reach a headless check placed there; the
     // check has to happen before the event loop is constructed at all.
     if std::env::var_os("HEADLESS").is_some() {
+        let viewport = Size::new(960.0, 720.0);
         let _ = build_hud_scene(
-            Size::new(960.0, 720.0),
+            viewport,
             0.0,
             &HudState::new(),
             &WgpuTheme::default(),
+            world_labels::cube_mvp(viewport, 0.0),
         );
         return Ok(());
     }
@@ -2497,6 +2503,16 @@ mod tests {
         Size::new(960.0, 720.0)
     }
 
+    fn demo_scene(viewport: Size, elapsed: f32, hud: &HudState, theme: &WgpuTheme) -> Scene {
+        build_hud_scene(
+            viewport,
+            elapsed,
+            hud,
+            theme,
+            world_labels::cube_mvp(viewport, elapsed),
+        )
+    }
+
     fn has_text(scene: &Scene, content: &str) -> bool {
         scene
             .primitives
@@ -2504,11 +2520,49 @@ mod tests {
             .any(|p| matches!(p, Primitive::Text(t) if t.content == content))
     }
 
+    fn badge_rect(scene: &Scene, label: &str) -> Option<Rect> {
+        scene.primitives.windows(2).find_map(|pair| match pair {
+            [Primitive::Quad(quad), Primitive::Text(text)] if text.content == label => {
+                Some(quad.rect)
+            }
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn hud_scene_tracks_projected_labels_in_the_shared_cube_frame() {
+        let hud = HudState::new();
+        let theme = WgpuTheme::default();
+        let viewport = viewport();
+        let first = demo_scene(viewport, 0.0, &hud, &theme);
+        assert!(!has_text(&first, "Orbit"), "point starts behind the camera");
+        let mut previous = badge_rect(&first, "Cube").unwrap();
+        for frame in 1..=60 {
+            let scene = demo_scene(viewport, frame as f32 / 60.0, &hud, &theme);
+            let cube = badge_rect(&scene, "Cube").unwrap();
+            let inspect = badge_rect(&scene, "Inspect").unwrap();
+            assert!(inspect.origin.y + inspect.size.height <= cube.origin.y);
+            assert!((cube.origin.x - previous.origin.x).abs() < 3.0);
+            assert_ne!(cube.origin.x, previous.origin.x);
+            previous = cube;
+        }
+
+        assert!((1..=60).any(|frame| {
+            let scene = demo_scene(viewport, frame as f32 / 12.0, &hud, &theme);
+            badge_rect(&scene, "Orbit").is_some_and(|rect| {
+                rect.origin.x == 0.0
+                    || rect.origin.y == 0.0
+                    || rect.width_end() == viewport.width
+                    || rect.origin.y + rect.size.height == viewport.height
+            })
+        }));
+    }
+
     #[test]
     fn build_hud_scene_always_paints_the_base_hud_without_a_pause_overlay() {
         let theme = WgpuTheme::default();
         let hud = HudState::new();
-        let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+        let scene = demo_scene(viewport(), 0.0, &hud, &theme);
         assert!(
             !scene.primitives.is_empty(),
             "base HUD must paint something"
@@ -2524,7 +2578,7 @@ mod tests {
         let theme = WgpuTheme::default();
         let mut hud = HudState::new();
         hud.overlay = OverlayState::Open;
-        let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+        let scene = demo_scene(viewport(), 0.0, &hud, &theme);
         assert!(has_text(&scene, "Paused"));
         assert!(has_text(&scene, "Resume"));
         assert!(has_text(&scene, "Quit"));
@@ -2535,7 +2589,7 @@ mod tests {
         let theme = WgpuTheme::default();
         let mut hud = HudState::new();
         hud.overlay = OverlayState::QuitConfirm;
-        let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+        let scene = demo_scene(viewport(), 0.0, &hud, &theme);
         assert!(has_text(&scene, "Quit to desktop?"));
         let backdrop_quads = scene
             .primitives
@@ -2724,7 +2778,7 @@ mod tests {
 
         app.handle_navigation(Key::Down);
         app.update_tooltip(now);
-        let scene = build_hud_scene(app.viewport, 0.0, &app.hud, &app.theme);
+        let scene = demo_scene(app.viewport, 0.0, &app.hud, &app.theme);
         assert!(has_text(&scene, QUIT_TOOLTIP));
 
         app.handle_navigation(Key::Up);
@@ -2754,7 +2808,7 @@ mod tests {
 
         app.handle_gamepad_button(Button::DPadDown, now);
         assert!(app.hud.menu.is_selected(QUIT_ROW));
-        let scene = build_hud_scene(app.viewport, 0.0, &app.hud, &app.theme);
+        let scene = demo_scene(app.viewport, 0.0, &app.hud, &app.theme);
         assert!(has_text(&scene, QUIT_TOOLTIP));
 
         app.handle_gamepad_button(Button::DPadUp, now);
@@ -2952,7 +3006,7 @@ mod tests {
     fn build_hud_scene_paints_nothing_extra_for_the_composed_demo_while_closed() {
         let theme = WgpuTheme::default();
         let hud = HudState::new();
-        let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+        let scene = demo_scene(viewport(), 0.0, &hud, &theme);
         assert!(!has_text(&scene, "Dropdown"));
     }
 
@@ -2961,7 +3015,7 @@ mod tests {
         let theme = WgpuTheme::default();
         let mut hud = HudState::new();
         hud.composed.open();
-        let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+        let scene = demo_scene(viewport(), 0.0, &hud, &theme);
         assert!(has_text(&scene, "Dropdown"), "the panel title");
         assert!(has_text(&scene, "Profile"));
         assert!(has_text(&scene, "Sign out"));
@@ -2987,7 +3041,7 @@ mod tests {
         let mut hud = HudState::new();
         hud.composed.kind = ComposedMenuKind::Combobox;
         hud.composed.open();
-        let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+        let scene = demo_scene(viewport(), 0.0, &hud, &theme);
         assert!(has_text(&scene, "Combobox"), "the panel title");
         assert!(has_text(&scene, "Alpha"));
     }
@@ -3076,7 +3130,7 @@ mod tests {
             hud.navigate_pause_menu(Key::Down);
             hud.update_pause_tooltip(Duration::ZERO, overlay == OverlayState::Open, false);
 
-            let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+            let scene = demo_scene(viewport(), 0.0, &hud, &theme);
             let text_count = scene
                 .primitives
                 .iter()

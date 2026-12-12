@@ -64,6 +64,7 @@ pub mod platform;
 pub mod state;
 pub mod style;
 pub mod theme;
+pub mod world_anchor;
 
 pub mod prelude {
     // Components (high-level cross-platform components)
