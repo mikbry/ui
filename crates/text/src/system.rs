@@ -191,7 +191,7 @@ impl Default for LayoutSpec {
 ///
 /// `render_class` is the per-run render-lane signal; the bitmap path always
 /// emits [`TextRenderClass::Bitmap`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutRun {
     pub font_id: FontId,
     pub render_class: TextRenderClass,
@@ -243,16 +243,11 @@ pub struct LayoutGlyph {
     pub cluster: u32,
     pub subpixel_variant: u8,
     pub format: GlyphFormat,
-    /// The literal character this glyph must draw as if it ever needs to
-    /// degrade to the bitmap lane — set only for a glyph synthesized by
-    /// layout itself (e.g. an ellipsis `'…'`/`'.'` glyph, #182) that has no
-    /// corresponding position in the source text for `cluster` to index.
-    /// `None` for every ordinarily-shaped glyph, where `cluster` already
-    /// indexes the real source character and a renderer-side fallback can
-    /// read it from there. A renderer degrading this glyph to bitmap (for
-    /// any reason: the provider's own layout-time classification, or a
-    /// later outline-extraction failure) must prefer this field over
-    /// `cluster`-based text lookup when it is `Some`.
+    /// Literal character to draw when this glyph falls back to bitmap.
+    /// Synthesized glyphs such as an ellipsis carry their character here.
+    /// A caller retaining positioned glyphs without their source text can
+    /// also carry the source character here. Prefer this field when present.
+    /// Otherwise, use `cluster` to find the character in the source text.
     pub fallback_char: Option<char>,
 }
 

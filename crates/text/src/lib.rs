@@ -63,6 +63,7 @@ pub mod hinting;
 pub mod outline;
 pub mod sfnt;
 pub mod system;
+pub mod wrap;
 
 pub use bitmap::{
     bitmap_glyph, bitmap_scale, cache_key_for, max_glyphs_for_width, measure_line_width,

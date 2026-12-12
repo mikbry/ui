@@ -142,6 +142,7 @@ use crate::components::{
     image as render_image_primitive, scroll_area, BlendSpace, ScrollAreaViewport,
     DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
 };
+use crate::rich_text::{PreparedRichText, TextFaces};
 use crate::scroll::ScrollState;
 use crate::tessellation::map_align;
 use crate::theme::{
@@ -601,6 +602,7 @@ pub struct WalkCache {
     last_epoch: Option<u64>,
     last_viewport: Option<Size>,
     last_theme: Option<WgpuTheme>,
+    last_text_faces: TextFaces,
 }
 
 impl WalkCache {
@@ -608,15 +610,23 @@ impl WalkCache {
         Self::default()
     }
 
-    fn invalidate_if_stale(&mut self, epoch: u64, viewport: Size, theme: WgpuTheme) {
+    fn invalidate_if_stale(
+        &mut self,
+        epoch: u64,
+        viewport: Size,
+        theme: WgpuTheme,
+        text_faces: TextFaces,
+    ) {
         let stale = self.last_epoch != Some(epoch)
             || self.last_viewport != Some(viewport)
-            || self.last_theme != Some(theme);
+            || self.last_theme != Some(theme)
+            || self.last_text_faces != text_faces;
         if stale {
             self.entries.clear();
             self.last_epoch = Some(epoch);
             self.last_viewport = Some(viewport);
             self.last_theme = Some(theme);
+            self.last_text_faces = text_faces;
         }
     }
 
@@ -679,6 +689,31 @@ pub struct WgpuLeafMeasure<'a> {
 }
 
 impl WgpuLeafMeasure<'_> {
+    fn text_faces(&self) -> TextFaces {
+        TextFaces {
+            regular: self.slug_font_id,
+            bold: self.slug_font_id_bold,
+            medium: self.slug_font_id_medium,
+        }
+    }
+
+    fn prepare_rich_text(
+        &self,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+    ) -> PreparedRichText {
+        let font_size = text_font_size_px(variant, style);
+        PreparedRichText::new(
+            text,
+            self.text_system,
+            self.text_faces(),
+            resolved_font_weight(style),
+            font_size,
+            leading_none_line_height_px(font_size, style),
+        )
+    }
+
     /// Measures `content` the same way [`wrapped_line_count`]'s pre-#287
     /// call site did: identical [`LayoutSpec`] (`font_id` matches
     /// [`Self::slug_font_id`], falling back to the bitmap-only default when
@@ -754,12 +789,10 @@ impl WgpuLeafMeasure<'_> {
         // `FontId` falling back to `slug_font_id` (not `FontId::BITMAP`)
         // when the weight's own face isn't registered mirrors that
         // function's own fallback.
-        let font_id = match weight {
-            FontWeight::Bold => self.slug_font_id_bold.or(self.slug_font_id),
-            FontWeight::Medium => self.slug_font_id_medium.or(self.slug_font_id),
-            FontWeight::Regular => self.slug_font_id,
-        }
-        .unwrap_or(FontId::BITMAP);
+        let font_id = self
+            .text_faces()
+            .for_weight(weight)
+            .unwrap_or(FontId::BITMAP);
         let spec = LayoutSpec {
             font_id,
             font_generation: 0,
@@ -846,6 +879,34 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             max_width_px,
             resolved_font_weight(style),
         )
+    }
+
+    fn measure_rich_text(
+        &self,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        let layout = self
+            .prepare_rich_text(text, variant, style)
+            .layout(max_width_px, TextAlign::Start);
+        let (top, bottom) =
+            text_border_insets_px(style, self.theme.tokens.spacing.stroke_width_hairline);
+        Measured::new(
+            max_width_px.map_or(layout.width, |width| width.max(0.0)),
+            layout.height + top + bottom,
+        )
+    }
+
+    fn min_content_rich_text_width(
+        &self,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+    ) -> f32 {
+        self.prepare_rich_text(text, variant, style)
+            .min_content_width()
     }
 
     /// Button width is always content-driven (label width + theme
@@ -1447,17 +1508,17 @@ fn subtree_node_ids(tree: &AppTree, id: NodeId) -> Vec<NodeId> {
     out
 }
 
+struct WalkLayout<'a> {
+    geometry: &'a mikui_layout::LayoutResult,
+    text_measure: &'a WgpuLeafMeasure<'a>,
+}
+
 fn walk_app_tree_inner(
     tree: &AppTree,
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
     mut cache: Option<&mut WalkCache>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
-    if let Some(cache) = cache.as_deref_mut() {
-        cache.invalidate_if_stale(tree.epoch(), options.viewport, options.theme);
-        cache.prune_removed(tree);
-    }
-
     let mut scene = Scene::new(options.viewport);
     let mut hit_tests: Vec<HitTestEntry> = Vec::new();
     let mut layouts: Vec<NodeLayout> = Vec::new();
@@ -1475,6 +1536,15 @@ fn walk_app_tree_inner(
         slug_font_id_medium: options.slug_font_id_medium,
         viewport_width: options.viewport.width,
     };
+    if let Some(cache) = cache.as_deref_mut() {
+        cache.invalidate_if_stale(
+            tree.epoch(),
+            options.viewport,
+            options.theme,
+            measure.text_faces(),
+        );
+        cache.prune_removed(tree);
+    }
     let mut layout_result = mikui_layout::compute_layout(
         tree,
         mikui_layout::Size::new(options.viewport.width, options.viewport.height),
@@ -1551,7 +1621,10 @@ fn walk_app_tree_inner(
                 tree,
                 &root.children,
                 &mut ctx,
-                &layout_result,
+                &WalkLayout {
+                    geometry: &layout_result,
+                    text_measure: &measure,
+                },
                 0.0,
                 &mut layouts,
                 cache,
@@ -1592,7 +1665,7 @@ fn walk_children(
     tree: &AppTree,
     children: &[NodeId],
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     container_content_x: f32,
     layouts: &mut Vec<NodeLayout>,
     mut cache: Option<&mut WalkCache>,
@@ -1613,7 +1686,7 @@ fn walk_children(
         if node.resolved.at_viewport(ctx.viewport_width).hidden {
             continue;
         }
-        let rect = node_rect(layout, node.id);
+        let rect = node_rect(layout.geometry, node.id);
         // `rect` is `None` only for an overlay `Custom` node (dropped from
         // `mikui_layout`'s flow entirely) or the documented RecurseChildren
         // gap — see the module docs. Either way, fall back to this
@@ -1674,7 +1747,7 @@ fn walk_node_or_cached(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     rect: Option<Rect>,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
@@ -1770,7 +1843,7 @@ fn walk_node(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     rect: Option<Rect>,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
@@ -1801,7 +1874,7 @@ fn walk_node_dispatch(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     rect: Option<Rect>,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
@@ -1887,7 +1960,7 @@ fn walk_node_dispatch(
             t,
             ctx,
             rect.unwrap_or_else(fallback_rect),
-            layout.text_content_width_px(node.id),
+            layout,
             layouts,
         ),
         NodeKind::Button(b) => {
@@ -2002,7 +2075,7 @@ fn render_view(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
@@ -2174,7 +2247,7 @@ fn render_table_row(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
@@ -2280,7 +2353,7 @@ fn render_card(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
@@ -2422,7 +2495,7 @@ fn render_scroll_area(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
@@ -3013,7 +3086,7 @@ fn render_text(
     text: &mikui_runtime::TextProps,
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
-    measured_content_width: Option<f32>,
+    layout: &WalkLayout<'_>,
     layouts: &mut Vec<NodeLayout>,
 ) {
     let style = &node.resolved;
@@ -3070,9 +3143,12 @@ fn render_text(
     // the documented `RecurseChildren` gap (`fallback_rect`, above), where
     // there is no recorded layout entry for this node at all.
     let (pad_x, pad_y) = mikui_layout::leaf_padding_px(style);
-    let inner_width = measured_content_width.unwrap_or_else(|| {
-        (rect.size.width - pad_x * 2.0 + mikui_layout::WIDTH_RECOVERY_EPSILON_PX).max(0.0)
-    });
+    let inner_width = layout
+        .geometry
+        .text_content_width_px(node.id)
+        .unwrap_or_else(|| {
+            (rect.size.width - pad_x * 2.0 + mikui_layout::WIDTH_RECOVERY_EPSILON_PX).max(0.0)
+        });
     // #505 review follow-up: `rect`'s own height was grown by
     // `text_border_insets_px` (mirrored here, same theme-sourced hairline
     // width) to make room for the border this leaf paints below — the
@@ -3099,11 +3175,30 @@ fn render_text(
     // `tessellate_text` derives its own `max_lines` from that height later
     // — same text system, same spec, same width, so the two can never
     // disagree.
-    ctx.scene.text(Text {
-        rect: content_rect,
-        content: text.content.clone(),
-        style: text_style,
-    });
+    if let Some(rich) = ctx.tree.rich_text(node.id) {
+        let rich_layout = layout
+            .text_measure
+            .prepare_rich_text(rich, text.variant, style)
+            .layout(Some(inner_width), align);
+        ctx.scene
+            .primitives
+            .extend(
+                rich_layout
+                    .runs
+                    .into_iter()
+                    .map(|run| Primitive::PositionedText {
+                        run: std::sync::Arc::new(run),
+                        origin: content_rect.origin,
+                        color,
+                    }),
+            );
+    } else {
+        ctx.scene.text(Text {
+            rect: content_rect,
+            content: text.content.clone(),
+            style: text_style,
+        });
+    }
 
     layouts.push(NodeLayout {
         node: node.id,

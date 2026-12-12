@@ -208,6 +208,12 @@ pub enum Primitive {
     Shadow(Shadow),
     Quad(Quad),
     Text(Text),
+    /// A measured inline run with glyph positions relative to its text box.
+    PositionedText {
+        run: std::sync::Arc<mikui_text::LayoutRun>,
+        origin: Point,
+        color: Color,
+    },
     Icon(Icon),
     /// GPU-texture or decoded-bytes image content (#196), drawn through its
     /// own textured-quad pipeline — see `render::build_image_pipeline` and

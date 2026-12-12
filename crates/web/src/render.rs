@@ -211,6 +211,39 @@ pub fn render_tree(
     Ok(wrapper)
 }
 
+fn render_inline_text(
+    document: &Document,
+    parent: &Element,
+    text: &mikui_runtime::rich_text::RichText,
+) -> Result<(), JsValue> {
+    for (run, style) in text.runs() {
+        for (index, line) in run.split('\n').enumerate() {
+            if index != 0 {
+                let br = document.create_element("br")?;
+                parent.append_child(&br)?;
+            }
+            if line.is_empty() {
+                continue;
+            }
+            let mut element = document.create_element("span")?;
+            element.set_text_content(Some(line));
+            for (enabled, tag) in [
+                (style.small, "small"),
+                (style.emphasis, "em"),
+                (style.strong, "strong"),
+            ] {
+                if enabled {
+                    let wrapper = document.create_element(tag)?;
+                    wrapper.append_child(&element)?;
+                    element = wrapper;
+                }
+            }
+            parent.append_child(&element)?;
+        }
+    }
+    Ok(())
+}
+
 fn render_node(
     tree: &AppTree,
     id: NodeId,
@@ -240,7 +273,11 @@ fn render_node(
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
             }
-            el.set_text_content(Some(&t.content));
+            if let Some(text) = tree.rich_text(id) {
+                render_inline_text(document, &el, text)?;
+            } else {
+                el.set_text_content(Some(&t.content));
+            }
             // Children of a Text node are unusual but the schema permits
             // them — emit them so the DOM still mirrors the tree.
             for child_id in &node.children {

@@ -467,6 +467,7 @@ pub struct AppTree {
 struct Slot {
     generation: u32,
     node: Option<Node>,
+    rich_text: Option<Box<crate::rich_text::RichText>>,
     /// Revision this node's own content last changed at (#229). `0` until
     /// the node's first mutation.
     own_revision: u64,
@@ -766,6 +767,30 @@ impl AppTree {
             variant,
         });
         self.alloc_and_attach(parent, kind, class)
+    }
+
+    /// Append parsed inline text. The existing text payload carries its
+    /// plain projection for consumers such as selectors and accessibility.
+    pub fn push_rich_text_unchecked(
+        &mut self,
+        parent: NodeId,
+        rich_text: crate::rich_text::RichText,
+        variant: TextVariant,
+        class: StyleClass,
+    ) -> NodeId {
+        let id = self.push_text_unchecked(parent, rich_text.as_str(), variant, class);
+        self.nodes[id.index as usize].rich_text = Some(Box::new(rich_text));
+        id
+    }
+
+    /// Get a text node's inline formatting, if it was created from markup.
+    pub fn rich_text(&self, id: NodeId) -> Option<&crate::rich_text::RichText> {
+        let NodeKind::Text(text) = &self.get(id)?.kind else {
+            return None;
+        };
+        let rich_text = self.nodes[id.index as usize].rich_text.as_deref()?;
+        // The raw mutable lookup also lets callers replace the payload.
+        (rich_text.as_str() == text.content).then_some(rich_text)
     }
 
     /// Append an enabled `Button` under `parent` (original API).
@@ -1080,6 +1105,7 @@ impl AppTree {
             }
         };
         if changed {
+            self.nodes[id.index as usize].rich_text = None;
             self.touch(id);
         }
         changed
@@ -1141,28 +1167,29 @@ impl AppTree {
     /// returns `false` if both fields already match (and does not touch
     /// the tree), `false` if `id` is stale/missing or not a `Text` node.
     pub fn set_text_props(&mut self, id: NodeId, content: &str, variant: TextVariant) -> bool {
-        let changed = {
+        let content_changed = {
             let Some(node) = self.get_mut(id) else {
                 return false;
             };
             let NodeKind::Text(text) = &mut node.kind else {
                 return false;
             };
-            if text.content == content && text.variant == variant {
-                false
-            } else {
-                if text.content != content {
-                    text.content.clear();
-                    text.content.push_str(content);
-                }
-                text.variant = variant;
-                true
+            let content_changed = text.content != content;
+            if !content_changed && text.variant == variant {
+                return false;
             }
+            if content_changed {
+                text.content.clear();
+                text.content.push_str(content);
+            }
+            text.variant = variant;
+            content_changed
         };
-        if changed {
-            self.touch(id);
+        if content_changed {
+            self.nodes[id.index as usize].rich_text = None;
         }
-        changed
+        self.touch(id);
+        true
     }
 
     /// Wholesale replace a `Button` node's label, variant, and
@@ -1493,6 +1520,7 @@ impl AppTree {
         let slot = &mut self.nodes[id.index() as usize];
         slot.generation = slot.generation.wrapping_add(1);
         slot.node = None;
+        slot.rich_text = None;
         slot.own_revision = 0;
         slot.subtree_revision = 0;
         self.free.push(id.index());
@@ -1525,6 +1553,7 @@ impl AppTree {
             let id = NodeId::from_raw(index, 0);
             self.nodes.push(Slot {
                 generation: 0,
+                rich_text: None,
                 node: Some(Node {
                     id,
                     parent,
@@ -1759,6 +1788,48 @@ mod tests {
         // Root is 0,0; first user node should be 1,0.
         assert_eq!(id.index(), 1);
         assert_eq!(id.generation(), 0);
+    }
+
+    #[test]
+    fn rich_text_metadata_follows_text_updates_and_slot_reuse() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let text = tree.push_rich_text_unchecked(
+            root,
+            crate::rich_text::RichText::from_markup("<b>label</b>"),
+            TextVariant::Body,
+            StyleClass::from_str(String::new()),
+        );
+        assert!(
+            tree.rich_text(text)
+                .unwrap()
+                .runs()
+                .next()
+                .unwrap()
+                .1
+                .strong
+        );
+        assert!(!tree.set_text(text, "label"));
+        assert!(tree.set_text_props(text, "label", TextVariant::Label));
+        assert!(tree.rich_text(text).is_some());
+
+        assert!(tree.set_text_props(text, "updated", TextVariant::Label));
+        assert!(tree.set_text(text, "label"));
+        assert!(tree.rich_text(text).is_none());
+
+        let rich = tree.push_rich_text_unchecked(
+            root,
+            crate::rich_text::RichText::from_markup("<em>label</em>"),
+            TextVariant::Body,
+            StyleClass::from_str(String::new()),
+        );
+        tree.remove_node(rich).unwrap();
+        let plain = tree
+            .push_text(root, "label", TextVariant::Body, "")
+            .unwrap();
+        assert_eq!(rich.index(), plain.index());
+        assert!(tree.rich_text(rich).is_none());
+        assert!(tree.rich_text(plain).is_none());
     }
 
     #[test]

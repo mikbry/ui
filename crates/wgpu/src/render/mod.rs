@@ -1310,7 +1310,8 @@ impl Renderer {
         #[cfg(feature = "slug")]
         let expanded_primitives = (self.slug_font_id.is_some()
             || self.slug_font_id_bold.is_some()
-            || self.slug_font_id_medium.is_some())
+            || self.slug_font_id_medium.is_some()
+            || crate::slug_text::has_positioned_slug_text(&scene.primitives))
         .then(|| {
             crate::slug_text::expand_slug_text(
                 &scene.primitives,
