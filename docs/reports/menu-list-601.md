@@ -6,8 +6,9 @@ ends with a ten-item menu in a 128px (`h-32 shrink-0`) ScrollArea, from New game
 through Quit, with Continue disabled. Tab into the menu: New game must stay
 visible. Up wraps to Quit, Down wraps back, and continued Up/Down navigation
 keeps the enabled selection visible in both the short viewport and the outer
-page. Enter/Space reports the activated index on release. #601 remains open
-for canvas keyboard integration.
+page. Enter/Space reports the activated index on release. The canvas keyboard
+follow-up is documented in [canvas keyboard coverage](menu-list-canvas-601.md);
+#601 remains open for DOM integration.
 
 ## Contract implemented
 
@@ -68,18 +69,10 @@ for canvas keyboard integration.
 
 ## Exact remaining backend path
 
-1. **WebGPU canvas keyboard** (`crates/web/src/canvas.rs`): add eligible
-   `menu_list` nodes to `is_keyboard_focusable_custom` (shared by `focus_order`
-   and `clicked_keyboard_focus`). The renderer, pointer dispatch, row geometry,
-   release snapshot and eligibility checks already come from `mikui-wgpu`.
-   In `CanvasApp::on_key_down`, route Up/Down before scroll-area input through
-   `core::components::menu_list::navigate`, clearing `key_pressed_button`
-   before navigation and preventing the browser default for consumed input.
-   Preserve ConfirmDialog/AlertDialog priority, modifier/composition filters,
-   canvas Tab exit, pointer cancellation and blur. Verify the existing shared
-   Enter/Space release path after focus becomes reachable. Test trusted keys,
-   repeat, cancellation/prop transitions, handlerless/empty/all-disabled menus,
-   reverse traversal and eviction/reuse across 80 windowed rows.
+1. **WebGPU canvas keyboard** now has a follow-up implementation and isolated
+   regression fixture; see [canvas keyboard coverage](menu-list-canvas-601.md).
+   It reuses shared eligibility/navigation and release validation, with one
+   composite Tab stop and effective-row scrolling through nested containers.
 2. **DOM**: `crates/web/src/render.rs`/`WebRendererRegistry::with_defaults`
    still have no MenuList renderer. Implement its composite focus/selection
    and disabled semantics, then update `crates/web/src/measure.rs`'s current
@@ -89,7 +82,7 @@ for canvas keyboard integration.
    `crates/console/src/high_level.rs` and `components.rs`; no such timing/focus
    migration is included here. C/Python builders remain separate API work.
 
-## Validation
+## Native slice validation (#738)
 
 Native regression coverage includes immediate headless compatibility, shared
 tree navigation, duplicate-label identity, disabled/handlerless/empty menus,
@@ -101,9 +94,10 @@ Up/Down and both wrap directions in single/nested ScrollAreas, refocus and
 release after re-layout, effective enabled selection/disabled skipping, item
 growth before projection, and menus without an effective selection. Four of
 these tests failed against the pre-fix implementation. The native showcase
-asserts the actual ten-item short-viewport demo is present. This follow-up
-changes native focus/keyboard scrolling only; shared canvas render/pointer
-behavior and the remaining canvas keyboard scope are unchanged.
+asserts the actual ten-item short-viewport demo is present. That native slice
+changed focus/keyboard scrolling only; shared canvas render/pointer behavior
+was unchanged. Canvas keyboard coverage is now
+recorded separately in the follow-up linked above.
 
 | Check | Result |
 | --- | --- |
@@ -128,9 +122,8 @@ wasm-pack test --headless --chrome crates/web --features webgpu --test menu_list
 wasm-pack test --headless --chrome crates/web --features webgpu --test toggle_keyboard --locked
 ```
 
-For this focus-scroll follow-up, both browser fixtures passed in headless
-Chrome with WebGPU during host preflight. The MenuList fixture covers shared
-row rendering/pointer dispatch, not native keyboard scrolling. Canvas MenuList
-keyboard support remains the next step. All 147 Wasm unit tests passed under
-Node. Native validation uses Homebrew Rust; Wasm validation uses Rustup in a
-separate target directory.
+For the native focus-scroll slice, both browser fixtures passed in headless
+Chrome with WebGPU. That MenuList fixture covers shared row rendering/pointer
+dispatch, not keyboard scrolling. All 147 Wasm unit tests in that slice passed
+under Node. Native validation uses Homebrew Rust; Wasm validation uses Rustup
+in a separate target directory.
