@@ -1,4 +1,5 @@
 //! Font-derived lookup parity, not a full shaping-engine or visual oracle.
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use mikui_text::shaping::ligature::{LigatureError, LigatureLookup};
@@ -16,6 +17,142 @@ const FONTS: &[&[u8]] = &[
 const SIZE: f32 = 23.0;
 const FONT: FontId = FontId::BITMAP; // Opaque test identity, not a registered provider.
 const LANE: TextRenderClass = TextRenderClass::Outline;
+
+fn cap(value: usize) -> NonZeroUsize {
+    NonZeroUsize::new(value).unwrap()
+}
+
+#[test]
+fn uniform_runs_keep_real_ligatures_and_utf8_clusters_indivisible_at_every_cap() {
+    for &bytes in FONTS {
+        let face = SfntFace::parse(Arc::from(bytes), 0).unwrap();
+        let oracle = ttf_parser::Face::parse(bytes, 0).unwrap();
+        let gsub = oracle.tables().gsub.unwrap();
+        let lang = gsub
+            .scripts
+            .find(Tag::from_bytes(b"latn"))
+            .unwrap()
+            .default_language
+            .unwrap();
+        let feature = lang
+            .feature_indices
+            .into_iter()
+            .filter_map(|i| gsub.features.get(i))
+            .find(|f| f.tag == Tag::from_bytes(b"liga"))
+            .unwrap();
+        let raw = oracle.raw_face().table(Tag::from_bytes(b"GSUB")).unwrap();
+        let mut line = input(&face, "éffi fi fl ");
+        for index in feature.lookup_indices {
+            line = LigatureLookup::parse(lookup_bytes(raw, index), &face, FONT, LANE)
+                .unwrap()
+                .apply(&line, SIZE)
+                .unwrap();
+        }
+        assert!(line
+            .clusters()
+            .iter()
+            .any(|c| line.source()[c.bytes.clone()].chars().count() > 1));
+        let before = line.place();
+        for limit in 1..=line.clusters().len() + 1 {
+            let runs: Vec<_> = line.uniform_runs(cap(limit)).collect();
+            assert_eq!(runs.len(), line.clusters().len().div_ceil(limit));
+            let mut end = 0;
+            let mut cluster_end = 0;
+            for run in &runs {
+                assert_eq!(run.bytes().start, end);
+                assert_eq!(run.cluster_range().start, cluster_end);
+                assert!(run.clusters().len() <= limit);
+                assert!(!run.clusters().is_empty());
+                assert_eq!(run.font_id(), FONT);
+                assert_eq!(run.render_class(), LANE);
+                assert_eq!(run.direction(), Direction::Ltr);
+                assert!(std::ptr::eq(
+                    run.clusters().as_ptr(),
+                    &line.clusters()[cluster_end]
+                ));
+                assert_eq!(run.source(), &line.source()[run.bytes()]);
+                end = run.bytes().end;
+                cluster_end = run.cluster_range().end;
+            }
+            assert_eq!(end, line.source().len());
+            assert_eq!(cluster_end, line.clusters().len());
+            assert_eq!(
+                runs.iter().map(|r| r.source()).collect::<String>(),
+                line.source()
+            );
+            assert_eq!(line.place(), before);
+        }
+        assert!(input(&face, "").uniform_runs(cap(1)).next().is_none());
+        assert_eq!(line.uniform_runs(cap(usize::MAX)).count(), 1);
+    }
+}
+
+#[test]
+fn uniform_runs_split_each_identity_axis_without_changing_visual_geometry() {
+    let regular = SfntFace::parse(Arc::from(FONTS[0]), 0).unwrap();
+    let bold = SfntFace::parse(Arc::from(FONTS[2]), 0).unwrap();
+    let other_font = mikui_text::FontIdAllocator::new().allocate().unwrap();
+    let mut clusters = input(&regular, "éfi f i").clusters().to_vec();
+    // A real second face, then a different supplied lane, then direction.
+    let bold_line = input(&bold, "éfi f i");
+    for (index, cluster) in clusters.iter_mut().enumerate().skip(2) {
+        cluster.font_id = other_font;
+        cluster.glyphs = bold_line.clusters()[index].glyphs.clone();
+        if index >= 3 {
+            cluster.render_class = TextRenderClass::Bitmap;
+        }
+    }
+    clusters[4].direction = Direction::Rtl;
+    // Retained source with no glyph; planning must not drop or merge it.
+    clusters[5].glyphs.clear();
+    // Also retain a multi-glyph cluster, without claiming mark attachment.
+    let glyph = clusters[6].glyphs[0];
+    clusters[6].glyphs.push(glyph);
+    let line = ClusterLine::new("éfi f i".into(), clusters, vec![0, 1, 2, 3, 6, 5, 4]).unwrap();
+    let before = line.place();
+    let runs: Vec<_> = line.uniform_runs(cap(99)).collect();
+    assert_eq!(
+        runs.iter().map(|r| r.cluster_range()).collect::<Vec<_>>(),
+        vec![0..2, 2..3, 3..4, 4..5, 5..7]
+    );
+    assert_eq!(
+        runs.iter().map(|r| r.bytes()).collect::<Vec<_>>(),
+        vec![0..3, 3..4, 4..5, 5..6, 6..8]
+    );
+    assert_eq!(runs[1].font_id(), other_font);
+    assert_eq!(runs[2].render_class(), TextRenderClass::Bitmap);
+    assert_eq!(runs[3].direction(), Direction::Rtl);
+    assert!(runs[4].clusters()[0].glyphs.is_empty());
+    assert_eq!(runs[4].clusters()[1].glyphs.len(), 2);
+    assert_eq!(line.place(), before);
+    assert_eq!(
+        before.iter().map(|p| p.logical_index).collect::<Vec<_>>(),
+        vec![0, 1, 2, 3, 6, 5, 4]
+    );
+    assert!(before[3].right_px > before[3].left_px); // advancing space
+}
+
+#[test]
+fn experimental_planning_does_not_change_runtime_layout_or_registry() {
+    use mikui_text::{CompositeTextSystem, LayoutSpec, TextSystem};
+    let mut system = CompositeTextSystem::new();
+    let font_id = system.register_sfnt_face(Arc::from(FONTS[0]), 0).unwrap();
+    let spec = LayoutSpec {
+        font_id,
+        font_size_px: SIZE,
+        ..LayoutSpec::default()
+    };
+    let bitmap = LayoutSpec::default();
+    let revision = system.font_registry_revision();
+    let before = system.layout("éffi fi", &spec, None);
+    let bitmap_before = system.layout("bitmap fi", &bitmap, None);
+    let face = SfntFace::parse(Arc::from(FONTS[0]), 0).unwrap();
+    let line = input(&face, "éffi fi");
+    assert_eq!(line.uniform_runs(cap(2)).count(), 4);
+    assert_eq!(system.layout("éffi fi", &spec, None), before);
+    assert_eq!(system.layout("bitmap fi", &bitmap, None), bitmap_before);
+    assert_eq!(system.font_registry_revision(), revision);
+}
 
 fn word(data: &[u8], offset: usize) -> usize {
     usize::from(u16::from_be_bytes(
