@@ -38,8 +38,159 @@ const FONTS: &[(&[u8], [i16; 5])] = &[
     ),
 ];
 
+// Independent oracle: see shaped_run_placement_oracle.md for the raw SFNT
+// audit, hashes and equations. Never use these constants to build FixtureSystem.
+// Each glyph is (ID, hmtx advance, x offset, y-down offset), in font units.
+struct ExpectedFace {
+    name: &'static str,
+    glyphs: [(u32, i16, i16, i16); 8],
+    width_px: f32,
+}
+
+const EXPECTED: &[ExpectedFace] = &[
+    ExpectedFace {
+        name: "Regular",
+        glyphs: [
+            (2256, 1056, 0, 0),
+            (2, 512, 0, 0),
+            (59, 1056, 0, 0),
+            (1577, 0, -96, 0),
+            (2, 512, 0, 0),
+            (2256, 1056, 0, 0),
+            (1577, 0, -128, -392),
+            (2, 512, 0, 0),
+        ],
+        width_px: 94.08,
+    },
+    ExpectedFace {
+        name: "Medium",
+        glyphs: [
+            (2256, 1059, 0, 0),
+            (2, 505, 0, 0),
+            (59, 1059, 0, 0),
+            (1577, 0, -98, 0),
+            (2, 505, 0, 0),
+            (2256, 1059, 0, 0),
+            (1577, 0, -130, -394),
+            (2, 505, 0, 0),
+        ],
+        width_px: 93.84,
+    },
+    ExpectedFace {
+        name: "Bold",
+        glyphs: [
+            (2256, 1068, 0, 0),
+            (2, 486, 0, 0),
+            (59, 1068, 0, 0),
+            (1577, 0, -103, 0),
+            (2, 486, 0, 0),
+            (2256, 1068, 0, 0),
+            (1577, 0, -134, -399),
+            (2, 486, 0, 0),
+        ],
+        width_px: 93.24,
+    },
+    ExpectedFace {
+        name: "Italic",
+        glyphs: [
+            (2026, 957, 0, 0),
+            (2, 468, 0, 0),
+            (59, 957, 0, 0),
+            (1582, 0, -38, 0),
+            (2, 468, 0, 0),
+            (2026, 957, 0, 0),
+            (1582, 0, -125, -392),
+            (2, 468, 0, 0),
+        ],
+        width_px: 85.50,
+    },
+];
+const BYTE_RANGES: [(usize, usize); 6] = [(0, 2), (2, 3), (3, 6), (6, 7), (7, 11), (11, 12)];
+const SCALAR_RANGES: [(usize, usize); 6] = [(0, 1), (1, 2), (2, 4), (4, 5), (5, 7), (7, 8)];
+const GLYPH_CLUSTERS: [usize; 8] = [0, 1, 2, 2, 3, 4, 4, 5];
+const FONT_UNIT_PX: f32 = 0.02; // 40 px / independently verified head.unitsPerEm = 2000
+
 fn near(a: f32, b: f32) {
     assert!((a - b).abs() < 0.0001, "{a} != {b}");
+}
+
+fn assert_fixture(system: &FixtureSystem, runs: &[LayoutRun], width: f32, expected: &ExpectedFace) {
+    assert!(
+        (width - expected.width_px).abs() < 0.0001,
+        "{} independent measured width: {width} != {}",
+        expected.name,
+        expected.width_px
+    );
+    near(
+        system.line.place().last().unwrap().right_px,
+        expected.width_px,
+    );
+    assert_eq!(system.line.clusters().len(), BYTE_RANGES.len());
+    for (i, cluster) in system.line.clusters().iter().enumerate() {
+        let (start, end) = BYTE_RANGES[i];
+        assert_eq!(cluster.bytes, start..end);
+        let (start, end) = SCALAR_RANGES[i];
+        assert_eq!(system.line.scalar_range(i), Some(start..end));
+        let want: Vec<_> = expected
+            .glyphs
+            .iter()
+            .zip(GLYPH_CLUSTERS)
+            .filter_map(|(&g, c)| (c == i).then_some(g))
+            .collect();
+        assert_eq!(cluster.glyphs.len(), want.len());
+        for (g, (id, advance, x, y)) in cluster.glyphs.iter().zip(want) {
+            assert_eq!(g.glyph_id, id);
+            near(g.advance_px, f32::from(advance) * FONT_UNIT_PX);
+            near(g.offset_x_px, f32::from(x) * FONT_UNIT_PX);
+            near(g.offset_y_px, f32::from(y) * FONT_UNIT_PX);
+        }
+    }
+    let cap = system.cap.get();
+    assert_eq!(runs.len(), BYTE_RANGES.len().div_ceil(cap));
+    for (i, planned) in system.line.uniform_runs(system.cap).enumerate() {
+        let start = i * cap;
+        let end = (start + cap).min(BYTE_RANGES.len());
+        assert_eq!(planned.cluster_range(), start..end);
+        assert_eq!(
+            planned.bytes(),
+            BYTE_RANGES[start].0..BYTE_RANGES[end - 1].1
+        );
+        assert_eq!(
+            planned.scalar_range(),
+            SCALAR_RANGES[start].0..SCALAR_RANGES[end - 1].1
+        );
+        assert_eq!(
+            runs[i].glyphs.len(),
+            GLYPH_CLUSTERS
+                .iter()
+                .filter(|&&c| (start..end).contains(&c))
+                .count()
+        );
+    }
+    let glyphs: Vec<_> = runs
+        .iter()
+        .flat_map(|r| r.glyphs.iter().map(move |g| (r, g)))
+        .collect();
+    assert_eq!(glyphs.len(), expected.glyphs.len());
+    let mut pen = 0_i16;
+    for (((run, g), &(id, advance, x, y)), cluster) in
+        glyphs.iter().zip(&expected.glyphs).zip(GLYPH_CLUSTERS)
+    {
+        assert_eq!(g.glyph_id, id);
+        assert_eq!(g.cluster, SCALAR_RANGES[cluster].0 as u32);
+        near(run.origin_x_px + g.x_px, f32::from(pen) * FONT_UNIT_PX);
+        near(g.y_px, 0.0);
+        near(g.x_advance_px, f32::from(advance) * FONT_UNIT_PX);
+        near(g.x_offset_px, f32::from(x) * FONT_UNIT_PX);
+        near(g.y_offset_px, -f32::from(y) * FONT_UNIT_PX);
+        pen += advance;
+    }
+}
+
+fn corrupt_trailing_space(system: &mut FixtureSystem) {
+    let mut clusters = system.line.clusters().to_vec();
+    clusters[5].glyphs[0].advance_px += 1.0;
+    system.line = ClusterLine::new(SOURCE.into(), clusters, (0..6).collect()).unwrap();
 }
 
 /// A fixture-only TextSystem adapter: one exact source/spec, one unwrapped LTR
@@ -229,14 +380,35 @@ impl TextSystem for FixtureSystem {
 }
 
 #[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
-fn scene(runs: &[LayoutRun], origin: Point) -> Scene {
+fn scene(runs: &[LayoutRun], origin: Point, system: &dyn TextSystem, slug: bool) -> Scene {
     let mut scene = Scene::new(Size::new(256.0, 128.0));
+    let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
     for run in runs {
-        scene.push(Primitive::PositionedText {
-            run: Arc::new(run.clone()),
-            origin,
-            color: Color::rgb(0.0, 0.0, 0.0),
-        });
+        if slug {
+            let placed = place_slug_run(
+                system,
+                &mut cache,
+                run,
+                1.0,
+                1.0,
+                [origin.x, origin.y],
+                Color::rgb(0.0, 0.0, 0.0),
+            );
+            // U+0020 is independently pinned as the only inkless glyph.
+            assert!(placed
+                .bitmap_fallback
+                .iter()
+                .all(|g| g.fallback_char == Some(' ')));
+            for glyph in placed.glyphs {
+                scene.push(Primitive::SlugGlyph(glyph));
+            }
+        } else {
+            scene.push(Primitive::PositionedText {
+                run: Arc::new(run.clone()),
+                origin,
+                color: Color::rgb(0.0, 0.0, 0.0),
+            });
+        }
     }
     scene
 }
@@ -253,17 +425,23 @@ fn assert_same_frame(actual: &[u8], expected: &[u8]) {
 
 #[test]
 fn font_backed_marks_measure_and_paint_the_same_bounded_runs() {
-    for &(data, anchors) in FONTS {
+    assert_eq!(FONTS.len(), EXPECTED.len());
+    for (&(data, anchors), expected_face) in FONTS.iter().zip(EXPECTED) {
         for cap in 1..=7 {
             let system = Arc::new(FixtureSystem::new(data, anchors, cap));
             let spec = system.spec();
             let revision = system.inner.font_registry_revision();
             let before = system.inner.layout(SOURCE, &spec, None);
-            let placed = system.line.place();
-            let expected_width = placed.last().unwrap().right_px;
+            let expected_width = expected_face.width_px;
             let prepared = TextEngine::new(system.clone()).prepare(SOURCE, spec.clone());
             let layout = prepared.intrinsic_layout();
             near(layout.logical_width_px, expected_width);
+            assert_fixture(
+                &system,
+                &layout.runs,
+                layout.logical_width_px,
+                expected_face,
+            );
             assert_eq!(layout.runs.len(), 6_usize.div_ceil(cap));
             assert_eq!(layout.lines.len(), 1);
             assert_eq!(layout.runs, system.adapted(SOURCE, &spec, None).unwrap());
@@ -293,13 +471,17 @@ fn font_backed_marks_measure_and_paint_the_same_bounded_runs() {
             }
             assert_eq!(empty_spaces, 3);
             let baseline = layout.runs[0].line_y_baseline_px;
-            let expected: Vec<_> = placed
+            let mut pen = 0_i16;
+            let expected: Vec<_> = expected_face
+                .glyphs
                 .iter()
-                .filter(|p| &SOURCE[system.line.clusters()[p.logical_index].bytes.clone()] != " ")
-                .flat_map(|p| {
-                    p.glyphs
-                        .iter()
-                        .map(|&(_, x, y)| [origin[0] + x, origin[1] + baseline + y])
+                .filter_map(|&(id, advance, x, y)| {
+                    let position = [
+                        origin[0] + f32::from(pen + x) * FONT_UNIT_PX,
+                        origin[1] + baseline + f32::from(y) * FONT_UNIT_PX,
+                    ];
+                    pen += advance;
+                    (id != 2).then_some(position)
                 })
                 .collect();
             assert_eq!(actual.len(), 5);
@@ -323,12 +505,34 @@ fn font_backed_marks_measure_and_paint_the_same_bounded_runs() {
 }
 
 #[test]
+fn independent_measurement_rejects_invisible_trailing_space_corruption() {
+    for (&(data, anchors), expected) in FONTS.iter().zip(EXPECTED) {
+        for cap in 1..=7 {
+            let mut system = FixtureSystem::new(data, anchors, cap);
+            corrupt_trailing_space(&mut system);
+            let spec = system.spec();
+            let system = Arc::new(system);
+            let layout = TextEngine::new(system.clone())
+                .prepare(SOURCE, spec)
+                .intrinsic_layout();
+            near(layout.logical_width_px, expected.width_px + 1.0);
+            // Exercise the same assertion as the positive test. Shared line/
+            // adapter expectations would accept this mutation; this must fail.
+            assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                assert_fixture(&system, &layout.runs, layout.logical_width_px, expected);
+            }))
+            .is_err());
+        }
+    }
+}
+
+#[test]
 fn ink_offsets_do_not_change_logical_measurement() {
     let (data, anchors) = FONTS[0];
     for offset in [-128.0, 256.0] {
         let mut system = FixtureSystem::new(data, anchors, 2);
         let spec = system.spec();
-        let width = system.line.place().last().unwrap().right_px;
+        let width = EXPECTED[0].width_px;
         let mut clusters = system.line.clusters().to_vec();
         for index in [2, 4] {
             clusters[index].glyphs[1].offset_x_px = offset;
@@ -457,13 +661,9 @@ fn shaped_marks_renderer_readback_matches_explicit_glyph_placement() {
         host.format(),
         EmbeddedColorSpace::EncodedUnorm,
     );
-    for &(data, anchors) in FONTS {
-        let system = Arc::new(FixtureSystem::new(data, anchors, 2));
+    for (&(data, anchors), expected) in FONTS.iter().zip(EXPECTED) {
+        let system = FixtureSystem::new(data, anchors, 2);
         let spec = system.spec();
-        let layout = TextEngine::new(system.clone())
-            .prepare(SOURCE, spec.clone())
-            .intrinsic_layout();
-        let runs = &layout.runs;
         let origin = Point::new(16.0, 24.0);
         let draw = |renderer: &mut EmbeddedRenderer, scene: &Scene, system: &dyn TextSystem| {
             host.clear(wgpu::Color::WHITE);
@@ -480,79 +680,117 @@ fn shaped_marks_renderer_readback_matches_explicit_glyph_placement() {
             host.queue().submit([encoder.finish()]);
             host.read_rgba().unwrap()
         };
-        let actual = draw(&mut renderer, &scene(runs, origin), &*system);
-        // Independent legacy reference: one zero-offset glyph per run, its
-        // pen placed directly from font advances and pinned anchor equations.
-        let [ex, ax, ay, mx, my] = anchors;
-        let face = system.sfnt_face(system.font).unwrap();
-        let scale = SIZE / f32::from(face.units_per_em());
+        // Independent, zero-offset, one-glyph reference. Positions and IDs
+        // come only from the audited constants, never ClusterLine or SfntFace.
         let template = system.inner.layout("e", &spec, None).pop().unwrap();
         let mut reference = Vec::new();
-        let mut pen = 0.0;
-        for (base, attachment) in [
-            ('é', None),
-            (' ', None),
-            ('e', Some((ex, 1120))),
-            (' ', None),
-            ('é', Some((ax, ay))),
-            (' ', None),
-        ] {
-            let id = face.glyph_index(base).unwrap();
-            if base != ' ' {
+        let mut pen = 0_i16;
+        for &(id, advance, x, y) in &expected.glyphs {
+            if id != 2 {
                 let mut run = template.clone();
-                run.origin_x_px = pen;
-                run.glyphs[0].glyph_id = u32::from(id);
+                run.origin_x_px = f32::from(pen + x) * FONT_UNIT_PX;
+                run.line_y_baseline_px += f32::from(y) * FONT_UNIT_PX;
+                run.glyphs[0].glyph_id = id;
                 run.glyphs[0].x_px = 0.0;
+                run.glyphs[0].x_offset_px = 0.0;
+                run.glyphs[0].y_offset_px = 0.0;
                 reference.push(run);
-                if let Some((bx, by)) = attachment {
-                    let mut mark = template.clone();
-                    mark.origin_x_px = pen + f32::from(bx - mx) * scale;
-                    mark.line_y_baseline_px -= f32::from(by - my) * scale;
-                    mark.glyphs[0].glyph_id = u32::from(face.glyph_index('\u{301}').unwrap());
-                    mark.glyphs[0].x_px = 0.0;
-                    reference.push(mark);
-                }
             }
-            pen += f32::from(face.advance_width(id)) * scale;
+            pen += advance;
         }
-        assert_same_frame(
-            &actual,
-            &draw(&mut renderer, &scene(&reference, origin), &*system),
+        // Preserve the legacy PositionedText expansion consumer and also
+        // submit place_slug_run results directly as real SlugGlyph primitives.
+        // Both reach the GPU: an SFNT provider has no CPU bitmap rasterizer.
+        let reference_pixels = draw(
+            &mut renderer,
+            &scene(&reference, origin, &system, false),
+            &system,
         );
-        assert!(actual.chunks_exact(4).filter(|p| p[0] < 240).count() > 200);
-        // Negative controls catch lost offsets, y-sign reversal, and a second
-        // application of offsets even if both measurement paths still agree.
-        for factor in [0.0, -1.0, 2.0] {
-            let mut wrong = runs.clone();
-            for run in &mut wrong {
-                for g in &mut run.glyphs {
-                    g.x_offset_px *= factor;
-                    g.y_offset_px *= factor;
-                }
-            }
-            assert!(
-                actual != draw(&mut renderer, &scene(&wrong, origin), &*system),
-                "offset factor {factor} must change pixels"
-            );
-        }
-        assert!(
-            actual
-                != draw(
-                    &mut renderer,
-                    &scene(&system.inner.layout(SOURCE, &spec, None), origin),
-                    &*system,
-                )
-        );
-        for cap in 1..=7 {
-            let capped = Arc::new(FixtureSystem::new(data, anchors, cap));
-            let capped_layout = TextEngine::new(capped.clone())
-                .prepare(SOURCE, capped.spec())
-                .intrinsic_layout();
-            near(capped_layout.logical_width_px, layout.logical_width_px);
+        for slug in [false, true] {
             assert_same_frame(
-                &actual,
-                &draw(&mut renderer, &scene(&capped_layout.runs, origin), &*capped),
+                &reference_pixels,
+                &draw(
+                    &mut renderer,
+                    &scene(&reference, origin, &system, slug),
+                    &system,
+                ),
             );
+            for cap in 1..=7 {
+                let capped = Arc::new(FixtureSystem::new(data, anchors, cap));
+                let layout = TextEngine::new(capped.clone())
+                    .prepare(SOURCE, capped.spec())
+                    .intrinsic_layout();
+                assert_fixture(&capped, &layout.runs, layout.logical_width_px, expected);
+                let actual = draw(
+                    &mut renderer,
+                    &scene(&layout.runs, origin, &*capped, slug),
+                    &*capped,
+                );
+                assert_same_frame(&actual, &reference_pixels);
+                assert!(actual.chunks_exact(4).filter(|p| p[0] < 240).count() > 200);
+                assert!(renderer.last_frame_slug_bytes() > 0);
+                let mut wrong = FixtureSystem::new(data, anchors, cap);
+                corrupt_trailing_space(&mut wrong);
+                let wrong = Arc::new(wrong);
+                let wrong_layout = TextEngine::new(wrong.clone())
+                    .prepare(SOURCE, wrong.spec())
+                    .intrinsic_layout();
+                // Pixels cannot detect the final inkless glyph's advance.
+                assert_same_frame(
+                    &actual,
+                    &draw(
+                        &mut renderer,
+                        &scene(&wrong_layout.runs, origin, &*wrong, slug),
+                        &*wrong,
+                    ),
+                );
+                near(wrong_layout.logical_width_px, expected.width_px + 1.0);
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    assert_fixture(
+                        &wrong,
+                        &wrong_layout.runs,
+                        wrong_layout.logical_width_px,
+                        expected,
+                    );
+                }))
+                .is_err());
+                if cap == 2 {
+                    // Retain lost-offset, y-sign and double-offset controls.
+                    for factor in [0.0, -1.0, 2.0] {
+                        let mut wrong = layout.runs.clone();
+                        for run in &mut wrong {
+                            for g in &mut run.glyphs {
+                                g.x_offset_px *= factor;
+                                g.y_offset_px *= factor;
+                            }
+                        }
+                        assert!(
+                            actual
+                                != draw(
+                                    &mut renderer,
+                                    &scene(&wrong, origin, &*capped, slug),
+                                    &*capped
+                                ),
+                            "offset factor {factor} must change pixels"
+                        );
+                    }
+                    assert!(
+                        actual
+                            != draw(
+                                &mut renderer,
+                                &scene(
+                                    &system.inner.layout(SOURCE, &spec, None),
+                                    origin,
+                                    &system,
+                                    false
+                                ),
+                                &system
+                            )
+                    );
+                }
+                eprintln!("verified face={} width={} cap={cap} lane={} trailing-space delta=1px, identical RGBA",
+                    expected.name, expected.width_px, if slug { "slug" } else { "legacy" });
+            }
         }
     }
 }

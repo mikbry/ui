@@ -134,10 +134,13 @@ renderer and reads RGBA bytes back. It requires Metal on macOS, Vulkan with a
 CPU adapter (Lavapipe) elsewhere, and fails if the adapter is unavailable. It
 compares byte-exact frames with a separate reference whose zero-offset glyph
 origins come directly from font advances and anchor equations. All run caps
-must paint the same frame. Visible ink, differences from scalar layout, and
-negative controls for omitted/reversed/doubled offsets prevent a blank-frame
-or ignored-placement result from passing. This proves placement for this
-fixture; it is not visual conformance for other scripts or fonts.
+must paint the same frame. The test compares automatic PositionedText
+expansion with explicit SlugGlyph placement. The [independent oracle](../../../wgpu/tests/shaped_run_placement_oracle.md)
+checks width and cluster geometry against audited font-table values. Adding
+one pixel to the trailing space fails the width check while preserving the
+RGBA frame. Visible ink, differences from scalar layout, and negative controls
+for omitted, reversed and doubled offsets guard the measured placement. The
+proof covers the fixed Lato fixture.
 
 ```sh
 cargo test --locked -p mikui-text --test shaping_marks
