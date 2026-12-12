@@ -1351,6 +1351,15 @@ mod canvas_demo {
         })
     }
 
+    /// Fixture-only control for #461's normal/reduced-motion recapture.
+    /// Returns the shared preference read back after setting it. The next
+    /// canvas animation sample uses it; no library defaults are changed.
+    #[wasm_bindgen]
+    pub fn set_focus_capture_reduced_motion(enabled: bool) -> bool {
+        mikui_core::animation::set_reduced_motion(enabled);
+        mikui_core::animation::reduced_motion()
+    }
+
     /// Test/debug identity of the control reached by keyboard focus.
     #[wasm_bindgen]
     pub fn debug_focused_control() -> String {
@@ -1547,7 +1556,17 @@ mod canvas_demo {
         // for pixel-level diffing, so it keeps the `parity-*` marker
         // classes `canvas_root()`'s own doc comment describes.
         CONTEXT_MENU_SELECTIONS.with_borrow_mut(Vec::clear);
-        let core = mikui_core::components::Mikui::new().child(canvas_root(true));
+        // #461: opt-in, small focus-capture scene. Reuse the real Input
+        // row and its recipes/fonts while avoiding unrelated showcase work
+        // during temporal capture. The default parity pane stays intact.
+        let root = if query_param("focusCapture").as_deref() == Some("1") {
+            mikui_core::components::View::new()
+                .class("flex flex-col p-6")
+                .child(super::inputs(true))
+        } else {
+            canvas_root(true)
+        };
+        let core = mikui_core::components::Mikui::new().child(root);
         let registry = WgpuRendererRegistry::with_defaults();
 
         // #374: real anti-aliased glyphs via the Slug lane instead of

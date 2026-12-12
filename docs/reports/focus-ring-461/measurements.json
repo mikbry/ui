@@ -1,0 +1,3066 @@
+{
+  "commit": "1d0d296d4df7d48a346bbe1a52193c94e4a2203b",
+  "capturedAt": "2026-12-12T13:55:55.555Z",
+  "chrome": "Chromium 156.0.8078.149 built on Debian GNU/Linux 12 (bookworm)",
+  "chromeArgs": "--no-sandbox --enable-unsafe-webgpu --use-angle=swiftshader --enable-unsafe-swiftshader --use-vulkan=swiftshader --enable-features=Vulkan",
+  "method": "CDP PNG screenshots; independent focus trials at requested delays; page-clock brackets around capture; DPR 1",
+  "limitations": [
+    "Capture brackets bound the CDP request, not exact GPU presentation time; the compositor can show an older submitted frame.",
+    "Canvas crop dimensions use DOM field size and exported canvas layout center; no full geometry or glyph parity claim.",
+    "Programmatic DOM focus and dispatched canvas Tab, not trusted keyboard input.",
+    "CSS media emulation and runtime reduced-motion switch are distinct; no automatic OS preference mapping is assumed."
+  ],
+  "results": [
+    {
+      "label": "shadcn-light-normal",
+      "theme": "light",
+      "reduced": false,
+      "pane": "shadcn",
+      "setup": {
+        "rect": {
+          "left": 24,
+          "top": 449,
+          "width": 320,
+          "height": 36
+        },
+        "reducedRuntime": null,
+        "reducedMedia": false,
+        "font": "14px / 20px Lato, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+        "latoLoaded": true,
+        "slugFont": null,
+        "slugBytes": null,
+        "transitionProperty": "color, box-shadow",
+        "transitionDuration": "0.15s",
+        "transitionTimingFunction": "cubic-bezier(0.4, 0, 0.2, 1)"
+      },
+      "rect": {
+        "left": 24,
+        "top": 449,
+        "width": 320,
+        "height": 36
+      },
+      "samples": [
+        {
+          "requestedDelayMs": -1,
+          "elapsedBracketMs": [
+            -1,
+            -1
+          ],
+          "focusDispatchMs": null,
+          "ring": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "border": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 0,
+          "elapsedBracketMs": [
+            2.400146484375,
+            61
+          ],
+          "focusDispatchMs": 0.900146484375,
+          "ring": [
+            247,
+            247,
+            247,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 50,
+          "elapsedBracketMs": [
+            58.89990234375,
+            138.599853515625
+          ],
+          "focusDispatchMs": 0.5,
+          "ring": [
+            210,
+            210,
+            210,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 100,
+          "elapsedBracketMs": [
+            104.5,
+            154.5
+          ],
+          "focusDispatchMs": 0.599853515625,
+          "ring": [
+            208,
+            208,
+            208,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 150,
+          "elapsedBracketMs": [
+            154.7998046875,
+            193.099853515625
+          ],
+          "focusDispatchMs": 0.599853515625,
+          "ring": [
+            207,
+            207,
+            207,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 250,
+          "elapsedBracketMs": [
+            253.300048828125,
+            296.800048828125
+          ],
+          "focusDispatchMs": 0.5,
+          "ring": [
+            207,
+            207,
+            207,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        }
+      ],
+      "traces": [
+        {
+          "requestedDelayMs": 0,
+          "focused": true,
+          "styles": [
+            {
+              "elapsedMs": 1.10009765625,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0 0 0 / 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 0,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 0,
+                    "progress": 0
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 11.2001953125,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.016475) 0px 0px 0px 0.09885px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 16.70000000000016,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 16.70000000000016,
+                    "progress": 0.032949986946448954
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 27.800048828125,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.088033) 0px 0px 0px 0.528198px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 33.39999999999988,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 33.39999999999988,
+                    "progress": 0.17606600935196257
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 45.60009765625,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.228626) 0px 0px 0px 1.37176px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 50.00000000000027,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 50.00000000000027,
+                    "progress": 0.4572517398203352
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 60.400146484375,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.348348) 0px 0px 0px 2.09009px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 66.8000000000002,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 66.8000000000002,
+                    "progress": 0.6966969290407485
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 78.5,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.418781) 0px 0px 0px 2.51269px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 83.40000000000015,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 83.40000000000015,
+                    "progress": 0.8375617550108306
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 95.900146484375,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.460577) 0px 0px 0px 2.76346px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 100.1000000000003,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 100.1000000000003,
+                    "progress": 0.921154562155336
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 110.800048828125,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.48443) 0px 0px 0px 2.90658px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 116.70000000000024,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 116.70000000000024,
+                    "progress": 0.9688606083331931
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 133.800048828125,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.496511) 0px 0px 0px 2.97906px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 133.39999999999998,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 133.39999999999998,
+                    "progress": 0.9930215418940157
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 147.5,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 162.800048828125,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 182.60009765625,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 197.60009765625,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 216.300048828125,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 232.400146484375,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 249.900146484375,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 265.10009765625,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 279.60009765625,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 301.400146484375,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 310.60009765625,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 335.2001953125,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 348.400146484375,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 361.400146484375,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "webgpu-light-normal",
+      "theme": "light",
+      "reduced": false,
+      "pane": "webgpu",
+      "setup": {
+        "rect": {
+          "left": 0,
+          "top": 0,
+          "width": 1280,
+          "height": 657
+        },
+        "center": {
+          "0": 184,
+          "1": 210
+        },
+        "reducedRuntime": false,
+        "reducedMedia": false,
+        "font": "14px / 21px Lato, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+        "latoLoaded": false,
+        "slugFont": "true",
+        "slugBytes": "5664",
+        "transitionProperty": "all",
+        "transitionDuration": "0s",
+        "transitionTimingFunction": "ease"
+      },
+      "rect": {
+        "left": 24,
+        "top": 192,
+        "width": 320,
+        "height": 36
+      },
+      "samples": [
+        {
+          "requestedDelayMs": -1,
+          "elapsedBracketMs": [
+            -1,
+            -1
+          ],
+          "focusDispatchMs": null,
+          "ring": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "border": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 0,
+          "elapsedBracketMs": [
+            4.39990234375,
+            75
+          ],
+          "focusDispatchMs": 2.099853515625,
+          "ring": [
+            237,
+            237,
+            237,
+            255
+          ],
+          "border": [
+            203,
+            203,
+            203,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 50,
+          "elapsedBracketMs": [
+            60.599853515625,
+            192.099853515625
+          ],
+          "focusDispatchMs": 1.699951171875,
+          "ring": [
+            220,
+            220,
+            220,
+            255
+          ],
+          "border": [
+            178,
+            178,
+            178,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 100,
+          "elapsedBracketMs": [
+            150.099853515625,
+            186.699951171875
+          ],
+          "focusDispatchMs": 1.699951171875,
+          "ring": [
+            208,
+            208,
+            208,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 150,
+          "elapsedBracketMs": [
+            154.5,
+            206.89990234375
+          ],
+          "focusDispatchMs": 1.300048828125,
+          "ring": [
+            208,
+            208,
+            208,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 250,
+          "elapsedBracketMs": [
+            264.60009765625,
+            293.400146484375
+          ],
+          "focusDispatchMs": 1.60009765625,
+          "ring": [
+            208,
+            208,
+            208,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        }
+      ],
+      "traces": [
+        {
+          "requestedDelayMs": 0,
+          "focused": "TextField: Keyboard focus",
+          "styles": []
+        }
+      ]
+    },
+    {
+      "label": "shadcn-light-reduced",
+      "theme": "light",
+      "reduced": true,
+      "pane": "shadcn",
+      "setup": {
+        "rect": {
+          "left": 24,
+          "top": 449,
+          "width": 320,
+          "height": 36
+        },
+        "reducedRuntime": null,
+        "reducedMedia": true,
+        "font": "14px / 20px Lato, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+        "latoLoaded": true,
+        "slugFont": null,
+        "slugBytes": null,
+        "transitionProperty": "color, box-shadow",
+        "transitionDuration": "0.15s",
+        "transitionTimingFunction": "cubic-bezier(0.4, 0, 0.2, 1)"
+      },
+      "rect": {
+        "left": 24,
+        "top": 449,
+        "width": 320,
+        "height": 36
+      },
+      "samples": [
+        {
+          "requestedDelayMs": -1,
+          "elapsedBracketMs": [
+            -1,
+            -1
+          ],
+          "focusDispatchMs": null,
+          "ring": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "border": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 0,
+          "elapsedBracketMs": [
+            2,
+            55
+          ],
+          "focusDispatchMs": 0.7001953125,
+          "ring": [
+            247,
+            247,
+            247,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 50,
+          "elapsedBracketMs": [
+            54.5,
+            107.2001953125
+          ],
+          "focusDispatchMs": 0.60009765625,
+          "ring": [
+            212,
+            212,
+            212,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 100,
+          "elapsedBracketMs": [
+            106.400146484375,
+            167.800048828125
+          ],
+          "focusDispatchMs": 0.5,
+          "ring": [
+            208,
+            208,
+            208,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 150,
+          "elapsedBracketMs": [
+            156.300048828125,
+            189.7001953125
+          ],
+          "focusDispatchMs": 0.5,
+          "ring": [
+            207,
+            207,
+            207,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 250,
+          "elapsedBracketMs": [
+            262.800048828125,
+            308.60009765625
+          ],
+          "focusDispatchMs": 0.5,
+          "ring": [
+            207,
+            207,
+            207,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        }
+      ],
+      "traces": [
+        {
+          "requestedDelayMs": 0,
+          "focused": true,
+          "styles": [
+            {
+              "elapsedMs": 1,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0 0 0 / 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 0,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 0,
+                    "progress": 0
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 4.5,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.0162873) 0px 0px 0px 0.097724px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 16.615999999999964,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 16.615999999999964,
+                    "progress": 0.032574652723609404
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 20.60009765625,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.0874677) 0px 0px 0px 0.524806px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 33.31600000000012,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 33.31600000000012,
+                    "progress": 0.17493536149757605
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 41.900146484375,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.227891) 0px 0px 0px 1.36734px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 49.91600000000007,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 49.91600000000007,
+                    "progress": 0.45578100112989023
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 54.5,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.347339) 0px 0px 0px 2.08403px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 66.61600000000023,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 66.61600000000023,
+                    "progress": 0.6946775986654905
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 71.7001953125,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.41851) 0px 0px 0px 2.51106px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 83.31600000000039,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 83.31600000000039,
+                    "progress": 0.8370196712019616
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 88,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.460418) 0px 0px 0px 2.76251px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 100.0160000000001,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 100.0160000000001,
+                    "progress": 0.920836472234998
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 109.5,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.484343) 0px 0px 0px 2.90606px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 116.61600000000006,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 116.61600000000006,
+                    "progress": 0.9686857985888251
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 121.5,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.496474) 0px 0px 0px 2.97884px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 133.3160000000002,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 133.3160000000002,
+                    "progress": 0.992947323134508
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 139.7001953125,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 149.91600000000017,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 149.91600000000017,
+                    "progress": 0.9999998365984701
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 160.60009765625,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 172.5,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 194.60009765625,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 207.400146484375,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 226.7001953125,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 242.400146484375,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 259.800048828125,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 275.400146484375,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 293.10009765625,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 305.10009765625,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 327.900146484375,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 341.900146484375,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 360.400146484375,
+              "border": "oklch(0.708 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.708 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "webgpu-light-reduced",
+      "theme": "light",
+      "reduced": true,
+      "pane": "webgpu",
+      "setup": {
+        "rect": {
+          "left": 0,
+          "top": 0,
+          "width": 1280,
+          "height": 657
+        },
+        "center": {
+          "0": 184,
+          "1": 210
+        },
+        "reducedRuntime": true,
+        "reducedMedia": true,
+        "font": "14px / 21px Lato, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+        "latoLoaded": false,
+        "slugFont": "true",
+        "slugBytes": "5664",
+        "transitionProperty": "all",
+        "transitionDuration": "0s",
+        "transitionTimingFunction": "ease"
+      },
+      "rect": {
+        "left": 24,
+        "top": 192,
+        "width": 320,
+        "height": 36
+      },
+      "samples": [
+        {
+          "requestedDelayMs": -1,
+          "elapsedBracketMs": [
+            -1,
+            -1
+          ],
+          "focusDispatchMs": null,
+          "ring": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "border": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 0,
+          "elapsedBracketMs": [
+            4.39990234375,
+            40.89990234375
+          ],
+          "focusDispatchMs": 1.800048828125,
+          "ring": [
+            208,
+            208,
+            208,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 50,
+          "elapsedBracketMs": [
+            54.39990234375,
+            92.89990234375
+          ],
+          "focusDispatchMs": 1.89990234375,
+          "ring": [
+            208,
+            208,
+            208,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 100,
+          "elapsedBracketMs": [
+            114,
+            142
+          ],
+          "focusDispatchMs": 1.5,
+          "ring": [
+            208,
+            208,
+            208,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 150,
+          "elapsedBracketMs": [
+            164.599853515625,
+            195.800048828125
+          ],
+          "focusDispatchMs": 1.800048828125,
+          "ring": [
+            208,
+            208,
+            208,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 250,
+          "elapsedBracketMs": [
+            264.099853515625,
+            302.39990234375
+          ],
+          "focusDispatchMs": 1.699951171875,
+          "ring": [
+            208,
+            208,
+            208,
+            255
+          ],
+          "border": [
+            161,
+            161,
+            161,
+            255
+          ],
+          "background": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        }
+      ],
+      "traces": [
+        {
+          "requestedDelayMs": 0,
+          "focused": "TextField: Keyboard focus",
+          "styles": []
+        }
+      ]
+    },
+    {
+      "label": "shadcn-dark-normal",
+      "theme": "dark",
+      "reduced": false,
+      "pane": "shadcn",
+      "setup": {
+        "rect": {
+          "left": 24,
+          "top": 449,
+          "width": 320,
+          "height": 36
+        },
+        "reducedRuntime": null,
+        "reducedMedia": false,
+        "font": "14px / 20px Lato, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+        "latoLoaded": true,
+        "slugFont": null,
+        "slugBytes": null,
+        "transitionProperty": "color, box-shadow",
+        "transitionDuration": "0.15s",
+        "transitionTimingFunction": "cubic-bezier(0.4, 0, 0.2, 1)"
+      },
+      "rect": {
+        "left": 24,
+        "top": 449,
+        "width": 320,
+        "height": 36
+      },
+      "samples": [
+        {
+          "requestedDelayMs": -1,
+          "elapsedBracketMs": [
+            -1,
+            -1
+          ],
+          "focusDispatchMs": null,
+          "ring": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "border": [
+            56,
+            56,
+            56,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 0,
+          "elapsedBracketMs": [
+            1.599853515625,
+            101
+          ],
+          "focusDispatchMs": 0.7998046875,
+          "ring": [
+            47,
+            47,
+            47,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 50,
+          "elapsedBracketMs": [
+            57.39990234375,
+            117.199951171875
+          ],
+          "focusDispatchMs": 0.60009765625,
+          "ring": [
+            58,
+            58,
+            58,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 100,
+          "elapsedBracketMs": [
+            110,
+            166.199951171875
+          ],
+          "focusDispatchMs": 0.599853515625,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 150,
+          "elapsedBracketMs": [
+            152.900146484375,
+            198.60009765625
+          ],
+          "focusDispatchMs": 0.60009765625,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 250,
+          "elapsedBracketMs": [
+            254.400146484375,
+            296.400146484375
+          ],
+          "focusDispatchMs": 0.5,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        }
+      ],
+      "traces": [
+        {
+          "requestedDelayMs": 0,
+          "focused": true,
+          "styles": [
+            {
+              "elapsedMs": 1,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0 0 0 / 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 0,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 0,
+                    "progress": 0
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 2.39990234375,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.0162517) 0px 0px 0px 0.0975104px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 16.599999999999948,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 16.599999999999948,
+                    "progress": 0.03250346431418131
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 22.199951171875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.0873603) 0px 0px 0px 0.524162px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 33.29999999999966,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 33.29999999999966,
+                    "progress": 0.17472051550841308
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 38.199951171875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.22775) 0px 0px 0px 1.3665px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 49.89999999999961,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 49.89999999999961,
+                    "progress": 0.45550063377197614
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 52.699951171875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.347251) 0px 0px 0px 2.0835px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 66.59999999999977,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 66.59999999999977,
+                    "progress": 0.6945014387722063
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 90.099853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.418458) 0px 0px 0px 2.51075px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 83.29999999999993,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 83.29999999999993,
+                    "progress": 0.8369162544489616
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 90.89990234375,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.460198) 0px 0px 0px 2.76119px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 99.89999999999988,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 99.89999999999988,
+                    "progress": 0.9203957524888229
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 102.599853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.484326) 0px 0px 0px 2.90596px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 116.5999999999996,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 116.5999999999996,
+                    "progress": 0.9686524339042643
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 121.699951171875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.496467) 0px 0px 0px 2.9788px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 133.29999999999976,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 133.29999999999976,
+                    "progress": 0.9929331374594258
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 138.7998046875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 149.8999999999997,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 149.8999999999997,
+                    "progress": 0.9999997684034451
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 199.599853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 200.099853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 202.7998046875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 224.199951171875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 241.099853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 258.199951171875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 270.5,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 287.5,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 302.89990234375,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 322.5,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 336.699951171875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 353.099853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "webgpu-dark-normal",
+      "theme": "dark",
+      "reduced": false,
+      "pane": "webgpu",
+      "setup": {
+        "rect": {
+          "left": 0,
+          "top": 0,
+          "width": 1280,
+          "height": 657
+        },
+        "center": {
+          "0": 184,
+          "1": 210
+        },
+        "reducedRuntime": false,
+        "reducedMedia": false,
+        "font": "14px / 21px Lato, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+        "latoLoaded": false,
+        "slugFont": "true",
+        "slugBytes": "5664",
+        "transitionProperty": "all",
+        "transitionDuration": "0s",
+        "transitionTimingFunction": "ease"
+      },
+      "rect": {
+        "left": 24,
+        "top": 192,
+        "width": 320,
+        "height": 36
+      },
+      "samples": [
+        {
+          "requestedDelayMs": -1,
+          "elapsedBracketMs": [
+            -1,
+            -1
+          ],
+          "focusDispatchMs": null,
+          "ring": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "border": [
+            56,
+            56,
+            56,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 0,
+          "elapsedBracketMs": [
+            4,
+            86.599853515625
+          ],
+          "focusDispatchMs": 1.699951171875,
+          "ring": [
+            35,
+            35,
+            35,
+            255
+          ],
+          "border": [
+            114,
+            114,
+            114,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 50,
+          "elapsedBracketMs": [
+            80.699951171875,
+            215.800048828125
+          ],
+          "focusDispatchMs": 1.699951171875,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 100,
+          "elapsedBracketMs": [
+            105.800048828125,
+            196.199951171875
+          ],
+          "focusDispatchMs": 2,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 150,
+          "elapsedBracketMs": [
+            154.400146484375,
+            209.10009765625
+          ],
+          "focusDispatchMs": 1.60009765625,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 250,
+          "elapsedBracketMs": [
+            261.7001953125,
+            274.400146484375
+          ],
+          "focusDispatchMs": 1.60009765625,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        }
+      ],
+      "traces": [
+        {
+          "requestedDelayMs": 0,
+          "focused": "TextField: Keyboard focus",
+          "styles": []
+        }
+      ]
+    },
+    {
+      "label": "shadcn-dark-reduced",
+      "theme": "dark",
+      "reduced": true,
+      "pane": "shadcn",
+      "setup": {
+        "rect": {
+          "left": 24,
+          "top": 449,
+          "width": 320,
+          "height": 36
+        },
+        "reducedRuntime": null,
+        "reducedMedia": true,
+        "font": "14px / 20px Lato, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+        "latoLoaded": true,
+        "slugFont": null,
+        "slugBytes": null,
+        "transitionProperty": "color, box-shadow",
+        "transitionDuration": "0.15s",
+        "transitionTimingFunction": "cubic-bezier(0.4, 0, 0.2, 1)"
+      },
+      "rect": {
+        "left": 24,
+        "top": 449,
+        "width": 320,
+        "height": 36
+      },
+      "samples": [
+        {
+          "requestedDelayMs": -1,
+          "elapsedBracketMs": [
+            -1,
+            -1
+          ],
+          "focusDispatchMs": null,
+          "ring": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "border": [
+            56,
+            56,
+            56,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 0,
+          "elapsedBracketMs": [
+            2.199951171875,
+            56.699951171875
+          ],
+          "focusDispatchMs": 0.699951171875,
+          "ring": [
+            19,
+            19,
+            19,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 50,
+          "elapsedBracketMs": [
+            53,
+            110.400146484375
+          ],
+          "focusDispatchMs": 0.5,
+          "ring": [
+            58,
+            58,
+            58,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 100,
+          "elapsedBracketMs": [
+            107,
+            168.699951171875
+          ],
+          "focusDispatchMs": 0.60009765625,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 150,
+          "elapsedBracketMs": [
+            155.099853515625,
+            194.300048828125
+          ],
+          "focusDispatchMs": 0.5,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 250,
+          "elapsedBracketMs": [
+            258,
+            308.10009765625
+          ],
+          "focusDispatchMs": 0.60009765625,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        }
+      ],
+      "traces": [
+        {
+          "requestedDelayMs": 0,
+          "focused": true,
+          "styles": [
+            {
+              "elapsedMs": 0.89990234375,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0 0 0 / 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 0,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 0,
+                    "progress": 0
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 7.599853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.0164078) 0px 0px 0px 0.0984469px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 16.669999999999963,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 16.669999999999963,
+                    "progress": 0.032815631057338104
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 24.5,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.0878308) 0px 0px 0px 0.526985px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 33.37000000000012,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 33.37000000000012,
+                    "progress": 0.17566168474032076
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 40.699951171875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.229238) 0px 0px 0px 1.37543px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 50.06999999999984,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 50.06999999999984,
+                    "progress": 0.4584758150168068
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 57.7998046875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.347636) 0px 0px 0px 2.08581px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 66.67000000000023,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 66.67000000000023,
+                    "progress": 0.6952714688864503
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 77,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.418361) 0px 0px 0px 2.51017px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 83.27000000000018,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 83.27000000000018,
+                    "progress": 0.8367222075183444
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 90.599853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.460331) 0px 0px 0px 2.76199px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 99.96999999999989,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 99.96999999999989,
+                    "progress": 0.920661905915101
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 107.599853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.484399) 0px 0px 0px 2.90639px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 116.67000000000004,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 116.67000000000004,
+                    "progress": 0.9687982446827554
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 124.699951171875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.496498) 0px 0px 0px 2.97899px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 133.3700000000002,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 133.3700000000002,
+                    "progress": 0.9929950845517145
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 140.5,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": [
+                {
+                  "currentTime": 149.97000000000017,
+                  "timing": {
+                    "delay": 0,
+                    "direction": "normal",
+                    "duration": 150,
+                    "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+                    "endDelay": 0,
+                    "fill": "backwards",
+                    "iterationStart": 0,
+                    "iterations": 1,
+                    "activeDuration": 150,
+                    "currentIteration": 0,
+                    "endTime": 150,
+                    "localTime": 149.97000000000017,
+                    "progress": 0.9999999791635613
+                  }
+                }
+              ]
+            },
+            {
+              "elapsedMs": 159.599853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 178.599853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 196.099853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 207.599853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 223.599853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 242.5,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 257.599853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 274,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 297.699951171875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 307.699951171875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 325.199951171875,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 341.099853515625,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            },
+            {
+              "elapsedMs": 357.5,
+              "border": "oklch(0.556 0 0)",
+              "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklab(0.556 0 0 / 0.5) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+              "transitions": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "webgpu-dark-reduced",
+      "theme": "dark",
+      "reduced": true,
+      "pane": "webgpu",
+      "setup": {
+        "rect": {
+          "left": 0,
+          "top": 0,
+          "width": 1280,
+          "height": 657
+        },
+        "center": {
+          "0": 184,
+          "1": 210
+        },
+        "reducedRuntime": true,
+        "reducedMedia": true,
+        "font": "14px / 21px Lato, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\"",
+        "latoLoaded": false,
+        "slugFont": "true",
+        "slugBytes": "5664",
+        "transitionProperty": "all",
+        "transitionDuration": "0s",
+        "transitionTimingFunction": "ease"
+      },
+      "rect": {
+        "left": 24,
+        "top": 192,
+        "width": 320,
+        "height": 36
+      },
+      "samples": [
+        {
+          "requestedDelayMs": -1,
+          "elapsedBracketMs": [
+            -1,
+            -1
+          ],
+          "focusDispatchMs": null,
+          "ring": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "border": [
+            56,
+            56,
+            56,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 0,
+          "elapsedBracketMs": [
+            6.2998046875,
+            39.7998046875
+          ],
+          "focusDispatchMs": 2.5,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 50,
+          "elapsedBracketMs": [
+            59.2001953125,
+            88.2001953125
+          ],
+          "focusDispatchMs": 1.900146484375,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 100,
+          "elapsedBracketMs": [
+            103.599853515625,
+            121.599853515625
+          ],
+          "focusDispatchMs": 1.599853515625,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 150,
+          "elapsedBracketMs": [
+            155.2001953125,
+            171.10009765625
+          ],
+          "focusDispatchMs": 1.900146484375,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        },
+        {
+          "requestedDelayMs": 250,
+          "elapsedBracketMs": [
+            259.099853515625,
+            281.800048828125
+          ],
+          "focusDispatchMs": 1.800048828125,
+          "ring": [
+            63,
+            63,
+            63,
+            255
+          ],
+          "border": [
+            115,
+            115,
+            115,
+            255
+          ],
+          "background": [
+            10,
+            10,
+            10,
+            255
+          ],
+          "imageSize": [
+            1280,
+            657
+          ]
+        }
+      ],
+      "traces": [
+        {
+          "requestedDelayMs": 0,
+          "focused": "TextField: Keyboard focus",
+          "styles": []
+        }
+      ]
+    }
+  ]
+}

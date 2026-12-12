@@ -47,7 +47,7 @@ const MIME = {
   '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json',
 };
 
-for (const required of ['pkg/shadcn_parity.js', 'pkg-canvas/shadcn_parity.js', 'dist/shadcn.css']) {
+for (const required of ['pkg-canvas/shadcn_parity.js', 'dist/shadcn.css']) {
   if (!existsSync(join(here, required))) {
     throw new Error(`Missing ${required} — run ./build.sh first.`);
   }
@@ -77,7 +77,8 @@ const server = createServer(async (req, res) => {
   }
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
-const port = server.address().port;
+export const port = server.address().port;
+export function closeServer() { server.close(); }
 
 // Minimal CDP client — same shape as webgpu-smoke.mjs's own (duplicated
 // rather than shared: both files are intentionally standalone/zero-dep).
@@ -116,7 +117,7 @@ async function connectCdp(cdpPort) {
   return new CdpClient(ws);
 }
 
-async function evaluate(cdp, expression, { awaitPromise = false } = {}) {
+export async function evaluate(cdp, expression, { awaitPromise = false } = {}) {
   const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', {
     expression, returnByValue: true, awaitPromise,
   });
@@ -157,7 +158,7 @@ const SETTLE_MS = 500;
 // Launches Chrome on `url`, waits for `data-smoke="pass"` over real wall
 // time (same rationale as webgpu-smoke.mjs's `dumpDomOnce`), then hands
 // `withPage(cdp)` a live CDP session to drive before teardown.
-async function withPage(url, withPageFn) {
+export async function withPage(url, withPageFn) {
   const chrome = chromeBinary();
   const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-measure-'));
   const child = spawn(chrome, [
@@ -335,6 +336,8 @@ function fmtInk(label, m) {
   );
 }
 
+// Reused by measure-focus-ring.mjs; importing must not run this survey.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 try {
   const chrome = chromeBinary();
   console.log(`Using ${execFileSync(chrome, ['--version'], { encoding: 'utf8' }).trim()}\n`);
@@ -365,4 +368,5 @@ try {
   }
 } finally {
   server.close();
+}
 }
