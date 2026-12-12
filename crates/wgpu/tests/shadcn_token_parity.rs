@@ -433,11 +433,21 @@ const MAPPING: &[Row] = &[
         id: "input-default.inset-y",
         target: "input-default",
         prop: INSET_Y,
-        // Text is vertically centered in the fixed-height box, so the
-        // effective inset is (height - line height) / 2, not `padding.top`.
         // The renderer positions text/caret with `rect.inset(style.padding)`
         // (text_field.rs), so the resolved `padding.top` is the real inset.
         theme: |t| t.input_for_viewport(false, vp()).padding.top,
+    },
+    Row {
+        id: "input-default.inset-x-right",
+        target: "input-default",
+        prop: INSET_X_RIGHT,
+        theme: |t| t.input_for_viewport(false, vp()).padding.right,
+    },
+    Row {
+        id: "input-default.inset-y-bottom",
+        target: "input-default",
+        prop: INSET_Y_BOTTOM,
+        theme: |t| t.input_for_viewport(false, vp()).padding.bottom,
     },
     // Card.
     Row {
@@ -522,6 +532,15 @@ const MAPPING: &[Row] = &[
         },
     },
     Row {
+        id: "badge-default.inset-y-bottom",
+        target: "badge-default",
+        prop: INSET_Y_BOTTOM,
+        theme: |t| {
+            let (q, x) = paint_badge(t, BadgeVariant::Default);
+            label_box_insets(q.rect, x.rect).1
+        },
+    },
+    Row {
         id: "badge-outline.border-width",
         target: "badge-outline",
         prop: "borderTopWidth",
@@ -573,6 +592,8 @@ const KNOWN_GAPS: &[Gap] = &[
         reason: "shadcn's badge has a 1px (transparent) border inside its 8px padding; the native label's line box sits 8px + the ceil() slack, shifted by the bitmap lane's cell-width centering (8.7px left / 7.9px right)." },
     Gap { id: "badge-default.inset-x-right", theme_px: 7.9, shadcn_px: 9.0,
         reason: "Right-hand side of badge-default.inset-x." },
+    Gap { id: "badge-default.inset-y-bottom", theme_px: 2.0, shadcn_px: 3.0,
+        reason: "Bottom side of badge-default.inset-y: the native label's line box sits 2px from the bottom edge; shadcn's is 1px border + 2px padding." },
     Gap { id: "badge-default.inset-y", theme_px: 2.0, shadcn_px: 3.0,
         reason: "Same as inset-x: shadcn centers the label in a 22px box with 1px border + 2px padding (3px); the theme lays out ceil(line + 2*padding) and centers (2px)." },
 ];
@@ -1122,5 +1143,48 @@ fn invalid_painted_dimensions_never_yield_a_finite_radius() {
         assert!(painted_effective_radius(&w).is_nan(), "width {bad}");
         assert!(painted_effective_radius(&h).is_nan(), "height {bad}");
         assert!(!close(painted_effective_radius(&w), 11.0));
+    }
+}
+
+// Regression: the right and bottom insets are mapped for every box this
+// suite checks the left/top of (Input, Button, Badge), at every width/theme
+// via `MAPPING`'s measure loop — a change to `InputStyle.padding.right` or
+// `.bottom` (the editable box / caret clip boundary) fails a row.
+#[test]
+fn right_and_bottom_insets_are_mapped_for_every_checked_box() {
+    let ids: Vec<_> = MAPPING.iter().map(|r| r.id).collect();
+    for left_top in [
+        "input-default.inset-x",
+        "input-default.inset-y",
+        "button-default.inset-x",
+        "button-default.inset-y",
+        "button-outline.inset-x",
+        "button-outline.inset-y",
+        "badge-default.inset-x",
+        "badge-default.inset-y",
+    ] {
+        let right_bottom = if left_top.ends_with("inset-x") {
+            format!("{left_top}-right")
+        } else {
+            format!("{left_top}-bottom")
+        };
+        assert!(ids.contains(&left_top), "{left_top} unmapped");
+        assert!(
+            ids.contains(&right_bottom.as_str()),
+            "{right_bottom} unmapped"
+        );
+    }
+    // The measured table carries them at both widths in both themes.
+    let ms = measure();
+    for id in [
+        "input-default.inset-x-right",
+        "input-default.inset-y-bottom@narrow",
+    ] {
+        for scheme in ["light", "dark"] {
+            assert!(
+                ms.iter().any(|m| m.scheme == scheme && m.id == id),
+                "{scheme}:{id}"
+            );
+        }
     }
 }
