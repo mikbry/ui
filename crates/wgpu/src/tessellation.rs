@@ -385,7 +385,7 @@ pub(crate) fn tessellate_primitives_with_scale(
             // Vector paths (#139) draw on the same Slug coverage lane, not
             // tessellated to triangles either.
             #[cfg(feature = "slug")]
-            Primitive::VectorPath(_) => {}
+            Primitive::VectorPath(_) | Primitive::VectorPathWithBorder { .. } => {}
             // `Image` (#196) draws on its own textured-quad pipeline
             // (`render::build_image_pipeline`), not tessellated to
             // triangles — same "own dedicated GPU pass" shape as

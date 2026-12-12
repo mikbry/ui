@@ -1,0 +1,172 @@
+use std::rc::Rc;
+
+use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId};
+use serde_json::json;
+
+use super::{Component, LowerToTree, LoweringRegistry};
+
+/// Cross-platform `Breadcrumb` (#582) — a trail of items with the last one
+/// marked as the current page (shadcn's `breadcrumb.tsx`: every item but
+/// the last is a link, the last is a plain `BreadcrumbPage`).
+///
+/// Like [`super::MenuList`], lowers through
+/// [`NodeKind::Custom`](mikui_runtime::NodeKind::Custom) (`type_name =
+/// "breadcrumb"`), with one fixed-outcome [`ActionId`] per non-current
+/// item registered only if `.on_select(...)` was set — the same "bake the
+/// outcome into the registered closure" trick `MenuList::on_select` uses.
+pub struct Breadcrumb {
+    items: Vec<String>,
+    class: String,
+    on_select: Option<Rc<dyn Fn(usize)>>,
+}
+
+impl Breadcrumb {
+    pub fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            class: String::new(),
+            on_select: None,
+        }
+    }
+
+    pub fn item(mut self, label: impl Into<String>) -> Self {
+        self.items.push(label.into());
+        self
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+
+    /// Fires with a non-current item's index when a backend activates it.
+    /// Never registered for the last item (the current page, never a
+    /// link).
+    pub fn on_select<F>(mut self, handler: F) -> Self
+    where
+        F: Fn(usize) + 'static,
+    {
+        self.on_select = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl Default for Breadcrumb {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Component for Breadcrumb {}
+
+impl LowerToTree for Breadcrumb {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        _registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        let items = std::mem::take(&mut self.items);
+        let class = std::mem::take(&mut self.class);
+        let on_select = self.on_select.take();
+        let last = items.len().saturating_sub(1);
+
+        let item_actions: Vec<Option<ActionId>> = items
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                if index == last {
+                    return None;
+                }
+                on_select.as_ref().map(|handler| {
+                    let handler = Rc::clone(handler);
+                    tree.actions_mut().register_local(move |ctx| {
+                        handler(index);
+                        ctx.mark_dirty();
+                    })
+                })
+            })
+            .collect();
+
+        let props = json!({
+            "items": items,
+            "current_index": last,
+            "item_actions": item_actions,
+        });
+        tree.push_custom(parent, "breadcrumb", props, class)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::Mikui;
+    use mikui_runtime::NodeKind;
+    use std::cell::RefCell;
+
+    #[test]
+    fn breadcrumb_lowers_to_a_custom_node_with_items_and_current_index() {
+        let app = Mikui::new().child(
+            Breadcrumb::new()
+                .item("Home")
+                .item("Products")
+                .item("Widget"),
+        );
+
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let node = app.tree().get(root.children[0]).unwrap();
+        let NodeKind::Custom { type_name, props } = &node.kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(type_name, "breadcrumb");
+        assert_eq!(
+            props["items"],
+            serde_json::json!(["Home", "Products", "Widget"])
+        );
+        assert_eq!(props["current_index"], serde_json::json!(2));
+    }
+
+    #[test]
+    fn breadcrumb_never_registers_an_action_for_the_current_page() {
+        let fired = Rc::new(RefCell::new(Vec::new()));
+        let fired_in = Rc::clone(&fired);
+        let app = Mikui::new().child(
+            Breadcrumb::new()
+                .item("Home")
+                .item("Widget")
+                .on_select(move |index| fired_in.borrow_mut().push(index)),
+        );
+
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let node = app.tree().get(root.children[0]).unwrap();
+        let NodeKind::Custom { props, .. } = &node.kind else {
+            panic!("expected a Custom node")
+        };
+        let item_actions = props["item_actions"].as_array().unwrap();
+        assert!(!item_actions[0].is_null(), "Home must get an action");
+        assert!(
+            item_actions[1].is_null(),
+            "the current page must never get an action"
+        );
+
+        let home_action: ActionId = serde_json::from_value(item_actions[0].clone()).unwrap();
+        app.tree().actions().fire(home_action);
+        assert_eq!(*fired.borrow(), vec![0]);
+    }
+
+    #[test]
+    fn breadcrumb_without_on_select_has_no_item_actions() {
+        let app = Mikui::new().child(Breadcrumb::new().item("Home").item("Widget"));
+
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let node = app.tree().get(root.children[0]).unwrap();
+        let NodeKind::Custom { props, .. } = &node.kind else {
+            panic!("expected a Custom node")
+        };
+        assert!(props["item_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v.is_null()));
+    }
+}

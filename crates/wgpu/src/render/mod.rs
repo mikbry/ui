@@ -1606,13 +1606,14 @@ impl Renderer {
                     #[cfg(feature = "slug")]
                     {
                         let paths = scene_vector_paths(&primitives[range]);
-                        let paints = vector_path_paints(&paths, transform_stack.last());
-                        if let Some(prepared) = self.slug_adapter.prepare_path_paints(
+                        let (paints, rotation) = vector_path_paints(&paths, transform_stack.last());
+                        if let Some(prepared) = self.slug_adapter.prepare_rotated_path_paints(
                             &self.device,
                             &self.queue,
                             [scene.viewport.width, scene.viewport.height],
                             device_pixel_ratio,
                             &paints,
+                            rotation,
                         ) {
                             lane_draws.push(LaneDraw::Slug(
                                 prepared,
@@ -2934,22 +2935,25 @@ fn scene_slug_glyphs(
 #[cfg(feature = "slug")]
 pub(crate) const MIN_VISIBLE_SCALE_PX_PER_UNIT: f32 = 1e-4;
 
-/// Collect the [`crate::types::PlacedVectorPath`]s carried by a primitive
-/// slice, in order (#139). This is the scene-level seam between the renderer
-/// and `Primitive::VectorPath` — parallel to [`scene_slug_glyphs`] above.
-/// Pure collection: unlike `scene_slug_glyphs` (whose `PlacedSlugGlyph::color`
-/// is already a raw `[f32; 4]` with no further type to lower), color
-/// linearization and the local-[`Stroke`](crate::types::Stroke)-to-adapter
-/// lowering happen downstream in [`vector_path_paints`], since this
-/// function's return type is the scene primitive's own `Color`-typed struct
-/// (keeping it a true round-trip: primitive slice → collected paths, with no
-/// transformation, mirroring Sprint 7's `scene_slug_glyphs` test shape).
 #[cfg(feature = "slug")]
-fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<crate::types::PlacedVectorPath> {
+type VectorPathDraw<'a> = (
+    &'a crate::types::PlacedVectorPath,
+    Option<(&'a mikui_vector2d_wgpu::VectorPath, crate::types::Color)>,
+);
+
+/// Collect vector path draws in scene order, retaining the shared placement
+/// and unmodified colors for lowering in [`vector_path_paints`].
+#[cfg(feature = "slug")]
+fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<VectorPathDraw<'_>> {
     primitives
         .iter()
         .filter_map(|p| match p {
-            crate::Primitive::VectorPath(placed) => Some(placed.clone()),
+            crate::Primitive::VectorPath(placed) => Some((placed, None)),
+            crate::Primitive::VectorPathWithBorder {
+                fill,
+                border,
+                border_color,
+            } => Some((fill, Some((border.as_ref(), *border_color)))),
             _ => None,
         })
         .collect()
@@ -2978,22 +2982,15 @@ fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<crate::types::Plac
 ///
 /// `transform` (#267 review follow-up) is the active transform in effect for
 /// this primitive range — `None` for an untransformed caller, equivalent to
-/// [`crate::types::ActiveTransform::IDENTITY`]. Opacity is a plain CPU-side
-/// alpha multiply on both the fill and stroke paint's color here, same as
-/// [`scene_slug_glyphs`]'s own opacity handling. Rotation and uniform scale
-/// are applied by rewriting each path's own `transform` (an arbitrary
-/// [`mikui_vector2d::Affine2`] the encoder honours before placement, #304) —
-/// unlike a pre-encoded Slug glyph blob, these paths are lowered fresh every
-/// frame (`SlugAdapter::prepare_path_paints` → `encode_fill`/`encode_stroke`
-/// → `encode_vector_path`), so there is a real per-frame hook to fold the
-/// node's own rotation straight into the geometry rather than needing a new
-/// adapter capability — see [`rotate_path_transform`]'s own doc for the
-/// derivation.
+/// [`crate::types::ActiveTransform::IDENTITY`]. Ordinary paths scale each
+/// paint's alpha here. A bordered fill carries opacity to the shader for
+/// application after compositing the two paints. The node's similarity
+/// transform applies to placement after the authored path transform.
 #[cfg(feature = "slug")]
 fn vector_path_paints(
-    paths: &[crate::types::PlacedVectorPath],
+    paths: &[VectorPathDraw<'_>],
     transform: Option<&crate::types::ActiveTransform>,
-) -> Vec<PathPaint> {
+) -> (Vec<PathPaint>, f32) {
     let transform = transform
         .copied()
         .unwrap_or(crate::types::ActiveTransform::IDENTITY);
@@ -3003,7 +3000,7 @@ fn vector_path_paints(
     let node_scale = transform.affine.a.hypot(transform.affine.b);
     let node_rotation = transform.affine.b.atan2(transform.affine.a);
     let mut paints = Vec::with_capacity(paths.len() * 2);
-    for placed in paths {
+    for &(placed, border) in paths {
         let scale_px_per_unit = placed.scale_px_per_unit * node_scale;
         // #267 review follow-up: `set_scale(node, 0.0)` must make the
         // path's fill/stroke actually disappear — same "skip outright,
@@ -3021,24 +3018,29 @@ fn vector_path_paints(
         ));
         let origin_px = [origin.x, origin.y];
         if let Some(fill_color) = placed.fill_color {
-            let mut color = fill_color.to_linear_rgba();
-            color[3] *= opacity;
-            let mut path = (*placed.path).clone();
-            path.transform = rotate_path_transform(path.transform, node_rotation);
-            paints.push(PathPaint::Fill(AdapterPlacedVectorPath {
-                path,
+            let mut fill = AdapterPlacedVectorPath {
+                path: (*placed.path).clone(),
                 origin_px,
                 scale_px_per_unit,
-                color,
-            }));
+                color: fill_color.to_linear_rgba(),
+            };
+            if let Some((border, color)) = border {
+                paints.push(PathPaint::BorderedFill {
+                    fill,
+                    border: border.clone(),
+                    border_color: color.to_linear_rgba(),
+                    opacity,
+                });
+                continue;
+            }
+            fill.color[3] *= opacity;
+            paints.push(PathPaint::Fill(fill));
         }
         if let Some(stroke) = &placed.stroke {
             let mut color = placed.stroke_color.to_linear_rgba();
             color[3] *= opacity;
-            let mut path = (*placed.path).clone();
-            path.transform = rotate_path_transform(path.transform, node_rotation);
             paints.push(PathPaint::Stroke(AdapterPlacedStroke {
-                path,
+                path: (*placed.path).clone(),
                 stroke: stroke.clone(),
                 origin_px,
                 scale_px_per_unit,
@@ -3046,62 +3048,7 @@ fn vector_path_paints(
             }));
         }
     }
-    paints
-}
-
-/// Fold a clockwise-positive screen-space rotation `node_rotation` (radians,
-/// `mikui_wgpu::types::Affine2`'s own convention) into a path's existing
-/// local-space `transform`, so the two compose correctly for
-/// `encode_vector_path` (#267 review follow-up: this is what lets
-/// [`vector_path_paints`] rotate a `Card`'s vector fill/border with its
-/// node, with no `mikui-vector2d-wgpu` adapter change at all).
-///
-/// `PlacedVectorPath::origin_px`/`scale_px_per_unit` is a translate +
-/// uniform-scale-only placement (no rotation slot — see
-/// `mikui_vector2d_wgpu::PlacedVectorPath`'s own doc), applied *after* the
-/// path's local `transform`, with a y-flip in between (font/path units are
-/// y-up; screen is y-down). Composing the active transform `A` (screen-space,
-/// y-down) directly into `origin_px`/`scale_px_per_unit` can only ever
-/// capture `A`'s translate and uniform-scale component, never its rotation.
-/// Deriving what *does* need to land in the path's own local `transform`
-/// (`F` = the y-flip `diag(1, -1)`, `T_p` = the path's existing transform):
-///
-/// ```text
-/// screen = origin + scale · F · T_p(p)                    (before)
-/// screen' = A(screen) = A(origin) + scale · A_lin · F · T_p(p)   (after, A affine)
-/// ```
-///
-/// Choosing `origin' = A(origin)` and `scale' = scale · s` (`s` = `A`'s own
-/// uniform scale factor) leaves exactly `A_lin · F · T_p(p) = s · F ·
-/// T'(p)` to solve for the new local transform `T'`: `T' = (1/s) · F ·
-/// A_lin · F · T_p`. Since `A_lin = s · R(θ)` (a pure rotation `R` scaled by
-/// `s`), `F · R(θ) · F` is `R(θ)` conjugated by the y-flip, which — per
-/// `mikui_vector2d::Affine2`'s own doc ("SVG's `rotate(θ)` is this struct's
-/// `rotate(−θ)`") — is exactly `R(−θ)`. So `T' = R(−θ) ∘ T_p`: a pure
-/// rotation by `-node_rotation`, with no scale or translation of its own,
-/// composed *outside* (applied after) the path's existing transform.
-#[cfg(feature = "slug")]
-fn rotate_path_transform(
-    inner: mikui_vector2d::Affine2,
-    node_rotation: f32,
-) -> mikui_vector2d::Affine2 {
-    if node_rotation == 0.0 {
-        return inner;
-    }
-    // `R(-θ)` in this crate's own `a, b, c, d` convention (see
-    // `mikui_wgpu::types::Affine2::around_pivot`) is `{ a: cosθ, b: -sinθ,
-    // c: sinθ, d: cosθ }` — i.e. built from `θ`'s *own* (un-negated) sine
-    // and cosine, with the sign flip already folded into which terms carry
-    // a leading `-` below. Negating `θ` first would double-flip those signs.
-    let (sin, cos) = node_rotation.sin_cos();
-    mikui_vector2d::Affine2 {
-        a: cos * inner.a + sin * inner.b,
-        b: -sin * inner.a + cos * inner.b,
-        c: cos * inner.c + sin * inner.d,
-        d: -sin * inner.c + cos * inner.d,
-        tx: cos * inner.tx + sin * inner.ty,
-        ty: -sin * inner.tx + cos * inner.ty,
-    }
+    (paints, node_rotation)
 }
 
 /// Switch the `CAMetalLayer` backing `surface` into synchronous-present mode
@@ -4083,7 +4030,7 @@ mod tests {
             quad,
             crate::Primitive::VectorPath(p1.clone()),
         ];
-        assert_eq!(scene_vector_paths(&prims), vec![p0, p1]);
+        assert_eq!(scene_vector_paths(&prims), vec![(&p0, None), (&p1, None)]);
     }
 
     #[cfg(feature = "slug")]
@@ -4108,7 +4055,7 @@ mod tests {
         };
         let fill_only = test_vector_path(1.0);
 
-        let paints = vector_path_paints(&[fill_and_stroke, fill_only], None);
+        let (paints, _) = vector_path_paints(&[(&fill_and_stroke, None), (&fill_only, None)], None);
         assert_eq!(
             paints.len(),
             3,
@@ -4153,7 +4100,7 @@ mod tests {
             stroke: None,
             ..test_vector_path(1.0)
         };
-        assert!(vector_path_paints(&[nothing], None).is_empty());
+        assert!(vector_path_paints(&[(&nothing, None)], None).0.is_empty());
     }
 
     #[cfg(feature = "slug")]
@@ -4175,8 +4122,8 @@ mod tests {
             affine: crate::types::Affine2::IDENTITY,
             opacity: 0.5,
         };
-        let full = vector_path_paints(std::slice::from_ref(&fill_and_stroke), None);
-        let half = vector_path_paints(std::slice::from_ref(&fill_and_stroke), Some(&half_opacity));
+        let (full, _) = vector_path_paints(&[(&fill_and_stroke, None)], None);
+        let (half, _) = vector_path_paints(&[(&fill_and_stroke, None)], Some(&half_opacity));
         let PathPaint::Fill(full_fill) = &full[0] else {
             unreachable!()
         };
@@ -4218,14 +4165,8 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn vector_path_paints_rotation_and_scale_match_directly_transforming_the_placed_screen_point() {
-        // #267 P1 review follow-up: a `Card`'s vector fill/border must
-        // rotate and scale exactly the way every other primitive does —
-        // "place with the old (identity) transform, then apply the active
-        // transform to the result" must land on the *same* screen point as
-        // "place with whatever new origin/scale/path.transform
-        // `vector_path_paints` computed". A non-identity `path.transform`
-        // on the fixture (translate + scale) exercises the composition
-        // order (`rotate_path_transform`'s `M ∘ T_p`, not `T_p ∘ M`).
+        // A non-identity authored transform exercises composition with the
+        // node's rotation, scale and pivot in screen space.
         use mikui_vector2d::{Affine2 as PathAffine, Vec2};
 
         let path_transform = PathAffine {
@@ -4256,7 +4197,7 @@ mod tests {
             opacity: 1.0,
         };
 
-        let paints = vector_path_paints(std::slice::from_ref(&placed), Some(&node));
+        let (paints, rotation) = vector_path_paints(&[(&placed, None)], Some(&node));
         let PathPaint::Fill(fill) = &paints[0] else {
             unreachable!("fixture has a fill_color")
         };
@@ -4274,12 +4215,18 @@ mod tests {
                 placed.scale_px_per_unit,
             );
             let expected = node.affine.apply(before);
-            let actual = place_local_point(
+            assert_eq!(fill.path.transform, path_transform);
+            let actual = crate::types::Affine2::around_pivot(
+                crate::types::Point::new(fill.origin_px[0], fill.origin_px[1]),
+                rotation,
+                1.0,
+            )
+            .apply(place_local_point(
                 local,
                 fill.path.transform,
                 fill.origin_px,
                 fill.scale_px_per_unit,
-            );
+            ));
             assert!(
                 (actual.x - expected.x).abs() < 1e-3 && (actual.y - expected.y).abs() < 1e-3,
                 "local {local:?}: expected {expected:?}, got {actual:?} \
@@ -4305,7 +4252,8 @@ mod tests {
             ),
             opacity: 1.0,
         };
-        assert!(vector_path_paints(std::slice::from_ref(&placed), Some(&collapsed)).is_empty());
+        let (paints, _) = vector_path_paints(&[(&placed, None)], Some(&collapsed));
+        assert!(paints.is_empty());
     }
 
     #[cfg(feature = "slug")]
