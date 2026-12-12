@@ -9,12 +9,19 @@ license.workspace = true
 mikui-a11y = { path = "../a11y" }
 mikui-core = { path = "../core" }
 mikui-runtime = { path = "../runtime" }
+# Table (#274 review round 8) column-width negotiation routed through the
+# shared layout engine (F1) — see `measure.rs`'s own doc comment.
+mikui-layout = { path = "../layout" }
 serde_json = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
     "Document",
     "Element",
     "HtmlElement",
+    # `Element::children()`'s return type (#274 review round 9's
+    # `apply_table_plan`, which zips a Table's own section/row/cell DOM
+    # children against the tree positionally).
+    "HtmlCollection",
     "HtmlInputElement",
     "HtmlButtonElement",
     "HtmlDivElement",
@@ -97,6 +104,7 @@ webgpu = [
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }
+web-sys = { workspace = true, features = ["Range"] }
 
 [dev-dependencies]
 # Drift test only (#550): proves `styles.css`'s baked-in `var(--token,

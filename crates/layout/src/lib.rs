@@ -54,7 +54,8 @@ pub mod geometry;
 pub mod measure;
 
 pub use flex::{
-    compute_layout, explicit_height_px, explicit_width_px, leaf_padding_px, LayoutResult,
+    compute_layout, compute_layout_with_viewport, explicit_height_px, explicit_width_px,
+    leaf_padding_px, table_column_widths, table_outer_width, LayoutResult,
     WIDTH_RECOVERY_EPSILON_PX,
 };
 pub use geometry::{Point, Rect, Size};
@@ -424,6 +425,712 @@ mod tests {
             "at/above sm:, flex-row must lay the children out side by side"
         );
         assert!(second.origin.x > first.origin.x);
+    }
+
+    #[test]
+    fn a_table_row_lays_its_cells_out_side_by_side_with_no_flex_class() {
+        // #274: `NodeKind::TableRow` is row-direction *intrinsically*
+        // (`direction()`'s own `matches!(kind, NodeKind::TableRow(_))`
+        // check) — `mikui-core`'s `Table` builder deliberately seeds no
+        // `flex` class into the row (it would also leak into `mikui-web`'s
+        // `<tr>` DOM output), so this must hold with a bare, class-less
+        // `TableRow`.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let section = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row = tree.push_table_row_unchecked(section, empty_class());
+        let first =
+            tree.push_table_cell_unchecked(row, mikui_runtime::TableCellKind::Data, empty_class());
+        let second =
+            tree.push_table_cell_unchecked(row, mikui_runtime::TableCellKind::Data, empty_class());
+        let first_text = tree.push_text(first, "A", TextVariant::Body, "").unwrap();
+        let second_text = tree.push_text(second, "B", TextVariant::Body, "").unwrap();
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 900.0), &measure);
+        let first_rect = result.get(first_text).unwrap();
+        let second_rect = result.get(second_text).unwrap();
+        assert!(
+            (first_rect.origin.y - second_rect.origin.y).abs() < 0.01,
+            "a TableRow's cells must share the same row, not stack vertically"
+        );
+        assert!(
+            second_rect.origin.x > first_rect.origin.x,
+            "the second cell must sit to the right of the first"
+        );
+    }
+
+    #[test]
+    fn table_columns_with_matching_flex_1_classes_stay_aligned_as_the_table_grows() {
+        // #274 review round 3 (P1): `flex-1` cells on every row used to be
+        // distributed per row, via `layout_row_children` — the same path
+        // any other Row-direction box goes through. Growth adds on top of
+        // each row's own content basis, and basis differs whenever rows'
+        // own content does, so two rows with the *identical* `flex-1`
+        // class diverged once the table had to grow to fill its 600px
+        // box: `Name`/`Status` landed the second column at x=292, while
+        // `Ada Lovelace`/`Active` landed it at x=324 — reproducing the
+        // review's own numbers exactly. `layout_table` negotiates every
+        // column's basis once across all rows before growing, so both
+        // rows must land on the exact same second-column x.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let flex1 = || mikui_runtime::StyleClass::from_str("flex-1".to_string());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let header = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Header,
+            empty_class(),
+        );
+        let header_row = tree.push_table_row_unchecked(header, empty_class());
+        let h1 = tree.push_table_cell_unchecked(
+            header_row,
+            mikui_runtime::TableCellKind::ColumnHeader,
+            flex1(),
+        );
+        let h2 = tree.push_table_cell_unchecked(
+            header_row,
+            mikui_runtime::TableCellKind::ColumnHeader,
+            flex1(),
+        );
+        tree.push_text(h1, "Name", TextVariant::Body, "").unwrap();
+        let h2_text = tree.push_text(h2, "Status", TextVariant::Body, "").unwrap();
+
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let body_row = tree.push_table_row_unchecked(body, empty_class());
+        let b1 =
+            tree.push_table_cell_unchecked(body_row, mikui_runtime::TableCellKind::Data, flex1());
+        let b2 =
+            tree.push_table_cell_unchecked(body_row, mikui_runtime::TableCellKind::Data, flex1());
+        tree.push_text(b1, "Ada Lovelace", TextVariant::Body, "")
+            .unwrap();
+        let b2_text = tree.push_text(b2, "Active", TextVariant::Body, "").unwrap();
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 900.0), &measure);
+        let header_x = result.get(h2_text).unwrap().origin.x;
+        let body_x = result.get(b2_text).unwrap().origin.x;
+        assert!(
+            (header_x - body_x).abs() < 0.01,
+            "flex-1 columns must land at the same x in every row, got header={header_x} body={body_x}"
+        );
+    }
+
+    #[test]
+    fn table_columns_with_matching_fixed_widths_stay_aligned_when_shrinking_below_content() {
+        // #274 review round 3 (P1): the same cross-row divergence also
+        // reproduced with a *fixed* `w-24` class on every cell once the
+        // table was constrained narrower than its content (100px, with
+        // content wide enough to force a shrink) — rows shrink toward
+        // their own min-content floor, and that floor differs whenever
+        // rows' content does. The review's own numbers: x=50 vs x=80.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let w24 = || mikui_runtime::StyleClass::from_str("w-24".to_string());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let header = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Header,
+            empty_class(),
+        );
+        let header_row = tree.push_table_row_unchecked(header, empty_class());
+        let h1 = tree.push_table_cell_unchecked(
+            header_row,
+            mikui_runtime::TableCellKind::ColumnHeader,
+            w24(),
+        );
+        let h2 = tree.push_table_cell_unchecked(
+            header_row,
+            mikui_runtime::TableCellKind::ColumnHeader,
+            w24(),
+        );
+        tree.push_text(h1, "AAAAAA", TextVariant::Body, "").unwrap();
+        let h2_text = tree.push_text(h2, "B", TextVariant::Body, "").unwrap();
+
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let body_row = tree.push_table_row_unchecked(body, empty_class());
+        let b1 =
+            tree.push_table_cell_unchecked(body_row, mikui_runtime::TableCellKind::Data, w24());
+        let b2 =
+            tree.push_table_cell_unchecked(body_row, mikui_runtime::TableCellKind::Data, w24());
+        tree.push_text(b1, "AAAAAA", TextVariant::Body, "").unwrap();
+        let b2_text = tree.push_text(b2, "B", TextVariant::Body, "").unwrap();
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(100.0, 900.0), &measure);
+        let header_x = result.get(h2_text).unwrap().origin.x;
+        let body_x = result.get(b2_text).unwrap().origin.x;
+        assert!(
+            (header_x - body_x).abs() < 0.01,
+            "w-24 columns must land at the same x in every row even when shrinking, got header={header_x} body={body_x}"
+        );
+    }
+
+    #[test]
+    fn a_tables_intrinsic_width_is_the_sum_of_each_columns_own_widest_cell_not_the_widest_row() {
+        // #274 review round 4 (P1): a `Table`'s intrinsic width used to
+        // come from the generic container formula every other container
+        // arm uses — for a Column-direction wrapper (a `TableSection`'s
+        // rows, a `Table`'s sections), that's the *widest single child*,
+        // which here means the widest single *row*'s own sum of its
+        // cells. With row0 = [80px, 8px] (sum 88) and row1 = [8px, 80px]
+        // (sum 88, same total, mismatched columns), that formula reports
+        // 88 — but the columns' own true combined width (max(80,8) +
+        // max(8,80) = 160) is what final layout actually renders. An
+        // ample-space flex row sibling, positioned from that wrong 88px
+        // natural width, would then overlap the table's real 160px of
+        // rendered columns.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let outer_row = tree.push_view(root, "flex").unwrap();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let w = |units: u32| mikui_runtime::StyleClass::from_str(format!("w-{units}"));
+        let table = tree.push_table_unchecked(outer_row, empty_class());
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row0 = tree.push_table_row_unchecked(body, empty_class());
+        let r0c0 = tree.push_table_cell_unchecked(row0, mikui_runtime::TableCellKind::Data, w(20));
+        let r0c1 = tree.push_table_cell_unchecked(row0, mikui_runtime::TableCellKind::Data, w(2));
+        let r0c0_text = tree.push_text(r0c0, "", TextVariant::Body, "").unwrap();
+        let r0c1_text = tree.push_text(r0c1, "", TextVariant::Body, "").unwrap();
+        let row1 = tree.push_table_row_unchecked(body, empty_class());
+        let r1c0 = tree.push_table_cell_unchecked(row1, mikui_runtime::TableCellKind::Data, w(2));
+        let r1c1 = tree.push_table_cell_unchecked(row1, mikui_runtime::TableCellKind::Data, w(20));
+        let r1c0_text = tree.push_text(r1c0, "", TextVariant::Body, "").unwrap();
+        let r1c1_text = tree.push_text(r1c1, "", TextVariant::Body, "").unwrap();
+        let sibling = tree.push_view(outer_row, "w-8").unwrap();
+
+        let measure = FakeMeasure::new();
+        // Ample space: the sibling's own position only depends on how
+        // wide the table reports its own intrinsic size as, never on any
+        // shrink/grow negotiation at the outer row.
+        let result = compute_layout(&tree, Size::new(900.0, 600.0), &measure);
+        let sibling_rect = result.get(sibling).unwrap();
+        assert!(
+            (sibling_rect.origin.x - 160.0).abs() < 0.01,
+            "the sibling must start after the table's true 160px column total, got x={}",
+            sibling_rect.origin.x
+        );
+
+        // And the table's own columns must render within that same
+        // 160px, not past it into the sibling's own box.
+        let col1_x = result.get(r0c1_text).unwrap().origin.x;
+        assert!(
+            (col1_x - 80.0).abs() < 0.01,
+            "column 1 must start at x=80 (column 0's own 80px width), got {col1_x}"
+        );
+        for id in [r0c0_text, r0c1_text, r1c0_text, r1c1_text] {
+            let rect = result.get(id).unwrap();
+            assert!(
+                rect.origin.x + rect.size.width <= sibling_rect.origin.x + 0.01,
+                "no cell may extend past the sibling's own starting x, got {rect:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_table_rows_own_padding_is_subtracted_from_the_column_budget_before_negotiating() {
+        // #274 review round 4 (P2): columns used to be negotiated against
+        // the table's *entire* inner width, with no allowance for a
+        // row's own `px-*` padding — a 200px table with a padded (`px-4`,
+        // 16px/side) row and two `flex-1` cells handed each cell half of
+        // the *unreduced* 200px, then started placing them 16px inset,
+        // overflowing the table's own box by exactly the padding.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let table = tree.push_table_unchecked(
+            root,
+            mikui_runtime::StyleClass::from_str("w-50".to_string()),
+        );
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row = tree.push_table_row_unchecked(
+            body,
+            mikui_runtime::StyleClass::from_str("px-4".to_string()),
+        );
+        let flex1 = || mikui_runtime::StyleClass::from_str("flex-1".to_string());
+        let c0 = tree.push_table_cell_unchecked(row, mikui_runtime::TableCellKind::Data, flex1());
+        let c1 = tree.push_table_cell_unchecked(row, mikui_runtime::TableCellKind::Data, flex1());
+        let c0_text = tree.push_text(c0, "", TextVariant::Body, "").unwrap();
+        let c1_text = tree.push_text(c1, "", TextVariant::Body, "").unwrap();
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+        let table_rect = result.get(table).unwrap();
+        assert!(
+            (table_rect.size.width - 200.0).abs() < 0.01,
+            "w-50 must still render the table itself at 200px, got {}",
+            table_rect.size.width
+        );
+        let c0_rect = result.get(c0_text).unwrap();
+        let c1_rect = result.get(c1_text).unwrap();
+        let right_edge = c1_rect.origin.x + c1_rect.size.width;
+        assert!(
+            right_edge <= table_rect.size.width + 0.01,
+            "the row's own px-4 padding must come out of the column budget, \
+             not be added on top of it — right edge {right_edge} must stay \
+             within the table's own {}px box",
+            table_rect.size.width
+        );
+        assert!(
+            c0_rect.origin.x >= 16.0 - 0.01,
+            "the first cell must still start inset by the row's own left padding, got {}",
+            c0_rect.origin.x
+        );
+    }
+
+    #[test]
+    fn a_table_places_cells_using_the_same_negotiated_gap_every_row_was_sized_against() {
+        // #274 review round 4 (P2): column widths were negotiated using
+        // the shared max gap across every row (so the row with the
+        // *largest* `gap-*` never has its cells clipped), but then each
+        // row placed its own cells using *its own* individual gap class
+        // — a row with no gap at all packed its cells tighter than the
+        // negotiation assumed, desyncing its own second column from
+        // every other row's.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let w20 = || mikui_runtime::StyleClass::from_str("w-20".to_string());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let gapped_row = tree.push_table_row_unchecked(
+            body,
+            mikui_runtime::StyleClass::from_str("gap-4".to_string()),
+        );
+        let g0 =
+            tree.push_table_cell_unchecked(gapped_row, mikui_runtime::TableCellKind::Data, w20());
+        let g1 =
+            tree.push_table_cell_unchecked(gapped_row, mikui_runtime::TableCellKind::Data, w20());
+        let g1_text = tree.push_text(g1, "", TextVariant::Body, "").unwrap();
+        let _ = tree.push_text(g0, "", TextVariant::Body, "").unwrap();
+
+        let plain_row = tree.push_table_row_unchecked(body, empty_class());
+        let p0 =
+            tree.push_table_cell_unchecked(plain_row, mikui_runtime::TableCellKind::Data, w20());
+        let p1 =
+            tree.push_table_cell_unchecked(plain_row, mikui_runtime::TableCellKind::Data, w20());
+        let p1_text = tree.push_text(p1, "", TextVariant::Body, "").unwrap();
+        let _ = tree.push_text(p0, "", TextVariant::Body, "").unwrap();
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+        let gapped_x = result.get(g1_text).unwrap().origin.x;
+        let plain_x = result.get(p1_text).unwrap().origin.x;
+        assert!(
+            (gapped_x - plain_x).abs() < 0.01,
+            "both rows' second column must land at the same x — the row \
+             with its own gap-4 class must not pull its cells closer \
+             together than the shared negotiated gap, got gapped={gapped_x} plain={plain_x}"
+        );
+    }
+
+    #[test]
+    fn a_shrink_0_table_cell_never_shrinks_below_its_own_basis() {
+        // #274 review round 4 (P2): column shrinking always floored at
+        // `min_content_width`, ignoring `shrink-0` (#374) entirely — two
+        // `w-24 shrink-0` cells (96px each) in a 100px table shrank to
+        // 50px each instead of overflowing the table while keeping their
+        // full 96px, the same "never shrinks, overflow instead" contract
+        // an ordinary row's own `shrink-0` child already gets.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let table = tree.push_table_unchecked(
+            root,
+            mikui_runtime::StyleClass::from_str("w-25".to_string()),
+        );
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row = tree.push_table_row_unchecked(body, empty_class());
+        let shrink0 = || mikui_runtime::StyleClass::from_str("w-24 shrink-0".to_string());
+        let c0 = tree.push_table_cell_unchecked(row, mikui_runtime::TableCellKind::Data, shrink0());
+        let c1 = tree.push_table_cell_unchecked(row, mikui_runtime::TableCellKind::Data, shrink0());
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+        let table_rect = result.get(table).unwrap();
+        assert!(
+            (table_rect.size.width - 100.0).abs() < 0.01,
+            "w-25 must still render the table itself at 100px, got {}",
+            table_rect.size.width
+        );
+        for (name, id) in [("first", c0), ("second", c1)] {
+            let rect = result.get(id).unwrap();
+            assert!(
+                (rect.size.width - 96.0).abs() < 0.01,
+                "the {name} shrink-0 cell must keep its full 96px basis \
+                 even though the table can't fit both, got {}",
+                rect.size.width
+            );
+        }
+    }
+
+    #[test]
+    fn a_table_rows_second_column_lands_at_the_same_x_whether_or_not_that_row_has_its_own_padding()
+    {
+        // #274 review round 5: the column *budget* was already negotiated
+        // against the shared, max-across-rows padding (round 4's P2), but
+        // *placement* still started each row's own cursor from that row's
+        // own actual padding — a row with no padding at all got "free"
+        // extra room the negotiation never budgeted for, shifting its
+        // columns relative to a padded row's. Reproduces the review's own
+        // numbers: with a `px-4` row and a plain row, both `w-20`/`w-20`,
+        // the second column landed at 96px in the padded row and 80px in
+        // the other before this fix.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let w20 = || mikui_runtime::StyleClass::from_str("w-20".to_string());
+        let table = tree.push_table_unchecked(
+            root,
+            mikui_runtime::StyleClass::from_str("w-50".to_string()),
+        );
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let padded_row = tree.push_table_row_unchecked(
+            body,
+            mikui_runtime::StyleClass::from_str("px-4".to_string()),
+        );
+        let pr0 =
+            tree.push_table_cell_unchecked(padded_row, mikui_runtime::TableCellKind::Data, w20());
+        let pr1 =
+            tree.push_table_cell_unchecked(padded_row, mikui_runtime::TableCellKind::Data, w20());
+
+        let plain_row = tree.push_table_row_unchecked(body, empty_class());
+        let qr0 =
+            tree.push_table_cell_unchecked(plain_row, mikui_runtime::TableCellKind::Data, w20());
+        let qr1 =
+            tree.push_table_cell_unchecked(plain_row, mikui_runtime::TableCellKind::Data, w20());
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+        let padded_col1_x = result.get(pr1).unwrap().origin.x;
+        let plain_col1_x = result.get(qr1).unwrap().origin.x;
+        assert!(
+            (padded_col1_x - plain_col1_x).abs() < 0.01,
+            "both rows' second column must land at the same x regardless \
+             of which row has its own px-4 — got padded={padded_col1_x} plain={plain_col1_x}"
+        );
+        assert!(
+            (result.get(pr0).unwrap().origin.x - result.get(qr0).unwrap().origin.x).abs() < 0.01,
+            "first column must also start at the same x in both rows"
+        );
+    }
+
+    #[test]
+    fn a_tighter_max_w_on_one_rows_cell_caps_the_whole_columns_width_not_just_that_cell() {
+        // #274 review round 5: a column's resolved width came straight
+        // from its widest cell's own basis, with `ceiling` (the tightest
+        // `max-w-*` across every cell in that column) only ever consulted
+        // while handing out extra free space to growers — never applied
+        // to the basis itself. A `w-20` cell's 80px basis in one row and
+        // a `max-w-10` cell's 40px ceiling in another row's *same* column
+        // therefore resolved the column at 80px, which the `max-w-10`
+        // cell then had to silently shrink itself back down to 40px for,
+        // desyncing its own rendered box from the column every other
+        // cell (and the row's own width accounting) used.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let w20 = || mikui_runtime::StyleClass::from_str("w-20".to_string());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row_a = tree.push_table_row_unchecked(body, empty_class());
+        let a0 = tree.push_table_cell_unchecked(
+            row_a,
+            mikui_runtime::TableCellKind::Data,
+            mikui_runtime::StyleClass::from_str("max-w-10".to_string()),
+        );
+        let a1 = tree.push_table_cell_unchecked(row_a, mikui_runtime::TableCellKind::Data, w20());
+
+        let row_b = tree.push_table_row_unchecked(body, empty_class());
+        let b0 = tree.push_table_cell_unchecked(row_b, mikui_runtime::TableCellKind::Data, w20());
+        let b1 = tree.push_table_cell_unchecked(row_b, mikui_runtime::TableCellKind::Data, w20());
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+        let a0_width = result.get(a0).unwrap().size.width;
+        let b0_width = result.get(b0).unwrap().size.width;
+        assert!(
+            (a0_width - 40.0).abs() < 0.01,
+            "the max-w-10 cell must render at its own 40px ceiling, got {a0_width}"
+        );
+        assert!(
+            (b0_width - 40.0).abs() < 0.01,
+            "the column's other row's w-20 cell must be capped at the \
+             same 40px the column resolved to, not keep its own 80px \
+             basis, got {b0_width}"
+        );
+        let a1_x = result.get(a1).unwrap().origin.x;
+        let b1_x = result.get(b1).unwrap().origin.x;
+        assert!(
+            (a1_x - 40.0).abs() < 0.01 && (b1_x - 40.0).abs() < 0.01,
+            "the second column must start at x=40 in both rows, matching \
+             the first column's capped width, got a1_x={a1_x} b1_x={b1_x}"
+        );
+    }
+
+    #[test]
+    fn a_shrink_0_cells_floor_overrides_another_rows_tighter_max_w_ceiling() {
+        // #274 review round 6: round 5's basis-to-ceiling clamp (see the
+        // test just above) went too far once a `shrink-0` cell is
+        // involved — a `max-w-10` cell's 40px ceiling in one row must
+        // not drag a *different* row's `w-20 shrink-0` cell in the same
+        // column down below its own required 80px, overlapping the next
+        // column (which the review reproduced starting at x=40 while the
+        // shrink-0 cell's own content still rendered out to x=80).
+        // `shrink-0`'s own "never shrinks" contract has to outrank
+        // another cell's independent `max-w-*` preference.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let w20 = || mikui_runtime::StyleClass::from_str("w-20".to_string());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row_a = tree.push_table_row_unchecked(body, empty_class());
+        let a0 = tree.push_table_cell_unchecked(
+            row_a,
+            mikui_runtime::TableCellKind::Data,
+            mikui_runtime::StyleClass::from_str("max-w-10".to_string()),
+        );
+        let a1 = tree.push_table_cell_unchecked(row_a, mikui_runtime::TableCellKind::Data, w20());
+
+        let row_b = tree.push_table_row_unchecked(body, empty_class());
+        let b0 = tree.push_table_cell_unchecked(
+            row_b,
+            mikui_runtime::TableCellKind::Data,
+            mikui_runtime::StyleClass::from_str("w-20 shrink-0".to_string()),
+        );
+        let b1 = tree.push_table_cell_unchecked(row_b, mikui_runtime::TableCellKind::Data, w20());
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+        let b0_width = result.get(b0).unwrap().size.width;
+        assert!(
+            (b0_width - 80.0).abs() < 0.01,
+            "the w-20 shrink-0 cell must keep its full 80px basis even \
+             though another row's max-w-10 cell shares its column, got {b0_width}"
+        );
+        let a1_x = result.get(a1).unwrap().origin.x;
+        let b1_x = result.get(b1).unwrap().origin.x;
+        assert!(
+            (a1_x - 80.0).abs() < 0.01 && (b1_x - 80.0).abs() < 0.01,
+            "the second column must start at x=80 in both rows (the \
+             shrink-0 cell's own required width), not x=40, got \
+             a1_x={a1_x} b1_x={b1_x}"
+        );
+        let a0_width = result.get(a0).unwrap().size.width;
+        assert!(
+            (a0_width - 40.0).abs() < 0.01,
+            "the max-w-10 cell must still render narrower than its own \
+             column, at its own 40px ceiling, got {a0_width}"
+        );
+    }
+
+    #[test]
+    fn an_ordinary_cells_unbreakable_text_floor_overrides_another_rows_tighter_max_w_ceiling() {
+        // #274 review round 7: round 6's fix only widened the ceiling for
+        // an explicitly-`shrink-0` cell's floor — but a cell with no
+        // `shrink-0` class at all can still have an unbreakable text
+        // floor (no spaces to wrap on) just as real as `shrink-0`'s own
+        // explicit contract. A `max-w-10` cell's 40px ceiling in one row
+        // must not drag a *different*, plain (non-`shrink-0`) row's cell
+        // containing one unbreakable 80px word down to 40px either — the
+        // review reproduced that word still rendering at its full 80px,
+        // overlapping the next column starting at x=40, despite
+        // `layout_table`'s own box-model bookkeeping staying internally
+        // consistent.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let w20 = || mikui_runtime::StyleClass::from_str("w-20".to_string());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row_a = tree.push_table_row_unchecked(body, empty_class());
+        let a0 = tree.push_table_cell_unchecked(
+            row_a,
+            mikui_runtime::TableCellKind::Data,
+            mikui_runtime::StyleClass::from_str("max-w-10".to_string()),
+        );
+        let a1 = tree.push_table_cell_unchecked(row_a, mikui_runtime::TableCellKind::Data, w20());
+
+        let row_b = tree.push_table_row_unchecked(body, empty_class());
+        // No `w-*`, no `shrink-0` — just one unbreakable 10-char word
+        // (80px at this test harness's 8px/char) with nothing to wrap on.
+        let b0 = tree.push_table_cell_unchecked(
+            row_b,
+            mikui_runtime::TableCellKind::Data,
+            empty_class(),
+        );
+        tree.push_text(b0, "XXXXXXXXXX", TextVariant::Body, "")
+            .unwrap();
+        let b1 = tree.push_table_cell_unchecked(row_b, mikui_runtime::TableCellKind::Data, w20());
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+        let b0_width = result.get(b0).unwrap().size.width;
+        assert!(
+            (b0_width - 80.0).abs() < 0.01,
+            "the plain cell's unbreakable 80px word must not be forced \
+             narrower just because another row's max-w-10 cell shares \
+             its column, got {b0_width}"
+        );
+        let a1_x = result.get(a1).unwrap().origin.x;
+        let b1_x = result.get(b1).unwrap().origin.x;
+        assert!(
+            (a1_x - 80.0).abs() < 0.01 && (b1_x - 80.0).abs() < 0.01,
+            "the second column must start at x=80 in both rows (the \
+             unbreakable word's own required width), not x=40, got \
+             a1_x={a1_x} b1_x={b1_x}"
+        );
+        let a0_width = result.get(a0).unwrap().size.width;
+        assert!(
+            (a0_width - 40.0).abs() < 0.01,
+            "the max-w-10 cell must still render narrower than its own \
+             column, at its own 40px ceiling, got {a0_width}"
+        );
+    }
+
+    #[test]
+    fn table_column_widths_agrees_with_compute_layouts_own_cell_rects() {
+        // #274 review round 8: "Route column width distribution for ALL
+        // backends through the shared layout engine (F1) so Web, Console
+        // and WGPU agree" — `mkui-web`/`mkui-console` have no nested-box
+        // layout pass of their own to read a `TableCell`'s rect out of,
+        // so they call the new public `table_column_widths` directly
+        // instead of `compute_layout`'s full tree walk. This pins that
+        // the two can never disagree: the same `max-w-10`/`w-20`
+        // same-column-conflict shape round 5/6's own tests use, checked
+        // both ways.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let w20 = || mikui_runtime::StyleClass::from_str("w-20".to_string());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row_a = tree.push_table_row_unchecked(body, empty_class());
+        let a0 = tree.push_table_cell_unchecked(
+            row_a,
+            mikui_runtime::TableCellKind::Data,
+            mikui_runtime::StyleClass::from_str("max-w-10".to_string()),
+        );
+        let a1 = tree.push_table_cell_unchecked(row_a, mikui_runtime::TableCellKind::Data, w20());
+        let row_b = tree.push_table_row_unchecked(body, empty_class());
+        let b0 = tree.push_table_cell_unchecked(row_b, mikui_runtime::TableCellKind::Data, w20());
+        let b1 = tree.push_table_cell_unchecked(row_b, mikui_runtime::TableCellKind::Data, w20());
+
+        let measure = FakeMeasure::new();
+        let viewport = Size::new(600.0, 600.0);
+        let result = compute_layout(&tree, viewport, &measure);
+        let via_compute_layout = [
+            result.get(a0).unwrap().size.width,
+            result.get(a1).unwrap().size.width,
+        ];
+        let via_compute_layout_other_row = [
+            result.get(b0).unwrap().size.width,
+            result.get(b1).unwrap().size.width,
+        ];
+        assert_eq!(
+            via_compute_layout, via_compute_layout_other_row,
+            "both rows must already agree on column widths via compute_layout \
+             (sanity check before comparing against the standalone entry point)"
+        );
+
+        let via_table_column_widths =
+            table_column_widths(&tree, &measure, viewport.width, table, viewport.width);
+        assert_eq!(
+            via_table_column_widths,
+            via_compute_layout.to_vec(),
+            "the standalone table_column_widths entry point must return \
+             exactly the same per-column widths compute_layout's own \
+             layout_table arm settles on for the identical tree"
+        );
+    }
+
+    #[test]
+    fn a_table_rows_own_explicit_height_is_not_overridden_by_its_content() {
+        // #274 review round 6: `layout_table`'s hand-rolled row/section
+        // stacking never consulted `explicit_height_px` at all — only
+        // the row's own *content* height fed `row_height`, unlike every
+        // other container (`layout_container`'s `own_height`), which
+        // resolves `explicit_height_px(style).unwrap_or(content)`. An
+        // `h-16` (64px) row with short content rendered at its content's
+        // own much smaller height instead.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row = tree.push_table_row_unchecked(
+            body,
+            mikui_runtime::StyleClass::from_str("h-16".to_string()),
+        );
+        let cell =
+            tree.push_table_cell_unchecked(row, mikui_runtime::TableCellKind::Data, empty_class());
+        tree.push_text(cell, "", TextVariant::Body, "").unwrap();
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 600.0), &measure);
+        let row_height = result.get(row).unwrap().size.height;
+        assert!(
+            (row_height - 64.0).abs() < 0.01,
+            "an h-16 row must render at its own explicit 64px, not its \
+             content's much smaller height, got {row_height}"
+        );
     }
 
     #[test]

@@ -342,6 +342,18 @@ fn resolve_aria_attributes(
         AccessRole::Button => Some("button"),
         AccessRole::TextField => Some("textbox"),
         AccessRole::Image => Some("img"),
+        // #274: a `Table`'s own ARIA table model — `table`/`rowgroup`/
+        // `row`/`columnheader`/`rowheader`/`cell`, mirroring
+        // `AccessRole::Table`'s own doc comment on each variant.
+        AccessRole::Table => Some("table"),
+        AccessRole::RowGroup => Some("rowgroup"),
+        AccessRole::Row => Some("row"),
+        AccessRole::ColumnHeader => Some("columnheader"),
+        // Review round 2: `RowHeader` is a distinct ARIA role from
+        // `ColumnHeader` — before this, `AccessRole` had no row-header
+        // variant at all, so a row header fell through to `ColumnHeader`.
+        AccessRole::RowHeader => Some("rowheader"),
+        AccessRole::Cell => Some("cell"),
         // `AccessRole` is `#[non_exhaustive]` (future roles land without a
         // breaking change) — fall back to the same "no special treatment"
         // role `AccessRole::Generic` itself maps to, rather than a panic.
@@ -847,5 +859,37 @@ mod tests {
         assert_eq!(from_semantics.label, Some("Delete".to_string()));
         assert_eq!(from_semantics.disabled, Some(true));
         assert_eq!(from_semantics.tabindex, Some(-1));
+    }
+
+    #[test]
+    fn aria_attributes_give_a_table_row_header_cell_its_own_rowheader_role() {
+        // #274 review round 2: `AccessRole::RowHeader` is a new variant —
+        // this guards against it silently falling through to the
+        // `#[non_exhaustive]` `_ => Some("generic")` arm the way it would
+        // before this role existed, and against it being conflated with
+        // `ColumnHeader`.
+        let mut tree = AppTree::new();
+        let table = tree.push_table(tree.root(), "").unwrap();
+        let footer = tree
+            .push_table_section(table, mikui_runtime::TableSectionKind::Footer, "")
+            .unwrap();
+        let row = tree.push_table_row(footer, "").unwrap();
+        let row_header = tree
+            .push_table_cell(row, mikui_runtime::TableCellKind::RowHeader, "")
+            .unwrap();
+        let data_cell = tree
+            .push_table_cell(row, mikui_runtime::TableCellKind::Data, "")
+            .unwrap();
+
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+        assert_eq!(
+            aria_attributes(access.get(row_header).unwrap()).role,
+            Some("rowheader")
+        );
+        assert_eq!(
+            aria_attributes(access.get(data_cell).unwrap()).role,
+            Some("cell")
+        );
     }
 }

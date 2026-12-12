@@ -3078,8 +3078,17 @@ mod tests {
                 host.format(),
                 EmbeddedColorSpace::EncodedUnorm,
             );
+            // An even backdrop byte gives the black glyph an exact UNORM
+            // midpoint without depending on the GPU's half-byte rounding.
+            let near_white = 254.0 / 255.0;
+            let clear = wgpu::Color {
+                r: near_white,
+                g: near_white,
+                b: near_white,
+                a: 1.0,
+            };
             let mut read = |scene: &Scene| {
-                host.clear(wgpu::Color::WHITE);
+                host.clear(clear);
                 let mut encoder = host.device().create_command_encoder(&Default::default());
                 embedded.render_into(
                     host.device(),
@@ -3094,9 +3103,9 @@ mod tests {
                 host.read_rgba().expect("readback")
             };
             let background = read(&backdrop);
-            let white_background = read(&Scene::new(viewport));
-            let enabled_on_white = read(&enabled);
-            let disabled_on_white = read(&disabled);
+            let light_background = read(&Scene::new(viewport));
+            let enabled_on_light = read(&enabled);
+            let disabled_on_light = read(&disabled);
 
             let black_patch = backdrop.primitives[0].clone();
             coverage.primitives.insert(0, black_patch.clone());
@@ -3113,7 +3122,10 @@ mod tests {
                 pixel_at(&background, size, border_x, border_y),
                 [0, 0, 0, 255]
             );
-            assert_eq!(pixel_at(&background, size, size - 1, size - 1), [255; 4]);
+            assert_eq!(
+                pixel_at(&background, size, size - 1, size - 1),
+                [254, 254, 254, 255]
+            );
             assert_eq!(pixel_at(&coverage, size, border_x, border_y), [255; 4]);
             assert_close(
                 pixel_at(&actual, size, border_x, border_y),
@@ -3137,14 +3149,17 @@ mod tests {
             let glyph = |rgba: &[u8]| pixel_at(rgba, size, glyph_x, glyph_y);
             let halfway = |enabled: [u8; 4], backdrop: [u8; 4]| {
                 std::array::from_fn(|channel| {
-                    (u16::from(enabled[channel]) + u16::from(backdrop[channel])).div_ceil(2) as u8
+                    let sum = u16::from(enabled[channel]) + u16::from(backdrop[channel]);
+                    assert_eq!(sum % 2, 0, "channel {channel} needs an exact midpoint");
+                    (sum / 2) as u8
                 })
             };
-            assert_eq!(glyph(&enabled_on_white), [0, 0, 0, 255]);
+            assert_eq!(glyph(&light_background), [254, 254, 254, 255]);
+            assert_eq!(glyph(&enabled_on_light), [0, 0, 0, 255]);
             assert_eq!(
-                glyph(&disabled_on_white),
-                halfway(glyph(&enabled_on_white), glyph(&white_background)),
-                "disabled Outline glyph over white"
+                glyph(&disabled_on_light),
+                halfway(glyph(&enabled_on_light), glyph(&light_background)),
+                "disabled Outline glyph over the light backdrop"
             );
             assert_eq!(
                 glyph(&actual),
