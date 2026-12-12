@@ -196,6 +196,17 @@ export async function withPage(url, withPageFn) {
     await new Promise((r) => setTimeout(r, SETTLE_MS));
     return await withPageFn(cdp);
   } finally {
+    // Let Chrome release its GPU/profile through CDP before falling back
+    // to OS signals (which some restricted local runners disallow).
+    if (cdp) {
+      try { await raceTimeout(cdp.send('Browser.close'), 5000, 'browser close timed out'); } catch { /* signal fallback below */ }
+      if (child.exitCode === null && child.signalCode === null) {
+        await new Promise(resolveExit => {
+          const timer = setTimeout(resolveExit, 5000);
+          child.once('exit', () => { clearTimeout(timer); resolveExit(); });
+        });
+      }
+    }
     cdp?.close();
     if (child.exitCode === null && child.signalCode === null) {
       child.kill();

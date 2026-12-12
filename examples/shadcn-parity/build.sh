@@ -7,6 +7,11 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 
+if [ ! -x "$here/reference/node_modules/.bin/esbuild" ]; then
+  echo "Install the locked Checkbox reference with 'npm ci --prefix examples/shadcn-parity/reference'." >&2
+  exit 1
+fi
+
 echo "Building the mikui-web pane (wasm)..."
 wasm-pack build "$here" --target web --dev --no-opt --out-dir pkg
 
@@ -32,6 +37,9 @@ fi
 ln -sfn "$modules" "$here/node_modules"
 mkdir -p "$here/dist"
 node "$cli" -i "$here/shadcn-source.css" -o "$here/dist/shadcn.css" --minify
+
+# Real React/Radix Checkbox reference; install its lockfile with npm ci first.
+"$here/reference/node_modules/.bin/esbuild" "$here/reference/checkbox-entry.tsx" --bundle --format=esm --alias:cn="$here/reference/cn.ts" --outfile="$here/dist/checkbox-reference.js"
 
 echo ""
 echo "Done. Serve with:"

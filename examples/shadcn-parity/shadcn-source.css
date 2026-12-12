@@ -7,6 +7,8 @@
    apps/v4/app/globals.css does (minus docs-site-only utilities). */
 @import "tailwindcss";
 @source "./shadcn.html";
+@source "./reference/checkbox.tsx";
+@source "./reference/checkbox-entry.tsx";
 
 @custom-variant dark (&:is(.dark *));
 

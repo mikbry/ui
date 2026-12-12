@@ -251,6 +251,17 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize, exercise }) {
     );
     return { dom: `<!DOCTYPE html>\n${outerHTML}`, elapsedMs: Date.now() - started, state, stderr };
   } finally {
+    // Prefer a browser-owned shutdown; restricted local runners may not
+    // permit signalling even their own Chromium child process.
+    if (cdp) {
+      try { await raceTimeout(cdp.send('Browser.close'), 5000, 'browser close timed out'); } catch { /* signal fallback below */ }
+      if (child.exitCode === null && child.signalCode === null) {
+        await new Promise(resolveExit => {
+          const timer = setTimeout(resolveExit, 5000);
+          child.once('exit', () => { clearTimeout(timer); resolveExit(); });
+        });
+      }
+    }
     cdp?.close();
     // `child.kill()` only sends the signal to the main Chrome process —
     // its own renderer/GPU subprocesses are *separate* OS processes

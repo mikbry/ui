@@ -1,0 +1,19 @@
+{
+  "name": "shadcn-checkbox-reference",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild checkbox-entry.tsx --bundle --format=esm --alias:cn=./cn.ts --outfile=../dist/checkbox-reference.js"
+  },
+  "dependencies": {
+    "clsx": "2.1.1",
+    "lucide-react": "0.468.0",
+    "radix-ui": "1.4.3",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "tailwind-merge": "3.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

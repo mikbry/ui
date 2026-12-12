@@ -1194,7 +1194,16 @@ jobs:
       # capture.mjs/compare-computed-styles.mjs already pass their own
       # `--disable-gpu` and don't need any of this.
       - name: Build the shadcn-parity wasm pkgs + compiled reference CSS
-        run: examples/shadcn-parity/build.sh
+        # Locked React/Radix runtime for the pinned Checkbox reference.
+        # Tailwind's existing lock remains in web-showcase.
+        # Both references are built by build.sh below.
+        run: |
+          npm ci --prefix examples/shadcn-parity/reference
+          examples/shadcn-parity/build.sh
+      - name: Checkbox reference readiness, late mount and failure paths
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox
+        run: node examples/shadcn-parity/verify-checkbox-readiness.mjs
       - name: Screenshot capture self-check (capture.mjs, #278) — non-gating smoke, no pixel diff
         env:
           CHROME_EXTRA_ARGS: --no-sandbox
@@ -1240,6 +1249,13 @@ jobs:
           CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu
           WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
         run: node examples/shadcn-parity/webgpu-smoke.mjs
+      - name: Checkbox pixels and trusted input in all three panes
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu
+          WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
+          CHECKBOX_GATE: '1'
+          CHECKBOX_OUT: examples/shadcn-parity/dist/checkbox-measurements
+        run: node examples/shadcn-parity/measure-checkbox.mjs
 
   test-doc:
     name: test-doc

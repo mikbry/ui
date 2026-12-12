@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use mikui_core::animation::set_reduced_motion;
 use mikui_core::components::{
-    Mikui, SegmentedSelect, Select, Table, TableCell, TableRow, Tabs, Text, TextField, Textarea,
+    Checkbox, Mikui, SegmentedSelect, Select, Table, TableCell, TableRow, Tabs, Text, TextField,
+    Textarea,
 };
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
@@ -53,6 +54,84 @@ fn shared_preference_cancels_running_transitions_in_a_same_origin_iframe() {
     assert_shared_preference_controls_transitions(&iframe_doc);
 
     iframe.remove();
+}
+
+#[wasm_bindgen_test]
+fn shared_preference_cancels_checkbox_focus_transition() {
+    let doc = &document();
+    let media = doc
+        .default_view()
+        .unwrap()
+        .match_media("(prefers-reduced-motion: reduce)")
+        .unwrap()
+        .unwrap();
+    let system_reduced = media.matches();
+    let style = doc.create_element("style").unwrap();
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    doc.head().unwrap().append_child(&style).unwrap();
+    // The shared preference applies only within a rendered Mikui root.
+    let host = doc.create_element("input").unwrap();
+    host.set_class_name("checkbox");
+    host.set_attribute("type", "checkbox").unwrap();
+    doc.body().unwrap().append_child(&host).unwrap();
+    let (tree, _) = Mikui::new().child(Checkbox::new()).into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let wrapper = render_tree(
+        &owner.borrow(),
+        doc,
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    doc.body().unwrap().append_child(&wrapper).unwrap();
+    let checkbox = wrapper.query_selector("input.checkbox").unwrap().unwrap();
+    let input = checkbox.unchecked_ref::<HtmlInputElement>();
+
+    set_reduced_motion(true);
+    let idle = computed(&checkbox, "box-shadow");
+    input.focus().unwrap();
+    assert!(checkbox.matches(":focus-visible").unwrap());
+    let focused = computed(&checkbox, "box-shadow");
+    assert_ne!(focused, idle, "the production focus recipe must fire");
+    assert_eq!(computed(&checkbox, "transition-property"), "none");
+    assert_eq!(transition_count(&checkbox), 0);
+    input.blur().unwrap();
+    assert_eq!(computed(&checkbox, "box-shadow"), idle);
+
+    set_reduced_motion(false);
+    assert_eq!(computed(&checkbox, "transition-property"), "box-shadow");
+    assert_eq!(computed(&checkbox, "transition-duration"), "0.15s");
+    input.focus().unwrap();
+    assert!(checkbox.matches(":focus-visible").unwrap());
+    assert_ne!(computed(&checkbox, "box-shadow"), focused);
+    assert_eq!(
+        transition_count(&checkbox),
+        1,
+        "focus transition is in progress"
+    );
+
+    set_reduced_motion(true);
+    assert_eq!(computed(&checkbox, "transition-property"), "none");
+    assert_eq!(computed(&checkbox, "box-shadow"), focused);
+    assert_eq!(
+        transition_count(&checkbox),
+        0,
+        "running focus transition was cancelled"
+    );
+    assert_eq!(computed(&host, "transition-property"), "box-shadow");
+    assert_eq!(media.matches(), system_reduced);
+    // There is no system-media binding: the explicit shared preference is
+    // authoritative under both system settings (also exercised in Chrome).
+    input.blur().unwrap();
+    assert_eq!(computed(&checkbox, "box-shadow"), idle);
+    assert_eq!(transition_count(&checkbox), 0);
+    set_reduced_motion(false);
+    input.focus().unwrap();
+    assert_eq!(transition_count(&checkbox), 1, "motion is restored");
+    wrapper.remove();
+    host.remove();
+    style.remove();
 }
 
 #[wasm_bindgen_test]
