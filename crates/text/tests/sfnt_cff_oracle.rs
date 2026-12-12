@@ -64,10 +64,10 @@ fn cubic([p0, p1, p2, p3]: [Point; 4], t: f32) -> Point {
 
 // The fixtures use a 1000-unit em. Allow a small margin around the 0.1-unit
 // approximation target for intermediate floating-point rounding.
-const TOLERANCE: f32 = 0.11;
+const FIXTURE_TOLERANCE: f32 = 0.11;
 const ANCHOR_TOLERANCE: f32 = 0.002;
 
-fn assert_geometry(expected: &[Segment], actual: &[OutlineCommand]) -> usize {
+fn assert_geometry(expected: &[Segment], actual: &[OutlineCommand], tolerance: f32) -> usize {
     let mut actual = actual.iter().copied().peekable();
     let mut current = [0.0, 0.0];
     let mut start = current;
@@ -78,7 +78,11 @@ fn assert_geometry(expected: &[Segment], actual: &[OutlineCommand]) -> usize {
                 let Some(OutlineCommand::MoveTo { x, y }) = actual.next() else {
                     panic!("expected MoveTo for {segment:?}");
                 };
-                assert!(distance(point, [x, y]) < ANCHOR_TOLERANCE);
+                assert!(
+                    distance(point, [x, y]) < ANCHOR_TOLERANCE,
+                    "expected move to {point:?}, got {:?}",
+                    [x, y]
+                );
                 start = point;
                 current = point;
             }
@@ -110,7 +114,7 @@ fn assert_geometry(expected: &[Segment], actual: &[OutlineCommand]) -> usize {
                     for sample in 0..=8 {
                         let t = sample as f32 / 8.0;
                         let expected = cubic(curve, (i as f32 + t) / pieces.len() as f32);
-                        assert!(distance(quadratic(piece, t), expected) <= TOLERANCE);
+                        assert!(distance(quadratic(piece, t), expected) <= tolerance);
                     }
                 }
                 current = end;
@@ -154,12 +158,46 @@ fn cff_outlines_match_oracle_for_name_and_cid_keyed_fonts() {
                 face.advance_width(id),
                 oracle.glyph_hor_advance(GlyphId(id)).unwrap()
             );
-            curves += assert_geometry(&pen.0, &outline.commands);
+            curves += assert_geometry(&pen.0, &outline.commands, FIXTURE_TOLERANCE);
         }
         assert!(curves > 0);
         let space = face.glyph_outline(face.glyph_index(' ').unwrap()).unwrap();
         assert!(space.commands.is_empty());
         assert_eq!(space.ink_bounds, OutlineBounds::default());
+    }
+}
+
+#[test]
+fn cff_fractional_coordinates_match_oracle_across_em_sizes() {
+    let fixtures: [(u16, &[u8]); 3] = [
+        (100, include_bytes!("fixtures/cff/MikuiFractional-100.otf")),
+        (
+            1000,
+            include_bytes!("fixtures/cff/MikuiFractional-1000.otf"),
+        ),
+        (
+            10000,
+            include_bytes!("fixtures/cff/MikuiFractional-10000.otf"),
+        ),
+    ];
+    for (units_per_em, bytes) in fixtures {
+        let face = SfntFace::parse(Arc::from(bytes), 0).unwrap();
+        let oracle = ttf_parser::Face::parse(bytes, 0).unwrap();
+        assert_eq!(oracle.units_per_em(), units_per_em);
+        let id = oracle.glyph_index('A').unwrap();
+        assert_eq!(face.glyph_index('A').map(GlyphId), Some(id));
+        let mut pen = Oracle::default();
+        oracle.outline_glyph(id, &mut pen).unwrap();
+        let outline = face.glyph_outline(id.0).unwrap();
+        assert_eq!(outline.units_per_em, units_per_em);
+        assert_eq!(
+            outline.commands.first(),
+            Some(&OutlineCommand::MoveTo { x: 0.5, y: -0.75 })
+        );
+        assert_eq!(
+            assert_geometry(&pen.0, &outline.commands, f32::from(units_per_em) * 0.0001),
+            1
+        );
     }
 }
 

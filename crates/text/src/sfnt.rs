@@ -324,7 +324,7 @@ impl SfntFace {
                 glyf,
             }
         } else {
-            OutlineSource::Cff(cff::CffSource::parse(&bytes, index)?)
+            OutlineSource::Cff(cff::CffSource::parse(&bytes, index, units_per_em)?)
         };
         let family_name = find(b"name").and_then(|name| Self::read_family_name(&bytes, name).ok());
         let (weight_class, italic) = find(b"OS/2")
@@ -823,8 +823,9 @@ impl SfntFace {
     /// An empty glyph (e.g. the space glyph: `loca[gid] == loca[gid+1]`)
     /// resolves to an outline with no commands and zero bounds.
     ///
-    /// Static CFF curves are converted to quadratic segments with a maximum
-    /// approximation error of 0.0001 em.
+    /// Static CFF decoding retains fractional font units. Cubic curves are
+    /// converted to quadratic segments with a maximum approximation error
+    /// of 0.0001 em.
     ///
     /// A TrueType composite (component) glyph — `:`/`;` in Lato, built from two
     /// `period`-component references rather than their own contours, is the

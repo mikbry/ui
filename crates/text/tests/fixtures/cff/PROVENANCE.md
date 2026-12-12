@@ -17,3 +17,15 @@ retained as static Type 2 charstrings.
 The serif fixture exercises name-keyed CFF, subroutines, bold italic
 metadata, and GPOS pair kerning. The Japanese fixture exercises CID-keyed
 CFF and supplementary-plane character mapping through format 12.
+
+The three `MikuiFractional-*.otf` fonts are synthetic fixtures made with
+FontTools 4.61.1. Each sets its FontMatrix to the reciprocal of its units per
+em and uses the same Type 2 program for `A`:
+
+```text
+0.5 -0.75 rmoveto
+-12.125 19.375 53.375 8.625 -1.25 -28.125 rrcurveto
+-0.09375 0.109375 rlineto
+-41 -0.625 rlineto
+endchar
+```
