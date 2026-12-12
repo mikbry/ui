@@ -1506,7 +1506,9 @@ impl AppTree {
     /// be wasted work.
     fn free_subtree(&mut self, id: NodeId) -> Option<Node> {
         let node = self.get(id)?.clone();
-        self.collections.remove(&id);
+        for row in self.take_parked_windowed_rows(id) {
+            self.free_subtree(row);
+        }
         if let Some(actions) = self.row_actions.remove(&id) {
             for action in actions {
                 self.actions.remove(action);

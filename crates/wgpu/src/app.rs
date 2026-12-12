@@ -2827,6 +2827,45 @@ impl WgpuApp {
         true
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn windowed_tab_focus(&mut self, order: &[NodeId], reverse: bool) -> Option<NodeId> {
+        let core = Rc::clone(self.core.as_ref()?);
+        let gaps = crate::windowed_tab_gaps(
+            core.borrow().tree(),
+            order,
+            self.focused_node,
+            reverse,
+            true,
+        );
+        let width = self.scene.viewport.width;
+        for mut gap in gaps {
+            let next = gap.next(core.borrow_mut().tree_mut(), width);
+            let Some(mut target) = next else { continue };
+            let original_offsets = self.scroll_offsets.clone();
+            core.borrow_mut().tree_mut().retain_windowed_rows(gap.area);
+            let focus = loop {
+                self.scroll_offsets.insert(gap.area, target.offset);
+                if self.try_rebuild_scene_from_tree() {
+                    let order = self.focus_order();
+                    if let Some(id) = target.focus(core.borrow().tree(), &order, reverse) {
+                        break Some(id);
+                    }
+                }
+                let Some(next) = gap.next(core.borrow_mut().tree_mut(), width) else {
+                    self.scroll_offsets = original_offsets;
+                    self.rebuild_scene_from_tree();
+                    break None;
+                };
+                target = next;
+            };
+            core.borrow_mut().tree_mut().release_windowed_rows(gap.area);
+            if focus.is_some() {
+                return focus;
+            }
+        }
+        None
+    }
+
     /// Move [`WgpuApp::focused_node`] to the next (`shift == false`) or
     /// previous (`shift == true`, i.e. Shift+Tab) entry in
     /// [`WgpuApp::focus_order`], wrapping at both ends — ordinary browser
@@ -2856,27 +2895,7 @@ impl WgpuApp {
         self.key_pressed_button = None;
         let armed_changed = self.update_armed_node();
         let order = self.focus_order();
-        let target = self.core.as_ref().and_then(|core| {
-            crate::windowed_tab_target(
-                core.borrow_mut().tree_mut(),
-                &order,
-                self.focused_node,
-                self.scene.viewport.width,
-                shift,
-                true,
-            )
-        });
-        let new_focus = if let Some(target) = target {
-            self.scroll_offsets.insert(target.area, target.offset);
-            self.rebuild_scene_from_tree();
-            let order = self.focus_order();
-            let Some(id) = self
-                .core
-                .as_ref()
-                .and_then(|core| target.focus(core.borrow().tree(), &order, shift))
-            else {
-                return true;
-            };
+        let new_focus = if let Some(id) = self.windowed_tab_focus(&order, shift) {
             id
         } else {
             if order.is_empty() {
@@ -7029,6 +7048,96 @@ mod tests {
         assert_eq!(app.focused_node, Some(sibling));
         assert!(app.apply_tab_press(true));
         assert_ne!(app.focused_node, Some(sibling));
+    }
+
+    #[test]
+    fn issue_275_tab_skips_renderer_handled_children_and_restores_an_exhausted_gap() {
+        use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
+        use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea, Text};
+        use mikui_runtime::{ButtonVariant, Node};
+        use std::{cell::RefCell, num::NonZeroU32, rc::Rc};
+
+        struct HideChildren(Rc<RefCell<Vec<u64>>>);
+        impl WgpuRenderable for HideChildren {
+            fn type_name(&self) -> &'static str {
+                "hide_children"
+            }
+
+            fn render(
+                &self,
+                _: &Node,
+                props: &serde_json::Value,
+                _: &mut WgpuRenderCtx<'_>,
+            ) -> Result<WgpuRenderOutcome, mikui_core::error::MikuiError> {
+                self.0.borrow_mut().push(props.as_u64().unwrap());
+                Ok(WgpuRenderOutcome::ChildrenHandled)
+            }
+        }
+
+        let mut core = CoreMikui::new()
+            .child(ScrollArea::new().class("h-24"))
+            .child(Button::new("Sibling").on_press(|| {}));
+        let tree = core.tree_mut();
+        let area = tree.get(tree.root()).unwrap().children[0];
+        let sibling = tree.get(tree.root()).unwrap().children[1];
+        let registry = mikui_core::components::LoweringRegistry::with_defaults();
+        assert!(tree.install_windowed_rows(
+            area,
+            mikui_runtime::WindowedRows {
+                count: 120,
+                row_height: NonZeroU32::new(32).unwrap(),
+            },
+            move |tree, row, index| {
+                let parent = match index {
+                    0 | 76 => row,
+                    20 | 50 | 108 => tree.push_custom(row, "hide_children", index.into(), "")?,
+                    _ => {
+                        return registry
+                            .lower_boxed(Box::new(Text::new("Text")), tree, row)
+                            .map(|_| ())
+                    }
+                };
+                let action = tree.actions_mut().register_local(|_| {});
+                tree.push_button(
+                    parent,
+                    format!("Row {index}"),
+                    ButtonVariant::Primary,
+                    "",
+                    Some(action),
+                )?;
+                Ok(())
+            },
+        ));
+        assert!(tree.set_windowed_focusable_rows(area, [0, 20, 50, 76, 108]));
+        let suppressed = Rc::new(RefCell::new(Vec::new()));
+        let mut registry = WgpuRendererRegistry::with_defaults();
+        registry.register(HideChildren(Rc::clone(&suppressed)));
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(area));
+
+        let row_button = |app: &WgpuApp, index| {
+            let core = app.core.as_ref().unwrap().borrow();
+            let tree = core.tree();
+            let rows = tree.mounted_windowed_rows(area);
+            assert!(rows.len() <= 7);
+            let row = rows.iter().find(|&&(key, _)| key == index).unwrap().1;
+            tree.get(row).unwrap().children[0]
+        };
+        for (reverse, index) in [(false, 0), (false, 76), (true, 0), (false, 76)] {
+            assert!(app.apply_tab_press(reverse));
+            assert_eq!(app.focused_node, Some(row_button(&app, index)));
+        }
+        let row_76 = row_button(&app, 76);
+        let offset = app.scroll_offsets[&area];
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(sibling));
+        assert_eq!(app.scroll_offsets[&area], offset);
+        assert_eq!(row_button(&app, 76), row_76);
+        assert!(app.apply_tab_press(true));
+        assert_eq!(app.focused_node, Some(row_76));
+        assert_eq!(*suppressed.borrow(), [20, 50, 50, 20, 20, 50, 108, 108]);
     }
 
     /// #388: Tab moves [`WgpuApp::focused_node`] forward through

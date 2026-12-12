@@ -1643,7 +1643,7 @@ pub struct WindowedTabTarget {
 
 impl WindowedTabTarget {
     /// Resolve the directional focus stop inside the row after layout.
-    pub fn focus(self, tree: &AppTree, order: &[NodeId], reverse: bool) -> Option<NodeId> {
+    pub fn focus(&self, tree: &AppTree, order: &[NodeId], reverse: bool) -> Option<NodeId> {
         let row = tree
             .mounted_windowed_rows(self.area)
             .iter()
@@ -1666,19 +1666,50 @@ impl WindowedTabTarget {
     }
 }
 
-/// Search the logical gaps between mounted controls in directional Tab order.
-/// Probe one row at a time and leave the visible window intact until a row wins.
+/// A directional search interval between the original mounted focus stops.
 #[doc(hidden)]
-pub fn windowed_tab_target(
-    tree: &mut AppTree,
+pub struct WindowedTabGap {
+    pub area: NodeId,
+    range: std::ops::Range<usize>,
+    reverse: bool,
+}
+
+impl WindowedTabGap {
+    /// Find a candidate and advance beyond it. The caller verifies the
+    /// candidate against the focus order of the rebuilt scene.
+    pub fn next(&mut self, tree: &mut AppTree, width: f32) -> Option<WindowedTabTarget> {
+        let index = tree.find_windowed_focus_row(
+            self.area,
+            self.range.clone(),
+            self.reverse,
+            |tree, row| row_has_stop(tree, row, width),
+        )?;
+        if self.reverse {
+            self.range.end = index;
+        } else {
+            self.range.start = index + 1;
+        }
+        let spec = tree.windowed_rows(self.area)?;
+        let (_, padding) = mikui_layout::leaf_padding_px(&tree.get(self.area)?.resolved);
+        Some(WindowedTabTarget {
+            area: self.area,
+            index,
+            offset: spec.row_top(index) as f32 + padding,
+        })
+    }
+}
+
+/// Collect the logical gaps before the next mounted control in Tab order.
+#[doc(hidden)]
+pub fn windowed_tab_gaps(
+    tree: &AppTree,
     order: &[NodeId],
     current: Option<NodeId>,
-    viewport_width: f32,
     reverse: bool,
     wrap: bool,
-) -> Option<WindowedTabTarget> {
+) -> Vec<WindowedTabGap> {
     if !tree.has_windowed_rows() {
-        return None;
+        return Vec::new();
     }
     let mut entries = Vec::new();
     stops(
@@ -1698,25 +1729,19 @@ pub fn windowed_tab_target(
         })
         .map_or(0, |position| position + 1);
     let wrapped = if wrap { &entries[..start] } else { &[] };
-    for stop in entries[start..].iter().chain(wrapped) {
-        let WindowedFocusStop::Gap(area, range) = stop else {
-            break;
-        };
-        if let Some(index) =
-            tree.find_windowed_focus_row(*area, range.clone(), reverse, |tree, row| {
-                row_has_stop(tree, row, viewport_width)
-            })
-        {
-            let spec = tree.windowed_rows(*area)?;
-            let (_, padding) = mikui_layout::leaf_padding_px(&tree.get(*area)?.resolved);
-            return Some(WindowedTabTarget {
+    entries[start..]
+        .iter()
+        .chain(wrapped)
+        .map_while(|stop| match stop {
+            WindowedFocusStop::Mounted(_) => None,
+            WindowedFocusStop::Gap(area, range) => Some(WindowedTabGap {
                 area: *area,
-                index,
-                offset: spec.row_top(index) as f32 + padding,
-            });
-        }
-    }
-    None
+                range: range.clone(),
+                reverse,
+            }),
+        })
+        .filter(|gap| !gap.range.is_empty())
+        .collect()
 }
 
 enum WalkTree<'a> {

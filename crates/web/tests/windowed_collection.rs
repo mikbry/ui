@@ -6,7 +6,9 @@ use std::{
     rc::Rc,
 };
 
-use mikui_core::components::{Button, Mikui, ScrollArea, Text, View};
+use mikui_core::components::{
+    Button, Mikui, RadioGroup, ScrollArea, Table, TableCell, TableRow, Text, View,
+};
 use mikui_web::render::{
     dispose_windowed_collections, refresh_windowed_collections, render_tree, WebRendererRegistry,
 };
@@ -141,6 +143,191 @@ fn issue_275_dispose_releases_a_never_mounted_collection() {
 }
 
 #[wasm_bindgen_test]
+fn issue_275_dispose_releases_nested_tables_before_the_first_resize_callback() {
+    let table = || Table::new().row(TableRow::new().cell(TableCell::text("Cell")));
+    let core = Mikui::new().child(View::new().child(table()).child(
+        ScrollArea::windowed(4, NonZeroU32::new(32).unwrap(), move |_| table()).class("h-24"),
+    ));
+    let (tree, _) = core.into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let document = document();
+    let wrapper = render_tree(
+        &owner.borrow(),
+        &document,
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    document.body().unwrap().append_child(&wrapper).unwrap();
+    refresh_windowed_collections(&owner).unwrap();
+    assert!(wrapper.query_selector_all("table").unwrap().length() > 1);
+    wrapper.remove();
+    let weak = Rc::downgrade(&owner);
+    drop(owner);
+    assert!(weak.upgrade().is_some());
+    dispose_windowed_collections(&wrapper);
+    assert!(weak.upgrade().is_none());
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn issue_275_mount_radios() -> web_sys::Element {
+    let core = Mikui::new().child(
+        ScrollArea::windowed(80, NonZeroU32::new(24).unwrap(), |index| {
+            let row = View::new();
+            if matches!(index, 0 | 79) {
+                row.child(
+                    RadioGroup::new()
+                        .option("First")
+                        .option(format!("Row {index}"))
+                        .option("Last")
+                        .selected(1),
+                )
+            } else {
+                row.child(Text::new("Text only"))
+            }
+        })
+        .with_focusable_rows([0, 79]),
+    );
+    let (tree, _) = core.into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let document = document();
+    let wrapper = render_tree(
+        &owner.borrow(),
+        &document,
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    wrapper
+        .first_element_child()
+        .unwrap()
+        .set_attribute("style", "height:96px;width:320px;overflow-y:auto")
+        .unwrap();
+    document.body().unwrap().append_child(&wrapper).unwrap();
+    refresh_windowed_collections(&owner).unwrap();
+    wrapper
+}
+
+#[cfg(feature = "webgpu")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub async fn issue_275_mount_canvas(
+    canvas: web_sys::HtmlCanvasElement,
+) -> Result<(), wasm_bindgen::JsValue> {
+    use mikui_core::components::{Checkbox, LowerToTree, LoweringRegistry};
+    use mikui_runtime::{Node, WindowedRows};
+    use mikui_wgpu::{
+        WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererRegistry, WgpuTheme,
+    };
+
+    std::panic::set_hook(Box::new(|info| {
+        web_sys::console::error_1(&info.to_string().into());
+    }));
+
+    struct HideChildren;
+    impl WgpuRenderable for HideChildren {
+        fn type_name(&self) -> &str {
+            "hide_children"
+        }
+
+        fn render(
+            &self,
+            _: &Node,
+            _: &serde_json::Value,
+            _: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, mikui_core::error::MikuiError> {
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    let mut core = Mikui::new().child(ScrollArea::new().class("h-24"));
+    let tree = core.tree_mut();
+    let area = tree.get(tree.root()).unwrap().children[0];
+    let marker = canvas.clone();
+    let lowering = LoweringRegistry::with_defaults();
+    tree.install_windowed_rows(
+        area,
+        WindowedRows {
+            count: 120,
+            row_height: NonZeroU32::new(32).unwrap(),
+        },
+        move |tree, row, index| {
+            let parent = match index {
+                0 | 76 => row,
+                20 | 50 | 108 => {
+                    tree.push_custom(row, "hide_children", serde_json::Value::Null, "")?
+                }
+                _ => return Ok(()),
+            };
+            let marker = marker.clone();
+            Checkbox::new()
+                .on_change(move |_| {
+                    marker
+                        .set_attribute("data-activated-row", &index.to_string())
+                        .unwrap();
+                })
+                .lower_to_tree(tree, parent, &lowering)?;
+            Ok(())
+        },
+    );
+    tree.set_windowed_focusable_rows(area, [0, 20, 50, 76, 108]);
+    let mut registry = WgpuRendererRegistry::with_defaults();
+    registry.register(HideChildren);
+    mikui_web::canvas::mount(
+        canvas,
+        core,
+        registry,
+        WgpuTheme::default(),
+        Box::new(mikui_text::BitmapTextSystem::new()),
+        None,
+        None,
+        None,
+    )
+    .await?;
+    Ok(())
+}
+
+fn dispatch_tab(reverse: bool) -> bool {
+    let options = KeyboardEventInit::new();
+    options.set_key("Tab");
+    options.set_shift_key(reverse);
+    options.set_bubbles(true);
+    options.set_cancelable(true);
+    let event = KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &options).unwrap();
+    document()
+        .active_element()
+        .unwrap()
+        .dispatch_event(&event)
+        .unwrap();
+    event.default_prevented()
+}
+
+#[wasm_bindgen_test]
+fn issue_275_dom_radio_group_is_one_tab_stop_across_the_window() {
+    let wrapper = issue_275_mount_radios();
+    wrapper
+        .query_selector("input:checked")
+        .unwrap()
+        .unwrap()
+        .unchecked_ref::<HtmlElement>()
+        .focus()
+        .unwrap();
+    for (reverse, label) in [(false, "Row 79"), (true, "Row 0"), (false, "Row 79")] {
+        assert!(dispatch_tab(reverse));
+        let active = document().active_element().unwrap();
+        assert!(active.matches("input:checked").unwrap());
+        assert_eq!(
+            active.parent_element().unwrap().text_content().as_deref(),
+            Some(label)
+        );
+    }
+    assert!(!dispatch_tab(false));
+    dispose_windowed_collections(&wrapper);
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
 fn issue_275_tab_crosses_the_dom_window_in_both_directions() {
     let core = Mikui::new()
         .child(ScrollArea::windowed(
@@ -181,22 +368,8 @@ fn issue_275_tab_crosses_the_dom_window_in_both_directions() {
         .focus()
         .unwrap();
 
-    let tab = |reverse| {
-        let options = KeyboardEventInit::new();
-        options.set_key("Tab");
-        options.set_shift_key(reverse);
-        options.set_bubbles(true);
-        options.set_cancelable(true);
-        let event = KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &options).unwrap();
-        document
-            .active_element()
-            .unwrap()
-            .dispatch_event(&event)
-            .unwrap();
-        event.default_prevented()
-    };
     for (reverse, label) in [(false, "Row 79"), (true, "Row 0"), (false, "Row 79")] {
-        assert!(tab(reverse));
+        assert!(dispatch_tab(reverse));
         assert_eq!(
             document.active_element().unwrap().text_content().as_deref(),
             Some(label)
@@ -205,7 +378,7 @@ fn issue_275_tab_crosses_the_dom_window_in_both_directions() {
     }
     // With no logical row between the active button and its sibling,
     // the browser retains control of the next Tab.
-    assert!(!tab(false));
+    assert!(!dispatch_tab(false));
     dispose_windowed_collections(&wrapper);
     wrapper.remove();
 }

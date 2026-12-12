@@ -69,6 +69,7 @@ pub(crate) struct Collection {
     spec: WindowedRows,
     build: BuildRow,
     mounted: Vec<(usize, NodeId)>,
+    retained: Vec<(usize, NodeId)>,
     focusable_rows: Option<Rc<[usize]>>,
 }
 
@@ -96,6 +97,7 @@ impl AppTree {
                 spec,
                 build: Rc::new(build),
                 mounted: Vec::new(),
+                retained: Vec::new(),
                 focusable_rows: None,
             },
         );
@@ -150,10 +152,15 @@ impl AppTree {
         let keys: Vec<_> = range.collect();
         let ops = diff_keyed(old, &keys, |_, _| false);
         let mut nodes: HashMap<_, _> = old.iter().copied().collect();
+        let retained: HashMap<_, _> = state.retained.iter().copied().collect();
         let build = Rc::clone(&state.build);
         let mut inserted = Vec::new();
         for op in &ops {
             if let DiffOp::Insert { key, .. } = *op {
+                if let Some(&row) = retained.get(&key) {
+                    nodes.insert(key, row);
+                    continue;
+                }
                 let (row, result) = self.build_windowed_row(area, key, &build);
                 inserted.push(row);
                 if let Err(error) = result {
@@ -166,19 +173,48 @@ impl AppTree {
             }
         }
         for op in ops {
-            if let DiffOp::Remove { node, .. } = op {
+            let DiffOp::Remove { key, node } = op else {
+                continue;
+            };
+            if !retained.contains_key(&key) {
                 self.remove_node(node);
             }
         }
 
         let mounted: Vec<_> = keys.into_iter().map(|key| (key, nodes[&key])).collect();
-        let order: Vec<_> = mounted.iter().map(|(_, node)| *node).collect();
-        self.reorder_children(area, &order);
+        self.get_mut(area).expect("live collection").children =
+            mounted.iter().map(|(_, node)| *node).collect();
+        self.touch(area);
         self.collections
             .get_mut(&area)
             .expect("live collection")
             .mounted = mounted;
         Ok(())
+    }
+
+    /// Preserve the original window while a renderer verifies Tab candidates.
+    /// Only the active window participates in layout and painting.
+    #[doc(hidden)]
+    pub fn retain_windowed_rows(&mut self, area: NodeId) {
+        let state = self.collections.get_mut(&area).expect("live collection");
+        debug_assert!(state.retained.is_empty());
+        state.retained.clone_from(&state.mounted);
+    }
+
+    /// Release the original rows that are outside the final window.
+    #[doc(hidden)]
+    pub fn release_windowed_rows(&mut self, area: NodeId) {
+        let Some(state) = self.collections.get_mut(&area) else {
+            return;
+        };
+        let retained = std::mem::take(&mut state.retained);
+        let unused: Vec<_> = retained
+            .into_iter()
+            .filter(|row| !state.mounted.contains(row))
+            .collect();
+        for (_, row) in unused {
+            self.remove_node(row);
+        }
     }
 
     /// Index the rows that can contain a keyboard Tab stop. Set this again
@@ -259,7 +295,20 @@ impl AppTree {
     pub(crate) fn remove_windowed_row(&mut self, area: NodeId, row: NodeId) {
         if let Some(state) = self.collections.get_mut(&area) {
             state.mounted.retain(|(_, id)| *id != row);
+            state.retained.retain(|(_, id)| *id != row);
         }
+    }
+
+    pub(crate) fn take_parked_windowed_rows(&mut self, area: NodeId) -> Vec<NodeId> {
+        self.collections
+            .remove(&area)
+            .map_or_else(Vec::new, |state| {
+                state
+                    .retained
+                    .into_iter()
+                    .filter_map(|row| (!state.mounted.contains(&row)).then_some(row.1))
+                    .collect()
+            })
     }
 }
 

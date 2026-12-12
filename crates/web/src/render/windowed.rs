@@ -51,12 +51,17 @@ thread_local! {
     static SUBSCRIPTIONS: RefCell<Vec<Subscription>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Release windowed collection observers, listeners, and their tree
+/// Release windowed collection and Table subscriptions and their tree
 /// references under a wrapper returned by [`render_tree`].
 ///
 /// Call this before discarding a detached render or when taking a mounted
 /// wrapper out of service. A disposed wrapper cannot resume windowing.
 pub fn dispose_windowed_collections(root: &Element) {
+    dispose_table_resize_subscriptions(root);
+    dispose_window_subscriptions(root);
+}
+
+fn dispose_window_subscriptions(root: &Element) {
     SUBSCRIPTIONS.with_borrow_mut(|subscriptions| {
         subscriptions.retain(|subscription| !root.contains(Some(&subscription.area)));
     });
@@ -130,7 +135,7 @@ pub(super) fn observe(
                 was_connected = true;
                 refresh(&update);
             } else if was_connected {
-                dispose_windowed_collections(&area);
+                dispose_window_subscriptions(&area);
             }
         }
     });
@@ -175,6 +180,65 @@ fn tabbable(element: &Element) -> Option<web_sys::HtmlElement> {
     }
     let style = crate::utils::window().get_computed_style(html).ok()??;
     (style.get_property_value("visibility").ok()? == "visible").then(|| html.clone())
+}
+
+fn named_radio(element: &Element) -> Option<(&web_sys::HtmlInputElement, String, JsValue)> {
+    let input = element.dyn_ref::<web_sys::HtmlInputElement>()?;
+    let name = input.name();
+    if input.type_() != "radio" || name.is_empty() {
+        return None;
+    }
+    let form = js_sys::Reflect::get(input, &JsValue::from_str("form")).ok()?;
+    Some((input, name, form))
+}
+
+fn tab_stops(
+    candidates: web_sys::NodeList,
+    active: Option<&Element>,
+    reverse: bool,
+) -> Vec<web_sys::HtmlElement> {
+    let active_radio = active.and_then(named_radio);
+    let mut groups = HashMap::<String, Vec<(JsValue, usize)>>::new();
+    let mut stops = Vec::new();
+    for index in 0..candidates.length() {
+        let index = if reverse {
+            candidates.length() - 1 - index
+        } else {
+            index
+        };
+        let Some(element) = candidates
+            .item(index)
+            .and_then(|node| node.dyn_into::<Element>().ok())
+        else {
+            continue;
+        };
+        let Some(stop) = tabbable(&element) else {
+            continue;
+        };
+        if let Some((input, name, form)) = named_radio(&element) {
+            if active_radio
+                .as_ref()
+                .is_some_and(|(_, active_name, active_form)| {
+                    name == *active_name && form == *active_form
+                })
+            {
+                continue;
+            }
+            let group = groups.entry(name).or_default();
+            if let Some((_, position)) = group.iter_mut().find(|(owner, _)| *owner == form) {
+                if !input.checked() {
+                    continue;
+                }
+                // Keep the checked radio at its own position in document order.
+                stops[*position] = None;
+                *position = stops.len();
+            } else {
+                group.push((form, stops.len()));
+            }
+        }
+        stops.push(Some(stop));
+    }
+    stops.into_iter().flatten().collect()
 }
 
 fn precedes(first: &Element, second: &Element, reverse: bool) -> bool {
@@ -260,11 +324,11 @@ fn tab(event: &web_sys::KeyboardEvent) -> Result<(), JsValue> {
 
     // Off-window rows occupy their natural document order. Leave mounted
     // controls and the rest of the page to the browser's default action.
-    let candidates = document.query_selector_all(TAB_CANDIDATES)?;
-    let mounted: Vec<_> = (0..candidates.length())
-        .filter_map(|index| candidates.item(index)?.dyn_into::<Element>().ok())
-        .filter_map(|element| tabbable(&element))
-        .collect();
+    let mounted = tab_stops(
+        document.query_selector_all(TAB_CANDIDATES)?,
+        Some(&active),
+        reverse,
+    );
     if active_index > 0
         && mounted.iter().any(|candidate| {
             candidate.tab_index() > active_index
@@ -422,7 +486,6 @@ impl Window {
             if active.contains(id) {
                 return true;
             }
-            dispose_table_resize_subscriptions(&mounted.element);
             dispose_windowed_collections(&mounted.element);
             mounted.element.remove();
             false
@@ -473,13 +536,9 @@ impl Window {
 }
 
 fn row_tab_stop(row: &Element, reverse: bool) -> Result<Option<web_sys::HtmlElement>, JsValue> {
-    let candidates = row.query_selector_all(TAB_CANDIDATES)?;
-    let mut stops = (0..candidates.length())
-        .filter_map(|index| candidates.item(index)?.dyn_into::<Element>().ok())
-        .filter_map(|element| tabbable(&element));
-    Ok(if reverse {
-        stops.next_back()
-    } else {
-        stops.next()
-    })
+    Ok(
+        tab_stops(row.query_selector_all(TAB_CANDIDATES)?, None, reverse)
+            .into_iter()
+            .next(),
+    )
 }

@@ -840,8 +840,14 @@ impl CanvasApp {
     /// definite `height` to pair it with) still hits the loop above on
     /// that very first render, so it isn't a substitute for the pairing.
     fn rebuild_and_render(&mut self) {
+        if let Some(scene) = self.rebuild_scene() {
+            self.draw(&scene);
+        }
+    }
+
+    fn rebuild_scene(&mut self) -> Option<Scene> {
         if self.logical_size.0 <= 0.0 || self.logical_size.1 <= 0.0 {
-            return;
+            return None;
         }
         let viewport = Size::new(self.logical_size.0, self.logical_size.1);
         // #473 review follow-up: this canvas pane walks the tree through
@@ -965,7 +971,7 @@ impl CanvasApp {
                     web_sys::console::error_1(
                         &format!("mikui-web canvas: walk_app_tree: {err}").into(),
                     );
-                    return;
+                    return None;
                 }
             };
         self.hit_tests = output.hit_tests;
@@ -1094,7 +1100,7 @@ impl CanvasApp {
         // scenario — is every pre-#385 frame.
         let mut scene = output.scene;
         self.confirm_dialog.render(&mut scene, &self.theme);
-        self.draw(&scene);
+        Some(scene)
     }
 
     /// Writes the CSS `cursor` [`mikui_wgpu::PointerState::cursor_icon`]
@@ -1783,18 +1789,32 @@ impl CanvasApp {
     fn tab_target(&mut self, current: Option<NodeId>, reverse: bool) -> Option<NodeId> {
         let order = focus_order(self.core.tree(), &self.layouts);
         let width = self.logical_size.0;
-        if let Some(target) = mikui_wgpu::windowed_tab_target(
-            self.core.tree_mut(),
-            &order,
-            current,
-            width,
-            reverse,
-            false,
-        ) {
-            self.scroll_offsets.insert(target.area, target.offset);
-            self.rebuild_and_render();
-            let order = focus_order(self.core.tree(), &self.layouts);
-            return target.focus(self.core.tree(), &order, reverse);
+        let gaps = mikui_wgpu::windowed_tab_gaps(self.core.tree(), &order, current, reverse, false);
+        for mut gap in gaps {
+            let Some(mut target) = gap.next(self.core.tree_mut(), width) else {
+                continue;
+            };
+            let original_offsets = self.scroll_offsets.clone();
+            self.core.tree_mut().retain_windowed_rows(gap.area);
+            let focus = loop {
+                self.scroll_offsets.insert(gap.area, target.offset);
+                if self.rebuild_scene().is_some() {
+                    let order = focus_order(self.core.tree(), &self.layouts);
+                    if let Some(id) = target.focus(self.core.tree(), &order, reverse) {
+                        break Some(id);
+                    }
+                }
+                let Some(next) = gap.next(self.core.tree_mut(), width) else {
+                    self.scroll_offsets = original_offsets;
+                    self.rebuild_scene();
+                    break None;
+                };
+                target = next;
+            };
+            self.core.tree_mut().release_windowed_rows(gap.area);
+            if focus.is_some() {
+                return focus;
+            }
         }
         if current.is_none() {
             return tab_in_entry(&order, reverse);

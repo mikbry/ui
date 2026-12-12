@@ -153,7 +153,7 @@ pub use text_edit::TextEditState;
 pub use toast_stack::{Toast, ToastId, ToastStack, ToastTarget};
 pub use tooltip::TooltipState;
 #[doc(hidden)]
-pub use walker::windowed_tab_target;
+pub use walker::windowed_tab_gaps;
 
 pub use walker::{
     natural_content_height, walk_app_tree, walk_app_tree_cached, walk_app_tree_windowed,
