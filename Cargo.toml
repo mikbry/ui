@@ -34,6 +34,7 @@ members = [
     "examples/host-embed-wgpu", # Host-owned GPU and frame: lit 3D scene + mikui HUD in one submission (#175)
     "examples/wgpu-screenshot", # Headless wgpu screenshot capture via #106's offscreen harness (#354)
     "examples/gamepad-scroll", # Gamepad-driven ScrollArea via the public API only; gilrs lives here (#347)
+    "examples/host-embed-bevy", # Bevy scene + mikui HUD overlay via EmbeddedRenderer; bevy lives here, opt-in (#665)
 ]
 
 # The backend-pinned showcase examples each enable a primary backend feature

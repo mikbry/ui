@@ -2265,7 +2265,12 @@ fn render_context_menu_trigger(
             if mikui_core::components::is_context_menu_open(&owner_for_keydown.borrow(), id) {
                 return;
             }
-            if !matches!(event.key().as_str(), "ArrowDown" | "Enter") {
+            let key = event.key();
+            if !matches!(key.as_str(), "ArrowDown" | "Enter") {
+                return;
+            }
+            event.prevent_default();
+            if key == "Enter" && event.repeat() {
                 return;
             }
             mikui_core::components::open_context_menu(&mut owner_for_keydown.borrow_mut(), id);
@@ -2277,7 +2282,6 @@ fn render_context_menu_trigger(
                     &content_element,
                 );
             }
-            event.prevent_default();
             // Review (request-changes): without this, the very same
             // keydown that just opened the menu kept bubbling up to
             // the document-level listener below, which immediately saw
@@ -2391,12 +2395,13 @@ fn render_context_menu_trigger(
                         event.prevent_default();
                     }
                     "Enter"
-                        if !event.repeat()
-                            && context_menu_keydown_originates_within(
-                                &button_for_doc_nav,
-                                event,
-                            ) =>
+                        if context_menu_keydown_originates_within(&button_for_doc_nav, event) =>
                     {
+                        // Cancel the native button click even when skipping confirmation.
+                        event.prevent_default();
+                        if event.repeat() {
+                            return;
+                        }
                         reconcile_context_menu_highlight_with_focus(
                             &mut owner_for_doc_nav.borrow_mut(),
                             id,
@@ -2424,7 +2429,6 @@ fn render_context_menu_trigger(
                             &button_for_doc_nav,
                         );
                         let _ = button_for_doc_nav.focus();
-                        event.prevent_default();
                     }
                     _ => {}
                 }

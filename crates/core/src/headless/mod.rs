@@ -1,9 +1,12 @@
 pub mod accordion;
 pub mod button;
+pub mod combobox;
+pub mod dropdown;
 pub mod input_otp;
 pub mod menu_list;
 pub mod pagination;
 pub mod segmented_select;
+pub mod select;
 pub mod slider;
 pub mod text;
 pub mod text_edit;
@@ -12,10 +15,13 @@ pub mod traits;
 
 pub use accordion::*;
 pub use button::*;
+pub use combobox::*;
+pub use dropdown::*;
 pub use input_otp::*;
 pub use menu_list::*;
 pub use pagination::*;
 pub use segmented_select::*;
+pub use select::*;
 pub use slider::*;
 pub use text::*;
 pub use text_edit::*;

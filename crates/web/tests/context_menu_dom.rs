@@ -55,9 +55,8 @@
 //!    confirmed the highlighted first item too — collapsing "open" and
 //!    "confirm the default item" into a single continuous hold, with
 //!    no chance for the user to look at the menu before it closed.
-//!    Fixed by ignoring `Enter` in the document-level listener's own
-//!    confirm arm whenever `event.repeat()` is true, requiring an
-//!    actual fresh press (key released and pressed again) to confirm.
+//!    Repeated Enter keydowns must also cancel the browser's default
+//!    button activation. The trigger and menu require a fresh press.
 //!
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
@@ -118,16 +117,18 @@ fn dispatch_keydown(target: &web_sys::EventTarget, key: &str) {
 /// `repeat: true` is what the OS actually sends for every auto-repeat
 /// keydown while a key stays physically held — distinct from a second,
 /// genuine press.
-fn dispatch_keydown_with_repeat(target: &web_sys::EventTarget, key: &str, repeat: bool) {
+fn dispatch_keydown_with_repeat(target: &web_sys::EventTarget, key: &str, repeat: bool) -> bool {
     let init = web_sys::KeyboardEventInit::new();
     init.set_key(key);
     init.set_bubbles(true);
+    init.set_cancelable(true);
     init.set_repeat(repeat);
     let event = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)
         .expect("KeyboardEvent::new_with_keyboard_event_init_dict");
     target
         .dispatch_event(&event)
         .expect("dispatch_event should succeed");
+    event.default_prevented()
 }
 
 #[wasm_bindgen_test]
@@ -547,9 +548,17 @@ fn holding_enter_does_not_also_confirm_the_first_item_without_a_fresh_press() {
         trigger_id
     ));
 
-    // The OS's own auto-repeat keydown, fired while Enter is still
-    // physically held — not a second press.
-    dispatch_keydown_with_repeat(&trigger, "Enter", true);
+    // Opening moves focus to the item. A held key repeats on that button.
+    let item = trigger
+        .next_element_sibling()
+        .unwrap()
+        .first_element_child()
+        .unwrap();
+    assert_eq!(document().active_element(), Some(item.clone()));
+    assert!(
+        dispatch_keydown_with_repeat(&item, "Enter", true),
+        "auto-repeat on a focused menu button must cancel its native click"
+    );
 
     assert_eq!(
         selected.get(),
@@ -564,8 +573,16 @@ fn holding_enter_does_not_also_confirm_the_first_item_without_a_fresh_press() {
     );
 
     // A genuine fresh press, after releasing, must still confirm.
-    dispatch_keydown_with_repeat(&trigger, "Enter", false);
+    dispatch_keydown_with_repeat(&item, "Enter", false);
     assert_eq!(selected.get(), Some(0));
+    assert!(!mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+
+    // Confirmation returns focus to the trigger while Enter may still be held.
+    assert_eq!(document().active_element(), Some(trigger.clone().into()));
+    assert!(dispatch_keydown_with_repeat(&trigger, "Enter", true));
     assert!(!mikui_core::components::is_context_menu_open(
         &tree.borrow(),
         trigger_id
