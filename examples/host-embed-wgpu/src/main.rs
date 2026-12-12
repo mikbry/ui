@@ -37,6 +37,9 @@
 //! scaled up — same as the pre-#259 standalone `BitmapTextSystem`).
 //! `HEADLESS=1 cargo run -p host-embed-wgpu` exits before opening a window,
 //! the same CI-smoke convention `native-window`/`native-showcase` use.
+//! `cargo run -p host-embed-wgpu --release --features game` enables host-side
+//! controller input. Press Start to open or close the pause menu and use
+//! D-pad Up/Down to move focus. Focusing Quit shows its tooltip.
 //!
 //! ## Manual profiling
 //!
@@ -1899,6 +1902,8 @@ struct HostApp {
     start: Instant,
     tooltip_updated_at: Instant,
     window_focused: bool,
+    #[cfg(feature = "game")]
+    gamepad: Option<gilrs::Gilrs>,
     last_toast_at: f32,
     toast_cycle: usize,
     /// Latest `CursorMoved` position, in logical window coordinates —
@@ -1933,6 +1938,8 @@ impl HostApp {
             start: Instant::now(),
             tooltip_updated_at: Instant::now(),
             window_focused: true,
+            #[cfg(feature = "game")]
+            gamepad: None,
             // Negative, not zero: the first `RedrawRequested` (elapsed ≈ 0)
             // must already satisfy `elapsed - last_toast_at >=
             // TOAST_INTERVAL_SECS`, so the first toast fires promptly
@@ -2019,29 +2026,69 @@ impl HostApp {
         self.hud.update_pause_tooltip(elapsed, active, hovered);
     }
 
-    /// Host-owned keyboard routing (ADR 0012). Maps winit navigation
-    /// to the logical keys shared by keyboard and controller adapters.
+    /// Routes keyboard and controller navigation to the active overlay (ADR 0012).
+    fn handle_navigation(&mut self, key: Key) {
+        if self.hud.composed.is_open() {
+            self.hud.composed.handle_key(key);
+            return;
+        }
+        match (self.hud.overlay, key) {
+            (OverlayState::Closed, Key::Escape) => {
+                self.hud.menu = build_pause_menu();
+                self.hud.overlay = OverlayState::Open;
+            }
+            (OverlayState::Open, Key::Escape) => self.hud.overlay = OverlayState::Closed,
+            (OverlayState::Open, key @ (Key::Up | Key::Down)) => self.hud.navigate_pause_menu(key),
+            (OverlayState::QuitConfirm, Key::Escape) => self.hud.overlay = OverlayState::Open,
+            _ => {}
+        }
+    }
+
+    #[cfg(feature = "game")]
+    fn handle_gamepad_button(&mut self, button: gilrs::Button, now: Instant) {
+        if !self.window_focused {
+            return;
+        }
+        let key = match button {
+            gilrs::Button::Start => Key::Escape,
+            gilrs::Button::DPadUp => Key::Up,
+            gilrs::Button::DPadDown => Key::Down,
+            _ => return,
+        };
+        self.handle_navigation(key);
+        self.update_tooltip(now);
+    }
+
+    /// Host-owned keyboard routing (ADR 0012).
     fn handle_key(&mut self, event: &KeyEvent, event_loop: &ActiveEventLoop) {
+        if self.hud.composed.is_open() && event.physical_key == PhysicalKey::Code(KeyCode::Tab) {
+            self.hud.composed.cycle();
+            self.sync_composed_rect();
+            return;
+        }
+        let navigation = match &event.logical_key {
+            WinitKey::Named(NamedKey::Escape) => Some(Key::Escape),
+            WinitKey::Named(NamedKey::ArrowUp) => Some(Key::Up),
+            WinitKey::Named(NamedKey::ArrowDown) => Some(Key::Down),
+            _ => None,
+        };
+        if let Some(key) = navigation {
+            self.handle_navigation(key);
+            return;
+        }
+
         // The composed-menu demo (#271) takes priority over the pause
         // menu while it's open — same "only the topmost thing is live"
         // rule `OverlayBinding::handle_key` itself enforces one layer
         // down, just applied here to this file's own two independent
         // overlays instead of two stacked `OverlayEntry`s.
         if self.hud.composed.is_open() {
-            if event.physical_key == PhysicalKey::Code(KeyCode::Tab) {
-                self.hud.composed.cycle();
-                self.sync_composed_rect();
-                return;
-            }
-            // Beyond nav/confirm/dismiss, also forward typed characters and
+            // Alongside navigation and confirmation, forward typed characters and
             // Backspace — `Combobox`'s own `handle_key_down` appends/trims
             // its query on these (see its doc comment); `Dropdown`/
             // `Select` just pass them on to their shared `MenuList`,
             // which already ignores anything that isn't a key it knows.
             let key = match &event.logical_key {
-                WinitKey::Named(NamedKey::Escape) => mikui_core::input::Key::Escape,
-                WinitKey::Named(NamedKey::ArrowUp) => mikui_core::input::Key::Up,
-                WinitKey::Named(NamedKey::ArrowDown) => mikui_core::input::Key::Down,
                 WinitKey::Named(NamedKey::Enter) => mikui_core::input::Key::Enter,
                 WinitKey::Named(NamedKey::Backspace) => mikui_core::input::Key::Backspace,
                 // `Key::Char(' ')` would also reach Dropdown/Select's own
@@ -2060,18 +2107,12 @@ impl HostApp {
         }
         match self.hud.overlay {
             OverlayState::Closed => {
-                if matches!(&event.logical_key, WinitKey::Named(NamedKey::Escape)) {
-                    self.hud.menu = build_pause_menu();
-                    self.hud.overlay = OverlayState::Open;
-                } else if event.physical_key == PhysicalKey::Code(KeyCode::KeyC) {
+                if event.physical_key == PhysicalKey::Code(KeyCode::KeyC) {
                     self.hud.composed.open();
                     self.sync_composed_rect();
                 }
             }
             OverlayState::Open => match &event.logical_key {
-                WinitKey::Named(NamedKey::Escape) => self.hud.overlay = OverlayState::Closed,
-                WinitKey::Named(NamedKey::ArrowUp) => self.hud.navigate_pause_menu(Key::Up),
-                WinitKey::Named(NamedKey::ArrowDown) => self.hud.navigate_pause_menu(Key::Down),
                 WinitKey::Named(NamedKey::Enter) => {
                     let selected = self
                         .hud
@@ -2090,11 +2131,11 @@ impl HostApp {
                     }
                 }
             },
-            OverlayState::QuitConfirm => match &event.logical_key {
-                WinitKey::Named(NamedKey::Enter) => event_loop.exit(),
-                WinitKey::Named(NamedKey::Escape) => self.hud.overlay = OverlayState::Open,
-                _ => {}
-            },
+            OverlayState::QuitConfirm => {
+                if matches!(&event.logical_key, WinitKey::Named(NamedKey::Enter)) {
+                    event_loop.exit();
+                }
+            }
         }
     }
 }
@@ -2220,6 +2261,16 @@ impl ApplicationHandler for HostApp {
         }
         self.update_tooltip(Instant::now());
     }
+
+    #[cfg(feature = "game")]
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        // The host's continuous redraws already wake the event loop.
+        while let Some(event) = self.gamepad.as_mut().and_then(gilrs::Gilrs::next_event) {
+            if let gilrs::EventType::ButtonPressed(button, _) = event.event {
+                self.handle_gamepad_button(button, Instant::now());
+            }
+        }
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -2240,6 +2291,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let event_loop = EventLoop::new()?;
     let mut app = HostApp::new();
+    #[cfg(feature = "game")]
+    match gilrs::Gilrs::new() {
+        Ok(gamepad) => app.gamepad = Some(gamepad),
+        Err(error) => eprintln!("gamepad support unavailable ({error})"),
+    }
     event_loop.run_app(&mut app)?;
     Ok(())
 }
@@ -2666,20 +2722,48 @@ mod tests {
         app.update_tooltip(now);
         assert!(!app.hud.tooltip.is_visible());
 
-        app.hud.navigate_pause_menu(Key::Down);
+        app.handle_navigation(Key::Down);
         app.update_tooltip(now);
         let scene = build_hud_scene(app.viewport, 0.0, &app.hud, &app.theme);
         assert!(has_text(&scene, QUIT_TOOLTIP));
 
-        app.hud.navigate_pause_menu(Key::Up);
+        app.handle_navigation(Key::Up);
         app.update_tooltip(now);
         assert!(!app.hud.tooltip.is_visible());
 
-        app.hud.navigate_pause_menu(Key::Down);
+        app.handle_navigation(Key::Down);
         app.update_tooltip(now);
         assert!(app.hud.tooltip.is_visible());
         app.on_focus_lost();
         app.update_tooltip(now);
+        assert!(!app.hud.tooltip.is_visible());
+    }
+
+    #[cfg(feature = "game")]
+    #[test]
+    fn gamepad_navigation_shows_and_hides_the_quit_tooltip() {
+        use gilrs::Button;
+
+        let mut app = HostApp::new();
+        let now = app.tooltip_updated_at;
+        app.handle_gamepad_button(Button::DPadDown, now);
+        assert_eq!(app.hud.overlay, OverlayState::Closed);
+        app.handle_gamepad_button(Button::Start, now);
+        assert_eq!(app.hud.overlay, OverlayState::Open);
+        assert!(!app.hud.tooltip.is_visible());
+
+        app.handle_gamepad_button(Button::DPadDown, now);
+        assert!(app.hud.menu.is_selected(QUIT_ROW));
+        let scene = build_hud_scene(app.viewport, 0.0, &app.hud, &app.theme);
+        assert!(has_text(&scene, QUIT_TOOLTIP));
+
+        app.handle_gamepad_button(Button::DPadUp, now);
+        assert!(!app.hud.menu.is_selected(QUIT_ROW));
+        assert!(!app.hud.tooltip.is_visible());
+
+        app.on_focus_lost();
+        app.handle_gamepad_button(Button::DPadDown, now);
+        assert!(!app.hud.menu.is_selected(QUIT_ROW));
         assert!(!app.hud.tooltip.is_visible());
     }
 
