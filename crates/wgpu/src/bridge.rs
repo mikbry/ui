@@ -224,12 +224,8 @@ pub struct WgpuRenderCtx<'a> {
     /// the full contract. `render_button` reads this to paint the button's
     /// `active_*` style while it is being pressed.
     pub armed_node: Option<NodeId>,
-    /// The `NodeId` a `Command`'s own keyboard-driven `highlighted` index
-    /// currently names, if any (#582) — threaded straight through from
-    /// [`crate::walker::WalkOptions::highlighted_node`], see that field's
-    /// doc for the full contract. `render_button` reads this the same way
-    /// it reads `hovered_node`/`armed_node`, just for a keyboard rather
-    /// than a pointer state.
+    /// The button highlighted by the focused component, resolved from
+    /// the focus and tree state by the walker.
     pub highlighted_node: Option<NodeId>,
     /// The `NodeId` the keyboard Tab-focus cycle currently sits on, if any
     /// (#388) — threaded straight through from

@@ -137,9 +137,8 @@ pub struct ConformanceInteractionState {
     /// [`crate::pointer::PointerState::armed`] currently names, or `None`
     /// for no live host.
     pub armed_node: Option<NodeId>,
-    /// Mirrors [`crate::walker::WalkOptions::highlighted_node`] (#582) —
-    /// the `NodeId` a `Command`'s own keyboard `highlighted` index
-    /// currently names, or `None` for no live host.
+    /// Mirrors [`crate::bridge::WgpuRenderCtx::highlighted_node`] (#582) —
+    /// the highlighted button, or `None` for no live host.
     pub highlighted_node: Option<NodeId>,
     /// Mirrors [`crate::walker::WalkOptions::root_backdrop`] — the real
     /// color behind the whole tree, if the caller knows it, or `None` to

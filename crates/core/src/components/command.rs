@@ -449,8 +449,8 @@ pub fn confirm_highlighted(tree: &AppTree, id: NodeId) -> Option<Option<ActionId
 /// paint the highlight itself (rather than just act on it) without
 /// re-deriving any one component's own item-resolution logic on its own.
 /// One function dispatching on `type_name` rather than three near-
-/// identical copies, so `mikui-wgpu`'s `update_highlighted_node`/
-/// `WalkCache` flush, `mikui-console`'s `is_command_highlighted`-style
+/// identical copies, so `mikui-wgpu`'s tree walker,
+/// `mikui-console`'s `is_command_highlighted`-style
 /// check, and `mikui-web`'s highlight-class sync each have exactly one
 /// call site to make per backend, not one per component. `None` for
 /// anything that isn't a `"command_query"`/`"context_menu_trigger"`/

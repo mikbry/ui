@@ -481,27 +481,6 @@ pub struct WgpuApp {
     /// costs nothing.
     #[cfg(not(target_arch = "wasm32"))]
     armed_node: Option<NodeId>,
-    /// A `Command`'s own keyboard-driven `highlighted` index, resolved to
-    /// the `Button` it currently names (#582), as last computed by
-    /// [`WgpuApp::update_highlighted_node`] — threaded into
-    /// [`WalkOptions::highlighted_node`] every rebuild. Tracked as a field
-    /// (rather than re-derived inline at every `WalkOptions` construction
-    /// site, the way the value was first wired up) for the same reason
-    /// `hovered_node`/`armed_node` are: [`crate::walker::WalkCache`] has no
-    /// `highlighted_node` dimension of its own on [`crate::walker::CacheKey`]
-    /// (growing one for every host-side view state field would defeat the
-    /// cache's own point), so a cached `Button` subtree only ever repaints
-    /// under a new highlight when something calls `mark_dirty` to flush
-    /// the whole cache — exactly the `hovered_node`/`armed_node` contract
-    /// [`crate::walker::WalkCache`]'s own doc describes. Unlike those two,
-    /// this one needs no real pointer/key-repeat tracking of its own: it
-    /// is purely a function of [`WgpuApp::focused_node`] and the tree's own
-    /// `"command_query"` props, so `update_highlighted_node` can just
-    /// re-derive and compare, with no reconciliation loop needed (unlike
-    /// `update_hovered_node`, this value never depends on this frame's own
-    /// walk output).
-    #[cfg(not(target_arch = "wasm32"))]
-    highlighted_node: Option<NodeId>,
     /// The OS cursor icon last pushed to the live window (#445), as
     /// computed by [`WgpuApp::update_cursor_icon`] from
     /// [`crate::pointer::PointerState::cursor_icon`] at the latched
@@ -877,8 +856,6 @@ impl WgpuApp {
             hovered_node: None,
             #[cfg(not(target_arch = "wasm32"))]
             armed_node: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            highlighted_node: None,
             #[cfg(not(target_arch = "wasm32"))]
             current_cursor: PointerCursor::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1431,14 +1408,6 @@ impl WgpuApp {
         if hidden_focus {
             self.blur_focused_text_field();
         }
-        // #582: resolved before the walk (not inside it, the way
-        // `update_hovered_node`/`update_armed_node` are called below) —
-        // unlike those two, this value is a pure function of
-        // `self.focused_node` and the tree's own props, never of this
-        // frame's own walk output, so there's no reconciliation loop to
-        // run: compute it once, flush `WalkCache` if it moved, walk once
-        // with the now-correct value already in `self.highlighted_node`.
-        self.update_highlighted_node();
         // #588 review follow-up: the same idea, generalized to
         // `WgpuApp::focused_node` itself — the keyboard-focus bookkeeping
         // Enter/Space `Button` activation reads, not just the tree's own
@@ -1571,7 +1540,6 @@ impl WgpuApp {
                 scroll_offsets: &self.scroll_offsets,
                 hovered_node: self.hovered_node,
                 armed_node: self.armed_node,
-                highlighted_node: self.highlighted_node,
                 focused_node: self.focused_node,
                 // #351: freshly computed from wall-clock elapsed time on
                 // every rebuild, not from `caret_blink_last_visible` (which
@@ -2684,34 +2652,6 @@ impl WgpuApp {
         true
     }
 
-    /// Recompute [`WgpuApp::highlighted_node`] from [`WgpuApp::focused_node`]
-    /// and the tree's own `"command_query"` props, via
-    /// `mikui_core::components::command::highlighted_button_id`, and flush
-    /// [`crate::walker::WalkCache`] (`mark_dirty`) if it moved (#582) —
-    /// mirrors [`WgpuApp::update_hovered_node`]/[`WgpuApp::update_armed_node`]'s
-    /// own change-detection-then-`mark_dirty` shape, but — see
-    /// [`WgpuApp::highlighted_node`]'s own doc — needs no reconciliation
-    /// loop: the new value never depends on this frame's own walk output,
-    /// so one comparison before the walk is enough. `highlighted_button_id`
-    /// is itself a no-op (`None`) for a focused node that isn't a
-    /// `command_query` leaf, so this costs nothing when no `Command` is
-    /// even focused.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn update_highlighted_node(&mut self) -> bool {
-        let Some(core) = self.core.as_ref() else {
-            return false;
-        };
-        let new_highlighted = self.focused_node.and_then(|id| {
-            mikui_core::components::command::highlighted_button_id(core.borrow().tree(), id)
-        });
-        if new_highlighted == self.highlighted_node {
-            return false;
-        }
-        self.highlighted_node = new_highlighted;
-        core.borrow_mut().tree_mut().mark_dirty();
-        true
-    }
-
     /// Recompute [`WgpuApp::current_cursor`] from
     /// [`crate::pointer::PointerState::cursor_icon`] at the live cursor
     /// position and push it to the window if it changed (#445). Unlike
@@ -3444,13 +3384,34 @@ impl WgpuApp {
                 return armed_changed;
             };
             let fired = self.fire_action_id(action_id);
+            let context_menu_closed = self.close_context_menu_for_item(button_id);
             // #672 round 2: keyboard Enter/Space on Cancel/Action closes
             // the dialog too — same hook `handle_mouse_release`'s own
             // click path calls, since this is the keyboard's equivalent
             // "fired, now close" moment for the exact same button.
             let alert_dialog_closed = self.close_alert_dialog_if_button_is_its_own(button_id);
-            armed_changed || fired || alert_dialog_closed
+            armed_changed || fired || context_menu_closed || alert_dialog_closed
         }
+    }
+
+    /// Dismisses the activated item's menu and returns focus to its trigger.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn close_context_menu_for_item(&mut self, button_id: NodeId) -> bool {
+        use mikui_core::components::context_menu::{close_context_menu, trigger_for};
+
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let mut core = core.borrow_mut();
+        let tree = core.tree_mut();
+        let Some(trigger_id) = trigger_for(tree, button_id) else {
+            return false;
+        };
+        let closed = close_context_menu(tree, trigger_id);
+        if closed {
+            self.focused_node = Some(trigger_id);
+        }
+        closed
     }
 
     /// Decides whether a real `WindowEvent::KeyboardInput` is this
@@ -4298,9 +4259,8 @@ impl WgpuApp {
     /// Also focuses the trigger, matching a left click
     /// (`sync_focused_node_on_click`'s own `custom_is_focus_targetable`
     /// gate already admits `"context_menu_trigger"`) — without this,
-    /// `update_highlighted_node`'s read of `self.focused_node` right
-    /// after would still point at whatever was focused before, and the
-    /// just-opened menu would paint with no highlight at all.
+    /// the walker would still see the previous focus and paint the
+    /// just-opened menu without a highlight.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_secondary_press(&mut self, cursor: crate::types::Point) -> bool {
         // #672 round 2: same modal restriction as the left-click path —
@@ -4545,10 +4505,8 @@ impl WgpuApp {
     /// `trigger_for`'s "resolve up to the owning trigger" would wrongly
     /// exempt it here. `clicked` being `None` (an outside-click miss)
     /// closes every open menu, with nothing to exempt. A full-tree scan
-    /// via [`mikui_core::components::open_trigger_ids`] rather than a
-    /// dedicated `WgpuApp` field: see that function's own doc for why
-    /// there's no `WalkCache` reason to track it that way, unlike
-    /// [`WgpuApp::highlighted_node`].
+    /// via [`mikui_core::components::open_trigger_ids`] finds the menus
+    /// that need to close.
     #[cfg(not(target_arch = "wasm32"))]
     fn close_open_context_menus_elsewhere(&mut self, clicked: Option<NodeId>) -> bool {
         let Some(core) = self.core.as_ref() else {
@@ -13014,6 +12972,57 @@ mod tests {
         ));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn enter_on_a_tab_focused_context_menu_item_selects_once_and_closes() {
+        use mikui_core::components::{is_context_menu_open, ContextMenu, Mikui};
+
+        let selections = Rc::new(Cell::new(0));
+        let selections_in = Rc::clone(&selections);
+        let core = Mikui::new().child(
+            ContextMenu::new("Open menu")
+                .item("Copy")
+                .on_select(move |_| selections_in.set(selections_in.get() + 1)),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let trigger_id = context_menu_trigger_node(&app);
+        let enter = PhysicalKey::Code(KeyCode::Enter);
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(trigger_id));
+        assert!(app.apply_focused_context_menu_key(enter, false));
+        assert!(app.update_frame());
+        assert!(app.apply_tab_press(false));
+        assert_ne!(app.focused_node, Some(trigger_id));
+
+        assert_eq!(
+            app.route_activation_key(enter, true, false, false),
+            Some(true)
+        );
+        assert_eq!(selections.get(), 0);
+        assert_eq!(
+            app.route_activation_key(enter, false, false, false),
+            Some(true)
+        );
+        assert_eq!(selections.get(), 1);
+        assert!(!is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+        assert_eq!(app.focused_node, Some(trigger_id));
+        assert!(app.update_frame());
+
+        // A fresh Enter now opens the menu from its trigger.
+        assert_eq!(app.route_activation_key(enter, true, false, false), None);
+        assert!(app.apply_focused_context_menu_key(enter, false));
+        assert_eq!(app.route_activation_key(enter, false, false, false), None);
+        assert_eq!(selections.get(), 1);
+        assert!(is_context_menu_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            trigger_id
+        ));
+    }
+
     /// #582: a release outside the trigger and the content closes an
     /// open menu without firing anything.
     #[cfg(not(target_arch = "wasm32"))]
@@ -13148,13 +13157,8 @@ mod tests {
         ));
     }
 
-    /// #582: the real end-to-end wiring behind
-    /// `walker::tests::highlighted_node_paints_the_same_fill_hover_falls_back_to`
-    /// — that test proves the *color logic*; this one proves `WgpuApp`
-    /// actually derives `WalkOptions::highlighted_node` from the focused
-    /// `command_query`'s own `highlighted` prop on every walk, so moving
-    /// Down and repainting really does move which item visibly stands out,
-    /// not just which index `apply_query_key` wrote into the tree.
+    /// A Down key on the focused Command query moves the painted highlight
+    /// between cached frames.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn moving_the_command_highlight_repaints_the_newly_highlighted_item() {

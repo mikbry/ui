@@ -187,7 +187,6 @@ fn walk_options<'a>(
         scroll_offsets: empty_scroll_offsets,
         hovered_node: None,
         armed_node: None,
-        highlighted_node: None,
         focused_node: None,
         root_backdrop,
         blend_space: mikui_wgpu::BlendSpace::Linear,
