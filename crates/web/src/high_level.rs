@@ -22,7 +22,8 @@
 //! (the round-7 anti-pattern) means the renderer never knows when to
 //! redraw. Actions propagate the dirty signal; arbitrary captured application
 //! state is not automatically projected into props. [`Mikui::mount`] returns
-//! a retained [`crate::DomMount`] for explicit plain leaf Text updates (#296).
+//! a retained [`crate::DomMount`] for explicit Text updates and sibling
+//! permutations (#296).
 
 use crate::app::WebApp;
 use crate::render::{render_tree, WebRendererRegistry};
@@ -92,7 +93,7 @@ impl Mikui {
         let (tree, _registry_unused) = self.core.into_parts();
         let tree_rc = Rc::new(RefCell::new(tree));
 
-        let (wrapper, text_targets) = crate::live_update::capture_text_targets(&tree_rc, || {
+        let (wrapper, targets) = crate::live_update::capture_targets(&tree_rc, || {
             let tree_ref = tree_rc.borrow();
             render_tree(
                 &tree_ref,
@@ -102,7 +103,7 @@ impl Mikui {
                 &tree_rc,
             )
         });
-        let mounted = crate::DomMount::new(tree_rc.clone(), wrapper?, text_targets);
+        let mounted = crate::DomMount::new(tree_rc.clone(), wrapper?, targets);
         let wrapper = mounted.root();
 
         self.app.borrow().renderer().append_child(wrapper)?;
