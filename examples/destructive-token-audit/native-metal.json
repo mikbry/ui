@@ -1,0 +1,1373 @@
+{
+  "adapter": "AdapterInfo { name: \"Apple M4 Max\", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }",
+  "rows": [
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": false,
+      "dark": false,
+      "mode": "linear-srgb",
+      "pixel": [
+        241,
+        170,
+        170,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": true,
+      "dark": false,
+      "mode": "linear-srgb",
+      "pixel": [
+        231,
+        0,
+        10,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": false,
+      "dark": false,
+      "mode": "linear-srgb",
+      "pixel": [
+        234,
+        89,
+        90,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": true,
+      "dark": false,
+      "mode": "linear-srgb",
+      "pixel": [
+        232,
+        56,
+        58,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": false,
+      "dark": false,
+      "mode": "linear-srgb",
+      "pixel": [
+        234,
+        89,
+        90,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": true,
+      "dark": false,
+      "mode": "linear-srgb",
+      "pixel": [
+        232,
+        56,
+        58,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": false,
+      "dark": false,
+      "mode": "linear-srgb",
+      "pixel": [
+        237,
+        163,
+        163,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": true,
+      "dark": false,
+      "mode": "linear-srgb",
+      "pixel": [
+        231,
+        0,
+        10,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": false,
+      "dark": false,
+      "mode": "linear-srgb",
+      "pixel": [
+        233,
+        85,
+        87,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": true,
+      "dark": false,
+      "mode": "linear-srgb",
+      "pixel": [
+        232,
+        54,
+        56,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": false,
+      "dark": false,
+      "mode": "linear-srgb",
+      "pixel": [
+        233,
+        85,
+        87,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": true,
+      "dark": false,
+      "mode": "linear-srgb",
+      "pixel": [
+        232,
+        54,
+        56,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        10,
+        10,
+        10,
+        255
+      ],
+      "background": 10,
+      "candidate": false,
+      "dark": true,
+      "mode": "linear-srgb",
+      "pixel": [
+        196,
+        75,
+        78,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        10,
+        10,
+        10,
+        255
+      ],
+      "background": 10,
+      "candidate": true,
+      "dark": true,
+      "mode": "linear-srgb",
+      "pixel": [
+        164,
+        62,
+        64,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        10,
+        10,
+        10,
+        255
+      ],
+      "background": 10,
+      "candidate": false,
+      "dark": true,
+      "mode": "linear-srgb",
+      "pixel": [
+        204,
+        78,
+        81,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        10,
+        10,
+        10,
+        255
+      ],
+      "background": 10,
+      "candidate": true,
+      "dark": true,
+      "mode": "linear-srgb",
+      "pixel": [
+        164,
+        62,
+        64,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        10,
+        10,
+        10,
+        255
+      ],
+      "background": 10,
+      "candidate": false,
+      "dark": true,
+      "mode": "linear-srgb",
+      "pixel": [
+        204,
+        78,
+        81,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        10,
+        10,
+        10,
+        255
+      ],
+      "background": 10,
+      "candidate": true,
+      "dark": true,
+      "mode": "linear-srgb",
+      "pixel": [
+        164,
+        62,
+        64,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        23,
+        23,
+        23,
+        255
+      ],
+      "background": 23,
+      "candidate": false,
+      "dark": true,
+      "mode": "linear-srgb",
+      "pixel": [
+        197,
+        77,
+        79,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        23,
+        23,
+        23,
+        255
+      ],
+      "background": 23,
+      "candidate": true,
+      "dark": true,
+      "mode": "linear-srgb",
+      "pixel": [
+        172,
+        67,
+        69,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        23,
+        23,
+        23,
+        255
+      ],
+      "background": 23,
+      "candidate": false,
+      "dark": true,
+      "mode": "linear-srgb",
+      "pixel": [
+        204,
+        80,
+        82,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        23,
+        23,
+        23,
+        255
+      ],
+      "background": 23,
+      "candidate": true,
+      "dark": true,
+      "mode": "linear-srgb",
+      "pixel": [
+        172,
+        67,
+        69,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        23,
+        23,
+        23,
+        255
+      ],
+      "background": 23,
+      "candidate": false,
+      "dark": true,
+      "mode": "linear-srgb",
+      "pixel": [
+        204,
+        80,
+        82,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        23,
+        23,
+        23,
+        255
+      ],
+      "background": 23,
+      "candidate": true,
+      "dark": true,
+      "mode": "linear-srgb",
+      "pixel": [
+        172,
+        67,
+        69,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": false,
+      "dark": false,
+      "mode": "native-linear8",
+      "pixel": [
+        241,
+        170,
+        170,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": true,
+      "dark": false,
+      "mode": "native-linear8",
+      "pixel": [
+        231,
+        0,
+        13,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": false,
+      "dark": false,
+      "mode": "native-linear8",
+      "pixel": [
+        234,
+        90,
+        90,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": true,
+      "dark": false,
+      "mode": "native-linear8",
+      "pixel": [
+        232,
+        56,
+        59,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": false,
+      "dark": false,
+      "mode": "native-linear8",
+      "pixel": [
+        234,
+        90,
+        90,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": true,
+      "dark": false,
+      "mode": "native-linear8",
+      "pixel": [
+        232,
+        56,
+        59,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": false,
+      "dark": false,
+      "mode": "native-linear8",
+      "pixel": [
+        237,
+        163,
+        163,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": true,
+      "dark": false,
+      "mode": "native-linear8",
+      "pixel": [
+        231,
+        0,
+        13,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": false,
+      "dark": false,
+      "mode": "native-linear8",
+      "pixel": [
+        233,
+        85,
+        86,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": true,
+      "dark": false,
+      "mode": "native-linear8",
+      "pixel": [
+        232,
+        53,
+        56,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": false,
+      "dark": false,
+      "mode": "native-linear8",
+      "pixel": [
+        233,
+        85,
+        86,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": true,
+      "dark": false,
+      "mode": "native-linear8",
+      "pixel": [
+        232,
+        53,
+        56,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        13,
+        13,
+        13,
+        255
+      ],
+      "background": 10,
+      "candidate": false,
+      "dark": true,
+      "mode": "native-linear8",
+      "pixel": [
+        196,
+        75,
+        79,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        13,
+        13,
+        13,
+        255
+      ],
+      "background": 10,
+      "candidate": true,
+      "dark": true,
+      "mode": "native-linear8",
+      "pixel": [
+        164,
+        64,
+        64,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        13,
+        13,
+        13,
+        255
+      ],
+      "background": 10,
+      "candidate": false,
+      "dark": true,
+      "mode": "native-linear8",
+      "pixel": [
+        203,
+        79,
+        81,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        13,
+        13,
+        13,
+        255
+      ],
+      "background": 10,
+      "candidate": true,
+      "dark": true,
+      "mode": "native-linear8",
+      "pixel": [
+        164,
+        64,
+        64,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        13,
+        13,
+        13,
+        255
+      ],
+      "background": 10,
+      "candidate": false,
+      "dark": true,
+      "mode": "native-linear8",
+      "pixel": [
+        203,
+        79,
+        81,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        13,
+        13,
+        13,
+        255
+      ],
+      "background": 10,
+      "candidate": true,
+      "dark": true,
+      "mode": "native-linear8",
+      "pixel": [
+        164,
+        64,
+        64,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        22,
+        22,
+        22,
+        255
+      ],
+      "background": 23,
+      "candidate": false,
+      "dark": true,
+      "mode": "native-linear8",
+      "pixel": [
+        197,
+        77,
+        79,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        22,
+        22,
+        22,
+        255
+      ],
+      "background": 23,
+      "candidate": true,
+      "dark": true,
+      "mode": "native-linear8",
+      "pixel": [
+        172,
+        66,
+        69,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        22,
+        22,
+        22,
+        255
+      ],
+      "background": 23,
+      "candidate": false,
+      "dark": true,
+      "mode": "native-linear8",
+      "pixel": [
+        204,
+        79,
+        83,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        22,
+        22,
+        22,
+        255
+      ],
+      "background": 23,
+      "candidate": true,
+      "dark": true,
+      "mode": "native-linear8",
+      "pixel": [
+        172,
+        66,
+        69,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        22,
+        22,
+        22,
+        255
+      ],
+      "background": 23,
+      "candidate": false,
+      "dark": true,
+      "mode": "native-linear8",
+      "pixel": [
+        204,
+        79,
+        83,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        22,
+        22,
+        22,
+        255
+      ],
+      "background": 23,
+      "candidate": true,
+      "dark": true,
+      "mode": "native-linear8",
+      "pixel": [
+        172,
+        66,
+        69,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": false,
+      "dark": false,
+      "mode": "encoded",
+      "pixel": [
+        241,
+        102,
+        108,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": true,
+      "dark": false,
+      "mode": "encoded",
+      "pixel": [
+        231,
+        0,
+        11,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": false,
+      "dark": false,
+      "mode": "encoded",
+      "pixel": [
+        234,
+        26,
+        35,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": true,
+      "dark": false,
+      "mode": "encoded",
+      "pixel": [
+        234,
+        26,
+        35,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": false,
+      "dark": false,
+      "mode": "encoded",
+      "pixel": [
+        234,
+        26,
+        35,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "background": 255,
+      "candidate": true,
+      "dark": false,
+      "mode": "encoded",
+      "pixel": [
+        234,
+        26,
+        35,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": false,
+      "dark": false,
+      "mode": "encoded",
+      "pixel": [
+        237,
+        98,
+        104,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": true,
+      "dark": false,
+      "mode": "encoded",
+      "pixel": [
+        231,
+        0,
+        11,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": false,
+      "dark": false,
+      "mode": "encoded",
+      "pixel": [
+        233,
+        25,
+        34,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": true,
+      "dark": false,
+      "mode": "encoded",
+      "pixel": [
+        233,
+        25,
+        34,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": false,
+      "dark": false,
+      "mode": "encoded",
+      "pixel": [
+        233,
+        25,
+        34,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        245,
+        245,
+        245,
+        255
+      ],
+      "background": 245,
+      "candidate": true,
+      "dark": false,
+      "mode": "encoded",
+      "pixel": [
+        233,
+        25,
+        34,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        10,
+        10,
+        10,
+        255
+      ],
+      "background": 10,
+      "candidate": false,
+      "dark": true,
+      "mode": "encoded",
+      "pixel": [
+        145,
+        60,
+        61,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        10,
+        10,
+        10,
+        255
+      ],
+      "background": 10,
+      "candidate": true,
+      "dark": true,
+      "mode": "encoded",
+      "pixel": [
+        157,
+        64,
+        66,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        10,
+        10,
+        10,
+        255
+      ],
+      "background": 10,
+      "candidate": false,
+      "dark": true,
+      "mode": "encoded",
+      "pixel": [
+        157,
+        64,
+        66,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        10,
+        10,
+        10,
+        255
+      ],
+      "background": 10,
+      "candidate": true,
+      "dark": true,
+      "mode": "encoded",
+      "pixel": [
+        157,
+        64,
+        66,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        10,
+        10,
+        10,
+        255
+      ],
+      "background": 10,
+      "candidate": false,
+      "dark": true,
+      "mode": "encoded",
+      "pixel": [
+        157,
+        64,
+        66,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        10,
+        10,
+        10,
+        255
+      ],
+      "background": 10,
+      "candidate": true,
+      "dark": true,
+      "mode": "encoded",
+      "pixel": [
+        157,
+        64,
+        66,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        23,
+        23,
+        23,
+        255
+      ],
+      "background": 23,
+      "candidate": false,
+      "dark": true,
+      "mode": "encoded",
+      "pixel": [
+        151,
+        65,
+        67,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        23,
+        23,
+        23,
+        255
+      ],
+      "background": 23,
+      "candidate": true,
+      "dark": true,
+      "mode": "encoded",
+      "pixel": [
+        162,
+        69,
+        71,
+        255
+      ],
+      "state": 0
+    },
+    {
+      "backdropPixel": [
+        23,
+        23,
+        23,
+        255
+      ],
+      "background": 23,
+      "candidate": false,
+      "dark": true,
+      "mode": "encoded",
+      "pixel": [
+        162,
+        69,
+        71,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        23,
+        23,
+        23,
+        255
+      ],
+      "background": 23,
+      "candidate": true,
+      "dark": true,
+      "mode": "encoded",
+      "pixel": [
+        162,
+        69,
+        71,
+        255
+      ],
+      "state": 1
+    },
+    {
+      "backdropPixel": [
+        23,
+        23,
+        23,
+        255
+      ],
+      "background": 23,
+      "candidate": false,
+      "dark": true,
+      "mode": "encoded",
+      "pixel": [
+        162,
+        69,
+        71,
+        255
+      ],
+      "state": 2
+    },
+    {
+      "backdropPixel": [
+        23,
+        23,
+        23,
+        255
+      ],
+      "background": 23,
+      "candidate": true,
+      "dark": true,
+      "mode": "encoded",
+      "pixel": [
+        162,
+        69,
+        71,
+        255
+      ],
+      "state": 2
+    }
+  ]
+}
