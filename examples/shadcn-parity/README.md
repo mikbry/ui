@@ -40,6 +40,10 @@ that path does and doesn't cover yet.
   shared Mikui DOM and WebGPU row, with trusted pointer/keyboard input in
   both themes. [Baseline, isolated candidate and production evidence](../../docs/reports/checkbox-276/README.md)
   document the bounded DOM improvement and remaining WebGPU differences.
+- `verify-checkbox-canvas.mjs` — checks the retained real Chrome
+  [16px canvas Checkbox candidate](../../docs/reports/checkbox-276/canvas-geometry/README.md)
+  in Slug and bitmap text lanes, with explicit painted bounds, color probes,
+  trusted input and remaining visual errors. Shared and native defaults stay intact.
 - `verify-color-scheme.mjs` (#534) — confirms `crates/web/styles.css`'s
   `color-scheme` rule actually changes the browser's native UI chrome
   (default text-selection color) between themes on `mikui.html`, not just
@@ -215,12 +219,20 @@ mode and 22 in dark mode. The comparison covers settled interior fill for
 this button.
 
 [`src/lib.rs`](src/lib.rs) is the fixture inventory: `canvas_root()` feeds
-the canvas and native gallery; the DOM `start()` mounts the corresponding
+the native gallery; the browser canvas derives a 16px Checkbox candidate
+from that root, while the DOM `start()` mounts the corresponding
 rows. Browse `index.html` for the panes, `mikui.html` for DOM and
 `webgpu.html` for canvas. The current native gallery route is
 `cargo run -p native-showcase --release`, with native capture documented in
 [`examples/wgpu-screenshot`](../wgpu-screenshot/README.md); the tracker's
 old `examples/component-gallery` path is absent from this checkout.
+
+The [Checkbox Linux measurement follow-up](../../docs/reports/checkbox-276/canvas-geometry/linux-midline.md)
+separates strict live DOM/input checks from screenshot geometry evidence.
+`CHECKBOX_REQUIRE_GEOMETRY=1` requires measurable live canvas geometry;
+`verify-checkbox-canvas.mjs --retained` independently decodes the retained
+real Chrome filmstrips and runs geometry negative controls in CI. A blank
+Linux canvas capture is reported as unavailable evidence, with no parity claim.
 
 The generated [visual coverage report](oracle/COVERAGE.md),
 [`parity-targets.mjs`](parity-targets.mjs) and
