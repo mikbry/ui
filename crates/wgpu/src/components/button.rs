@@ -1147,19 +1147,51 @@ mod tests {
             &style,
             true,
         );
-        let focused_layer_rect = focused_scene
+        let push_index = focused_scene
             .primitives
             .iter()
-            .find_map(|p| match p {
-                Primitive::PushLayer(marker) => Some(marker.rect),
-                _ => None,
-            })
+            .position(|p| matches!(p, Primitive::PushLayer(_)))
             .expect("disabled + supports_disabled_layers: true must push a layer");
+        let pop_index = focused_scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopLayer))
+            .expect("a pushed layer must be popped");
+        let focused_layer_rect = match &focused_scene.primitives[push_index] {
+            Primitive::PushLayer(marker) => marker.rect,
+            _ => unreachable!(),
+        };
         assert_eq!(
             focused_layer_rect,
             rect.expand(FOCUS_RING_HALO_WIDTH_PX),
             "a disabled+focused button's layer must grow to the focus ring's own \
              outer edge, or the composite step clips the ring away"
+        );
+
+        // The documented invariant (`DisabledLayerMarker::rect`'s own doc:
+        // "must contain every primitive pushed between the two markers")
+        // checked against the REAL emitted ring `Quad`, not a second copy
+        // reconstructed from the same `FOCUS_RING_HALO_WIDTH_PX` constant
+        // the fix itself uses above — this is what actually catches
+        // `emit_focus_ring`'s own geometry drifting from that constant,
+        // which the equality assertion above cannot.
+        let ring_rect = focused_scene.primitives[push_index..pop_index]
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.stroke.is_some() && q.fill == Color::TRANSPARENT => {
+                    Some(q.rect)
+                }
+                _ => None,
+            })
+            .expect("a focused button's layer must bracket emit_focus_ring's own Quad");
+        assert!(
+            focused_layer_rect.origin.x <= ring_rect.origin.x
+                && focused_layer_rect.origin.y <= ring_rect.origin.y
+                && focused_layer_rect.width_end() >= ring_rect.width_end()
+                && focused_layer_rect.height_end() >= ring_rect.height_end(),
+            "the layer's own rect ({focused_layer_rect:?}) must fully contain the real \
+             emitted focus ring's rect ({ring_rect:?}), per DisabledLayerMarker::rect's \
+             own documented invariant"
         );
 
         let mut unfocused_scene = Scene::new(Size::new(200.0, 80.0));

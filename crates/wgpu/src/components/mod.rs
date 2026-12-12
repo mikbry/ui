@@ -115,12 +115,6 @@ pub use button::BlendSpace;
 // focus-ring halo with the exact same shape/alpha convention
 // `walker::render_button` already uses via `emit_focus_ring` (#480).
 pub(crate) use button::FOCUS_RING_HALO_ALPHA;
-// Crate-private, test-only: #558 vibrancy review round 13's
-// `layer_scissor` test (`render::mod`) needs the real halo width to
-// reproduce the exact disabled+focused clipping bug, not a hand-copied
-// literal that could silently drift from `emit_focus_ring`'s own value.
-#[cfg(test)]
-pub(crate) use button::FOCUS_RING_HALO_WIDTH_PX;
 pub(crate) use button::{emit_focus_ring, emit_inset_focus_ring};
 pub use card::card;
 pub use chip_group::chip_group;

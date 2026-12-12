@@ -4082,16 +4082,64 @@ mod tests {
     /// have caught it.
     #[test]
     fn layer_scissor_at_2x_must_cover_a_focused_disabled_buttons_real_focus_ring() {
+        use crate::components::button_with;
+        use crate::theme::{ButtonSize, ButtonState, ButtonVariant, WgpuTheme};
+        use crate::types::{Primitive, Scene};
+
         let button_rect = Rect::new(
             crate::types::Point::new(100.0, 100.0),
             crate::types::Size::new(80.0, 32.0),
         );
-        let ring_rect = button_rect.expand(crate::components::FOCUS_RING_HALO_WIDTH_PX);
+        let theme = WgpuTheme::default();
+        let style = theme.button_style(ButtonVariant::Default, ButtonSize::Default);
+
+        // The real production call — disabled, focused, layer-aware —
+        // not a ring rect independently reconstructed from the same
+        // constant the fix itself uses, so this test can't pass purely
+        // by construction if `emit_focus_ring`'s own geometry ever
+        // drifts from `FOCUS_RING_HALO_WIDTH_PX`.
+        let mut scene = Scene::new(crate::types::Size::new(400.0, 400.0));
+        button_with(
+            &mut scene,
+            button_rect,
+            "Go",
+            ButtonState::Idle,
+            true,
+            true,
+            &style,
+            true,
+        );
+        let push_index = scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushLayer(_)))
+            .expect("disabled + supports_disabled_layers: true must push a layer");
+        let pop_index = scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopLayer))
+            .expect("a pushed layer must be popped");
+        let layer_rect = match &scene.primitives[push_index] {
+            Primitive::PushLayer(marker) => marker.rect,
+            _ => unreachable!(),
+        };
+        let ring_rect = scene.primitives[push_index..pop_index]
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q)
+                    if q.stroke.is_some() && q.fill == crate::types::Color::TRANSPARENT =>
+                {
+                    Some(q.rect)
+                }
+                _ => None,
+            })
+            .expect("a focused button's layer must bracket emit_focus_ring's own Quad");
+
         let dpr = 2.0;
         let target_w = 1000;
         let target_h = 1000;
 
-        let fixed_scissor = layer_scissor(ring_rect, None, dpr, dpr, target_w, target_h)
+        let fixed_scissor = layer_scissor(layer_rect, None, dpr, dpr, target_w, target_h)
             .expect("an on-screen layer rect must produce a real scissor box");
         let ring_scissor_in_physical_px = {
             // The ring's own physical-pixel bounding box, independently
@@ -4108,21 +4156,21 @@ mod tests {
         assert!(
             (fx as f32) <= rx0 && (fy as f32) <= ry0,
             "the fixed (ring-expanded) layer's scissor must start at or before the \
-             ring's own physical top-left, got scissor origin ({fx}, {fy}) vs ring \
-             origin ({rx0}, {ry0})"
+             real emitted ring's own physical top-left, got scissor origin ({fx}, \
+             {fy}) vs ring origin ({rx0}, {ry0})"
         );
         assert!(
             (fx + fw) as f32 >= rx1 && (fy + fh) as f32 >= ry1,
             "the fixed (ring-expanded) layer's scissor must extend to or past the \
-             ring's own physical bottom-right, got scissor end ({}, {}) vs ring end \
-             ({rx1}, {ry1})",
+             real emitted ring's own physical bottom-right, got scissor end ({}, \
+             {}) vs ring end ({rx1}, {ry1})",
             fx + fw,
             fy + fh
         );
 
-        // Same ring, but scissored against the pre-fix (bare button rect)
-        // layer bounds: this must NOT cover the ring — proving the test
-        // above is actually exercising the fix, not a tautology.
+        // Same real ring, but scissored against the pre-fix (bare button
+        // rect) layer bounds: this must NOT cover the ring — proving the
+        // test above is actually exercising the fix, not a tautology.
         let pre_fix_scissor = layer_scissor(button_rect, None, dpr, dpr, target_w, target_h)
             .expect("an on-screen layer rect must produce a real scissor box");
         let (px, py, pw, ph) = pre_fix_scissor;
@@ -4132,8 +4180,8 @@ mod tests {
                 || ((px + pw) as f32) < rx1
                 || ((py + ph) as f32) < ry1,
             "sanity: the pre-fix (bare button rect) scissor must fail to cover the \
-             ring — if it already did, this test wouldn't be reproducing the \
-             reviewer's reported clip at all"
+             real emitted ring — if it already did, this test wouldn't be \
+             reproducing the reviewer's reported clip at all"
         );
     }
 
