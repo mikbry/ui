@@ -17,6 +17,7 @@ use crossterm::{
 };
 use std::io::{self, stdout, Write};
 
+pub(crate) mod frame;
 mod retained;
 pub use retained::RetainedPresenter;
 
