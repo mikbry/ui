@@ -1,0 +1,1474 @@
+{
+  "status": "pass",
+  "generatedAt": "2026-12-12T22:28:39.902066+00:00",
+  "requestedHead": "1819a6a974952138ca2aeb705196620904ac100c",
+  "requiredMergeParent": "71fdcd6790b67483c8e598a4f5930f9f77c2bfe1",
+  "laterObservedMain": "3d950ea0a467499f84b28b7d9e8dbd2faf44e10d",
+  "laterMainNotValidated": "Main advanced during validation and includes the separate #769 launcher. Captures remain bound to the explicit 71fdcd67 PR-head source snapshot; live CI still tests the synthetic merge.",
+  "gitMetadata": "Capture used a file-reconciled snapshot; the same main revision was subsequently recorded as a Git merge parent.",
+  "failedJob": {
+    "jobId": 150818208739,
+    "checkout": "4d262f654b79de431db069e1b7677b83403fbd07",
+    "parents": [
+      "fe979a14d19db418cda4053effdc87ae8ee21f46",
+      "1819a6a974952138ca2aeb705196620904ac100c"
+    ],
+    "manifestGitBlob": "d1b42b1bd7af84e61c57ccaefee318902c915bc8",
+    "checkoutWalkerGitBlob": "5fea03474b2a0bc7c8ae4ca32067c7511f20901d",
+    "recordedWalkerSha256": "6fcef5f4c90967a9cb7c76315e12f99798f9853c13d8bb543d3d46c803c3845b",
+    "checkoutWalkerSha256": "afa1338374195e3e73abdbb9af3ac424d298c54d9342a5f14d3695dd126e1885",
+    "verifiedVia": "GitHub job log, exact-merge commit and exact-merge file APIs"
+  },
+  "unchangedProtectedFilesSha256": {
+    "examples/shadcn-parity/build.sh": "2a5a83cd30f68728370acaab3782f6b52ebc18c1d9c30a4d4c44f015f1cd979b",
+    "examples/shadcn-parity/measure-input-text.mjs": "36c9acc085bc34eb556614b5d11ea6ad1da606d1790f3723bb515c40059f4ce8",
+    "examples/shadcn-parity/webgpu-smoke.mjs": "0f21062935d85ff1b6f07b87672beef1c47eece686ce18776bd5f478e7e88a9f",
+    "examples/shadcn-parity/checkbox-pixels.mjs": "0e1c10ddc4d573e2fe713d5ae6761a1fbf34286fcca53472003899aa091e95ca",
+    "examples/shadcn-parity/checkbox-png.mjs": "05b8bcd8ffba35c056d95b1931a0aff973d6ed34d66319a298c7562e13052097",
+    "examples/shadcn-parity/known-gaps.mjs": "d5b76457f2647c64ef010db3258a701eba48b1022562622e9f71e3ac9127b744",
+    "crates/wgpu/src/components/checkbox.rs": "b48dac60f3a3cf334035de4294654d261c8a2da375d81fff475ceb7eccd047c2",
+    "crates/wgpu/src/bridge.rs": "41db7f83c10873b514dfc0e416400b55c7efad152a1343cf0d4e12fe1690181f",
+    "crates/wgpu/src/theme.rs": "7fde835c51a806859d0e58dbf8948d62e3640a43454a7128dd92aec41a64c5f1",
+    "crates/web/styles.css": "c0a625ed527fbff752ec6119450b34d14aec4bed4208838d92b6c181c8edd6f1"
+  },
+  "sourceReconciliationSha256": "58b2af206aab9c74011fb8fa807d11eb597e406c49d8d0d32c086d140f2047e5",
+  "historicalFilesPreserved": 65,
+  "unchangedLauncherSha256": "36c9acc085bc34eb556614b5d11ea6ad1da606d1790f3723bb515c40059f4ce8",
+  "capturedSourceSha256": {
+    "crates/web/styles.css": "c0a625ed527fbff752ec6119450b34d14aec4bed4208838d92b6c181c8edd6f1",
+    "crates/web/tests/reduced_motion.rs": "e27ef3445e06338c09950ae22016a39f21108c2210553bbbaf7e18040e3791be",
+    "crates/wgpu/src/components/checkbox.rs": "b48dac60f3a3cf334035de4294654d261c8a2da375d81fff475ceb7eccd047c2",
+    "crates/wgpu/src/bridge.rs": "41db7f83c10873b514dfc0e416400b55c7efad152a1343cf0d4e12fe1690181f",
+    "crates/wgpu/src/theme.rs": "7fde835c51a806859d0e58dbf8948d62e3640a43454a7128dd92aec41a64c5f1",
+    "crates/wgpu/src/walker.rs": "afa1338374195e3e73abdbb9af3ac424d298c54d9342a5f14d3695dd126e1885",
+    "examples/shadcn-parity/shadcn.html": "9361280e004bc635f1fa6d390573d0f799bf1c6395b298375c3f797c4e53dec7",
+    "examples/shadcn-parity/mikui.html": "51d78f45895995de11e951d21e534c0efb8ec2592170feff55ced5854fe54517",
+    "examples/shadcn-parity/webgpu.html": "19f211227b2ae64b7a9bdb7cd39957e48b653c20f10d94e1cb35aa2ee8687163",
+    "examples/shadcn-parity/src/lib.rs": "012353fa7c57c8f3e6217e5be3f7956b1f85d8316421483827dccdb0a681201a",
+    "examples/shadcn-parity/mikui.css": "ffc4b7fe5fbea1764bcab10e6bee0c968e41ab0b3ed390cbf60a619b7d6fae8a",
+    "examples/shadcn-parity/tokens.css": "33f2df1615cf556e20674def313d330936c8dc43710861fc9739d0cd689bbcd1",
+    "examples/shadcn-parity/shadcn-source.css": "71d6d2350556c7326b8cd600bcade74594c552c48ba3ac02bb44580af4235ee3",
+    "examples/shadcn-parity/build.sh": "2a5a83cd30f68728370acaab3782f6b52ebc18c1d9c30a4d4c44f015f1cd979b",
+    "examples/shadcn-parity/reference/checkbox-entry.tsx": "0b8d27274f19acab9bbdc702ad461f95da31b1ebc0687f853aa82ebee35954e0",
+    "examples/shadcn-parity/measure-checkbox.mjs": "cdaf32cd9ba7b1ef99799b451c5d73cf6f3f4eb3c56e676c204dc2afe8935762",
+    "examples/shadcn-parity/checkbox-pixels.mjs": "0e1c10ddc4d573e2fe713d5ae6761a1fbf34286fcca53472003899aa091e95ca",
+    "examples/shadcn-parity/checkbox-png.mjs": "05b8bcd8ffba35c056d95b1931a0aff973d6ed34d66319a298c7562e13052097",
+    "examples/shadcn-parity/verify-checkbox-canvas.mjs": "73dbe85bc7fa9599106aa9fc375c181ceb8d90f535800525f0b340eb42228145",
+    "examples/shadcn-parity/checkbox-sources.mjs": "e551c747f8526774d7a337b9bb3543b2108ddc7e84c45d571902b9ea4a2e699b",
+    "docs/reports/checkbox-276/canvas-geometry/source-reconciliation.json": "58b2af206aab9c74011fb8fa807d11eb597e406c49d8d0d32c086d140f2047e5",
+    "examples/shadcn-parity/measure-input-text.mjs": "36c9acc085bc34eb556614b5d11ea6ad1da606d1790f3723bb515c40059f4ce8",
+    "examples/shadcn-parity/verify-checkbox-readiness.mjs": "03b6399d9df384ce50706280bf1f2ac2e934ee891fae58c1f4de2767b41dc847",
+    "examples/shadcn-parity/dist/checkbox-reference.js": "a4387c34b8bf3db110570542c440759e99815fd73bd98b05f69b62a18826786a",
+    "examples/shadcn-parity/dist/shadcn.css": "68b689eb0b408abdc88749152b6975df7a26f9d75947f0d31412e48fc7e80557"
+  },
+  "rustBuildSources": 500,
+  "rustBuildSourcesSha256": "4d0118a4938eac6e6c9fdbcd1b2ca2e8a0553b1a3f8169263475b116a0ea8176",
+  "cargoEnvironment": {
+    "CARGO_TARGET_DIR": "<worktree>/target",
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_PROFILE_RELEASE_DEBUG": "0"
+  },
+  "retainedSourcePin": "Historical evidence checks recorded source and bundle identity, screenshot hashes and geometry. Live CI tests the current checkout separately.",
+  "matrix": [
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 88.0,
+      "log": "matrix-00.log",
+      "logSha256": "ccaf70ee09cc84733c093e3f48bca456434607477f0741c11d05b6c238ed845c"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--release",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 18.17,
+      "log": "matrix-01.log",
+      "logSha256": "f857d15ebc1356c50b35e79d787f7f032ba48e17281f2ee4f73994f32fb77827"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--release",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 11.55,
+      "log": "matrix-02.log",
+      "logSha256": "3ea801c247f71806575964c86b209bd9f21a2ebea566953d3d1a212eea425634"
+    },
+    {
+      "command": [
+        "cargo",
+        "doc",
+        "--release",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--locked",
+        "--no-deps"
+      ],
+      "exitCode": 0,
+      "seconds": 6.66,
+      "log": "matrix-03.log",
+      "logSha256": "b961cdea8c0c864cb3162a441afe27ee69f0b693519cbb89dcf3dd1b634c4928"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "console-showcase",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 4.99,
+      "log": "matrix-04.log",
+      "logSha256": "b90e66607e27f5c69a5453cd8a9ea3cca35f84c4043fb8fbbc825c5bf5e9dadc"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "--release",
+        "-p",
+        "console-showcase",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 0.35,
+      "log": "matrix-05.log",
+      "logSha256": "0857f53efbf1dc7e16ad1a7a686d8ce6a7df3b54f216376fd1f93687f64850c2"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--release",
+        "-p",
+        "console-showcase",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 1.18,
+      "log": "matrix-06.log",
+      "logSha256": "ec55b33fa7e7f9220b902d84a11ca690a26622a05ab5850d090be7f99027be54"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "web-showcase",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 5.75,
+      "log": "matrix-07.log",
+      "logSha256": "cdcf6b470a47ac1efa2cf392bc3a6e20da20d8e1a105a1f5fd9101a458eea6e0"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "--release",
+        "-p",
+        "web-showcase",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 0.2,
+      "log": "matrix-08.log",
+      "logSha256": "fdf78f413ac1d33ef169d57e5f8974db9133cf0f8db386419127f1cb148a2f95"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--release",
+        "-p",
+        "web-showcase",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 3.16,
+      "log": "matrix-09.log",
+      "logSha256": "988cc15b95e9271c72edfcd27f4df1f7ab7b94603d14d02a786dac7c6e4061ed"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "native-showcase",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 9.73,
+      "log": "matrix-10.log",
+      "logSha256": "4c3fda954e674c55a07d2fdc963081737ed8c77515ba3bb70b3d5f5502c6776e"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "--release",
+        "-p",
+        "native-showcase",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 0.57,
+      "log": "matrix-11.log",
+      "logSha256": "38e1ef18bc499a076d2f9205a21331b278f4bbf76e1b6a704b6013eac9f2029f"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--release",
+        "-p",
+        "native-showcase",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 1.85,
+      "log": "matrix-12.log",
+      "logSha256": "a8f7d375208ab60c133697ca68ae82b6f1627f1ae378a328e75971d6f13fcc9e"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "--release",
+        "-p",
+        "native-showcase",
+        "--no-default-features",
+        "--features",
+        "wgpu",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 4.76,
+      "log": "matrix-13.log",
+      "logSha256": "e58a513990fa41c00cc5e543e1922bdfc06285db90b69d483b754b9362f1727e"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "native-showcase",
+        "--no-default-features",
+        "--features",
+        "wgpu",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 0.59,
+      "log": "matrix-14.log",
+      "logSha256": "54f8508e5ded7fee16fead2190661de5dec063f8c272b516c4819c949e6cda97"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui-core",
+        "--all-features",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 9.1,
+      "log": "matrix-15.log",
+      "logSha256": "fa1defc62a3030b472e7c1cfcd4766a6a5b64c66fcfad29023caecd9111fa7f6"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui-runtime",
+        "--all-features",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 0.19,
+      "log": "matrix-16.log",
+      "logSha256": "511e590f45c532158947d60b4ddbbc475e82b719d906b937015e2e158725ad3e"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui-text",
+        "--all-features",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 0.75,
+      "log": "matrix-17.log",
+      "logSha256": "b9a61080d2f182dfdc691fc72ad00c903cfa8caa085c1b4bd4a0674b735db9d5"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui-web",
+        "--all-features",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 17.98,
+      "log": "matrix-18.log",
+      "logSha256": "74ca1630cff3f4562cb5bec636ac153c793a3a0ac160adbd93cf814581fe585c"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui-console",
+        "--all-features",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 7.27,
+      "log": "matrix-19.log",
+      "logSha256": "cb648015f2507bffd9881f3e303b4cef24d1aac04a4c31432b4fb7c9ce36816a"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui-vector2d",
+        "--all-features",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 0.14,
+      "log": "matrix-20.log",
+      "logSha256": "e5a290c71069e06955f3dfa6875ba65b1e24864f4ad3aceb474019394b7bd388"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui-vector2d-wgpu",
+        "--all-features",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 0.2,
+      "log": "matrix-21.log",
+      "logSha256": "65b28ec45be34d2412130593d977cc0fee41db261b8e38c4b8f38d3e707ea912"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui-wgpu",
+        "--all-features",
+        "--no-run",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 27.8,
+      "log": "matrix-22.log",
+      "logSha256": "3f44280a1f2a6b5c1fe4a2ce541011db56450cb11a4b8abb4162697f61a4cc02"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 25.84,
+      "log": "matrix-23.log",
+      "logSha256": "7e86fadd39c4c9c8b26042dca93f973b8383033f049984e4a82750ebf5d3ed59"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--release",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 2.81,
+      "log": "matrix-24.log",
+      "logSha256": "5807a7f84361c0c3be4b2c929b35a4c3336ca20d740f253bd7c7c15f55cc224b"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui-c",
+        "--no-default-features",
+        "--features",
+        "console",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 6.68,
+      "log": "matrix-25.log",
+      "logSha256": "4020bc5f6e7fa32240add928a3554fb48ff0e524bd7203ab6c00736c68cf2b24"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui-c",
+        "--no-default-features",
+        "--features",
+        "web",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 4.5,
+      "log": "matrix-26.log",
+      "logSha256": "2721695d8dc5fb37a5f0412e1b623df4b6c13d8afa58b72985ff7ec84c3c7671"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "web",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 4.03,
+      "log": "matrix-27.log",
+      "logSha256": "118bfb5b732989b6b1e9790dba0e0ebd38032c84e3dca351cf316da59b71f068"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "console",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 1.91,
+      "log": "matrix-28.log",
+      "logSha256": "5059da3746b6eb64fd3813ba09003d8c8d81638196b7bbfee1055d9b44ae78a2"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "wgpu",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 1.86,
+      "log": "matrix-29.log",
+      "logSha256": "67d60e81a25582a014bc835556b9d26ec969696f4589bfb5c569f77756ef0fa9"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--features",
+        "wgpu,slug",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 6.78,
+      "log": "matrix-30.log",
+      "logSha256": "b7b4ec848f89465556c34592e040b1b5603bb34dc3a7ce690ab68105765aafab"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 2.51,
+      "log": "matrix-31.log",
+      "logSha256": "60ef06d597cc2b106320584841641bdf030ecbca5eeba9080d9668a3ef26ae45"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui-py",
+        "--no-default-features",
+        "--features",
+        "parity-test,console",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 9.81,
+      "log": "matrix-32.log",
+      "logSha256": "3f5b762ea349d6096e5df154cc19a459db39291b2dc58395a4e4db5616f692b9"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--release",
+        "-p",
+        "mikui-wgpu",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--no-default-features",
+        "--lib",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 1.7,
+      "log": "matrix-33.log",
+      "logSha256": "936d9a7020524327ec09127bc7af910154e8df16c68289187672b2847f6f98e7"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--release",
+        "-p",
+        "mikui-web",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--features",
+        "webgpu",
+        "--lib",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 7.05,
+      "log": "matrix-34.log",
+      "logSha256": "58a25831738bc127c23894c87ad86d5e5cf19e61adee015627cdc6be7e1d7737"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "--release",
+        "-p",
+        "web-showcase",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 6.41,
+      "log": "matrix-35.log",
+      "logSha256": "061f78ec61981593f8a62b336a13305997de6a0f4e82a19184f9709bcf1cfef6"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "mikui-web",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--features",
+        "webgpu",
+        "--no-run",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 24.9,
+      "log": "matrix-36.log",
+      "logSha256": "9bfb7764fb298ea88e73326f9b25379a6cefbff800513820aeadd1b649add92d"
+    },
+    {
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exitCode": 0,
+      "seconds": 1.89,
+      "log": "matrix-37.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--release",
+        "-p",
+        "gamepad-scroll",
+        "--features",
+        "game",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 1.25,
+      "log": "matrix-38.log",
+      "logSha256": "4d566c191632652611e90dc194ad7479c24d5490afadadead9aa358f9b983f9e"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "gamepad-scroll",
+        "--features",
+        "game",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 5.45,
+      "log": "matrix-39.log",
+      "logSha256": "70bd32fc20dffd1182f6f2ae117d1e91105153d89ac77943c6ecd50c94789e2d"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--release",
+        "-p",
+        "host-embed-bevy",
+        "--features",
+        "bevy",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 2.81,
+      "log": "matrix-40.log",
+      "logSha256": "8d2ec80d1cc0b0620baf454aa0d6389f73d9512f26118021dc6c6db8d40915e0"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "--release",
+        "-p",
+        "host-embed-bevy",
+        "--features",
+        "bevy",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 10.86,
+      "log": "matrix-41.log",
+      "logSha256": "ae95a303f9fc7a3a27144b0ee4cefb9e329da1ef7f5a27596ea8f4c64714e4f5"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "-p",
+        "host-embed-bevy",
+        "--features",
+        "bevy",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 2.82,
+      "log": "matrix-42.log",
+      "logSha256": "bd8f7494fcddac2fb863494872f253b160fcb2bb3202db653e0c2ae943df8f0d"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--release",
+        "-p",
+        "mikui-web",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 4.72,
+      "log": "matrix-43.log",
+      "logSha256": "53a2a48d6d8116daabc197491660b20e01fe4306edf1860c8f78a74aa8a2fe18"
+    }
+  ],
+  "workspaceTests": {
+    "passed": 3360,
+    "failed": 0,
+    "ignored": 13
+  },
+  "additionalChecks": [
+    {
+      "command": [
+        "bash",
+        "<ignored release bundle script; cargo build --release --locked for DOM and webgpu-canvas; wasm-bindgen 0.2.130>"
+      ],
+      "exitCode": 0,
+      "log": "bundle.log",
+      "logSha256": "bd368cdf0142ec7356ecae2732dce2f7f8d39eed12800ab842112f6c850924af"
+    },
+    {
+      "command": [
+        "node",
+        "<existing locked Tailwind CLI>",
+        "-i",
+        "examples/shadcn-parity/shadcn-source.css",
+        "-o",
+        "examples/shadcn-parity/dist/shadcn.css",
+        "--minify"
+      ],
+      "exitCode": 0,
+      "log": "css.log",
+      "logSha256": "6b4a695f8d9ef7fe21ffff5ec67bed54ee72f25edbf00b9be726c84c83cc487c"
+    },
+    {
+      "command": [
+        "<existing locked esbuild>",
+        "examples/shadcn-parity/reference/checkbox-entry.tsx",
+        "--bundle",
+        "--format=esm"
+      ],
+      "exitCode": 0,
+      "log": "reference.log",
+      "logSha256": "dbcbeba3fcb475cf1c3f842edf37c7b58009935ee9cd62089a48ccb46d2fc1b8"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--release",
+        "--locked",
+        "-p",
+        "shadcn-parity",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--features",
+        "webgpu-canvas",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "log": "fixture-wasm-clippy.log",
+      "logSha256": "fe07226202ee58e7f18dcd2f8e5f5997cdde23dbdc4660a9fde6e00f16e69221"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "--locked",
+        "-p",
+        "mikui-web",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--features",
+        "webgpu",
+        "--lib"
+      ],
+      "exitCode": 0,
+      "log": "wasm-node.log",
+      "logSha256": "214ae132f5f399fd2024fd334ff5fc8243c8640b54c5baec83c18ee61ca15411"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "--locked",
+        "-p",
+        "mikui-web",
+        "--target",
+        "wasm32-unknown-unknown"
+      ],
+      "exitCode": 0,
+      "log": "wasm-browser.log",
+      "logSha256": "329bd6ae8fd350bb6b5e2e9bc1425ea5118a02178c57837cb6401f9f1bace105"
+    }
+  ],
+  "wasmNodeTests": {
+    "passed": 148,
+    "failed": 0,
+    "ignored": 0
+  },
+  "wasmChromeTests": {
+    "passed": 172,
+    "failed": 0,
+    "ignored": 2
+  },
+  "browser": {
+    "protocolVersion": "1.3",
+    "product": "HeadlessChrome/159.0.8154.59",
+    "revision": "@feb46ee808abee961e9321277b70b55697d3f8ad",
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.59 Safari/537.36",
+    "jsVersion": "15.9.128.52"
+  },
+  "browserEnvironment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "chromeExtraArgs": "--no-sandbox --single-process --in-process-gpu --enable-unsafe-webgpu --use-angle=swiftshader --use-webgpu-adapter=swiftshader --enable-features=Vulkan --disable-vulkan-surface",
+    "vulkanIcd": null
+  },
+  "browserRuns": [
+    {
+      "name": "legacy-slug",
+      "command": [
+        "node",
+        "examples/shadcn-parity/measure-checkbox.mjs"
+      ],
+      "environment": {
+        "CHECKBOX_GATE": "1",
+        "CHECKBOX_REQUIRE_GEOMETRY": "1",
+        "CHECKBOX_TEXT": "slug",
+        "CHECKBOX_GEOMETRY": "legacy",
+        "CHECKBOX_LABEL": "main 71fdcd67 reconciliation; source maps identify measured worktree",
+        "CHECKBOX_OUT": "docs/reports/checkbox-276/canvas-geometry/main-71fd/legacy-slug"
+      },
+      "exitCode": 0,
+      "seconds": 30.56,
+      "log": "legacy-slug.log",
+      "logSha256": "b0c8e0aa6d1bf0b1e6e6b63f7b43f31e944549076fa16380e5786938789b10da"
+    },
+    {
+      "name": "after-slug",
+      "command": [
+        "node",
+        "examples/shadcn-parity/measure-checkbox.mjs"
+      ],
+      "environment": {
+        "CHECKBOX_GATE": "1",
+        "CHECKBOX_REQUIRE_GEOMETRY": "1",
+        "CHECKBOX_TEXT": "slug",
+        "CHECKBOX_GEOMETRY": "measured",
+        "CHECKBOX_LABEL": "main 71fdcd67 reconciliation; source maps identify measured worktree",
+        "CHECKBOX_OUT": "docs/reports/checkbox-276/canvas-geometry/main-71fd/after-slug"
+      },
+      "exitCode": 0,
+      "seconds": 36.25,
+      "log": "after-slug.log",
+      "logSha256": "a79aa6e0c9366aacaad29292090d47c50cfbd0215b5cb614c0bfb3369d1ae382"
+    },
+    {
+      "name": "before-bitmap",
+      "command": [
+        "node",
+        "examples/shadcn-parity/measure-checkbox.mjs"
+      ],
+      "environment": {
+        "CHECKBOX_GATE": "1",
+        "CHECKBOX_REQUIRE_GEOMETRY": "1",
+        "CHECKBOX_TEXT": "bitmap",
+        "CHECKBOX_GEOMETRY": "legacy",
+        "CHECKBOX_LABEL": "main 71fdcd67 reconciliation; source maps identify measured worktree",
+        "CHECKBOX_OUT": "docs/reports/checkbox-276/canvas-geometry/main-71fd/before-bitmap"
+      },
+      "exitCode": 0,
+      "seconds": 31.81,
+      "log": "before-bitmap.log",
+      "logSha256": "b0c8e0aa6d1bf0b1e6e6b63f7b43f31e944549076fa16380e5786938789b10da"
+    },
+    {
+      "name": "after-bitmap",
+      "command": [
+        "node",
+        "examples/shadcn-parity/measure-checkbox.mjs"
+      ],
+      "environment": {
+        "CHECKBOX_GATE": "1",
+        "CHECKBOX_REQUIRE_GEOMETRY": "1",
+        "CHECKBOX_TEXT": "bitmap",
+        "CHECKBOX_GEOMETRY": "measured",
+        "CHECKBOX_LABEL": "main 71fdcd67 reconciliation; source maps identify measured worktree",
+        "CHECKBOX_OUT": "docs/reports/checkbox-276/canvas-geometry/main-71fd/after-bitmap"
+      },
+      "exitCode": 0,
+      "seconds": 43.5,
+      "log": "after-bitmap.log",
+      "logSha256": "6ce5080ec80bcde28d0e30cf0a52b14be10990492870112094ce4cdb5cc708c6"
+    },
+    {
+      "name": "offline-current",
+      "command": [
+        "node",
+        "examples/shadcn-parity/verify-checkbox-canvas.mjs"
+      ],
+      "environment": {},
+      "exitCode": 0,
+      "seconds": 0.35,
+      "log": "offline-current.log",
+      "logSha256": "ecfb2e8ca481ec9265bb6275b74b19329c42c48cb019ba2a87250279ac0dee6a"
+    },
+    {
+      "name": "offline-retained",
+      "command": [
+        "node",
+        "examples/shadcn-parity/verify-checkbox-canvas.mjs",
+        "--retained"
+      ],
+      "environment": {},
+      "exitCode": 0,
+      "seconds": 0.22,
+      "log": "offline-retained.log",
+      "logSha256": "c84bb42852a0986df82c57311338c113e13a241f69e91030d5c470a67356ff97"
+    },
+    {
+      "name": "readiness",
+      "command": [
+        "node",
+        "examples/shadcn-parity/verify-checkbox-readiness.mjs"
+      ],
+      "environment": {},
+      "exitCode": 0,
+      "seconds": 28.27,
+      "log": "readiness.log",
+      "logSha256": "f77d01d2c20868624e4dfd6b26e5831e9f71e9d7c840f42fc860b23f3848ca62"
+    },
+    {
+      "name": "capture",
+      "command": [
+        "node",
+        "examples/shadcn-parity/capture.mjs"
+      ],
+      "environment": {
+        "PARITY_CAPTURE_OUT": "target/checkbox-776-provenance/fixture-captures"
+      },
+      "exitCode": 0,
+      "seconds": 92.3,
+      "log": "capture.log",
+      "logSha256": "62c5e1720e1312438b7a0d6e16b7eb80fa1af55839e83d993c1227e50c277e6f"
+    },
+    {
+      "name": "computed-styles",
+      "command": [
+        "node",
+        "examples/shadcn-parity/compare-computed-styles.mjs"
+      ],
+      "environment": {},
+      "exitCode": 0,
+      "seconds": 4.41,
+      "log": "computed-styles.log",
+      "logSha256": "231aad4daa0de4acffb006228c61ad79a9ed5ec9dba60de2139aff08a05d48e2"
+    },
+    {
+      "name": "webgpu-smoke",
+      "command": [
+        "node",
+        "examples/shadcn-parity/webgpu-smoke.mjs"
+      ],
+      "environment": {
+        "WEBGPU_SMOKE_REAL_WAIT_MS": "60000"
+      },
+      "exitCode": 0,
+      "seconds": 113.54,
+      "log": "webgpu-smoke.log",
+      "logSha256": "708d2d50442d87b5ad8d96acfc9f24ebeabc138ad29f7251d158bbe24cb51024"
+    }
+  ],
+  "captures": {
+    "legacy-slug": {
+      "path": "main-71fd/legacy-slug/measurements.json",
+      "sha256": "6e62d6d77627b2518bc05395ea6288e1f41cc14437ef7ade2eef21d32c24369f",
+      "domWasmSha256": "8c71d3e3633e83ed8bd4dbb5e8b87ac0e4c3a969974adffe2ed3c8eaf982a7ce",
+      "canvasWasmSha256": "3a9fafe0cc6bbcbc33ea9718141a2b7bdaed3dd056ab18a5f1e63117aaa2f4f7",
+      "domVisualGate": "pass",
+      "canvasGeometryGate": "pass"
+    },
+    "after-slug": {
+      "path": "main-71fd/after-slug/measurements.json",
+      "sha256": "e7e57c1c166f482d4d449090e9d94c9b82b3f875ed05d513f354f92776493ffc",
+      "domWasmSha256": "8c71d3e3633e83ed8bd4dbb5e8b87ac0e4c3a969974adffe2ed3c8eaf982a7ce",
+      "canvasWasmSha256": "3a9fafe0cc6bbcbc33ea9718141a2b7bdaed3dd056ab18a5f1e63117aaa2f4f7",
+      "domVisualGate": "pass",
+      "canvasGeometryGate": "pass"
+    },
+    "before-bitmap": {
+      "path": "main-71fd/before-bitmap/measurements.json",
+      "sha256": "f1366ae19f77e2bb31de313df0af57c2272671514b8fb6e3d64dcd6f447df32d",
+      "domWasmSha256": "8c71d3e3633e83ed8bd4dbb5e8b87ac0e4c3a969974adffe2ed3c8eaf982a7ce",
+      "canvasWasmSha256": "3a9fafe0cc6bbcbc33ea9718141a2b7bdaed3dd056ab18a5f1e63117aaa2f4f7",
+      "domVisualGate": "pass",
+      "canvasGeometryGate": "pass"
+    },
+    "after-bitmap": {
+      "path": "main-71fd/after-bitmap/measurements.json",
+      "sha256": "bbe158d1c25141bb01b017f4d8649dfb43114bd90854c8a8b3bdca8eb53d732b",
+      "domWasmSha256": "8c71d3e3633e83ed8bd4dbb5e8b87ac0e4c3a969974adffe2ed3c8eaf982a7ce",
+      "canvasWasmSha256": "3a9fafe0cc6bbcbc33ea9718141a2b7bdaed3dd056ab18a5f1e63117aaa2f4f7",
+      "domVisualGate": "pass",
+      "canvasGeometryGate": "pass"
+    }
+  },
+  "geometryNegativeControlsPerVerifierRun": 128,
+  "additionalVerifierControls": [
+    {
+      "name": "build-source",
+      "status": "rejected",
+      "exitCode": 1,
+      "expectedAssertion": "complete measured Rust build sources",
+      "log": "control-build-source.log",
+      "logSha256": "4235a679d194a837544759aabe5ed14f44bd534f7ddde9fe45519b25999e36ca"
+    },
+    {
+      "name": "walker-source",
+      "status": "rejected",
+      "exitCode": 1,
+      "expectedAssertion": "AssertionError",
+      "log": "control-walker-source.log",
+      "logSha256": "70446e4e05c19c4125d0c2161fcbf883d76803052e5ad178a1a79de376e36016"
+    },
+    {
+      "name": "dom-threshold",
+      "status": "rejected",
+      "exitCode": 1,
+      "expectedAssertion": "retained strict DOM mean RGB error",
+      "log": "control-dom-threshold.log",
+      "logSha256": "5ebcf35d426a6c7feab46dc645d73e50ff7cd195dbac0dc4aa5da62f39ebeef2"
+    },
+    {
+      "name": "untrusted-input",
+      "status": "rejected",
+      "exitCode": 1,
+      "expectedAssertion": "AssertionError",
+      "log": "control-untrusted-input.log",
+      "logSha256": "6fcce4a3164ff5463b83268c4b39cb5724dde79d9dda80534c7dc43c20bf0100"
+    },
+    {
+      "name": "screenshot-bytes",
+      "status": "rejected",
+      "exitCode": 1,
+      "expectedAssertion": "retained screenshot hash",
+      "log": "control-screenshot-bytes.log",
+      "logSha256": "98b9052ef7a085a2935ff9218c0a33402f81de7896e72cb41c2474dfc456c424"
+    }
+  ],
+  "hygiene": [
+    {
+      "command": [
+        "node",
+        "--test",
+        "examples/shadcn-parity/compare-lib.test.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.07,
+      "log": "hygiene-00.log",
+      "logSha256": "4aa88ff7bd3df131dc4980a9bc8e8ab3925c24384b82660ed8d9e08d97cd8354"
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exitCode": 0,
+      "seconds": 0.05,
+      "log": "hygiene-01.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/audit-translucent.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-02.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/capture.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-03.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/checkbox-pixels.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-04.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/checkbox-png.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-05.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/checkbox-sources.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-06.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/compare-computed-styles.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-07.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/compare-lib.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-08.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/compare-lib.test.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-09.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/known-gaps.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-10.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/measure-button-drag.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-11.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/measure-checkbox.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-12.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/measure-focus-ring.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-13.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/measure-input-text.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-14.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/parity-targets.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-15.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/verify-checkbox-canvas.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-16.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/verify-checkbox-readiness.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-17.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/verify-color-scheme.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-18.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/webgpu-smoke.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.02,
+      "log": "hygiene-19.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "diskFreeGiB": 46.5,
+  "canvasVisualParity": "not-established",
+  "limits": [
+    "Chrome/SwiftShader software WebGPU; no native hardware GPU or Linux compositor geometry claim",
+    "Future merges changing pinned sources require new reviewed build/capture; no source-check bypass"
+  ],
+  "publicWrites": false,
+  "initialWorkflowValidation": {
+    "status": "pass",
+    "existingShellcheckFindings": 5,
+    "newFindings": 0,
+    "comparison": {
+      "baseline": [
+        {
+          "kind": "shellcheck",
+          "message": "shellcheck reported issue in this script: SC2086:info:6:26: Double quote to prevent globbing and word splitting"
+        },
+        {
+          "kind": "shellcheck",
+          "message": "shellcheck reported issue in this script: SC2086:info:6:12: Double quote to prevent globbing and word splitting"
+        },
+        {
+          "kind": "shellcheck",
+          "message": "shellcheck reported issue in this script: SC2012:info:23:8: Use find instead of ls to better handle non-alphanumeric filenames"
+        },
+        {
+          "kind": "shellcheck",
+          "message": "shellcheck reported issue in this script: SC2012:info:3:8: Use find instead of ls to better handle non-alphanumeric filenames"
+        },
+        {
+          "kind": "shellcheck",
+          "message": "shellcheck reported issue in this script: SC2086:info:6:25: Double quote to prevent globbing and word splitting"
+        }
+      ],
+      "current": [
+        {
+          "kind": "shellcheck",
+          "message": "shellcheck reported issue in this script: SC2086:info:6:26: Double quote to prevent globbing and word splitting"
+        },
+        {
+          "kind": "shellcheck",
+          "message": "shellcheck reported issue in this script: SC2086:info:6:12: Double quote to prevent globbing and word splitting"
+        },
+        {
+          "kind": "shellcheck",
+          "message": "shellcheck reported issue in this script: SC2012:info:23:8: Use find instead of ls to better handle non-alphanumeric filenames"
+        },
+        {
+          "kind": "shellcheck",
+          "message": "shellcheck reported issue in this script: SC2012:info:3:8: Use find instead of ls to better handle non-alphanumeric filenames"
+        },
+        {
+          "kind": "shellcheck",
+          "message": "shellcheck reported issue in this script: SC2086:info:6:25: Double quote to prevent globbing and word splitting"
+        }
+      ]
+    },
+    "allExistingLiveStepsByteIdentical": true,
+    "otherJobsByteIdentical": true,
+    "exactShaCheckoutAssertion": true,
+    "retainedRequired": true,
+    "rebuiltReferenceAssetsSha256": {
+      "shadcn.css": "68b689eb0b408abdc88749152b6975df7a26f9d75947f0d31412e48fc7e80557",
+      "checkbox-reference.js": "a4387c34b8bf3db110570542c440759e99815fd73bd98b05f69b62a18826786a"
+    },
+    "headToolDependencyLockSha256": {
+      "examples/web-showcase/package-lock.json": "42017056f90032b8b7f1ee7b5b9c94e0163dfa1c7fa909b0eb582d90abdbd2f6",
+      "examples/shadcn-parity/reference/package-lock.json": "976c024f0705c12971cc014f38c735966046365c19c83cf7398f2825f90c412b"
+    }
+  },
+  "initialWorkflowSha256": "7a115114326029b74abe4e2bf0886b50dace80ba217c881f87367842e76b35e2",
+  "finalVerifier": {
+    "status": "pass",
+    "workflowSha256": "e23e8e78896e15040e83eb5e89aa7dbd1a76e2354ddbcd2b87727cdfbec3b671",
+    "scriptSha256": "37013e429080b105e59a025f7788fe0ecd83f1447cf6e745e2f2f25211a1b514",
+    "isolatedHistoricalPass": true,
+    "corruptedWalkerDigestRejected": true,
+    "logSha256": {
+      "final-historical-only.log": "c84bb42852a0986df82c57311338c113e13a241f69e91030d5c470a67356ff97",
+      "final-historical-negative.log": "a905e730802ded234dccdf60d96541cf8a93c8fa75b68009a8a700248ecb5909",
+      "final-current.log": "ecfb2e8ca481ec9265bb6275b74b19329c42c48cb019ba2a87250279ac0dee6a",
+      "final-retained.log": "c84bb42852a0986df82c57311338c113e13a241f69e91030d5c470a67356ff97"
+    }
+  }
+}

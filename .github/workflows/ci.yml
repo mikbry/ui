@@ -1251,13 +1251,21 @@ jobs:
           CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu
           WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
         run: node examples/shadcn-parity/webgpu-smoke.mjs
-      - name: Checkbox pixels and trusted input in all three panes
+      - name: Checkbox live DOM pixels and trusted input in all three panes
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu
           WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
           CHECKBOX_GATE: '1'
           CHECKBOX_OUT: examples/shadcn-parity/dist/checkbox-measurements
         run: node examples/shadcn-parity/measure-checkbox.mjs
+      # Some Linux compositor paths return uniform WebGPU crops despite
+      # successful rendering/input probes. The live step reports unavailable
+      # canvas evidence explicitly and still gates DOM pixels + trusted input.
+      # Independently decode the retained real Chrome geometry screenshots,
+      # check captured identities, and reject blank/wrong-size/displaced controls.
+      # Dev CI Wasm is not claimed to be the captured release Wasm.
+      - name: Retained Checkbox screenshot geometry and negative controls
+        run: node examples/shadcn-parity/verify-checkbox-canvas.mjs --retained
 
   test-doc:
     name: test-doc
