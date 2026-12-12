@@ -43,7 +43,7 @@ use mikui_runtime::{
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{Document, Element};
+use web_sys::{Document, Element, Node};
 
 /// `window().inner_width()` fallback for #274 review round 8's Table
 /// column-width negotiation (see the `NodeKind::Table` branch below) —
@@ -920,6 +920,19 @@ fn embedding_frames(document: &Document) -> impl Iterator<Item = (Element, Docum
     })
 }
 
+fn ancestor_tree_roots(element: &Element) -> impl Iterator<Item = Node> {
+    std::iter::successors(Some(element.get_root_node()), |root| {
+        if root.node_type() != Node::DOCUMENT_FRAGMENT_NODE {
+            return None;
+        }
+        // A shadow root exposes its host even when closed or from another realm.
+        // An ordinary document fragment has no host.
+        let host = js_sys::Reflect::get(root, &JsValue::from_str("host")).ok()?;
+        host.is_object()
+            .then(|| host.unchecked_into::<Element>().get_root_node())
+    })
+}
+
 fn observe_table_frame_removal(
     table: &Element,
     document: &Document,
@@ -930,7 +943,7 @@ fn observe_table_frame_removal(
         return None;
     }
 
-    // One observer can watch every accessible embedding document. Rediscover
+    // One observer can watch the roots of every accessible embedding frame. Rediscover
     // the chain on delivery to avoid keeping ancestor windows or frames alive.
     let table = js_sys::WeakRef::new(table);
     let document = js_sys::WeakRef::new(document);
@@ -953,10 +966,11 @@ fn observe_table_frame_removal(
         .into_iter()
         .try_for_each(|(frame, embedding_document)| {
             observer.observe_with_options(&embedding_document, &options)?;
-            let embedding_root = frame.get_root_node();
-            if !embedding_root.is_same_node(Some(&embedding_document)) {
-                // Document subtree observers do not see inside a shadow root.
-                observer.observe_with_options(&embedding_root, &options)?;
+            // Subtree observers stop at shadow boundaries, so watch each enclosing root.
+            for root in ancestor_tree_roots(&frame)
+                .take_while(|root| !root.is_same_node(Some(&embedding_document)))
+            {
+                observer.observe_with_options(&root, &options)?;
             }
             Ok::<(), JsValue>(())
         });

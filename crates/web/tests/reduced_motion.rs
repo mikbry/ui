@@ -13,6 +13,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
 use web_sys::{
     Document, Element, Event, HtmlButtonElement, HtmlElement, HtmlIFrameElement, HtmlInputElement,
+    Node,
 };
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -118,16 +119,17 @@ fn reduced_motion_cancels_textarea_tabs_and_select_transitions() {
 }
 
 fn mount_iframe() -> HtmlIFrameElement {
-    mount_iframe_in(&document())
+    let doc = document();
+    mount_iframe_in(&doc, &doc.body().unwrap())
 }
 
-fn mount_iframe_in(doc: &Document) -> HtmlIFrameElement {
+fn mount_iframe_in(doc: &Document, parent: &Node) -> HtmlIFrameElement {
     // The document may belong to a different JavaScript realm.
     let iframe = doc
         .create_element("iframe")
         .unwrap()
         .unchecked_into::<HtmlIFrameElement>();
-    doc.body().unwrap().append_child(&iframe).unwrap();
+    parent.append_child(&iframe).unwrap();
     iframe
 }
 
@@ -389,6 +391,27 @@ async fn detached_iframe_documents_can_be_collected() {
         "table",
         2,
     );
+    let outer_iframe = mount_iframe();
+    let (shadow_table_doc, shadow_table) = {
+        let doc = outer_iframe.content_document().unwrap();
+        let outer_host = doc.create_element("div").unwrap();
+        doc.body().unwrap().append_child(&outer_host).unwrap();
+        let outer_root = attach_closed_shadow(&outer_host);
+        let inner_host = doc.create_element("div").unwrap();
+        outer_root.append_child(&inner_host).unwrap();
+        let inner_root = attach_closed_shadow(&inner_host);
+        let iframe = mount_iframe_in(&doc, &inner_root);
+        assert!(iframe.is_connected());
+        let refs = mounted_control_refs(
+            Mikui::new().child(Table::new().row(TableRow::new().cell(TableCell::text("Shadow")))),
+            "table",
+            &iframe.content_document().unwrap(),
+        );
+        // This mutation is visible only in the outer shadow root. Remove the
+        // inner host before the first ResizeObserver delivery.
+        inner_host.remove();
+        refs
+    };
 
     for _ in 0..5 {
         // A later task releases the keep-alive from creating or dereferencing a WeakRef.
@@ -410,12 +433,17 @@ async fn detached_iframe_documents_can_be_collected() {
             table.deref().is_none(),
             nested_table_doc.deref().is_none(),
             nested_table.deref().is_none(),
+            shadow_table_doc.deref().is_none(),
+            shadow_table.deref().is_none(),
         ];
         if all_collected.into_iter().all(|collected| collected) {
-            return;
+            break;
         }
     }
 
+    // Keep the outer iframe mounted through collection so its removal cannot
+    // trigger cleanup through the top-level document observer.
+    outer_iframe.remove();
     assert!(
         segmented_doc.deref().is_none() && button.deref().is_none(),
         "segmented select or its iframe document is still reachable"
@@ -432,6 +460,21 @@ async fn detached_iframe_documents_can_be_collected() {
         nested_table_doc.deref().is_none() && nested_table.deref().is_none(),
         "nested table or its iframe document is still reachable after removing the outer iframe"
     );
+    assert!(
+        shadow_table_doc.deref().is_none() && shadow_table.deref().is_none(),
+        "table or its iframe document is still reachable after removing the inner shadow host"
+    );
+}
+
+fn attach_closed_shadow(host: &Element) -> Node {
+    let options = js_sys::Object::new();
+    js_sys::Reflect::set(&options, &"mode".into(), &"closed".into()).unwrap();
+    let attach = js_sys::Reflect::get(host, &"attachShadow".into())
+        .unwrap()
+        .dyn_into::<js_sys::Function>()
+        .unwrap();
+    // attachShadow returns a ShadowRoot, which extends Node in every realm.
+    attach.call1(host, &options).unwrap().unchecked_into()
 }
 
 fn detached_iframe_refs(
@@ -442,23 +485,34 @@ fn detached_iframe_refs(
     let outer_iframe = mount_iframe();
     let mut doc = outer_iframe.content_document().unwrap();
     for _ in 1..iframe_depth {
-        doc = mount_iframe_in(&doc).content_document().unwrap();
+        doc = mount_iframe_in(&doc, &doc.body().unwrap())
+            .content_document()
+            .unwrap();
     }
+    let refs = mounted_control_refs(app, selector, &doc);
+    // Remove the outer iframe in the same task as mounting, before ResizeObserver can run.
+    outer_iframe.remove();
+    refs
+}
+
+fn mounted_control_refs(
+    app: Mikui,
+    selector: &str,
+    doc: &Document,
+) -> (js_sys::WeakRef<Document>, js_sys::WeakRef<Element>) {
     let (tree, _) = app.into_parts();
     let owner = Rc::new(RefCell::new(tree));
     let wrapper = render_tree(
         &owner.borrow(),
-        &doc,
+        doc,
         &WebRendererRegistry::with_defaults(),
         "",
         &owner,
     )
     .unwrap();
     doc.body().unwrap().append_child(&wrapper).unwrap();
-    let doc_ref = js_sys::WeakRef::new(&doc);
+    let doc_ref = js_sys::WeakRef::new(doc);
     let control_ref = js_sys::WeakRef::new(&wrapper.query_selector(selector).unwrap().unwrap());
-    // Remove the outer iframe in the same task as mounting, before ResizeObserver can run.
-    outer_iframe.remove();
     (doc_ref, control_ref)
 }
 
