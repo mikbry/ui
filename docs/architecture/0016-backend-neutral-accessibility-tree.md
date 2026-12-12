@@ -168,6 +168,13 @@ inventing a new one for semantics:
 
 ## Consequences
 
+2026-12-12 status: #56 is completed and its declarative bridge is present.
+`mikui_a11y::native` now supplies a dependency-free projection and guarded
+request-resolution seam. The real platform adapter, dependency promotion
+and physical screen-reader proof remain open under #605; see the
+[native evidence and vetting report](../design/native-accessibility-605.md).
+The original follow-up scope below is retained as historical context.
+
 - **Two concrete follow-up issues remain** (the `mikui-web` DOM wiring
   that used to be a third is done in this PR):
   1. A real `AccessKit`-style tree/adapter for `mikui-wgpu`/native,
