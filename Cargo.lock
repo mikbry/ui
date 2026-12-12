@@ -2479,6 +2479,7 @@ dependencies = [
  "mikui-text",
  "mikui-vector2d",
  "mikui-wgpu",
+ "png 0.17.16",
  "pollster",
  "wgpu",
  "winit",
