@@ -190,6 +190,9 @@ impl OffscreenRenderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::TEXTURE_BINDING,
+            #[cfg(all(test, feature = "gpu-tests"))]
+            view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+            #[cfg(not(all(test, feature = "gpu-tests")))]
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());

@@ -77,16 +77,19 @@ use disabled_layer::DisabledLayerCompositor;
 #[cfg(not(target_arch = "wasm32"))]
 use image::{build_image_pipeline_clip_masked, image_vertex_buffer, ImageTextures};
 #[cfg(not(target_arch = "wasm32"))]
-use shadow::{build_shadow_pipeline_clip_masked, shadow_vertex_buffer, shadow_vertices_for_range};
+use shadow::{
+    build_shadow_pipeline_clip_masked, shadow_vertex_buffer, shadow_vertices,
+    shadow_vertices_for_range,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tessellation::tessellate_primitives_with_scale;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::types::Backdrop;
 use crate::types::QuadAA;
 use crate::types::Rect;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::types::{Affine2, Backdrop};
 use crate::CornerRadii;
 use crate::GuiTriangle;
 #[cfg(not(target_arch = "wasm32"))]
@@ -477,7 +480,14 @@ enum LaneDraw {
         /// `draw_pass_segment` time alongside `clip`'s own scissor.
         mask_bind_group: wgpu::BindGroup,
     },
-    Backdrop(Backdrop, ActiveClip, ClipMask),
+    Backdrop {
+        backdrop: Backdrop,
+        clip: ActiveClip,
+        mask: ClipMask,
+        shadow: Option<Box<LaneDraw>>,
+        transform: Option<Affine2>,
+        coverage_scale_y: Option<f32>,
+    },
     /// Open an offscreen-layer-compositing scope (#558 vibrancy review
     /// round 8): see [`crate::types::Primitive::PushLayer`]. Like
     /// `Backdrop`, not a prepared GPU resource — the layer's own children
@@ -538,7 +548,7 @@ impl LaneDraw {
             | LaneDraw::Shadow { clip, .. } => *clip,
             #[cfg(feature = "slug")]
             LaneDraw::Slug(_, clip, _) => *clip,
-            LaneDraw::Backdrop(_, _, _) => {
+            LaneDraw::Backdrop { .. } => {
                 unreachable!("callers split `lane_draws` at every Backdrop boundary")
             }
             LaneDraw::PushLayer(_, _, _) | LaneDraw::PopLayer => {
@@ -1108,7 +1118,8 @@ impl Renderer {
 
         let (present_pipeline, present_bind_group_layout) = build_present_pipeline(&device, format);
         let present_sampler = create_present_sampler(&device);
-        let present_flags_buffer = create_present_flags_buffer(&device, format.is_srgb());
+        let present_flags_buffer =
+            create_present_flags_buffer(&device, format.is_srgb(), transparent);
         let present_bind_group = create_present_bind_group(
             &device,
             &present_bind_group_layout,
@@ -1723,14 +1734,52 @@ impl Renderer {
                             transform_stack.last().copied(),
                         ));
                     }
+                    let clip = clip_stack.last().copied();
+                    let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                    let active_transform = transform_stack.last();
                     for primitive in &primitives[range] {
-                        if let crate::types::Primitive::Backdrop(backdrop) = primitive {
-                            lane_draws.push(LaneDraw::Backdrop(
-                                *backdrop,
-                                clip_stack.last().copied(),
-                                mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
-                            ));
-                        }
+                        let (backdrop, shadow, transform, coverage_scale_y) = match primitive {
+                            crate::types::Primitive::Backdrop(backdrop) => {
+                                (backdrop, None, None, None)
+                            }
+                            crate::types::Primitive::BackdropWithShadow { backdrop, shadow } => {
+                                let vertices = shadow_vertices(
+                                    shadow,
+                                    scene.viewport.width,
+                                    scene.viewport.height,
+                                    device_pixel_ratio.min(device_pixel_ratio_y),
+                                    active_transform,
+                                );
+                                let draw =
+                                    shadow_vertex_buffer(&self.device, &vertices).map(|buffer| {
+                                        Box::new(LaneDraw::Shadow {
+                                            buffer,
+                                            vertex_count: vertices.len() as u32,
+                                            clip,
+                                            mask_bind_group: self.clip_mask_bind_group(
+                                                &mask,
+                                                device_pixel_ratio,
+                                                device_pixel_ratio_y,
+                                            ),
+                                        })
+                                    });
+                                (
+                                    backdrop,
+                                    draw,
+                                    active_transform.map(|t| t.affine),
+                                    Some(device_pixel_ratio_y),
+                                )
+                            }
+                            _ => unreachable!("only backdrop primitives use the backdrop lane"),
+                        };
+                        lane_draws.push(LaneDraw::Backdrop {
+                            backdrop: *backdrop,
+                            clip,
+                            mask: mask.clone(),
+                            shadow,
+                            transform,
+                            coverage_scale_y,
+                        });
                     }
                 }
                 RenderCommand::Image(_) => {
@@ -1895,34 +1944,42 @@ impl Renderer {
             };
             let mut segment_start = 0usize;
             let mut cleared = false;
-            let mut i = 0usize;
+            let mut draw_segment = |encoder: &mut wgpu::CommandEncoder, draws: &[LaneDraw]| {
+                draw_pass_segment(
+                    encoder,
+                    &ui_pass_target,
+                    &mut cleared,
+                    &self.ui_pipeline,
+                    &self.image_pipeline,
+                    &self.shadow_pipeline,
+                    #[cfg(feature = "slug")]
+                    &self.slug_adapter,
+                    draws,
+                    self.config.width,
+                    self.config.height,
+                );
+            };
+            let mut i = 0;
             while i < lane_draws.len() {
                 match &lane_draws[i] {
-                    LaneDraw::Backdrop(backdrop, clip, mask) => {
-                        draw_pass_segment(
-                            &mut encoder,
-                            &ui_pass_target,
-                            &mut cleared,
-                            &self.ui_pipeline,
-                            &self.image_pipeline,
-                            &self.shadow_pipeline,
-                            #[cfg(feature = "slug")]
-                            &self.slug_adapter,
-                            &lane_draws[segment_start..i],
-                            self.config.width,
-                            self.config.height,
-                        );
-                        // Pass 2 must draw into the same attachment the
-                        // surrounding UI segments composite into — the
-                        // live MSAA color attachment when MSAA is active,
-                        // resolving back into `intermediate_view`, never
-                        // the resolved intermediate directly (see
-                        // `backdrop::BackdropBlur`'s "Compositing back into
-                        // the live MSAA attachment" doc note —
-                        // mikui-wgpu#156). #336: a clip that has narrowed
-                        // to nothing (e.g. an inner `ScrollArea` scrolled
-                        // past an outer one's already-active clip) skips
-                        // the whole backdrop draw rather than asking
+                    LaneDraw::Backdrop {
+                        backdrop,
+                        clip,
+                        mask,
+                        shadow,
+                        transform,
+                        coverage_scale_y,
+                    } => {
+                        draw_segment(&mut encoder, &lane_draws[segment_start..i]);
+                        // Pass 2 must draw into the same attachment the surrounding
+                        // UI segments composite into — the live MSAA color
+                        // attachment when MSAA is active, resolving back into
+                        // `intermediate_view`, never the resolved intermediate
+                        // directly (see `backdrop::BackdropBlur`'s "Compositing back
+                        // into the live MSAA attachment" doc note — mikui-wgpu#156).
+                        // #336: a clip that has narrowed to nothing (e.g. an inner
+                        // `ScrollArea` scrolled past an outer one's already-active
+                        // clip) skips the whole backdrop draw rather than asking
                         // `wgpu` for a zero-size scissor rect.
                         if let Some(scissor) =
                             resolved_scissor(*clip, self.config.width, self.config.height)
@@ -1941,13 +1998,20 @@ impl Renderer {
                                     resolve_target,
                                 },
                                 backdrop,
+                                *transform,
                                 device_pixel_ratio,
+                                *coverage_scale_y,
                                 scissor,
                                 &self.clip_mask_bind_group(
                                     mask,
                                     device_pixel_ratio,
                                     device_pixel_ratio_y,
                                 ),
+                                |encoder| {
+                                    if let Some(shadow) = shadow.as_deref() {
+                                        draw_segment(encoder, std::slice::from_ref(shadow));
+                                    }
+                                },
                             );
                         }
                         i += 1;
@@ -1959,19 +2023,7 @@ impl Renderer {
                         let clip = *clip;
                         // Flush the main segment up to (not including) this
                         // marker, same as the `Backdrop` arm above.
-                        draw_pass_segment(
-                            &mut encoder,
-                            &ui_pass_target,
-                            &mut cleared,
-                            &self.ui_pipeline,
-                            &self.image_pipeline,
-                            &self.shadow_pipeline,
-                            #[cfg(feature = "slug")]
-                            &self.slug_adapter,
-                            &lane_draws[segment_start..i],
-                            self.config.width,
-                            self.config.height,
-                        );
+                        draw_segment(&mut encoder, &lane_draws[segment_start..i]);
                         // Find this `PushLayer`'s own matching `PopLayer`
                         // (#558 review round 8 never nests one layer span
                         // inside another, and never puts a `Backdrop`
@@ -2058,19 +2110,7 @@ impl Renderer {
                     _ => i += 1,
                 }
             }
-            draw_pass_segment(
-                &mut encoder,
-                &ui_pass_target,
-                &mut cleared,
-                &self.ui_pipeline,
-                &self.image_pipeline,
-                &self.shadow_pipeline,
-                #[cfg(feature = "slug")]
-                &self.slug_adapter,
-                &lane_draws[segment_start..],
-                self.config.width,
-                self.config.height,
-            );
+            draw_segment(&mut encoder, &lane_draws[segment_start..]);
         }
 
         // Present pass: encode the linear intermediate to the surface. A single
@@ -2209,7 +2249,7 @@ fn draw_pass_segment(
             LaneDraw::Slug(prepared, _, mask_bind_group) => {
                 slug_adapter.draw_clipped(&mut pass, prepared, mask_bind_group);
             }
-            LaneDraw::Backdrop(_, _, _) => {
+            LaneDraw::Backdrop { .. } => {
                 unreachable!("callers split `lane_draws` at every Backdrop boundary")
             }
             LaneDraw::PushLayer(_, _, _) | LaneDraw::PopLayer => {
@@ -3052,64 +3092,10 @@ fn pick_sample_count(color_flags: wgpu::TextureFormatFeatureFlags, preferred: u3
     }
 }
 
-/// Picks this surface's `wgpu::CompositeAlphaMode` (#558 vibrancy review
-/// Finding 2, corrected round 15 Finding 1). `alpha_modes` is whatever
-/// `wgpu::SurfaceCapabilities::alpha_modes` the real adapter/surface
-/// combination advertised — a pure function over that slice and the
-/// real negotiated `backend` (rather than taking the capabilities
-/// struct itself) so this selection is unit-testable without a real GPU.
-///
-/// `transparent = false` just takes `alpha_modes[0]` (`None` only if the
-/// slice is empty, which [`Renderer::new`]'s own caller turns into an
-/// initialization error — a real adapter always advertises at least one).
-///
-/// `transparent = true` must pick whichever mode's *real* wgpu contract
-/// matches this renderer's own shader output — `present.wgsl` passes
-/// `c.rgb`/`c.a` straight through unchanged, i.e. the intermediate is
-/// already premultiplied alpha (see [`set_clear_color`]
-/// (Renderer::set_clear_color)'s own doc: transparent pixels clear to
-/// `(0,0,0,0)`, not `(theme_rgb,0)`, specifically to keep that
-/// invariant). `wgpu::CompositeAlphaMode`'s own documented contract says
-/// `PreMultiplied` is the mode whose compositor does *no* further
-/// multiplication, expecting exactly this input — that is the correct,
-/// portable choice on every backend. **Round 15 Finding 1**: this
-/// function used to prefer `PostMultiplied` unconditionally instead,
-/// which is wrong everywhere *except* Metal — `PostMultiplied`'s real
-/// contract is the opposite (compositor multiplies non-alpha channels by
-/// alpha itself, expecting *straight*, non-premultiplied input), so a
-/// non-Metal backend that advertises it would double-multiply alpha,
-/// darkening/fading every translucent pixel quadratically (a 50%-alpha
-/// white pixel would land at 25% instead of 50%). The old choice only
-/// ever worked by accident, because wgpu-hal's Metal backend (`wgpu-hal
-/// 30.0.1`'s `src/metal/surface.rs:271`) implements `PostMultiplied` as
-/// nothing more than `CAMetalLayer.setOpaque(false)` — no actual
-/// premultiply/unpremultiply conversion — so on Metal specifically it
-/// behaves identically to `PreMultiplied`'s real contract, and Metal's
-/// own `alpha_modes` advertisement (`src/metal/adapter.rs:468-470`) is
-/// `[Opaque, PostMultiplied]`, never offering `PreMultiplied` at all (so
-/// this crate had no way to reach the correct, portable mode on the one
-/// backend vibrancy actually targets without this Metal-specific case).
-/// So: on `wgpu::Backend::Metal`, keep preferring `PostMultiplied` (the
-/// only transparency-capable mode Metal ever advertises, and the one
-/// this crate's own `effective_transparent` already treats as "real
-/// transparency achieved" there); on every other backend, prefer
-/// `PreMultiplied` instead — the mode whose real contract actually
-/// matches the shader, with no shader change needed either way. Both
-/// branches share the same "fall back to `Opaque`, never blindly
-/// `alpha_modes[0]`" shape: only if even `Opaque` isn't advertised
-/// (degenerate — every real alpha mode is something this surface
-/// declined to offer) does this fall all the way back to whatever's
-/// first. The caller ([`Renderer::new`]) is responsible for warning when
-/// that fallback actually fires.
-/// The one `wgpu::CompositeAlphaMode` whose real contract matches this
-/// renderer's already-premultiplied shader output on `backend` (#558
-/// vibrancy review round 15, advisor-caught follow-up to Finding 1):
-/// `PostMultiplied` on Metal (see [`pick_alpha_mode`]'s own doc for why
-/// that backend is the one documented exception), `PreMultiplied`
-/// everywhere else. Shared by [`pick_alpha_mode`] (what to *prefer*) and
-/// [`effective_transparent`] (what counts as *actually achieved*, not
-/// merely *picked*) so the two can never disagree about which mode a
-/// given backend's real transparency looks like.
+/// Alpha mode matching the premultiplied surface output of `present.wgsl`.
+/// Metal advertises `PostMultiplied` and uses it to set CAMetalLayer
+/// non-opaque. Core Animation still consumes premultiplied RGB. Other
+/// backends use wgpu's explicit `PreMultiplied` contract.
 #[cfg(not(target_arch = "wasm32"))]
 fn transparent_alpha_mode_for(backend: wgpu::Backend) -> wgpu::CompositeAlphaMode {
     if backend == wgpu::Backend::Metal {
@@ -3119,6 +3105,8 @@ fn transparent_alpha_mode_for(backend: wgpu::Backend) -> wgpu::CompositeAlphaMod
     }
 }
 
+/// For transparent requests, prefer the backend's matching alpha mode,
+/// then Opaque. Fall back to the first advertised mode when necessary.
 #[cfg(not(target_arch = "wasm32"))]
 fn pick_alpha_mode(
     alpha_modes: &[wgpu::CompositeAlphaMode],
@@ -3186,22 +3174,10 @@ fn effective_transparent(
 /// sRGB-*view* format (the GPU applies the linear → sRGB OETF
 /// automatically on write to such a view), falling back to `formats[0]`.
 ///
-/// `transparent = true` must avoid every sRGB-view format instead:
-/// `present.wgsl`'s `fs_present` needs to un-premultiply the shared
-/// intermediate's premultiplied alpha, apply the OETF to the recovered
-/// straight color, and re-premultiply the *encoded* result (gamma and
-/// "multiply by alpha" don't commute — see that shader's own doc), which
-/// only a shader with full control over every step of the encode can do.
-/// A surface whose own view format triggers the GPU's automatic sRGB
-/// encode denies that control: the hardware encodes whatever linear
-/// value the shader wrote with no way to intervene before or after, so
-/// the premultiplied-alpha contract can never be made to hold in
-/// storage on such a surface. This picks the first *non*-sRGB format
-/// instead, falling back to `formats[0]` only if every advertised format
-/// happens to be sRGB (degenerate — on Metal in practice `Bgra8Unorm`
-/// and `Bgra8UnormSrgb` are both always advertised together, so this
-/// fallback is never actually exercised on the one platform vibrancy
-/// targets).
+/// Transparent surfaces prefer a non-sRGB format so the shader can write
+/// premultiplied sRGB bytes directly. With an sRGB-only surface the shader
+/// compensates for the attachment's encode. Either preference falls back
+/// to the first advertised format.
 #[cfg(not(target_arch = "wasm32"))]
 fn pick_surface_format(
     formats: &[wgpu::TextureFormat],
@@ -3234,11 +3210,10 @@ fn pick_surface_format(
 /// the destination a valid premultiplied-alpha representation from the
 /// very first clear — and, by induction, `ALPHA_BLENDING`'s own formula
 /// keeps it premultiplied through any number of further draws, which is
-/// exactly the representation `present.wgsl`'s unchanged pass-through
-/// assumes, and exactly what [`pick_alpha_mode`]'s own two
+/// the representation `present.wgsl` uses to produce premultiplied sRGB
+/// output. [`pick_alpha_mode`]'s two
 /// backend-dependent choices (`PreMultiplied` off Metal, `PostMultiplied`
-/// on it — see that function's own doc for why) both exist specifically
-/// to match, each for its own backend.
+/// on it) match that output.
 ///
 /// The opaque case (`transparent: false`) forces alpha to `1.0` exactly
 /// as `set_clear_color` always has — premultiplying by `1.0` is a no-op,
@@ -3631,23 +3606,22 @@ fn create_present_sampler(device: &wgpu::Device) -> wgpu::Sampler {
     })
 }
 
-/// The present pass encode flag as a 16-byte uniform (`encode_srgb: u32` +
-/// three `u32` pad fields, matching `present.wgsl`'s `PresentFlags`). `1` when
-/// the surface is a plain UNORM format and the shader must apply the sRGB
-/// OETF; `0` when the surface is sRGB and encodes on write. Split out from
-/// [`create_present_flags_buffer`] so `present_flags_uniform_size_matches_wgsl_layout`
-/// can check its byte length without a `wgpu::Device`.
+/// Packs present.wgsl's 16-byte uniform. The first flag selects shader-side
+/// sRGB encoding. The second enables alpha-aware encoding on sRGB attachments.
 #[cfg(not(target_arch = "wasm32"))]
-fn present_flags_bytes(surface_is_srgb: bool) -> [u32; 4] {
-    let encode_srgb: u32 = if surface_is_srgb { 0 } else { 1 };
-    [encode_srgb, 0, 0, 0]
+fn present_flags_bytes(surface_is_srgb: bool, transparent: bool) -> [u32; 4] {
+    [u32::from(!surface_is_srgb), u32::from(transparent), 0, 0]
 }
 
 /// Fixed for the surface's lifetime. See [`present_flags_bytes`] for the
 /// uniform's layout contract.
 #[cfg(not(target_arch = "wasm32"))]
-fn create_present_flags_buffer(device: &wgpu::Device, surface_is_srgb: bool) -> wgpu::Buffer {
-    let data = present_flags_bytes(surface_is_srgb);
+fn create_present_flags_buffer(
+    device: &wgpu::Device,
+    surface_is_srgb: bool,
+    transparent: bool,
+) -> wgpu::Buffer {
+    let data = present_flags_bytes(surface_is_srgb, transparent);
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("mikui-wgpu Present Flags"),
         contents: bytemuck::cast_slice(&data),
@@ -4181,9 +4155,8 @@ mod tests {
 
     #[test]
     fn pick_surface_format_falls_back_to_first_when_nothing_else_matches() {
-        // Transparent request, every advertised format is sRGB: no format
-        // can give the shader the control it needs, but this must still
-        // return *something* rather than erroring the renderer out.
+        // The present shader compensates for the attachment encode when
+        // the only advertised format is sRGB.
         let formats = [wgpu::TextureFormat::Bgra8UnormSrgb];
         assert_eq!(
             pick_surface_format(&formats, true),
@@ -5636,7 +5609,7 @@ mod tests {
             .expect("present.wgsl's types must have a valid host-shareable layout");
         let wgsl_size = layouter[flags_handle].size as usize;
 
-        let cpu_size = std::mem::size_of_val(&present_flags_bytes(true));
+        let cpu_size = std::mem::size_of_val(&present_flags_bytes(true, false));
 
         assert_eq!(
             cpu_size, wgsl_size,

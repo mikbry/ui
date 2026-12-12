@@ -148,13 +148,8 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
 // No clip test is needed here at all: `layer_tex` is a scratch target
 // cleared to transparent (`0,0,0,0`) before the children draw, so any
 // pixel the clip (or the children's own geometry) never touched is
-// already `(0,0,0,0)` — and this fragment's own composite math already
-// reduces to exactly `dst` whenever `dimmed.a == 0.0` (`out_a` becomes
-// `dst.a`, and the straight-color lerp below picks the `dst` term with
-// weight `1.0`), with no explicit case needed for it. So the real
-// backdrop shows through unmodified wherever the layer's children left
-// nothing, correctly anti-aliased, because *they* already anti-aliased
-// it — exactly once, not twice.
+// already `(0,0,0,0)`. Discard zero contribution to preserve the live
+// destination samples, including when its snapshot contains resolved MSAA.
 
 @fragment
 fn fs_composite(in: FullscreenVsOut) -> @location(0) vec4<f32> {
@@ -164,6 +159,9 @@ fn fs_composite(in: FullscreenVsOut) -> @location(0) vec4<f32> {
     // Step 2: scale the group's own already-rendered premultiplied color
     // by the opacity factor — see this file's own doc point 2.
     let dimmed = layer * params.opacity;
+    if (dimmed.a == 0.0) {
+        discard;
+    }
 
     // Step 3: composite `dimmed` over `dst`, always direct sRGB (doc point
     // 3 above) — unpremultiply both from native linear light to straight,

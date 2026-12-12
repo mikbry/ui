@@ -9,9 +9,7 @@
 //! `linear_blend_gpu`'s job — this isolates the present pass's own
 //! unpremultiply/encode/re-premultiply math) and read back what the real
 //! present pipeline (`build_present_pipeline`, `fs_present`) writes to a
-//! plain UNORM target (`encode_srgb == 1`, the branch this fix touches —
-//! the `encode_srgb == 0` branch is never reachable for a transparent
-//! surface at all, see `pick_surface_format`'s own doc).
+//! target using both linear and sRGB attachment views.
 
 use super::offscreen::OffscreenRenderer;
 use super::{
@@ -44,6 +42,14 @@ fn harness() -> OffscreenRenderer {
 /// through the real present pipeline onto `renderer`'s own target, and
 /// reads back the center pixel's RGBA bytes.
 fn present_pixel(renderer: &OffscreenRenderer, premultiplied_rgba: [u8; 4]) -> [u8; 4] {
+    present_pixel_with_format(renderer, premultiplied_rgba, renderer.format())
+}
+
+fn present_pixel_with_format(
+    renderer: &OffscreenRenderer,
+    premultiplied_rgba: [u8; 4],
+    format: wgpu::TextureFormat,
+) -> [u8; 4] {
     let device = renderer.device();
     let queue = renderer.queue();
 
@@ -88,9 +94,15 @@ fn present_pixel(renderer: &OffscreenRenderer, premultiplied_rgba: [u8; 4]) -> [
     );
     let source_view = source.create_view(&wgpu::TextureViewDescriptor::default());
 
-    let (pipeline, bind_group_layout) = build_present_pipeline(device, renderer.format());
+    let target_view = renderer
+        .texture()
+        .create_view(&wgpu::TextureViewDescriptor {
+            format: Some(format),
+            ..Default::default()
+        });
+    let (pipeline, bind_group_layout) = build_present_pipeline(device, format);
     let sampler = create_present_sampler(device);
-    let flags_buffer = create_present_flags_buffer(device, renderer.format().is_srgb());
+    let flags_buffer = create_present_flags_buffer(device, format.is_srgb(), true);
     let bind_group = create_present_bind_group(
         device,
         &bind_group_layout,
@@ -106,7 +118,7 @@ fn present_pixel(renderer: &OffscreenRenderer, premultiplied_rgba: [u8; 4]) -> [
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("present-premultiply test pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: renderer.view(),
+                view: &target_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -128,6 +140,21 @@ fn present_pixel(renderer: &OffscreenRenderer, premultiplied_rgba: [u8; 4]) -> [
     let out = renderer.read_rgba().expect("readback must succeed");
     let idx = (((H / 2) * W + W / 2) * 4) as usize;
     [out[idx], out[idx + 1], out[idx + 2], out[idx + 3]]
+}
+
+#[test]
+fn srgb_surface_stores_the_same_premultiplied_bytes_as_unorm() {
+    let renderer = harness();
+    let source = [32, 48, 64, 128];
+    let unorm = present_pixel(&renderer, source);
+    let srgb = present_pixel_with_format(&renderer, source, wgpu::TextureFormat::Rgba8UnormSrgb);
+    assert_eq!(srgb[3], 128);
+    for (actual, expected) in srgb.into_iter().zip(unorm) {
+        assert!(
+            actual.abs_diff(expected) <= 1,
+            "sRGB {srgb:?} vs UNORM {unorm:?}"
+        );
+    }
 }
 
 #[test]

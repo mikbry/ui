@@ -285,6 +285,12 @@ pub enum Primitive {
     /// `SlugGlyph`/`VectorPath` below) — glass chrome has no vector-pipeline
     /// dependency, just a dedicated GPU pass. See [`Backdrop`].
     Backdrop(Backdrop),
+    /// Sample the backdrop before drawing its own shadow, then composite
+    /// the blur over the shadow.
+    BackdropWithShadow {
+        backdrop: Backdrop,
+        shadow: Shadow,
+    },
     /// A Slug vector glyph (#66), drawn through the `mikui-vector2d-wgpu`
     /// coverage pipeline rather than tessellated to triangles. Present only
     /// under the `slug` feature — the variant *is* the scene-level seam #67's
@@ -1342,6 +1348,15 @@ impl Scene {
     }
 
     pub fn push(&mut self, primitive: Primitive) {
+        if matches!(
+            primitive,
+            Primitive::Backdrop(_) | Primitive::BackdropWithShadow { .. }
+        ) {
+            assert!(
+                !self.in_layer() || !self.in_layer_rescan(),
+                "Scene::backdrop cannot be called inside an active Scene::push_layer span"
+            );
+        }
         self.primitives.push(primitive);
     }
 
@@ -1535,13 +1550,6 @@ impl Scene {
     /// before [`Scene::push_layer`] or after [`Scene::pop_layer`]
     /// instead.
     pub fn backdrop(&mut self, backdrop: Backdrop) {
-        assert!(
-            !self.in_layer() || !self.in_layer_rescan(),
-            "Scene::backdrop cannot be called inside an active \
-             Scene::push_layer span (#558 vibrancy review round 10, \
-             Finding 2) — the layer's own offscreen scratch target has \
-             nothing of its own to sample yet"
-        );
         self.push(Primitive::Backdrop(backdrop));
     }
 
@@ -2301,6 +2309,32 @@ mod tests {
             corner_radii: CornerRadii::all(0.0),
             blur_radius: 8.0,
             tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "Scene::backdrop cannot be called inside an active")]
+    fn backdrop_with_shadow_panics_inside_an_open_layer_span() {
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        let corner_radii = CornerRadii::all(2.0);
+        scene.push_layer(rect, 0.5);
+        scene.push(Primitive::BackdropWithShadow {
+            backdrop: Backdrop {
+                rect,
+                corner_radii,
+                blur_radius: 8.0,
+                tint: Color::TRANSPARENT,
+            },
+            shadow: Shadow {
+                rect,
+                corner_radii,
+                blur_radius: 4.0,
+                spread: 0.0,
+                color: Color::rgb(0.0, 0.0, 0.0),
+                offset_x: 0.0,
+                offset_y: 1.0,
+            },
         });
     }
 

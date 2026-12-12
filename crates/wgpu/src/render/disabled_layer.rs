@@ -9,16 +9,8 @@
 //! same shape [`super::backdrop::BackdropBlur`] follows for its own pass 2
 //! (composite only; pass 1's blur has no analog here).
 //!
-//! An earlier draft of this exact mechanism (issue #533's own
-//! `disabled-border-blend-space` worktree, unmerged as of this writing)
-//! assumed the real backdrop was always fully opaque: its own composite
-//! shader read only `backdrop_tex.rgb`, discarded `backdrop_tex.a`
-//! entirely, and hardcoded the output alpha to `1.0`. That is exactly the
-//! "double-count a translucent backdrop" bug this PR's own round 7 fixed
-//! in the per-primitive `disabled_dim` path — porting it unmodified here
-//! would silently reintroduce it for every disabled control inside a
-//! vibrant window. This module instead treats `backdrop_tex`'s own alpha
-//! as real data throughout (see `disabled_layer.wgsl`'s `fs_composite`).
+//! The compositor uses the backdrop's alpha in its source-over equation
+//! so disabled controls preserve translucency on vibrant windows.
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
@@ -957,11 +949,9 @@ mod tests {
         ///   this module's real `DisabledLayerCompositor::composite` at
         ///   `DISABLED_CSS_ALPHA_FACTOR` opacity (`disabled`).
         ///
-        /// `disabled`'s boundary alpha must land on `enabled`'s own
-        /// boundary alpha times `DISABLED_CSS_ALPHA_FACTOR` — not on
-        /// `0` (old discard) and not on `enabled² × factor` (this fix's
-        /// own first, wrong attempt) — without this test ever needing to
-        /// hand-derive what the real coverage ramp's numeric value is.
+        /// A translucent destination's alpha must increase according to
+        /// source-over, using the enabled boundary alpha scaled by the
+        /// disabled opacity as the source coverage.
         #[test]
         fn composite_preserves_the_childrens_own_fractional_clip_coverage_exactly_once() {
             use crate::components::DISABLED_CSS_ALPHA_FACTOR;
@@ -1065,11 +1055,15 @@ mod tests {
             );
             host.queue().submit(Some(layer_encoder.finish()));
 
+            const BACKDROP_ALPHA: u8 = 64;
             clear_view(
                 host.device(),
                 host.queue(),
                 host.view(),
-                wgpu::Color::TRANSPARENT,
+                wgpu::Color {
+                    a: f64::from(BACKDROP_ALPHA) / 255.0,
+                    ..wgpu::Color::TRANSPARENT
+                },
             );
             let mut composite_encoder =
                 host.device()
@@ -1089,10 +1083,15 @@ mod tests {
 
             let disabled_rgba = host.read_rgba().expect("readback must succeed");
             let disabled_boundary = pixel_at(&disabled_rgba, SIZE, 1, 1)[3] as f32;
+            assert_eq!(pixel_at(&disabled_rgba, SIZE, 0, 0)[3], BACKDROP_ALPHA);
 
-            let expected = enabled_boundary as f32 * DISABLED_CSS_ALPHA_FACTOR;
-            let double_applied =
-                (enabled_boundary as f32 / 255.0).powi(2) * DISABLED_CSS_ALPHA_FACTOR * 255.0;
+            let uncovered = f32::from(255 - BACKDROP_ALPHA);
+            let coverage = f32::from(enabled_boundary) / 255.0;
+            let composite_alpha = |coverage| {
+                f32::from(BACKDROP_ALPHA) + uncovered * coverage * DISABLED_CSS_ALPHA_FACTOR
+            };
+            let expected = composite_alpha(coverage);
+            let double_applied = composite_alpha(coverage.powi(2));
             // If the sample pixel's own real coverage happened to land too
             // close to full (near `enabled_boundary == 255`), `expected`
             // and `double_applied` converge — `k` and `k²` are nearly
@@ -1111,13 +1110,9 @@ mod tests {
             );
             assert!(
                 (disabled_boundary - expected).abs() <= 3.0,
-                "the boundary pixel must land on the children's own real \
-                 coverage ({enabled_boundary}) times DISABLED_CSS_ALPHA_FACTOR \
-                 ({DISABLED_CSS_ALPHA_FACTOR}) ≈ {expected:.1} — got \
-                 {disabled_boundary} (0.0 would mean the old discard \
-                 reappeared; ≈{double_applied:.1} would mean the clip's \
-                 own coverage got applied twice, once by the children and \
-                 once again by the composite)"
+                "expected boundary alpha {expected:.1}, got {disabled_boundary}; \
+                 {BACKDROP_ALPHA} would indicate the edge was discarded and \
+                 {double_applied:.1} would indicate that coverage was applied twice"
             );
         }
     }
