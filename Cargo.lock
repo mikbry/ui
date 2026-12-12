@@ -2407,6 +2407,7 @@ dependencies = [
 name = "headless-showcase"
 version = "0.10.0"
 dependencies = [
+ "mikui-console",
  "mikui-core",
  "mikui-web",
  "mikui-wgpu",
