@@ -1221,7 +1221,9 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
             let label = if type_name == "disclosure_trigger" {
                 let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
-                std::borrow::Cow::Owned(disclosure_label(label, open))
+                std::borrow::Cow::Owned(mikui_core::components::disclosure::disclosure_label(
+                    label, open,
+                ))
             } else {
                 std::borrow::Cow::Borrowed(label)
             };
@@ -1277,16 +1279,6 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
     fn scroll_area_inset(&self) -> f32 {
         self.theme.scroll_area_container().stroke_width
     }
-}
-
-/// The exact label text a `"disclosure_trigger"` node paints/measures —
-/// shared by [`WgpuLeafMeasure::measure_custom`]'s own measuring and
-/// `bridge::builtins::DisclosureTriggerRenderer`'s painting, so the glyph
-/// prefix (derived from the *live* `open` prop, never baked into the
-/// trigger's own stored `label`) can never drift between the two.
-pub(crate) fn disclosure_label(label: &str, open: bool) -> String {
-    let glyph = if open { "v" } else { ">" };
-    format!("{glyph} {label}")
 }
 
 /// Whether a `Custom` node type floats over the flow entirely rather than

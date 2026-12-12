@@ -128,6 +128,23 @@ pub(crate) fn next_open(current: &[bool], multiple: bool, index: usize) -> Vec<b
 /// `wrapper_id` — the one shape [`super::Collapsible`] and each
 /// [`super::AccordionItem`] both lower to. Returns `(trigger_id,
 /// content_id)`.
+///
+/// Known layout limitation: the content `View` pushed here always starts
+/// with an empty/`"hidden"` class of its own — it does *not* inherit
+/// `wrapper_id`'s own gap/direction. Before round 4, every content child
+/// lowered directly as `wrapper_id`'s own flex child, so a wrapper-level
+/// `gap-*`/`flex-col` applied uniformly across `[trigger, child_1,
+/// child_2, …]`. Now that gap only applies once, between the trigger and
+/// this one content `View`; any gap *between* multiple content children
+/// is this `View`'s own (currently unset, so zero) rather than the
+/// wrapper's. Every current caller ([`super::Collapsible::child`]/
+/// [`super::AccordionItem::child`] in `examples/shadcn-parity`) passes
+/// exactly one content child, so this never shows up in practice today —
+/// flagged here rather than fixed, since fixing it means plumbing
+/// layout-only `ResolvedStyle` fields (not the author's whole class
+/// string, which would also duplicate padding/margin/background) from
+/// `wrapper_id` onto this `View`, a change to `AppTree`'s own `push_view`
+/// surface, not a one-line fix.
 pub(crate) fn push_disclosure_trigger(
     tree: &mut AppTree,
     wrapper_id: NodeId,
@@ -156,6 +173,20 @@ pub(crate) fn push_disclosure_trigger(
 
 pub fn is_disclosure_open(tree: &AppTree, id: NodeId) -> bool {
     read_disclosure_state(tree, id).is_some_and(|s| s.open)
+}
+
+/// The exact label text a `"disclosure_trigger"` node paints/measures —
+/// shared across every backend's own renderer (`mikui-wgpu`'s
+/// `WgpuLeafMeasure::measure_custom`/`DisclosureTriggerRenderer`,
+/// `mikui-web`'s `render_disclosure_trigger`/`sync_disclosure_group`) so
+/// the glyph prefix (derived from the *live* `open` prop, never baked
+/// into the trigger's own stored `label`) can never drift between
+/// measuring, painting and re-syncing. Matches the pre-round-4 `Button`
+/// trigger's own `format!("{glyph} {}", label)` exactly, so this round's
+/// rearchitecture doesn't also shift the shadcn-parity screenshots.
+pub fn disclosure_label(label: &str, open: bool) -> String {
+    let glyph = if open { "v" } else { ">" };
+    format!("{glyph} {label}")
 }
 
 /// Native/console/canvas/web entry point for every disclosure trigger

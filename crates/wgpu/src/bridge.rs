@@ -1133,7 +1133,8 @@ pub mod builtins {
     /// `Ghost`-variant `Button`, same shape as [`AlertDialogTriggerRenderer`]
     /// above — the one difference is the `>`/`v` glyph, derived from the
     /// *live* `open` prop at paint time through
-    /// `crate::walker::disclosure_label` (never baked into the stored
+    /// `mikui_core::components::disclosure::disclosure_label` (never baked
+    /// into the stored
     /// `label` itself, so a toggle that only rewrites `open` — no
     /// re-lowering — still repaints the correct glyph next frame).
     /// `WgpuApp`'s own left-click/Enter/Space handling (not this renderer)
@@ -1158,7 +1159,7 @@ pub mod builtins {
         ) -> Result<WgpuRenderOutcome, MikuiError> {
             let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
             let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
-            let label = crate::walker::disclosure_label(label, open);
+            let label = mikui_core::components::disclosure::disclosure_label(label, open);
             let disabled = props
                 .get("disabled")
                 .and_then(|v| v.as_bool())
