@@ -1,0 +1,4843 @@
+[
+  {
+    "browser": "HeadlessChrome/159.0.8154.59",
+    "evidence": [
+      {
+        "plain": false,
+        "pressed": "false",
+        "storage": null,
+        "styles": {
+          ".story": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 259,
+            "width": 240,
+            "height": 144,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(0, 0, 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 575,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 515,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 459,
+            "width": 526,
+            "height": 24,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 712,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 752,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(0, 0, 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 175,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 260,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 296,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 332,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 368,
+            "width": 229.046875,
+            "height": 33
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "",
+        "focused": "",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "fresh null",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 76
+            }
+          ],
+          "action": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": false,
+        "pressed": "false",
+        "storage": "broken",
+        "styles": {
+          ".story": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 259,
+            "width": 240,
+            "height": 144,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(0, 0, 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 575,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 515,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 459,
+            "width": 526,
+            "height": 24,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 712,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 752,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(0, 0, 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 175,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 260,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 296,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 332,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 368,
+            "width": 229.046875,
+            "height": 33
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "",
+        "focused": "",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "fresh broken",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 76
+            }
+          ],
+          "action": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": false,
+        "pressed": "false",
+        "storage": "authored",
+        "styles": {
+          ".story": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 259,
+            "width": 240,
+            "height": 144,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(0, 0, 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 575,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 515,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 459,
+            "width": 526,
+            "height": 24,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 712,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 752,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(0, 0, 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 175,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 260,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 296,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 332,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 368,
+            "width": 229.046875,
+            "height": 33
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "",
+        "focused": "",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "fresh authored",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 76
+            }
+          ],
+          "action": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "plain",
+        "styles": {
+          ".story": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 259,
+            "width": 240,
+            "height": 180,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(0, 0, 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 611,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 551,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 495,
+            "width": 526,
+            "height": 24,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 748,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 788,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(0, 0, 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 175,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 263,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 299,
+            "width": 189.171875,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 335,
+            "width": 191.515625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 371,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 407,
+            "width": 137.09375,
+            "height": 28
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "",
+        "focused": "",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "fresh plain",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 75
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "authored",
+        "styles": {
+          ".story": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 259,
+            "width": 240,
+            "height": 180,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 611,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklab(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 551,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 495,
+            "width": 526,
+            "height": 24,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 748,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 788,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 175,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 263,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 299,
+            "width": 189.171875,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 335,
+            "width": 191.515625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 371,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 407,
+            "width": 137.09375,
+            "height": 28
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "",
+        "focused": "btn btn-primary font-switch",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "peer stale storage",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 75
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "authored",
+        "styles": {
+          ".story": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 259,
+            "width": 240,
+            "height": 180,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 611,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklab(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 551,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 495,
+            "width": 526,
+            "height": 24,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 748,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 788,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 175,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 263,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 299,
+            "width": 189.171875,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 335,
+            "width": 191.515625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 371,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 407,
+            "width": 137.09375,
+            "height": 28
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "",
+        "focused": "btn btn-primary font-switch",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "denied write",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 75
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "denied",
+        "styles": {
+          ".story": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 259,
+            "width": 240,
+            "height": 180,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(0, 0, 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 611,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklab(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 551,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 495,
+            "width": 526,
+            "height": 24,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 748,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 788,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(0, 0, 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 175,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 263,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 299,
+            "width": 189.171875,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 335,
+            "width": 191.515625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 371,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 407,
+            "width": 137.09375,
+            "height": 28
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "",
+        "focused": "btn btn-primary font-switch",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "denied read",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 75
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "plain",
+        "styles": {
+          ".story": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 259,
+            "width": 240,
+            "height": 180,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 611,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 551,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 495,
+            "width": 526,
+            "height": 24,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 748,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 788,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 175,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 263,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 299,
+            "width": 189.171875,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 335,
+            "width": 191.515625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 371,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 407,
+            "width": 137.09375,
+            "height": 28
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "",
+        "focused": "dark",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "recovered reload",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 75
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": false,
+        "pressed": "false",
+        "storage": "authored",
+        "styles": {
+          ".story": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 259,
+            "width": 240,
+            "height": 144,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 575,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 515,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 459,
+            "width": 526,
+            "height": 24,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 712,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 752,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 175,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 260,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 296,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 332,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 368,
+            "width": 229.046875,
+            "height": 33
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "",
+        "focused": "btn btn-primary font-switch",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "1280-1-authored",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 76
+            }
+          ],
+          "action": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "plain",
+        "styles": {
+          ".story": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 259,
+            "width": 240,
+            "height": 180,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 611,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 551,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 495,
+            "width": 526,
+            "height": 24,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 748,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 788,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 175,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 263,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 299,
+            "width": 189.171875,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 335,
+            "width": 191.515625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 371,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 407,
+            "width": 137.09375,
+            "height": 28
+          }
+        ],
+        "field": "AVO é QOg",
+        "events": "",
+        "focused": "btn btn-primary font-switch",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "1280-1-plain",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 75
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "plain",
+        "styles": {
+          ".story": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 259,
+            "width": 240,
+            "height": 180,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 33,
+            "y": 611,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 551,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 495,
+            "width": 526,
+            "height": 24,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 748,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 788,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 175,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 263,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 299,
+            "width": 189.171875,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 335,
+            "width": 191.515625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 371,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 407,
+            "width": 137.09375,
+            "height": 28
+          }
+        ],
+        "field": "AVO é QOg",
+        "events": "",
+        "focused": "btn btn-primary font-action mikui-font-decorative",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "1280-1-plain-focus",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 75
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": false,
+        "pressed": "false",
+        "storage": "authored",
+        "styles": {
+          ".story": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 259,
+            "width": 240,
+            "height": 144,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 575,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 33,
+            "y": 515,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 459,
+            "width": 526,
+            "height": 24,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 712,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 752,
+            "width": 1248,
+            "height": 24,
+            "scrollWidth": 1248,
+            "clientWidth": 1248
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 175,
+            "width": 526,
+            "height": 44,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 260,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 296,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 332,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 368,
+            "width": 229.046875,
+            "height": 33
+          }
+        ],
+        "field": "AVO é QOg",
+        "events": "action;action;",
+        "focused": "text-field mikui-font-decorative",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "1280-1-restored",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 76
+            }
+          ],
+          "action": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": false,
+        "pressed": "false",
+        "storage": "authored",
+        "styles": {
+          ".story": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 566,
+            "width": 480,
+            "height": 288,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 1198,
+            "width": 1052,
+            "height": 88,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 1078,
+            "width": 1052,
+            "height": 88,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 966,
+            "width": 1052,
+            "height": 48,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 1472,
+            "width": 1201,
+            "height": 48,
+            "scrollWidth": 601,
+            "clientWidth": 601
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 1552,
+            "width": 1201,
+            "height": 48,
+            "scrollWidth": 601,
+            "clientWidth": 601
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 66,
+            "y": 398,
+            "width": 1052,
+            "height": 88,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 66,
+            "y": 569,
+            "width": 458.078125,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 641,
+            "width": 458.078125,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 713,
+            "width": 458.078125,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 785,
+            "width": 458.078125,
+            "height": 66
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "action;action;action;",
+        "focused": "btn btn-primary font-switch",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "2",
+        "overflow": false,
+        "label": "1280-2-authored",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 76
+            }
+          ],
+          "action": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "plain",
+        "styles": {
+          ".story": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 566,
+            "width": 480,
+            "height": 360,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 1270,
+            "width": 1052,
+            "height": 88,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 1150,
+            "width": 1052,
+            "height": 88,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 1038,
+            "width": 1052,
+            "height": 48,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 1544,
+            "width": 1201,
+            "height": 48,
+            "scrollWidth": 601,
+            "clientWidth": 601
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 1624,
+            "width": 1201,
+            "height": 48,
+            "scrollWidth": 601,
+            "clientWidth": 601
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 66,
+            "y": 398,
+            "width": 1052,
+            "height": 88,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 66,
+            "y": 574,
+            "width": 451.3125,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 646,
+            "width": 378.328125,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 718,
+            "width": 383.03125,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 790,
+            "width": 451.3125,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 862,
+            "width": 274.171875,
+            "height": 56
+          }
+        ],
+        "field": "AVO é QOg",
+        "events": "action;action;action;",
+        "focused": "btn btn-primary font-switch",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "2",
+        "overflow": false,
+        "label": "1280-2-plain",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz180000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 75
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz140000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "plain",
+        "styles": {
+          ".story": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": -103,
+            "width": 480,
+            "height": 360,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 66,
+            "y": 601,
+            "width": 1052,
+            "height": 88,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 481,
+            "width": 1052,
+            "height": 88,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 369,
+            "width": 1052,
+            "height": 48,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 875,
+            "width": 1216,
+            "height": 48,
+            "scrollWidth": 608,
+            "clientWidth": 608
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 955,
+            "width": 1216,
+            "height": 48,
+            "scrollWidth": 608,
+            "clientWidth": 608
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 66,
+            "y": -271,
+            "width": 1052,
+            "height": 88,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 66,
+            "y": -95,
+            "width": 451.3125,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": -23,
+            "width": 378.328125,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 49,
+            "width": 383.03125,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 121,
+            "width": 451.3125,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 193,
+            "width": 274.171875,
+            "height": 56
+          }
+        ],
+        "field": "AVO é QOg",
+        "events": "action;action;action;",
+        "focused": "btn btn-primary font-action mikui-font-decorative",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 669,
+        "zoom": "2",
+        "overflow": false,
+        "label": "1280-2-plain-focus",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz180000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 75
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz140000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": false,
+        "pressed": "false",
+        "storage": "authored",
+        "styles": {
+          ".story": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": -98,
+            "width": 480,
+            "height": 288,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 534,
+            "width": 1052,
+            "height": 88,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          },
+          "#font-field": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 66,
+            "y": 414,
+            "width": 1052,
+            "height": 88,
+            "scrollWidth": 500,
+            "clientWidth": 500
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 302,
+            "width": 1052,
+            "height": 48,
+            "scrollWidth": 526,
+            "clientWidth": 526
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 808,
+            "width": 1201,
+            "height": 48,
+            "scrollWidth": 601,
+            "clientWidth": 601
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 888,
+            "width": 1201,
+            "height": 48,
+            "scrollWidth": 601,
+            "clientWidth": 601
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 66,
+            "y": -266,
+            "width": 1052,
+            "height": 88,
+            "scrollWidth": 524,
+            "clientWidth": 524
+          }
+        },
+        "lines": [
+          {
+            "x": 66,
+            "y": -95,
+            "width": 458.078125,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": -23,
+            "width": 458.078125,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 49,
+            "width": 458.078125,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 121,
+            "width": 458.078125,
+            "height": 66
+          }
+        ],
+        "field": "AVO é QOg",
+        "events": "action;action;action;action;action;",
+        "focused": "text-field mikui-font-decorative",
+        "viewport": {
+          "width": 1280,
+          "height": 1050
+        },
+        "scrollY": 664,
+        "zoom": "2",
+        "overflow": false,
+        "label": "1280-2-restored",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 76
+            }
+          ],
+          "action": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": false,
+        "pressed": "false",
+        "storage": "authored",
+        "styles": {
+          ".story": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 283,
+            "width": 240,
+            "height": 144,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 599,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 292,
+            "clientWidth": 292
+          },
+          "#font-field": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 539,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 268,
+            "clientWidth": 268
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 483,
+            "width": 294,
+            "height": 24,
+            "scrollWidth": 294,
+            "clientWidth": 294
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 736,
+            "width": 328,
+            "height": 24,
+            "scrollWidth": 328,
+            "clientWidth": 328
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 776,
+            "width": 328,
+            "height": 24,
+            "scrollWidth": 328,
+            "clientWidth": 328
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 33,
+            "y": 199,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 292,
+            "clientWidth": 292
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 284,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 320,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 356,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 392,
+            "width": 229.046875,
+            "height": 33
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "action;action;action;action;action;action;",
+        "focused": "btn btn-primary font-switch",
+        "viewport": {
+          "width": 360,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "360-1-authored",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 76
+            }
+          ],
+          "action": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "plain",
+        "styles": {
+          ".story": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 283,
+            "width": 240,
+            "height": 180,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 635,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 292,
+            "clientWidth": 292
+          },
+          "#font-field": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 575,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 268,
+            "clientWidth": 268
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 519,
+            "width": 294,
+            "height": 24,
+            "scrollWidth": 294,
+            "clientWidth": 294
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 772,
+            "width": 328,
+            "height": 24,
+            "scrollWidth": 328,
+            "clientWidth": 328
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 812,
+            "width": 328,
+            "height": 24,
+            "scrollWidth": 328,
+            "clientWidth": 328
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 33,
+            "y": 199,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 292,
+            "clientWidth": 292
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 287,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 323,
+            "width": 189.171875,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 359,
+            "width": 191.515625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 395,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 431,
+            "width": 137.09375,
+            "height": 28
+          }
+        ],
+        "field": "AVO é QOg",
+        "events": "action;action;action;action;action;action;",
+        "focused": "btn btn-primary font-switch",
+        "viewport": {
+          "width": 360,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "360-1-plain",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 75
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "plain",
+        "styles": {
+          ".story": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 283,
+            "width": 240,
+            "height": 180,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 33,
+            "y": 635,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 292,
+            "clientWidth": 292
+          },
+          "#font-field": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 575,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 268,
+            "clientWidth": 268
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 519,
+            "width": 294,
+            "height": 24,
+            "scrollWidth": 294,
+            "clientWidth": 294
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 772,
+            "width": 328,
+            "height": 24,
+            "scrollWidth": 328,
+            "clientWidth": 328
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 812,
+            "width": 328,
+            "height": 24,
+            "scrollWidth": 328,
+            "clientWidth": 328
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 199,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 292,
+            "clientWidth": 292
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 287,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 323,
+            "width": 189.171875,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 359,
+            "width": 191.515625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 395,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 431,
+            "width": 137.09375,
+            "height": 28
+          }
+        ],
+        "field": "AVO é QOg",
+        "events": "action;action;action;action;action;action;",
+        "focused": "btn btn-primary font-action mikui-font-decorative",
+        "viewport": {
+          "width": 360,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "360-1-plain-focus",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 75
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": false,
+        "pressed": "false",
+        "storage": "authored",
+        "styles": {
+          ".story": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 283,
+            "width": 240,
+            "height": 144,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 599,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 292,
+            "clientWidth": 292
+          },
+          "#font-field": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 33,
+            "y": 539,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 268,
+            "clientWidth": 268
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 483,
+            "width": 294,
+            "height": 24,
+            "scrollWidth": 294,
+            "clientWidth": 294
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 736,
+            "width": 328,
+            "height": 24,
+            "scrollWidth": 328,
+            "clientWidth": 328
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 776,
+            "width": 328,
+            "height": 24,
+            "scrollWidth": 328,
+            "clientWidth": 328
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 199,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 292,
+            "clientWidth": 292
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 284,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 320,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 356,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 392,
+            "width": 229.046875,
+            "height": 33
+          }
+        ],
+        "field": "AVO é QOg",
+        "events": "action;action;action;action;action;action;action;action;",
+        "focused": "text-field mikui-font-decorative",
+        "viewport": {
+          "width": 360,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "360-1-restored",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 76
+            }
+          ],
+          "action": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": false,
+        "pressed": "false",
+        "storage": "authored",
+        "styles": {
+          ".story": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 922,
+            "width": 213,
+            "height": 864,
+            "scrollWidth": 107,
+            "clientWidth": 107
+          },
+          ".font-action": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 2226,
+            "width": 213,
+            "height": 88,
+            "scrollWidth": 105,
+            "clientWidth": 105
+          },
+          "#font-field": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 2106,
+            "width": 213,
+            "height": 88,
+            "scrollWidth": 93,
+            "clientWidth": 81
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 1898,
+            "width": 213,
+            "height": 144,
+            "scrollWidth": 107,
+            "clientWidth": 107
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 2500,
+            "width": 281,
+            "height": 48,
+            "scrollWidth": 141,
+            "clientWidth": 141
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 2580,
+            "width": 281,
+            "height": 48,
+            "scrollWidth": 141,
+            "clientWidth": 141
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 66,
+            "y": 710,
+            "width": 213,
+            "height": 132,
+            "scrollWidth": 105,
+            "clientWidth": 105
+          }
+        },
+        "lines": [
+          {
+            "x": 66,
+            "y": 925,
+            "width": 190.8125,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 997,
+            "width": 122.640625,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 1069,
+            "width": 123.796875,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 1141,
+            "width": 190.8125,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 1213,
+            "width": 122.640625,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 1285,
+            "width": 123.796875,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 1357,
+            "width": 190.8125,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 1429,
+            "width": 122.640625,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 1501,
+            "width": 123.796875,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 1573,
+            "width": 190.8125,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 1645,
+            "width": 122.640625,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 1717,
+            "width": 123.796875,
+            "height": 66
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "action;action;action;action;action;action;action;action;action;",
+        "focused": "btn btn-primary font-switch",
+        "viewport": {
+          "width": 360,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "2",
+        "overflow": false,
+        "label": "360-2-authored",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 68
+            }
+          ],
+          "action": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "plain",
+        "styles": {
+          ".story": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 671,
+            "width": 213,
+            "height": 864,
+            "scrollWidth": 107,
+            "clientWidth": 107
+          },
+          ".font-action": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 1975,
+            "width": 213,
+            "height": 132,
+            "scrollWidth": 105,
+            "clientWidth": 105
+          },
+          "#font-field": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 1855,
+            "width": 213,
+            "height": 88,
+            "scrollWidth": 100,
+            "clientWidth": 81
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 1647,
+            "width": 213,
+            "height": 144,
+            "scrollWidth": 107,
+            "clientWidth": 107
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 2293,
+            "width": 281,
+            "height": 48,
+            "scrollWidth": 141,
+            "clientWidth": 141
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 2373,
+            "width": 281,
+            "height": 48,
+            "scrollWidth": 141,
+            "clientWidth": 141
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 66,
+            "y": 459,
+            "width": 213,
+            "height": 132,
+            "scrollWidth": 105,
+            "clientWidth": 105
+          }
+        },
+        "lines": [
+          {
+            "x": 66,
+            "y": 679,
+            "width": 202.40625,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 751,
+            "width": 129.421875,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 823,
+            "width": 134.109375,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 895,
+            "width": 202.40625,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 967,
+            "width": 129.421875,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1039,
+            "width": 134.109375,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1111,
+            "width": 202.40625,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1183,
+            "width": 129.421875,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1255,
+            "width": 134.109375,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1327,
+            "width": 202.40625,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1399,
+            "width": 129.421875,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1471,
+            "width": 134.109375,
+            "height": 56
+          }
+        ],
+        "field": "AVO é QOg",
+        "events": "action;action;action;action;action;action;action;action;action;",
+        "focused": "btn btn-primary font-switch",
+        "viewport": {
+          "width": 360,
+          "height": 1050
+        },
+        "scrollY": 251,
+        "zoom": "2",
+        "overflow": false,
+        "label": "360-2-plain",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz180000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 68
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 8
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz140000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "plain",
+        "styles": {
+          ".story": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": -655,
+            "width": 228,
+            "height": 864,
+            "scrollWidth": 114,
+            "clientWidth": 114
+          },
+          ".font-action": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 66,
+            "y": 601,
+            "width": 228,
+            "height": 88,
+            "scrollWidth": 112,
+            "clientWidth": 112
+          },
+          "#font-field": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 481,
+            "width": 228,
+            "height": 88,
+            "scrollWidth": 100,
+            "clientWidth": 88
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 321,
+            "width": 228,
+            "height": 96,
+            "scrollWidth": 114,
+            "clientWidth": 114
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 875,
+            "width": 296,
+            "height": 48,
+            "scrollWidth": 148,
+            "clientWidth": 148
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 955,
+            "width": 296,
+            "height": 48,
+            "scrollWidth": 148,
+            "clientWidth": 148
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 66,
+            "y": -867,
+            "width": 228,
+            "height": 132,
+            "scrollWidth": 112,
+            "clientWidth": 112
+          }
+        },
+        "lines": [
+          {
+            "x": 66,
+            "y": -647,
+            "width": 202.40625,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": -575,
+            "width": 129.421875,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": -503,
+            "width": 134.109375,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": -431,
+            "width": 202.40625,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": -359,
+            "width": 129.421875,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": -287,
+            "width": 134.109375,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": -215,
+            "width": 202.40625,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": -143,
+            "width": 129.421875,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": -71,
+            "width": 134.109375,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1,
+            "width": 202.40625,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 73,
+            "width": 129.421875,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 145,
+            "width": 134.109375,
+            "height": 56
+          }
+        ],
+        "field": "AVO é QOg",
+        "events": "action;action;action;action;action;action;action;action;action;",
+        "focused": "btn btn-primary font-action mikui-font-decorative",
+        "viewport": {
+          "width": 360,
+          "height": 1050
+        },
+        "scrollY": 1577,
+        "zoom": "2",
+        "overflow": false,
+        "label": "360-2-plain-focus",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz180000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 68
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz140000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": false,
+        "pressed": "false",
+        "storage": "authored",
+        "styles": {
+          ".story": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": -698,
+            "width": 213,
+            "height": 864,
+            "scrollWidth": 107,
+            "clientWidth": 107
+          },
+          ".font-action": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 606,
+            "width": 213,
+            "height": 88,
+            "scrollWidth": 105,
+            "clientWidth": 105
+          },
+          "#font-field": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 66,
+            "y": 486,
+            "width": 213,
+            "height": 88,
+            "scrollWidth": 93,
+            "clientWidth": 81
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 278,
+            "width": 213,
+            "height": 144,
+            "scrollWidth": 107,
+            "clientWidth": 107
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 880,
+            "width": 281,
+            "height": 48,
+            "scrollWidth": 141,
+            "clientWidth": 141
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 960,
+            "width": 281,
+            "height": 48,
+            "scrollWidth": 141,
+            "clientWidth": 141
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 66,
+            "y": -910,
+            "width": 213,
+            "height": 132,
+            "scrollWidth": 105,
+            "clientWidth": 105
+          }
+        },
+        "lines": [
+          {
+            "x": 66,
+            "y": -695,
+            "width": 190.8125,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": -623,
+            "width": 122.640625,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": -551,
+            "width": 123.796875,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": -479,
+            "width": 190.8125,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": -407,
+            "width": 122.640625,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": -335,
+            "width": 123.796875,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": -263,
+            "width": 190.8125,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": -191,
+            "width": 122.640625,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": -119,
+            "width": 123.796875,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": -47,
+            "width": 190.8125,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 25,
+            "width": 122.640625,
+            "height": 66
+          },
+          {
+            "x": 66,
+            "y": 97,
+            "width": 123.796875,
+            "height": 66
+          }
+        ],
+        "field": "AVO é QOg",
+        "events": "action;action;action;action;action;action;action;action;action;action;action;",
+        "focused": "text-field mikui-font-decorative",
+        "viewport": {
+          "width": 360,
+          "height": 1050
+        },
+        "scrollY": 1620,
+        "zoom": "2",
+        "overflow": false,
+        "label": "360-2-restored",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 68
+            }
+          ],
+          "action": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "plain",
+        "styles": {
+          ".story": {
+            "font": "MissingBodyFace, system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 671,
+            "width": 213,
+            "height": 864,
+            "scrollWidth": 107,
+            "clientWidth": 107
+          },
+          ".font-action": {
+            "font": "MissingBodyFace, system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 1975,
+            "width": 213,
+            "height": 132,
+            "scrollWidth": 105,
+            "clientWidth": 105
+          },
+          "#font-field": {
+            "font": "MissingBodyFace, system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 1855,
+            "width": 213,
+            "height": 88,
+            "scrollWidth": 100,
+            "clientWidth": 81
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 66,
+            "y": 1647,
+            "width": 213,
+            "height": 144,
+            "scrollWidth": 107,
+            "clientWidth": 107
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 2293,
+            "width": 281,
+            "height": 48,
+            "scrollWidth": 141,
+            "clientWidth": 141
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 32,
+            "y": 2373,
+            "width": 281,
+            "height": 48,
+            "scrollWidth": 141,
+            "clientWidth": 141
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px solid rgb(0, 95, 204)",
+            "focusVisible": true,
+            "x": 66,
+            "y": 459,
+            "width": 213,
+            "height": 132,
+            "scrollWidth": 105,
+            "clientWidth": 105
+          }
+        },
+        "lines": [
+          {
+            "x": 66,
+            "y": 679,
+            "width": 202.40625,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 751,
+            "width": 129.421875,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 823,
+            "width": 134.109375,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 895,
+            "width": 202.40625,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 967,
+            "width": 129.421875,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1039,
+            "width": 134.109375,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1111,
+            "width": 202.40625,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1183,
+            "width": 129.421875,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1255,
+            "width": 134.109375,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1327,
+            "width": 202.40625,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1399,
+            "width": 129.421875,
+            "height": 56
+          },
+          {
+            "x": 66,
+            "y": 1471,
+            "width": 134.109375,
+            "height": 56
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "action;action;action;action;action;action;action;action;action;action;action;action;",
+        "focused": "btn btn-primary font-switch",
+        "viewport": {
+          "width": 360,
+          "height": 1050
+        },
+        "scrollY": 251,
+        "zoom": "2",
+        "overflow": false,
+        "label": "unavailable body face fallback",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz180000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 68
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 8
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular_wdth_opsz140000_GRAD_wght",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": true,
+        "pressed": "true",
+        "storage": "plain",
+        "styles": {
+          ".story": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 283,
+            "width": 240,
+            "height": 180,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 635,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 292,
+            "clientWidth": 292
+          },
+          "#font-field": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 575,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 268,
+            "clientWidth": 268
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 519,
+            "width": 294,
+            "height": 24,
+            "scrollWidth": 294,
+            "clientWidth": 294
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 772,
+            "width": 328,
+            "height": 24,
+            "scrollWidth": 328,
+            "clientWidth": 328
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 812,
+            "width": 328,
+            "height": 24,
+            "scrollWidth": 328,
+            "clientWidth": 328
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 199,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 292,
+            "clientWidth": 292
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 287,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 323,
+            "width": 189.171875,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 359,
+            "width": 191.515625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 395,
+            "width": 225.65625,
+            "height": 28
+          },
+          {
+            "x": 33,
+            "y": 431,
+            "width": 137.09375,
+            "height": 28
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "",
+        "focused": "dark",
+        "viewport": {
+          "width": 360,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "selected reload",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 75
+            }
+          ],
+          "action": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": ".SF NS",
+              "postScriptName": ".SFNS-Regular",
+              "isCustomFont": false,
+              "glyphCount": 9
+            }
+          ]
+        }
+      },
+      {
+        "plain": false,
+        "pressed": "false",
+        "storage": "authored",
+        "styles": {
+          ".story": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 283,
+            "width": 240,
+            "height": 144,
+            "scrollWidth": 240,
+            "clientWidth": 240
+          },
+          ".font-action": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 599,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 292,
+            "clientWidth": 292
+          },
+          "#font-field": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 539,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 268,
+            "clientWidth": 268
+          },
+          ".body-copy": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none oklch(0.145 0 0)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 483,
+            "width": 294,
+            "height": 24,
+            "scrollWidth": 294,
+            "clientWidth": 294
+          },
+          ".outside": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 736,
+            "width": 328,
+            "height": 24,
+            "scrollWidth": 328,
+            "clientWidth": 328
+          },
+          ".hud-font": {
+            "font": "\"Decorative Fixture\", serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(23, 23, 23)",
+            "focusVisible": false,
+            "x": 16,
+            "y": 776,
+            "width": 328,
+            "height": 24,
+            "scrollWidth": 328,
+            "clientWidth": 328
+          },
+          ".font-switch": {
+            "font": "system-ui, sans-serif",
+            "weight": "400",
+            "style": "normal",
+            "outline": "3px none rgb(255, 255, 255)",
+            "focusVisible": false,
+            "x": 33,
+            "y": 199,
+            "width": 294,
+            "height": 44,
+            "scrollWidth": 292,
+            "clientWidth": 292
+          }
+        },
+        "lines": [
+          {
+            "x": 33,
+            "y": 284,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 320,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 356,
+            "width": 229.046875,
+            "height": 33
+          },
+          {
+            "x": 33,
+            "y": 392,
+            "width": 229.046875,
+            "height": 33
+          }
+        ],
+        "field": "AVO QOg é",
+        "events": "",
+        "focused": "dark",
+        "viewport": {
+          "width": 360,
+          "height": 1050
+        },
+        "scrollY": 0,
+        "zoom": "1",
+        "overflow": false,
+        "label": "authored reload",
+        "paintedFonts": {
+          "story": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 76
+            }
+          ],
+          "action": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ],
+          "field": [
+            {
+              "familyName": "Mikui Serif Fixture",
+              "postScriptName": "MikuiSerifFixture-BoldItalic",
+              "isCustomFont": true,
+              "glyphCount": 9
+            }
+          ]
+        }
+      }
+    ],
+    "checks": [
+      "fresh defaults/malformed storage",
+      "multi-mount live selection",
+      "denied reads/writes and recovery",
+      "actual platform fonts",
+      "wrapping and no horizontal clipping",
+      "pointer/keyboard actions",
+      "stable focus/selection/nodes",
+      "360 and 1280 widths at 1x/2x host CSS zoom",
+      "reload both directions",
+      "missing body face fallback"
+    ]
+  },
+  {
+    "browser": "HeadlessChrome/159.0.8154.59",
+    "negativeControl": "pass",
+    "state": {
+      "plain": true,
+      "pressed": "true",
+      "storage": "plain",
+      "styles": {
+        ".story": {
+          "font": "\"Decorative Fixture\", serif",
+          "weight": "400",
+          "style": "normal",
+          "outline": "3px none oklch(0.145 0 0)",
+          "focusVisible": false,
+          "x": 33,
+          "y": 259,
+          "width": 240,
+          "height": 144,
+          "scrollWidth": 240,
+          "clientWidth": 240
+        },
+        ".font-action": {
+          "font": "\"Decorative Fixture\", serif",
+          "weight": "400",
+          "style": "normal",
+          "outline": "3px none rgb(0, 0, 0)",
+          "focusVisible": false,
+          "x": 33,
+          "y": 575,
+          "width": 526,
+          "height": 44,
+          "scrollWidth": 524,
+          "clientWidth": 524
+        },
+        "#font-field": {
+          "font": "\"Decorative Fixture\", serif",
+          "weight": "400",
+          "style": "normal",
+          "outline": "3px none oklch(0.145 0 0)",
+          "focusVisible": false,
+          "x": 33,
+          "y": 515,
+          "width": 526,
+          "height": 44,
+          "scrollWidth": 500,
+          "clientWidth": 500
+        },
+        ".body-copy": {
+          "font": "system-ui, sans-serif",
+          "weight": "400",
+          "style": "normal",
+          "outline": "3px none oklch(0.145 0 0)",
+          "focusVisible": false,
+          "x": 33,
+          "y": 459,
+          "width": 526,
+          "height": 24,
+          "scrollWidth": 526,
+          "clientWidth": 526
+        },
+        ".outside": {
+          "font": "\"Decorative Fixture\", serif",
+          "weight": "400",
+          "style": "normal",
+          "outline": "3px none rgb(23, 23, 23)",
+          "focusVisible": false,
+          "x": 16,
+          "y": 712,
+          "width": 1248,
+          "height": 24,
+          "scrollWidth": 1248,
+          "clientWidth": 1248
+        },
+        ".hud-font": {
+          "font": "\"Decorative Fixture\", serif",
+          "weight": "400",
+          "style": "normal",
+          "outline": "3px none rgb(23, 23, 23)",
+          "focusVisible": false,
+          "x": 16,
+          "y": 752,
+          "width": 1248,
+          "height": 24,
+          "scrollWidth": 1248,
+          "clientWidth": 1248
+        },
+        ".font-switch": {
+          "font": "system-ui, sans-serif",
+          "weight": "400",
+          "style": "normal",
+          "outline": "3px none rgb(0, 0, 0)",
+          "focusVisible": false,
+          "x": 33,
+          "y": 175,
+          "width": 526,
+          "height": 44,
+          "scrollWidth": 524,
+          "clientWidth": 524
+        }
+      },
+      "lines": [
+        {
+          "x": 33,
+          "y": 260,
+          "width": 229.046875,
+          "height": 33
+        },
+        {
+          "x": 33,
+          "y": 296,
+          "width": 229.046875,
+          "height": 33
+        },
+        {
+          "x": 33,
+          "y": 332,
+          "width": 229.046875,
+          "height": 33
+        },
+        {
+          "x": 33,
+          "y": 368,
+          "width": 229.046875,
+          "height": 33
+        }
+      ],
+      "field": "AVO QOg é",
+      "events": "",
+      "focused": "btn btn-primary font-switch",
+      "viewport": {
+        "width": 1280,
+        "height": 1050
+      },
+      "scrollY": 0,
+      "zoom": "1",
+      "overflow": false,
+      "label": "missing recipe",
+      "paintedFonts": {
+        "story": [
+          {
+            "familyName": "Mikui Serif Fixture",
+            "postScriptName": "MikuiSerifFixture-BoldItalic",
+            "isCustomFont": true,
+            "glyphCount": 76
+          }
+        ],
+        "action": [
+          {
+            "familyName": "Mikui Serif Fixture",
+            "postScriptName": "MikuiSerifFixture-BoldItalic",
+            "isCustomFont": true,
+            "glyphCount": 9
+          }
+        ],
+        "field": [
+          {
+            "familyName": "Mikui Serif Fixture",
+            "postScriptName": "MikuiSerifFixture-BoldItalic",
+            "isCustomFont": true,
+            "glyphCount": 9
+          }
+        ]
+      }
+    }
+  }
+]

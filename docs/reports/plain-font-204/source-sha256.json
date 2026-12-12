@@ -1,0 +1,102 @@
+[
+  {
+    "path": "crates/web/src/app.rs",
+    "sha256": "1da20b6a084bb7cd3066742bc44741f26308e10602b11fcf272810e8d14824e1",
+    "unchangedFromBase": false
+  },
+  {
+    "path": "crates/web/src/high_level.rs",
+    "sha256": "41dcdea9760c821f736fd9dbbf2c59a0bc95b9bd0fee545cb8acfb0919b20ac4",
+    "unchangedFromBase": false
+  },
+  {
+    "path": "crates/web/src/lib.rs",
+    "sha256": "f3754ae0537683d986a74be44c36d9f086ab0acb057fbac41897756a27fb0b3c",
+    "unchangedFromBase": false
+  },
+  {
+    "path": "crates/web/src/prelude.rs",
+    "sha256": "890a1030bf61be17cfcf2419448a68f13d40a57b800adfc1b3161f697bbfad8a",
+    "unchangedFromBase": false
+  },
+  {
+    "path": "crates/web/plain-font.css",
+    "sha256": "d7c51226491803f5989603a572e3c1c2c9f88088f68ced0dfa826c1666612f01",
+    "unchangedFromBase": false
+  },
+  {
+    "path": "crates/web/tests/font_mode.rs",
+    "sha256": "1743244aa239353fe9610c81ef0f66d5a008a11db823851e16e1114b8ba3af33",
+    "unchangedFromBase": false
+  },
+  {
+    "path": "examples/web-recipe-smoke/src/lib.rs",
+    "sha256": "90d57e6c49f685439b42eb9f5f8a34f7f24dbe14ed3c05a6be9a2d1d1bcc659a",
+    "unchangedFromBase": false
+  },
+  {
+    "path": "examples/web-recipe-smoke/src/plain_font.rs",
+    "sha256": "173e02a8c4324528bd9b25fbe564c3b04ff005087df7a8132638ff81650dd2f6",
+    "unchangedFromBase": false
+  },
+  {
+    "path": "examples/web-recipe-smoke/plain-font.html",
+    "sha256": "a96e6b81d342a2d97bcee927a1937ec0fe31907c241ec262d0a8304bc12ff996",
+    "unchangedFromBase": false
+  },
+  {
+    "path": "examples/web-recipe-smoke/check-plain-font.mjs",
+    "sha256": "e34e66e110edef05b358ccef841626b7cc7a36618d19564b1aca64f20c3b1ad8",
+    "unchangedFromBase": false
+  },
+  {
+    "path": "crates/text/tests/fixtures/cff/MikuiSerifFixture-BoldItalic.otf",
+    "sha256": "e3a9b969b75422853c8fe467a929be00c64389a284cf23e04cf1fe3256b7c9db",
+    "unchangedFromBase": true
+  },
+  {
+    "path": "crates/text/tests/fixtures/cff/PROVENANCE.md",
+    "sha256": "625b0af8457e37a012cc8a4cb7e60b2730a9f63bad354573da66dddf5ea5a631",
+    "unchangedFromBase": true
+  },
+  {
+    "path": "examples/shadcn-parity/tokens.css",
+    "sha256": "33f2df1615cf556e20674def313d330936c8dc43710861fc9739d0cd689bbcd1",
+    "unchangedFromBase": true
+  },
+  {
+    "path": "examples/shadcn-parity/src/lib.rs",
+    "sha256": "fba330dc962682509c289e4ac041c094754525773532f844921d8c35e1fa6bfb",
+    "unchangedFromBase": true
+  },
+  {
+    "path": "crates/web/src/canvas.rs",
+    "sha256": "09b1a4039449f4f3c30bee7de5fe80874b85a016f709d5f38b6e139a74d6b28a",
+    "unchangedFromBase": true
+  },
+  {
+    "path": "crates/web/src/live_update.rs",
+    "sha256": "ac41a440fdd02ee587ed5d91a2e6a656969daab4b52d59606bb2a6e8bd5a7f2e",
+    "unchangedFromBase": true
+  },
+  {
+    "path": "crates/hud/src/lib.rs",
+    "sha256": "e977a556cb29dd63572a8ee28b34b9d639486c6e20070c552c7f15f4aa710827",
+    "unchangedFromBase": true
+  },
+  {
+    "path": "examples/web-recipe-smoke/src/worker_ingress.rs",
+    "sha256": "d60fd069e38f87e111a8197a539b4218ccc1170ce181a50e1c51afe5a127030b",
+    "unchangedFromBase": true
+  },
+  {
+    "path": "Cargo.toml",
+    "sha256": "2fb7955a048145897b9065ec28b00e489d7eb9ffcc989f94794b27d44869b1f9",
+    "unchangedFromBase": true
+  },
+  {
+    "path": "Cargo.lock",
+    "sha256": "8006623b63c8d51910997241e97574197d1f63e1ebb2a0bea14c0c3e9df25df9",
+    "unchangedFromBase": true
+  }
+]

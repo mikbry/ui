@@ -3,7 +3,9 @@
 Later implementation: the [selectable DOM contrast palette report](../reports/contrast-204/README.md)
 advances the palette row after #707/#729 using `WebApp` and an opt-in CSS recipe.
 The audit below is the historical #707 baseline, not the current implementation
-status of that row. Native attachment, plain-font selection and hardware
+status of that row. The [opt-in DOM plain-font report](../reports/plain-font-204/README.md)
+adds a persisted, reversible decorative-to-body font case after #750.
+Native attachment, native plain-font selection and hardware
 screen-reader acceptance remain open; the DOM result does not close #204.
 
 ## Decision and baseline
