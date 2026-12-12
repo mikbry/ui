@@ -1,0 +1,74 @@
+PASS fmt
+PASS workspace-test
+PASS workspace-doc-test
+PASS workspace-build
+PASS workspace-clippy
+PASS workspace-doc
+PASS console-showcase-test
+PASS console-showcase-build
+PASS console-showcase-clippy
+PASS web-showcase-test
+PASS web-showcase-build
+PASS web-showcase-clippy
+PASS native-showcase-test
+PASS native-showcase-build
+PASS native-showcase-clippy
+PASS mikui-py-test
+PASS mikui-py-build
+PASS mikui-py-clippy
+PASS mikui-core-features-test
+PASS mikui-core-features-build
+PASS mikui-core-features-clippy
+PASS mikui-runtime-features-test
+PASS mikui-runtime-features-build
+PASS mikui-runtime-features-clippy
+PASS mikui-text-features-test
+PASS mikui-text-features-build
+PASS mikui-text-features-clippy
+PASS mikui-web-features-test
+PASS mikui-web-features-build
+PASS mikui-web-features-clippy
+PASS mikui-console-features-test
+PASS mikui-console-features-build
+PASS mikui-console-features-clippy
+PASS mikui-vector2d-features-test
+PASS mikui-vector2d-features-build
+PASS mikui-vector2d-features-clippy
+PASS mikui-vector2d-wgpu-features-test
+PASS mikui-vector2d-wgpu-features-build
+PASS mikui-vector2d-wgpu-features-clippy
+PASS wgpu-bitmap-test
+PASS wgpu-bitmap-build
+PASS wgpu-bitmap-clippy
+PASS wgpu-features-compile
+PASS bridge-web-test
+PASS bridge-web-build
+PASS bridge-web-clippy
+PASS bridge-console-test
+PASS bridge-console-build
+PASS bridge-console-clippy
+PASS bridge-wgpu-test
+PASS bridge-wgpu-build
+PASS bridge-wgpu-clippy
+PASS bridge-none-test
+PASS bridge-none-build
+PASS bridge-none-clippy
+PASS c-web-test
+PASS c-web-build
+PASS c-web-clippy
+PASS c-console-test
+PASS c-console-build
+PASS c-console-clippy
+PASS python-embedded
+PASS host-bitmap-test
+PASS host-bitmap-build
+PASS host-bitmap-clippy
+PASS Intel native all-target tests under Rosetta
+PASS probe Linux unsupported-entry compile
+PASS probe Wasm unsupported-entry compile
+PASS arm64 and Intel standard-library-only FFI module metadata compiles
+PASS final Intel probe build and strict all-target Clippy
+PASS arm64 interactive first-frame/window-capture and repeated teardown
+PASS Intel Rosetta first-frame and repeated teardown
+LIMIT Retina requirement failed: both available screens report scale 1
+LIMIT physical Intel and older macOS unavailable

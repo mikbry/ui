@@ -225,7 +225,7 @@ conformance until its protocol adapter passes the proof.
 | --- | --- | --- |
 | G0: design review | Agree lifecycle, safe handle leases, session boundary and platform capability behavior; reconcile ongoing changes | Proposed here |
 | G1: dependency/ABI | Standalone native window/input graph contains no `objc2` on arm64 and Intel; audited selector ledger and architecture tests | Existing menu/tray graph checked; new backend pending |
-| G2: isolated prototype | Small opt-in WGPU window using this interface and borrowed-device renderer; owned-loop and host-loop modes; explicit teardown | Pending; no prototype added in this pass |
+| G2: isolated prototype | Small opt-in WGPU window using this interface and borrowed-device renderer; owned-loop and host-loop modes; explicit teardown | Partial: standalone first-frame/surface lease proof below; host-loop and renderer embedding pending |
 | G3: physical macOS | Matrix below on unlocked Apple Silicon and Intel hardware, oldest supported deployment OS and current OS | Pending |
 | G4: session fence | Deterministic queued-batch tests plus real Wayland compositor/input-method trace | Pending |
 | G5: migration | Adapter parity on macOS/Windows/X11/Wayland, host embedding, documented rollout/rollback; review before changing defaults | Pending |
@@ -444,3 +444,40 @@ does not establish interactive Retina, tracking-mode, text, attached-host or GPU
 behavior. Windows execution was not performed. No browser or rendering feature
 gate is affected by this diagnostic-only change; native host tests and the
 unsupported-platform cross-checks do not claim real-browser coverage.
+
+## Contained AppKit surface attachment after #710/#718/#730
+
+The standalone [AppKit surface probe](../../examples/appkit-surface-probe/README.md)
+adds a real thin-FFI-owned NSWindow, an attached rendering child and a scoped
+raw-handle surface adapter. The native host module has only standard-library
+imports; the executable owns WGPU directly and does not use or change the
+shared renderer. Production backend routing and the native library API stay
+unchanged. No native input or text implementation is added.
+
+This slice verifies one first-frame submission/presentation per attachment.
+It compares logical bounds and `convertRectToBacking:` with the measured
+window backing scale, configured CAMetalLayer drawable size/contents scale
+and actual acquired texture extent. The surface adapter's borrow prevents
+the rendering child and its host from ending before the surface; a
+main-thread marker prevents moving the adapter to another thread. Three
+attach/present/detach cycles check surface-before-child-before-window
+teardown and preservation of the host content view, child count, delegates,
+menu and activation policy. Only initial standalone launch chooses policy.
+
+The window deliberately has fixed dimensions. The bounded native event pump
+keeps it interactive during observation, with no scheduler/quiescence claim.
+Arbitrary external host loops, dynamic resize/redraw, display/backing
+transitions, minimize/restore, text sessions and migration remain pending.
+This advances G2's surface lifetime/first-frame portion; it does not complete
+G2–G5 or justify changing production routing.
+
+The [surface verification record](../reports/appkit-surface-676/README.md)
+contains arm64 window-only captures and runtime transcripts. On Apple M4
+Max/macOS 15.7.3, all three first frames and teardown cycles passed at the
+session's actual scale 1. Both available screens reported scale 1;
+`--require-retina` failed explicitly. Live Retina acceptance remains open.
+The final Intel-architecture probe built, passed strict Clippy and completed
+all three cycles under Rosetta (`sysctl.proc_translated = 1`); physical Intel
+and older macOS remain untested. Workspace tests/build/strict Clippy with
+separated showcases, Python and the recorded compatible feature combinations
+passed. No commits or remote mutations were made.

@@ -1,0 +1,324 @@
+//! Private main-thread host and scoped child lease. Public SDK signatures;
+//! no GPU dependency or production window/input API.
+
+use std::ffi::{c_char, c_void, CStr};
+use std::marker::PhantomData;
+use std::ptr::{self, NonNull};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+type Id = *mut c_void;
+type Sel = *const c_void;
+#[cfg(target_arch = "aarch64")]
+type Bool = bool;
+#[cfg(target_arch = "x86_64")]
+type Bool = i8;
+fn boolean(value: bool) -> Bool {
+    value as Bool
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Point {
+    x: f64,
+    y: f64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Size {
+    pub width: f64,
+    pub height: f64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Rect {
+    origin: Point,
+    size: Size,
+}
+#[link(name = "AppKit", kind = "framework")]
+extern "C" {
+    static NSDefaultRunLoopMode: Id;
+}
+#[link(name = "QuartzCore", kind = "framework")]
+extern "C" {}
+#[link(name = "objc")]
+extern "C" {
+    fn objc_getClass(name: *const c_char) -> Id;
+    fn sel_registerName(name: *const c_char) -> Sel;
+    fn objc_msgSend();
+    #[cfg(target_arch = "x86_64")]
+    fn objc_msgSend_stret();
+    fn objc_autoreleasePoolPush() -> Id;
+    fn objc_autoreleasePoolPop(pool: Id);
+}
+extern "C" {
+    fn pthread_main_np() -> i32;
+}
+
+// Monomorphic sends only; 32-byte NSRect returns use Intel's stret entry.
+unsafe fn send0<R>(object: Id, name: &CStr) -> R {
+    let call: unsafe extern "C" fn(Id, Sel) -> R = std::mem::transmute(objc_msgSend as *const ());
+    call(object, sel_registerName(name.as_ptr()))
+}
+unsafe fn send1<A, R>(object: Id, name: &CStr, arg: A) -> R {
+    let call: unsafe extern "C" fn(Id, Sel, A) -> R =
+        std::mem::transmute(objc_msgSend as *const ());
+    call(object, sel_registerName(name.as_ptr()), arg)
+}
+unsafe fn class(name: &CStr) -> Id {
+    let result = objc_getClass(name.as_ptr());
+    assert!(!result.is_null(), "missing class {name:?}");
+    result
+}
+unsafe fn rect(object: Id, name: &CStr) -> Rect {
+    #[cfg(target_arch = "aarch64")]
+    {
+        send0(object, name)
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut result = Rect::default();
+        let call: unsafe extern "C" fn(*mut Rect, Id, Sel) =
+            std::mem::transmute(objc_msgSend_stret as *const ());
+        call(&mut result, object, sel_registerName(name.as_ptr()));
+        result
+    }
+}
+unsafe fn backing_rect(view: Id, value: Rect) -> Rect {
+    let selector = sel_registerName(c"convertRectToBacking:".as_ptr());
+    #[cfg(target_arch = "aarch64")]
+    {
+        let call: unsafe extern "C" fn(Id, Sel, Rect) -> Rect =
+            std::mem::transmute(objc_msgSend as *const ());
+        call(view, selector, value)
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut result = Rect::default();
+        let call: unsafe extern "C" fn(*mut Rect, Id, Sel, Rect) =
+            std::mem::transmute(objc_msgSend_stret as *const ());
+        call(&mut result, view, selector, value);
+        result
+    }
+}
+
+pub(super) struct MainThread(PhantomData<Rc<()>>);
+impl MainThread {
+    pub fn acquire() -> Self {
+        assert_ne!(unsafe { pthread_main_np() }, 0, "AppKit needs main thread");
+        Self(PhantomData)
+    }
+}
+pub(super) struct Pool<'a>(Id, PhantomData<&'a MainThread>);
+impl<'a> Pool<'a> {
+    pub fn new(_: &'a MainThread) -> Self {
+        Self(unsafe { objc_autoreleasePoolPush() }, PhantomData)
+    }
+}
+impl Drop for Pool<'_> {
+    fn drop(&mut self) {
+        unsafe { objc_autoreleasePoolPop(self.0) }
+    }
+}
+
+pub(super) struct Host<'a> {
+    app: Id,
+    window: Id,
+    main: &'a MainThread,
+}
+#[derive(Debug, PartialEq)]
+pub(super) struct HostState {
+    delegate: Id,
+    window_delegate: Id,
+    menu: Id,
+    content: Id,
+    children: usize,
+    policy: isize,
+}
+impl<'a> Host<'a> {
+    // This executable owns process launch policy and this window only.
+    pub fn new(main: &'a MainThread, require_retina: bool) -> Self {
+        unsafe {
+            let app: Id = send0(class(c"NSApplication"), c"sharedApplication");
+            assert!(!app.is_null());
+            assert!(send1::<_, Bool>(app, c"setActivationPolicy:", 0_isize) != boolean(false));
+            send0::<()>(app, c"finishLaunching");
+            // Select a real Retina screen when requested; never force a
+            // synthetic scale onto a window on a scale-1 display.
+            let screens: Id = send0(class(c"NSScreen"), c"screens");
+            assert!(!screens.is_null());
+            let mut retina_origin = None;
+            for index in 0..send0::<usize>(screens, c"count") {
+                let screen: Id = send1(screens, c"objectAtIndex:", index);
+                assert!(!screen.is_null());
+                let scale: f64 = send0(screen, c"backingScaleFactor");
+                let visible = rect(screen, c"visibleFrame");
+                println!("surface_probe screen {index}: scale={scale} visible={visible:?}");
+                if scale > 1.0 && retina_origin.is_none() {
+                    retina_origin = Some(Point {
+                        x: visible.origin.x + 80.0,
+                        y: visible.origin.y + 80.0,
+                    });
+                }
+            }
+            let allocated: Id = send0(class(c"NSWindow"), c"alloc");
+            assert!(!allocated.is_null());
+            let init: unsafe extern "C" fn(Id, Sel, Rect, usize, usize, Bool) -> Id =
+                std::mem::transmute(objc_msgSend as *const ());
+            let window = init(
+                allocated,
+                sel_registerName(c"initWithContentRect:styleMask:backing:defer:".as_ptr()),
+                Rect {
+                    origin: Point { x: 120.0, y: 120.0 },
+                    size: Size {
+                        width: 513.0,
+                        height: 317.0,
+                    },
+                },
+                1 | 2 | 4,
+                2,
+                boolean(false),
+            );
+            assert!(!window.is_null());
+            send1::<_, ()>(window, c"setReleasedWhenClosed:", boolean(false));
+            if require_retina {
+                if let Some(origin) = retina_origin {
+                    send1::<_, ()>(window, c"setFrameOrigin:", origin);
+                }
+            }
+            let title: Id = send1(
+                class(c"NSString"),
+                c"stringWithUTF8String:",
+                c"Mikui AppKit surface probe".as_ptr(),
+            );
+            assert!(!title.is_null());
+            send1::<_, ()>(window, c"setTitle:", title);
+            send1::<_, ()>(window, c"makeKeyAndOrderFront:", ptr::null_mut::<c_void>());
+            send1::<_, ()>(app, c"activateIgnoringOtherApps:", boolean(true));
+            println!(
+                "surface_probe host windowNumber={}",
+                send0::<isize>(window, c"windowNumber")
+            );
+            Self { app, window, main }
+        }
+    }
+    pub fn state(&self) -> HostState {
+        unsafe {
+            let content: Id = send0(self.window, c"contentView");
+            assert!(!content.is_null());
+            let children: Id = send0(content, c"subviews");
+            HostState {
+                delegate: send0(self.app, c"delegate"),
+                window_delegate: send0(self.window, c"delegate"),
+                menu: send0(self.app, c"mainMenu"),
+                content,
+                children: send0(children, c"count"),
+                policy: send0(self.app, c"activationPolicy"),
+            }
+        }
+    }
+    // Bounded diagnostic event pump, not a production scheduler or run-loop
+    // acceptance claim. Dispatch native events once, never interpret text.
+    pub fn pump(&self, duration: Duration) {
+        let deadline = Instant::now() + duration;
+        while Instant::now() < deadline {
+            let _pool = Pool::new(self.main);
+            unsafe {
+                let date: Id = send1(class(c"NSDate"), c"dateWithTimeIntervalSinceNow:", 0.02_f64);
+                let next: unsafe extern "C" fn(Id, Sel, usize, Id, Id, Bool) -> Id =
+                    std::mem::transmute(objc_msgSend as *const ());
+                let event = next(
+                    self.app,
+                    sel_registerName(c"nextEventMatchingMask:untilDate:inMode:dequeue:".as_ptr()),
+                    usize::MAX,
+                    date,
+                    NSDefaultRunLoopMode,
+                    boolean(true),
+                );
+                if !event.is_null() {
+                    send1::<_, ()>(self.app, c"sendEvent:", event);
+                }
+                send0::<()>(self.app, c"updateWindows");
+            }
+        }
+    }
+}
+impl Drop for Host<'_> {
+    fn drop(&mut self) {
+        unsafe {
+            send1::<_, ()>(self.window, c"orderOut:", ptr::null_mut::<c_void>());
+            send0::<()>(self.window, c"close");
+            send0::<()>(self.window, c"release");
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct Metrics {
+    pub logical: Size,
+    pub backing: Size,
+    pub scale: f64,
+}
+pub(super) struct Child<'host, 'main> {
+    view: Id,
+    host: &'host Host<'main>,
+}
+impl<'host, 'main> Child<'host, 'main> {
+    pub fn attach(host: &'host Host<'main>) -> Self {
+        unsafe {
+            let parent: Id = send0(host.window, c"contentView");
+            assert!(!parent.is_null());
+            let allocated: Id = send0(class(c"NSView"), c"alloc");
+            assert!(!allocated.is_null());
+            let view: Id = send1(allocated, c"initWithFrame:", rect(parent, c"bounds"));
+            assert!(!view.is_null());
+            send1::<_, ()>(parent, c"addSubview:", view);
+            let child = Self { view, host };
+            // Supply a root CAMetalLayer so the surface adapter uses this
+            // layer directly. The view retains it; release our allocation.
+            let layer: Id = send0(class(c"CAMetalLayer"), c"new");
+            assert!(!layer.is_null());
+            send1::<_, ()>(layer, c"setContentsScale:", child.metrics().scale);
+            send1::<_, ()>(view, c"setLayer:", layer);
+            send1::<_, ()>(view, c"setWantsLayer:", boolean(true));
+            send0::<()>(layer, c"release");
+            assert_eq!(send0::<Id>(view, c"window"), host.window);
+            child
+        }
+    }
+    // Caller borrows this main-thread lease for the complete surface lifetime.
+    pub fn raw_view(&self) -> NonNull<c_void> {
+        NonNull::new(self.view).unwrap()
+    }
+    pub fn metrics(&self) -> Metrics {
+        unsafe {
+            let bounds = rect(self.view, c"bounds");
+            Metrics {
+                logical: bounds.size,
+                backing: backing_rect(self.view, bounds).size,
+                scale: send0(self.host.window, c"backingScaleFactor"),
+            }
+        }
+    }
+    pub fn layer_metrics(&self) -> (Size, f64) {
+        unsafe {
+            let layer: Id = send0(self.view, c"layer");
+            assert!(!layer.is_null());
+            assert!(
+                send1::<_, Bool>(layer, c"isKindOfClass:", class(c"CAMetalLayer"))
+                    != boolean(false)
+            );
+            (
+                send0(layer, c"drawableSize"),
+                send0(layer, c"contentsScale"),
+            )
+        }
+    }
+}
+impl Drop for Child<'_, '_> {
+    fn drop(&mut self) {
+        unsafe {
+            send0::<()>(self.view, c"removeFromSuperview");
+            send0::<()>(self.view, c"release");
+        }
+    }
+}
