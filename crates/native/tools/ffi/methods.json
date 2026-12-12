@@ -1,0 +1,18 @@
+[
+  {"name":"MenuInit", "class":"NSMenu", "kind":"-", "selector":"initWithTitle:"},
+  {"name":"MenuItemInit", "class":"NSMenuItem", "kind":"-", "selector":"initWithTitle:action:keyEquivalent:"},
+  {"name":"StatusItem", "class":"NSStatusBar", "kind":"-", "selector":"statusItemWithLength:"},
+  {"name":"WindowInit", "class":"NSWindow", "kind":"-", "selector":"initWithContentRect:styleMask:backing:defer:"},
+  {"name":"WindowResize", "class":"NSWindow", "kind":"-", "selector":"setContentSize:"},
+  {"name":"WindowLayout", "class":"NSWindow", "kind":"-", "selector":"contentLayoutRect"},
+  {"name":"WindowVisible", "class":"NSWindow", "kind":"-", "selector":"isVisible"},
+  {"name":"ViewBounds", "class":"NSView", "kind":"-", "selector":"bounds"},
+  {"name":"ViewBacking", "class":"NSView", "kind":"-", "selector":"convertRectToBacking:"},
+  {"name":"EventPoint", "class":"NSEvent", "kind":"-", "selector":"locationInWindow"},
+  {"name":"EventKeyCode", "class":"NSEvent", "kind":"-", "selector":"keyCode"},
+  {"name":"KeyEvent", "class":"NSEvent", "kind":"+", "selector":"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"},
+  {"name":"MouseEvent", "class":"NSEvent", "kind":"+", "selector":"mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"},
+  {"name":"ApplicationPolicy", "class":"NSApplication", "kind":"-", "selector":"setActivationPolicy:"},
+  {"name":"ApplicationNext", "class":"NSApplication", "kind":"-", "selector":"nextEventMatchingMask:untilDate:inMode:dequeue:"},
+  {"name":"StringUtf8", "class":"NSString", "kind":"+", "selector":"stringWithUTF8String:"}
+]

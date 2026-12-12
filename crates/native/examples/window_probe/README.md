@@ -70,3 +70,8 @@ No native pointer escapes this private module and no Rust callback crosses FFI.
 This is partial G1 evidence and a precursor to G2, not completion of either
 gate. See the [verification record](../../../../docs/design/native-windowing-676.md)
 for the local results and remaining hardware work.
+
+The optional [header-to-Rust FFI proof](../../tools/ffi/README.md) uses selected
+signatures from this inventory to compare the installed SDK's aarch64 and
+x86_64 ABI metadata. It runs independently and does not generate this probe's
+implementation.
