@@ -344,6 +344,8 @@ pub struct EmbeddedRenderer {
     /// `mikui-vector2d-wgpu`, `slug` feature only) or any driver-level
     /// allocator overhead.
     last_frame_ui_vertex_bytes: usize,
+    /// Analytic shadow vertex allocations, separate from triangle vertices.
+    last_frame_shadow_vertex_bytes: u64,
     /// Sum of [`PreparedSlug::memory_bytes`](mikui_vector2d_wgpu::PreparedSlug::memory_bytes)
     /// across every Slug-lane draw [`render_into`](Self::render_into) built
     /// on its most recent call — the Slug-lane counterpart to
@@ -433,6 +435,7 @@ impl EmbeddedRenderer {
             #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
             last_frame_ui_vertex_bytes: 0,
+            last_frame_shadow_vertex_bytes: 0,
             #[cfg(feature = "slug")]
             last_frame_slug_bytes: 0,
             #[cfg(feature = "slug")]
@@ -464,6 +467,14 @@ impl EmbeddedRenderer {
     /// cover. `0` before the first `render_into` call.
     pub fn last_frame_ui_vertex_bytes(&self) -> usize {
         self.last_frame_ui_vertex_bytes
+    }
+
+    /// Analytic shadow vertex buffer bytes allocated on the last frame.
+    /// Includes shadows attached to glass panels, but no blur resources.
+    /// Uses actual buffer sizes; excludes clip masks and driver overhead.
+    /// Resets to zero on a frame without shadows, including an empty scene.
+    pub fn last_frame_shadow_vertex_bytes(&self) -> u64 {
+        self.last_frame_shadow_vertex_bytes
     }
 
     /// Sum of the Slug-lane GPU buffer bytes [`render_into`](Self::render_into)
@@ -1114,6 +1125,13 @@ impl EmbeddedRenderer {
             ));
         }
         self.last_frame_ui_vertex_bytes = ui_vertex_bytes;
+        self.last_frame_shadow_vertex_bytes = lane_draws
+            .iter()
+            .filter_map(|draw| match draw {
+                LaneDraw::Shadow { buffer, .. } => Some(buffer.size()),
+                _ => None,
+            })
+            .sum();
         #[cfg(feature = "slug")]
         {
             let slug_draws = lane_draws.iter().filter_map(|draw| match draw {
@@ -1453,6 +1471,10 @@ impl LaneDraw {
         }
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "embedded_budget_tests.rs"]
+mod budget_tests;
 
 #[cfg(test)]
 mod tests {
