@@ -2452,6 +2452,7 @@ name = "host-embed-wgpu"
 version = "0.10.0"
 dependencies = [
  "bytemuck",
+ "gilrs",
  "mikui-core",
  "mikui-runtime",
  "mikui-text",
