@@ -3250,8 +3250,9 @@ pub(crate) struct ButtonColorInput<'a> {
 /// truth, not a second copy that could drift from it per the #577 "known
 /// gaps" discipline). `input.disabled`, `input.armed` (#366), and
 /// `input.hovered` (#294) each may pick a `ResolvedStyle`-carried color
-/// override — or, for armed/hover with no override, the style's own
-/// `active_*` tokens — for this node's fill/stroke/label. Precedence,
+/// override for this node's fill/stroke/label. Without one, an armed
+/// button uses the style's `active_*` tokens and a hovered button uses
+/// its variant's hover colors. Precedence,
 /// highest first: disabled; then, while armed and/or hovered, a
 /// class-declared `active:`/`hover:` override resolved **per color
 /// channel** (background, foreground independently) — `active:` (while
@@ -3259,8 +3260,8 @@ pub(crate) struct ButtonColorInput<'a> {
 /// matching Tailwind's cascade, and a press always implies hover (#366) so
 /// without per-channel precedence `active:` could never actually apply to a
 /// button that also declares `hover:`; a channel neither declares falls
-/// back to the generic `active_*` token — plain idle only when neither
-/// armed nor hovered at all. See [`mikui_runtime::style`]'s module docs
+/// back to the corresponding active or idle token. See
+/// [`mikui_runtime::style`]'s module docs
 /// ("Backend wiring of state variants") for how a real render's
 /// `hovered`/`armed` get here in the first place (`WgpuApp`'s real pointer
 /// hover/press tracking, threaded through
@@ -3365,16 +3366,34 @@ pub(crate) fn resolve_button_colors(
             fallback_stroke,
             fg_role.map_or(fallback_label, |role| color_role_foreground(role, theme)),
         )
-    } else if armed_here || hovered_here {
-        // #366: no class-declared `active:`/`hover:` override applies at
-        // all — paint the variant's own `active_*` tokens for either
-        // state: pressed (`PointerState::armed`, threaded through
-        // `WalkOptions::armed_node`) or merely hovered. So built-in press
-        // feedback and the #366 default-hover feedback share the same
-        // look; every button variant gets real hover/press feedback by
-        // default, matching shadcn's own `hover:bg-primary/90`-style
-        // behavior that applies regardless of author-declared classes.
+    } else if armed_here {
         (style.active_fill, style.active_stroke, style.active_label)
+    } else if hovered_here {
+        // #487: use the pinned shadcn hover recipes here so the existing
+        // pointer-press and ButtonState::Active (e.g. selected chips) colors
+        // keep their own semantics.
+        match variant {
+            ThemeButtonVariant::Destructive => (
+                // The pinned dark:bg-destructive/60 utility follows the
+                // equally specific hover utility in the compiled CSS.
+                theme
+                    .tokens
+                    .destructive
+                    .multiply_alpha(0.9)
+                    .lerp(style.idle_fill, theme.tokens.input_idle_fill_opacity),
+                style.idle_stroke,
+                style.idle_label,
+            ),
+            ThemeButtonVariant::Ghost => (
+                theme.tokens.accent.lerp(
+                    theme.tokens.accent.multiply_alpha(0.5),
+                    theme.tokens.input_idle_fill_opacity,
+                ),
+                style.idle_stroke,
+                theme.tokens.accent_foreground,
+            ),
+            _ => (style.active_fill, style.active_stroke, style.active_label),
+        }
     } else {
         (style.idle_fill, style.idle_stroke, style.idle_label)
     };

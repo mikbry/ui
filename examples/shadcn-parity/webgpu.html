@@ -289,7 +289,7 @@
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_node_is_some, debug_background_color, set_canvas_theme, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close, debug_confirm_dialog_ok_rect } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_control, debug_background_color, set_canvas_theme, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close, debug_confirm_dialog_ok_rect } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
 
         // `?testThemeDuringLoad=<theme>` (webgpu-smoke.mjs only, #484 review
@@ -529,154 +529,63 @@
           document.documentElement.dataset.wheelOverScrollAreaPrevented =
             String(!overScrollAreaNotPrevented);
         }
-        // `?testTab=1` (webgpu-smoke.mjs only, #391): end-to-end keyboard
-        // Tab-focus traversal. `debug_focused_node_is_some()` (test-only,
-        // see `mikui_web::canvas::CanvasHandle`) is the synchronous signal
-        // instead of unreliable WebGPU pixel readback — it reaches all
-        // the way from the DOM `keydown` listener through `on_key_down` ->
-        // `apply_tab_press` -> `WalkOptions::focused_node`, so a `true`
-        // here is proof the keyboard-focus signal that feeds the internal
-        // `focus_ring_color` rendering (#388) is actually live, not just
-        // that the Rust code compiles. `canvas.focus()` first — a real
-        // user reaches this `keydown` only once the canvas already holds
-        // real DOM focus (a prior click, or Tab from elsewhere on the
-        // page); this also exercises this page's own `#mikui-canvas {
-        // outline: none; }` fixture fix above actually suppressing the
-        // browser's own native focus outline once real DOM focus lands
-        // here. Since `canvas.focus()` alone now also sets a real
-        // `focused_node` (#423 review, `on_canvas_focus` — see
-        // `?testFocusIn=1` below for that in isolation), this dispatches a
-        // *second* Tab on top of it, covering the ordinary "already
-        // mid-cycle" `apply_tab_press` path `?testFocusIn=1` doesn't reach.
+        // #423/#487: focus enters on the Keyboard focus button, advances
+        // through three enabled fields, and ends on the ScrollArea.
+        const tab = (shift = false) => canvas.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Tab', shiftKey: shift, bubbles: true, cancelable: true,
+        }));
+        const advanceToLastStop = () => [tab(), tab(), tab(), tab()];
+
         if (params.get('testTab') === '1') {
           canvas.focus();
-          canvas.dispatchEvent(new KeyboardEvent('keydown', {
-            key: 'Tab', bubbles: true, cancelable: true,
-          }));
-          document.documentElement.dataset.tabFocusedNodeIsSome = String(debug_focused_node_is_some());
+          const forward = [debug_focused_control()];
+          for (let i = 0; i < 4; i++) {
+            tab();
+            forward.push(debug_focused_control());
+          }
+          const backward = [debug_focused_control()];
+          for (let i = 0; i < 4; i++) {
+            tab(true);
+            backward.push(debug_focused_control());
+          }
+          document.documentElement.dataset.tabForward = forward.join('|');
+          document.documentElement.dataset.tabBackward = backward.join('|');
         }
 
-        // `?testFocusIn=1` (webgpu-smoke.mjs only, #423 review): the
-        // missing-ring-on-first-Tab-in gap. `canvas.focus()` alone, with
-        // *no* keydown dispatched at all, simulates DOM focus arriving via
-        // the browser's own default Tab action (which fires no `keydown`
-        // on the canvas — see `CanvasApp::on_canvas_focus`'s own doc for
-        // why). A `true` here is proof `on_canvas_focus` initializes a
-        // real `focused_node` on arrival by itself, not just once the
-        // first in-canvas keypress follows it.
+        // DOM focus initializes canvas focus before any in-canvas keydown.
         if (params.get('testFocusIn') === '1') {
           canvas.focus();
-          document.documentElement.dataset.focusInNodeIsSome = String(debug_focused_node_is_some());
+          document.documentElement.dataset.focusInControl = debug_focused_control();
         }
 
-        // `?testTabEscape=1` (webgpu-smoke.mjs only, #423 review,
-        // stop count updated by #495): the keyboard-trap regression.
-        // This fixture's canvas pane has exactly four real Tab stops —
-        // the three enabled `TextField`s (every `Button` here is
-        // decorative, see `fn buttons()`'s own doc) plus `fn
-        // scroll_area()`'s own non-empty `ScrollArea`, now a Tab stop in
-        // its own right (#495) and last in document order, after the
-        // input row. `canvas.focus()` (which, per `on_canvas_focus`,
-        // already lands on the first of the four) plus four more forward
-        // Tabs then move to the second, to the third, to the fourth (the
-        // cycle's end), and that fourth Tab must NOT wrap back to the
-        // first: `CanvasApp::apply_tab_press` must decline to claim it,
-        // so `event.prevent_default()` is never called and
-        // `dispatchEvent` reports the event as *not* prevented (`true`),
-        // the same way the pre-existing wheel-consumption check above
-        // already asserts non-consumption via `dispatchEvent`'s own
-        // return value. A browser receiving that real, non-synthetic Tab
-        // would then run its own default action and move DOM focus off
-        // the canvas entirely — not reproducible here since nothing
-        // after the canvas exists in this bare test page for focus to
-        // land on, but "the event was left alone" is the exact,
-        // directly-observable half of that behavior this canvas itself
-        // is responsible for.
+        // An unconsumed boundary Tab lets the browser leave the canvas.
         if (params.get('testTabEscape') === '1') {
           canvas.focus();
-          const tab = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
-            key: 'Tab', bubbles: true, cancelable: true,
-          }));
-          const secondStopNotPrevented = tab();
-          const thirdStopNotPrevented = tab();
-          const fourthStopNotPrevented = tab();
-          const pastLastStopNotPrevented = tab();
-          document.documentElement.dataset.tabEscapeConsumedWithinCycle =
-            String(!secondStopNotPrevented && !thirdStopNotPrevented && !fourthStopNotPrevented);
-          document.documentElement.dataset.tabEscapeNotConsumedPastLastStop =
-            String(pastLastStopNotPrevented);
+          document.documentElement.dataset.tabEscapeBackward = String(tab(true));
+          document.documentElement.dataset.tabEscapeForward =
+            [...advanceToLastStop(), tab()].join(',');
         }
 
-        // `?testTabInBackward=1` (webgpu-smoke.mjs only, #423 review round
-        // 2): the Tab-in *direction* gap `CanvasApp::on_canvas_focus`'s
-        // `related_target` check exists for. Focuses a `<button>` placed
-        // *after* the canvas in the document, then moves focus back onto
-        // the canvas — the same relative arrangement a real backward
-        // Shift+Tab into the canvas would leave behind (the element that
-        // lost focus sits after the canvas), without needing the browser's
-        // own Shift+Tab focus-order traversal itself (unreliable to drive
-        // synthetically). `on_canvas_focus` must read this as a backward
-        // arrival and land on the *last* of this fixture's four Tab
-        // stops (#495: the trailing `ScrollArea`, not a `TextField`, is
-        // now the last one), not the first: a single Shift+Tab from
-        // there is still mid-cycle (not yet `at_tab_cycle_boundary`), so
-        // it must be consumed — `dispatchEvent` returning `false` is
-        // the proof. Were
-        // `on_canvas_focus` still landing on the *first* stop (this
-        // check's whole reason to exist), that same Shift+Tab would
-        // immediately hit the boundary and go *un*consumed instead.
+        // Focus arriving from an element after the canvas starts at the end.
         if (params.get('testTabInBackward') === '1') {
           const after = document.createElement('button');
           after.textContent = 'After the canvas';
           document.body.appendChild(after);
           after.focus();
           canvas.focus();
-          const notPrevented = canvas.dispatchEvent(new KeyboardEvent('keydown', {
-            key: 'Tab', shiftKey: true, bubbles: true, cancelable: true,
-          }));
-          document.documentElement.dataset.tabInBackwardConsumed = String(!notPrevented);
+          document.documentElement.dataset.tabInBackwardControl = debug_focused_control();
+          document.documentElement.dataset.tabInBackwardConsumed = String(!tab(true));
         }
 
-        // `?testTabOutAndBackIn=1` (webgpu-smoke.mjs only, #423 review
-        // round 3): locks in a known gap rather than letting it regress
-        // silently either direction. A `FocusEvent` with no
-        // `related_target` at all isn't unique to an OS-level window/app
-        // focus change (a round-3 fix attempt assumed it was, stashing and
-        // restoring the last-focused node for exactly that case) — Tabbing
-        // *out* past the last stop and then back *in* produces the exact
-        // same null `related_target` whenever the canvas is its
-        // document's only/first Tab stop (true of this fixture, and of
-        // any iframed embedding of it), since there's nothing before it
-        // to carry a `relatedTarget` on the way back. A stash keyed only
-        // on "was there a related_target" can't tell that apart from a
-        // real window-switch-and-back, and restoring the last-focused
-        // (last-in-cycle) node there makes `at_tab_cycle_boundary` fire on
-        // every subsequent forward Tab, permanently trapping forward
-        // progress at the last stop — the opposite of what #423's
-        // original keyboard-trap fix was for. So (stop count updated by
-        // #495, now four — see `?testTabEscape=1` above): Tab to the
-        // fourth stop, Tab again (escapes, not consumed), simulate
-        // "focus returned with nothing before it" via a direct
-        // `blur()`/`focus()` pair (indistinguishable, from here, from a
-        // real window-switch return), then Tab once more — current,
-        // deliberate behavior is that this lands back on the *first*
-        // stop, so this last Tab is consumed (moves to the second), not
-        // left alone.
+        // Reentry with no related target starts a fresh forward traversal.
         if (params.get('testTabOutAndBackIn') === '1') {
-          const tab = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
-            key: 'Tab', bubbles: true, cancelable: true,
-          }));
           canvas.focus();
-          tab();
-          tab();
-          tab();
-          const escapedNotPrevented = tab();
+          advanceToLastStop();
+          document.documentElement.dataset.tabOutAndBackInEscaped = String(tab());
           canvas.blur();
           canvas.focus();
-          const reentryTabNotPrevented = tab();
-          document.documentElement.dataset.tabOutAndBackInEscaped = String(escapedNotPrevented);
-          document.documentElement.dataset.tabOutAndBackInReentryConsumed =
-            String(!reentryTabNotPrevented);
+          document.documentElement.dataset.tabOutAndBackInControl = debug_focused_control();
+          document.documentElement.dataset.tabOutAndBackInReentryConsumed = String(!tab());
         }
 
         // `?testScrollAreaKeyboardScroll=1` (webgpu-smoke.mjs only, #495
@@ -688,8 +597,8 @@
         // does nothing, with the key event instead falling through
         // unconsumed to the browser's own native page scroll (actively
         // wrong — this page has no scroll chrome of its own, see this
-        // file's wheel-consumption checks above). Three forward Tabs from
-        // `canvas.focus()` land on the fourth stop (the `ScrollArea`
+        // file's wheel-consumption checks above). Four forward Tabs from
+        // `canvas.focus()` land on the fifth stop (the `ScrollArea`
         // itself, same as `?testTabEscape=1` above). `debug_scroll_offset_
         // sum()` (test-only, see that function's own doc) is this
         // fixture's only live `ScrollArea`'s offset, so it stands in for
@@ -704,12 +613,7 @@
         // End jumps to the max, Home jumps back to 0.
         if (params.get('testScrollAreaKeyboardScroll') === '1') {
           canvas.focus();
-          const tab = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
-            key: 'Tab', bubbles: true, cancelable: true,
-          }));
-          tab();
-          tab();
-          tab();
+          advanceToLastStop();
           const key = (k) => canvas.dispatchEvent(new KeyboardEvent('keydown', {
             key: k, bubbles: true, cancelable: true,
           }));
@@ -767,11 +671,8 @@
         // specifically is no longer needed.
         if (params.get('testTabInAcrossFrameBoundary') === '1') {
           canvas.dispatchEvent(new FocusEvent('focus', { relatedTarget: null }));
-          const forwardEscapedNotPrevented = canvas.dispatchEvent(new KeyboardEvent('keydown', {
-            key: 'Tab', shiftKey: true, bubbles: true, cancelable: true,
-          }));
-          document.documentElement.dataset.tabInAcrossFrameForwardEscaped =
-            String(forwardEscapedNotPrevented);
+          document.documentElement.dataset.tabInAcrossFrameControl = debug_focused_control();
+          document.documentElement.dataset.tabInAcrossFrameForwardEscaped = String(tab(true));
         }
 
         // `?testTabInViaBeforeSentinel=1` / `?testTabInViaAfterSentinel=1`
@@ -800,9 +701,7 @@
         // second assertion also needs.
         if (params.get('testTabInViaBeforeSentinel') === '1') {
           document.querySelector('[data-mikui-focus-sentinel="before"]').focus();
-          const tab = (shift) => canvas.dispatchEvent(new KeyboardEvent('keydown', {
-            key: 'Tab', shiftKey: shift, bubbles: true, cancelable: true,
-          }));
+          document.documentElement.dataset.tabInViaBeforeSentinelControl = debug_focused_control();
           document.documentElement.dataset.tabInViaBeforeSentinelShiftTabEscaped =
             String(tab(true));
           document.documentElement.dataset.tabInViaBeforeSentinelTabConsumed =
@@ -810,9 +709,7 @@
         }
         if (params.get('testTabInViaAfterSentinel') === '1') {
           document.querySelector('[data-mikui-focus-sentinel="after"]').focus();
-          const tab = (shift) => canvas.dispatchEvent(new KeyboardEvent('keydown', {
-            key: 'Tab', shiftKey: shift, bubbles: true, cancelable: true,
-          }));
+          document.documentElement.dataset.tabInViaAfterSentinelControl = debug_focused_control();
           document.documentElement.dataset.tabInViaAfterSentinelTabEscaped =
             String(tab(false));
           document.documentElement.dataset.tabInViaAfterSentinelShiftTabConsumed =
@@ -877,7 +774,7 @@
           );
           fire('pointerdown');
           fire('pointerup');
-          document.documentElement.dataset.clickThenFocusInNodeIsSome = String(debug_focused_node_is_some());
+          document.documentElement.dataset.clickThenFocusInControl = debug_focused_control();
           // #423 review round 6: the reentrant `canvas.focus()` call this
           // click triggers is still a real, trusted focus transition (a
           // genuine `.focus()` API call, not a synthetic `dispatchEvent`)

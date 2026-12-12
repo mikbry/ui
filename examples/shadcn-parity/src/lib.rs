@@ -164,6 +164,7 @@ pub fn card(harness: bool) -> Card {
 /// disabled, and a fourth button both `mikui.html` and `shadcn.html` give
 /// programmatic keyboard focus on load so every screenshot already shows
 /// the `:focus-visible` ring (see README.md's screenshot workflow).
+/// The fourth button is also the first WebGPU Tab stop.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn buttons(harness: bool) -> View {
     // `mt-6` = `mikui.css`'s `.parity-button-row { margin-top: 1.5rem }` —
@@ -194,6 +195,7 @@ pub fn buttons(harness: bool) -> View {
         .child(
             Button::new("Keyboard focus")
                 .variant(ButtonVariant::Primary)
+                .on_press(|| {})
                 .class(harness_class("parity-btn parity-btn-focus-target", harness)),
         )
 }
@@ -931,16 +933,14 @@ mod canvas_demo {
         })
     }
 
-    /// Test/debug introspection only (#391) — see
-    /// [`mikui_web::canvas::CanvasHandle::debug_focused_node_is_some`].
-    /// `false` (rather than a panic) before `canvas_start` has mounted,
-    /// same convention as [`debug_is_armed`].
+    /// Test/debug identity of the control reached by keyboard focus.
     #[wasm_bindgen]
-    pub fn debug_focused_node_is_some() -> bool {
+    pub fn debug_focused_control() -> String {
         CANVAS_HANDLE.with(|cell| {
-            cell.borrow()
-                .as_ref()
-                .is_some_and(|h| h.debug_focused_node_is_some())
+            cell.borrow().as_ref().map_or_else(
+                String::new,
+                mikui_web::canvas::CanvasHandle::debug_focused_control,
+            )
         })
     }
 

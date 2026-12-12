@@ -4009,6 +4009,23 @@ impl CanvasHandle {
         self.inner.borrow().focused_node.is_some()
     }
 
+    /// Test/debug identity of the control reached by keyboard focus.
+    pub fn debug_focused_control(&self) -> String {
+        let app = self.inner.borrow();
+        let Some(node) = app.focused_node.and_then(|id| app.core.tree().get(id)) else {
+            return String::new();
+        };
+        match &node.kind {
+            NodeKind::Button(button) => format!("Button: {}", button.label),
+            NodeKind::TextField(field) if field.invalid => {
+                format!("Invalid TextField: {}", field.placeholder)
+            }
+            NodeKind::TextField(field) => format!("TextField: {}", field.placeholder),
+            NodeKind::ScrollArea(_) => "ScrollArea".into(),
+            _ => String::new(),
+        }
+    }
+
     /// Test/debug introspection only (#484 review round 3) — the active
     /// theme's own canvas-background clear color, as `"r,g,b,a"` (each an
     /// `f32` in `0.0..=1.0`; see [`CanvasApp::render`]'s own

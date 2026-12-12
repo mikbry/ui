@@ -970,58 +970,84 @@ mod tests {
     }
 
     #[test]
-    fn conformance_snapshot_resolves_a_hovered_buttons_built_in_active_colors_only_when_opted_in() {
-        let app = Mikui::new().child(Button::new("GitHub").variant(ButtonVariant::Ghost));
-        let button_id = app
-            .tree()
-            .nodes()
-            .find(|node| matches!(node.kind, mikui_runtime::NodeKind::Button(_)))
-            .expect("fixture has a Button")
-            .id;
+    fn destructive_and_ghost_hover_follow_the_registry_and_preserve_pressed_colors() {
+        use mikui_runtime::ButtonVariant;
+
         let text_system = BitmapTextSystem::new();
-        let theme = WgpuTheme::default();
-        let measure = headless_measure(&theme, &text_system);
+        for (theme, destructive_hover_alpha, ghost_hover_alpha) in [
+            (WgpuTheme::light(), 0.9, 1.0),
+            (WgpuTheme::dark(), 0.6, 0.5),
+        ] {
+            let measure = headless_measure(&theme, &text_system);
+            let tokens = theme.tokens;
+            for (variant, hover_fill, hover_label, pressed_fill, pressed_label) in [
+                (
+                    ButtonVariant::Destructive,
+                    tokens.destructive.multiply_alpha(destructive_hover_alpha),
+                    tokens.destructive_foreground,
+                    tokens.destructive,
+                    tokens.destructive_foreground,
+                ),
+                (
+                    ButtonVariant::Ghost,
+                    tokens.accent.multiply_alpha(ghost_hover_alpha),
+                    tokens.accent_foreground,
+                    tokens.button_ghost_active_fill,
+                    tokens.surface_foreground,
+                ),
+            ] {
+                let app =
+                    Mikui::new().child(Button::new("Action").variant(variant).on_press(|| {}));
+                let button_id = app
+                    .tree()
+                    .nodes()
+                    .find(|node| matches!(node.kind, mikui_runtime::NodeKind::Button(_)))
+                    .expect("fixture has a Button")
+                    .id;
+                let paint = |hovered: bool, armed: bool| {
+                    let mut snapshot = conformance_snapshot(
+                        app.tree(),
+                        LayoutSize::new(800.0, 600.0),
+                        &measure,
+                        ConformanceInteractionState {
+                            hovered_node: hovered.then_some(button_id),
+                            armed_node: armed.then_some(button_id),
+                            ..ConformanceInteractionState::default()
+                        },
+                    );
+                    let mut found = None;
+                    snapshot.for_each_node_mut(&mut |node| {
+                        if matches!(&node.kind, KindSnapshot::Button { .. }) {
+                            found = node.theme;
+                        }
+                    });
+                    let colors = found.expect("Button node must have theme attached");
+                    (colors.fill, colors.text)
+                };
 
-        let idle = conformance_snapshot(
-            app.tree(),
-            LayoutSize::new(800.0, 600.0),
-            &measure,
-            ConformanceInteractionState::default(),
-        );
-        let hovered = conformance_snapshot(
-            app.tree(),
-            LayoutSize::new(800.0, 600.0),
-            &measure,
-            ConformanceInteractionState {
-                hovered_node: Some(button_id),
-                ..ConformanceInteractionState::default()
-            },
-        );
-
-        let theme_of = |mut snapshot: TreeSnapshot| {
-            let mut found = None;
-            snapshot.for_each_node_mut(&mut |node| {
-                if matches!(&node.kind, KindSnapshot::Button { .. }) {
-                    found = node.theme;
-                }
-            });
-            found.expect("Button node must have theme attached")
-        };
-        let idle_theme = theme_of(idle);
-        let hovered_theme = theme_of(hovered);
-
-        let style = theme.button_style(
-            map_button_variant(mikui_runtime::ButtonVariant::Ghost),
-            ButtonSize::Default,
-        );
-        assert_eq!(idle_theme.fill, Some(to_rgba(style.idle_fill)));
-        assert_eq!(
-            hovered_theme.fill,
-            Some(to_rgba(style.active_fill)),
-            "opting a Button's NodeId into ConformanceInteractionState::hovered_node must \
-             resolve its built-in hover fallback colors, the same as render_button's own \
-             armed_here || hovered_here branch"
-        );
+                let style = theme.button_style(map_button_variant(variant), ButtonSize::Default);
+                assert_eq!(
+                    paint(false, false),
+                    (
+                        Some(to_rgba(style.idle_fill)),
+                        Some(to_rgba(style.idle_label))
+                    ),
+                    "{variant:?} idle"
+                );
+                assert_eq!(
+                    paint(true, false),
+                    (Some(to_rgba(hover_fill)), Some(to_rgba(hover_label))),
+                    "{variant:?} hover"
+                );
+                let pressed = (Some(to_rgba(pressed_fill)), Some(to_rgba(pressed_label)));
+                assert_eq!(paint(false, true), pressed, "{variant:?} armed");
+                assert_eq!(paint(true, true), pressed, "{variant:?} armed with hover");
+                assert_eq!(
+                    (style.active_fill, style.active_label),
+                    (pressed_fill, pressed_label)
+                );
+            }
+        }
     }
 
     #[test]
