@@ -22,14 +22,14 @@
 //! `progress_bar` + score `counter_chip` + a "LIVE" `badge`/status `dot`,
 //! plus a toast/banner `toast_stack` firing on a timer — and, behind
 //! `Escape`, a pause overlay (`glass_panel` chrome, a keyboard-navigable
-//! `MenuList`, a `toggle`/`slider_with_label`/`segmented_select` settings
+//! `MenuList`, a `toggle`/labeled `slider`/`segmented_select` settings
 //! row, a `tooltip`, and a `titled_dialog` quit confirmation stacked on
 //! top). #230 profiles CPU/GPU frame cost and memory against this scene,
 //! not the two-quad placeholder #175 shipped it with; this issue only
 //! assembles the scene, it does not measure anything itself.
 //!
 //! `cargo run -p host-embed-wgpu --release` opens the window: HUD text
-//! renders through the real Abel TTF face via the Slug lane (#259's
+//! renders through the Lato Medium TTF face via the Slug lane (#259's
 //! anti-aliased-text fix — this crate's default-on `slug` feature, see its
 //! `Cargo.toml`). `cargo run -p host-embed-wgpu --release
 //! --no-default-features` instead keeps every component on
@@ -187,8 +187,7 @@ use mikui_runtime::NodeId;
 use mikui_text::CompositeTextSystem;
 use mikui_wgpu::components::{
     badge, counter_chip, dot, glass_panel, label, menu_rows, progress_bar, segmented_select,
-    slider_with_label, titled_dialog, toast_stack, toggle, tooltip, tooltip_rect, MenuRow,
-    TOOLTIP_GAP_PX,
+    slider, titled_dialog, toast_stack, toggle, tooltip, tooltip_rect, MenuRow, TOOLTIP_GAP_PX,
 };
 use mikui_wgpu::{
     BadgeSize, BadgeVariant, Color, CornerRadii, DotAnimation, DotSize, DotVariant,
@@ -196,11 +195,12 @@ use mikui_wgpu::{
     Size, TextVariant, ToastStack, ToastVariant, TooltipPlacement, TooltipState, WgpuTheme,
 };
 
-/// Abel (Google Fonts, SIL Open Font License 1.1) — embedded for this example
-/// only, never the library (#259). Only referenced under `slug`; an
-/// off-feature build never decodes it.
+/// Lato Medium (SIL Open Font License 1.1), embedded in this example's
+/// `slug` builds. See `fonts/lato/PROVENANCE.md`.
 #[cfg(feature = "slug")]
-const ABEL_TTF: &[u8] = include_bytes!("../../../crates/text/tests/fixtures/abel/Abel-Regular.ttf");
+const LATO_MEDIUM_TTF: &[u8] =
+    include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Medium.ttf");
+const COMPOSED_MENU_HINT: &str = "C: composed menu demo (Dropdown/Select/Combobox) — Tab cycles";
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -1525,12 +1525,12 @@ fn draw_base_hud(
     if !hud.composed.is_open() {
         let hint_rect = Rect::new(
             Point::new(24.0, (viewport.height - 32.0).max(0.0)),
-            Size::new(320.0, 20.0),
+            Size::new((viewport.width - 48.0).max(0.0), 20.0),
         );
         label(
             scene,
             hint_rect,
-            "C: composed menu demo (Dropdown/Select/Combobox) — Tab cycles",
+            COMPOSED_MENU_HINT,
             theme.text_style(TextVariant::Muted),
         );
     }
@@ -1676,7 +1676,7 @@ fn render_menu(scene: &mut Scene, rect: Rect, menu: &MenuList, theme: &WgpuTheme
 }
 
 /// The settings column: an audio status `dot` + mute `toggle`, a volume
-/// `slider_with_label`, and a quality `segmented_select` + `badge`.
+/// labeled `slider`, and a quality `segmented_select` + `badge`.
 fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTheme) {
     let mut y = rect.origin.y;
 
@@ -1721,13 +1721,23 @@ fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTh
         Point::new(rect.origin.x, y),
         Size::new(rect.size.width, 8.0),
     );
-    let volume_label = format!("{:.0}%", hud.volume * 100.0);
-    slider_with_label(
+    let slider_style = theme.slider();
+    let thumb = slider(scene, slider_rect, hud.volume, &slider_style).thumb_rect;
+    let value_style = slider_style.value_label_style;
+    // Reserve room for the widest value (100%) and center it on the thumb.
+    let value_width = 48.0;
+    let value_rect = Rect::new(
+        Point::new(
+            thumb.origin.x + (thumb.size.width - value_width) * 0.5,
+            thumb.origin.y - value_style.line_height_px - slider_style.value_label_gap,
+        ),
+        Size::new(value_width, value_style.line_height_px),
+    );
+    label(
         scene,
-        slider_rect,
-        hud.volume,
-        Some(&volume_label),
-        &theme.slider(),
+        value_rect,
+        format!("{:.0}%", hud.volume * 100.0),
+        value_style,
     );
     y += 36.0 + 16.0;
 
@@ -1890,15 +1900,12 @@ struct HostApp {
     hud: HudState,
     // Real anti-aliased TTF text via the Slug lane (#259), gated on this
     // crate's own `slug` feature (default ON — see its `Cargo.toml`): a
-    // composite registry seeded with the built-in bitmap face plus the Abel
-    // SFNT face decoded from `ABEL_TTF`, routed through
-    // `EmbeddedRenderer::set_slug_font` in `resumed` below. Built with
-    // `--no-default-features`, Abel is never registered at all and every
-    // component stays on `CompositeTextSystem`'s own built-in bitmap face —
-    // byte-identical to the pre-#259 standalone `BitmapTextSystem` path.
+    // composite registry seeded with the built-in bitmap face plus Lato
+    // Medium, selected by `EmbeddedRenderer::set_slug_font` in `resumed`.
+    // With `--no-default-features`, HUD components use the built-in bitmap face.
     text_system: CompositeTextSystem,
     #[cfg(feature = "slug")]
-    abel_font_id: mikui_text::FontId,
+    hud_font_id: mikui_text::FontId,
     start: Instant,
     tooltip_updated_at: Instant,
     window_focused: bool,
@@ -1920,12 +1927,9 @@ impl HostApp {
         #[cfg_attr(not(feature = "slug"), allow(unused_mut))]
         let mut text_system = CompositeTextSystem::new();
         #[cfg(feature = "slug")]
-        let abel_font_id = text_system
-            .register_sfnt_face(
-                std::sync::Arc::from(ABEL_TTF.to_vec().into_boxed_slice()),
-                0,
-            )
-            .expect("Abel registers");
+        let hud_font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO_MEDIUM_TTF), 0)
+            .expect("Lato Medium registers");
         Self {
             window: None,
             gpu: None,
@@ -1934,7 +1938,7 @@ impl HostApp {
             hud: HudState::new(),
             text_system,
             #[cfg(feature = "slug")]
-            abel_font_id,
+            hud_font_id,
             start: Instant::now(),
             tooltip_updated_at: Instant::now(),
             window_focused: true,
@@ -2159,10 +2163,8 @@ impl ApplicationHandler for HostApp {
         };
         #[cfg_attr(not(feature = "slug"), allow(unused_mut))]
         let mut gpu = pollster::block_on(Gpu::new(window.clone()));
-        // Route HUD component text through the real Abel Slug face instead
-        // of `EmbeddedRenderer`'s default bitmap-only lane (#259).
         #[cfg(feature = "slug")]
-        gpu.embedded.set_slug_font(Some(self.abel_font_id));
+        gpu.embedded.set_slug_font(Some(self.hud_font_id));
         // #261 manual visual check: `MIKUI_SLUG_HINTING=light` opts the HUD
         // text into grid-fit glyph outlines, for an A/B screenshot against
         // the unset (`HintingMode::None`, byte-identical pre-#261) default —
@@ -3041,27 +3043,17 @@ mod tests {
         assert_eq!(viewport.height, 720.0);
     }
 
-    // #259: a CPU-only proof that the HUD's own text actually reaches the
-    // Slug lane once Abel is registered — the real-window visual check
-    // acceptance bullet 1 asks for is deferred to #230 (see the PR body); this
-    // is the evidence this PR ships in its place. Exercises exactly the same
-    // `expand_slug_text` seam `EmbeddedRenderer::render_into` drives at
-    // runtime (`resumed`'s `set_slug_font` call above), just without a GPU.
+    // Verify the registered HUD face using the same Slug expansion that
+    // `EmbeddedRenderer::render_into` uses at runtime.
     #[cfg(feature = "slug")]
     #[test]
-    fn hud_text_routes_through_the_slug_lane_once_abel_is_registered() {
+    fn hud_text_routes_through_the_slug_lane_with_lato_medium() {
+        use mikui_text::{LayoutSpec, TextSystem};
         use mikui_vector2d::{SlugBlobCache, SlugConfig};
         use mikui_wgpu::slug_text::expand_slug_text;
 
-        let mut text_system = CompositeTextSystem::new();
-        let abel_font_id = text_system
-            .register_sfnt_face(
-                std::sync::Arc::from(ABEL_TTF.to_vec().into_boxed_slice()),
-                0,
-            )
-            .expect("Abel registers");
+        let app = HostApp::new();
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-        let theme = WgpuTheme::default();
 
         for overlay in [
             OverlayState::Closed,
@@ -3070,13 +3062,14 @@ mod tests {
         ] {
             let mut hud = HudState::new();
             hud.overlay = overlay;
+            hud.volume = 1.0;
             let mut last_toast_at = -TOAST_INTERVAL_SECS;
             let mut cycle = 0usize;
             maybe_fire_toast(&mut hud.toasts, &mut last_toast_at, &mut cycle, 0.0);
             hud.navigate_pause_menu(Key::Down);
             hud.update_pause_tooltip(Duration::ZERO, overlay == OverlayState::Open, false);
 
-            let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+            let scene = build_hud_scene(viewport(), 0.0, &hud, &app.theme);
             let text_count = scene
                 .primitives
                 .iter()
@@ -3112,16 +3105,42 @@ mod tests {
                     has_text(&scene, QUIT_TOOLTIP),
                     "{overlay:?}'s scene must contain the focus-driven tooltip text"
                 );
+                for content in [COMPOSED_MENU_HINT, "100%"] {
+                    let text = scene
+                        .primitives
+                        .iter()
+                        .find_map(|primitive| match primitive {
+                            Primitive::Text(text) if text.content == content => Some(text),
+                            _ => None,
+                        })
+                        .expect("the HUD must contain the label");
+                    let spec = LayoutSpec {
+                        font_id: app.hud_font_id,
+                        font_size_px: text.style.font_size_px,
+                        line_height_px: text.style.line_height_px,
+                        max_lines: Some(1),
+                        ..LayoutSpec::default()
+                    };
+                    let runs = app
+                        .text_system
+                        .layout(content, &spec, Some(text.rect.size.width));
+                    let mut glyphs = runs.iter().flat_map(|run| &run.glyphs);
+                    assert!(
+                        glyphs.clone().count() == content.chars().count()
+                            && glyphs.all(|glyph| glyph.fallback_char.is_none()),
+                        "{content:?} must fit without an ellipsis"
+                    );
+                }
             }
 
             let expanded = expand_slug_text(
                 &scene.primitives,
-                Some(abel_font_id),
+                Some(app.hud_font_id),
                 None,
                 None,
                 mikui_text::HintingMode::None,
                 1.0,
-                &text_system,
+                &app.text_system,
                 &mut cache,
             );
             let slug_glyphs = expanded
@@ -3130,8 +3149,7 @@ mod tests {
                 .count();
             assert!(
                 slug_glyphs > 0,
-                "{overlay:?}'s HUD scene must route at least one glyph through the Slug \
-                 lane once Abel is registered"
+                "{overlay:?}'s HUD scene must route at least one glyph through the Slug lane"
             );
 
             // Every tight-rect label ("LIVE"/quality badges, "Audio (M)", the
