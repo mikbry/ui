@@ -8866,18 +8866,16 @@ mod tests {
             .count();
         // #505: every `ScrollArea` now also paints its own rounded
         // border/background container chrome before the clip/children —
-        // a `Quad` under the triangulated (non-`slug`) lane `card()` uses,
-        // same as the track + thumb below; under the default `slug`
-        // feature it paints as a `VectorPath` pair instead (see
-        // `components::card`'s own lane split), so this count only grows
-        // off `slug`.
+        // a Quad without Slug, and a VectorPath pair with Slug. The
+        // transparent track stays a Quad in both lanes; the visible thumb
+        // follows the same feature gate as the container.
         #[cfg(feature = "slug")]
-        let expected_quads = 2;
+        let expected_quads = 1;
         #[cfg(not(feature = "slug"))]
         let expected_quads = 3;
         assert_eq!(
             quads, expected_quads,
-            "scroll area must paint its #505 container chrome (off `slug`) plus a track + thumb quad"
+            "scroll area retains its transparent track Quad; thumb and container follow the feature lane"
         );
 
         let texts = text_primitives(&out.scene);
@@ -8946,9 +8944,24 @@ mod tests {
                     {
                         Some(*q)
                     }
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path) if path.fill_color == Some(theme.tokens.border) => {
+                        Some(Quad {
+                            rect: Rect::new(
+                                Point::new(path.origin_px[0], path.origin_px[1]),
+                                Size::new(path.path.bounds.width(), path.path.bounds.height()),
+                            ),
+                            fill: theme.tokens.border,
+                            corner_radii: CornerRadii::all(match path.path.commands[0] {
+                                mikui_vector2d::PathCommand::MoveTo(point) => point.x,
+                                _ => panic!("thumb starts at its rounded tangent"),
+                            }),
+                            stroke: None,
+                        })
+                    }
                     _ => None,
                 })
-                .expect("a scrollable ScrollArea must paint a thumb quad")
+                .expect("a scrollable ScrollArea must paint a thumb")
         }
 
         fn assert_corner_circle_contained(
@@ -9086,9 +9099,24 @@ mod tests {
                     {
                         Some(*q)
                     }
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path) if path.fill_color == Some(theme.tokens.border) => {
+                        Some(Quad {
+                            rect: Rect::new(
+                                Point::new(path.origin_px[0], path.origin_px[1]),
+                                Size::new(path.path.bounds.width(), path.path.bounds.height()),
+                            ),
+                            fill: theme.tokens.border,
+                            corner_radii: CornerRadii::all(match path.path.commands[0] {
+                                mikui_vector2d::PathCommand::MoveTo(point) => point.x,
+                                _ => panic!("thumb starts at its rounded tangent"),
+                            }),
+                            stroke: None,
+                        })
+                    }
                     _ => None,
                 })
-                .expect("a scrollable ScrollArea must paint a thumb quad")
+                .expect("a scrollable ScrollArea must paint a thumb")
         }
 
         fn assert_thumb_corner_clears_inner_boundary(
