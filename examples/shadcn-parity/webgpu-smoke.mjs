@@ -687,7 +687,7 @@ try {
     assertData(dom, 'tab-out-and-back-in-control', focusOrder[0]);
     const escaped = dataAttr(dom, 'tab-out-and-back-in-escaped');
     if (escaped !== 'true') {
-      throw new Error(`expected the fifth forward Tab to escape the cycle (not be consumed), got data-tab-out-and-back-in-escaped="${escaped}"\n${dom}`);
+      throw new Error(`expected forward Tab after the final stop to escape the cycle, got data-tab-out-and-back-in-escaped="${escaped}"\n${dom}`);
     }
     const reentryConsumed = dataAttr(dom, 'tab-out-and-back-in-reentry-consumed');
     if (reentryConsumed !== 'true') {

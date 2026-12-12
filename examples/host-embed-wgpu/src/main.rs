@@ -136,18 +136,15 @@
 //!   (`u64::checked_sub`) for a stale/out-of-order pair slipping through
 //!   despite the double-buffered resolve above; treat it as a dropped
 //!   sample for that one frame, not a real negative-duration pass.
-//! - `ui_gpu_mem_bytes` — mikui's own *per-frame transient* GPU allocations
-//!   (not resident memory): `EmbeddedRenderer::last_frame_ui_vertex_bytes`
-//!   (the triangle lane's vertex buffers) plus, under this crate's
-//!   default-on `slug` feature, `EmbeddedRenderer::last_frame_slug_bytes`
-//!   (the Slug lane's viewport + curve/band/index/glyph storage buffers,
-//!   via `mikui_vector2d_wgpu::PreparedSlug::memory_bytes`). Every one of
-//!   these buffers is freed at the end of its frame and a fresh set
-//!   allocated the next — with `desired_maximum_frame_latency: 2`, two or
-//!   three frames' worth can be transiently alive on the GPU at once, so
-//!   actual peak VRAM pressure runs somewhat above a single frame's
-//!   `ui_gpu_mem_bytes` reading. This is still the number #230's 64MB
-//!   UI-memory ceiling is actually about.
+//! - `ui_gpu_mem_bytes` — triangle vertex buffers, transient Slug draw
+//!   buffers, and each Slug geometry arena referenced by the frame counted once.
+//!   Resources retained by other in-flight frames can increase peak use.
+//! - `slug_prepare_ms` — CPU time inside the Slug adapter, including
+//!   path cache lookups, encoding on misses, uploads, and bind-group creation.
+//! - `slug_geometry_upload_bytes` — actual curve, band, and index payload
+//!   written this frame. Instances, viewport, and gradient paint are separate.
+//! - `slug_geometry_resident_bytes` — allocations of the arenas referenced by
+//!   this frame, including spare capacity and already included in `ui_gpu_mem_bytes`.
 //! - `host_gpu_mem_bytes` — this *host's* own static GPU allocations (cube
 //!   vertex buffer, uniform buffer, depth texture) — logged separately so it
 //!   never gets mistaken for UI cost; at 1080p the depth texture alone
@@ -166,6 +163,7 @@
 //! CI-smoke path pays none of it.
 
 mod mat4;
+mod world_labels;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -183,6 +181,7 @@ use winit::{
 use mikui_core::headless::{Combobox, Dropdown, KeyboardInteractable, MenuList, Select};
 use mikui_core::input::Key;
 use mikui_core::overlay::{place_anchored, Anchor, OverlayBinding, OverlayStack, Side};
+use mikui_core::world_anchor::WorldAnchorLayout;
 use mikui_runtime::NodeId;
 use mikui_text::CompositeTextSystem;
 use mikui_wgpu::components::{
@@ -490,6 +489,12 @@ enum GpuTimingStatus {
 /// — see the module doc's "Reading the profiling output" section for
 /// exactly what each brackets.
 struct FrameStats {
+    #[cfg(feature = "slug")]
+    slug_prepare_ms: f64,
+    #[cfg(feature = "slug")]
+    slug_geometry_upload_bytes: u64,
+    #[cfg(feature = "slug")]
+    slug_geometry_resident_bytes: u64,
     cpu_acquire_ms: f64,
     cpu_render_ms: f64,
     cpu_ui_ms: f64,
@@ -756,7 +761,7 @@ impl Gpu {
     /// (#263) for `FrameStats`' field semantics.
     fn render(
         &mut self,
-        elapsed_secs: f32,
+        mvp: mat4::Mat4,
         hud_scene: &Scene,
         text_system: &CompositeTextSystem,
     ) -> Option<FrameStats> {
@@ -785,11 +790,6 @@ impl Gpu {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let model = mat4::rotation_y(elapsed_secs * 0.6);
-        let eye = mat4::look_at_rh([2.2, 1.8, 2.6], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-        let aspect = self.config.width as f32 / (self.config.height.max(1) as f32);
-        let proj = mat4::perspective(60f32.to_radians(), aspect, 0.1, 100.0);
-        let mvp = mat4::mul(proj, mat4::mul(eye, model));
         self.queue.write_buffer(
             &self.uniform_buffer,
             0,
@@ -891,7 +891,11 @@ impl Gpu {
         let cpu_ui_ms = ui_start.elapsed().as_secs_f64() * 1000.0;
         let ui_vertex_bytes = self.embedded.last_frame_ui_vertex_bytes() as u64;
         #[cfg(feature = "slug")]
-        let ui_gpu_mem_bytes = ui_vertex_bytes + self.embedded.last_frame_slug_bytes() as u64;
+        let slug_geometry_resident_bytes = self.embedded.last_frame_slug_geometry_resident_bytes();
+        #[cfg(feature = "slug")]
+        let ui_gpu_mem_bytes = ui_vertex_bytes
+            + self.embedded.last_frame_slug_bytes() as u64
+            + slug_geometry_resident_bytes;
         #[cfg(not(feature = "slug"))]
         let ui_gpu_mem_bytes = ui_vertex_bytes;
 
@@ -938,6 +942,12 @@ impl Gpu {
         };
 
         Some(FrameStats {
+            #[cfg(feature = "slug")]
+            slug_prepare_ms: self.embedded.last_frame_slug_prepare_time().as_secs_f64() * 1000.0,
+            #[cfg(feature = "slug")]
+            slug_geometry_upload_bytes: self.embedded.last_frame_slug_geometry_uploaded_bytes(),
+            #[cfg(feature = "slug")]
+            slug_geometry_resident_bytes,
             cpu_acquire_ms,
             cpu_render_ms,
             cpu_ui_ms,
@@ -1008,7 +1018,7 @@ fn fmt_gpu_ms(value: Option<f64>) -> String {
 /// (no I/O), so the `key=value` contract is testable without a GPU or a
 /// captured stdout; [`log_frame_stats`] just prints what this returns.
 fn format_frame_stats(cpu_update_ms: f64, stats: &FrameStats) -> String {
-    match &stats.gpu {
+    let line = match &stats.gpu {
         GpuTimingStatus::Timings(gpu) => format!(
             "frame_stats cpu_update_ms={cpu_update_ms:.3} cpu_acquire_ms={:.3} cpu_render_ms={:.3} cpu_ui_ms={:.3} gpu_cube_ms={} gpu_hud_ms={} gpu_frame_ms={} ui_gpu_mem_bytes={} host_gpu_mem_bytes={}",
             stats.cpu_acquire_ms,
@@ -1036,7 +1046,13 @@ fn format_frame_stats(cpu_update_ms: f64, stats: &FrameStats) -> String {
             stats.ui_gpu_mem_bytes,
             stats.host_gpu_mem_bytes
         ),
-    }
+    };
+    #[cfg(feature = "slug")]
+    let line = format!(
+        "{line} slug_prepare_ms={:.3} slug_geometry_upload_bytes={} slug_geometry_resident_bytes={}",
+        stats.slug_prepare_ms, stats.slug_geometry_upload_bytes, stats.slug_geometry_resident_bytes,
+    );
+    line
 }
 
 /// Print one `frame_stats` line (#263) — see [`format_frame_stats`].
@@ -1876,13 +1892,19 @@ fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: 
 
 /// Build this frame's full HUD scene: the always-on base HUD, plus the
 /// pause overlay (and its nested quit-confirm dialog) whenever
-/// `hud.overlay` isn't [`OverlayState::Closed`]. Rebuilt fresh every frame
-/// — like every other `Scene` producer in this crate, nothing here is
-/// retained between frames; `hud` (owned by [`HostApp`] across frames) is
-/// what makes two consecutive calls differ.
-fn build_hud_scene(viewport: Size, elapsed_secs: f32, hud: &HudState, theme: &WgpuTheme) -> Scene {
+/// `hud.overlay` isn't [`OverlayState::Closed`]. The host retains HUD state
+/// and world-label placements between scene builds.
+fn build_hud_scene(
+    viewport: Size,
+    elapsed_secs: f32,
+    hud: &HudState,
+    theme: &WgpuTheme,
+    mvp: mat4::Mat4,
+    world_anchor_layout: &mut WorldAnchorLayout,
+) -> Scene {
     let mut scene = Scene::new(viewport);
     draw_base_hud(&mut scene, viewport, elapsed_secs, hud, theme);
+    world_labels::draw(&mut scene, mvp, theme, world_anchor_layout);
     if hud.overlay != OverlayState::Closed {
         draw_pause_overlay(&mut scene, viewport, hud, theme);
     }
@@ -1898,6 +1920,7 @@ struct HostApp {
     viewport: Size,
     theme: WgpuTheme,
     hud: HudState,
+    world_anchor_layout: WorldAnchorLayout,
     // Real anti-aliased TTF text via the Slug lane (#259), gated on this
     // crate's own `slug` feature (default ON — see its `Cargo.toml`): a
     // composite registry seeded with the built-in bitmap face plus Lato
@@ -1936,6 +1959,7 @@ impl HostApp {
             viewport: Size::new(960.0, 720.0),
             theme: WgpuTheme::default(),
             hud: HudState::new(),
+            world_anchor_layout: WorldAnchorLayout::default(),
             text_system,
             #[cfg(feature = "slug")]
             hud_font_id,
@@ -2247,10 +2271,18 @@ impl ApplicationHandler for HostApp {
                     elapsed,
                 );
                 self.update_tooltip(update_start);
-                let scene = build_hud_scene(self.viewport, elapsed, &self.hud, &self.theme);
+                let mvp = world_labels::cube_mvp(self.viewport, elapsed);
+                let scene = build_hud_scene(
+                    self.viewport,
+                    elapsed,
+                    &self.hud,
+                    &self.theme,
+                    mvp,
+                    &mut self.world_anchor_layout,
+                );
                 let cpu_update_ms = update_start.elapsed().as_secs_f64() * 1000.0;
                 if let Some(gpu) = self.gpu.as_mut() {
-                    if let Some(stats) = gpu.render(elapsed, &scene, &self.text_system) {
+                    if let Some(stats) = gpu.render(mvp, &scene, &self.text_system) {
                         log_frame_stats(cpu_update_ms, &stats);
                     }
                 }
@@ -2282,11 +2314,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `resumed` never runs to reach a headless check placed there; the
     // check has to happen before the event loop is constructed at all.
     if std::env::var_os("HEADLESS").is_some() {
+        let viewport = Size::new(960.0, 720.0);
         let _ = build_hud_scene(
-            Size::new(960.0, 720.0),
+            viewport,
             0.0,
             &HudState::new(),
             &WgpuTheme::default(),
+            world_labels::cube_mvp(viewport, 0.0),
+            &mut WorldAnchorLayout::default(),
         );
         return Ok(());
     }
@@ -2306,6 +2341,97 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use mikui_wgpu::Primitive;
+
+    /// Run with `cargo test --release -p host-embed-wgpu profile_embedded_hud_geometry
+    /// -- --ignored --nocapture` on a machine with a WebGPU adapter.
+    #[cfg(feature = "slug")]
+    #[test]
+    #[ignore = "requires a GPU adapter for HUD profiling"]
+    fn profile_embedded_hud_geometry() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .expect("HUD profiling GPU adapter");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .expect("HUD profiling GPU device");
+        let (width, height) = (1920, 1080);
+        let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Embedded HUD profiling target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = target.create_view(&Default::default());
+        let mut host = HostApp::new();
+        host.hud.overlay = OverlayState::Open;
+        maybe_fire_toast(
+            &mut host.hud.toasts,
+            &mut host.last_toast_at,
+            &mut host.toast_cycle,
+            0.0,
+        );
+        host.hud.navigate_pause_menu(Key::Down);
+        host.hud.update_pause_tooltip(Duration::ZERO, true, false);
+        let viewport = Size::new(width as f32, height as f32);
+        let elapsed = 0.0;
+        let scene = build_hud_scene(
+            viewport,
+            elapsed,
+            &host.hud,
+            &host.theme,
+            world_labels::cube_mvp(viewport, elapsed),
+            &mut host.world_anchor_layout,
+        );
+        let mut embedded = EmbeddedRenderer::new(&device, format, EmbeddedColorSpace::Linear);
+        embedded.set_slug_font(Some(host.hud_font_id));
+
+        let mut samples = Vec::new();
+        let mut cold_bytes = 0;
+        for frame in 0..61 {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            embedded.render_into(
+                &device,
+                &queue,
+                &mut encoder,
+                &view,
+                (width, height),
+                &scene,
+                &host.text_system,
+            );
+            let elapsed = embedded.last_frame_slug_prepare_time().as_secs_f64() * 1000.0;
+            let uploaded = embedded.last_frame_slug_geometry_uploaded_bytes();
+            queue.submit([encoder.finish()]);
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            if frame == 0 {
+                cold_bytes = uploaded;
+                assert!(cold_bytes > 0);
+                println!(
+                    "HUD cold slug_prepare_ms={elapsed:.4} slug_geometry_upload_bytes={uploaded}"
+                );
+            } else {
+                assert_eq!(uploaded, 0);
+                samples.push(elapsed);
+            }
+        }
+        samples.sort_by(f64::total_cmp);
+        let median = (samples[29] + samples[30]) / 2.0;
+        let stats = embedded.slug_geometry_cache_stats();
+        let info = adapter.get_info();
+        println!(
+            "HUD warm adapter={:?} backend={:?} viewport={width}x{height} samples={} slug_prepare_median_ms={median:.4} slug_geometry_upload_bytes=0 cold_geometry_upload_bytes={cold_bytes} frame_resident_bytes={} gpu_allocated_bytes={} gpu_used_bytes={} cpu_path_bytes={}",
+            info.name, info.backend, samples.len(), embedded.last_frame_slug_geometry_resident_bytes(), stats.gpu_allocated_bytes, stats.gpu_used_bytes, stats.cpu_path_bytes,
+        );
+    }
 
     #[test]
     fn build_cube_vertices_emits_six_faces_of_two_triangles() {
@@ -2406,6 +2532,12 @@ mod tests {
 
     fn sample_frame_stats(gpu: GpuTimingStatus) -> FrameStats {
         FrameStats {
+            #[cfg(feature = "slug")]
+            slug_prepare_ms: 0.025,
+            #[cfg(feature = "slug")]
+            slug_geometry_upload_bytes: 2048,
+            #[cfg(feature = "slug")]
+            slug_geometry_resident_bytes: 458752,
             cpu_acquire_ms: 0.001,
             cpu_render_ms: 0.412,
             cpu_ui_ms: 0.183,
@@ -2499,6 +2631,17 @@ mod tests {
         Size::new(960.0, 720.0)
     }
 
+    fn demo_scene(viewport: Size, elapsed: f32, hud: &HudState, theme: &WgpuTheme) -> Scene {
+        build_hud_scene(
+            viewport,
+            elapsed,
+            hud,
+            theme,
+            world_labels::cube_mvp(viewport, elapsed),
+            &mut WorldAnchorLayout::default(),
+        )
+    }
+
     fn has_text(scene: &Scene, content: &str) -> bool {
         scene
             .primitives
@@ -2506,11 +2649,60 @@ mod tests {
             .any(|p| matches!(p, Primitive::Text(t) if t.content == content))
     }
 
+    fn badge_rect(scene: &Scene, label: &str) -> Option<Rect> {
+        scene.primitives.windows(2).find_map(|pair| match pair {
+            [Primitive::Quad(quad), Primitive::Text(text)] if text.content == label => {
+                Some(quad.rect)
+            }
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn hud_scene_tracks_projected_labels_in_the_shared_cube_frame() {
+        let hud = HudState::new();
+        let theme = WgpuTheme::default();
+        let viewport = viewport();
+        let mut layout = WorldAnchorLayout::default();
+        let mut scene_at = |elapsed| {
+            build_hud_scene(
+                viewport,
+                elapsed,
+                &hud,
+                &theme,
+                world_labels::cube_mvp(viewport, elapsed),
+                &mut layout,
+            )
+        };
+        let first = scene_at(0.0);
+        assert!(!has_text(&first, "Orbit"), "point starts behind the camera");
+        let mut previous = badge_rect(&first, "Cube").unwrap();
+        for frame in 1..=60 {
+            let scene = scene_at(frame as f32 / 60.0);
+            let cube = badge_rect(&scene, "Cube").unwrap();
+            let inspect = badge_rect(&scene, "Inspect").unwrap();
+            assert!(inspect.origin.y + inspect.size.height <= cube.origin.y);
+            assert!((cube.origin.x - previous.origin.x).abs() < 3.0);
+            assert_ne!(cube.origin.x, previous.origin.x);
+            previous = cube;
+        }
+
+        assert!((1..=60).any(|frame| {
+            let scene = scene_at(frame as f32 / 12.0);
+            badge_rect(&scene, "Orbit").is_some_and(|rect| {
+                rect.origin.x == 0.0
+                    || rect.origin.y == 0.0
+                    || rect.width_end() == viewport.width
+                    || rect.origin.y + rect.size.height == viewport.height
+            })
+        }));
+    }
+
     #[test]
     fn build_hud_scene_always_paints_the_base_hud_without_a_pause_overlay() {
         let theme = WgpuTheme::default();
         let hud = HudState::new();
-        let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+        let scene = demo_scene(viewport(), 0.0, &hud, &theme);
         assert!(
             !scene.primitives.is_empty(),
             "base HUD must paint something"
@@ -2526,7 +2718,7 @@ mod tests {
         let theme = WgpuTheme::default();
         let mut hud = HudState::new();
         hud.overlay = OverlayState::Open;
-        let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+        let scene = demo_scene(viewport(), 0.0, &hud, &theme);
         assert!(has_text(&scene, "Paused"));
         assert!(has_text(&scene, "Resume"));
         assert!(has_text(&scene, "Quit"));
@@ -2537,7 +2729,7 @@ mod tests {
         let theme = WgpuTheme::default();
         let mut hud = HudState::new();
         hud.overlay = OverlayState::QuitConfirm;
-        let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+        let scene = demo_scene(viewport(), 0.0, &hud, &theme);
         assert!(has_text(&scene, "Quit to desktop?"));
         let backdrop_quads = scene
             .primitives
@@ -2726,7 +2918,7 @@ mod tests {
 
         app.handle_navigation(Key::Down);
         app.update_tooltip(now);
-        let scene = build_hud_scene(app.viewport, 0.0, &app.hud, &app.theme);
+        let scene = demo_scene(app.viewport, 0.0, &app.hud, &app.theme);
         assert!(has_text(&scene, QUIT_TOOLTIP));
 
         app.handle_navigation(Key::Up);
@@ -2756,7 +2948,7 @@ mod tests {
 
         app.handle_gamepad_button(Button::DPadDown, now);
         assert!(app.hud.menu.is_selected(QUIT_ROW));
-        let scene = build_hud_scene(app.viewport, 0.0, &app.hud, &app.theme);
+        let scene = demo_scene(app.viewport, 0.0, &app.hud, &app.theme);
         assert!(has_text(&scene, QUIT_TOOLTIP));
 
         app.handle_gamepad_button(Button::DPadUp, now);
@@ -2954,7 +3146,7 @@ mod tests {
     fn build_hud_scene_paints_nothing_extra_for_the_composed_demo_while_closed() {
         let theme = WgpuTheme::default();
         let hud = HudState::new();
-        let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+        let scene = demo_scene(viewport(), 0.0, &hud, &theme);
         assert!(!has_text(&scene, "Dropdown"));
     }
 
@@ -2963,7 +3155,7 @@ mod tests {
         let theme = WgpuTheme::default();
         let mut hud = HudState::new();
         hud.composed.open();
-        let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+        let scene = demo_scene(viewport(), 0.0, &hud, &theme);
         assert!(has_text(&scene, "Dropdown"), "the panel title");
         assert!(has_text(&scene, "Profile"));
         assert!(has_text(&scene, "Sign out"));
@@ -2989,7 +3181,7 @@ mod tests {
         let mut hud = HudState::new();
         hud.composed.kind = ComposedMenuKind::Combobox;
         hud.composed.open();
-        let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+        let scene = demo_scene(viewport(), 0.0, &hud, &theme);
         assert!(has_text(&scene, "Combobox"), "the panel title");
         assert!(has_text(&scene, "Alpha"));
     }
@@ -3069,7 +3261,7 @@ mod tests {
             hud.navigate_pause_menu(Key::Down);
             hud.update_pause_tooltip(Duration::ZERO, overlay == OverlayState::Open, false);
 
-            let scene = build_hud_scene(viewport(), 0.0, &hud, &app.theme);
+            let scene = demo_scene(viewport(), 0.0, &hud, &app.theme);
             let text_count = scene
                 .primitives
                 .iter()

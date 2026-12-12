@@ -11,8 +11,8 @@
 //! scene. `EmbeddedRenderer` creates **none** of those. It borrows the host's
 //! `Device` at construction (exactly the `mikui-vector2d-wgpu` precedent — ADR
 //! 0007 — of a GPU-resource crate taking a borrowed device/queue/format
-//! rather than owning or re-deriving them) and, per frame, records its one UI
-//! render pass into the host's own [`wgpu::CommandEncoder`] and
+//! rather than owning or re-deriving them) and, per frame, records its UI
+//! render passes into the host's own [`wgpu::CommandEncoder`] and
 //! [`wgpu::TextureView`] — after the host's 3D scene, before the host
 //! presents. There is one command buffer and one `queue.submit` per frame:
 //! the host's. `EmbeddedRenderer` never calls `submit`, never acquires a
@@ -55,7 +55,9 @@
 //! §"Color space + blending"), because the final surface format is picked by
 //! `Renderer::new` itself. `EmbeddedRenderer` has no such freedom — the
 //! host's target format is whatever the host already uses for its own frame
-//! — so it draws directly into it in one pass.
+//! — so it blends UI directly into that target. An encoded-UNORM disabled
+//! layer first paints its own contents into transparent scratch, then
+//! blends those contents once over the host target.
 //!
 //! `target_format.is_srgb()` alone cannot decide how to draw into it: it only
 //! tells us whether the GPU applies a hardware sRGB encode on write. Formats
@@ -116,7 +118,8 @@ use super::shadow::{
 use super::{
     apply_clip_mask_primitive, apply_clip_primitive, build_clip_mask_bind_group,
     build_clip_mask_bind_group_layout, build_ui_pipeline_clip_masked, empty_clip_mask,
-    gui_vertices, resolved_scissor, ClipMask,
+    gui_vertices, layer_scissor, resolved_scissor, transform_layer_rect, validate_layer_primitives,
+    ClipBox, ClipMask,
 };
 #[cfg(feature = "slug")]
 use super::{scene_slug_glyphs, scene_vector_paths, vector_path_paints};
@@ -252,6 +255,7 @@ pub struct EmbeddedRenderer {
     /// [`crate::walker::WalkOptions::blend_space`], instead of guessing
     /// which space the disabled-dim bake must match.
     color_space: EmbeddedColorSpace,
+    disabled_layer: Option<DisabledLayer>,
     ui_pipeline: wgpu::RenderPipeline,
     /// #511: shared bind-group layout for every clip-masked pipeline's
     /// single fragment-visible uniform buffer — mirrors
@@ -348,6 +352,12 @@ pub struct EmbeddedRenderer {
     /// exists at all.
     #[cfg(feature = "slug")]
     last_frame_slug_bytes: usize,
+    #[cfg(feature = "slug")]
+    last_frame_slug_geometry_uploaded_bytes: u64,
+    #[cfg(feature = "slug")]
+    last_frame_slug_geometry_resident_bytes: u64,
+    #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+    last_frame_slug_prepare_time: std::time::Duration,
 }
 
 impl EmbeddedRenderer {
@@ -402,6 +412,7 @@ impl EmbeddedRenderer {
         );
         Self {
             color_space,
+            disabled_layer: None,
             ui_pipeline,
             clip_mask_bind_group_layout,
             noop_clip_mask_bind_group,
@@ -424,6 +435,12 @@ impl EmbeddedRenderer {
             last_frame_ui_vertex_bytes: 0,
             #[cfg(feature = "slug")]
             last_frame_slug_bytes: 0,
+            #[cfg(feature = "slug")]
+            last_frame_slug_geometry_uploaded_bytes: 0,
+            #[cfg(feature = "slug")]
+            last_frame_slug_geometry_resident_bytes: 0,
+            #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+            last_frame_slug_prepare_time: std::time::Duration::ZERO,
         }
     }
 
@@ -456,6 +473,31 @@ impl EmbeddedRenderer {
     #[cfg(feature = "slug")]
     pub fn last_frame_slug_bytes(&self) -> usize {
         self.last_frame_slug_bytes
+    }
+
+    /// Curve, band and index bytes written by Slug preparations on the last frame.
+    #[cfg(feature = "slug")]
+    pub fn last_frame_slug_geometry_uploaded_bytes(&self) -> u64 {
+        self.last_frame_slug_geometry_uploaded_bytes
+    }
+
+    /// Allocated bytes of the distinct resident Slug arenas referenced by the last frame.
+    #[cfg(feature = "slug")]
+    pub fn last_frame_slug_geometry_resident_bytes(&self) -> u64 {
+        self.last_frame_slug_geometry_resident_bytes
+    }
+
+    /// CPU time spent inside Slug adapter preparation on the last frame.
+    #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+    pub fn last_frame_slug_prepare_time(&self) -> std::time::Duration {
+        self.last_frame_slug_prepare_time
+    }
+
+    /// Resident cache accounting. Active arena bytes are separate from
+    /// the draw allocations returned by [`Self::last_frame_slug_bytes`].
+    #[cfg(feature = "slug")]
+    pub fn slug_geometry_cache_stats(&self) -> mikui_vector2d_wgpu::GeometryCacheStats {
+        self.slug_adapter.geometry_cache_stats()
     }
 
     /// Select the registered [`FontId`] component text (every widget renders
@@ -554,7 +596,7 @@ impl EmbeddedRenderer {
     ///
     /// A thin wrapper over [`render_into_timed`](Self::render_into_timed)
     /// with no timestamp writes — see that method if the host wants
-    /// `wgpu` GPU-timestamp queries bracketing exactly this pass (#264).
+    /// `wgpu` GPU-timestamp queries bracketing the UI work (#264).
     #[allow(clippy::too_many_arguments)] // every argument is load-bearing, borrowed host state (#234 added `queue`); same escape hatch as `components::dot`/`components::button`.
     pub fn render_into(
         &mut self,
@@ -578,16 +620,9 @@ impl EmbeddedRenderer {
         );
     }
 
-    /// Same as [`render_into`](Self::render_into), with one addition:
-    /// `timestamp_writes`, passed straight through to this method's own UI
-    /// render pass — lets a host bracket exactly this pass with `wgpu`
-    /// timestamp queries (`wgpu::Features::TIMESTAMP_QUERY`), rather than
-    /// approximating it indirectly (#264's motivation; see
-    /// `examples/host-embed-wgpu`'s module doc for the marker-pass
-    /// workaround this replaces, and the real-hardware measurement that
-    /// motivated replacing it — a workaround bracketing an *empty* pass
-    /// around this one could sample before/after this pass's own GPU work
-    /// actually retired, misreporting its cost).
+    /// Same as [`render_into`](Self::render_into), with optional GPU timestamp
+    /// writes at the beginning and end of the UI work. Disabled layers can
+    /// split that work across multiple passes.
     ///
     /// When `timestamp_writes` is `Some`, this method records its pass even
     /// on an empty `scene` (skipping the no-op early return
@@ -616,6 +651,8 @@ impl EmbeddedRenderer {
         #[cfg(not(feature = "slug"))]
         let _ = queue;
 
+        #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+        let mut slug_prepare_time = std::time::Duration::ZERO;
         let (target_width, target_height) = target_size;
         let device_pixel_ratio = target_width as f32 / scene.viewport.width.max(1.0);
         // The clip scissor's own y-axis ratio (#374 review follow-up round
@@ -737,6 +774,13 @@ impl EmbeddedRenderer {
         // itself still silently skipped.
         let commands = build_render_commands(primitives, classify_primitive);
         let mut lane_draws: Vec<LaneDraw> = Vec::new();
+        let composite_layers = self.color_space == EmbeddedColorSpace::EncodedUnorm
+            && commands
+                .iter()
+                .any(|command| matches!(command, RenderCommand::Layer(_)))
+            && validate_layer_primitives(primitives).is_ok();
+        let mut layers = Vec::new();
+        let mut open_layer = None;
         let mut pending_triangles: Option<Range<usize>> = None;
         // #336: see `super::Renderer::render`'s own `clip_stack` for the
         // invariant this relies on (a `Clip` command never coalesces with
@@ -821,13 +865,20 @@ impl EmbeddedRenderer {
                     #[cfg(feature = "slug")]
                     {
                         let glyphs = scene_slug_glyphs(&primitives[range], transform_stack.last());
-                        if let Some(prepared) = self.slug_adapter.prepare(
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let prepare_start = std::time::Instant::now();
+                        let prepared = self.slug_adapter.prepare(
                             device,
                             queue,
                             [scene.viewport.width, scene.viewport.height],
                             device_pixel_ratio,
                             &glyphs,
-                        ) {
+                        );
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            slug_prepare_time += prepare_start.elapsed();
+                        }
+                        if let Some(prepared) = prepared {
                             let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
                             let mask_bind_group = if mask.is_empty() {
                                 self.noop_clip_mask_bind_group.clone()
@@ -864,14 +915,22 @@ impl EmbeddedRenderer {
                     #[cfg(feature = "slug")]
                     {
                         let paths = scene_vector_paths(&primitives[range]);
-                        let paints = vector_path_paints(&paths, transform_stack.last());
-                        if let Some(prepared) = self.slug_adapter.prepare_path_paints(
+                        let (paints, rotation) = vector_path_paints(&paths, transform_stack.last());
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let prepare_start = std::time::Instant::now();
+                        let prepared = self.slug_adapter.prepare_rotated_path_paints(
                             device,
                             queue,
                             [scene.viewport.width, scene.viewport.height],
                             device_pixel_ratio,
                             &paints,
-                        ) {
+                            rotation,
+                        );
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            slug_prepare_time += prepare_start.elapsed();
+                        }
+                        if let Some(prepared) = prepared {
                             let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
                             let mask_bind_group = if mask.is_empty() {
                                 self.noop_clip_mask_bind_group.clone()
@@ -983,6 +1042,45 @@ impl EmbeddedRenderer {
                         });
                     }
                 }
+                RenderCommand::Layer(_) => {
+                    if let Some(open) = pending_triangles.take() {
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
+                            transform_stack.last().copied(),
+                        ));
+                    }
+                    if composite_layers {
+                        use crate::Primitive;
+
+                        for primitive in &primitives[range] {
+                            match primitive {
+                                Primitive::PushLayer(marker) => {
+                                    let rect =
+                                        transform_layer_rect(marker.rect, transform_stack.last());
+                                    let scissor = layer_scissor(
+                                        rect,
+                                        clip_stack.last().copied(),
+                                        device_pixel_ratio,
+                                        device_pixel_ratio_y,
+                                        target_width,
+                                        target_height,
+                                    );
+                                    open_layer = Some((lane_draws.len(), scissor));
+                                }
+                                Primitive::PopLayer => {
+                                    if let Some((start, scissor)) = open_layer.take() {
+                                        if start < lane_draws.len() {
+                                            layers.push((start..lane_draws.len(), scissor));
+                                        }
+                                    }
+                                }
+                                _ => unreachable!("layer lane only contains layer markers"),
+                            }
+                        }
+                    }
+                }
             }
         }
         if let Some(open) = pending_triangles.take() {
@@ -996,15 +1094,28 @@ impl EmbeddedRenderer {
         self.last_frame_ui_vertex_bytes = ui_vertex_bytes;
         #[cfg(feature = "slug")]
         {
-            self.last_frame_slug_bytes = lane_draws
-                .iter()
-                .map(|draw| match draw {
-                    LaneDraw::Triangles { .. }
-                    | LaneDraw::Shadow { .. }
-                    | LaneDraw::Image { .. } => 0,
-                    LaneDraw::Slug(prepared, _, _) => prepared.memory_bytes() as usize,
-                })
-                .sum();
+            let slug_draws = lane_draws.iter().filter_map(|draw| match draw {
+                LaneDraw::Slug(prepared, _, _) => Some(prepared),
+                _ => None,
+            });
+            let mut arenas = std::collections::HashSet::new();
+            self.last_frame_slug_bytes = 0;
+            self.last_frame_slug_geometry_uploaded_bytes = 0;
+            self.last_frame_slug_geometry_resident_bytes = 0;
+            for draw in slug_draws {
+                self.last_frame_slug_bytes += draw.memory_bytes() as usize;
+                self.last_frame_slug_geometry_uploaded_bytes += draw.geometry_uploaded_bytes();
+                if let Some((generation, bytes)) = draw.resident_geometry_arena() {
+                    if arenas.insert(generation) {
+                        self.last_frame_slug_geometry_resident_bytes += bytes;
+                    }
+                }
+            }
+        }
+
+        #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+        {
+            self.last_frame_slug_prepare_time = slug_prepare_time;
         }
 
         // A caller with no `timestamp_writes` keeps the original behavior:
@@ -1016,74 +1127,218 @@ impl EmbeddedRenderer {
             return;
         }
 
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("mikui-wgpu Embedded UI Pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        for draw in &lane_draws {
-            // #336: see `super::draw_pass_segment`'s own note — every draw
-            // sets its own scissor rect explicitly, even back to the full
-            // target for an unclipped one, since the state persists across
-            // draws within this one pass.
-            let Some((x, y, width, height)) =
-                resolved_scissor(draw.clip(), target_width, target_height)
-            else {
-                continue;
-            };
-            pass.set_scissor_rect(x, y, width, height);
-            match draw {
-                LaneDraw::Triangles {
-                    buffer,
-                    vertex_count,
-                    mask_bind_group,
-                    ..
-                } => {
-                    pass.set_pipeline(&self.ui_pipeline);
-                    pass.set_bind_group(0, mask_bind_group, &[]);
-                    pass.set_vertex_buffer(0, buffer.slice(..));
-                    pass.draw(0..*vertex_count, 0..1);
-                }
-                #[cfg(feature = "slug")]
-                LaneDraw::Slug(prepared, _, mask_bind_group) => {
-                    self.slug_adapter
-                        .draw_clipped(&mut pass, prepared, mask_bind_group);
-                }
-                LaneDraw::Shadow {
-                    buffer,
-                    vertex_count,
-                    mask_bind_group,
-                    ..
-                } => {
-                    pass.set_pipeline(&self.shadow_pipeline);
-                    pass.set_bind_group(0, mask_bind_group, &[]);
-                    pass.set_vertex_buffer(0, buffer.slice(..));
-                    pass.draw(0..*vertex_count, 0..1);
-                }
-                LaneDraw::Image {
-                    buffer,
-                    bind_group,
-                    mask_bind_group,
-                    ..
-                } => {
-                    pass.set_pipeline(&self.image_pipeline);
-                    pass.set_bind_group(0, bind_group, &[]);
-                    pass.set_bind_group(1, mask_bind_group, &[]);
-                    pass.set_vertex_buffer(0, buffer.slice(..));
-                    pass.draw(0..6, 0..1);
+        if layers.iter().any(|(_, scissor)| scissor.is_some())
+            && self
+                .disabled_layer
+                .as_ref()
+                .is_none_or(|layer| layer.size != target_size)
+        {
+            self.disabled_layer = Some(DisabledLayer::new(device, self.target_format, target_size));
+        }
+        let draw_pass = |encoder: &mut wgpu::CommandEncoder,
+                         view: &wgpu::TextureView,
+                         draws: &[LaneDraw],
+                         load,
+                         timestamp_writes,
+                         composite: Option<(&DisabledLayer, ClipBox)>| {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mikui-wgpu Embedded UI Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if let Some((layer, (x, y, width, height))) = composite {
+                pass.set_scissor_rect(x, y, width, height);
+                pass.set_pipeline(&layer.pipeline);
+                pass.set_bind_group(0, &layer.bind_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            for draw in draws {
+                // #336: see `super::draw_pass_segment`'s own note — every draw
+                // sets its own scissor rect explicitly, even back to the full
+                // target for an unclipped one, since the state persists across
+                // draws within this one pass.
+                let Some((x, y, width, height)) =
+                    resolved_scissor(draw.clip(), target_width, target_height)
+                else {
+                    continue;
+                };
+                pass.set_scissor_rect(x, y, width, height);
+                match draw {
+                    LaneDraw::Triangles {
+                        buffer,
+                        vertex_count,
+                        mask_bind_group,
+                        ..
+                    } => {
+                        pass.set_pipeline(&self.ui_pipeline);
+                        pass.set_bind_group(0, mask_bind_group, &[]);
+                        pass.set_vertex_buffer(0, buffer.slice(..));
+                        pass.draw(0..*vertex_count, 0..1);
+                    }
+                    #[cfg(feature = "slug")]
+                    LaneDraw::Slug(prepared, _, mask_bind_group) => {
+                        self.slug_adapter
+                            .draw_clipped(&mut pass, prepared, mask_bind_group);
+                    }
+                    LaneDraw::Shadow {
+                        buffer,
+                        vertex_count,
+                        mask_bind_group,
+                        ..
+                    } => {
+                        pass.set_pipeline(&self.shadow_pipeline);
+                        pass.set_bind_group(0, mask_bind_group, &[]);
+                        pass.set_vertex_buffer(0, buffer.slice(..));
+                        pass.draw(0..*vertex_count, 0..1);
+                    }
+                    LaneDraw::Image {
+                        buffer,
+                        bind_group,
+                        mask_bind_group,
+                        ..
+                    } => {
+                        pass.set_pipeline(&self.image_pipeline);
+                        pass.set_bind_group(0, bind_group, &[]);
+                        pass.set_bind_group(1, mask_bind_group, &[]);
+                        pass.set_vertex_buffer(0, buffer.slice(..));
+                        pass.draw(0..6, 0..1);
+                    }
                 }
             }
+        };
+
+        // A single scratch target can be reused once each layer has been
+        // blended over all earlier draws in scene order.
+        let mut start = 0;
+        let mut composite = None;
+        let mut timestamp_writes = timestamp_writes;
+        for (range, scissor) in layers {
+            let beginning = timestamp_writes.as_mut().and_then(|writes| {
+                let index = writes.beginning_of_pass_write_index.take()?;
+                Some(wgpu::RenderPassTimestampWrites {
+                    query_set: writes.query_set,
+                    beginning_of_pass_write_index: Some(index),
+                    end_of_pass_write_index: None,
+                })
+            });
+            draw_pass(
+                encoder,
+                view,
+                &lane_draws[start..range.start],
+                wgpu::LoadOp::Load,
+                beginning,
+                composite.take(),
+            );
+            if let Some(scissor) = scissor {
+                let layer = self
+                    .disabled_layer
+                    .as_ref()
+                    .expect("visible layer has scratch storage");
+                draw_pass(
+                    encoder,
+                    &layer.view,
+                    &lane_draws[range.clone()],
+                    wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    None,
+                    None,
+                );
+                composite = Some((layer, scissor));
+            }
+            start = range.end;
+        }
+        draw_pass(
+            encoder,
+            view,
+            &lane_draws[start..],
+            wgpu::LoadOp::Load,
+            timestamp_writes.filter(|writes| {
+                writes.beginning_of_pass_write_index.is_some()
+                    || writes.end_of_pass_write_index.is_some()
+            }),
+            composite,
+        );
+    }
+}
+
+/// Scratch uses the host format so existing draw pipelines can render into
+/// it in the same encoded color space as the live target.
+#[derive(Debug)]
+struct DisabledLayer {
+    size: (u32, u32),
+    view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+    pipeline: wgpu::RenderPipeline,
+}
+
+impl DisabledLayer {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, size: (u32, u32)) -> Self {
+        let view = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("mikui-wgpu Embedded Disabled Layer"),
+                size: wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let shader = device.create_shader_module(wgpu::include_wgsl!("disabled_layer_1x.wgsl"));
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("mikui-wgpu Embedded Disabled Layer Composite"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_fullscreen"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_composite_encoded"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mikui-wgpu Embedded Disabled Layer Bind Group"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+        });
+        Self {
+            size,
+            view,
+            bind_group,
+            pipeline,
         }
     }
 }
@@ -2140,6 +2395,158 @@ mod tests {
             // `mikui_vector2d_wgpu::PreparedSlug::memory_bytes`.
 
             #[test]
+            fn frame_counts_each_referenced_slug_arena_once_across_rollovers() {
+                let size = 64;
+                let host = host(size, size);
+                let mut embedded = EmbeddedRenderer::new(
+                    host.device(),
+                    host.format(),
+                    EmbeddedColorSpace::EncodedUnorm,
+                );
+                let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
+                let large_glyph = |color| {
+                    let mut blob = square_glyph();
+                    let outline = Arc::make_mut(&mut blob);
+                    outline.curves.resize(8192, outline.curves[0]);
+                    PlacedSlugGlyph {
+                        blob,
+                        origin_px: [7.0, 57.0],
+                        scale_px_per_unit: 0.5,
+                        color,
+                        cap_height_px: f32::INFINITY,
+                        snap_pen_x: false,
+                        snap_baseline: false,
+                        rotation: 0.0,
+                    }
+                };
+                let green = large_glyph([0.0, 1.0, 0.0, 1.0]);
+                for glyph in [
+                    green.clone(),
+                    green,
+                    large_glyph([0.0, 0.0, 1.0, 1.0]),
+                    large_glyph([1.0, 0.0, 0.0, 1.0]),
+                ] {
+                    // Separate Slug lane draws, including two using the same arena.
+                    scene.push_transform(crate::types::NodeTransform {
+                        pivot: Point::new(0.0, 0.0),
+                        rotation: 0.0,
+                        scale: 1.0,
+                        opacity: 1.0,
+                    });
+                    scene.slug_glyph(glyph);
+                    scene.pop_transform();
+                }
+
+                host.clear(wgpu::Color::BLACK);
+                let mut encoder = host.device().create_command_encoder(&Default::default());
+                embedded.render_into(
+                    host.device(),
+                    host.queue(),
+                    &mut encoder,
+                    host.view(),
+                    (size, size),
+                    &scene,
+                    &BitmapTextSystem::new(),
+                );
+                let arena_bytes = 448 * 1024;
+                let geometry_bytes = 8192 * 24 + 2 * 16 + 4 * 4;
+                assert_eq!(embedded.slug_geometry_cache_stats().gpu_evictions, 1);
+                assert_eq!(
+                    embedded.last_frame_slug_geometry_resident_bytes(),
+                    2 * arena_bytes
+                );
+                assert_eq!(
+                    embedded.last_frame_slug_geometry_uploaded_bytes(),
+                    3 * geometry_bytes
+                );
+                assert_eq!(
+                    embedded.last_frame_slug_bytes(),
+                    4 * (16 + 112) + geometry_bytes as usize
+                );
+                host.queue().submit([encoder.finish()]);
+                assert_eq!(
+                    pixel_at(&host.read_rgba().unwrap(), size, 32, 32),
+                    [255, 0, 0, 255]
+                );
+            }
+
+            #[test]
+            fn rotating_scene_paths_reuses_fill_and_stroke_geometry() {
+                use mikui_vector2d_wgpu::{Bounds, PathCommand, Stroke, VectorPath};
+
+                let size = 64;
+                let host = host(size, size);
+                let mut embedded = EmbeddedRenderer::new(
+                    host.device(),
+                    host.format(),
+                    EmbeddedColorSpace::EncodedUnorm,
+                );
+                let mut path = VectorPath::new(
+                    vec![
+                        PathCommand::MoveTo(Vec2::new(0.0, 4.0)),
+                        PathCommand::LineTo(Vec2::new(16.0, 4.0)),
+                        PathCommand::LineTo(Vec2::new(16.0, 12.0)),
+                        PathCommand::LineTo(Vec2::new(0.0, 12.0)),
+                        PathCommand::Close,
+                    ],
+                    FillRule::NonZero,
+                    Bounds::new(Vec2::ZERO, Vec2::ZERO),
+                );
+                path.transform.tx = 4.0;
+                let path = crate::PlacedVectorPath {
+                    path: Arc::new(path),
+                    origin_px: [32.0, 32.0],
+                    scale_px_per_unit: 1.0,
+                    fill_color: Some(crate::Color::rgb(0.0, 1.0, 0.0)),
+                    stroke: Some(Stroke::new(2.0)),
+                    stroke_color: crate::Color::rgb(0.0, 0.0, 1.0),
+                };
+                let mut render = |rotations: &[f32]| {
+                    host.clear(wgpu::Color::BLACK);
+                    let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
+                    for &rotation in rotations {
+                        scene.push_transform(crate::types::NodeTransform {
+                            pivot: Point::new(32.0, 32.0),
+                            rotation,
+                            scale: 1.0,
+                            opacity: 1.0,
+                        });
+                        scene.vector_path(path.clone());
+                        scene.pop_transform();
+                    }
+                    let mut encoder = host.device().create_command_encoder(&Default::default());
+                    embedded.render_into(
+                        host.device(),
+                        host.queue(),
+                        &mut encoder,
+                        host.view(),
+                        (size, size),
+                        &scene,
+                        &BitmapTextSystem::new(),
+                    );
+                    host.queue().submit([encoder.finish()]);
+                    (
+                        host.read_rgba().unwrap(),
+                        embedded.last_frame_slug_geometry_uploaded_bytes(),
+                        embedded.slug_geometry_cache_stats(),
+                    )
+                };
+                let (cold, upload, stats) = render(&[0.0, std::f32::consts::FRAC_PI_2]);
+                assert!(upload > 0);
+                assert_eq!((stats.cpu_path_entries, stats.gpu_entries), (2, 2));
+                assert_eq!(pixel_at(&cold, size, 42, 24), [0, 255, 0, 255]);
+                assert_eq!(pixel_at(&cold, size, 40, 42), [0, 255, 0, 255]);
+                assert_eq!(pixel_at(&cold, size, 44, 42), [0, 0, 255, 255]);
+
+                let (warm, upload, warm_stats) = render(&[-std::f32::consts::FRAC_PI_2]);
+                assert_eq!(upload, 0);
+                assert_eq!(warm_stats, stats);
+                assert_eq!(pixel_at(&warm, size, 24, 22), [0, 255, 0, 255]);
+                assert_eq!(pixel_at(&warm, size, 19, 22), [0, 0, 255, 255]);
+                assert_eq!(pixel_at(&warm, size, 40, 42), [0, 0, 0, 255]);
+            }
+
+            #[test]
             fn last_frame_slug_bytes_counts_a_drawn_glyphs_gpu_buffers() {
                 let size = 64u32;
                 let host = host(size, size);
@@ -2183,10 +2590,28 @@ mod tests {
                 );
                 host.queue().submit(Some(encoder.finish()));
 
-                assert!(
-                    embedded.last_frame_slug_bytes() > 0,
-                    "a drawn Slug glyph must allocate Slug-lane GPU buffer bytes"
+                assert!(embedded.last_frame_slug_bytes() > 0);
+                assert_eq!(
+                    embedded.last_frame_slug_geometry_uploaded_bytes(),
+                    4 * 24 + 2 * 16 + 4 * 4
                 );
+                let cold = host.read_rgba().unwrap();
+                let resident = embedded.slug_geometry_cache_stats();
+                host.clear(wgpu::Color::BLACK);
+                let mut encoder = host.device().create_command_encoder(&Default::default());
+                embedded.render_into(
+                    host.device(),
+                    host.queue(),
+                    &mut encoder,
+                    host.view(),
+                    (size, size),
+                    &scene,
+                    &BitmapTextSystem::new(),
+                );
+                host.queue().submit([encoder.finish()]);
+                assert_eq!(embedded.last_frame_slug_geometry_uploaded_bytes(), 0);
+                assert_eq!(embedded.slug_geometry_cache_stats(), resident);
+                assert_eq!(host.read_rgba().unwrap(), cold);
             }
 
             #[test]
@@ -2457,6 +2882,509 @@ mod tests {
                      component text (bitmap lane vs. real anti-aliased Slug glyphs) — an \
                      unchanged readback means `render_into` never reached `expand_slug_text`"
                 );
+            }
+        }
+
+        /// #533's own scope note: "verify against the real shader output
+        /// (not a derived formula) for both the browser/wasm and native
+        /// paths separately." This covers the browser/wasm half — the
+        /// `EncodedUnorm` combined-`Quad` border-over-fill path
+        /// `disabled_stroke_color`'s `StrokeDrawShape::Combined` case
+        /// (`disabled_dim_border`/`visible_border`) exists to fix — by
+        /// comparing two REAL renders through the real `quad_color`
+        /// shader rather than re-deriving an expected byte value by hand
+        /// (that derivation already lives in `components::button`'s own
+        /// CPU unit tests; this is the thing those tests *can't* prove:
+        /// that painting the formula's output through the real pipeline
+        /// actually looks like 50% backdrop/enabled, byte for byte). This
+        /// test builds its own `Primitive::Quad` directly (not through
+        /// `components::button`), the same combined fill+stroke shape
+        /// every build draws here regardless of the crate's `slug`
+        /// feature — `EmbeddedRenderer` has no separate-`VectorPath`
+        /// chrome path at all (see this module's own "What it does not
+        /// (yet) support" doc) — so it is not itself feature-gated;
+        /// `disabled_stroke_color` is always called with
+        /// `StrokeDrawShape::Combined` below, matching that geometry.
+        #[test]
+        fn disabled_border_carrying_button_matches_fifty_percent_of_its_real_enabled_render() {
+            use crate::components::{
+                composite_over, disabled_dim, disabled_stroke_color, StrokeDrawShape,
+            };
+            use crate::theme::{ButtonSize, ButtonVariant, WgpuTheme};
+            use crate::{BlendSpace, Stroke};
+
+            let size = 64u32;
+            let backdrop_wgpu = wgpu::Color {
+                r: 0.85,
+                g: 0.85,
+                b: 0.85,
+                a: 1.0,
+            };
+            let backdrop_color = crate::Color::rgba(0.85, 0.85, 0.85, 1.0);
+
+            let theme = WgpuTheme::default();
+            // `Outline` is the one variant that still carries a real,
+            // visible border today (#529 removed `Secondary`'s) — see
+            // `WgpuTheme::button_style_for_blend_space`'s own `Outline`
+            // arm.
+            let style = theme.button_style_for_blend_space(
+                ButtonVariant::Outline,
+                ButtonSize::Default,
+                BlendSpace::SrgbDirect,
+                backdrop_color,
+            );
+            assert!(
+                style.idle_stroke.a > 0.0,
+                "precondition: Outline must have a real, visible border for \
+                 this test to mean anything"
+            );
+
+            // An exaggerated stroke width — the theme's own real hairline
+            // (1px) is too thin to sample a non-anti-aliased interior
+            // pixel reliably; only the *colors* are under test here, not
+            // real component geometry (same convention `linear_blend_gpu`'s
+            // full-viewport quad already uses).
+            let stroke_width = 16.0f32;
+            let rect = crate::Rect::new(
+                crate::Point::new(8.0, 8.0),
+                crate::Size::new(size as f32 - 16.0, size as f32 - 16.0),
+            );
+            // Well inside the ring: 8px in from the rect's own edge, on a
+            // stroke that's 16px wide — nowhere near either the outer
+            // (backdrop) or inner (fill) anti-aliased transition.
+            let sample_x = rect.origin.x as u32 + 8;
+            let sample_y = size / 2;
+
+            let render = |fill: crate::Color, stroke: crate::Color| -> [u8; 4] {
+                let host = host(size, size);
+                host.clear(backdrop_wgpu);
+                let mut embedded = EmbeddedRenderer::new(
+                    host.device(),
+                    host.format(),
+                    EmbeddedColorSpace::EncodedUnorm,
+                );
+                let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
+                scene.push(crate::Primitive::Quad(crate::Quad {
+                    rect,
+                    fill,
+                    corner_radii: crate::CornerRadii::all(style.corner_radius),
+                    stroke: Some(Stroke {
+                        color: stroke,
+                        width: stroke_width,
+                    }),
+                }));
+                let mut encoder =
+                    host.device()
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("disabled-border #533 test encoder"),
+                        });
+                embedded.render_into(
+                    host.device(),
+                    host.queue(),
+                    &mut encoder,
+                    host.view(),
+                    (size, size),
+                    &scene,
+                    &BitmapTextSystem::new(),
+                );
+                host.queue().submit(Some(encoder.finish()));
+                let rgba = host.read_rgba().expect("readback");
+                pixel_at(&rgba, size, sample_x, sample_y)
+            };
+
+            let enabled_border = render(style.idle_fill, style.idle_stroke);
+
+            let visible_fill =
+                composite_over(style.idle_fill, backdrop_color, BlendSpace::SrgbDirect);
+            let disabled_fill = disabled_dim(
+                style.idle_fill,
+                backdrop_color,
+                backdrop_color,
+                BlendSpace::SrgbDirect,
+            );
+            let disabled_stroke = disabled_stroke_color(
+                style.idle_stroke,
+                style.idle_fill,
+                visible_fill,
+                backdrop_color,
+                BlendSpace::SrgbDirect,
+                StrokeDrawShape::Combined,
+            );
+            let disabled_border = render(disabled_fill, disabled_stroke);
+
+            let backdrop_px = pixel_at(
+                &{
+                    let host = host(size, size);
+                    host.clear(backdrop_wgpu);
+                    host.read_rgba().expect("backdrop-only readback")
+                },
+                size,
+                sample_x,
+                sample_y,
+            );
+
+            for channel in 0..3 {
+                let expected =
+                    ((backdrop_px[channel] as u16 + enabled_border[channel] as u16) / 2) as u8;
+                let diff = disabled_border[channel].abs_diff(expected);
+                assert!(
+                    diff <= 4,
+                    "channel {channel}: disabled border was {}, expected ~{expected} \
+                     (50% of real backdrop {} and real enabled border {}) — \
+                     disabled_stroke_color's real output must land where the real \
+                     shader's own 50% group-opacity composite would, not just where \
+                     a hand-derived formula predicts",
+                    disabled_border[channel],
+                    backdrop_px[channel],
+                    enabled_border[channel]
+                );
+            }
+        }
+
+        /// #533 review round 2 (Finding 1): the test above deliberately
+        /// samples deep inside a 16px-wide stroke ring, 8px from either
+        /// anti-aliased edge — nowhere near `quad_color`'s own fill/stroke
+        /// inner transition (`aa_mode == 2.0`'s fractional `t`). That
+        /// transition is exactly where `disabled_dim_border`'s old
+        /// approach (bake two *separately* dimmed fill/stroke endpoints,
+        /// let the shader's own AA mix interpolate between them) and the
+        /// real, correct group-opacity semantics (mix the real enabled
+        /// colors first, dim the one mixed result once) diverge — dimming
+        /// is not distributive over that interpolation. This test samples
+        /// a real 1px hairline stroke at a half-pixel-offset rect origin,
+        /// guaranteeing the inner transition falls at a fractional
+        /// sub-pixel position, and reproduces `walker::render_button`'s
+        /// own `use_shader_group_opacity` primitive sequence exactly
+        /// (`PushTransform{opacity: DISABLED_CSS_ALPHA_FACTOR}` around the
+        /// real, undimmed `Quad`, then `PopTransform`) rather than
+        /// re-deriving a CPU formula — so a regression back to the old
+        /// per-endpoint-dimming approach fails this test even though it
+        /// still passes the fifty-percent test above.
+        #[test]
+        fn disabled_border_fractional_aa_edge_matches_real_group_opacity() {
+            use crate::components::DISABLED_CSS_ALPHA_FACTOR;
+            use crate::types::NodeTransform;
+            use crate::{Color, Stroke};
+
+            let size = 32u32;
+            // Both fill and backdrop are the same opaque white — the outer
+            // (backdrop/stroke) edge is then invisible (no color change
+            // crosses it), isolating the inner fill/stroke transition as
+            // the *only* visible AA boundary this test samples. The
+            // stroke is opaque black — the review's own illustrative repro
+            // ("a black stroke over a white fill and backdrop"). The bug
+            // is not about alpha compositing at all: `quad_color`'s own
+            // fill/stroke AA mix runs in *linear* light (every `Color` is
+            // linearized on upload, `gui_vertices`' own `to_linear_rgba`
+            // call), but `disabled_dim`'s group-opacity lerp is "always
+            // direct sRGB" (gamma-encoded, non-linear) — baking the dim
+            // into each endpoint *before* that linear mix means the mix
+            // runs on `linearize(dim_srgb(color))`, not
+            // `dim_srgb(srgb_encode(mix_linear(real_colors)))`; those two
+            // don't commute (gamma decode is non-linear), independent of
+            // either endpoint's own alpha. Full opacity on both endpoints
+            // isolates exactly this gamma-space-ordering error — measured
+            // at exactly the review's own numbers, 204 (old) vs 221
+            // (correct), at this test's own 50%-coverage sample point.
+            let backdrop_wgpu = wgpu::Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 1.0,
+            };
+            let fill = Color::rgba(1.0, 1.0, 1.0, 1.0);
+            let stroke = Color::rgba(0.0, 0.0, 0.0, 1.0);
+
+            // A real 1px hairline, at a half-pixel-offset origin —
+            // guarantees the stroke's own inner AA transition falls at a
+            // fractional sub-pixel position rather than landing neatly on
+            // a texel boundary.
+            let stroke_width = 1.0f32;
+            let rect = crate::Rect::new(
+                crate::Point::new(10.5, 10.5),
+                crate::Size::new(size as f32 - 21.0, size as f32 - 21.0),
+            );
+            let sample_y = size / 2;
+            // `quad_color`'s own inner transition (`t == 0.5`,
+            // `ui_triangles.wgsl`: `t = clamp(0.5 + (d + stroke_width)/px,
+            // 0, 1)`) sits exactly where the outer-edge SDF `d ==
+            // -stroke_width` — `stroke_width` px further in from the
+            // rect's own left edge than the outer (backdrop/stroke)
+            // boundary at `rect.origin.x`. The texel whose own *center*
+            // (`x + 0.5`) lands closest to that point is `sample_x` below.
+            // Deliberately not picked by scanning for "the byte value
+            // farthest from either pure endpoint": in sRGB-encoded byte
+            // space that's a *different* texel, skewed well past the
+            // stroke's own true `t == 0.5` center-line by the gamma
+            // curve's own non-linearity (the dumped values below once
+            // confirmed this: `x = inner_edge - 1` reads back as the
+            // *full*-coverage ground truth already, where old and new
+            // have already reconverged — not informative for this test).
+            let sample_x = (rect.origin.x + stroke_width - 0.5).round() as u32;
+
+            let render_full = |quad: crate::Quad, opacity: Option<f32>| -> Vec<u8> {
+                let host = host(size, size);
+                host.clear(backdrop_wgpu);
+                let mut embedded = EmbeddedRenderer::new(
+                    host.device(),
+                    host.format(),
+                    EmbeddedColorSpace::EncodedUnorm,
+                );
+                let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
+                if let Some(opacity) = opacity {
+                    scene.push_transform(NodeTransform {
+                        pivot: quad.rect.origin,
+                        rotation: 0.0,
+                        scale: 1.0,
+                        opacity,
+                    });
+                }
+                scene.push(crate::Primitive::Quad(quad));
+                if opacity.is_some() {
+                    scene.pop_transform();
+                }
+                let mut encoder =
+                    host.device()
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("disabled-border fractional-AA #533 test encoder"),
+                        });
+                embedded.render_into(
+                    host.device(),
+                    host.queue(),
+                    &mut encoder,
+                    host.view(),
+                    (size, size),
+                    &scene,
+                    &BitmapTextSystem::new(),
+                );
+                host.queue().submit(Some(encoder.finish()));
+                host.read_rgba().expect("readback")
+            };
+
+            let quad = crate::Quad {
+                rect,
+                fill,
+                corner_radii: crate::CornerRadii::all(0.0),
+                stroke: Some(Stroke {
+                    color: stroke,
+                    width: stroke_width,
+                }),
+            };
+            let pure_stroke_quad = crate::Quad {
+                rect,
+                fill: Color::rgba(stroke.r, stroke.g, stroke.b, 1.0),
+                corner_radii: crate::CornerRadii::all(0.0),
+                stroke: None,
+            };
+
+            let enabled_rgba = render_full(quad, None);
+            let pure_stroke_rgba = render_full(pure_stroke_quad, None);
+            let backdrop_rgba = {
+                let host = host(size, size);
+                host.clear(backdrop_wgpu);
+                host.read_rgba().expect("backdrop-only readback")
+            };
+
+            let enabled_px = pixel_at(&enabled_rgba, size, sample_x, sample_y);
+            let pure_stroke_px = pixel_at(&pure_stroke_rgba, size, sample_x, sample_y);
+            let backdrop_px = pixel_at(&backdrop_rgba, size, sample_x, sample_y);
+            assert_ne!(
+                enabled_px, pure_stroke_px,
+                "sanity: the sampled pixel must be a genuine fractional AA \
+                 mix at the fill/stroke inner transition, not simply a \
+                 solid stroke-colored readback, or this test would not be \
+                 exercising the case `disabled_dim_border`'s old \
+                 per-endpoint dimming gets wrong — enabled={enabled_px:?} \
+                 pure_stroke={pure_stroke_px:?}"
+            );
+            assert_ne!(
+                enabled_px, backdrop_px,
+                "sanity: the sampled pixel must be inside the stroke's own \
+                 AA transition, not out past the (invisible, same-color) \
+                 outer edge — enabled={enabled_px:?} backdrop={backdrop_px:?}"
+            );
+
+            let disabled_rgba = render_full(quad, Some(DISABLED_CSS_ALPHA_FACTOR));
+            let disabled_px = pixel_at(&disabled_rgba, size, sample_x, sample_y);
+
+            for channel in 0..3 {
+                let expected =
+                    ((backdrop_px[channel] as u16 + enabled_px[channel] as u16) / 2) as u8;
+                let diff = disabled_px[channel].abs_diff(expected);
+                assert!(
+                    diff <= 3,
+                    "channel {channel}: disabled border at the fractional AA \
+                     edge (sampled x={sample_x}) was {}, expected ~{expected} \
+                     (a direct-sRGB 50% lerp of the real backdrop {} and the \
+                     real enabled render {}) — see #533 review round 2's \
+                     Finding 1: dimming the fill/stroke endpoints separately \
+                     before `quad_color`'s own AA mix does not equal mixing \
+                     the real enabled colors first and dimming the result \
+                     once",
+                    disabled_px[channel],
+                    backdrop_px[channel],
+                    enabled_px[channel]
+                );
+            }
+        }
+
+        #[test]
+        fn disabled_outline_label_and_border_blend_over_the_same_live_backdrop() {
+            use crate::walker::{walk_app_tree, WalkOptions};
+            use crate::{
+                BlendSpace, Color, CornerRadii, Point, Primitive, Quad, Rect, Size,
+                WgpuRendererRegistry, WgpuTheme,
+            };
+            use mikui_core::components::{Button, Mikui as CoreMikui};
+            use mikui_runtime::ButtonVariant;
+
+            // At 3x, a bitmap cell's 0.2 logical-pixel halo reaches adjacent
+            // physical pixel centers. At 1x it overlaps only the solid cell.
+            let viewport = Size::new(128.0, 128.0);
+            let size = 384;
+            let host = host(size, size);
+            let mut embedded = EmbeddedRenderer::new(
+                host.device(),
+                host.format(),
+                EmbeddedColorSpace::EncodedUnorm,
+            );
+            let text_system = BitmapTextSystem::new();
+            let registry = WgpuRendererRegistry::with_defaults();
+            let mut read = |scene: &Scene| {
+                host.clear(wgpu::Color::TRANSPARENT);
+                let mut encoder = host.device().create_command_encoder(&Default::default());
+                embedded.render_into(
+                    host.device(),
+                    host.queue(),
+                    &mut encoder,
+                    host.view(),
+                    (size, size),
+                    scene,
+                    &text_system,
+                );
+                host.queue().submit(Some(encoder.finish()));
+                host.read_rgba().expect("readback")
+            };
+
+            for (name, theme) in [("light", WgpuTheme::light()), ("dark", WgpuTheme::dark())] {
+                let options = WalkOptions {
+                    viewport,
+                    theme,
+                    text_system: &text_system,
+                    slug_font_id: None,
+                    slug_font_id_bold: None,
+                    slug_font_id_medium: None,
+                    caret_visible: true,
+                    focus_ring_fade_delta: 1.0,
+                    scroll_offsets: &Default::default(),
+                    hovered_node: None,
+                    armed_node: None,
+                    focused_node: None,
+                    root_backdrop: None,
+                    blend_space: BlendSpace::SrgbDirect,
+                };
+                let button_scene = |disabled| {
+                    let app = CoreMikui::new().child(
+                        Button::new("Save")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|| {})
+                            .disabled(disabled),
+                    );
+                    walk_app_tree(app.tree(), &registry, &options)
+                        .expect("walk")
+                        .scene
+                };
+                let enabled = button_scene(false);
+                let disabled = button_scene(true);
+                let [Primitive::Quad(quad), Primitive::Text(_)] = enabled.primitives.as_slice()
+                else {
+                    panic!("expected enabled Outline chrome and label");
+                };
+                if name == "light" {
+                    assert_eq!(quad.fill.a, 0.0);
+                } else {
+                    assert!((0.0..1.0).contains(&quad.fill.a) && quad.fill.a > 0.0);
+                }
+
+                // Isolate the enabled label on a transparent target so alpha
+                // identifies solid glyph and halo-only pixels independently of
+                // their contrast against the button fill and backdrop.
+                let mut label_only = enabled.clone();
+                label_only.primitives.remove(0);
+                let coverage = read(&label_only);
+
+                for level in [48u8, 224] {
+                    let gray = f32::from(level) / 255.0;
+                    let mut backdrop = Scene::new(viewport);
+                    backdrop.quad(Quad {
+                        rect: Rect::new(Point::new(0.0, 0.0), viewport),
+                        fill: Color::rgba(gray, gray, gray, 1.0),
+                        corner_radii: CornerRadii::all(0.0),
+                        stroke: None,
+                    });
+                    let background = read(&backdrop);
+                    let mut chrome = backdrop.clone();
+                    chrome.quad(*quad);
+                    let chrome = read(&chrome);
+                    let mut enabled_live = backdrop.clone();
+                    enabled_live
+                        .primitives
+                        .extend_from_slice(&enabled.primitives);
+                    let enabled_live = read(&enabled_live);
+                    backdrop.primitives.extend_from_slice(&disabled.primitives);
+                    let disabled_live = read(&backdrop);
+
+                    let mut solid = 0;
+                    let mut halo = 0;
+                    let mut chrome_pixels = 0;
+                    for (i, (((bg, on), off), chrome)) in background
+                        .chunks_exact(4)
+                        .zip(enabled_live.chunks_exact(4))
+                        .zip(disabled_live.chunks_exact(4))
+                        .zip(chrome.chunks_exact(4))
+                        .enumerate()
+                    {
+                        let sample = match coverage[i * 4 + 3] {
+                            255 if on != chrome => {
+                                solid += 1;
+                                "solid glyph"
+                            }
+                            1..=254 if on != chrome => {
+                                halo += 1;
+                                "halo only"
+                            }
+                            0 if on != bg => {
+                                chrome_pixels += 1;
+                                "chrome"
+                            }
+                            _ => "background",
+                        };
+                        for channel in 0..4 {
+                            let sum = u16::from(bg[channel]) + u16::from(on[channel]);
+                            let doubled = 2 * u16::from(off[channel]);
+                            // Scratch and live blends each round to UNORM bytes.
+                            // Allow one output byte for fractional coverage.
+                            let tolerance = if sample == "solid glyph" && sum % 2 == 0 {
+                                0
+                            } else {
+                                2
+                            };
+                            assert!(
+                                doubled.abs_diff(sum) <= tolerance,
+                                "{name} Outline on {level}, {sample} at ({}, {}), channel {channel}: disabled {}, expected {sum}/2 from backdrop {} and enabled {}",
+                                i % size as usize,
+                                i / size as usize,
+                                off[channel],
+                                bg[channel],
+                                on[channel],
+                            );
+                        }
+                    }
+                    assert!(
+                        solid > 0 && halo > 0 && chrome_pixels > 0,
+                        "{name} Outline on {level}: {solid} solid glyph, {halo} halo, {chrome_pixels} chrome pixels"
+                    );
+                }
             }
         }
     }

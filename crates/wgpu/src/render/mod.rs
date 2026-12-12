@@ -73,6 +73,8 @@ use winit::window::Window;
 #[cfg(not(target_arch = "wasm32"))]
 use backdrop::{BackdropBlur, BackdropCompositeTarget};
 #[cfg(not(target_arch = "wasm32"))]
+use disabled_layer::DisabledLayerCompositor;
+#[cfg(not(target_arch = "wasm32"))]
 use image::{build_image_pipeline_clip_masked, image_vertex_buffer, ImageTextures};
 #[cfg(not(target_arch = "wasm32"))]
 use shadow::{
@@ -92,7 +94,6 @@ use crate::CornerRadii;
 use crate::GuiTriangle;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::Scene;
-#[cfg(not(target_arch = "wasm32"))]
 use mikui_core::error::MikuiError;
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_text::TextSystem;
@@ -513,24 +514,31 @@ enum LaneDraw {
         /// Same #511 rounded-clip mask role as `Triangles::mask_bind_group`.
         mask_bind_group: wgpu::BindGroup,
     },
+    /// Open an offscreen-layer-compositing scope (#533): see
+    /// [`crate::types::Primitive::PushLayer`]. Like `Backdrop`, not a
+    /// prepared GPU resource — the layer's own children are ordinary
+    /// `Triangles`/`Image`/`Shadow`/`Slug` entries drawn (at build time)
+    /// like any other, and [`Renderer::render`]'s own dispatch loop
+    /// retargets them to the scratch layer at *draw* time by finding this
+    /// marker's matching `PopLayer`.
+    PushLayer(Rect, ActiveClip),
+    /// Close the most recently opened `PushLayer` scope and composite the
+    /// scratch layer back. See [`crate::types::Primitive::PopLayer`].
+    PopLayer,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl LaneDraw {
-    /// The clip (#336) this draw was recorded under. `Backdrop` is
-    /// never passed to `draw_pass_segment` — callers split `lane_draws` at
-    /// every `Backdrop` boundary and drive its own composite directly with
-    /// its own clip instead — so this panics if it's ever asked.
-    fn clip(&self) -> ActiveClip {
+    /// The clip for a draw that can be encoded in an ordinary render pass.
+    /// The outer dispatch handles backdrop and layer boundaries.
+    fn draw_clip(&self) -> Option<ActiveClip> {
         match self {
             LaneDraw::Triangles { clip, .. }
             | LaneDraw::Image { clip, .. }
-            | LaneDraw::Shadow { clip, .. } => *clip,
+            | LaneDraw::Shadow { clip, .. } => Some(*clip),
             #[cfg(feature = "slug")]
-            LaneDraw::Slug(_, clip, _) => *clip,
-            LaneDraw::Backdrop { .. } => {
-                unreachable!("callers split `lane_draws` at every Backdrop boundary")
-            }
+            LaneDraw::Slug(_, clip, _) => Some(*clip),
+            LaneDraw::Backdrop { .. } | LaneDraw::PushLayer(_, _) | LaneDraw::PopLayer => None,
         }
     }
 }
@@ -552,6 +560,20 @@ pub mod embedded;
 /// path to the same backdrop-blur/image support.
 #[cfg(not(target_arch = "wasm32"))]
 mod backdrop;
+
+/// Offscreen-layer-compositing GPU resources behind `Primitive::PushLayer`/
+/// `Primitive::PopLayer` (#533): render a disabled widget's own chrome at
+/// its real *enabled* colors into a transparent scratch layer, then
+/// composite that whole layer over its real backdrop at shadcn's
+/// `disabled:opacity-50` group opacity — the structural fix issue #533's
+/// own "Corrected model" section proposes. Native-only today, same
+/// reasoning as [`backdrop`]'s own doc above: [`embedded::EmbeddedRenderer`]
+/// has no offscreen-texture/frame-sampling capability to run this with (see
+/// that module's own "What it does not (yet) support" doc) — a scene
+/// built for it must never push these markers. The public walker entry
+/// points emit pre-dimmed primitives for use with either renderer.
+#[cfg(not(target_arch = "wasm32"))]
+mod disabled_layer;
 
 /// Textured-quad pipeline behind `Primitive::Image` (#196): the pipeline/
 /// shader builders, the vertex-mapping math, and [`image::ImageTextures`]
@@ -757,6 +779,12 @@ pub struct Renderer {
     /// `Primitive::PushClipRounded` builds its own via
     /// [`build_clip_mask_bind_group`] instead.
     noop_clip_mask_bind_group: wgpu::BindGroup,
+    /// Backing texture for [`Self::intermediate_view`] (#533) — held
+    /// alongside the view only so [`DisabledLayerCompositor::composite`] can
+    /// snapshot it via `copy_texture_to_texture`, which needs a
+    /// `&wgpu::Texture`; every other reader still goes through
+    /// [`Self::intermediate_view`]. Recreated alongside it on resize.
+    intermediate_texture: wgpu::Texture,
     /// Linear-space intermediate color target ([`INTERMEDIATE_FORMAT`]) every
     /// lane composites into. Recreated on resize. The present pass samples it
     /// and encodes to the surface.
@@ -801,6 +829,13 @@ pub struct Renderer {
     /// Real backdrop blur GPU resources (#187), built against the linear
     /// intermediate's format. Resized alongside [`Self::intermediate_view`].
     backdrop_blur: BackdropBlur,
+    /// Offscreen-layer-compositing GPU resources (#533), built against the
+    /// linear intermediate's format and the UI pass's own MSAA
+    /// `sample_count` (its scratch layer must accept exactly the same
+    /// draws [`Self::ui_pipeline`]/[`Self::image_pipeline`]/
+    /// [`Self::shadow_pipeline`] issue). Resized alongside
+    /// [`Self::intermediate_view`].
+    disabled_layer: DisabledLayerCompositor,
     /// Textured-quad pipeline for `Primitive::Image` (#196), built against
     /// the linear intermediate's format — same reasoning as
     /// [`Self::ui_pipeline`].
@@ -937,7 +972,21 @@ impl Renderer {
         let color_flags = adapter
             .get_texture_format_features(INTERMEDIATE_FORMAT)
             .flags;
-        let sample_count = pick_sample_count(color_flags, MSAA_SAMPLE_COUNT_PREF);
+        // #533 review round 6: `disabled_layer_msaa.wgsl`'s two entry
+        // points both declare `@builtin(sample_index)`, which requires the
+        // adapter's own `MULTISAMPLED_SHADING` downlevel flag — see
+        // `pick_sample_count`'s own doc for why the whole renderer's
+        // `sample_count` is gated on it rather than giving the disabled-
+        // layer compositor alone a separate fallback path.
+        let supports_per_sample_shading = adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING);
+        let sample_count = pick_sample_count(
+            color_flags,
+            MSAA_SAMPLE_COUNT_PREF,
+            supports_per_sample_shading,
+        );
         eprintln!(
             "mikui-wgpu: MSAA sample_count={sample_count} (preferred={MSAA_SAMPLE_COUNT_PREF}) \
              on {INTERMEDIATE_FORMAT:?}"
@@ -971,7 +1020,8 @@ impl Renderer {
             "fs_ui_triangles_clip_masked",
             &clip_mask_bind_group_layout,
         );
-        let intermediate_view = create_intermediate_view(&device, width, height);
+        let (intermediate_texture, intermediate_view) =
+            create_intermediate_view(&device, width, height);
         let msaa_color_view = create_msaa_color_view(&device, width, height, sample_count);
         let backdrop_blur = BackdropBlur::new(
             &device,
@@ -981,6 +1031,8 @@ impl Renderer {
             sample_count,
             &clip_mask_bind_group_layout,
         );
+        let disabled_layer =
+            DisabledLayerCompositor::new(&device, INTERMEDIATE_FORMAT, width, height, sample_count);
 
         let image_textures = ImageTextures::new(&device);
         let image_pipeline = build_image_pipeline_clip_masked(
@@ -1030,6 +1082,7 @@ impl Renderer {
             ui_pipeline,
             clip_mask_bind_group_layout,
             noop_clip_mask_bind_group,
+            intermediate_texture,
             intermediate_view,
             present_pipeline,
             present_bind_group_layout,
@@ -1039,6 +1092,7 @@ impl Renderer {
             clear_color: default_theme_clear_color(),
             msaa_color_view,
             backdrop_blur,
+            disabled_layer,
             image_pipeline,
             image_textures,
             shadow_pipeline,
@@ -1167,10 +1221,14 @@ impl Renderer {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
-        self.intermediate_view = create_intermediate_view(&self.device, width, height);
+        let (intermediate_texture, intermediate_view) =
+            create_intermediate_view(&self.device, width, height);
+        self.intermediate_texture = intermediate_texture;
+        self.intermediate_view = intermediate_view;
         self.msaa_color_view =
             create_msaa_color_view(&self.device, width, height, self.sample_count);
         self.backdrop_blur.resize(&self.device, width, height);
+        self.disabled_layer.resize(&self.device, width, height);
         // The present bind group references the intermediate view by handle, so
         // it must be rebuilt whenever that view is recreated.
         self.present_bind_group = create_present_bind_group(
@@ -1228,6 +1286,8 @@ impl Renderer {
         scene: &Scene,
         text_system: &dyn TextSystem,
     ) -> Result<RenderOutcome, MikuiError> {
+        validate_layer_primitives(&scene.primitives)?;
+
         let (frame, reconfigure_after_present) = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
@@ -1545,13 +1605,14 @@ impl Renderer {
                     #[cfg(feature = "slug")]
                     {
                         let paths = scene_vector_paths(&primitives[range]);
-                        let paints = vector_path_paints(&paths, transform_stack.last());
-                        if let Some(prepared) = self.slug_adapter.prepare_path_paints(
+                        let (paints, rotation) = vector_path_paints(&paths, transform_stack.last());
+                        if let Some(prepared) = self.slug_adapter.prepare_rotated_path_paints(
                             &self.device,
                             &self.queue,
                             [scene.viewport.width, scene.viewport.height],
                             device_pixel_ratio,
                             &paints,
+                            rotation,
                         ) {
                             lane_draws.push(LaneDraw::Slug(
                                 prepared,
@@ -1701,6 +1762,50 @@ impl Renderer {
                         });
                     }
                 }
+                RenderCommand::Layer(_) => {
+                    // Flush any open triangle run so the layer's own
+                    // children (drawn normally below, same invariant as
+                    // every other non-triangle lane above) start from a
+                    // clean boundary — same reasoning as `Backdrop`/`Image`/
+                    // `Shadow` above. `range` usually holds exactly one
+                    // marker (#533: a real `PushLayer`/`PopLayer` pair
+                    // always has at least the pushed node's own Quad/Text
+                    // between them, on other lanes, which breaks the
+                    // coalesce) but, like adjacent `PushClip`/`PopClip`
+                    // (see `classify_primitive`'s own `Clip` test), an
+                    // empty span *can* coalesce into one `Layer` command
+                    // covering both — the loop below handles either shape
+                    // the same way, one primitive at a time.
+                    if let Some(open) = pending_triangles.take() {
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
+                            transform_stack.last().copied(),
+                        ));
+                    }
+                    for primitive in &primitives[range] {
+                        match primitive {
+                            crate::types::Primitive::PushLayer(marker) => {
+                                // #533 review P1: see `transform_layer_rect`'s
+                                // own doc for why this must consult
+                                // `transform_stack`, not use `marker.rect`
+                                // raw.
+                                let rect =
+                                    transform_layer_rect(marker.rect, transform_stack.last());
+                                lane_draws
+                                    .push(LaneDraw::PushLayer(rect, clip_stack.last().copied()));
+                            }
+                            crate::types::Primitive::PopLayer => {
+                                lane_draws.push(LaneDraw::PopLayer);
+                            }
+                            _ => unreachable!(
+                                "classify_primitive only ever routes PushLayer/PopLayer \
+                                 into RenderLane::Layer"
+                            ),
+                        }
+                    }
+                }
             }
         }
         if let Some(open) = pending_triangles.take() {
@@ -1712,6 +1817,17 @@ impl Renderer {
             ));
         }
 
+        // #533 review round 6 (Finding 2): drop every off-screen
+        // `PushLayer`/`Backdrop` span before the dispatch loop below ever
+        // sees it — see `cull_offscreen_layers_and_backdrops`'s own doc.
+        let lane_draws = cull_offscreen_layers_and_backdrops(
+            lane_draws,
+            device_pixel_ratio,
+            device_pixel_ratio_y,
+            self.config.width,
+            self.config.height,
+        );
+
         {
             // UI/bitmap/Slug lanes composite into the linear intermediate. With
             // MSAA active the multisampled attachment resolves into the linear
@@ -1720,25 +1836,30 @@ impl Renderer {
             // separate present pass below — never here — so there is no
             // double-encode (the Sprint 6 v0.9.1 bug, closed by construction).
             //
-            // A `Backdrop` draw (#187) is the one lane that cannot share this
+            // A `Backdrop` draw (#187) is one lane that cannot share this
             // pass: it needs to *sample* `self.intermediate_view`, which a
             // still-open pass targeting that same view is simultaneously
-            // writing to. So the triangle/Slug run is split into contiguous
-            // "pass segments" at every `Backdrop` boundary — each gets its
-            // own tightly block-scoped `RenderPass` (so it's fully dropped,
-            // not merely emptied, before the next segment's encoder work),
-            // never a single pass spanning a `Backdrop`. Only the very first
-            // segment's pass clears; every later one (including the segment
-            // right after a `Backdrop`) loads, so a `Backdrop`'s own
-            // `LoadOp::Load` passes and the triangle pass before/after it all
-            // see the frame as one continuously-composited surface, exactly
-            // as if they were one pass.
+            // writing to. A `PushLayer`/`PopLayer` span (#533) can't either,
+            // for the same root reason — its own composite draw, at
+            // `PopLayer`, must both sample a snapshot of `self.
+            // intermediate_view` (via [`DisabledLayerCompositor::composite`])
+            // and write back into it. So the triangle/Slug run is split into
+            // contiguous "pass segments" at every `Backdrop`/`PushLayer`
+            // boundary — each gets its own tightly block-scoped `RenderPass`
+            // (so it's fully dropped, not merely emptied, before the next
+            // segment's encoder work), never a single pass spanning either.
+            // Only the very first segment's pass clears; every later one
+            // (including the segment right after a `Backdrop`/layer span)
+            // loads, so a `Backdrop`'s own `LoadOp::Load` passes and the
+            // triangle pass before/after it all see the frame as one
+            // continuously-composited surface, exactly as if they were one
+            // pass.
             let ui_pass_target = UiPassTarget {
-                intermediate_view: &self.intermediate_view,
+                intermediate_view: Some(&self.intermediate_view),
                 msaa_color_view: self.msaa_color_view.as_ref(),
                 clear,
             };
-            let mut segment_start = 0usize;
+            let mut segment_start = 0;
             let mut cleared = false;
             let mut draw_segment = |encoder: &mut wgpu::CommandEncoder, draws: &[LaneDraw]| {
                 draw_pass_segment(
@@ -1755,60 +1876,149 @@ impl Renderer {
                     self.config.height,
                 );
             };
-            for (i, draw) in lane_draws.iter().enumerate() {
-                let LaneDraw::Backdrop {
-                    backdrop,
-                    clip,
-                    mask,
-                    shadow,
-                    transform,
-                    coverage_scale_y,
-                } = draw
-                else {
-                    continue;
-                };
-                draw_segment(&mut encoder, &lane_draws[segment_start..i]);
-                // Pass 2 must draw into the same attachment the surrounding
-                // UI segments composite into — the live MSAA color
-                // attachment when MSAA is active, resolving back into
-                // `intermediate_view`, never the resolved intermediate
-                // directly (see `backdrop::BackdropBlur`'s "Compositing back
-                // into the live MSAA attachment" doc note — mikui-wgpu#156).
-                // #336: a clip that has narrowed to nothing (e.g. an inner
-                // `ScrollArea` scrolled past an outer one's already-active
-                // clip) skips the whole backdrop draw rather than asking
-                // `wgpu` for a zero-size scissor rect.
-                if let Some(scissor) =
-                    resolved_scissor(*clip, self.config.width, self.config.height)
-                {
-                    let (draw_target, resolve_target) = match self.msaa_color_view.as_ref() {
-                        Some(msaa) => (msaa, Some(&self.intermediate_view)),
-                        None => (&self.intermediate_view, None),
-                    };
-                    self.backdrop_blur.composite(
-                        &self.device,
-                        &mut encoder,
-                        BackdropCompositeTarget {
-                            source: &self.intermediate_view,
-                            draw_target,
-                            resolve_target,
-                        },
+            let msaa = self.msaa_color_view.as_ref();
+            let draw_target = msaa.unwrap_or(&self.intermediate_view);
+            let mut i = 0;
+            while i < lane_draws.len() {
+                match &lane_draws[i] {
+                    LaneDraw::Backdrop {
                         backdrop,
-                        *transform,
-                        device_pixel_ratio,
-                        *coverage_scale_y,
-                        scissor,
-                        &self.clip_mask_bind_group(mask, device_pixel_ratio, device_pixel_ratio_y),
-                        |encoder| {
-                            if let Some(shadow) = shadow.as_deref() {
-                                draw_segment(encoder, std::slice::from_ref(shadow));
+                        clip,
+                        mask,
+                        shadow,
+                        transform,
+                        coverage_scale_y,
+                    } => {
+                        draw_segment(&mut encoder, &lane_draws[segment_start..i]);
+                        if let Some(scissor) =
+                            resolved_scissor(*clip, self.config.width, self.config.height)
+                        {
+                            // The blur samples the single-sample intermediate before
+                            // its underlay and composite write to the live attachment.
+                            if let Some(msaa) = msaa {
+                                force_msaa_resolve(&mut encoder, msaa, &self.intermediate_view);
                             }
-                        },
-                    );
+                            self.backdrop_blur.composite(
+                                &self.device,
+                                &mut encoder,
+                                BackdropCompositeTarget {
+                                    source: &self.intermediate_view,
+                                    draw_target,
+                                    resolve_target: None,
+                                },
+                                backdrop,
+                                *transform,
+                                device_pixel_ratio,
+                                *coverage_scale_y,
+                                scissor,
+                                &self.clip_mask_bind_group(
+                                    mask,
+                                    device_pixel_ratio,
+                                    device_pixel_ratio_y,
+                                ),
+                                |encoder| {
+                                    if let Some(shadow) = shadow.as_deref() {
+                                        draw_segment(encoder, std::slice::from_ref(shadow));
+                                    }
+                                },
+                            );
+                        }
+                        i += 1;
+                        segment_start = i;
+                    }
+                    LaneDraw::PushLayer(rect, clip) => {
+                        let rect = *rect;
+                        let clip = *clip;
+                        draw_segment(&mut encoder, &lane_draws[segment_start..i]);
+                        // Find this `PushLayer`'s own matching `PopLayer`
+                        // (#533 never nests one layer span inside another,
+                        // and never puts a `Backdrop` inside one either —
+                        // a disabled `Button`'s own chrome has neither — so
+                        // the very next `PopLayer` is always the match; a
+                        // scene that violated that would panic the
+                        // `expect` below rather than silently
+                        // mis-composite).
+                        let children_start = i + 1;
+                        let children_end = lane_draws[children_start..]
+                            .iter()
+                            .position(|d| matches!(d, LaneDraw::PopLayer))
+                            .map(|offset| children_start + offset)
+                            .expect(
+                                "every LaneDraw::PushLayer must have a matching \
+                                 LaneDraw::PopLayer (#533: Scene::push_layer/pop_layer \
+                                 are always pushed in pairs)",
+                            );
+                        // Render the layer's own children — ordinary
+                        // `Triangles`/`Image`/`Shadow`/`Slug` draws, at
+                        // their real *enabled* colors — into the scratch
+                        // layer instead of `self.intermediate_view`, in one
+                        // fresh pass that clears to transparent.
+                        //
+                        // #533 review round 5 (Finding 3): built lazily, on
+                        // first actual `PushLayer` — every native renderer
+                        // used to pay for these scratch textures at startup
+                        // regardless of whether any widget is ever
+                        // disabled. `intermediate_view` is `None` under
+                        // MSAA (never built at all — see
+                        // `DisabledLayerCompositor::layer_view`'s own doc):
+                        // nothing reads a resolve of this layer there,
+                        // `fs_composite_msaa` reads `layer_msaa_view`
+                        // directly.
+                        self.disabled_layer.ensure_layer_target(&self.device);
+                        let layer_target = UiPassTarget {
+                            intermediate_view: self.disabled_layer.layer_view(),
+                            msaa_color_view: self.disabled_layer.layer_msaa_view(),
+                            clear: wgpu::Color::TRANSPARENT,
+                        };
+                        let mut layer_cleared = false;
+                        draw_pass_segment(
+                            &mut encoder,
+                            &layer_target,
+                            &mut layer_cleared,
+                            &self.ui_pipeline,
+                            &self.image_pipeline,
+                            &self.shadow_pipeline,
+                            #[cfg(feature = "slug")]
+                            &self.slug_adapter,
+                            &lane_draws[children_start..children_end],
+                            self.config.width,
+                            self.config.height,
+                        );
+                        // Composite into the live attachment using a scissored snapshot.
+                        if let Some(scissor) = layer_scissor(
+                            rect,
+                            clip,
+                            device_pixel_ratio,
+                            device_pixel_ratio_y,
+                            self.config.width,
+                            self.config.height,
+                        ) {
+                            self.disabled_layer
+                                .ensure_backdrop_snapshot(&self.device, scissor);
+                            self.disabled_layer.composite(
+                                &self.device,
+                                &mut encoder,
+                                &self.intermediate_texture,
+                                draw_target,
+                                scissor,
+                            );
+                        }
+                        i = children_end + 1;
+                        segment_start = i;
+                    }
+                    LaneDraw::PopLayer => {
+                        unreachable!(
+                            "every LaneDraw::PopLayer is consumed by its own PushLayer's \
+                             handler above, never visited on its own"
+                        )
+                    }
+                    _ => i += 1,
                 }
-                segment_start = i + 1;
             }
             draw_segment(&mut encoder, &lane_draws[segment_start..]);
+            if let Some(msaa) = msaa {
+                force_msaa_resolve(&mut encoder, msaa, &self.intermediate_view);
+            }
         }
 
         // Present pass: encode the linear intermediate to the surface. A single
@@ -1849,6 +2059,31 @@ impl Renderer {
     }
 }
 
+/// Resolve the live attachment before a pass samples the single-sample intermediate.
+#[cfg(not(target_arch = "wasm32"))]
+fn force_msaa_resolve(
+    encoder: &mut wgpu::CommandEncoder,
+    msaa_view: &wgpu::TextureView,
+    resolve_view: &wgpu::TextureView,
+) {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("mikui-wgpu MSAA Resolve"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: msaa_view,
+            depth_slice: None,
+            resolve_target: Some(resolve_view),
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+}
+
 /// Draw one contiguous run of `draws` (never containing a `LaneDraw::Backdrop`
 /// — callers split the full `lane_draws` list at every `Backdrop` boundary
 /// before calling this, see [`Renderer::render`]) inside its own tightly
@@ -1857,16 +2092,20 @@ impl Renderer {
 /// every segment after the first one loads instead, so a `Backdrop`'s own
 /// `LoadOp::Load` passes and the triangle segments before/after it all
 /// composite onto one continuously-built frame, exactly as if they were a
-/// single pass. Always opens a pass, even for an empty `draws` slice — the
-/// first segment of a frame whose very first primitive is a `Backdrop` still
-/// needs *something* to apply the initial clear before that `Backdrop`
-/// samples the target.
+/// single pass. The first segment clears even when it is empty, so a
+/// backdrop or layer at the start of the frame sees the cleared target.
 /// The intermediate's view + optional MSAA attachment + the frame's clear
 /// color, bundled so [`draw_pass_segment`] stays under clippy's argument-count
 /// lint.
 #[cfg(not(target_arch = "wasm32"))]
 struct UiPassTarget<'a> {
-    intermediate_view: &'a wgpu::TextureView,
+    /// `None` only for the disabled layer's own children pass under MSAA
+    /// (#533 review round 5, Finding 3) — `fs_composite_msaa` reads
+    /// `msaa_color_view` directly now (round 4), never a resolve of it, so
+    /// resolving into a `layer_view` nothing reads was pure waste. Every
+    /// other caller passes `Some` — there is no live MSAA attachment to
+    /// fall back on otherwise.
+    intermediate_view: Option<&'a wgpu::TextureView>,
     msaa_color_view: Option<&'a wgpu::TextureView>,
     clear: wgpu::Color,
 }
@@ -1885,23 +2124,40 @@ fn draw_pass_segment(
     target_width: u32,
     target_height: u32,
 ) {
+    // #533 review round 6 same-class check: an empty segment between two
+    // adjacent `Backdrop`/`PushLayer` boundaries (e.g. two disabled
+    // buttons right next to each other, nothing else drawn between them)
+    // used to still open a full render pass here — a Load/Store with no
+    // draws in it, plus (under MSAA) a real resolve-on-store against the
+    // live attachment — purely to do nothing. Only safe to skip once
+    // something has *already* cleared this target this frame (`*cleared`):
+    // the very first segment still must run even with zero draws, because
+    // that pass is what performs the clear.
+    if draws.is_empty() && *cleared {
+        return;
+    }
     let load = if *cleared {
         wgpu::LoadOp::Load
     } else {
         wgpu::LoadOp::Clear(target.clear)
     };
     let color_attachment = match target.msaa_color_view {
+        // A resolve covers the entire attachment. Defer it to the passes
+        // that sample the intermediate, even when segments split for layers.
         Some(msaa) => wgpu::RenderPassColorAttachment {
             view: msaa,
             depth_slice: None,
-            resolve_target: Some(target.intermediate_view),
+            resolve_target: None,
             ops: wgpu::Operations {
                 load,
                 store: wgpu::StoreOp::Store,
             },
         },
         None => wgpu::RenderPassColorAttachment {
-            view: target.intermediate_view,
+            view: target.intermediate_view.expect(
+                "UiPassTarget::intermediate_view must be Some when there is no live MSAA \
+                 attachment to render into directly",
+            ),
             depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations {
@@ -1919,12 +2175,16 @@ fn draw_pass_segment(
         multiview_mask: None,
     });
     for draw in draws {
+        let Some(clip) = draw.draw_clip() else {
+            // Scene validation and lane splitting keep boundaries out of these
+            // segments. If one slips through, skip it before setting a scissor.
+            continue;
+        };
         // #336: every draw sets its own scissor rect explicitly, even back
         // to the full target for an unclipped one — `set_scissor_rect`
         // state persists across draws *within* this one pass, so a clipped
         // draw's scissor would otherwise leak onto the next, unrelated one.
-        let Some((x, y, width, height)) =
-            resolved_scissor(draw.clip(), target_width, target_height)
+        let Some((x, y, width, height)) = resolved_scissor(clip, target_width, target_height)
         else {
             // The clip narrowed to nothing (#336) — skip this draw rather
             // than asking `wgpu` for a zero-size scissor rect.
@@ -1947,9 +2207,7 @@ fn draw_pass_segment(
             LaneDraw::Slug(prepared, _, mask_bind_group) => {
                 slug_adapter.draw_clipped(&mut pass, prepared, mask_bind_group);
             }
-            LaneDraw::Backdrop { .. } => {
-                unreachable!("callers split `lane_draws` at every Backdrop boundary")
-            }
+            LaneDraw::Backdrop { .. } | LaneDraw::PushLayer(_, _) | LaneDraw::PopLayer => {}
             LaneDraw::Image {
                 buffer,
                 bind_group,
@@ -2330,6 +2588,235 @@ pub(crate) fn resolved_scissor(
     }
 }
 
+/// [`resolved_scissor`], further intersected with `rect` (#533) — used only
+/// for a [`LaneDraw::PushLayer`] span's own composite draw, which (unlike
+/// `Backdrop`'s own rounded-rect composite geometry) is a plain fullscreen
+/// triangle with no shape of its own to stay within: the layer's per-pixel
+/// alpha already makes the composite a no-op everywhere outside the
+/// widget's real footprint (see `disabled_layer_1x.wgsl`/
+/// `disabled_layer_msaa.wgsl`'s own docs, and
+/// `disabled_layer::tests::gpu::composite_is_a_no_op_where_the_layer_is_fully_transparent`),
+/// so skipping this intersection would still be *correct*, just wasteful —
+/// recomputing the whole viewport's worth of pixels for every disabled
+/// widget instead of only its own rect.
+///
+/// `rect` is logical-pixel scene space like every other geometry value
+/// here (ADR 0006 §"Viewport units contract"), so it's rounded to physical
+/// pixels the same way [`apply_clip_primitive`] rounds a `Primitive::
+/// PushClip`'s rect — [`outward_round_edges`] (floor the near edges, ceil
+/// the far ones), never a plain cast, which would independently truncate
+/// `x0` and `x1 - x0` and could silently shrink the box by a whole pixel
+/// (#533 review: at `x0 = 10.7, x1 = 50.3` a plain cast gives `x = 10,
+/// width = 39`, cutting column 49 — exactly where a disabled border's own
+/// right edge can land). Padded one further physical pixel on every side
+/// beyond that: `quad_color`'s own rounded-rect/AA coverage can still give
+/// a pixel just outside the mathematical rect edge a nonzero fractional
+/// coverage, and over-scissoring here is free (same no-op property above).
+///
+/// `#[cfg(not(wasm32))]`, unlike [`resolved_scissor`]/[`apply_clip_primitive`]
+/// above (both shared with [`embedded::EmbeddedRenderer`]): this helper has
+/// exactly one caller, [`Renderer::render`]'s own `LaneDraw::PushLayer`
+/// arm, which only exists on the same native-only `impl Renderer` block
+/// this module gates out for wasm32 — an ungated copy would just be dead
+/// code there, which `cargo clippy --target wasm32-unknown-unknown -- -D
+/// warnings` (CI's own wasm32 lane) treats as a hard failure.
+/// A [`Primitive::PushLayer`] marker's own `rect`, mapped into the space
+/// its child geometry actually renders in (#533 review P1) — the
+/// `Transform`-lane counterpart of [`apply_clip_primitive`]'s own
+/// `transform_rect` closure, extracted as a named, independently-tested
+/// function because (unlike that closure) this one has exactly one call
+/// site but no cheap way to exercise it short of a full GPU render.
+///
+/// `marker.rect` is always recorded in the pushing node's own
+/// untransformed logical space — scene construction never bakes an
+/// ancestor `PushTransform` into it, the same convention every other
+/// `Primitive`'s own geometry follows (#267). But the layer's *children*
+/// (every `Triangles`/`Image`/`Shadow` draw between this marker and its
+/// matching `PopLayer`) tessellate against whatever `transform` is active
+/// when they're walked, same as any other primitive. Compositing the
+/// finished layer back using the raw, untransformed `rect` as its own
+/// scissor would therefore clip a scaled-up or rotated disabled widget
+/// back down to its pre-transform footprint — exactly the #533 review's
+/// reported bug. `None` (no active transform) returns `rect` unchanged;
+/// `Some` applies [`Affine2::transform_rect_bounds`] — exact under a pure
+/// scale, the documented axis-aligned-bounding-box fallback under
+/// rotation (a GPU scissor can never itself be rotated).
+fn transform_layer_rect(rect: Rect, transform: Option<&crate::types::ActiveTransform>) -> Rect {
+    match transform {
+        Some(t) => t.affine.transform_rect_bounds(rect),
+        None => rect,
+    }
+}
+
+/// Enforces flat, balanced, backdrop-free layer spans as documented by
+/// [`crate::types::DisabledLayerMarker`]. Both backdrop variants require
+/// their own composite pass and cannot be drawn into the layer's scratch
+/// target. [`Renderer::render`] validates before acquiring a surface frame.
+fn validate_layer_primitives(primitives: &[crate::types::Primitive]) -> Result<(), MikuiError> {
+    use crate::types::Primitive;
+    let mut open_at: Option<usize> = None;
+    for (index, primitive) in primitives.iter().enumerate() {
+        match primitive {
+            Primitive::PushLayer(_) => {
+                if let Some(outer) = open_at {
+                    return Err(MikuiError::rendering(format!(
+                        "scene primitive {index}: PushLayer opened while another \
+                         PushLayer (primitive {outer}) was still open — \
+                         PushLayer/PopLayer spans must be flat, never nested"
+                    )));
+                }
+                open_at = Some(index);
+            }
+            Primitive::PopLayer => {
+                if open_at.take().is_none() {
+                    return Err(MikuiError::rendering(format!(
+                        "scene primitive {index}: PopLayer with no matching \
+                         PushLayer currently open"
+                    )));
+                }
+            }
+            Primitive::Backdrop(_) | Primitive::BackdropWithShadow { .. } => {
+                if let Some(outer) = open_at {
+                    return Err(MikuiError::rendering(format!(
+                        "scene primitive {index}: backdrop effect drawn inside an open \
+                         PushLayer span (primitive {outer}) — PushLayer/PopLayer \
+                         spans must be backdrop-free"
+                    )));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(outer) = open_at {
+        return Err(MikuiError::rendering(format!(
+            "scene primitive {outer}: PushLayer has no matching PopLayer"
+        )));
+    }
+    Ok(())
+}
+
+fn layer_scissor(
+    rect: Rect,
+    clip: ActiveClip,
+    device_pixel_ratio_x: f32,
+    device_pixel_ratio_y: f32,
+    target_width: u32,
+    target_height: u32,
+) -> Option<ClipBox> {
+    let rounded = outward_round_edges(
+        LogicalEdges::from_rect(rect),
+        device_pixel_ratio_x,
+        device_pixel_ratio_y,
+    );
+    let padded = PhysEdges {
+        x0: rounded.x0 - 1.0,
+        y0: rounded.y0 - 1.0,
+        x1: rounded.x1 + 1.0,
+        y1: rounded.y1 + 1.0,
+    };
+    let ancestor = clip.unwrap_or_else(|| PhysEdges::full_target(target_width, target_height));
+    padded.intersect(ancestor).to_clip_box()
+}
+
+/// Drop every `LaneDraw::PushLayer..=PopLayer` span (the markers *and*
+/// everything between them) whose own [`layer_scissor`] is already empty,
+/// and every `LaneDraw::Backdrop` whose own [`resolved_scissor`] is already
+/// empty — run once, before [`Renderer::render`]'s own dispatch loop ever
+/// sees `lane_draws` (#533 review round 6, Finding 2).
+///
+/// Before this ran, a fully off-screen disabled widget (e.g. inside a
+/// `ScrollArea`, scrolled out of view) still cost a full round trip through
+/// the dispatch loop's `PushLayer` arm: flush the main segment, lazily
+/// allocate-or-reuse the compositor's scratch texture, clear it, render the
+/// layer's children into it, snapshot the backdrop, and composite — all of
+/// it discarded the instant the composite's own scissor rect (computed
+/// *after* all of that) turned out to be empty. A scroll area full of such
+/// buttons repeated the whole cost once per button, every frame. Culling
+/// the span here, before any of that machinery runs, means an off-screen
+/// disabled widget costs nothing at all: [`DisabledLayerCompositor::ensure_layer_target`]/
+/// [`DisabledLayerCompositor::ensure_backdrop_snapshot`] are never even
+/// called for it (so a `ScrollArea` where *every* disabled button starts
+/// off-screen never allocates the compositor's scratch textures at all —
+/// this composes with #533 review round 5's own lazy-allocation fix rather
+/// than duplicating it).
+///
+/// Uses the *exact* [`layer_scissor`]/[`resolved_scissor`] call, with the
+/// *exact* arguments, the dispatch loop's own `PushLayer`/`Backdrop` arms
+/// use for their own composite draws — so this cull decision and that
+/// composite decision can never disagree: a span this function keeps is
+/// always one the dispatch loop goes on to actually composite, and a span
+/// it drops is always one the dispatch loop would have skipped compositing
+/// anyway. Both arms keep their own `if let Some(scissor) = ...` check
+/// after this runs (not relying on this function alone) — defense in
+/// depth, at effectively no cost, against the two ever drifting apart.
+///
+/// Every [`LaneDraw`] is self-contained (its own clip/mask/transform is
+/// already baked in at push time), so removing a span has no effect on
+/// anything before or after it in the stream — this is a pure prefix step,
+/// not a rewrite of the dispatch loop's own logic, which is why it can run
+/// (and be tested) on its own, without a live GPU.
+#[cfg(not(target_arch = "wasm32"))]
+fn cull_offscreen_layers_and_backdrops(
+    lane_draws: Vec<LaneDraw>,
+    device_pixel_ratio_x: f32,
+    device_pixel_ratio_y: f32,
+    target_width: u32,
+    target_height: u32,
+) -> Vec<LaneDraw> {
+    let mut keep = vec![true; lane_draws.len()];
+    let mut i = 0usize;
+    while i < lane_draws.len() {
+        match &lane_draws[i] {
+            LaneDraw::Backdrop { clip, .. } => {
+                if resolved_scissor(*clip, target_width, target_height).is_none() {
+                    keep[i] = false;
+                }
+                i += 1;
+            }
+            LaneDraw::PushLayer(rect, clip) => {
+                // Same pairing search the dispatch loop's own `PushLayer`
+                // arm does — see that arm's own comment for why the very
+                // next `PopLayer` is always the match.
+                let children_start = i + 1;
+                let children_end = lane_draws[children_start..]
+                    .iter()
+                    .position(|d| matches!(d, LaneDraw::PopLayer))
+                    .map(|offset| children_start + offset)
+                    .expect(
+                        "every LaneDraw::PushLayer must have a matching \
+                         LaneDraw::PopLayer (#533: Scene::push_layer/pop_layer \
+                         are always pushed in pairs)",
+                    );
+                if layer_scissor(
+                    *rect,
+                    *clip,
+                    device_pixel_ratio_x,
+                    device_pixel_ratio_y,
+                    target_width,
+                    target_height,
+                )
+                .is_none()
+                {
+                    for slot in keep.iter_mut().take(children_end + 1).skip(i) {
+                        *slot = false;
+                    }
+                }
+                i = children_end + 1;
+            }
+            LaneDraw::PopLayer => unreachable!(
+                "every LaneDraw::PopLayer is consumed by its own PushLayer's \
+                 handling above, never visited on its own"
+            ),
+            _ => i += 1,
+        }
+    }
+    lane_draws
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(draw, keep)| keep.then_some(draw))
+        .collect()
+}
+
 /// Collect the [`PlacedSlugGlyph`]s carried by a primitive slice, in order.
 ///
 /// This is the scene-level seam between the renderer and the
@@ -2492,21 +2979,13 @@ fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<crate::types::Plac
 /// `transform` (#267 review follow-up) is the active transform in effect for
 /// this primitive range — `None` for an untransformed caller, equivalent to
 /// [`crate::types::ActiveTransform::IDENTITY`]. Opacity is a plain CPU-side
-/// alpha multiply on both the fill and stroke paint's color here, same as
-/// [`scene_slug_glyphs`]'s own opacity handling. Rotation and uniform scale
-/// are applied by rewriting each path's own `transform` (an arbitrary
-/// [`mikui_vector2d::Affine2`] the encoder honours before placement, #304) —
-/// unlike a pre-encoded Slug glyph blob, these paths are lowered fresh every
-/// frame (`SlugAdapter::prepare_path_paints` → `encode_fill`/`encode_stroke`
-/// → `encode_vector_path`), so there is a real per-frame hook to fold the
-/// node's own rotation straight into the geometry rather than needing a new
-/// adapter capability — see [`rotate_path_transform`]'s own doc for the
-/// derivation.
+/// alpha multiply on both the fill and stroke paint's color here. The node's
+/// similarity transform applies to placement after the authored path transform.
 #[cfg(feature = "slug")]
 fn vector_path_paints(
     paths: &[crate::types::PlacedVectorPath],
     transform: Option<&crate::types::ActiveTransform>,
-) -> Vec<PathPaint> {
+) -> (Vec<PathPaint>, f32) {
     let transform = transform
         .copied()
         .unwrap_or(crate::types::ActiveTransform::IDENTITY);
@@ -2536,10 +3015,8 @@ fn vector_path_paints(
         if let Some(fill_color) = placed.fill_color {
             let mut color = fill_color.to_linear_rgba();
             color[3] *= opacity;
-            let mut path = (*placed.path).clone();
-            path.transform = rotate_path_transform(path.transform, node_rotation);
             paints.push(PathPaint::Fill(AdapterPlacedVectorPath {
-                path,
+                path: (*placed.path).clone(),
                 origin_px,
                 scale_px_per_unit,
                 color,
@@ -2548,10 +3025,8 @@ fn vector_path_paints(
         if let Some(stroke) = &placed.stroke {
             let mut color = placed.stroke_color.to_linear_rgba();
             color[3] *= opacity;
-            let mut path = (*placed.path).clone();
-            path.transform = rotate_path_transform(path.transform, node_rotation);
             paints.push(PathPaint::Stroke(AdapterPlacedStroke {
-                path,
+                path: (*placed.path).clone(),
                 stroke: stroke.clone(),
                 origin_px,
                 scale_px_per_unit,
@@ -2559,62 +3034,7 @@ fn vector_path_paints(
             }));
         }
     }
-    paints
-}
-
-/// Fold a clockwise-positive screen-space rotation `node_rotation` (radians,
-/// `mikui_wgpu::types::Affine2`'s own convention) into a path's existing
-/// local-space `transform`, so the two compose correctly for
-/// `encode_vector_path` (#267 review follow-up: this is what lets
-/// [`vector_path_paints`] rotate a `Card`'s vector fill/border with its
-/// node, with no `mikui-vector2d-wgpu` adapter change at all).
-///
-/// `PlacedVectorPath::origin_px`/`scale_px_per_unit` is a translate +
-/// uniform-scale-only placement (no rotation slot — see
-/// `mikui_vector2d_wgpu::PlacedVectorPath`'s own doc), applied *after* the
-/// path's local `transform`, with a y-flip in between (font/path units are
-/// y-up; screen is y-down). Composing the active transform `A` (screen-space,
-/// y-down) directly into `origin_px`/`scale_px_per_unit` can only ever
-/// capture `A`'s translate and uniform-scale component, never its rotation.
-/// Deriving what *does* need to land in the path's own local `transform`
-/// (`F` = the y-flip `diag(1, -1)`, `T_p` = the path's existing transform):
-///
-/// ```text
-/// screen = origin + scale · F · T_p(p)                    (before)
-/// screen' = A(screen) = A(origin) + scale · A_lin · F · T_p(p)   (after, A affine)
-/// ```
-///
-/// Choosing `origin' = A(origin)` and `scale' = scale · s` (`s` = `A`'s own
-/// uniform scale factor) leaves exactly `A_lin · F · T_p(p) = s · F ·
-/// T'(p)` to solve for the new local transform `T'`: `T' = (1/s) · F ·
-/// A_lin · F · T_p`. Since `A_lin = s · R(θ)` (a pure rotation `R` scaled by
-/// `s`), `F · R(θ) · F` is `R(θ)` conjugated by the y-flip, which — per
-/// `mikui_vector2d::Affine2`'s own doc ("SVG's `rotate(θ)` is this struct's
-/// `rotate(−θ)`") — is exactly `R(−θ)`. So `T' = R(−θ) ∘ T_p`: a pure
-/// rotation by `-node_rotation`, with no scale or translation of its own,
-/// composed *outside* (applied after) the path's existing transform.
-#[cfg(feature = "slug")]
-fn rotate_path_transform(
-    inner: mikui_vector2d::Affine2,
-    node_rotation: f32,
-) -> mikui_vector2d::Affine2 {
-    if node_rotation == 0.0 {
-        return inner;
-    }
-    // `R(-θ)` in this crate's own `a, b, c, d` convention (see
-    // `mikui_wgpu::types::Affine2::around_pivot`) is `{ a: cosθ, b: -sinθ,
-    // c: sinθ, d: cosθ }` — i.e. built from `θ`'s *own* (un-negated) sine
-    // and cosine, with the sign flip already folded into which terms carry
-    // a leading `-` below. Negating `θ` first would double-flip those signs.
-    let (sin, cos) = node_rotation.sin_cos();
-    mikui_vector2d::Affine2 {
-        a: cos * inner.a + sin * inner.b,
-        b: -sin * inner.a + cos * inner.b,
-        c: cos * inner.c + sin * inner.d,
-        d: -sin * inner.c + cos * inner.d,
-        tx: cos * inner.tx + sin * inner.ty,
-        ty: -sin * inner.tx + cos * inner.ty,
-    }
+    (paints, node_rotation)
 }
 
 /// Switch the `CAMetalLayer` backing `surface` into synchronous-present mode
@@ -2703,9 +3123,35 @@ fn clamp_resize(width: u32, height: u32) -> Option<(u32, u32)> {
 /// pass has no depth attachment so only the color format matters — the
 /// reference also probes the depth format because its scene pass binds
 /// depth in the same pipeline.
+///
+/// `supports_per_sample_shading` (#533 review round 6) forces `1` as well,
+/// regardless of what the color format advertises: it's the adapter's own
+/// `wgpu::DownlevelFlags::MULTISAMPLED_SHADING` bit (`@builtin(sample_index)`
+/// as a shader *input*, which `disabled_layer_msaa.wgsl`'s two entry points
+/// both declare — see that file's own top doc for why `MULTISAMPLED_SHADING`
+/// specifically is the relevant capability, not multisampling in general).
+/// Gating the renderer's *whole* `sample_count` on it here, rather than
+/// giving `DisabledLayerCompositor` its own separate fallback path while the
+/// rest of the renderer stays multisampled, was a deliberate choice
+/// (#533 review round 6 decision): the latter needs real-but-unjustified
+/// extra plumbing (the layer's own children would need to render into a
+/// multisampled attachment then *resolve* into a 1x one just for this one
+/// compositor, while every other lane keeps using the adapter's real
+/// multisampled attachment directly) and would complicate round 5's
+/// disabled-layer capability (whether a layer marker gets emitted at
+/// all must not also depend on *how* this one compositor
+/// happens to be degrading under MSAA). An adapter lacking this capability
+/// (GLES below 3.2, or Vulkan without `sampleRateShading`) loses MSAA
+/// renderer-wide instead — a visible but honest trade: no silent per-widget
+/// AA-quality difference depending on whether a button happens to be
+/// disabled.
 #[cfg(not(target_arch = "wasm32"))]
-fn pick_sample_count(color_flags: wgpu::TextureFormatFeatureFlags, preferred: u32) -> u32 {
-    if preferred <= 1 {
+fn pick_sample_count(
+    color_flags: wgpu::TextureFormatFeatureFlags,
+    preferred: u32,
+    supports_per_sample_shading: bool,
+) -> u32 {
+    if preferred <= 1 || !supports_per_sample_shading {
         return 1;
     }
     if color_flags.sample_count_supported(preferred) {
@@ -2932,10 +3378,23 @@ pub(crate) fn build_ui_pipeline_clip_masked(
 }
 
 /// Create the linear-space intermediate color target (`INTERMEDIATE_FORMAT`)
-/// every lane composites into. `RENDER_ATTACHMENT` so it can be drawn into and
-/// `TEXTURE_BINDING` so the present pass can sample it.
+/// every lane composites into. `RENDER_ATTACHMENT` so it can be drawn into,
+/// `TEXTURE_BINDING` so the present pass can sample it, and `COPY_SRC` (#533)
+/// so [`DisabledLayerCompositor::composite`] can snapshot whatever's already
+/// painted here into its own backdrop texture before a `PushLayer`/
+/// `PopLayer` span's composite draw overwrites that same region — a plain
+/// sample can't substitute, since by the time that composite runs it must
+/// *write* this same view, and a still-open pass can't simultaneously read
+/// and write one texture. Returns the backing [`wgpu::Texture`] alongside
+/// the view (unlike every other caller here, which only ever needs the
+/// view) because `copy_texture_to_texture` takes a `&wgpu::Texture`, not a
+/// view — [`wgpu::TextureView`] alone can't address as a copy source.
 #[cfg(not(target_arch = "wasm32"))]
-fn create_intermediate_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+fn create_intermediate_view(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("mikui-wgpu Linear Intermediate"),
         size: wgpu::Extent3d {
@@ -2947,10 +3406,13 @@ fn create_intermediate_view(device: &wgpu::Device, width: u32, height: u32) -> w
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: INTERMEDIATE_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2976,7 +3438,15 @@ fn create_msaa_color_view(
         // The multisampled attachment resolves into the linear intermediate, so
         // it carries the same linear format.
         format: INTERMEDIATE_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        // #533 review round 5: `TEXTURE_BINDING` on top of
+        // `RENDER_ATTACHMENT` — `DisabledLayerCompositor::composite`'s own
+        // MSAA path binds this exact view (its `draw_target`) as the
+        // backdrop-copy pass's source, so it can snapshot the live
+        // attachment per sample instead of a resolved average (see that
+        // function's own doc). The only other reader of this texture is
+        // `Renderer` itself (resolving it every UI pass segment), which
+        // `TEXTURE_BINDING` doesn't change.
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
     Some(texture.create_view(&wgpu::TextureViewDescriptor::default()))
@@ -3571,7 +4041,7 @@ mod tests {
         };
         let fill_only = test_vector_path(1.0);
 
-        let paints = vector_path_paints(&[fill_and_stroke, fill_only], None);
+        let (paints, _) = vector_path_paints(&[fill_and_stroke, fill_only], None);
         assert_eq!(
             paints.len(),
             3,
@@ -3616,7 +4086,7 @@ mod tests {
             stroke: None,
             ..test_vector_path(1.0)
         };
-        assert!(vector_path_paints(&[nothing], None).is_empty());
+        assert!(vector_path_paints(&[nothing], None).0.is_empty());
     }
 
     #[cfg(feature = "slug")]
@@ -3638,8 +4108,9 @@ mod tests {
             affine: crate::types::Affine2::IDENTITY,
             opacity: 0.5,
         };
-        let full = vector_path_paints(std::slice::from_ref(&fill_and_stroke), None);
-        let half = vector_path_paints(std::slice::from_ref(&fill_and_stroke), Some(&half_opacity));
+        let (full, _) = vector_path_paints(std::slice::from_ref(&fill_and_stroke), None);
+        let (half, _) =
+            vector_path_paints(std::slice::from_ref(&fill_and_stroke), Some(&half_opacity));
         let PathPaint::Fill(full_fill) = &full[0] else {
             unreachable!()
         };
@@ -3681,14 +4152,8 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn vector_path_paints_rotation_and_scale_match_directly_transforming_the_placed_screen_point() {
-        // #267 P1 review follow-up: a `Card`'s vector fill/border must
-        // rotate and scale exactly the way every other primitive does —
-        // "place with the old (identity) transform, then apply the active
-        // transform to the result" must land on the *same* screen point as
-        // "place with whatever new origin/scale/path.transform
-        // `vector_path_paints` computed". A non-identity `path.transform`
-        // on the fixture (translate + scale) exercises the composition
-        // order (`rotate_path_transform`'s `M ∘ T_p`, not `T_p ∘ M`).
+        // A non-identity authored transform exercises composition with the
+        // node's rotation, scale and pivot in screen space.
         use mikui_vector2d::{Affine2 as PathAffine, Vec2};
 
         let path_transform = PathAffine {
@@ -3719,7 +4184,7 @@ mod tests {
             opacity: 1.0,
         };
 
-        let paints = vector_path_paints(std::slice::from_ref(&placed), Some(&node));
+        let (paints, rotation) = vector_path_paints(std::slice::from_ref(&placed), Some(&node));
         let PathPaint::Fill(fill) = &paints[0] else {
             unreachable!("fixture has a fill_color")
         };
@@ -3737,12 +4202,18 @@ mod tests {
                 placed.scale_px_per_unit,
             );
             let expected = node.affine.apply(before);
-            let actual = place_local_point(
+            assert_eq!(fill.path.transform, path_transform);
+            let actual = crate::types::Affine2::around_pivot(
+                crate::types::Point::new(fill.origin_px[0], fill.origin_px[1]),
+                rotation,
+                1.0,
+            )
+            .apply(place_local_point(
                 local,
                 fill.path.transform,
                 fill.origin_px,
                 fill.scale_px_per_unit,
-            );
+            ));
             assert!(
                 (actual.x - expected.x).abs() < 1e-3 && (actual.y - expected.y).abs() < 1e-3,
                 "local {local:?}: expected {expected:?}, got {actual:?} \
@@ -3768,7 +4239,8 @@ mod tests {
             ),
             opacity: 1.0,
         };
-        assert!(vector_path_paints(std::slice::from_ref(&placed), Some(&collapsed)).is_empty());
+        let (paints, _) = vector_path_paints(std::slice::from_ref(&placed), Some(&collapsed));
+        assert!(paints.is_empty());
     }
 
     #[cfg(feature = "slug")]
@@ -3913,17 +4385,123 @@ mod tests {
         assert_eq!(
             pick_sample_count(
                 wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4,
-                MSAA_SAMPLE_COUNT_PREF
+                MSAA_SAMPLE_COUNT_PREF,
+                true,
             ),
             4
         );
         assert_eq!(
             pick_sample_count(
                 wgpu::TextureFormatFeatureFlags::empty(),
-                MSAA_SAMPLE_COUNT_PREF
+                MSAA_SAMPLE_COUNT_PREF,
+                true,
             ),
             1
         );
+    }
+
+    fn test_backdrop_lane(clip: Option<PhysEdges>) -> LaneDraw {
+        LaneDraw::Backdrop {
+            backdrop: Backdrop {
+                rect: Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(10.0, 10.0)),
+                corner_radii: CornerRadii::all(0.0),
+                blur_radius: 4.0,
+                tint: crate::Color::rgba(0.0, 0.0, 0.0, 0.0),
+            },
+            clip,
+            mask: empty_clip_mask(),
+            shadow: None,
+            transform: None,
+            coverage_scale_y: None,
+        }
+    }
+
+    #[test]
+    fn pass_segments_skip_lane_boundaries() {
+        let rect = Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(10.0, 10.0));
+        assert!(test_backdrop_lane(None).draw_clip().is_none());
+        assert!(LaneDraw::PushLayer(rect, None).draw_clip().is_none());
+        assert!(LaneDraw::PopLayer.draw_clip().is_none());
+    }
+
+    #[test]
+    fn cull_offscreen_layers_and_backdrops_removes_a_push_layer_span_whose_scissor_is_empty() {
+        // #533 review round 6, Finding 2: a widget entirely outside the
+        // target (e.g. scrolled off-screen) must be dropped — markers and
+        // children both — not merely left for the dispatch loop to notice
+        // after already paying for the layer render.
+        let offscreen_rect = Rect::new(
+            crate::Point::new(10_000.0, 10_000.0),
+            crate::Size::new(50.0, 50.0),
+        );
+        let lane_draws = vec![
+            LaneDraw::PushLayer(offscreen_rect, None),
+            test_backdrop_lane(None),
+            LaneDraw::PopLayer,
+        ];
+        let culled = cull_offscreen_layers_and_backdrops(lane_draws, 1.0, 1.0, 100, 100);
+        assert!(
+            culled.is_empty(),
+            "an off-screen PushLayer span's markers and children must all be dropped"
+        );
+    }
+
+    #[test]
+    fn cull_offscreen_layers_and_backdrops_keeps_an_onscreen_push_layer_span_untouched() {
+        let onscreen_rect = Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(20.0, 20.0));
+        let lane_draws = vec![
+            LaneDraw::PushLayer(onscreen_rect, None),
+            test_backdrop_lane(None),
+            LaneDraw::PopLayer,
+        ];
+        let original_len = lane_draws.len();
+        let culled = cull_offscreen_layers_and_backdrops(lane_draws, 1.0, 1.0, 100, 100);
+        assert_eq!(
+            culled.len(),
+            original_len,
+            "an on-screen PushLayer span (and its children, untouched) must survive whole"
+        );
+    }
+
+    #[test]
+    fn cull_offscreen_layers_and_backdrops_removes_a_standalone_backdrop_whose_scissor_is_empty() {
+        // Not inside any layer span — #533 review round 6's "same class"
+        // sweep: the plain `Backdrop` lane has the identical shape (flush,
+        // then check a scissor before the expensive composite), so it is
+        // culled by the exact same pass rather than left as a separate,
+        // unculled special case.
+        let lane_draws = vec![test_backdrop_lane(Some(PhysEdges::EMPTY))];
+        let culled = cull_offscreen_layers_and_backdrops(lane_draws, 1.0, 1.0, 100, 100);
+        assert!(
+            culled.is_empty(),
+            "a Backdrop whose own clip has already narrowed to nothing must be dropped"
+        );
+    }
+
+    #[test]
+    fn cull_offscreen_layers_and_backdrops_preserves_order_of_surviving_entries() {
+        let offscreen_rect = Rect::new(
+            crate::Point::new(10_000.0, 10_000.0),
+            crate::Size::new(50.0, 50.0),
+        );
+        let onscreen_rect = Rect::new(crate::Point::new(5.0, 5.0), crate::Size::new(10.0, 10.0));
+        let lane_draws = vec![
+            test_backdrop_lane(None),                  // kept (clip None → full target)
+            LaneDraw::PushLayer(offscreen_rect, None), // dropped
+            LaneDraw::PopLayer,
+            LaneDraw::PushLayer(onscreen_rect, None), // kept
+            LaneDraw::PopLayer,
+            test_backdrop_lane(Some(PhysEdges::EMPTY)), // dropped
+        ];
+        let culled = cull_offscreen_layers_and_backdrops(lane_draws, 1.0, 1.0, 100, 100);
+        assert_eq!(
+            culled.len(),
+            3,
+            "exactly the two kept markers + one kept Backdrop"
+        );
+        assert!(matches!(culled[0], LaneDraw::Backdrop { clip: None, .. }));
+        assert!(matches!(culled[1], LaneDraw::PushLayer(_, None)));
+        assert!(matches!(culled[2], LaneDraw::PopLayer));
     }
 
     #[test]
@@ -3964,26 +4542,38 @@ mod tests {
     #[test]
     fn sample_count_picks_preferred_when_color_format_supports_it() {
         let flags = wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4;
-        assert_eq!(pick_sample_count(flags, 4), 4);
+        assert_eq!(pick_sample_count(flags, 4, true), 4);
     }
 
     #[test]
     fn sample_count_falls_back_to_one_when_color_format_lacks_support() {
         let flags = wgpu::TextureFormatFeatureFlags::empty();
-        assert_eq!(pick_sample_count(flags, 4), 1);
+        assert_eq!(pick_sample_count(flags, 4, true), 1);
     }
 
     #[test]
     fn sample_count_returns_one_when_preferred_is_one_or_zero() {
         let flags = wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4;
-        assert_eq!(pick_sample_count(flags, 1), 1);
-        assert_eq!(pick_sample_count(flags, 0), 1);
+        assert_eq!(pick_sample_count(flags, 1, true), 1);
+        assert_eq!(pick_sample_count(flags, 0, true), 1);
     }
 
     #[test]
     fn sample_count_falls_back_when_preferred_is_unsupported_higher_count() {
         let flags = wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4;
-        assert_eq!(pick_sample_count(flags, 8), 1);
+        assert_eq!(pick_sample_count(flags, 8, true), 1);
+    }
+
+    #[test]
+    fn sample_count_falls_back_to_one_when_adapter_lacks_per_sample_shading() {
+        // #533 review round 6: even a color format that happily advertises
+        // 4x MSAA must not get it if the adapter can't run
+        // `disabled_layer_msaa.wgsl`'s `@builtin(sample_index)` entry
+        // points — creating that shader module at all would fail on such
+        // an adapter (see `pick_sample_count`'s own doc for why the whole
+        // renderer degrades, not just the disabled-layer compositor).
+        let flags = wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4;
+        assert_eq!(pick_sample_count(flags, 4, false), 1);
     }
 
     #[test]
@@ -4123,6 +4713,180 @@ mod tests {
         }
         // But the NDC-feeding position *did* change under the rotation.
         assert_ne!(without[0].position, with[0].position);
+    }
+
+    /// #533 review P1: a `PushLayer` marker's own `rect` must be mapped
+    /// through the active `PushTransform` before it becomes the layer's
+    /// composite scissor, exactly like every other geometry primitive
+    /// already is — otherwise a scaled-up or rotated disabled widget gets
+    /// clipped back down to its pre-transform footprint when the layer is
+    /// composited back over the real backdrop.
+    #[test]
+    fn transform_layer_rect_scales_the_marker_rect_under_an_active_transform() {
+        let rect = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        // No active transform: unchanged, same as `marker.rect` was used
+        // directly before this fix.
+        assert_eq!(transform_layer_rect(rect, None), rect);
+
+        // A 2x scale around the rect's own center must double its size —
+        // under a pure scale `transform_rect_bounds` is exact, not an
+        // approximation (see its own doc), so this is an exact assertion,
+        // not a tolerance check.
+        let transform = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(crate::Point::new(5.0, 5.0), 0.0, 2.0),
+            opacity: 1.0,
+        };
+        let scaled = transform_layer_rect(rect, Some(&transform));
+        assert!(
+            (scaled.size.width - 20.0).abs() < 1e-4 && (scaled.size.height - 20.0).abs() < 1e-4,
+            "a scaled-up disabled widget's layer rect must grow with it, not stay pinned to \
+             its pre-transform size — got {scaled:?}"
+        );
+        let center_x = scaled.origin.x + scaled.size.width * 0.5;
+        let center_y = scaled.origin.y + scaled.size.height * 0.5;
+        assert!(
+            (center_x - 5.0).abs() < 1e-4 && (center_y - 5.0).abs() < 1e-4,
+            "scaling around the rect's own center must keep it centered in place — got \
+             {scaled:?}"
+        );
+    }
+
+    /// #533 review round 3: a flat, single `PushLayer`/.../`PopLayer` span
+    /// — the only shape any real caller in this crate ever produces — must
+    /// validate clean.
+    #[test]
+    fn validate_layer_primitives_accepts_a_flat_balanced_span() {
+        let rect = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        let primitives = vec![
+            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker { rect }),
+            crate::types::Primitive::Quad(crate::Quad {
+                rect,
+                fill: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
+                corner_radii: crate::CornerRadii::all(0.0),
+                stroke: None,
+            }),
+            crate::types::Primitive::PopLayer,
+        ];
+        assert!(validate_layer_primitives(&primitives).is_ok());
+    }
+
+    /// A scene with no `PushLayer`/`PopLayer` at all (every ordinary
+    /// enabled widget, and every disabled one without layer capability)
+    /// must also validate clean — this is the overwhelmingly common case.
+    #[test]
+    fn validate_layer_primitives_accepts_a_scene_with_no_layers_at_all() {
+        let rect = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        let primitives = vec![crate::types::Primitive::Quad(crate::Quad {
+            rect,
+            fill: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
+            corner_radii: crate::CornerRadii::all(0.0),
+            stroke: None,
+        })];
+        assert!(validate_layer_primitives(&primitives).is_ok());
+    }
+
+    /// #533 review round 3's own repro: `push_layer`, `push_layer`, a
+    /// quad, `pop_layer`, `pop_layer` must be rejected with a descriptive
+    /// error *before* it ever reaches `Renderer::render`'s own dispatch
+    /// loop — not panic via `unreachable!` once the inner `PushLayer`
+    /// marker gets mistaken for the outer span's own first child and
+    /// passed into `draw_pass_segment`.
+    #[test]
+    fn validate_layer_primitives_rejects_nested_push_layer() {
+        let rect = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        let primitives = vec![
+            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker { rect }),
+            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker { rect }),
+            crate::types::Primitive::Quad(crate::Quad {
+                rect,
+                fill: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
+                corner_radii: crate::CornerRadii::all(0.0),
+                stroke: None,
+            }),
+            crate::types::Primitive::PopLayer,
+            crate::types::Primitive::PopLayer,
+        ];
+        let err = validate_layer_primitives(&primitives)
+            .expect_err("a nested PushLayer must be rejected, not accepted");
+        assert!(
+            err.to_string().contains("nested"),
+            "error must describe the nesting violation — got {err}"
+        );
+    }
+
+    #[test]
+    fn validate_layer_primitives_rejects_both_backdrop_variants_inside_a_layer_span() {
+        use crate::types::{DisabledLayerMarker, Primitive, Shadow};
+
+        let rect = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        let backdrop = Backdrop {
+            rect,
+            corner_radii: CornerRadii::all(0.0),
+            blur_radius: 10.0,
+            tint: crate::Color::rgba(0.0, 0.0, 0.0, 0.0),
+        };
+        let shadow = Shadow {
+            rect,
+            blur_radius: 4.0,
+            spread: 0.0,
+            color: crate::Color::rgba(0.0, 0.0, 0.0, 0.5),
+            corner_radii: backdrop.corner_radii,
+            offset_x: 0.0,
+            offset_y: 1.0,
+        };
+        for primitive in [
+            Primitive::Backdrop(backdrop),
+            Primitive::BackdropWithShadow { backdrop, shadow },
+        ] {
+            assert!(validate_layer_primitives(std::slice::from_ref(&primitive)).is_ok());
+            let err = validate_layer_primitives(&[
+                Primitive::PushLayer(DisabledLayerMarker { rect }),
+                primitive,
+                Primitive::PopLayer,
+            ])
+            .expect_err("backdrop effects inside a layer span must be rejected");
+            assert!(
+                err.to_string().contains("backdrop-free"),
+                "error must describe the backdrop-inside-layer violation — got {err}"
+            );
+        }
+    }
+
+    /// An unmatched `PushLayer` (scene ends before its own `PopLayer`) must
+    /// also be rejected, rather than panicking the `.expect()` that used
+    /// to look for one in `Renderer::render`'s own dispatch loop.
+    #[test]
+    fn validate_layer_primitives_rejects_an_unmatched_push_layer() {
+        let rect = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        let primitives = vec![crate::types::Primitive::PushLayer(
+            crate::types::DisabledLayerMarker { rect },
+        )];
+        assert!(validate_layer_primitives(&primitives).is_err());
+    }
+
+    /// A stray `PopLayer` with nothing open must also be rejected.
+    #[test]
+    fn validate_layer_primitives_rejects_a_stray_pop_layer() {
+        let primitives = vec![crate::types::Primitive::PopLayer];
+        assert!(validate_layer_primitives(&primitives).is_err());
     }
 
     #[test]
