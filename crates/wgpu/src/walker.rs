@@ -3757,17 +3757,13 @@ pub(crate) struct ButtonColorInput<'a> {
 /// truth, not a second copy that could drift from it per the #577 "known
 /// gaps" discipline). `input.disabled`, `input.armed` (#366), and
 /// `input.hovered` (#294) each may pick a `ResolvedStyle`-carried color
-/// override — or, for armed/hover with no override, the style's own
-/// `active_*` tokens — for this node's fill/stroke/label. Precedence,
-/// highest first: disabled; then, while armed and/or hovered, a
-/// class-declared `active:`/`hover:` override resolved **per color
-/// channel** (background, foreground independently) — `active:` (while
-/// armed) wins a channel over `hover:` (while hovered) per #359 review,
-/// matching Tailwind's cascade, and a press always implies hover (#366) so
-/// without per-channel precedence `active:` could never actually apply to a
-/// button that also declares `hover:`; a channel neither declares falls
-/// back to the generic `active_*` token — plain idle only when neither
-/// armed nor hovered at all. See [`mikui_runtime::style`]'s module docs
+/// override for this node's fill or label. Disabled takes precedence.
+/// For enabled buttons, a class-declared `active:` (while armed) wins over
+/// `hover:` (while hovered) independently for background and foreground (#359).
+/// Each channel falls back to the variant's state colors. Hovered Destructive
+/// and Ghost buttons keep their CSS hover colors through a press (#487).
+/// See
+/// [`mikui_runtime::style`]'s module docs
 /// ("Backend wiring of state variants") for how a real render's
 /// `hovered`/`armed` get here in the first place (`WgpuApp`'s real pointer
 /// hover/press tracking, threaded through
@@ -3823,23 +3819,7 @@ pub(crate) fn resolve_button_colors(
     // invariant). `StateStyle` carries no border role, so `stroke_color`
     // is always the dimmed idle stroke, override or not — same as hover's
     // treatment below leaves the border alone.
-    let armed_here = input.armed;
-    let hovered_here = input.hovered;
-    // #359 review: `active:` (while armed) and `hover:` (while hovered)
-    // must resolve *per color channel* (background, foreground
-    // independently), never as two competing all-or-nothing override
-    // blocks. A class like `hover:bg-accent active:text-foreground`
-    // declares `active:` for the foreground channel only — treating
-    // "an `active:` override is present" as all-or-nothing would discard
-    // the unrelated `hover:bg-accent` background the instant the button
-    // is armed, even though `active:` never said anything about
-    // background.
-    let active_pair = armed_here.then(|| input.resolved.active_colors()).flatten();
-    let hover_pair = hovered_here
-        .then(|| input.resolved.hover_colors())
-        .flatten();
-
-    let (fill, stroke_color, label_color, base_fill, base_stroke, base_label) = if input.disabled {
+    if input.disabled {
         let (bg_override, fg_override) = input.resolved.disabled_colors().unwrap_or((None, None));
         // #506 review round 5: `disabled_dim` reproduces CSS group
         // opacity (see its own doc comment), override or not, with no
@@ -3853,7 +3833,8 @@ pub(crate) fn resolve_button_colors(
         let fill_color = bg_override.map_or(style.idle_fill, |role| color_role_fill(role, theme));
         let label = fg_override.map_or(style.idle_label, |role| color_role_foreground(role, theme));
         let visible_fill = composite_over(fill_color, backdrop, input.blend_space);
-        (
+        return (
+            style,
             disabled_dim(fill_color, backdrop, backdrop, input.blend_space),
             // #533: the border's own composite over the fill goes through
             // `disabled_stroke_color`, not a bare `disabled_dim` call — see
@@ -3876,71 +3857,69 @@ pub(crate) fn resolve_button_colors(
             fill_color,
             style.idle_stroke,
             label,
-        )
-    } else if active_pair.is_some() || hover_pair.is_some() {
-        // #359: at least one of `active:`/`hover:` declared a color for
-        // this button in its current state. `active:` (while armed) wins
-        // per channel over `hover:` (while hovered) — matches Tailwind,
-        // where `active:` beats `hover:` when both match, and a press
-        // always implies hover (#366), so without per-channel precedence
-        // `active:` could never actually apply to a button that also
-        // declares `hover:`. A channel neither declares falls back to
-        // `active_fill`/`active_label` when an `active:` override is
-        // present (mirrors #294's own "override wins outright, no
-        // dimming" rule) or to `idle_fill`/`idle_label` when only
-        // `hover:` is in play (#294 / #366 review round 1: the
-        // border/fallback colors stay the plain idle look, not the
-        // built-in pressed look, when the author explicitly customized
-        // the hover color).
-        let (active_bg, active_fg) = active_pair.unwrap_or((None, None));
-        let (hover_bg, hover_fg) = hover_pair.unwrap_or((None, None));
-        let bg_role = active_bg.or(hover_bg);
-        let fg_role = active_fg.or(hover_fg);
-        let (fallback_fill, fallback_stroke, fallback_label) = if active_pair.is_some() {
+        );
+    }
+
+    let armed_here = input.armed;
+    let hovered_here = input.hovered;
+    let active_pair = armed_here.then(|| input.resolved.active_colors()).flatten();
+    let hover_pair = hovered_here
+        .then(|| input.resolved.hover_colors())
+        .flatten();
+
+    // The pinned hover recipes supply a base for both channels, including
+    // while armed. Their CSS alpha replaces the WGPU token alpha.
+    let dark_mix = theme.tokens.input_idle_fill_opacity;
+    // A keyboard-highlighted Command item uses the default hover recipe.
+    let highlighted = input.highlighted && active_pair.is_none() && hover_pair.is_none();
+    let (fallback_fill, stroke_color, fallback_label) = match (hovered_here || highlighted, variant)
+    {
+        (true, ThemeButtonVariant::Destructive) => (
+            // The dark:bg-destructive/60 utility follows the equally
+            // specific hover utility in the compiled CSS.
+            theme
+                .tokens
+                .destructive
+                .with_alpha(0.9)
+                .lerp(theme.tokens.destructive.with_alpha(0.6), dark_mix),
+            style.idle_stroke,
+            style.idle_label,
+        ),
+        (true, ThemeButtonVariant::Ghost) => (
+            theme
+                .tokens
+                .accent
+                .with_alpha(1.0)
+                .lerp(theme.tokens.accent.with_alpha(0.5), dark_mix),
+            style.idle_stroke,
+            theme.tokens.accent_foreground.with_alpha(1.0),
+        ),
+        // For the other variants, an authored hover color uses idle
+        // fallbacks unless an active override also applies (#294, #359).
+        _ if active_pair.is_some()
+            || (hover_pair.is_none() && (hovered_here || armed_here || highlighted)) =>
+        {
             (style.active_fill, style.active_stroke, style.active_label)
-        } else {
-            (style.idle_fill, style.idle_stroke, style.idle_label)
-        };
-        let fill = bg_role.map_or(fallback_fill, |role| color_role_fill(role, theme));
-        let label = fg_role.map_or(fallback_label, |role| color_role_foreground(role, theme));
-        (fill, fallback_stroke, label, fill, fallback_stroke, label)
-    } else if armed_here || hovered_here || input.highlighted {
-        // #366: no class-declared `active:`/`hover:` override applies at
-        // all — paint the variant's own `active_*` tokens for either
-        // state: pressed (`PointerState::armed`, threaded through
-        // `WalkOptions::armed_node`) or merely hovered. So built-in press
-        // feedback and the #366 default-hover feedback share the same
-        // look; every button variant gets real hover/press feedback by
-        // default, matching shadcn's own `hover:bg-primary/90`-style
-        // behavior that applies regardless of author-declared classes.
-        // Command keyboard highlights also use the active colors.
-        (
-            style.active_fill,
-            style.active_stroke,
-            style.active_label,
-            style.active_fill,
-            style.active_stroke,
-            style.active_label,
-        )
-    } else {
-        (
-            style.idle_fill,
-            style.idle_stroke,
-            style.idle_label,
-            style.idle_fill,
-            style.idle_stroke,
-            style.idle_label,
-        )
+        }
+        _ => (style.idle_fill, style.idle_stroke, style.idle_label),
     };
+    let (active_bg, active_fg) = active_pair.unwrap_or((None, None));
+    let (hover_bg, hover_fg) = hover_pair.unwrap_or((None, None));
+    let fill = active_bg
+        .or(hover_bg)
+        .map_or(fallback_fill, |role| color_role_fill(role, theme));
+    let label_color = active_fg
+        .or(hover_fg)
+        .map_or(fallback_label, |role| color_role_foreground(role, theme));
 
     (
         style,
         fill,
         stroke_color,
         label_color,
-        base_fill,
-        base_stroke,
-        base_label,
+        fill,
+        stroke_color,
+        label_color,
     )
 }
 
