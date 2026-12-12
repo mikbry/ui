@@ -518,3 +518,30 @@ acquisition returned `Occluded` on arm64 and under Rosetta, as did the
 unchanged #747 first-frame source in the same session. The new native
 resize/presentation acceptance remains blocked on a visible macOS session;
 regression checks and compilation do not substitute for that runtime proof.
+
+## Contained owned input integration after #755
+
+The [input integration example and main-thread test](../../crates/wgpu/examples/appkit_input_probe/README.md)
+reuse the existing owned window probe's native snapshot decoder. Native
+primary-button/motion, physical key down/repeat/up and modifier objects feed
+the existing typed `InputRouter` methods. Content-view conversion establishes
+top-left logical pointer coordinates before applying actual backing scale.
+Results are checked against ordinary host pointer/focus routing and the
+existing typed physical-key adapter, with explicit expected outcomes.
+
+The fixture checks capture outside the hit, focus-loss pointer cancellation,
+press/repeat/release ownership across text-focus changes, Shift+Tab and Escape.
+Focus loss and disposal are explicit synthetic transitions. Disposal cancels
+and drops the attachment's router before its owned window ends; queued
+snapshots cannot reenter that disposed router. Three complete window lifetimes
+check repeated teardown. No event is posted, injected or dispatched, and no
+display setting is changed.
+
+The shared native fixture remains standard-library-only with handwritten
+typed FFI; the host proof uses the WGPU crate's existing dependencies. This
+does not claim removal of dependencies from the existing host backend.
+No production routing, text/IME implementation, renderer, dependency or
+lockfile changes are included. The [verification record](../reports/appkit-input-676/README.md)
+separates architecture/ABI and synthetic integration evidence from physical
+input, real focus delivery, Retina and presentation acceptance. G2–G5 remain
+open; this bounded proof does not switch backends or complete #676.

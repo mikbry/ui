@@ -29,8 +29,12 @@ It changes activation policy only in interactive mode and creates no delegate,
 menu, custom content view or callback classes.
 
 The probe deliberately reports native key codes and window-base pointer
-coordinates. It does not interpret text, implement text sessions, convert
-pointer coordinates into portable input, or establish queued-event provenance.
+coordinates, now including primary motion/drag and aggregate modifier snapshots.
+The separate [owned input integration proof](../../../wgpu/examples/appkit_input_probe/README.md)
+reuses this decoder and window fixture to validate the existing host router,
+including content-view coordinate conversion and synthetic focus/disposal.
+Neither probe interprets text, implements text sessions or establishes general
+queued-event provenance.
 There is no GPU surface or raw handle lease. Hidden-window success does not
 prove presentation, physical input, live resize, focus, IME, materials,
 host attachment, generation fencing or render-before-view teardown.
@@ -49,6 +53,8 @@ arm64 and x86_64.
 | `bounds`, `contentLayoutRect` | 32-byte `NSRect`: ordinary message send on arm64; `objc_msgSend_stret` with an explicit result pointer on Intel |
 | `convertRectToBacking:` | `NSRect` argument and result; same architecture-specific result convention |
 | `locationInWindow` | 16-byte `NSPoint`, ordinary message send on both architectures |
+| `convertPoint:fromView:` | `NSPoint` and nullable object arguments; 16-byte `NSPoint` result via ordinary message send on both architectures |
+| `isFlipped` | No arguments, architecture-specific `BOOL` result |
 | `initWithContentRect:styleMask:backing:defer:` | `NSRect`, two unsigned native words, `BOOL`; retained object result |
 | `setContentSize:` | 16-byte `NSSize` argument, void result |
 | `setReleasedWhenClosed:`, `activateIgnoringOtherApps:` | `BOOL` argument, void result |
