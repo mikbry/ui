@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { port, withPage, evaluate, closeServer } from './measure-input-text.mjs';
+import { measurePaint, assertBoxGeometry, geometryNegativeControls } from './checkbox-pixels.mjs';
 
 const out = resolve(process.env.CHECKBOX_OUT ?? 'docs/reports/checkbox-276/production');
 const candidate = process.env.CHECKBOX_CSS ? await readFile(process.env.CHECKBOX_CSS, 'utf8') : null;
@@ -19,6 +20,12 @@ const report = {
   measurementLabel: process.env.CHECKBOX_LABEL ?? (candidate ? 'isolated CSS candidate' : 'production'),
   canvasLane,
   canvasGeometry,
+  environment: { platform: process.platform, arch: process.arch, chromeExtraArgs: process.env.CHROME_EXTRA_ARGS ?? '',
+    vulkanIcd: process.env.VK_ICD_FILENAMES ?? null },
+  geometryMethod: 'compositor midlines, exact RGB byte differences from uniform background; centered extent and four screenshot negative controls',
+  geometryRequired: process.env.CHECKBOX_REQUIRE_GEOMETRY === '1',
+  canvasVisualParity: 'not-established',
+  lowContrastMidlines: [],
   generatedAt: new Date().toISOString(),
   sourceSha256: Object.fromEntries(await Promise.all([
     'crates/web/styles.css', 'crates/web/tests/reduced_motion.rs',
@@ -29,7 +36,9 @@ const report = {
     'examples/shadcn-parity/mikui.css', 'examples/shadcn-parity/tokens.css',
     'examples/shadcn-parity/shadcn-source.css', 'examples/shadcn-parity/build.sh',
     'examples/shadcn-parity/reference/checkbox-entry.tsx',
-    'examples/shadcn-parity/measure-checkbox.mjs', 'examples/shadcn-parity/measure-input-text.mjs',
+    'examples/shadcn-parity/measure-checkbox.mjs', 'examples/shadcn-parity/checkbox-pixels.mjs',
+    'examples/shadcn-parity/checkbox-png.mjs', 'examples/shadcn-parity/verify-checkbox-canvas.mjs',
+    'examples/shadcn-parity/measure-input-text.mjs',
     'examples/shadcn-parity/verify-checkbox-readiness.mjs',
     'examples/shadcn-parity/dist/checkbox-reference.js', 'examples/shadcn-parity/dist/shadcn.css',
   ].map(async path => [path, hash(await readFile(new URL(`../../${path}`, import.meta.url)))]))),
@@ -77,6 +86,8 @@ try {
         slugBytes: Number(document.documentElement.dataset.lastFrameSlugBytes)
       })`) : null;
       if (lane) {
+        lane.adapter = await evaluate(cdp, `(async () => { const a = await navigator.gpu.requestAdapter();
+          const i = a?.info; return i ? { vendor: i.vendor, architecture: i.architecture, device: i.device, description: i.description } : null; })()`, { awaitPromise: true });
         assert.equal(lane.hasSlugFont, String(canvasLane === 'slug'));
         if (canvasLane === 'slug') assert(lane.slugBytes > 0, 'Slug GPU buffers actually rendered');
         // Bitmap text can coexist with Slug vector component chrome, so
@@ -152,20 +163,46 @@ try {
           x: Math.round(center[0] - 20), y: Math.round(center[1] - 20), width: 40, height: 40, scale: 1,
         } });
         const pixels = await evaluate(cdp, `(${decode})(${JSON.stringify(shot.data)})`, { awaitPromise: true });
-        // Midline extent is measured from the compositor, independently of
-        // layout/debug centers. Focus states include their halo and are not
-        // interpreted as box dimensions. Retain color probes for both themes.
-        const rgb = (x, y) => pixels.slice((y * 40 + x) * 4, (y * 40 + x) * 4 + 3);
-        const extent = horizontal => {
-          const background = horizontal ? rgb(0, 20) : rgb(20, 0);
-          const ink = Array.from({ length: 40 }, (_, p) => p).filter(p =>
-            (horizontal ? rgb(p, 20) : rgb(20, p)).some((v, c) => Math.abs(v - background[c]) > 8));
-          assert(ink.length > 0, 'visible Checkbox midline');
-          return { first: ink[0], last: ink.at(-1), span: ink.at(-1) - ink[0] + 1 };
-        };
-        frames.push({ state, png: shot.data, observed: await observe(), pixels,
-          paint: { horizontal: extent(true), vertical: extent(false),
-            background: rgb(0, 0), center: rgb(20, 20), inset: rgb(15, 20) } });
+        const position = await evaluate(cdp, `({ scrollX, scrollY,
+          canvas: document.querySelector('canvas')?.getBoundingClientRect().toJSON() })`);
+        const measured = measurePaint(pixels);
+        const context = `${pane}/${theme}/${state} at ${center}`;
+        report.activeCapture = { pane, theme, state, index, center, position, ...measured };
+        for (const axis of ['horizontal', 'vertical']) {
+          const line = measured.contrast[axis];
+          if (!line.extent) report.lowContrastMidlines.push({ pane, theme, state, axis,
+            maxChannelDelta: line.maxChannelDelta, visualTolerance: measured.contrast.tolerance });
+        }
+        // Retain the failing/low-contrast crop before an assertion can abort
+        // the pane. DOM visual thresholds and trusted-input checks stay strict.
+        if (measured.paint.horizontal === null || measured.paint.vertical === null) {
+          const name = `${pane}-${theme}-${state}.png`;
+          await writeFile(resolve(out, name), Buffer.from(shot.data, 'base64'));
+          report.activeCapture.screenshot = name;
+        }
+        for (const axis of ['horizontal', 'vertical']) {
+          if (pane !== 'webgpu') assert(measured.paint[axis], `${context}: visible DOM ${axis} midline`);
+          if (pane !== 'webgpu' || report.geometryRequired)
+            assert(measured.geometry[axis], `${context}: nonblank ${axis} compositor midline`);
+        }
+        let geometryProof = null;
+        if (pane === 'webgpu' && index < 4 && ['unchecked', 'checked', 'mixed', 'disabled'].includes(state)) {
+          const size = canvasGeometry === 'legacy' ? 18 : 16;
+          const blank = !measured.geometry.horizontal && !measured.geometry.vertical;
+          if (blank && !report.geometryRequired) {
+            geometryProof = { status: 'unavailable', reason: 'no compositor midline signal; no geometry or canvas parity claim' };
+          } else {
+            try { assertBoxGeometry(pixels, size); }
+            catch (error) {
+              await writeFile(resolve(out, `${pane}-${theme}-${state}-failure.png`), Buffer.from(shot.data, 'base64'));
+              error.message = `${context}: ${error.message}`; throw error;
+            }
+            geometryProof = { status: 'pass', size, negativeControls: geometryNegativeControls(pixels, size) };
+          }
+        }
+        frames.push({ state, png: shot.data, observed: await observe(), pixels, ...measured, geometryProof,
+          capture: { center, position } });
+        delete report.activeCapture;
       };
       for (const [i, state] of ['unchecked', 'checked', 'mixed', 'disabled'].entries()) await capture(state, i);
       const click = async index => {
@@ -227,7 +264,10 @@ try {
         for (let c = 0; c < 3; c++) { const d = Math.abs(a[p+c] - b[p+c]); absoluteError += d; delta = Math.max(delta, d); }
         if (delta > 8) mismatchedPixels++;
       }
-      return { state: s.state, meanAbsoluteRgbError: absoluteError / (40*40*3), mismatchedPixels };
+      const metrics = { meanAbsoluteRgbError: absoluteError / (40*40*3), mismatchedPixels };
+      const available = s.geometry.horizontal && s.geometry.vertical;
+      return { state: s.state, pixelEvidence: available ? 'measured' : 'unavailable',
+        ...(available ? metrics : { meanAbsoluteRgbError: null, mismatchedPixels: null, rawCaptureDifference: metrics }) };
     }) };
   });
   if (process.env.CHECKBOX_GATE === '1') {
@@ -244,6 +284,9 @@ try {
     delete s.pixels;
     delete s.observed.events;
   }
+  const proofs = report.records.filter(r => r.pane === 'webgpu').flatMap(r => r.samples.slice(0, 4).map(s => s.geometryProof));
+  report.canvasGeometryGate = proofs.length === 8 && proofs.every(p => p.status === 'pass') ? 'pass' : 'unavailable';
+  if (report.geometryRequired) assert.equal(report.canvasGeometryGate, 'pass', 'required independent canvas geometry evidence');
   report.status = 'complete'; await save(); console.log(JSON.stringify(report.comparisons, null, 2));
 } catch (error) { report.failure = error.message.split('\n')[0]; await save(); throw error; }
 finally { closeServer(); }

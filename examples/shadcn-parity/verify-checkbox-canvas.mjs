@@ -2,6 +2,14 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { measurePaint, assertBoxGeometry, geometryNegativeControls } from './checkbox-pixels.mjs';
+import { decodeFilmstrip } from './checkbox-png.mjs';
+
+assert(process.argv.slice(2).every(arg => arg === '--retained'), 'known verifier arguments');
+// CI builds dev Wasm; these captures used release Wasm. Retained mode checks
+// exact captured sources, A/B bundle identity and screenshot bytes, without
+// claiming the CI-built dev bundle is the captured release bundle.
+const retainedOnly = process.argv.includes('--retained');
 
 const root = new URL('../../docs/reports/checkbox-276/canvas-geometry/', import.meta.url);
 const load = async name => JSON.parse(await readFile(new URL(`${name}/measurements.json`, root), 'utf8'));
@@ -16,17 +24,23 @@ for (const lane of ['slug', 'bitmap']) {
   const after = await load(`after-${lane}`);
   for (const [path, hash] of Object.entries(after.sourceSha256))
     assert.equal(hash, sha(await readFile(new URL(`../../${path}`, import.meta.url))), `${path}: final measured source`);
-  assert.equal(after.canvasWasmSha256, sha(await readFile(new URL('./pkg-canvas/shadcn_parity_bg.wasm', import.meta.url))));
-  assert.equal(after.domWasmSha256, sha(await readFile(new URL('./pkg/shadcn_parity_bg.wasm', import.meta.url))));
+  if (!retainedOnly) {
+    assert.equal(after.canvasWasmSha256, sha(await readFile(new URL('./pkg-canvas/shadcn_parity_bg.wasm', import.meta.url))));
+    assert.equal(after.domWasmSha256, sha(await readFile(new URL('./pkg/shadcn_parity_bg.wasm', import.meta.url))));
+  }
   for (const [report, size] of [[before, 18], [after, 16]]) {
     assert.equal(report.status, 'complete');
     assert.equal(report.domVisualGate, 'pass');
+    assert.equal(report.canvasGeometryGate, 'pass');
+    assert.equal(report.geometryRequired, true);
+    assert.equal(report.canvasVisualParity, 'not-established');
     assert.equal(report.canvasLane, lane);
     assert.equal(report.records.length, 6);
     assert.deepEqual(report.sourceSha256, after.sourceSha256, 'same source in controlled A/B');
     assert.equal(report.canvasWasmSha256, after.canvasWasmSha256, 'same bundle in controlled A/B');
+    assert.equal(report.domWasmSha256, after.domWasmSha256, 'same DOM bundle in controlled A/B');
+    const directory = report === after ? `after-${lane}` : lane === 'slug' ? 'legacy-slug' : 'before-bitmap';
     for (const [name, hash] of Object.entries(report.filmstripSha256)) {
-      const directory = report === after ? `after-${lane}` : lane === 'slug' ? 'legacy-slug' : 'before-bitmap';
       assert.equal(hash, sha(await readFile(new URL(`${directory}/${name}`, root))), 'retained screenshot hash');
     }
     for (const path of shared) {
@@ -45,7 +59,18 @@ for (const lane of ['slug', 'bitmap']) {
       }
       assert.equal(record.lane.hasSlugFont, String(lane === 'slug'));
       if (lane === 'slug') assert(record.lane.slugBytes > 0);
-      for (const sample of record.samples.slice(0, 4)) {
+      const screenshotCrop = decodeFilmstrip(await readFile(new URL(`${directory}/webgpu-${record.theme}.png`, root)));
+      for (const [index, sample] of record.samples.slice(0, 4).entries()) {
+        const pixels = screenshotCrop(index);
+        assertBoxGeometry(pixels, size);
+        assert.deepEqual(measurePaint(pixels).paint, sample.paint, 'independently decoded screenshot paint');
+        assert.deepEqual(geometryNegativeControls(pixels, size), sample.geometryProof.negativeControls);
+        assert.equal(sample.geometryProof.status, 'pass');
+        assert.equal(sample.geometryProof.size, size);
+        assert.deepEqual(sample.geometryProof.negativeControls, ['wrong-size', 'blank', 'shift-x-2', 'shift-y-2']);
+        assert.equal(sample.geometry.tolerance, 0);
+        for (const axis of ['horizontal', 'vertical'])
+          assert.deepEqual(sample.geometry[axis], { first: (40-size)/2, last: (40+size)/2-1, span: size });
         assert.equal(sample.paint.horizontal.span, size, `${lane}/${record.theme}/${sample.state} painted width`);
         assert.equal(sample.paint.vertical.span, size, `${lane}/${record.theme}/${sample.state} painted height`);
       }
@@ -57,7 +82,8 @@ for (const lane of ['slug', 'bitmap']) {
   }
   for (const theme of ['light', 'dark']) {
     const record = (report, pane = 'webgpu') => report.records.find(r => r.theme === theme && r.pane === pane);
-    const states = report => report.comparisons.find(r => r.theme === theme && r.pane === 'webgpu').states;
+    const states = report => report.comparisons.find(r => r.theme === theme && r.pane === 'webgpu').states
+      .map(({ pixelEvidence, ...metrics }) => metrics);
     // The true pre-edit Slug capture and same-bundle 18px replay must agree.
     if (lane === 'slug') {
       assert.deepEqual(states(original), states(before), 'legacy replay reproduces pre-edit visual errors');
@@ -90,4 +116,4 @@ for (const lane of ['slug', 'bitmap']) {
 }
 summary.status = 'pass';
 await writeFile(new URL('summary.json', root), JSON.stringify(summary, null, 2) + '\n');
-console.log('PASS: Chrome 18→16px geometry in both text lanes/themes; trusted input, DOM parity and shared colors preserved; full canvas parity remains open.');
+console.log(`PASS: ${retainedOnly ? 'retained' : 'current-bundle'} Chrome 18→16px screenshot geometry in both text lanes/themes, including blank/wrong-size/displaced negative controls; trusted input, DOM parity and shared colors preserved; full canvas parity remains open.`);

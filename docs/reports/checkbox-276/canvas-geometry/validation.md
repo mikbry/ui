@@ -1,5 +1,12 @@
 # Canvas Checkbox validation
 
+The fresh exact-#776 fix round reruns the locked 44-command matrix through
+the existing shared gate. Its source hashes, log hashes and browser
+results are recorded separately in [midline-validation.json](midline-validation.json).
+See [the Linux diagnosis](linux-midline.md) for the required live DOM/input
+check and independent retained screenshot geometry check. The table below
+records the original fixture candidate validation, before that follow-up.
+
 All Cargo commands use `--locked`, one worktree-local `target` directory,
 `CARGO_BUILD_JOBS=2`, `CARGO_INCREMENTAL=0`, and debug information disabled
 for dev/test/release profiles. Compilation, tests and Clippy use `--release`.

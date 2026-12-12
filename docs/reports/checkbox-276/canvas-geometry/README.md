@@ -1,5 +1,11 @@
 # Canvas Checkbox: isolated 16px fixture candidate
 
+For the exact #776 Linux midline failure, reproduction, separated required
+CI checks and fresh source-bound evidence, see the
+[Linux follow-up](linux-midline.md). The historical geometry and visual
+results below still hold for the measured Chrome/SwiftShader environment;
+they do not establish Linux canvas visual parity.
+
 This follow-up to [#756](https://github.com/mikbry/ui/pull/756) advances
 [#276](https://github.com/mikbry/ui/issues/276) by sizing only the opt-in
 browser WebGPU fixture's four Checkboxes at **16 × 16px**, using the existing
@@ -84,7 +90,10 @@ Dark canvas, before and after:
   candidates use the same final source and Wasm bundle, switching only
   fixture geometry and text-lane query parameters.
 - Initial painted extents are measured independently from screenshot
-  midlines, with channel difference >8 against each crop's background.
+  midlines. Visual contrast keeps the >8-byte channel threshold; the
+  separate centered geometry proof uses exact byte differences and rejects
+  blank, wrong-size and displaced screenshot controls. Unavailable canvas
+  evidence is explicit and fails strict live geometry mode.
   The focused-state extent includes its halo and is not called box size.
   The reference's light vertical extent includes a 1px shadow: 17 painted
   pixels does not turn its measured 16px DOM box into a 17px box.
@@ -125,11 +134,13 @@ implementation is unchanged.
 export CARGO_TARGET_DIR="$PWD/target" CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_RELEASE_DEBUG=0
 export CHROME_EXTRA_ARGS="--no-sandbox --single-process --in-process-gpu --enable-unsafe-webgpu --use-angle=swiftshader --use-webgpu-adapter=swiftshader --enable-features=Vulkan --disable-vulkan-surface"
+export CHECKBOX_REQUIRE_GEOMETRY=1
 # Set CHROME_BIN to your existing Chrome for Testing executable.
 CHECKBOX_GEOMETRY=legacy CHECKBOX_OUT=/tmp/checkbox-legacy CHECKBOX_GATE=1 node examples/shadcn-parity/measure-checkbox.mjs
 CHECKBOX_OUT=/tmp/checkbox-16 CHECKBOX_GATE=1 node examples/shadcn-parity/measure-checkbox.mjs
 # Repeat both with CHECKBOX_TEXT=bitmap.
 node examples/shadcn-parity/verify-checkbox-canvas.mjs
+node examples/shadcn-parity/verify-checkbox-canvas.mjs --retained
 ```
 
 The offline verifier reads the retained report directories above; capture

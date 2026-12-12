@@ -227,6 +227,13 @@ rows. Browse `index.html` for the panes, `mikui.html` for DOM and
 [`examples/wgpu-screenshot`](../wgpu-screenshot/README.md); the tracker's
 old `examples/component-gallery` path is absent from this checkout.
 
+The [Checkbox Linux measurement follow-up](../../docs/reports/checkbox-276/canvas-geometry/linux-midline.md)
+separates strict live DOM/input checks from screenshot geometry evidence.
+`CHECKBOX_REQUIRE_GEOMETRY=1` requires measurable live canvas geometry;
+`verify-checkbox-canvas.mjs --retained` independently decodes the retained
+real Chrome filmstrips and runs geometry negative controls in CI. A blank
+Linux canvas capture is reported as unavailable evidence, with no parity claim.
+
 The generated [visual coverage report](oracle/COVERAGE.md),
 [`parity-targets.mjs`](parity-targets.mjs) and
 [`src/conformance.rs`](src/conformance.rs) cover selected states/properties,
