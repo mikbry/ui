@@ -25,3 +25,7 @@ unicode-segmentation = { workspace = true }
 [[example]]
 name = "worker_ingress"
 test = true
+
+[[example]]
+name = "dropdown"
+test = true
