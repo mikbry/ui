@@ -58,9 +58,52 @@ composition, not a new high-level selection implementation. The existing
 high-level identity, scroll-area fallback, and index-clamp behavior remains
 the contract identified in #703.
 
-## Explicit integration dependency
+## Opt-in Console entry point after #709
 
-The next narrow patch is to project the existing `Mikui::render` match arms
+Console callers can now choose `Mikui::run_retained()` on either
+`mikui-console` or the `mikui` bridge with its `console` feature. For example:
+
+```rust,no_run
+use mikui_console::prelude::*;
+
+Mikui::new()?
+    .child(Toggle::new().label("Enabled"))
+    .child(TextField::new("Edit me"))
+    .child(Text::new("Unchanged sibling"))
+    .run_retained()?;
+# Ok::<(), std::io::Error>(())
+```
+
+`cargo run --locked -p mikui-console --example retained` runs a small
+interactive fixture. The opt-in entry point uses the existing key handlers,
+tree mutation and identity-preserving `build_layout` route. One presenter
+owns stdout for the interactive session. Full repaint `run()`, the public
+unit `ConsoleRenderer`, its repaint methods, and one-shot output for trees
+without controls or scrolling remain available. Callbacks that print to
+stdout must use full repaint mode; the retained session cannot detect
+external writes. Input/output errors still trigger terminal cleanup before
+the original error is returned.
+
+Both output modes use the same style projection, including margins, blank
+rows, footer, selected controls, command/menu highlight, scroll focus and
+editing. Internal multi-style rows preserve text-field selection spans;
+the existing public one-style-per-row `RetainedPresenter::present` API
+remains source compatible. Clipping segments complete row text into
+graphemes even when a style boundary falls inside a grapheme. Each span
+resets attributes before applying its style. Unchanged output writes and
+flushes nothing; a failed write or flush leaves history invalid for a full
+retry. Resize uses one sampled size for both layout and retained output,
+ends editing, and forces a full repaint, including after zero dimensions.
+History is discarded when the session ends and recreated on entry.
+
+This advances the Console output portion of #296. Layout still rebuilds on
+updates; this does not add incremental layout caches, worker ingress or
+wake handling, or Web reconciliation. No console component projection or
+overlay logic changes are included.
+
+## Original integration dependency (resolved by this slice)
+
+The planned narrow patch was to project the existing `Mikui::render` match arms
 into complete styled rows, keep one presenter for the interactive session,
 and remove the unconditional `paint_blank` from that opt-in path. It must
 include margins, footer, empty rows, editing state, highlighted command/menu
@@ -84,36 +127,31 @@ acknowledge tree processing or prove a worker wake. Runtime/backend ingress
 is the separate #272 contract from the merged audit. Web render/canvas and
 WGPU app/walker are outside this patch.
 
-## Validation
+## Entry-point validation
 
-`cargo test --locked -p mikui-console --test retained_output` passes nine
-tests covering row reuse, real tree reorder and stable selection, style-only
-selection changes, shortening/removal, grapheme/control clipping, viewport
-limits, resize, sink isolation, external writes, zero dimensions, and
-partial-write/flush retry. Existing source construction of the unit renderer
-is covered as an API compatibility regression.
+The final local workspace tests (including doctests), build, and strict
+all-target Clippy passed with `--locked`, excluding `console-showcase`,
+`web-showcase`, `native-showcase`, and `mikui-py` from the aggregate commands.
+Each excluded package separately passed tests, build and strict all-target
+Clippy. The console bridge feature passed tests and strict all-target
+Clippy with `--no-default-features --features console`. Python's embedded
+`--no-default-features --features parity-test,console` leg passed all 27
+enabled tests. WGPU's no-default-feature strict all-target Clippy leg,
+strict aggregate rustdoc, formatting, whitespace checks, and the retained
+example build passed too. An initial strict Clippy failure for a redundant
+test vector was fixed before rerunning the full aggregate gate successfully.
 
-Passed on Apple Silicon macOS with the stable toolchain, three build jobs,
-Command Line Tools, and a writable temporary directory:
+Nine new regressions cover the actual high-level action/rebuild/output
+route, zero-byte and zero-flush unchanged frames, reordered selection
+identity, stationary sibling reuse, partial-write/flush retry (including
+retrying the last acknowledged frame), resize/page-budget changes, edit
+exit, margins and blank rows, footer and multi-style selection, live scroll
+focus, same-area selection fallback, menu/command highlight changes, and
+cross-span grapheme clipping/style resets. The nine public presenter
+integration tests from #709 also continue to pass.
 
-- `cargo fmt --all -- --check` and `git diff --check`.
-- Aggregate `cargo clippy --locked --workspace --all-targets -- -D warnings`,
-  `cargo test --locked --workspace` (including doctests), and
-  `cargo build --locked --workspace`, each excluding `console-showcase`,
-  `web-showcase`, `native-showcase`, and `mikui-py`.
-- Each of those four excluded packages independently passed strict
-  all-target Clippy, tests, and build. The showcase split avoids mutually
-  exclusive primary backend features being unified; the Python split follows
-  the audit's macOS preflight.
-- WGPU's separate `--no-default-features --all-targets` strict Clippy leg.
-- Aggregate rustdoc with `--no-deps` and `RUSTDOCFLAGS="-D warnings"`, using
-  the same exclusions.
-- After the final ANSI sink encoding and test refinements, the entire console
-  package passed strict all-target Clippy, tests (213 including integration
-  tests and the executable presenter doctest), build and strict rustdoc again.
-- `PYO3_PYTHON="$(command -v python3)" cargo test --locked -p mikui-py
-  --no-default-features --features parity-test,console`: 27 enabled tests
-  passed (21 parity, two console dispatch, four interpreter smoke).
-
-This console-only patch does not add or claim browser,
-physical GPU, or real idle-loop worker-wake acceptance.
+On 2026-12-12 a real PTY ran the public example in an 80-by-24 terminal.
+The initial render emitted 687 bytes and showed the sibling text. Pressing
+Enter on the Toggle emitted 51 bytes and skipped the unchanged sibling.
+Pressing q exited successfully. Resize and retry remain covered by
+in-memory sink tests.

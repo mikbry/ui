@@ -1,5 +1,10 @@
 # Primary Button pointer drag smoke (#276)
 
+This is the historical #717 discrepancy capture. The current
+`measure-button-drag.mjs` also checks held re-entry and asserts idle paint
+outside; its default output is `docs/reports/button-drag-276-fixed` so a
+regression run preserves this baseline.
+
 Ran in Chrome 158 at a forced 1280 × 800 CSS-pixel viewport, DPR 1.
 The [measurements](measurements.json) contain 36 samples across all six pane
 and theme combinations.

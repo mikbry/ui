@@ -23,7 +23,11 @@ use crate::components::{
     ConsoleSegmentedSelect, ConsoleSelect, ConsoleSlider, ConsoleTabs, ConsoleToggle, Line,
     ScrollWindow, Selectable,
 };
-use crate::renderer::ConsoleRenderer;
+use crate::renderer::frame::{FrameOutput, StyledFrame};
+use crate::renderer::{ConsoleRenderer, RetainedPresenter};
+
+#[cfg(test)]
+mod retained_tests;
 
 /// Console backend for the shared `mikui-core` component tree.
 pub struct Mikui {
@@ -114,7 +118,22 @@ impl Mikui {
         self
     }
 
-    pub fn run(mut self) -> std::io::Result<()> {
+    pub fn run(self) -> std::io::Result<()> {
+        self.run_with_output(false)
+    }
+
+    /// Run with retained terminal rows. Unchanged frames write no bytes.
+    ///
+    /// Uses the same input, tree update and identity-preserving layout route
+    /// as [`Self::run`]. Layout is still rebuilt on updates; only output is
+    /// retained. Noninteractive trees keep the one-shot full repaint behavior.
+    /// The session owns stdout; callbacks that print to it must use `run`
+    /// instead, since external writes cannot be detected by the presenter.
+    pub fn run_retained(self) -> std::io::Result<()> {
+        self.run_with_output(true)
+    }
+
+    fn run_with_output(mut self, retained: bool) -> std::io::Result<()> {
         self.build_layout();
 
         let has_scroll_area = self.has_scroll_area();
@@ -148,14 +167,31 @@ impl Mikui {
 
         self.app.renderer().enter_alt_screen()?;
 
+        // Each session gets its own history. Cleanup also runs after errors.
+        let presenter = retained.then(|| RetainedPresenter::new(std::io::stdout()));
+        let result = self.run_session(presenter);
+        let cleanup = self.app.renderer().leave_alt_screen();
+        result.and(cleanup)
+    }
+
+    fn run_session(
+        &mut self,
+        mut presenter: Option<RetainedPresenter<std::io::Stdout>>,
+    ) -> std::io::Result<()> {
         loop {
             let current_size = self.app.renderer().size();
             if current_size != self.app.last_terminal_size() {
-                self.app.renderer().clear_all()?;
+                if presenter.is_none() {
+                    self.app.renderer().clear_all()?;
+                }
                 self.handle_resize(current_size);
             }
 
-            self.render(true)?;
+            if let Some(presenter) = presenter.as_mut() {
+                self.render_retained(presenter, current_size)?;
+            } else {
+                self.render(true)?;
+            }
 
             let evt = event::read()?;
             match evt {
@@ -330,7 +366,6 @@ impl Mikui {
             }
         }
 
-        self.app.renderer().leave_alt_screen()?;
         Ok(())
     }
 
@@ -1091,7 +1126,9 @@ impl Mikui {
     }
 
     fn build_layout_pass(&mut self) {
-        let (width, height) = self.app.renderer().size();
+        // Use the size already sampled by the session (or resize event),
+        // keeping projection and output on the same viewport.
+        let (width, height) = self.app.last_terminal_size();
         // Review follow-up to #345: capture which control is actually
         // selected, by persistent identity, before `self.selectables` is
         // thrown away and rebuilt below — neither a raw index nor a
@@ -1215,7 +1252,6 @@ impl Mikui {
     }
 
     fn render(&self, interactive: bool) -> std::io::Result<()> {
-        let editing = self.editing;
         let renderer: &ConsoleRenderer = self.app.renderer();
         let (width, height) = renderer.size();
         let width = width as usize;
@@ -1226,6 +1262,32 @@ impl Mikui {
         let clear_height = height.max(last_h as usize);
         renderer.paint_blank(clear_width, clear_height)?;
 
+        self.render_content(
+            interactive,
+            (width as u16, height as u16),
+            &mut ConsoleRenderer,
+        )?;
+        renderer.flush()
+    }
+
+    fn render_retained<W: std::io::Write>(
+        &self,
+        presenter: &mut RetainedPresenter<W>,
+        size: (u16, u16),
+    ) -> std::io::Result<usize> {
+        let mut frame = StyledFrame::new(size);
+        self.render_content(true, size, &mut frame)?;
+        presenter.present_spans(size, &frame.rows)
+    }
+
+    fn render_content(
+        &self,
+        interactive: bool,
+        size: (u16, u16),
+        output: &mut impl FrameOutput,
+    ) -> std::io::Result<()> {
+        let editing = self.editing;
+        let (width, height) = (usize::from(size.0), usize::from(size.1));
         let mut current_row: u16 = 2;
         for line in &self.layout {
             match line {
@@ -1239,7 +1301,7 @@ impl Mikui {
                 | Line::Badge { .. }
                 | Line::Separator => {
                     if let Some(styled) = simple_line_styled_content(line) {
-                        renderer.print_styled(2, current_row, styled)?;
+                        output.print_styled(2, current_row, styled)?;
                         current_row += 1;
                     }
                 }
@@ -1264,7 +1326,7 @@ impl Mikui {
                     area,
                 } => {
                     let focused = Some(*area) == self.app.focused_scroll_area();
-                    renderer.print_styled(
+                    output.print_styled(
                         2,
                         current_row,
                         scroll_indicator_styled_content(*page, *total_pages, focused),
@@ -1295,14 +1357,14 @@ impl Mikui {
                     } = inner.as_ref()
                     {
                         let focused = Some(*area) == self.app.focused_scroll_area();
-                        renderer.print_styled(
+                        output.print_styled(
                             2,
                             current_row,
                             scroll_indicator_styled_content(*page, *total_pages, focused).dim(),
                         )?;
                         current_row += 1;
                     } else if let Some(styled) = simple_line_styled_content(inner) {
-                        renderer.print_styled(2, current_row, styled.dim())?;
+                        output.print_styled(2, current_row, styled.dim())?;
                         current_row += 1;
                     }
                 }
@@ -1311,7 +1373,7 @@ impl Mikui {
                     if let Some(Selectable::Button(button)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index
                             || self.is_item_highlighted(button.node);
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(button_styled_content(button, is_selected), button.dimmed),
@@ -1334,14 +1396,14 @@ impl Mikui {
                         let is_selected = self.app.selected_index() == *index;
                         if is_selected {
                             let text = format!("> {}", item.label);
-                            renderer.print_styled(
+                            output.print_styled(
                                 4,
                                 current_row,
                                 dim_if(text.black().on_white().bold(), item.dimmed),
                             )?;
                         } else {
                             let text = format!("  {}", item.label);
-                            renderer.print_styled(
+                            output.print_styled(
                                 4,
                                 current_row,
                                 dim_if(text.dark_grey(), item.dimmed),
@@ -1351,19 +1413,19 @@ impl Mikui {
                     }
                 }
                 Line::TableHeaderRow(text) => {
-                    renderer.print_styled(2, current_row, text.clone().white().bold())?;
+                    output.print_styled(2, current_row, text.clone().white().bold())?;
                     current_row += 1;
                 }
                 Line::TableRow(text) => {
-                    renderer.print_styled(2, current_row, text.clone().white())?;
+                    output.print_styled(2, current_row, text.clone().white())?;
                     current_row += 1;
                 }
                 Line::TableFooterRow(text) => {
-                    renderer.print_styled(2, current_row, text.clone().dark_grey())?;
+                    output.print_styled(2, current_row, text.clone().dark_grey())?;
                     current_row += 1;
                 }
                 Line::TableRule(text) => {
-                    renderer.print_styled(2, current_row, text.clone().dark_grey())?;
+                    output.print_styled(2, current_row, text.clone().dark_grey())?;
                     current_row += 1;
                 }
                 Line::TextField(index) => {
@@ -1375,13 +1437,9 @@ impl Mikui {
                             self.text_field_props(field.node),
                             is_editing,
                         ) {
-                            renderer.print_styled(
-                                4,
-                                current_row,
-                                format_args!("{before}{selected}{after}"),
-                            )?;
+                            output.print_spans(4, current_row, &[before, selected, after])?;
                         } else {
-                            renderer.print_styled(
+                            output.print_styled(
                                 4,
                                 current_row,
                                 dim_if(
@@ -1396,7 +1454,7 @@ impl Mikui {
                 Line::Toggle(index) => {
                     if let Some(Selectable::Toggle(toggle)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(toggle_styled_content(toggle, is_selected), toggle.dimmed),
@@ -1407,7 +1465,7 @@ impl Mikui {
                 Line::Checkbox(index) => {
                     if let Some(Selectable::Checkbox(checkbox)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(
@@ -1421,7 +1479,7 @@ impl Mikui {
                 Line::Slider(index) => {
                     if let Some(Selectable::Slider(slider)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(slider_styled_content(slider, is_selected), slider.dimmed),
@@ -1433,7 +1491,7 @@ impl Mikui {
                     if let Some(Selectable::SegmentedSelect(select)) = self.selectables.get(*index)
                     {
                         let is_selected = self.app.selected_index() == *index;
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(
@@ -1448,7 +1506,7 @@ impl Mikui {
                     if let Some(Selectable::InputOtp(otp)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
                         let is_editing = is_selected && editing;
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(
@@ -1463,7 +1521,7 @@ impl Mikui {
                     if let Some(Selectable::CommandQuery(query)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
                         let is_editing = is_selected && editing;
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(
@@ -1479,7 +1537,7 @@ impl Mikui {
                         self.selectables.get(*index)
                     {
                         let is_selected = self.app.selected_index() == *index;
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(
@@ -1495,7 +1553,7 @@ impl Mikui {
                         self.selectables.get(*index)
                     {
                         let is_selected = self.app.selected_index() == *index;
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(
@@ -1511,7 +1569,7 @@ impl Mikui {
                         self.selectables.get(*index)
                     {
                         let is_selected = self.app.selected_index() == *index;
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(
@@ -1527,7 +1585,7 @@ impl Mikui {
                         self.selectables.get(*index)
                     {
                         let is_selected = self.app.selected_index() == *index;
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(
@@ -1541,7 +1599,7 @@ impl Mikui {
                 Line::RadioGroup(index) => {
                     if let Some(Selectable::RadioGroup(group)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(radio_group_styled_content(group, is_selected), group.dimmed),
@@ -1552,7 +1610,7 @@ impl Mikui {
                 Line::Tabs(index) => {
                     if let Some(Selectable::Tabs(tabs)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(tabs_styled_content(tabs, is_selected), tabs.dimmed),
@@ -1563,7 +1621,7 @@ impl Mikui {
                 Line::Select(index) => {
                     if let Some(Selectable::Select(select)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(select_styled_content(select, is_selected), select.dimmed),
@@ -1575,7 +1633,7 @@ impl Mikui {
                     if let Some(Selectable::Textarea(field)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
                         let is_editing = is_selected && editing;
-                        renderer.print_styled(
+                        output.print_styled(
                             4,
                             current_row,
                             dim_if(
@@ -1600,10 +1658,9 @@ impl Mikui {
                 width,
             );
             let instr_y = (height.saturating_sub(1)).min(current_row as usize + 2);
-            renderer.print_footer(instr_y as u16, &instructions)?;
+            output.print_footer(instr_y as u16, &instructions)?;
         }
 
-        renderer.flush()?;
         Ok(())
     }
 }

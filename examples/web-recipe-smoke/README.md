@@ -1,5 +1,111 @@
 # Public web recipe browser smoke
 
+## Forced-colors selected-state semantics (#204)
+
+After the [#707 accessibility audit](../../docs/design/accessibility-204-status.md)
+and #723's focus-border fix, the default stylesheet adds one focused DOM
+fallback: the checked `SegmentedSelect` button has a 2px underline only in
+`forced-colors: active`. Chromium can flatten the ordinary selected fill;
+native buttons do not paint `aria-checked` themselves. The underline follows
+that existing ARIA state without using the focus outline as a selection cue,
+changing layout, or opting out of the user's palette. See
+[MDN's forced-colors behavior](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@media/forced-colors).
+
+```sh
+wasm-pack build examples/web-recipe-smoke --target web --dev --no-opt --out-dir ../../target/forced-colors-pkg --locked
+node examples/web-recipe-smoke/check-forced-colors.mjs
+```
+
+Node 22+ and Chrome/Chromium are required (`CHROME_BIN` overrides the executable).
+The runner serves only the isolated fixture, real default stylesheet and
+generated WASM package over loopback. `forced-colors.html` mounts the public
+Rust `SegmentedSelect`, including a disabled group. CDP emulates forced colors
+and opposed OS light/dark preferences while consumer CSS owns the theme and
+the distinct body/HUD font families. Assertions cover the selected cue,
+restoration after emulation, no layout shift, palette adjustment, font
+preservation and a consumer override. Browser-dispatched Tab/Space and pointer
+input verify separate focus/selection cues, live ARIA changes, callbacks and
+disabled blocking. Chromium's accessibility tree must expose matching radio
+names, checked and disabled states. An old-CSS negative control removes only
+the new rule and must fail the same selected-cue assertion. Screenshots and
+JSON evidence go under `target/forced-colors-probe/`; failures exit nonzero.
+
+Local validation (2026-12-12): the probe passed in HeadlessChrome
+159.0.8154.59, including the old-CSS negative control, and its screenshots
+were visually inspected in both forced palettes and with keyboard focus.
+The macOS host restricted ordinary browser subprocess IPC; this run used an
+isolated headless shell with `--single-process --no-zygote --no-sandbox` via
+`CHROME_BIN`. The existing Wasm DOM suite also ran through local ChromeDriver
+attached to that shell: 137 tests passed, with two existing doctests ignored.
+Locked workspace tests/build/strict all-target Clippy passed, with the three
+backend-pinned showcases and Python checked separately. Formatting and JS
+syntax checks also passed. This configuration is desktop Chromium emulation.
+
+This is a DOM forced-colors fallback, not #204's selectable cross-backend
+contrast palette or plain-font toggle. Light/dark and HUD fonts remain
+author-controlled. No shared WebGPU canvas focus (#725), runtime/core or
+native accessibility adapter behavior changes. Chromium desktop emulation
+and accessibility-tree inspection do not establish physical Windows High
+Contrast or screen-reader navigation acceptance; #204 remains open.
+
+## WebGPU canvas touch slider follow-up (#180)
+
+This independent fixture complements #711's DOM taps with one ordinary host
+interaction: press, drag and release a stepped slider. It uses the public
+canvas mount API and the shipped slider renderer/input path. A test renderer
+delegates drawing to that renderer and exposes its live Rust value and actual
+hit rectangle for assertions; JavaScript never sets the slider value.
+The same shared slider also mounts through the DOM renderer: trusted native
+range dragging must update both the DOM value and its live Rust tree. This
+adds a continuous host interaction beside #711's enabled/disabled button taps.
+No production code, dependencies, desktop parity fixture or CI lane changes.
+The ordinary WASM test runner reports no automatic tests for `mobile_canvas`
+and exits successfully; its WebGPU browser gate is the explicit command below.
+
+```sh
+cargo test --locked -p mikui-web --features webgpu --target wasm32-unknown-unknown --test mobile_canvas --no-run
+# Use the mobile_canvas .wasm artifact reported by Cargo above:
+wasm-bindgen --target web --out-name fixture --out-dir target/canvas-touch-pkg <artifact.wasm>
+node examples/web-recipe-smoke/check-canvas-touch.mjs
+```
+
+Requires Node 22+, Chromium with WebGPU, the installed WASM target, and a
+`wasm-bindgen` CLI matching Cargo.lock. `CHROME_BIN` selects the browser;
+`CHROME_EXTRA_ARGS` supplies space-separated optional GPU backend flags.
+The runner enables unsafe WebGPU for this local probe and never disables GPU
+acceleration. Missing WebGPU or mount failure fails the run, without a DOM
+fallback or passing skip. Only fixture HTML and two generated WASM package
+files are served on loopback.
+
+Each of the same three generic viewport/DPR profiles used by #711 runs in a
+fresh Chromium profile with mobile metrics and touch enabled before navigation.
+Checks cover CSS/visual viewport, DPR backing width, overflow, the actual
+≥44px Rust hit rectangle inside the visible canvas, trusted touch pointer
+down/move/up, successive live Rust value increases while held, retained value
+after release, a fresh touch, and no stale drag on a subsequent mouse move. The consumer sets
+slider hit padding to 20px through public theme tokens; this does not certify
+default slider touch sizing. `touch-action: none` belongs to this canvas fixture.
+A missing-viewport negative control must detect the incorrect CSS viewport.
+Screenshots and JSON (browser version, adapter information, metrics, rectangle, value samples and
+trusted event log) are written to `target/canvas-touch/`.
+
+Passing is **desktop Chromium touch emulation with a real WebGPU canvas**.
+It does not establish physical mobile acceptance or close #180. Physical
+iPhone Safari/WebGPU, mid-range Android Chrome, the multi-screen menu →
+interaction → end flow, on-screen stick/buttons, platform virtual keyboard,
+live rotation and multi-touch remain pending. A fresh landscape load is not
+a rotation test. Existing regular browser CI remains separate and unchanged.
+
+Local validation (2026-12-12): shared-host preflight passed full workspace
+tests/build, strict Clippy and docs, with backend showcases separated. Extra
+showcase/Python Clippy, Python tests/build, WASM WebGPU all-target strict Clippy,
+fixture compilation/binding generation, formatting, JavaScript syntax and diff
+whitespace checks passed. On the host, real Chrome passed all three touch
+profiles for WebGPU and DOM, and the missing-viewport negative control.
+The related mounted Chrome suite passed all eight windowed collection tests
+and its action-dispatch isolation test with the WebGPU feature enabled.
+
+
 ## Phone viewport prerequisite probe (#180)
 
 Audit: `.github/workflows/ci.yml` runs `wasm32` compilation,
