@@ -1,5 +1,38 @@
 # mikui-web component recipes
 
+## Retained plain Text updates (#296)
+
+`Mikui::mount()` returns a `DomMount` owner for explicit post-mount plain
+leaf Text updates. Keep the owner in your application state; dropping it
+removes its wrapper and disposes that mount's listeners and subscriptions.
+`Mikui::run()` keeps its existing page-lifetime behavior.
+
+```rust
+fn mount_status() -> Result<mikui_web::DomMount, wasm_bindgen::JsValue> {
+    use mikui_web::{Mikui, Text};
+    let mounted = Mikui::new()?.child(Text::new("Waiting")).mount()?;
+    let status = {
+        let tree = mounted.tree();
+        tree.get(tree.root()).unwrap().children[0]
+    };
+    mounted.set_text(status, "Ready")?;
+    Ok(mounted)
+}
+```
+
+`set_text` updates the runtime node and its existing DOM element without
+recreating siblings or their action handlers. Equal content returns `false`
+without writing the DOM. It rejects stale IDs, other node kinds, rich text,
+Text with children, and detached targets before changing the tree. Drop the
+read guard from `tree()` before calling `set_text`.
+
+This is a narrow explicit update path, not a general dirty-tree reconciliation
+loop. It leaves pending tree dirtiness intact. Worker ingress/wake (#272),
+theme selection (#204), and custom projections (#597) remain separate. See
+the [scope and verification record](../../docs/design/2026-12-12-dom-live-text-update.md).
+
+## Component styling
+
 `mikui-web` renders `Card` as `<div class="card ...">`, `Button` as a native
 `<button class="btn ...">`, and `Image` (#196) as a native
 `<img class="image image-contain|image-cover ...">` for its decoded-bytes
