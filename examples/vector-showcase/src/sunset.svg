@@ -16,7 +16,8 @@
       <stop offset="1" stop-color="#f5d6a5" stop-opacity="0.45"/>
     </linearGradient>
   </defs>
-  <rect x="1" y="1" width="114" height="142" rx="10" fill="url(#sky)"/>
+  <path d="M11 1 H105 A10 10 0 0 1 115 11 V133 A10 10 0 0 1 105 143 H11 A10 10 0 0 1 1 133 V11 A10 10 0 0 1 11 1 Z"
+        fill="url(#sky)"/>
   <ellipse cx="70" cy="49" rx="26" ry="23" fill="url(#sun)" transform="rotate(-12 70 49)"/>
   <circle cx="25" cy="31" r="1.5" fill="#fff5c6"/>
   <circle cx="39" cy="18" r="1" fill="#fff5c6" opacity="0.7"/>
