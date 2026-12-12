@@ -43,6 +43,8 @@
 //!
 //! ## Manual profiling
 //!
+//! See [HUD profiling](../PROFILING.md) for the offscreen baseline and reproduction steps.
+//!
 //! This binary is #230's profiling target, not a profiler itself — run it
 //! under the host platform's own GPU/CPU capture tool while it's open:
 //!
@@ -481,6 +483,9 @@ enum GpuTimingStatus {
     Pending,
     /// A resolved `GpuFrameTimings` triple for some prior frame.
     Timings(GpuFrameTimings),
+    /// The offscreen test measures only the HUD pass.
+    #[cfg(all(test, feature = "slug"))]
+    HudOnly(f64),
 }
 
 /// One frame's CPU/GPU timing + GPU-memory estimate (#263), returned by
@@ -501,6 +506,41 @@ struct FrameStats {
     gpu: GpuTimingStatus,
     ui_gpu_mem_bytes: u64,
     host_gpu_mem_bytes: u64,
+}
+
+impl FrameStats {
+    fn new(
+        embedded: &EmbeddedRenderer,
+        cpu_acquire_ms: f64,
+        cpu_render_ms: f64,
+        cpu_ui_ms: f64,
+        gpu: GpuTimingStatus,
+        host_gpu_mem_bytes: u64,
+    ) -> Self {
+        let ui_vertex_bytes = embedded.last_frame_ui_vertex_bytes() as u64;
+        #[cfg(feature = "slug")]
+        let slug_geometry_resident_bytes = embedded.last_frame_slug_geometry_resident_bytes();
+        #[cfg(feature = "slug")]
+        let ui_gpu_mem_bytes = ui_vertex_bytes
+            + embedded.last_frame_slug_bytes() as u64
+            + slug_geometry_resident_bytes;
+        #[cfg(not(feature = "slug"))]
+        let ui_gpu_mem_bytes = ui_vertex_bytes;
+        Self {
+            #[cfg(feature = "slug")]
+            slug_prepare_ms: embedded.last_frame_slug_prepare_time().as_secs_f64() * 1000.0,
+            #[cfg(feature = "slug")]
+            slug_geometry_upload_bytes: embedded.last_frame_slug_geometry_uploaded_bytes(),
+            #[cfg(feature = "slug")]
+            slug_geometry_resident_bytes,
+            cpu_acquire_ms,
+            cpu_render_ms,
+            cpu_ui_ms,
+            gpu,
+            ui_gpu_mem_bytes,
+            host_gpu_mem_bytes,
+        }
+    }
 }
 
 /// Everything the host owns: its own instance-derived device/queue/surface,
@@ -889,15 +929,6 @@ impl Gpu {
             hud_timestamp_writes,
         );
         let cpu_ui_ms = ui_start.elapsed().as_secs_f64() * 1000.0;
-        let ui_vertex_bytes = self.embedded.last_frame_ui_vertex_bytes() as u64;
-        #[cfg(feature = "slug")]
-        let slug_geometry_resident_bytes = self.embedded.last_frame_slug_geometry_resident_bytes();
-        #[cfg(feature = "slug")]
-        let ui_gpu_mem_bytes = ui_vertex_bytes
-            + self.embedded.last_frame_slug_bytes() as u64
-            + slug_geometry_resident_bytes;
-        #[cfg(not(feature = "slug"))]
-        let ui_gpu_mem_bytes = ui_vertex_bytes;
 
         // Resolve + read back `resolve_slot` — the slot a PRIOR frame
         // wrote, not this frame's `write_slot` — into THIS frame's
@@ -941,20 +972,14 @@ impl Gpu {
                 .map_or(GpuTimingStatus::Pending, GpuTimingStatus::Timings),
         };
 
-        Some(FrameStats {
-            #[cfg(feature = "slug")]
-            slug_prepare_ms: self.embedded.last_frame_slug_prepare_time().as_secs_f64() * 1000.0,
-            #[cfg(feature = "slug")]
-            slug_geometry_upload_bytes: self.embedded.last_frame_slug_geometry_uploaded_bytes(),
-            #[cfg(feature = "slug")]
-            slug_geometry_resident_bytes,
+        Some(FrameStats::new(
+            &self.embedded,
             cpu_acquire_ms,
             cpu_render_ms,
             cpu_ui_ms,
             gpu,
-            ui_gpu_mem_bytes,
-            host_gpu_mem_bytes: self.static_gpu_memory_bytes,
-        })
+            self.static_gpu_memory_bytes,
+        ))
     }
 
     /// Block until the GPU finishes the frame carrying `slot`'s resolve +
@@ -1018,35 +1043,26 @@ fn fmt_gpu_ms(value: Option<f64>) -> String {
 /// (no I/O), so the `key=value` contract is testable without a GPU or a
 /// captured stdout; [`log_frame_stats`] just prints what this returns.
 fn format_frame_stats(cpu_update_ms: f64, stats: &FrameStats) -> String {
-    let line = match &stats.gpu {
+    let gpu = match &stats.gpu {
         GpuTimingStatus::Timings(gpu) => format!(
-            "frame_stats cpu_update_ms={cpu_update_ms:.3} cpu_acquire_ms={:.3} cpu_render_ms={:.3} cpu_ui_ms={:.3} gpu_cube_ms={} gpu_hud_ms={} gpu_frame_ms={} ui_gpu_mem_bytes={} host_gpu_mem_bytes={}",
-            stats.cpu_acquire_ms,
-            stats.cpu_render_ms,
-            stats.cpu_ui_ms,
+            "gpu_cube_ms={} gpu_hud_ms={} gpu_frame_ms={}",
             fmt_gpu_ms(gpu.cube_ms),
             fmt_gpu_ms(gpu.hud_ms),
             fmt_gpu_ms(gpu.total_ms),
-            stats.ui_gpu_mem_bytes,
-            stats.host_gpu_mem_bytes
         ),
-        GpuTimingStatus::Pending => format!(
-            "frame_stats cpu_update_ms={cpu_update_ms:.3} cpu_acquire_ms={:.3} cpu_render_ms={:.3} cpu_ui_ms={:.3} gpu_frame_ms=pending ui_gpu_mem_bytes={} host_gpu_mem_bytes={}",
-            stats.cpu_acquire_ms,
-            stats.cpu_render_ms,
-            stats.cpu_ui_ms,
-            stats.ui_gpu_mem_bytes,
-            stats.host_gpu_mem_bytes
-        ),
-        GpuTimingStatus::Unsupported => format!(
-            "frame_stats cpu_update_ms={cpu_update_ms:.3} cpu_acquire_ms={:.3} cpu_render_ms={:.3} cpu_ui_ms={:.3} gpu_frame_ms=unsupported ui_gpu_mem_bytes={} host_gpu_mem_bytes={}",
-            stats.cpu_acquire_ms,
-            stats.cpu_render_ms,
-            stats.cpu_ui_ms,
-            stats.ui_gpu_mem_bytes,
-            stats.host_gpu_mem_bytes
-        ),
+        GpuTimingStatus::Pending => "gpu_frame_ms=pending".into(),
+        GpuTimingStatus::Unsupported => "gpu_frame_ms=unsupported".into(),
+        #[cfg(all(test, feature = "slug"))]
+        GpuTimingStatus::HudOnly(ms) => format!("gpu_hud_ms={ms:.3}"),
     };
+    let line = format!(
+        "frame_stats cpu_update_ms={cpu_update_ms:.3} cpu_acquire_ms={:.3} cpu_render_ms={:.3} cpu_ui_ms={:.3} {gpu} ui_gpu_mem_bytes={} host_gpu_mem_bytes={}",
+        stats.cpu_acquire_ms,
+        stats.cpu_render_ms,
+        stats.cpu_ui_ms,
+        stats.ui_gpu_mem_bytes,
+        stats.host_gpu_mem_bytes
+    );
     #[cfg(feature = "slug")]
     let line = format!(
         "{line} slug_prepare_ms={:.3} slug_geometry_upload_bytes={} slug_geometry_resident_bytes={}",
@@ -1056,8 +1072,11 @@ fn format_frame_stats(cpu_update_ms: f64, stats: &FrameStats) -> String {
 }
 
 /// Print one `frame_stats` line (#263) — see [`format_frame_stats`].
-fn log_frame_stats(cpu_update_ms: f64, stats: &FrameStats) {
-    println!("{}", format_frame_stats(cpu_update_ms, stats));
+fn log_frame_stats(cpu_update_ms: f64, stats: &FrameStats, width: u32, height: u32) {
+    println!(
+        "{} target_px={width}x{height}",
+        format_frame_stats(cpu_update_ms, stats)
+    );
 }
 
 /// Whether the pause/settings overlay is hidden, open, or showing its
@@ -2283,7 +2302,7 @@ impl ApplicationHandler for HostApp {
                 let cpu_update_ms = update_start.elapsed().as_secs_f64() * 1000.0;
                 if let Some(gpu) = self.gpu.as_mut() {
                     if let Some(stats) = gpu.render(mvp, &scene, &self.text_system) {
-                        log_frame_stats(cpu_update_ms, &stats);
+                        log_frame_stats(cpu_update_ms, &stats, gpu.config.width, gpu.config.height);
                     }
                 }
                 if let Some(window) = self.window.as_ref() {
@@ -2348,13 +2367,18 @@ mod tests {
     #[test]
     #[ignore = "requires a GPU adapter for HUD profiling"]
     fn profile_embedded_hud_geometry() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
                 .expect("HUD profiling GPU adapter");
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-                .expect("HUD profiling GPU device");
+        let info = adapter.get_info();
+        assert_ne!(info.device_type, wgpu::DeviceType::Cpu);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::TIMESTAMP_QUERY,
+            ..Default::default()
+        }))
+        .expect("HUD profiling requires real GPU timestamp queries");
         let (width, height) = (1920, 1080);
         let format = wgpu::TextureFormat::Bgra8UnormSrgb;
         let target = device.create_texture(&wgpu::TextureDescriptor {
@@ -2372,65 +2396,120 @@ mod tests {
             view_formats: &[],
         });
         let view = target.create_view(&Default::default());
-        let mut host = HostApp::new();
-        host.hud.overlay = OverlayState::Open;
-        maybe_fire_toast(
-            &mut host.hud.toasts,
-            &mut host.last_toast_at,
-            &mut host.toast_cycle,
-            0.0,
+        let period_ns = queue.get_timestamp_period();
+        assert!(period_ns.is_finite() && period_ns > 0.0);
+        println!(
+            "hud_profile mode=offscreen backend={:?} target_px={width}x{height} scene_size={width}x{height} format={format:?} timestamp_period_ns={period_ns} cold_frames=1 warm_frames=60",
+            info.backend
         );
-        host.hud.navigate_pause_menu(Key::Down);
-        host.hud.update_pause_tooltip(Duration::ZERO, true, false);
+        let (queries, resolve, readback) = make_gpu_timing_slot(&device);
         let viewport = Size::new(width as f32, height as f32);
         let elapsed = 0.0;
-        let scene = build_hud_scene(
-            viewport,
-            elapsed,
-            &host.hud,
-            &host.theme,
-            world_labels::cube_mvp(viewport, elapsed),
-            &mut host.world_anchor_layout,
-        );
-        let mut embedded = EmbeddedRenderer::new(&device, format, EmbeddedColorSpace::Linear);
-        embedded.set_slug_font(Some(host.hud_font_id));
+        let mvp = world_labels::cube_mvp(viewport, elapsed);
 
-        let mut samples = Vec::new();
-        let mut cold_bytes = 0;
-        for frame in 0..61 {
-            let mut encoder = device.create_command_encoder(&Default::default());
-            embedded.render_into(
-                &device,
-                &queue,
-                &mut encoder,
-                &view,
-                (width, height),
-                &scene,
-                &host.text_system,
+        for overlay in [OverlayState::Open, OverlayState::QuitConfirm] {
+            let mut host = HostApp::new();
+            host.hud.overlay = overlay;
+            maybe_fire_toast(
+                &mut host.hud.toasts,
+                &mut host.last_toast_at,
+                &mut host.toast_cycle,
+                elapsed,
             );
-            let elapsed = embedded.last_frame_slug_prepare_time().as_secs_f64() * 1000.0;
-            let uploaded = embedded.last_frame_slug_geometry_uploaded_bytes();
-            queue.submit([encoder.finish()]);
-            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-            if frame == 0 {
-                cold_bytes = uploaded;
-                assert!(cold_bytes > 0);
-                println!(
-                    "HUD cold slug_prepare_ms={elapsed:.4} slug_geometry_upload_bytes={uploaded}"
+            host.hud.navigate_pause_menu(Key::Down);
+            host.hud.update_pause_tooltip(Duration::ZERO, true, false);
+            host.hud
+                .update_pause_tooltip(TOOLTIP_SHOW_DELAY, true, false);
+            assert!(host.hud.tooltip.is_visible());
+            let mut embedded = EmbeddedRenderer::new(&device, format, EmbeddedColorSpace::Linear);
+            embedded.set_slug_font(Some(host.hud_font_id));
+
+            let mut previous_end_tick = 0;
+            for frame in 0..61 {
+                let update_start = Instant::now();
+                let scene = build_hud_scene(
+                    viewport,
+                    elapsed,
+                    &host.hud,
+                    &host.theme,
+                    mvp,
+                    &mut host.world_anchor_layout,
                 );
-            } else {
-                assert_eq!(uploaded, 0);
-                samples.push(elapsed);
+                let cpu_update_ms = update_start.elapsed().as_secs_f64() * 1000.0;
+
+                let render_start = Instant::now();
+                let mut encoder = device.create_command_encoder(&Default::default());
+                drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                }));
+                let ui_start = Instant::now();
+                embedded.render_into_timed(
+                    &device,
+                    &queue,
+                    &mut encoder,
+                    &view,
+                    (width, height),
+                    &scene,
+                    &host.text_system,
+                    Some(wgpu::RenderPassTimestampWrites {
+                        query_set: &queries,
+                        beginning_of_pass_write_index: Some(0),
+                        end_of_pass_write_index: Some(1),
+                    }),
+                );
+                let cpu_ui_ms = ui_start.elapsed().as_secs_f64() * 1000.0;
+                queue.submit([encoder.finish()]);
+                let cpu_render_ms = render_start.elapsed().as_secs_f64() * 1000.0;
+
+                // Resolve in a later submission, after the timestamp writes complete.
+                device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                let mut encoder = device.create_command_encoder(&Default::default());
+                encoder.resolve_query_set(&queries, 0..2, &resolve, 0);
+                encoder.copy_buffer_to_buffer(&resolve, 0, &readback, 0, 16);
+                queue.submit([encoder.finish()]);
+                let slice = readback.slice(..16);
+                slice.map_async(wgpu::MapMode::Read, |result| result.unwrap());
+                device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                let mapped = slice.get_mapped_range().unwrap();
+                let ticks: &[u64] = bytemuck::cast_slice(&mapped);
+                let (begin_tick, end_tick) = (ticks[0], ticks[1]);
+                drop(mapped);
+                readback.unmap();
+                assert!(begin_tick > previous_end_tick && end_tick > begin_tick);
+                previous_end_tick = end_tick;
+                let gpu_hud_ms = (end_tick - begin_tick) as f64 * f64::from(period_ns) / 1e6;
+                let stats = FrameStats::new(
+                    &embedded,
+                    0.0,
+                    cpu_render_ms,
+                    cpu_ui_ms,
+                    GpuTimingStatus::HudOnly(gpu_hud_ms),
+                    u64::from(width * height) * 4,
+                );
+                assert_eq!(stats.slug_geometry_upload_bytes > 0, frame == 0);
+                let cache = embedded.slug_geometry_cache_stats();
+                println!(
+                    "{} overlay={overlay:?} frame={frame} phase={} gpu_hud_begin_tick={begin_tick} gpu_hud_end_tick={end_tick} ui_cpu_ms={:.3} triangle_vertex_bytes={} slug_draw_buffer_bytes={} slug_cache_allocated_bytes={} slug_cache_used_bytes={} slug_cpu_path_bytes={}",
+                    format_frame_stats(cpu_update_ms, &stats),
+                    if frame == 0 { "cold" } else { "warm" },
+                    cpu_update_ms + cpu_ui_ms,
+                    embedded.last_frame_ui_vertex_bytes(),
+                    embedded.last_frame_slug_bytes(),
+                    cache.gpu_allocated_bytes,
+                    cache.gpu_used_bytes,
+                    cache.cpu_path_bytes,
+                );
             }
         }
-        samples.sort_by(f64::total_cmp);
-        let median = (samples[29] + samples[30]) / 2.0;
-        let stats = embedded.slug_geometry_cache_stats();
-        let info = adapter.get_info();
-        println!(
-            "HUD warm adapter={:?} backend={:?} viewport={width}x{height} samples={} slug_prepare_median_ms={median:.4} slug_geometry_upload_bytes=0 cold_geometry_upload_bytes={cold_bytes} frame_resident_bytes={} gpu_allocated_bytes={} gpu_used_bytes={} cpu_path_bytes={}",
-            info.name, info.backend, samples.len(), embedded.last_frame_slug_geometry_resident_bytes(), stats.gpu_allocated_bytes, stats.gpu_used_bytes, stats.cpu_path_bytes,
-        );
     }
 
     #[test]
