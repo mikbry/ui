@@ -55,26 +55,11 @@
 //! `mikui_layout` drives. A tree that wants an outer margin asks for one with
 //! a class, the same way it asks for any other spacing.
 //!
-//! `Custom` nodes are measured as ordinary flex leaves via
-//! [`WgpuLeafMeasure::measure_custom`]/[`WgpuLeafMeasure::is_overlay`] (the
-//! `badge`/`dot`/`tooltip` atoms in `bridge.rs::builtins` mirror their own
-//! prop defaults there), so they now participate in real flex
-//! gap/justify/align instead of the old fixed vertical stacking. One gap
-//! this leaves: `mikui_layout` always treats `Custom` as a leaf, so a
-//! renderer returning [`crate::bridge::WgpuRenderOutcome::RecurseChildren`]
-//! gets children with no entry in the `LayoutResult` at all — `walk_node`
-//! falls back to a zero-size rect at the renderer's own cursor position
-//! rather than panicking. No registered renderer (`BadgeRenderer` /
-//! `DotRenderer` / `TooltipRenderer`) returns `RecurseChildren` today, so
-//! this is a documented, currently-unexercised limitation, not a live bug;
-//! giving `mikui-layout` a real "lay out this Custom node's children" path is
-//! its own follow-up. The same gap applies to [`WgpuRenderCtx::
-//! current_background`] (#506 review round 6): a future custom renderer
-//! that paints its own opaque fill before recursing must set that field
-//! itself (it's `pub`, mutable through `ctx`) for a disabled descendant
-//! `Button` to dim correctly — `render_card`/`render_view`, the only
-//! built-in container chrome, already do this; nothing else in
-//! `NodeKind` paints a fill ahead of its own children.
+//! Custom nodes use the existing leaf sizing and overlay rules unless their
+//! renderer opts into flex layout via [`crate::WgpuRenderable::container_insets`].
+//! A renderer that returns [`WgpuRenderOutcome::RecurseChildren`] then walks
+//! descendants using their precomputed layout. A renderer that paints its own
+//! fill can set [`WgpuRenderCtx::current_background`] for its descendants.
 //!
 //! Falsifiable check: `grep -n "mikui_layout" crates/wgpu/src/walker.rs`
 //! returns a real call site in `walk_app_tree_inner` as of #287.
@@ -267,9 +252,7 @@ pub struct HitTestEntry {
 /// management) can introspect the laid-out geometry without re-running
 /// the walker.
 ///
-/// `Custom`-node renderers may push their own [`NodeLayout`] entries
-/// through [`WalkOutput::layouts`] in a future sprint; v0.6.0 records
-/// only the built-in nodes.
+/// The walker also records the border box of custom containers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NodeLayout {
     pub node: NodeId,
@@ -1213,6 +1196,102 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
     }
 }
 
+// Keep the public WgpuLeafMeasure usable with its existing struct literals.
+struct RegisteredLayoutMeasure<'a> {
+    leaf: &'a WgpuLeafMeasure<'a>,
+    registry: &'a WgpuRendererRegistry,
+}
+
+impl LeafMeasure for RegisteredLayoutMeasure<'_> {
+    fn measure_text(
+        &self,
+        content: &str,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.leaf
+            .measure_text(content, variant, style, max_width_px)
+    }
+
+    fn measure_rich_text(
+        &self,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.leaf
+            .measure_rich_text(text, variant, style, max_width_px)
+    }
+
+    fn min_content_rich_text_width(
+        &self,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+    ) -> f32 {
+        self.leaf.min_content_rich_text_width(text, variant, style)
+    }
+
+    fn measure_button(
+        &self,
+        label: &str,
+        variant: ButtonVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.leaf
+            .measure_button(label, variant, style, max_width_px)
+    }
+
+    fn measure_text_field(
+        &self,
+        value: &str,
+        placeholder: &str,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.leaf
+            .measure_text_field(value, placeholder, style, max_width_px)
+    }
+
+    fn measure_custom(
+        &self,
+        type_name: &str,
+        props: &serde_json::Value,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.leaf
+            .measure_custom(type_name, props, style, max_width_px)
+    }
+
+    fn is_overlay(&self, type_name: &str, props: &serde_json::Value) -> bool {
+        self.leaf.is_overlay(type_name, props)
+    }
+
+    fn scroll_area_inset(&self) -> f32 {
+        self.leaf.scroll_area_inset()
+    }
+
+    fn custom_container_insets(&self, node: &mikui_runtime::Node) -> Option<mikui_layout::Insets> {
+        let NodeKind::Custom { type_name, props } = &node.kind else {
+            return None;
+        };
+        let insets = self
+            .registry
+            .renderer_for(type_name)?
+            .container_insets(node, props)?;
+        Some(mikui_layout::Insets {
+            left: insets.left,
+            top: insets.top,
+            right: insets.right,
+            bottom: insets.bottom,
+        })
+    }
+}
+
 /// Whether a `Custom` node type floats over the flow entirely rather than
 /// participating in it — see [`WgpuLeafMeasure::is_overlay`]'s docs.
 /// `Tooltip` floats unconditionally — there is no non-overlay tooltip.
@@ -1548,7 +1627,10 @@ fn walk_app_tree_inner(
     let mut layout_result = mikui_layout::compute_layout(
         tree,
         mikui_layout::Size::new(options.viewport.width, options.viewport.height),
-        &measure,
+        &RegisteredLayoutMeasure {
+            leaf: &measure,
+            registry,
+        },
     );
     let (clamped_scroll_offsets, scroll_content_lens, scroll_viewports) = apply_scroll_offsets(
         tree,
@@ -1687,12 +1769,8 @@ fn walk_children(
             continue;
         }
         let rect = node_rect(layout.geometry, node.id);
-        // `rect` is `None` only for an overlay `Custom` node (dropped from
-        // `mikui_layout`'s flow entirely) or the documented RecurseChildren
-        // gap — see the module docs. Either way, fall back to this
-        // container's content edge / the running flow position so a
-        // custom renderer that reads `ctx.content_x`/`ctx.cursor_y` still
-        // gets a sane default.
+        // Overlays and descendants recursed into without a container layout
+        // use the parent content edge and running flow position.
         ctx.content_x = rect.map(|r| r.origin.x).unwrap_or(container_content_x);
         ctx.cursor_y = rect.map(|r| r.origin.y).unwrap_or(flow_cursor_y);
         // #580/#598 review follow-up: the same `rect`'s own `size`, for a
@@ -1828,9 +1906,8 @@ fn walk_node_or_cached(
 /// [`mikui_runtime::Transform::is_identity`] — an untransformed node (the
 /// overwhelming majority of any real tree) pushes neither marker, so this
 /// costs nothing beyond the identity check itself. The pivot is `node`'s own
-/// laid-out rect center (or the same `fallback_rect` the dispatch below
-/// falls back to, for the documented `RecurseChildren` gap where no rect
-/// was computed at all) — see [`mikui_runtime::Transform`]'s own doc for why
+/// laid-out rect center (or the flow position when the node has no rect)
+/// — see [`mikui_runtime::Transform`]'s own doc for why
 /// there is no separate pivot field. Bracketing the *whole* dispatch (not
 /// just this node's own chrome) means a container's children, pushed by its
 /// own recursive `walk_children` call inside [`walk_node_dispatch`], land
@@ -1880,10 +1957,8 @@ fn walk_node_dispatch(
     cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
 ) -> Result<(), MikuiError> {
-    // A built-in leaf/container with no computed rect only happens through
-    // the documented RecurseChildren gap (see the module docs) — fall back
-    // to a zero-size rect at the renderer's current position rather than
-    // panicking.
+    // Keep the flow-position fallback for legacy renderers that recurse
+    // without declaring container layout.
     let fallback_rect = || Rect::new(Point::new(ctx.content_x, ctx.cursor_y), Size::new(0.0, 0.0));
     match &node.kind {
         NodeKind::Root => {
@@ -1995,20 +2070,39 @@ fn walk_node_dispatch(
             // (#229 — see the module docs): poison this subtree for caching
             // purposes regardless of what it does with its children below.
             stats.saw_custom = true;
+            let content_origin = layout.geometry.custom_content_origin(node.id);
+            let inherited_colors =
+                content_origin.map(|_| (ctx.current_foreground, ctx.current_background));
+            if let Some(rect) = rect.filter(|_| content_origin.is_some()) {
+                layouts.push(NodeLayout {
+                    node: node.id,
+                    rect,
+                });
+            }
             let outcome = ctx
                 .registry
                 .render_custom_node(type_name, node, props, ctx)?;
             if matches!(outcome, WgpuRenderOutcome::RecurseChildren) {
+                let content_x = if let Some(origin) = content_origin {
+                    ctx.cursor_y = origin.y;
+                    origin.x
+                } else {
+                    ctx.content_x
+                };
                 walk_children(
                     tree,
                     &node.children,
                     ctx,
                     layout,
-                    ctx.content_x,
+                    content_x,
                     layouts,
                     cache,
                     stats,
                 )?;
+            }
+            if let Some((foreground, background)) = inherited_colors {
+                ctx.current_foreground = foreground;
+                ctx.current_background = background;
             }
         }
     }
@@ -3140,8 +3234,7 @@ fn render_text(
     // against, threaded straight through `LayoutResult::text_content_width_px`
     // — no arithmetic on either end, so it can't disagree with what layout
     // decided. The `rect.size.width`-based fallback below only matters for
-    // the documented `RecurseChildren` gap (`fallback_rect`, above), where
-    // there is no recorded layout entry for this node at all.
+    // a legacy renderer recursing without declaring container layout.
     let (pad_x, pad_y) = mikui_layout::leaf_padding_px(style);
     let inner_width = layout
         .geometry
@@ -4810,25 +4903,12 @@ mod tests {
         }
     }
 
-    /// #439 review round 2: the round 1 fix above gave `flex.rs`'s layout
-    /// pass (`WIDTH_RECOVERY_EPSILON_PX`) and `render_text`'s own
-    /// `content_rect` (then `TEXT_CONTENT_RECT_RECOVERY_EPSILON_PX`) *each*
-    /// their own independent slack, re-deriving the effective width at
-    /// render time instead of reusing what layout had already settled on.
-    /// The two compounded: with "Manage profile" + `px-6 border-b` in a
-    /// 154px-wide viewport (this exact repro), layout measured against
-    /// ~106.05px and reserved 2 lines, but render's independently-widened
-    /// content rect measured against ~106.10px — just enough for this real
-    /// font's metrics to fit the same content on 1 line — leaving an
-    /// unexplained blank line before the `border-b` hairline. The fix
-    /// removed the render-side epsilon entirely: `content_rect` now
-    /// recovers its width by subtracting padding back out of `rect` with
-    /// no further slack, which is guaranteed to agree with what layout
-    /// used (see `render_text`'s own comment above). This drives the real
-    /// `WgpuLeafMeasure`/`CompositeTextSystem` path (not a mock measurer)
-    /// and independently re-lays-out the same content against the
-    /// rendered `Text` primitive's own width, mirroring exactly what
-    /// `tessellate_text` does, to confirm the two line counts agree.
+    /// #439 review round 2: adding width recovery slack again at render
+    /// time let "Manage profile" fit on one line after layout had reserved
+    /// two, leaving a blank line before the `border-b` hairline. The
+    /// renderer now uses the width recorded by layout. Position the
+    /// fixture at Lato's current wrap threshold so an extra dose of slack
+    /// would still reproduce the discrepancy after kerning changes.
     #[test]
     fn a_text_leafs_layout_and_render_time_line_counts_must_agree_with_a_real_font() {
         use mikui_text::CompositeTextSystem;
@@ -4840,11 +4920,34 @@ mod tests {
             .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
             .expect("Lato registers");
 
-        let core = CoreMikui::new().child(CoreText::new("Manage profile").class("px-6 border-b"));
+        const CONTENT: &str = "Manage profile";
+        const CLASS: &str = "px-6 border-b";
+        let core = CoreMikui::new().child(CoreText::new(CONTENT).class(CLASS));
         let registry = WgpuRendererRegistry::with_defaults();
+        let theme = WgpuTheme::default();
+        let style = mikui_runtime::style::StyleClass::from_str(CLASS)
+            .parse()
+            .expect("fixture class parses");
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: Some(font_id),
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 0.0, // Only used to measure text fields.
+        };
+        let natural_width = measure
+            .measure_text(CONTENT, TextVariant::Body, &style, None)
+            .size
+            .width;
+        let (pad_x, _) = mikui_layout::leaf_padding_px(&style);
+        // After layout adds its slack, the content width is half an epsilon
+        // below the one-line threshold. A second epsilon would fit the text.
+        let viewport_width =
+            natural_width + 2.0 * pad_x - 1.5 * mikui_layout::WIDTH_RECOVERY_EPSILON_PX;
         let options = WalkOptions {
-            viewport: Size::new(154.0, 600.0),
-            theme: WgpuTheme::default(),
+            viewport: Size::new(viewport_width, 600.0),
+            theme,
             text_system: &text_system,
             slug_font_id: Some(font_id),
             slug_font_id_bold: None,

@@ -44,6 +44,15 @@ impl Size {
     }
 }
 
+/// Insets from a box's four edges in logical pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Insets {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
 /// An axis-aligned box: `origin` is the top-left corner, `size` extends
 /// right/down. This is the **border box** — padding and borders are already
 /// folded into it, matching every other coordinate this crate hands out.

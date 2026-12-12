@@ -16,7 +16,7 @@
 
 use mikui_runtime::{ButtonVariant, ResolvedStyle, TextVariant};
 
-use crate::geometry::Size;
+use crate::geometry::{Insets, Size};
 
 /// Intrinsic content size reported by a [`LeafMeasure`] call.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -114,6 +114,17 @@ pub trait LeafMeasure {
     ) -> Measured {
         let _ = (type_name, props, style, max_width_px);
         Measured::default()
+    }
+
+    /// Opt a custom node into ordinary flex layout for its children.
+    /// The returned insets are finite, nonnegative logical pixels added to
+    /// the node's class padding on each edge.
+    /// Return `Some(Insets::default())` to use class padding alone, or
+    /// `None` to size the node with [`Self::measure_custom`].
+    /// This may be queried multiple times per layout pass and should return
+    /// the same value for the same node. Overlays are excluded before layout.
+    fn custom_container_insets(&self, _node: &mikui_runtime::Node) -> Option<Insets> {
+        None
     }
 
     /// Whether a `Custom` node floats over the flow entirely — the

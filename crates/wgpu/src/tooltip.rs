@@ -5,27 +5,15 @@
 //! caller and kept across frames (the renderer is immediate-mode and
 //! retains no component tree between frames).
 //!
-//! The acceptance contract (#192 criterion #1) is that a tooltip appears on
-//! hover **or** keyboard/gamepad focus — never hover-only. [`TooltipState`]
-//! tracks the two inputs independently (`hovered`, `focused`) and ORs them
-//! in [`TooltipState::is_visible`]; nothing here decides *how* a frame
-//! discovers hover or focus:
-//!
-//! - **Hover** — feed [`crate::pointer::PointerState::hovered`] /
-//!   [`crate::input_router::InputRouter::hovered_node`]. Compare the
-//!   returned `NodeId` against the tooltip's anchor and call
-//!   [`TooltipState::pointer_enter`] / [`TooltipState::pointer_leave`].
-//! - **Focus** — a plain bool the host feeds in via
-//!   [`TooltipState::set_focused`]. No gamepad input exists anywhere in
-//!   this workspace yet (#176 tracks the broader input-routing contract);
-//!   a future gamepad focus-traversal system is expected to land as the
-//!   same host-fed `true`/`false` a keyboard Tab would produce, so
-//!   `set_focused` already covers it without a change here (tracked as
-//!   follow-up #240, along with a show/hide delay timer — neither is
-//!   needed to satisfy #192's acceptance criteria).
-//!
-//! [`crate::components::tooltip`] paints the bubble once the caller has
-//! decided, via [`TooltipState::is_visible`], that it should be shown.
+//! Feed hover from [`crate::input_router::InputRouter::hovered_node`] or
+//! the host's own hit test. Feed focus from the host's resolved focus
+//! target after it routes keyboard or controller navigation. An overlay
+//! host can read [`crate::input_router::InputRouter::trapped_focus_node`]
+//! after routing a Tab-equivalent intent. Call [`TooltipState::advance`]
+//! with elapsed monotonic time and paint with [`crate::components::tooltip`]
+//! when [`TooltipState::is_visible`] is true.
+
+use std::time::Duration;
 
 /// Hover/focus visibility state for one tooltip anchor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -33,6 +21,10 @@ pub struct TooltipState {
     hovered: bool,
     focused: bool,
     disabled: bool,
+    visible: bool,
+    show_delay: Duration,
+    hide_delay: Duration,
+    pending: Option<(bool, Duration)>,
 }
 
 impl TooltipState {
@@ -40,10 +32,35 @@ impl TooltipState {
         Self::default()
     }
 
-    /// Whether the tooltip should currently be drawn: hovered OR focused,
-    /// unless disabled. Never hover-only (#192).
+    /// Creates a tooltip with a hover show delay and a pointer-leave grace
+    /// period. Both delays default to zero with [`Self::new`].
+    /// Focus shows immediately and blur hides immediately unless still hovered.
+    pub fn with_delays(show_delay: Duration, hide_delay: Duration) -> Self {
+        Self {
+            show_delay,
+            hide_delay,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the tooltip should currently be drawn.
     pub fn is_visible(&self) -> bool {
-        !self.disabled && (self.hovered || self.focused)
+        self.visible
+    }
+
+    /// Advances a pending transition by the elapsed time since the last
+    /// update. Account for elapsed time before delivering a new trigger
+    /// change so the new transition starts at that change.
+    pub fn advance(&mut self, elapsed: Duration) {
+        if let Some((visible, remaining)) = self.pending {
+            let remaining = remaining.saturating_sub(elapsed);
+            if remaining.is_zero() {
+                self.visible = visible;
+                self.pending = None;
+            } else {
+                self.pending = Some((visible, remaining));
+            }
+        }
     }
 
     pub fn is_hovered(&self) -> bool {
@@ -61,28 +78,68 @@ impl TooltipState {
     /// Suppresses the tooltip regardless of hover/focus — e.g. while its
     /// anchor control is itself disabled.
     pub fn set_disabled(&mut self, disabled: bool) {
+        if self.disabled == disabled {
+            return;
+        }
         self.disabled = disabled;
+        if disabled {
+            self.transition_to(false, Duration::ZERO);
+        } else if self.focused {
+            self.transition_to(true, Duration::ZERO);
+        } else if self.hovered {
+            self.transition_to(true, self.show_delay);
+        }
     }
 
     /// Call when the pointer enters the anchor's hit region.
     pub fn pointer_enter(&mut self) {
+        if self.hovered {
+            return;
+        }
         self.hovered = true;
+        if !self.disabled && !self.focused {
+            self.transition_to(true, self.show_delay);
+        }
     }
 
     /// Call when the pointer leaves the anchor's hit region.
     pub fn pointer_leave(&mut self) {
+        if !self.hovered {
+            return;
+        }
         self.hovered = false;
+        if !self.disabled && !self.focused {
+            self.transition_to(false, self.hide_delay);
+        }
     }
 
     /// Call with the anchor's current keyboard/gamepad focus state.
     pub fn set_focused(&mut self, focused: bool) {
+        if self.focused == focused {
+            return;
+        }
         self.focused = focused;
+        if !self.disabled {
+            self.transition_to(self.hovered || focused, Duration::ZERO);
+        }
+    }
+
+    fn transition_to(&mut self, visible: bool, delay: Duration) {
+        self.pending = if self.visible == visible || delay.is_zero() {
+            self.visible = visible;
+            None
+        } else {
+            Some((visible, delay))
+        };
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SHOW: Duration = Duration::from_millis(300);
+    const HIDE: Duration = Duration::from_millis(100);
 
     #[test]
     fn hidden_by_default() {
@@ -146,5 +203,128 @@ mod tests {
         t.pointer_leave();
         assert!(!t.is_hovered());
         assert!(!t.is_visible());
+    }
+
+    #[test]
+    fn leaving_before_show_cancels_the_delay_and_reentry_starts_over() {
+        let mut t = TooltipState::with_delays(SHOW, HIDE);
+        t.pointer_enter();
+        t.advance(SHOW / 2);
+        assert!(!t.is_visible());
+        t.pointer_leave();
+        t.advance(SHOW);
+        assert!(!t.is_visible());
+
+        t.pointer_enter();
+        t.advance(SHOW / 2);
+        t.pointer_enter();
+        assert!(!t.is_visible());
+        t.advance(SHOW / 2);
+        assert!(t.is_visible());
+    }
+
+    #[test]
+    fn reentering_during_hide_grace_keeps_it_open() {
+        let mut t = TooltipState::with_delays(SHOW, HIDE);
+        t.pointer_enter();
+        t.advance(SHOW);
+        t.pointer_leave();
+        t.advance(HIDE / 2);
+        assert!(t.is_visible());
+        t.pointer_enter();
+        t.advance(HIDE);
+        assert!(t.is_visible());
+
+        t.pointer_leave();
+        t.advance(HIDE);
+        assert!(!t.is_visible());
+    }
+
+    #[test]
+    fn focus_bypasses_pending_show_and_preserves_visibility_while_hovered() {
+        let mut t = TooltipState::with_delays(SHOW, HIDE);
+        t.pointer_enter();
+        t.advance(SHOW / 2);
+        t.set_focused(true);
+        assert!(t.is_visible());
+        t.set_focused(false);
+        assert!(t.is_visible());
+        t.pointer_leave();
+        t.advance(HIDE);
+        assert!(!t.is_visible());
+    }
+
+    #[test]
+    fn focus_cancels_pending_hide_and_blur_hides_immediately() {
+        let mut t = TooltipState::with_delays(SHOW, HIDE);
+        t.pointer_enter();
+        t.advance(SHOW);
+        t.pointer_leave();
+        t.advance(HIDE / 2);
+        t.set_focused(true);
+        t.advance(HIDE);
+        assert!(t.is_visible());
+        t.set_focused(false);
+        assert!(!t.is_visible());
+    }
+
+    #[test]
+    fn disabling_cancels_outstanding_transitions() {
+        let mut t = TooltipState::with_delays(SHOW, HIDE);
+        t.pointer_enter();
+        t.advance(SHOW / 2);
+        t.set_disabled(true);
+        t.advance(SHOW);
+        assert!(!t.is_visible());
+        t.set_disabled(false);
+        t.advance(SHOW / 2);
+        assert!(!t.is_visible());
+        t.advance(SHOW / 2);
+        assert!(t.is_visible());
+
+        t.pointer_leave();
+        assert!(t.is_visible());
+        t.set_disabled(true);
+        assert!(!t.is_visible());
+        t.set_disabled(false);
+        t.advance(HIDE);
+        assert!(!t.is_visible());
+    }
+
+    #[test]
+    fn tooltip_follows_focus_resolved_by_the_overlay_router() {
+        use crate::input_router::{InputRouter, RouterKey};
+        use crate::types::{CornerRadii, Point, Rect, Size};
+        use crate::walker::HitTestEntry;
+        use mikui_runtime::NodeId;
+
+        let panel = Rect::new(Point::new(0.0, 0.0), Size::new(200.0, 100.0));
+        let anchor = NodeId::from_raw(2, 0);
+        let next = NodeId::from_raw(3, 0);
+        let entries = [anchor, next].map(|node| HitTestEntry {
+            disabled: false,
+            rect: panel,
+            node,
+            action: None,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        });
+        let mut router = InputRouter::new();
+        router.push_modal(NodeId::from_raw(1, 0), panel, vec![anchor, next]);
+        let mut tooltip = TooltipState::with_delays(SHOW, HIDE);
+
+        // A host can route a controller's next-control intent as Tab.
+        let result = router.route_keyboard(RouterKey::Tab, true, false, &entries);
+        assert!(result.routed.is_consumed());
+        tooltip.set_focused(router.trapped_focus_node() == Some(anchor));
+        assert!(tooltip.is_visible());
+
+        router.route_keyboard(RouterKey::Tab, false, false, &entries);
+        router.route_keyboard(RouterKey::Tab, true, false, &entries);
+        assert_eq!(router.trapped_focus_node(), Some(next));
+        tooltip.set_focused(router.trapped_focus_node() == Some(anchor));
+        assert!(!tooltip.is_visible());
     }
 }
