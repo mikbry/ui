@@ -135,6 +135,10 @@ app.set_contrast_mode(ContrastMode::Standard)?;
 The preference is opt-in, defaults to `Standard`, and uses the independent
 `mikui-contrast-mode` local-storage key (`standard`/`high`). Missing or unknown
 values use `Standard`; unavailable storage still allows in-memory switching.
+The first `WebApp` in a document reads that saved value. All mounts in the same
+live document share subsequent selections, even if storage reads or writes fail
+or every app is dropped. Mounting or changing light/dark or accent cannot restore
+a stale contrast value. Storage is read again in a new document after reload.
 `High` applies `mikui-high-contrast` to `<body>` and preserves the existing
 light/dark and color-theme choices, including changes made while it is active.
 The renderer continues to install no CSS automatically.

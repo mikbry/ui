@@ -1,5 +1,10 @@
 # Selectable DOM contrast palette — #204
 
+The [multi-mount fix round](multi-mount-fix.md) records the follow-up to PR #750
+at head `8a0f0c646477d32e06d5d495214c48fa1c9ca25e`, including shared live-document
+preferences, both reporter regressions and fresh validation. The original
+palette measurements below remain the baseline styling evidence.
+
 ## Result and boundary
 
 Measured on 2026-12-12 from public base

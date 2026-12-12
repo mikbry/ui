@@ -12,7 +12,8 @@ const target = resolve(root, 'target/contrast-probe');
 await mkdir(target, { recursive: true });
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
   ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
-await readFile(resolve(root, 'target/contrast-pkg/web_recipe_smoke_bg.wasm'));
+const packageDir = resolve(root, process.env.CONTRAST_PKG_DIR || 'target/contrast-pkg');
+await readFile(resolve(packageDir, 'web_recipe_smoke_bg.wasm'));
 const html = await readFile(new URL('./contrast.html', import.meta.url), 'utf8');
 const css = await readFile(resolve(root, 'crates/web/styles.css'), 'utf8');
 const palette = await readFile(resolve(root, 'crates/web/high-contrast.css'), 'utf8');
@@ -30,12 +31,16 @@ const server = createServer(async (request, response) => {
       response.end(url.searchParams.has('regressed') ? '' : palette);
     } else if (['/pkg/web_recipe_smoke.js', '/pkg/web_recipe_smoke_bg.wasm'].includes(url.pathname)) {
       response.setHeader('Content-Type', url.pathname.endsWith('.wasm') ? 'application/wasm' : 'text/javascript');
-      response.end(await readFile(resolve(root, 'target/contrast-pkg', url.pathname.split('/').pop())));
+      response.end(await readFile(resolve(packageDir, url.pathname.split('/').pop())));
     } else response.writeHead(404).end();
   } catch (error) { response.writeHead(500).end(String(error)); }
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
+if (process.argv.includes('--serve')) {
+  console.log(`Contrast fixture: ${origin}/contrast.html`);
+  await new Promise(() => {});
+}
 
 async function run(regressed = false) {
   const dir = await mkdtemp(resolve(target, 'chrome-'));
@@ -83,6 +88,7 @@ async function run(regressed = false) {
       if (message.error) call.reject(Error(JSON.stringify(message.error))); else call.resolve(message.result);
     });
     const browser = (await send('Browser.getVersion')).product;
+    await send('Page.enable');
     await send('Page.navigate', { url: `${origin}/contrast.html${regressed ? '?regressed' : ''}` });
     let ready;
     const mountDeadline = Date.now() + 30000;
@@ -92,6 +98,18 @@ async function run(regressed = false) {
       await delay(100);
     }
     assert.equal(ready, 'ready', await evaluate('document.body.innerText'));
+    const reload = async () => {
+      await evaluate("document.documentElement.dataset.smoke='reloading'");
+      await send('Page.reload');
+      const deadline = Date.now() + 30000;
+      while (Date.now() < deadline) {
+        const state = await evaluate('document.documentElement?.dataset.smoke');
+        if (state === 'ready') return;
+        if (state === 'fail') assert.fail(await evaluate('document.body.innerText'));
+        await delay(100);
+      }
+      assert.fail('Fixture did not remount after reload');
+    };
     const evidence = [];
     const capture = async () => {
       const clip=await evaluate(`({x:0,y:0,width:innerWidth,height:Math.min(innerHeight,Math.ceil(document.body.getBoundingClientRect().bottom+20)),scale:1})`);
@@ -142,7 +160,8 @@ async function run(regressed = false) {
         const placeholder=getComputedStyle(document.querySelector('#placeholder-field'),'::placeholder');
         return {high:document.body.classList.contains('mikui-high-contrast'),
           dark:document.body.classList.contains('dark'),zoom:getComputedStyle(document.body).zoom,
-          storage:localStorage.getItem('mikui-contrast-mode'),styles,
+          storage:(() => {try {return localStorage.getItem('mikui-contrast-mode');}
+            catch {return 'unavailable';}})(),styles,
           selection:{color:s.color,fill:s.backgroundColor},
           placeholder:{color:placeholder.color,opacity:placeholder.opacity},
           pressed:document.querySelector('.contrast-switch').getAttribute('aria-pressed'),
@@ -231,6 +250,120 @@ async function run(regressed = false) {
       assert.throws(()=>checkHigh(state),{code:'ERR_ASSERTION'},'class alone must fail painted palette assertion');
       return {browser,negativeControl:'selected class without palette CSS rejected',evidence};
     }
+    // Both reporters start with A and B constructed in Standard. Exercise the
+    // real Rust mount and setters, without manually changing the body class.
+    const peer = action => evaluate(`window.contrastPeer(${JSON.stringify(action)})`);
+    const shared = async (label, high, storage) => {
+      const state = await sample(label);
+      assert.equal(state.storage, storage, `${label}: persisted selection`);
+      assert.equal(state.high, high, `${label}: body selection`);
+      assert.equal(state.pressed, String(high), `${label}: original app getter`);
+      assert.equal(await peer('get'), high, `${label}: peer getter`);
+      if (high) checkHigh(state);
+      return state;
+    };
+    const fresh = await sample('fresh-document-default');
+    assert.equal(fresh.high, false);
+    assert.equal(fresh.storage, null, 'construction does not persist defaults');
+    assert.equal(await peer('new'), false);
+    await click('.contrast-switch'); // A selects High after B was constructed.
+    await peer('mount');
+    await shared('reporter-b-mount-after-a-high', true, 'high');
+    await reload();
+    assert.equal(await peer('new'), true);
+    await shared('reporter-mount-reloaded', true, 'high');
+    await click('.contrast-switch'); // Both return to Standard for sequence 2.
+    await peer('new');
+    await click('.contrast-switch');
+    await peer('dark');
+    assert.equal((await shared('reporter-b-dark-after-a-high', true, 'high')).dark, true);
+    await peer('rose');
+    await shared('peer-accent-after-a-high', true, 'high');
+    await reload();
+    assert.equal(await peer('new'), true);
+    const saved = await shared('reporter-setter-reloaded', true, 'high');
+    assert.equal(saved.dark, true);
+    assert.equal(await evaluate("localStorage.getItem('mikui-color-theme')"), 'rose');
+    await peer('standard');
+    await shared('peer-restores-standard', false, 'standard');
+    await reload();
+    assert.equal(await peer('new'), false);
+    await shared('standard-reloaded', false, 'standard');
+
+    // Only the first app in a new document consumes storage. A saved value
+    // edited underneath a live default/selection cannot change that preference.
+    for (const value of [null, 'corrupt', 'standard', 'high']) {
+      await evaluate(value === null ? "localStorage.removeItem('mikui-contrast-mode')"
+        : `localStorage.setItem('mikui-contrast-mode',${JSON.stringify(value)})`);
+      await reload();
+      const high = value === 'high';
+      assert.equal(await peer('new'), high);
+      await shared(`initial-storage-${value}`, high, value);
+      await evaluate(`localStorage.setItem('mikui-contrast-mode', '${high ? 'standard' : 'high'}')`);
+      assert.equal(await peer('new'), high, 'new mount keeps live value over stale storage');
+      await peer('mount');
+      await peer('dark');
+      await shared(`live-value-over-stale-storage-${value}`, high, high ? 'high' : 'standard');
+    }
+
+    // Read failure, inaccessible storage, and quota/write failure have distinct
+    // browser paths. Keep the original value to test recovery without a reload.
+    for (const failure of ['getter', 'absent', 'read-write', 'write']) {
+      const stored = failure === 'write' ? 'standard' : 'high';
+      await evaluate(`localStorage.setItem('mikui-contrast-mode','${stored}')`);
+      const {identifier} = await send('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+        const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
+        const get = Storage.prototype.getItem, set = Storage.prototype.setItem;
+        const denied = () => { throw new DOMException('Denied', 'SecurityError'); };
+        window.blockContrastStorage = () => {
+          if (${JSON.stringify(failure)} === 'getter')
+            Object.defineProperty(window, 'localStorage', {configurable:true, get:denied});
+          else if (${JSON.stringify(failure)} === 'absent')
+            Object.defineProperty(window, 'localStorage', {configurable:true, get:() => null});
+          else {
+            if (${JSON.stringify(failure)} === 'read-write') Storage.prototype.getItem = denied;
+            Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+          }
+        };
+        window.restoreContrastStorage = () => {
+          Object.defineProperty(window, 'localStorage', descriptor);
+          Storage.prototype.getItem = get; Storage.prototype.setItem = set;
+        };
+        window.blockContrastStorage();
+      })()`});
+      await reload();
+      await send('Page.removeScriptToEvaluateOnNewDocument', {identifier});
+      const unavailable = failure === 'write' ? stored : 'unavailable';
+      assert.equal(await peer('new'), false, `${failure}: inaccessible initial value defaults to Standard`);
+      await shared(`${failure}-default`, false, unavailable);
+      await evaluate('window.restoreContrastStorage()');
+      assert.equal(await peer('new'), false, 'default survives storage recovery before any selection');
+      await peer('mount');
+      await shared(`${failure}-default-recovered-without-save`, false, stored);
+      await evaluate('window.blockContrastStorage()');
+      await click('.contrast-switch');
+      await peer('mount');
+      await shared(`${failure}-b-mount-after-a-high`, true, unavailable);
+      await peer('dark');
+      await peer('rose');
+      await shared(`${failure}-b-setters-after-a-high`, true, unavailable);
+      assert.equal(await peer('new'), true, 'later construction shares unpersisted High');
+      await peer('standard');
+      await peer('new');
+      await peer('mount');
+      await shared(`${failure}-standard-reversible`, false, unavailable);
+      await click('.contrast-switch');
+      await evaluate('window.restoreContrastStorage()');
+      await peer('new');
+      await peer('mount');
+      await shared(`${failure}-recovered-before-save`, true, stored);
+      await peer('dark'); // Retry persistence using the active value.
+      await shared(`${failure}-recovered-save`, true, 'high');
+      await reload();
+      await peer('new');
+      await shared(`${failure}-recovered-reload`, true, 'high');
+    }
+    await peer('standard');
     for (const dark of [false,true]) {
       for (const zoom of [1,1.5,2]) {
         const name=`${dark?'dark':'light'}-${zoom}`;
@@ -293,12 +426,7 @@ async function run(regressed = false) {
     // The Rust setting, not a manually applied CSS class, survives a real reload.
     await evaluate("document.body.style.zoom='1'");
     await click('.contrast-switch');
-    await evaluate("document.documentElement.dataset.smoke='reloading'");
-    await send('Page.reload');
-    for(let i=0;i<100;i++) {
-      if(await evaluate('document.documentElement.dataset.smoke')==='ready') break;
-      await delay(100);
-    }
+    await reload();
     const reloaded=await sample('reloaded'); checkHigh(reloaded);
     const ax=(await send('Accessibility.getFullAXTree')).nodes;
     const accessibility=ax.filter(n=>['textbox','button','radio'].includes(n.role?.value)).map(n=>({
@@ -329,5 +457,5 @@ async function run(regressed = false) {
 try {
   const results=[await run(),await run(true)];
   await writeFile(resolve(target,'measurements.json'),JSON.stringify(results,null,2)+'\n');
-  console.log(`PASS: selectable palette, text/boundary contrast, painted pixels, pointer/keyboard states, zoom, persistence, restoration, forced colors and negative control (${results[0].browser})`);
+  console.log(`PASS: shared multi-mount preference, reporter sequences and reload, denied reads/writes and recovery, selectable palette, text/boundary contrast, painted pixels, pointer/keyboard states, zoom, persistence, restoration, forced colors and negative control (${results[0].browser})`);
 } finally {server.close();}

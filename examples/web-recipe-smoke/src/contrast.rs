@@ -3,13 +3,14 @@ use std::{cell::RefCell, rc::Rc};
 
 use mikui_core::{
     components::{Button, Card, SegmentedSelect, Text, TextField},
-    theme::ThemeMode,
+    theme::{ColorTheme, ThemeMode},
 };
 use mikui_web::{ContrastMode, WebApp};
 use wasm_bindgen::prelude::*;
 
 thread_local! {
     static APP: RefCell<Option<Rc<RefCell<WebApp>>>> = const { RefCell::new(None) };
+    static PEER: RefCell<Option<WebApp>> = const { RefCell::new(None) };
 }
 
 pub fn run() -> Result<(), JsValue> {
@@ -117,4 +118,30 @@ pub fn contrast_theme(dark: bool) -> Result<(), JsValue> {
                 ThemeMode::Light
             })
     })
+}
+
+/// Drives a second real WebApp through the multi-mount browser regression.
+#[wasm_bindgen]
+pub fn contrast_peer(action: &str) -> Result<bool, JsValue> {
+    let high = PEER.with(|peer| {
+        let mut peer = peer.borrow_mut();
+        if action == "new" {
+            *peer = Some(WebApp::new("contrast-peer")?);
+        }
+        let app = peer
+            .as_mut()
+            .ok_or_else(|| JsValue::from_str("Create the peer first"))?;
+        match action {
+            "new" | "get" => {}
+            "mount" => app.mount()?,
+            "dark" => app.set_theme_mode(ThemeMode::Dark)?,
+            "rose" => app.set_color_theme(ColorTheme::Rose)?,
+            "standard" => app.set_contrast_mode(ContrastMode::Standard)?,
+            "high" => app.set_contrast_mode(ContrastMode::High)?,
+            _ => return Err(JsValue::from_str("Unknown peer action")),
+        }
+        Ok(app.get_contrast_mode() == ContrastMode::High)
+    })?;
+    APP.with(|app| sync_choice(app.borrow().as_ref().unwrap().borrow().get_contrast_mode()))?;
+    Ok(high)
 }

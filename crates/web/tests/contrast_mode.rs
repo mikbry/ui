@@ -39,7 +39,18 @@ fn contrast_switches_in_memory_when_browser_storage_is_denied() {
     document().body().unwrap().append_child(&root).unwrap();
     let mut app = WebApp::new("contrast-without-storage").unwrap();
     assert_eq!(app.get_contrast_mode(), ContrastMode::Standard);
+    let mut peer = WebApp::new("contrast-without-storage").unwrap();
     app.set_contrast_mode(ContrastMode::High).unwrap();
+    assert_eq!(peer.get_contrast_mode(), ContrastMode::High);
+    peer.mount().unwrap();
+    peer.set_theme_mode(ThemeMode::Dark).unwrap();
+    peer.set_color_theme(ColorTheme::Rose).unwrap();
+    drop(app);
+    drop(peer);
+    // The preference belongs to the live document, not the lifetime of an app
+    // or a successful storage write.
+    let mut app = WebApp::new("contrast-without-storage").unwrap();
+    assert_eq!(app.get_contrast_mode(), ContrastMode::High);
     assert!(document()
         .body()
         .unwrap()
@@ -69,12 +80,26 @@ fn contrast_is_opt_in_persisted_and_reversible_without_replacing_theme_choices()
     document().body().unwrap().append_child(&root).unwrap();
     let classes = document().body().unwrap().class_list();
     let mut app = WebApp::new("contrast-test").unwrap();
+    let mut peer = WebApp::new("contrast-test").unwrap();
     assert_eq!(app.get_contrast_mode(), ContrastMode::Standard);
     assert_eq!(app.get_theme_mode(), ThemeMode::Light);
     assert!(!classes.contains("mikui-high-contrast"));
     app.set_theme_mode(ThemeMode::Dark).unwrap();
     app.set_color_theme(ColorTheme::Blue).unwrap();
     app.set_contrast_mode(ContrastMode::High).unwrap();
+    assert_eq!(peer.get_contrast_mode(), ContrastMode::High);
+    peer.mount().unwrap();
+    assert!(classes.contains("mikui-high-contrast"));
+    assert_eq!(
+        storage.get_item("mikui-contrast-mode").unwrap().as_deref(),
+        Some("high")
+    );
+    peer.set_theme_mode(ThemeMode::Dark).unwrap();
+    peer.set_color_theme(ColorTheme::Blue).unwrap();
+    assert_eq!(
+        storage.get_item("mikui-contrast-mode").unwrap().as_deref(),
+        Some("high")
+    );
     assert!(classes.contains("mikui-high-contrast"));
     assert!(classes.contains("dark"));
     let mut reloaded = WebApp::new("contrast-test").unwrap();
@@ -85,12 +110,17 @@ fn contrast_is_opt_in_persisted_and_reversible_without_replacing_theme_choices()
     reloaded.set_color_theme(ColorTheme::Rose).unwrap();
     assert!(classes.contains("mikui-high-contrast"));
     reloaded.set_contrast_mode(ContrastMode::Standard).unwrap();
+    assert_eq!(app.get_contrast_mode(), ContrastMode::Standard);
+    peer.mount().unwrap();
     assert!(!classes.contains("mikui-high-contrast"));
     let restored = WebApp::new("contrast-test").unwrap();
     assert_eq!(restored.get_contrast_mode(), ContrastMode::Standard);
     assert_eq!(restored.get_theme_mode(), ThemeMode::Light);
     assert_eq!(restored.get_color_theme(), &ColorTheme::Rose);
-    storage.set_item("mikui-contrast-mode", "corrupt").unwrap();
+    // An external stale storage value cannot replace the live selection.
+    // Fresh-document defaults and malformed values are covered by the Chrome
+    // fixture, which performs real navigations and reloads.
+    storage.set_item("mikui-contrast-mode", "high").unwrap();
     assert_eq!(
         WebApp::new("contrast-test").unwrap().get_contrast_mode(),
         ContrastMode::Standard
