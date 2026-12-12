@@ -47,6 +47,8 @@ gpu-tests = ["offscreen"]
 # glyphs.
 slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector2d"]
 default = ["slug"]
+# Explicit guarded integration seam; does not enable a renderer or provider.
+opentype-shaping = ["mikui-text/opentype-shaping"]
 
 [dependencies]
 mikui-core = { path = "../core" }

@@ -17,6 +17,9 @@ use super::{ClusterGlyph, ClusterLine, Direction, SourceCluster};
 use crate::{CompositeTextSystem, FontId, TextSystem};
 use harfrust::{Buffer, BufferFlags, ClusterLevel, Font, Script, ShapeOptions, ShaperFont};
 
+mod layout;
+pub use layout::{layout_latin_span, LatinLayout, LatinLayoutError};
+
 /// Hard operational caps, not shaping or wrapping boundaries.
 pub const MAX_SOURCE_BYTES: usize = 4096;
 pub const MAX_CANDIDATES: usize = 8;

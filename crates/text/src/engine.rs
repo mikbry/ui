@@ -142,6 +142,14 @@ pub struct TextLayout {
     pub line_height_px: f32,
 }
 
+impl TextLayout {
+    /// Measure retained runs with the same advance-only pass as `TextEngine`.
+    /// This does not wrap, reshape, validate source indices, or infer ink bounds.
+    pub fn from_runs(runs: Vec<LayoutRun>, spec: &LayoutSpec) -> Self {
+        build_layout(runs, spec)
+    }
+}
+
 /// Line-level metrics extracted from a [`LayoutRun`].
 #[derive(Debug, Clone)]
 pub struct LineMetrics {
