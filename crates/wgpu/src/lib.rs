@@ -104,6 +104,7 @@ pub mod render;
 pub mod render_command;
 pub mod renderer;
 pub mod scroll;
+pub mod sheet;
 pub mod text_edit;
 pub mod theme;
 pub mod toast_stack;

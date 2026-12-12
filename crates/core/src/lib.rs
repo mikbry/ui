@@ -91,7 +91,7 @@ pub mod prelude {
         MenuList as HeadlessMenuList, MenuListBuilder, MenuListItem, PaginationItem,
         RadioGroup as HeadlessRadioGroup, RadioGroupBuilder,
         SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder, Select,
-        Select as HeadlessSelect, SelectBuilder, Slider as HeadlessSlider, SliderBuilder,
+        Select as HeadlessSelect, SelectBuilder, Sheet, Slider as HeadlessSlider, SliderBuilder,
         Tabs as HeadlessTabs, TabsBuilder, Text as HeadlessText, TextAlign, TextBuilder,
         TextEditState, TextVariant, TextWeight, TextareaEditState, Toggle as HeadlessToggle,
         ToggleBuilder, TooltipState,

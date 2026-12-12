@@ -35,27 +35,7 @@ pub struct OverlayBinding {
     trigger: NodeId,
 }
 
-/// What [`OverlayBinding::sync_after_route`] found when this binding's
-/// own entry was dismissed by the router on its own — the dismissal
-/// itself, reported separately from where (if anywhere) focus should
-/// land, so a caller can't conflate "nothing of mine was dismissed"
-/// (the outer `Option`, [`OverlayBinding::sync_after_route`]'s own
-/// `None`) with "dismissed, but there's genuinely nowhere valid to
-/// refocus" (`refocus: None` here).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RouteDismissal {
-    /// Where to move focus, if anywhere identifiable. `None` when a
-    /// cascade dismissed this entry and every entry above it that
-    /// recorded a trigger, all the way down to one pushed without one
-    /// ([`InputRouter::push_overlay`], not
-    /// [`InputRouter::push_overlay_with_trigger`]) — there is nowhere
-    /// valid left to land focus, not even this binding's own original
-    /// trigger: that control can itself belong to an entry the very
-    /// same cascade also just removed, so it's just as gone. The caller
-    /// closes its headless state either way; it refocuses only when
-    /// this is `Some`.
-    pub refocus: Option<NodeId>,
-}
+pub use crate::input_router::RouteDismissal;
 
 impl OverlayBinding {
     pub fn new(node: NodeId, trigger: NodeId) -> Self {

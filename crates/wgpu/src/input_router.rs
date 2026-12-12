@@ -222,6 +222,24 @@ fn to_core_point(point: crate::types::Point) -> mikui_core::geometry::Point {
     mikui_core::geometry::Point::new(point.x, point.y)
 }
 
+/// A router dismissal synchronized by an overlay binding. The outer Option
+/// at call sites distinguishes no dismissal from a dismissal with no valid
+/// focus-return target (`refocus: None`). Shared by native and WebGPU hosts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouteDismissal {
+    /// Where to move focus, if anywhere identifiable. `None` when a
+    /// cascade dismissed this entry and every entry above it that
+    /// recorded a trigger, all the way down to one pushed without one
+    /// ([`InputRouter::push_overlay`], not
+    /// [`InputRouter::push_overlay_with_trigger`]) — there is nowhere
+    /// valid left to land focus, not even this binding's own original
+    /// trigger: that control can itself belong to an entry the very
+    /// same cascade also just removed, so it's just as gone. The caller
+    /// closes its headless state either way; it refocuses only when
+    /// this is `Some`.
+    pub refocus: Option<NodeId>,
+}
+
 /// Outcome of routing one `winit::WindowEvent` through [`InputRouter::route`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RouteOutcome {
@@ -385,7 +403,21 @@ impl InputRouter {
     /// omit — can never fire or be focused while this dialog is topmost
     /// (#188).
     pub fn push_modal(&mut self, node: NodeId, panel_rect: Rect, owned: Vec<NodeId>) {
-        self.push_overlay_entry(node, panel_rect, owned, DismissOn::modal(), true, None);
+        self.push_modal_with_trigger(node, panel_rect, owned, None);
+    }
+
+    /// Modal Dialog/Sheet entry with an optional focus-return identity. Uses
+    /// the same replacement, ownership, dismissal and cleanup as `push_modal`.
+    /// The caller validates that the returned trigger is still mounted/enabled
+    /// before restoring host focus. `None` represents an absent trigger.
+    pub fn push_modal_with_trigger(
+        &mut self,
+        node: NodeId,
+        panel_rect: Rect,
+        owned: Vec<NodeId>,
+        trigger: Option<NodeId>,
+    ) {
+        self.push_overlay_entry(node, panel_rect, owned, DismissOn::modal(), true, trigger);
     }
 
     /// Open a non-modal overlay (a popover, a dropdown, a select, a
@@ -1811,6 +1843,30 @@ mod tests {
     use crate::types::{CornerRadii, Point, Rect, Size};
     use mikui_runtime::NodeId;
     use winit::event::DeviceId;
+
+    #[test]
+    fn modal_with_optional_trigger_preserves_dialog_policy_and_invalidates_removed_trigger() {
+        let panel = Rect::new(Point::new(0.0, 0.0), Size::new(200.0, 200.0));
+        let parent = NodeId::from_raw(1, 0);
+        let child = NodeId::from_raw(2, 0);
+        let control = NodeId::from_raw(3, 0);
+        let mut router = InputRouter::new();
+        router.push_modal_with_trigger(parent, panel, vec![control], None);
+        router.push_modal_with_trigger(child, panel, vec![], Some(control));
+        assert_eq!(router.remove_overlay_with_trigger(parent), Some(None));
+        // Refreshing a covered dialog cannot resurrect a removed trigger.
+        router.push_modal_with_trigger(child, panel, vec![], Some(control));
+        assert!(router
+            .route_keyboard(RouterKey::Escape, true, false, &[])
+            .routed
+            .is_consumed());
+        assert_eq!(router.take_dismissed_for(child), Some(None));
+        assert!(router.top_modal().is_none());
+        assert!(router
+            .route_keyboard(RouterKey::Escape, false, false, &[])
+            .routed
+            .is_consumed());
+    }
 
     fn hud_button(idx: u32) -> HitTestEntry {
         HitTestEntry {
