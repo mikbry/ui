@@ -54,7 +54,7 @@ pub struct RetainedPresenter<W> {
 #[derive(Debug)]
 struct Frame {
     size: (u16, u16),
-    rows: Vec<StyledContent<String>>,
+    rows: Vec<Vec<StyledContent<String>>>,
 }
 
 impl<W: Write> RetainedPresenter<W> {
@@ -101,12 +101,31 @@ impl<W: Write> RetainedPresenter<W> {
             self.invalidate();
             return Ok(0);
         }
+        let rows: Vec<_> = rows
+            .iter()
+            .take(usize::from(size.1))
+            .cloned()
+            .map(|row| vec![row])
+            .collect();
+        self.present_spans(size, &rows)
+    }
+
+    /// Internal multi-style projection used by the high-level console loop.
+    pub(crate) fn present_spans(
+        &mut self,
+        size: (u16, u16),
+        rows: &[Vec<StyledContent<String>>],
+    ) -> io::Result<usize> {
+        if size.0 == 0 || size.1 == 0 {
+            self.invalidate();
+            return Ok(0);
+        }
         let next = Frame {
             size,
             rows: rows
                 .iter()
                 .take(usize::from(size.1))
-                .map(|row| row.style().apply(visible_text(row.content(), size.0 - 1)))
+                .map(|row| visible_spans(row, size.0 - 1))
                 .collect(),
         };
         // Take before I/O: even a partially written command or failed flush
@@ -132,19 +151,22 @@ impl<W: Write> RetainedPresenter<W> {
             append_command(&mut output, MoveTo(0, row as u16));
             append_command(&mut output, ResetColor);
             append_command(&mut output, Clear(ClearType::CurrentLine));
-            if let Some(content) = next.rows.get(row) {
-                let style = content.style();
-                if let Some(color) = style.background_color {
-                    append_command(&mut output, SetBackgroundColor(color));
+            if let Some(contents) = next.rows.get(row) {
+                for content in contents {
+                    append_command(&mut output, ResetColor);
+                    let style = content.style();
+                    if let Some(color) = style.background_color {
+                        append_command(&mut output, SetBackgroundColor(color));
+                    }
+                    if let Some(color) = style.foreground_color {
+                        append_command(&mut output, SetForegroundColor(color));
+                    }
+                    if let Some(color) = style.underline_color {
+                        append_command(&mut output, SetUnderlineColor(color));
+                    }
+                    append_command(&mut output, SetAttributes(style.attributes));
+                    output.push_str(content.content());
                 }
-                if let Some(color) = style.foreground_color {
-                    append_command(&mut output, SetForegroundColor(color));
-                }
-                if let Some(color) = style.underline_color {
-                    append_command(&mut output, SetUnderlineColor(color));
-                }
-                append_command(&mut output, SetAttributes(style.attributes));
-                output.push_str(content.content());
             }
             append_command(&mut output, ResetColor);
             changed += 1;
@@ -167,25 +189,90 @@ fn append_command(output: &mut String, command: impl Command) {
         .expect("encoding a terminal command into a String cannot fail");
 }
 
-fn visible_text(text: &str, columns: u16) -> String {
-    let sanitized: String = text
-        .chars()
-        .map(|ch| if ch.is_control() { ' ' } else { ch })
-        .collect();
+fn visible_spans(spans: &[StyledContent<String>], columns: u16) -> Vec<StyledContent<String>> {
+    // Segment the complete row so a combining sequence or ZWJ cluster split
+    // across style runs still clips as one glyph. Its first scalar owns style.
+    let mut text = String::new();
+    let mut styles = Vec::new();
+    for span in spans {
+        let start = text.len();
+        text.extend(
+            span.content()
+                .chars()
+                .map(|ch| if ch.is_control() { ' ' } else { ch }),
+        );
+        styles.push((start..text.len(), *span.style()));
+    }
     let mut remaining = usize::from(columns);
-    let mut result = String::new();
-    for grapheme in sanitized.graphemes(true) {
+    let mut result: Vec<(crossterm::style::ContentStyle, String)> = Vec::new();
+    for (offset, grapheme) in text.grapheme_indices(true) {
         let width = UnicodeWidthStr::width(grapheme);
         if width > remaining {
             break;
         }
-        // A leading combining mark could modify a cell outside this row's
-        // own text. Ignore zero-width clusters until a base has been written.
         if width == 0 && result.is_empty() {
             continue;
         }
-        result.push_str(grapheme);
+        let style = styles
+            .iter()
+            .find(|(range, _)| range.contains(&offset))
+            .unwrap()
+            .1;
+        if let Some((_, text)) = result.last_mut().filter(|(previous, _)| *previous == style) {
+            text.push_str(grapheme);
+        } else {
+            result.push((style, grapheme.to_owned()));
+        }
         remaining -= width;
     }
     result
+        .into_iter()
+        .map(|(style, text)| style.apply(text))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::style::{Attribute, ContentStyle, Stylize};
+
+    #[test]
+    fn span_boundaries_do_not_split_graphemes_or_force_repaint() {
+        let rows = [vec!["👩".to_owned().blue(), "\u{200d}💻x".to_owned().red()]];
+        let visible = visible_spans(&rows[0], 2);
+        assert_eq!(visible, vec!["👩‍💻".to_owned().blue()]);
+        let mut output = RetainedPresenter::new(Vec::new());
+        output.present_spans((3, 1), &rows).unwrap();
+        let start = output.get_ref().len();
+        assert_eq!(
+            output.present((3, 1), &["👩‍💻y".to_owned().blue()]).unwrap(),
+            0
+        );
+        assert_eq!(output.get_ref().len(), start);
+
+        let rows = [vec!["e".to_owned().blue(), "\u{301}".to_owned().red()]];
+        assert_eq!(
+            visible_spans(&rows[0], 1),
+            vec!["e\u{301}".to_owned().blue()]
+        );
+    }
+
+    #[test]
+    fn adjacent_styles_reset_reverse_bold_and_background_before_plain_text() {
+        let mut output = RetainedPresenter::new(Vec::new());
+        output
+            .present_spans(
+                (20, 1),
+                &[vec![
+                    "selected".to_owned().reverse().bold().on_blue(),
+                    ContentStyle::new().apply("plain".to_owned()),
+                ]],
+            )
+            .unwrap();
+        let bytes = String::from_utf8(output.into_inner()).unwrap();
+        assert!(bytes.contains("selected\x1b[0mplain"));
+        let visible = visible_spans(&["a".to_owned().reverse(), "b".to_owned().white()], 10);
+        assert!(visible[0].style().attributes.has(Attribute::Reverse));
+        assert!(!visible[1].style().attributes.has(Attribute::Reverse));
+    }
 }
