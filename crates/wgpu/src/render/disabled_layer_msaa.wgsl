@@ -50,7 +50,7 @@ struct ScissorOrigin {
     x: u32,
     y: u32,
     opacity: f32,
-    padding: f32,
+    rgb_quantization_scale: f32,
 };
 
 // #533 review round 4: the *raw*, still-multisampled layer attachment —
@@ -110,44 +110,63 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, cutoff);
 }
 
-// #533 review round 8: this file no longer shares `disabled_layer_1x.wgsl`'s
-// `composite_sample` (applying its 50%-sRGB group-opacity mix to one sample
-// at a time, before the hardware's own linear-space MSAA resolve) — see
-// `fs_composite_msaa`'s own doc below for why that was wrong, and what
-// replaces it. The 1x path can interpolate the two appearances directly.
-// Slope of the sRGB decoder between two encoded colors. For close endpoints
-// use the midpoint derivative to avoid subtracting nearly equal decoded values.
-fn decode_slope(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
-    let delta = b - a;
-    let midpoint = (a + b) * 0.5;
-    let derivative = select(
-        (2.4 / 1.055) * pow((midpoint + vec3<f32>(0.055)) / 1.055, vec3<f32>(1.4)),
-        vec3<f32>(1.0 / 12.92),
-        midpoint <= vec3<f32>(0.04045),
-    );
-    let distinct = abs(delta) > vec3<f32>(1e-4);
-    let safe_delta = select(vec3<f32>(1.0), delta, distinct);
-    return select(derivative, (srgb_to_linear(b) - srgb_to_linear(a)) / safe_delta, distinct);
+fn color_fraction(
+    numerator: vec3<f32>, denominator: vec3<f32>, fallback: vec3<f32>,
+) -> vec3<f32> {
+    let nonzero = denominator != vec3<f32>(0.0);
+    let safe_denominator = select(vec3<f32>(1.0), denominator, nonzero);
+    return clamp(select(fallback, numerator / safe_denominator, nonzero), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 fn composite_translucent(
-    backdrop: vec4<f32>, enabled: vec4<f32>,
-    resolved_backdrop: vec4<f32>, resolved_enabled: vec4<f32>, opacity: f32,
+    backdrop: vec4<f32>, enabled: vec4<f32>, sum_backdrop: vec4<f32>, sum_enabled: vec4<f32>,
+    sum_uncovered: vec3<f32>, sum_covered_at_output_alpha: vec4<f32>,
+    prior_backdrop: vec3<f32>, prior_at_output_alpha: vec4<f32>,
+    opacity: f32,
 ) -> vec4<f32> {
-    let b = linear_to_srgb(resolved_backdrop.rgb / resolved_backdrop.a);
-    let e = linear_to_srgb(resolved_enabled.rgb / resolved_enabled.a);
-    let backdrop_weight = (resolved_backdrop.a / resolved_enabled.a) * (1.0 - opacity);
-    let m = (b * backdrop_weight + e * opacity) / (backdrop_weight + opacity);
+    if (sum_backdrop.a == 0.0) {
+        return enabled * opacity;
+    }
 
-    // Decoding the sRGB mix scales each endpoint's weight by the slope
-    // measured from the opposite endpoint. Apply those same scales to this
-    // sample's own alpha-weighted contributions, then restore its real alpha.
-    // Keeping both weights avoids cancellation as either endpoint fades out.
-    let keep = (backdrop.a / enabled.a) * (1.0 - opacity) * decode_slope(m, e);
-    let add = opacity * decode_slope(b, m);
-    let straight = (backdrop.rgb / backdrop.a * keep + enabled.rgb / enabled.a * add) / (keep + add);
+    // Work in sums so the sample count cancels. Compute group opacity in
+    // premultiplied sRGB from the two resolved appearances, then subtract
+    // the linear RGB already supplied by untouched samples.
+    let b = linear_to_srgb(sum_backdrop.rgb / sum_backdrop.a) * sum_backdrop.a;
+    let e = linear_to_srgb(sum_enabled.rgb / sum_enabled.a) * sum_enabled.a;
+    let alpha_sum = mix(sum_backdrop.a, sum_enabled.a, opacity);
+    let covered_target = srgb_to_linear(mix(b, e, opacity) / alpha_sum) * alpha_sum - sum_uncovered;
+
+    // Find a shared RGB blend between the covered backdrop and enabled
+    // colors at the output alpha. The same factor distributes over the sum.
     let alpha = mix(backdrop.a, enabled.a, opacity);
-    return vec4<f32>(min(straight, vec3<f32>(1.0)) * alpha, alpha);
+    let enabled_rgb = enabled.rgb * (alpha / enabled.a);
+    let start = sum_backdrop.rgb - sum_uncovered;
+    let end = sum_covered_at_output_alpha.rgb;
+    let k = color_fraction(covered_target - start, end - start, vec3<f32>(opacity));
+    let rgb = mix(backdrop.rgb, enabled_rgb, k);
+    let rgb_sum = mix(start, end, k);
+
+    // If the target lies beyond those endpoints, use the remaining room
+    // toward black or premultiplied white. This also handles a target
+    // outside the range attainable with fixed uncovered samples and alpha.
+    let delta = covered_target - rgb_sum;
+    let brighten = delta > vec3<f32>(0.0);
+    let headroom = select(-rgb_sum, vec3<f32>(sum_covered_at_output_alpha.a) - rgb_sum, brighten);
+    let adjustment = color_fraction(delta, headroom, vec3<f32>(0.0));
+    let black = vec3<f32>(0.0);
+    let fitted = mix(rgb, select(black, vec3<f32>(alpha), brighten), adjustment);
+
+    // On linear UNORM8 the attachment rounds each sample before resolve.
+    // Round the running RGB sum in sample order so identical fractional
+    // samples share the rounding error instead of all rounding the same way.
+    let scale = composite_origin.rgb_quantization_scale;
+    if (scale > 0.0) {
+        let prior_rgb = mix(prior_backdrop, prior_at_output_alpha.rgb, k);
+        let prior_fitted = mix(prior_rgb, select(black, vec3<f32>(prior_at_output_alpha.a), brighten), adjustment);
+        let quantized = round((prior_fitted + fitted) * scale) - round(prior_fitted * scale);
+        return vec4<f32>(clamp(quantized, black, vec3<f32>(round(alpha * scale))) / scale, alpha);
+    }
+    return vec4<f32>(fitted, alpha);
 }
 
 // #533 review round 5: fills `backdrop_tex_ms` (scissor-local, one sample
@@ -297,10 +316,13 @@ fn fs_composite_msaa(
     }
     let this_backdrop = textureLoad(backdrop_tex_ms, coord - origin, i32(sample_index));
     let opacity = composite_origin.opacity;
-    if (this_backdrop.a == 0.0 || opacity == 0.0) {
-        return this_layer * opacity + this_backdrop;
+    if (opacity == 0.0) {
+        return this_backdrop;
     }
     let this_enabled = this_layer + this_backdrop * (1.0 - this_layer.a);
+    if (opacity == 1.0) {
+        return this_enabled;
+    }
 
     // Average every sample's own real backdrop/enabled-appearance pair —
     // not just this invocation's own `sample_index` — so `k` below is the
@@ -308,24 +330,40 @@ fn fs_composite_msaa(
     // (covered or not; only the covered ones ever write it).
     let sample_total = i32(textureNumSamples(layer_tex_ms));
     var sum_backdrop = vec4<f32>(0.0);
+    var sum_uncovered = vec3<f32>(0.0);
     var sum_enabled = vec4<f32>(0.0);
+    var sum_covered_at_output_alpha = vec4<f32>(0.0);
+    var prior_backdrop = vec3<f32>(0.0);
+    var prior_at_output_alpha = vec4<f32>(0.0);
     var opaque_backdrop = true;
     for (var s = 0; s < sample_total; s = s + 1) {
         let l = textureLoad(layer_tex_ms, coord, s);
         let b = textureLoad(backdrop_tex_ms, coord - origin, s);
         opaque_backdrop = opaque_backdrop && b.a >= 1.0;
+        let e = l + b * (1.0 - l.a);
         sum_backdrop += b;
-        sum_enabled += l + b * (1.0 - l.a);
+        sum_enabled += e;
+        if (l.a > 0.0) {
+            let alpha = mix(b.a, e.a, opacity);
+            let at_output_alpha = vec4<f32>(e.rgb * (alpha / e.a), alpha);
+            sum_covered_at_output_alpha += at_output_alpha;
+            if (s < i32(sample_index)) {
+                prior_backdrop += b.rgb;
+                prior_at_output_alpha += at_output_alpha;
+            }
+        } else {
+            sum_uncovered += b.rgb;
+        }
     }
-    let sample_total_f = f32(sample_total);
-    let backdrop = sum_backdrop / sample_total_f;
-    let enabled = sum_enabled / sample_total_f;
     if (!opaque_backdrop) {
-        return composite_translucent(this_backdrop, this_enabled, backdrop, enabled, opacity);
+        return composite_translucent(
+            this_backdrop, this_enabled, sum_backdrop, sum_enabled,
+            sum_uncovered, sum_covered_at_output_alpha, prior_backdrop, prior_at_output_alpha, opacity,
+        );
     }
 
-    let resolved_backdrop = backdrop.rgb;
-    let resolved_enabled = enabled.rgb;
+    let resolved_backdrop = sum_backdrop.rgb / f32(sample_total);
+    let resolved_enabled = sum_enabled.rgb / f32(sample_total);
     let css_target = srgb_to_linear(mix(
         linear_to_srgb(resolved_backdrop),
         linear_to_srgb(resolved_enabled),

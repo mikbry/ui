@@ -26,7 +26,7 @@ struct ScissorOrigin {
     x: u32,
     y: u32,
     opacity: f32,
-    _padding: f32,
+    rgb_quantization_scale: f32,
 }
 
 /// The MSAA backdrop snapshot's own scratch texture, grown (never shrunk)
@@ -594,7 +594,10 @@ impl DisabledLayerCompositor {
             x,
             y,
             opacity,
-            _padding: 0.0,
+            rgb_quantization_scale: match self.format {
+                wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm => 255.0,
+                _ => 0.0,
+            },
         };
 
         if self.sample_count <= 1 {
@@ -3422,6 +3425,76 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
                     assert_eq!(pixel, [0, pixel[3], 0, pixel[3]], "{samples}x");
                 }
             }
+        }
+
+        #[test]
+        fn translucent_msaa_layer_resolves_group_opacity_with_mixed_backdrop_alpha() {
+            const SIZE: u32 = 8;
+            const SAMPLES: u32 = 4;
+            let host = host(SIZE, SIZE);
+            let device = host.device();
+            let queue = host.queue();
+            let view = crate::render::create_msaa_color_view(device, SIZE, SIZE, SAMPLES)
+                .expect("multisampled draw target");
+            let scissor = (0, 0, SIZE, SIZE);
+            let mut compositor =
+                DisabledLayerCompositor::new(device, host.format(), SIZE, SIZE, SAMPLES);
+            compositor.ensure_layer_target(device);
+            compositor.ensure_backdrop_snapshot(device, scissor);
+
+            clear_view(device, queue, &view, wgpu::Color::BLACK);
+            draw_touching_only_samples_two_and_three(
+                device,
+                queue,
+                host.format(),
+                &view,
+                SAMPLES,
+                [0.0, 0.0, 0.0, 16.0 / 255.0],
+                true,
+            );
+            draw_touching_only_samples_two_and_three(
+                device,
+                queue,
+                host.format(),
+                compositor.layer_msaa_view().unwrap(),
+                SAMPLES,
+                [1.0; 4],
+                false,
+            );
+            let before = read_samples(&host, &view, SAMPLES, 1.0);
+            assert_eq!(
+                before,
+                [[0, 0, 0, 255], [0, 0, 0, 255], [0, 0, 0, 16], [0, 0, 0, 16]]
+            );
+
+            let mut encoder = device.create_command_encoder(&Default::default());
+            compositor.composite(device, &mut encoder, host.texture(), &view, scissor, 0.5);
+            queue.submit(Some(encoder.finish()));
+
+            let after = read_samples(&host, &view, SAMPLES, 1.0);
+            assert_eq!(after[..2], before[..2]);
+
+            // The resolved backdrop is black at alpha 271/510. The enabled
+            // appearance is linear half-gray at alpha 1. At half opacity,
+            // mix those endpoints in premultiplied sRGB, then decode and
+            // premultiply by the mixed alpha, 781/1020.
+            let resolved = resolve_and_read(device, queue, &view, host.format(), SIZE);
+
+            // Write the reference covered alpha directly. The 135.5/255
+            // sample and its resolve can land on different sides of a
+            // UNORM8 rounding tie on different backends.
+            draw_touching_only_samples_two_and_three(
+                device,
+                queue,
+                host.format(),
+                &view,
+                SAMPLES,
+                [0.0, 0.0, 0.0, 135.5 / 255.0],
+                true,
+            );
+            let reference_alpha = resolve_and_read(device, queue, &view, host.format(), SIZE)[3];
+            assert!([195, 196].contains(&reference_alpha), "{reference_alpha}");
+            assert_eq!(resolved, [38, 38, 38, reference_alpha]);
         }
 
         #[test]
