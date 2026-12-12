@@ -178,6 +178,22 @@ fn fallback_retries_the_entire_span_and_rejects_failed_shaped_outlines() {
         shape_latin_span(&system, "ffi", 23.0, &[broken]).unwrap_err(),
         ShapeError::NoUsableFace
     );
+    let broken_spec = LayoutSpec {
+        font_id: broken,
+        font_size_px: 23.0,
+        ..Default::default()
+    };
+    assert_eq!(
+        mikui_text::shaping::opentype::layout_latin_span(
+            &system,
+            "ffi",
+            &broken_spec,
+            None,
+            NonZeroUsize::new(1).unwrap()
+        )
+        .unwrap_err(),
+        mikui_text::shaping::opentype::LatinLayoutError::Shape(ShapeError::NoUsableFace)
+    );
     let retried = shape_latin_span(&system, "ffi", 23.0, &[broken, lato]).unwrap();
     assert_eq!(retried.clusters().len(), 1);
     assert_eq!(retried.clusters()[0].font_id, lato);
@@ -289,4 +305,195 @@ fn font_byte_cap_and_collection_index_bind_to_the_registered_face() {
     assert!(line.clusters().iter().all(|c| c.font_id == id));
     assert_eq!(line.clusters()[1].glyphs[0].glyph_id, 76);
     assert_eq!(line.clusters()[9].glyphs.len(), 2);
+}
+
+#[test]
+fn guarded_retained_layout_matches_independent_geometry_at_every_run_cap() {
+    use mikui_text::shaping::opentype::layout_latin_span;
+    for &(data, expected) in FONTS {
+        let mut system = CompositeTextSystem::new();
+        let id = system.register_sfnt_face(Arc::from(data), 0).unwrap();
+        let oracle = ttf_parser::Face::parse(data, 0).unwrap();
+        let rows: Vec<Vec<i32>> = expected
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| l.split_whitespace().map(|n| n.parse().unwrap()).collect())
+            .collect();
+        let original = system.font_registry_revision();
+        for size in [11.0, 23.0, 62.5] {
+            let spec = LayoutSpec {
+                font_id: id,
+                font_size_px: size,
+                line_height_px: 80.0,
+                ..Default::default()
+            };
+            let legacy = system.layout(SOURCE, &spec, None);
+            let scale = size / f32::from(oracle.units_per_em());
+            let hhea = oracle.tables().hhea;
+            let ascent = f32::from(hhea.ascender) * scale;
+            let descent = -f32::from(hhea.descender) * scale;
+            let baseline = ascent + (80.0 - ascent - descent) / 2.0;
+            for cap in 1..=15 {
+                let bridge = layout_latin_span(
+                    &system,
+                    SOURCE,
+                    &spec,
+                    None,
+                    NonZeroUsize::new(cap).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(bridge.source(), SOURCE);
+                assert_eq!(bridge.source_ranges()[1], (2..5, 1..4)); // ffi
+                assert_eq!(bridge.source_ranges()[9], (16..20, 14..16)); // raised mark
+                assert_eq!(bridge.source_ranges()[11], (21..24, 17..19)); // normalization
+                let measured = bridge.measured();
+                assert_eq!(measured.lines.len(), 1);
+                assert_eq!(measured.runs.len(), 13_usize.div_ceil(cap));
+                near(
+                    measured.logical_width_px,
+                    rows.iter().map(|r| r[2] as f32 * scale).sum(),
+                );
+                near(measured.lines[0].baseline_px, baseline);
+                near(measured.lines[0].ascent_px, ascent);
+                near(measured.lines[0].descent_px, descent);
+                let mut pen = 0;
+                let glyphs: Vec<_> = measured
+                    .runs
+                    .iter()
+                    .flat_map(|r| r.glyphs.iter().map(move |g| (r, g)))
+                    .collect();
+                assert_eq!(glyphs.len(), rows.len());
+                for ((run, glyph), row) in glyphs.iter().zip(&rows) {
+                    assert_eq!(glyph.glyph_id, row[0] as u32);
+                    let byte = row[1] as usize;
+                    assert_eq!(glyph.cluster as usize, SOURCE[..byte].chars().count());
+                    near(run.origin_x_px + glyph.x_px, pen as f32 * scale);
+                    near(glyph.x_advance_px, row[2] as f32 * scale);
+                    near(glyph.x_offset_px, row[4] as f32 * scale);
+                    near(glyph.y_offset_px, row[5] as f32 * scale);
+                    near(glyph.y_px, 0.0);
+                    pen += row[2];
+                }
+                assert_ne!(measured.runs, legacy);
+            }
+            assert_eq!(system.layout(SOURCE, &spec, None), legacy);
+        }
+        assert_eq!(system.font_registry_revision(), original);
+    }
+}
+
+#[test]
+fn guarded_layout_rejects_all_wrapping_and_style_assumptions() {
+    use mikui_text::shaping::opentype::{layout_latin_span, LatinLayoutError};
+    use mikui_text::{HintingMode, TextAlign};
+    let mut system = CompositeTextSystem::new();
+    let id = system.register_sfnt_face(Arc::from(FONTS[0].0), 0).unwrap();
+    let spec = LayoutSpec {
+        font_id: id,
+        font_size_px: 23.0,
+        ..Default::default()
+    };
+    let cap = NonZeroUsize::new(2).unwrap();
+    for width in [0.0, 1.0, 10000.0, f32::NAN, f32::INFINITY] {
+        assert_eq!(
+            layout_latin_span(&system, SOURCE, &spec, Some(width), cap).unwrap_err(),
+            LatinLayoutError::Wrapping
+        );
+    }
+    for spec in [
+        LayoutSpec {
+            max_lines: Some(1),
+            ..spec.clone()
+        },
+        LayoutSpec {
+            max_lines: Some(0),
+            ..spec.clone()
+        },
+    ] {
+        assert_eq!(
+            layout_latin_span(&system, SOURCE, &spec, None, cap).unwrap_err(),
+            LatinLayoutError::Wrapping
+        );
+    }
+    for spec in [
+        LayoutSpec {
+            align: TextAlign::Center,
+            ..spec.clone()
+        },
+        LayoutSpec {
+            hinting: HintingMode::Normal,
+            ..spec.clone()
+        },
+        LayoutSpec {
+            font_generation: 1,
+            ..spec.clone()
+        },
+        LayoutSpec {
+            synthesis_flags: 1,
+            ..spec.clone()
+        },
+        LayoutSpec {
+            line_height_px: f32::NAN,
+            ..spec.clone()
+        },
+        LayoutSpec {
+            line_height_px: 0.0,
+            ..spec.clone()
+        },
+        LayoutSpec {
+            variations: mikui_text::VariationSettings::new([mikui_text::VariationAxis {
+                tag: mikui_text::OpenTypeTag::new(*b"wght"),
+                value: mikui_text::Fixed16_16::from_f32(400.0).unwrap(),
+            }])
+            .unwrap(),
+            ..spec.clone()
+        },
+    ] {
+        assert_eq!(
+            layout_latin_span(&system, SOURCE, &spec, None, cap).unwrap_err(),
+            LatinLayoutError::Spec
+        );
+    }
+    for source in ["aאבz", "aΩ", "a\nb", "a\tb", "\u{301}a"] {
+        assert_eq!(
+            layout_latin_span(&system, source, &spec, None, cap).unwrap_err(),
+            LatinLayoutError::Shape(ShapeError::UnsupportedSource)
+        );
+    }
+    assert_eq!(
+        layout_latin_span(&system, "", &spec, None, cap).unwrap_err(),
+        LatinLayoutError::Geometry
+    );
+    let bitmap = LayoutSpec::default();
+    assert_eq!(
+        layout_latin_span(&system, SOURCE, &bitmap, None, cap).unwrap_err(),
+        LatinLayoutError::Shape(ShapeError::NoUsableFace)
+    );
+    // Explicit whole-request degradation is still available.
+    assert!(system
+        .layout(SOURCE, &bitmap, None)
+        .iter()
+        .all(|r| r.font_id == FontId::BITMAP));
+
+    // A font can shape successfully while advertising invalid line metrics.
+    // Reject those metrics instead of borrowing another provider's geometry.
+    let data = FONTS[0].0;
+    let parsed = ttf_parser::Face::parse(data, 0).unwrap();
+    let hhea = parsed
+        .raw_face()
+        .table(ttf_parser::Tag::from_bytes(b"hhea"))
+        .unwrap();
+    let start = hhea.as_ptr() as usize - data.as_ptr() as usize;
+    let mut damaged = data.to_vec();
+    damaged[start + 4..start + 6].copy_from_slice(&(-1_i16).to_be_bytes());
+    let invalid = system.register_sfnt_face(damaged.into(), 0).unwrap();
+    let spec = LayoutSpec {
+        font_id: invalid,
+        ..spec
+    };
+    assert!(shape_latin_span(&system, SOURCE, spec.font_size_px, &[invalid]).is_ok());
+    assert_eq!(
+        layout_latin_span(&system, SOURCE, &spec, None, cap).unwrap_err(),
+        LatinLayoutError::Geometry
+    );
 }
