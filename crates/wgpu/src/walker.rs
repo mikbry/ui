@@ -3615,7 +3615,17 @@ fn render_text_field(
     // #351: the caret itself additionally blinks on top of `focused` — the
     // chrome (`style`, from `focused` above) stays steady regardless of
     // blink phase, matching a real `<input>` whose border doesn't flicker.
-    let show_caret = focused && ctx.caret_visible;
+    //
+    // #317 review round 9 (P2): an IME composing with its own cursor
+    // hidden (`winit::event::Ime::Preedit`'s own doc: `Preedit(text,
+    // None)` means "the cursor should be hidden") must suppress the
+    // caret entirely, not just let it keep blinking through its normal
+    // phase — `state` is `composing_state.clone()` whenever this really
+    // is a live, matching composition (the match arm above), so this
+    // reads the exact flag `WgpuApp::apply_focused_text_field_ime`'s own
+    // `Ime::Preedit` arm just recorded, not a fresh, always-`false`
+    // default.
+    let show_caret = focused && ctx.caret_visible && !state.composing_cursor_hidden();
     let text_rect = crate::components::text_field_editable(
         ctx.scene,
         rect,

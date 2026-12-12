@@ -317,117 +317,84 @@ pub struct WgpuApp {
     /// the real `set_ime_allowed(true)` call the new window still needs.
     #[cfg(not(target_arch = "wasm32"))]
     ime_allowed: bool,
-    /// Set (really: extended) whenever this app proactively cancels a
-    /// composition itself — a same-field click mid-composition
-    /// ([`WgpuApp::cancel_ime_composition_and_reset_native_session`]),
-    /// or a stranded composition left behind by a focus change
-    /// ([`WgpuApp::resolve_ime_on_focus_change`], #317 review round 4,
-    /// P2) — right after forcing the OS to drop that session. While the
-    /// deadline is in the future, [`WgpuApp::apply_focused_text_field_ime`]
-    /// drops any `Ime::Preedit`/`Ime::Commit` outright instead of
-    /// applying it, so a session the OS hadn't fully torn down yet by
-    /// the time this app moved on can't still deliver one more event
-    /// from it — a `Preedit` that would start an unwanted new
-    /// composition wherever the caret is now, or a `Commit` that would
-    /// insert stale text there. On a focus change specifically,
-    /// "wherever the caret is now" is a *different field* than the one
-    /// that was actually composing, which is the sharper version of the
-    /// same bug: a stale commit from the old field's cancelled session
-    /// would otherwise land in the newly-focused one instead.
+    /// The `TextField` [`WgpuApp::resolve_ime_on_focus_change`] or
+    /// [`WgpuApp::cancel_ime_composition_and_reset_native_session`] wants
+    /// IME re-enabled for, as soon as this app's own `disable()` call —
+    /// already issued, synchronously, the moment this was set — has had
+    /// one full event-loop iteration to actually reach the compositor.
+    /// `None` whenever no re-enable is outstanding.
     ///
-    /// **Time-bounded, not event-cleared (#317 review round 7, P2;
-    /// supersedes round 6's design).** Round 6 tried to clear this from
-    /// the event stream itself — an empty `Preedit` dropped but left it
-    /// up, a non-empty `Preedit` cleared it outright (reasoning: nothing
-    /// this app's own reset could produce carries real composed text,
-    /// so a non-empty `Preedit` "can only be" a genuinely new
-    /// composition), a `Commit` dropped it *and* cleared it. That
-    /// content-based rule is false: winit's own Wayland `TextInputEvent::
-    /// Done` handler (pinned 0.30.13 source,
-    /// `platform_impl/linux/wayland/seat/text_input/mod.rs`) can emit a
-    /// *bare*, non-empty `Preedit` — no empty one first, no `Commit` —
-    /// whenever the compositor's pending state at `Done` time was "a
-    /// preedit update, nothing committed yet." Nothing distinguishes
-    /// that shape from a genuinely new composition's first character at
-    /// the event level; it is exactly what a *stale*, already-cancelled
-    /// session's own leftover preedit activity looks like too, if the
-    /// compositor had already queued it before processing this app's
-    /// `disable()`/`commit()` request. Round 6's rule would wrongly
-    /// treat that stale, non-empty `Preedit` as proof of a new
-    /// composition, clear the guard, and let the stale session's
-    /// following `Commit` through unguarded — landing in whatever field
-    /// is now focused. `Done { .. }` discards the only thing that
-    /// actually ties a sequence of text-input events to one session
-    /// (the protocol's own serial), so no event-content rule can ever
-    /// close this reliably; bounding the guard by wall-clock time
-    /// instead, long enough for a compositor/IME round-trip but short
-    /// enough that genuine typing isn't affected, is what round 7
-    /// settled on (see [`WgpuApp::IME_STALE_GUARD_WINDOW`]).
+    /// **Supersedes rounds 7/8's time-bounded `ime_stale_guard_until`
+    /// entirely (#317 review round 9, P2).** Round 9's own finding 1
+    /// pointed out that *any* filter applied to events arriving after
+    /// B's IME is already re-enabled — content-based (round 6), a fixed
+    /// window (round 7), a narrower window (round 8) — inherits the same
+    /// two failures: it either drops B's own fresh input (inside the
+    /// window) or lets A's stale tail through (past the deadline,
+    /// worsened by a render stall that delays this app's own processing
+    /// without pausing the OS's). Every version was a guess about how
+    /// long A's stale tail might take, raced against the same wall
+    /// clock B's genuinely fresh input runs on — there is no guess that
+    /// doesn't trade one failure for the other.
     ///
-    /// Never released early by *any* event — not `Ime::Enabled`/
-    /// `Ime::Disabled` (round 6 already established those are winit's
-    /// own synchronous local echo of this app's own calls, not a real
-    /// OS acknowledgement — see the pinned source above), not an empty
-    /// `Preedit`, not a non-empty one, not even a `Commit`: every one of
-    /// those is dropped outright while the deadline is still ahead, and
-    /// none of them moves the deadline closer. Only expiry clears it.
-    /// Extending (never shortening) the deadline on every cancellation —
-    /// `max(existing, now + window)`, round 5's "never clear an
-    /// already-pending reset" invariant, preserved here as "never pull
-    /// the deadline backward" — keeps a second cancellation arriving
-    /// before the first one's window closes from narrowing the
-    /// protection instead of widening it.
+    /// **The actual fix is not a better guess, it's not needing one.**
+    /// `winit::event::Ime`'s own doc is explicit: "After receiving
+    /// [`Ime::Disabled`] you won't get any more [`Ime::Preedit`] or
+    /// [`Ime::Commit`] events until the next [`Ime::Enabled`]." So long
+    /// as `WgpuApp::ime_allowed` is `false`, any `Preedit`/`Commit` this
+    /// app still receives is — by that contract — provably stale, not a
+    /// guess bounded by a clock (see the drop check at the top of
+    /// [`WgpuApp::apply_focused_text_field_ime`]). The fix, then, is to
+    /// make that `false` window span long enough for the stale tail to
+    /// actually drain: disable *now*, synchronously, same as every round
+    /// before this one, but defer the matching re-enable to a *later*
+    /// tick instead of issuing it in the same breath. This is what
+    /// `ime_pending_enable` (this field) and [`WgpuApp::ime_enable_armed`]
+    /// exist to track — see [`WgpuApp::arm_ime_enable`]'s own doc for the
+    /// exact two-tick mechanics and why one tick alone isn't enough.
     ///
-    /// Two irreducible residuals follow directly from bounding this by
-    /// time instead of by content, both accepted and both exercised by
-    /// a dedicated test: (1) a stale event slower than the window still
-    /// gets through once the deadline passes — unavoidable without a
-    /// session identifier winit doesn't expose; (2) a fresh, legitimate
-    /// `Commit` arriving *inside* the window (the user's very next
-    /// keystroke, landing before a prior cancellation's guard has
-    /// expired) is dropped rather than applied — the same bounded cost
-    /// round 6 already accepted for "a bare commit with no preceding
-    /// preedit," now generalized to the whole window instead of to one
-    /// straggler. This is an API limitation (winit/Wayland expose no
-    /// way to correlate events to a text-input session), not an
-    /// oversight, and is documented rather than chased further.
+    /// **Why this actually satisfies round 9's complaint, not just round
+    /// 8's.** While `ime_allowed` is `false`, B cannot possibly have
+    /// fresh IME input yet — winit's own contract above says so, and
+    /// B's `KeyboardInput` events (ordinary, non-IME keystrokes) are
+    /// unaffected and still reach
+    /// [`WgpuApp::apply_focused_text_field_key`] the whole time — so
+    /// nothing legitimate is ever dropped. And because the deferred
+    /// re-enable rides the event loop's own tick boundaries rather than
+    /// a wall clock, a render stall delays *both* halves of the race in
+    /// lockstep (the compositor dispatch that could deliver a stale tail
+    /// *and* this app's own re-enable), instead of only letting more
+    /// real time pass for the stale side while the clock-based guard's
+    /// deadline kept ticking regardless.
     ///
-    /// **Review round 8 (P2), finding 1, asked for "a way to distinguish
-    /// sessions that does not depend on elapsed time" — considered and
-    /// rejected, not overlooked.** Two time-free alternatives were
-    /// worked through and both fail worse than the above:
-    /// *Event-count-based* (consume a fixed budget of N events after
-    /// each cancellation, no clock involved) has no decay path at all —
-    /// most cancellations have *no* stale tail in flight to consume the
-    /// budget, so an un-consumed budget would sit there and silently eat
-    /// into the next, completely unrelated composition's own first N
-    /// events, arbitrarily far in the future, which is strictly worse
-    /// than a self-healing window. *Tick-count-based* (decay on the next
-    /// `on_about_to_wait_tick` instead of a clock) does self-heal, but a
-    /// click immediately followed by typing — residual 2's own exact
-    /// repro — happens *within the same event batch*, before any tick
-    /// runs at all, so it drops the fresh input exactly as often as a
-    /// short time window does; it is the same tradeoff wearing a
-    /// different unit, not a different tradeoff. Both were rejected in
-    /// favor of keeping the clock-based design and narrowing
-    /// [`WgpuApp::IME_STALE_GUARD_WINDOW`] instead, which actually
-    /// reduces residual 2's real-world frequency rather than relabeling
-    /// it. No mechanism available through winit's public `Ime` API
-    /// closes either residual to zero; only an upstream winit change
-    /// exposing the Wayland protocol's own per-session serial would.
+    /// **One residual remains, and is precisely a protocol-level one,
+    /// not an app-processing-time one.** winit's Wayland backend
+    /// (pinned 0.30.13 source,
+    /// `platform_impl/linux/wayland/seat/text_input/mod.rs`,
+    /// `TextInputEvent::Done`'s handler) translates the compositor's
+    /// pending preedit/commit state into public `Ime` events
+    /// unconditionally — it does not itself check
+    /// `WindowState::ime_allowed()` first. The `text-input-v3` protocol's
+    /// own `done` spec permits applying a pending state even when its
+    /// serial doesn't match the input method's most recent request, so a
+    /// commit A's input method issues in response to this app's
+    /// `disable()` can, in principle, still race the eventual `enable()`
+    /// *at the compositor*, landing after this app has already
+    /// re-enabled for B. This is a real gap in winit's Wayland
+    /// implementation against its own `Ime` doc, not a tunable this app
+    /// controls — there is no local wall-clock number that closes it,
+    /// and none is claimed to. What the two-tick design removes is the
+    /// *other* failure (dropping B's own fresh input), which is the one
+    /// actually caused by this app's own processing time, not the
+    /// compositor's.
     #[cfg(not(target_arch = "wasm32"))]
-    ime_stale_guard_until: Option<std::time::Instant>,
-    /// How far into the future [`WgpuApp::extend_ime_stale_guard`] pushes
-    /// [`WgpuApp::ime_stale_guard_until`] on each cancellation (#317
-    /// review round 7, P2). Defaults to
-    /// [`WgpuApp::IME_STALE_GUARD_WINDOW`]; a field rather than a bare
-    /// constant solely so tests can widen it past whatever a slow,
-    /// loaded CI runner might actually take between the cancelling call
-    /// and the assertion that a stale event inside the window is still
-    /// dropped — never shortened, and never read anywhere outside
-    /// `extend_ime_stale_guard` itself.
+    ime_pending_enable: Option<NodeId>,
+    /// `ime_pending_enable`'s target, one tick after it was set (#317
+    /// review round 9, P2) — see [`WgpuApp::arm_ime_enable`]'s own doc
+    /// for why resolving this is deferred by a further tick rather than
+    /// acted on immediately.
     #[cfg(not(target_arch = "wasm32"))]
-    ime_stale_guard_window: std::time::Duration,
+    ime_enable_armed: Option<NodeId>,
     /// The focused `TextField` an in-progress `winit::event::Ime`
     /// composition is actually being applied to, plus the exact
     /// [`crate::text_edit::TextEditState`] (composing range included)
@@ -1021,9 +988,9 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             ime_allowed: false,
             #[cfg(not(target_arch = "wasm32"))]
-            ime_stale_guard_until: None,
+            ime_pending_enable: None,
             #[cfg(not(target_arch = "wasm32"))]
-            ime_stale_guard_window: Self::IME_STALE_GUARD_WINDOW,
+            ime_enable_armed: None,
             #[cfg(not(target_arch = "wasm32"))]
             ime_composing: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -4391,13 +4358,16 @@ impl WgpuApp {
         // see `WgpuApp::resolve_ime_for_current_tree_focus`'s own doc
         // for why every other way focus can change needed this too.
         self.resolve_ime_for_current_tree_focus();
-        // #317 review round 7 (P2): see `ime_stale_guard_until`'s own
-        // doc for why this is a time window now, not an event-content
-        // rule — every `Preedit`/`Commit` is dropped outright while the
-        // deadline is still ahead, with no event, including this one,
-        // ever moving it closer. `Enabled`/`Disabled` fall through
-        // unaffected; they never carried text to begin with.
-        if self.ime_stale_guard_active() && matches!(ime, Ime::Preedit(_, _) | Ime::Commit(_)) {
+        // #317 review round 9 (P2): gate on `ime_allowed` itself, not a
+        // guessed time window (see `ime_pending_enable`'s own doc for
+        // why rounds 7/8's clock-based guard was replaced outright).
+        // `winit::event::Ime`'s own doc: no `Preedit`/`Commit` follows a
+        // `Disabled` until the next real `Enabled` — so while this app
+        // hasn't (yet) told winit to re-enable, any `Preedit`/`Commit`
+        // still arriving is provably stale by that contract, not by a
+        // guess. `Enabled`/`Disabled` fall through unaffected; they
+        // never carried text to begin with.
+        if !self.ime_allowed && matches!(ime, Ime::Preedit(_, _) | Ime::Commit(_)) {
             return false;
         }
         let stored_node = self.ime_composing.as_ref().map(|(node, _)| *node);
@@ -4441,12 +4411,13 @@ impl WgpuApp {
 
         match ime {
             Ime::Enabled => {
-                // #317 review round 6/7 (P2): never touches
-                // `ime_stale_guard_until` — see the field's own doc for
-                // why a real `Ime::Enabled` is not actually an
-                // acknowledgement of anything this app asked for, and
-                // why the guard is bounded by time rather than by any
-                // event (this one included).
+                // #317 review round 6/7/9 (P2): never touches
+                // `ime_pending_enable`/`ime_enable_armed` — a real
+                // `Ime::Enabled` is winit's own local echo of whatever
+                // this app's own `sync_ime_allowed(true)` call just
+                // requested (`WgpuApp::arm_ime_enable`'s own doc), not
+                // an independent signal this app still needs to react
+                // to here.
                 //
                 // Still clears `ime_native_disabled`, which tracks
                 // something real and distinct: on Wayland, this is also
@@ -4475,8 +4446,9 @@ impl WgpuApp {
                 false
             }
             Ime::Disabled => {
-                // #317 review round 6/7 (P2): never touches
-                // `ime_stale_guard_until` — see the field's own doc.
+                // #317 review round 6/7/9 (P2): never touches
+                // `ime_pending_enable`/`ime_enable_armed` — see
+                // `WgpuApp::arm_ime_enable`'s own doc.
                 //
                 // Tracks something real and distinct: a genuine native
                 // IME detachment, set here (and only here — never by
@@ -4563,7 +4535,22 @@ impl WgpuApp {
                     self.restart_caret_blink();
                     return true;
                 }
-                state.set_composing(&text, cursor_range.map(|(_, end)| end));
+                // #317 review round 9 (P2), finding 2: winit's own doc on
+                // `Ime::Preedit`'s cursor field — "When it's `None`, the
+                // cursor should be hidden" — a signal `cursor_range.map(
+                // |(_, end)| end)` alone collapses indistinguishably into
+                // the exact same `None` this function's *position*
+                // parameter already uses to mean "no explicit position,
+                // default to the end," losing the hidden request
+                // entirely. Passed through explicitly here instead, as
+                // its own parameter, so `TextEditState::composing_cursor_hidden`
+                // (and from there, `WgpuApp::render_text_field`'s own
+                // `show_caret` computation) can act on it.
+                state.set_composing(
+                    &text,
+                    cursor_range.map(|(_, end)| end),
+                    cursor_range.is_none(),
+                );
                 core.borrow_mut().tree_mut().set_text_field_value(
                     id,
                     state.text(),
@@ -5079,7 +5066,8 @@ impl ApplicationHandler for WgpuApp {
         // the real `set_ime_allowed(true)` call this new window still
         // needs the first time a `TextField` is focused.
         self.ime_allowed = false;
-        self.ime_stale_guard_until = None;
+        self.ime_pending_enable = None;
+        self.ime_enable_armed = None;
         self.ime_composing = None;
         self.ime_focused_node = None;
         self.ime_cursor_area = None;
@@ -5636,6 +5624,12 @@ impl WgpuApp {
         // click/Tab/Escape handlers don't cover — where it's a no-op
         // whenever one of those synchronous calls already resolved it.
         let focused_node = self.resolve_ime_for_current_tree_focus();
+        // #317 review round 9 (P2): advance the deferred-enable split
+        // exactly once per tick — see `WgpuApp::arm_ime_enable`'s own
+        // doc for why this is what actually keeps `disable()` and
+        // `enable()` in two separate event-loop iterations rather than
+        // the same one.
+        self.advance_ime_enable();
         if focused_node.is_some() {
             self.update_ime_cursor_area();
         }
@@ -5696,54 +5690,72 @@ impl WgpuApp {
         }
     }
 
-    /// How long [`WgpuApp::ime_stale_guard_until`] stays active past each
-    /// cancellation (#317 review round 7, P2; narrowed round 8, P2) —
-    /// long enough to cover a real compositor/IME round-trip over a
-    /// *local* IPC transport (the stale event this guard exists to
-    /// catch has to travel compositor → IME → compositor → this app, all
-    /// on the same machine — Wayland's socket, not a network hop), short
-    /// enough that it is rarely, if ever, still ahead of a human's next
-    /// keystroke. Round 7 picked 100ms deliberately against the
-    /// round-trip, not against typing speed, but 100ms is also well
-    /// within a fast typist's inter-keystroke interval — exactly the
-    /// case review round 8 (P2), finding 1 reported ("commit fresh text
-    /// in B before the deadline" gets dropped). Narrowed to 32ms (two
-    /// frames at 60Hz) — several times a same-machine Unix-domain-socket
-    /// round-trip, comfortably below most real keystroke timing. This
-    /// does not, and cannot, eliminate either residual window's own doc
-    /// documents (no event this app receives carries a session
-    /// identifier to disambiguate by), only shrinks how often the
-    /// narrower one — a fresh, legitimate input getting dropped — is
-    /// actually hit in practice. Adjust with evidence, not intuition, if
-    /// a real compositor turns out to need longer.
+    /// Arm a deferred IME re-enable for `target` (#317 review round 9,
+    /// P2) — called from [`WgpuApp::resolve_ime_on_focus_change`] (a
+    /// field-to-field focus change) and
+    /// [`WgpuApp::cancel_ime_composition_and_reset_native_session`] (a
+    /// same-field cancel), always immediately after their own
+    /// `sync_ime_allowed(false)` call, never on its own.
+    ///
+    /// Always starts over at [`WgpuApp::ime_pending_enable`] — never
+    /// promotes straight to [`WgpuApp::ime_enable_armed`] — and always
+    /// clears any already-armed target outright, whether or not it
+    /// matches `target`. A second disable/re-arm arriving before an
+    /// earlier one's re-enable has actually fired (focus moving again,
+    /// A → B → C, before B's own re-enable ever ran) must restart the
+    /// two-tick wait fresh for the newest target, exactly the way
+    /// `sync_ime_allowed(false)` itself is already a no-op on the second
+    /// call (`ime_allowed` was already `false`) — discarding B's
+    /// now-irrelevant armed re-enable here keeps that no-op from
+    /// accidentally reaching all the way through and enabling for a
+    /// target nothing still cares about.
+    ///
+    /// **Why two ticks, not one, between `disable()` and `enable()`.**
+    /// Pinned winit 0.30.13's Wayland event loop
+    /// (`platform_impl/linux/wayland/event_loop/mod.rs`) flushes queued
+    /// outgoing requests (this app's `disable()`/`enable()` calls
+    /// included) once, at the very top of each
+    /// `poll_events_with_timeout` iteration — *before* that iteration's
+    /// own dispatch, and therefore before its own `AboutToWait` (this
+    /// app's `WgpuApp::on_about_to_wait_tick`) ever runs. A `disable()`
+    /// issued during iteration *N*'s event delivery, paired with an
+    /// `enable()` issued during iteration *N*'s own `AboutToWait` (i.e.
+    /// resolved on the very next tick), would still be sitting in the
+    /// same outgoing queue when iteration *N+1*'s flush fires — both
+    /// requests reach the compositor back to back, with no intervening
+    /// dispatch at all, which is exactly today's immediate off/on cycle
+    /// wearing a different shape. Deferring the actual `enable()` one
+    /// tick further — promote to [`WgpuApp::ime_enable_armed`] on the
+    /// first `on_about_to_wait_tick` after this call, then only resolve
+    /// *that* into a real `sync_ime_allowed(true)` on the tick after —
+    /// guarantees `disable()` is flushed and at least one full
+    /// dispatch cycle has run (iteration *N+1*'s own dispatch, where a
+    /// stale tail would actually be delivered and dropped, per
+    /// [`WgpuApp::ime_pending_enable`]'s own doc) before `enable()` is
+    /// ever queued at all.
     #[cfg(not(target_arch = "wasm32"))]
-    const IME_STALE_GUARD_WINDOW: std::time::Duration = std::time::Duration::from_millis(32);
-
-    /// Whether [`WgpuApp::ime_stale_guard_until`]'s deadline is still
-    /// ahead of now (#317 review round 7, P2) — the single place that
-    /// reads the field, so [`WgpuApp::apply_focused_text_field_ime`]
-    /// never compares the `Instant` itself.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn ime_stale_guard_active(&self) -> bool {
-        self.ime_stale_guard_until
-            .is_some_and(|deadline| std::time::Instant::now() < deadline)
+    fn arm_ime_enable(&mut self, target: Option<NodeId>) {
+        self.ime_pending_enable = target;
+        self.ime_enable_armed = None;
     }
 
-    /// Push [`WgpuApp::ime_stale_guard_until`] out to at least
-    /// `now + `[`WgpuApp::ime_stale_guard_window`] (#317 review round 7,
-    /// P2) — `max`, never a plain assignment, so a second cancellation
-    /// arriving before an earlier one's window has closed only ever
-    /// widens the protection, exactly the "never take away a reason to
-    /// keep dropping" invariant [`WgpuApp::resolve_ime_on_focus_change`]'s
-    /// own doc already established in round 5, just expressed on a
-    /// deadline instead of a bool.
+    /// Advance the deferred-enable state by exactly one tick (#317
+    /// review round 9, P2) — called once per
+    /// [`WgpuApp::on_about_to_wait_tick`], resolving
+    /// [`WgpuApp::ime_enable_armed`] into a real `sync_ime_allowed(true)`
+    /// call *before* promoting a freshly-set
+    /// [`WgpuApp::ime_pending_enable`] into `ime_enable_armed` for the
+    /// *next* tick to resolve — never both in the same call, which is
+    /// what gives [`WgpuApp::arm_ime_enable`]'s two-tick wait its actual
+    /// two ticks rather than collapsing back to one.
     #[cfg(not(target_arch = "wasm32"))]
-    fn extend_ime_stale_guard(&mut self) {
-        let deadline = std::time::Instant::now() + self.ime_stale_guard_window;
-        self.ime_stale_guard_until = Some(match self.ime_stale_guard_until {
-            Some(existing) => existing.max(deadline),
-            None => deadline,
-        });
+    fn advance_ime_enable(&mut self) {
+        if self.ime_enable_armed.take().is_some() {
+            self.sync_ime_allowed(true);
+        }
+        if let Some(target) = self.ime_pending_enable.take() {
+            self.ime_enable_armed = Some(target);
+        }
     }
 
     /// Check whether `AppTree::focused_text_field` has actually changed
@@ -5842,12 +5854,30 @@ impl WgpuApp {
     /// **Force winit to drop its own marked text on a field-to-field
     /// change.** [`WgpuApp::sync_ime_allowed`]'s diff-check is exactly
     /// why that same `Some(A) -> Some(B)` transition needs a push here at
-    /// all: toggling allowed off then back on (a real no-op from this
-    /// app's own perspective — both calls change `self.ime_allowed`, so
-    /// neither is skipped) is what makes the OS IME actually treat B as a
-    /// fresh input instead of carrying over whatever marked-text state it
+    /// all: toggling allowed off, then re-enabling later via
+    /// [`WgpuApp::arm_ime_enable`] (a real no-op from this app's own
+    /// perspective — both calls change `self.ime_allowed`, so neither is
+    /// skipped), is what makes the OS IME actually treat B as a fresh
+    /// input instead of carrying over whatever marked-text state it
     /// still had cached for A. `new_focused.is_none()` instead turns IME
-    /// off outright, the same as before this method existed.
+    /// off outright, the same as before this method existed — there is
+    /// no field left to re-enable for.
+    ///
+    /// **Arms the deferred re-enable whenever focus actually moves *away*
+    /// from a field that had IME allowed (#317 review round 8, P2,
+    /// finding 2) — `self.ime_focused_node` is still the *old* value
+    /// here** (the caller, [`WgpuApp::resolve_ime_for_current_tree_focus`],
+    /// only overwrites it after this call returns) — never gated on
+    /// whether [`WgpuApp::ime_composing`] was populated. A commit-only
+    /// input method can deliver a native session's entire output as a
+    /// bare `Ime::Commit`, with no visible, non-empty `Ime::Preedit` ever
+    /// arriving first — that session never populates `ime_composing` at
+    /// all, so gating the re-enable on it being populated would miss
+    /// that session's own trailing empty-`Preedit`/`Commit` pair
+    /// entirely. Since any real `TextField` focus brings `ime_allowed`
+    /// with it regardless of whether it's visibly composing, *any* field
+    /// that was focused a moment ago could have had a native session
+    /// live, so arming must key off that focus having existed at all.
     #[cfg(not(target_arch = "wasm32"))]
     fn resolve_ime_on_focus_change(&mut self, new_focused: Option<NodeId>) {
         // Cancels through `WgpuApp::cancel_composing_in_tree` directly,
@@ -5862,36 +5892,27 @@ impl WgpuApp {
             }
         }
         match new_focused {
-            Some(_) => {
+            Some(target) if self.ime_focused_node.is_some() => {
+                // A -> B: disable right away, but defer the matching
+                // re-enable — see `WgpuApp::arm_ime_enable`'s own doc
+                // for why "later", not "now", is the entire fix.
                 self.sync_ime_allowed(false);
+                self.arm_ime_enable(Some(target));
+            }
+            Some(_) => {
+                // None -> B: nothing stale to drain, so there is no
+                // reason to delay — enable right away, same as every
+                // round before this one.
                 self.sync_ime_allowed(true);
+                self.ime_pending_enable = None;
+                self.ime_enable_armed = None;
             }
             None => {
                 self.sync_ime_allowed(false);
                 self.ime_cursor_area = None;
+                self.ime_pending_enable = None;
+                self.ime_enable_armed = None;
             }
-        }
-        // #317 review round 8 (P2), finding 2: arm whenever focus
-        // actually moves *away* from a field that had IME allowed —
-        // `self.ime_focused_node` is still the *old* value here (the
-        // caller, `WgpuApp::resolve_ime_for_current_tree_focus`, only
-        // overwrites it after this call returns) — never gated on
-        // whether `ime_composing` was populated the way round 5/7's
-        // version was. A commit-only input method can deliver a native
-        // session's entire output as a bare `Ime::Commit`, with no
-        // visible, non-empty `Ime::Preedit` ever arriving first — that
-        // session never populates `ime_composing` at all, so the old
-        // `cancelled_a_composition`-gated extend never armed for it,
-        // even though the native text-input object could still have a
-        // trailing empty-`Preedit`/`Commit` pair in flight for it. Since
-        // any real `TextField` focus brings `ime_allowed` with it
-        // (`WgpuApp::sync_ime_allowed`'s own diff-check runs on every
-        // focused field, composing or not), *any* field that was
-        // focused a moment ago could have had a native session live —
-        // visibly composing or not — so arming must key off that, not
-        // off whether this app happened to see a `Preedit` for it.
-        if self.ime_focused_node.is_some() && self.ime_focused_node != new_focused {
-            self.extend_ime_stale_guard();
         }
     }
 
@@ -5921,6 +5942,9 @@ impl WgpuApp {
     /// uses to make winit drop stale marked-text state on a field-to-
     /// field focus change; here it's forced explicitly, since staying on
     /// the same field never flips the allowed/disallowed bool on its own.
+    /// Defers the matching re-enable the same way
+    /// [`WgpuApp::resolve_ime_on_focus_change`] does, for the same
+    /// reason — see [`WgpuApp::arm_ime_enable`]'s own doc.
     #[cfg(not(target_arch = "wasm32"))]
     fn cancel_ime_composition_and_reset_native_session(&mut self) {
         // #317 review round 6 (P2): cancels through `WgpuApp::
@@ -5936,12 +5960,7 @@ impl WgpuApp {
         // permanently for a field that was never really detached.
         self.cancel_composing_in_tree();
         self.sync_ime_allowed(false);
-        self.sync_ime_allowed(true);
-        // Belt-and-suspenders backstop — see `ime_stale_guard_until`'s
-        // own doc — for a stale `Preedit`/`Commit` the OS still manages
-        // to deliver from the very session the two calls above just
-        // told it to tear down.
-        self.extend_ime_stale_guard();
+        self.arm_ime_enable(self.ime_focused_node);
     }
 
     /// Cancel whatever composition is in progress on the tree right
@@ -12658,19 +12677,14 @@ mod tests {
         assert_eq!(text_field_value_caret_anchor(&app, field).0, "ab");
     }
 
-    /// #317 review round 5 (P2), updated round 7: a same-field click
-    /// cancels a composition and extends `ime_stale_guard_until` via
+    /// #317 review round 5 (P2), updated rounds 7 and 9: a same-field
+    /// click cancels a composition and defers IME re-enabling via
     /// [`WgpuApp::cancel_ime_composition_and_reset_native_session`], but
     /// the OS hasn't acknowledged that reset yet when focus then moves to
     /// a *different* field entirely. `resolve_ime_on_focus_change` finds
-    /// nothing of its own left to cancel (the click already did) — the
-    /// original round-5 version assigned the flag outright in that case,
-    /// clearing the still-pending guard right before the cancelled
-    /// session's late commit arrived, letting it land in the
-    /// newly-focused field. Round 7 generalizes the fix: the deadline is
-    /// only ever extended, never assigned, so a focus change with
-    /// nothing of its own to cancel simply leaves it exactly where it
-    /// was.
+    /// nothing of its own left to cancel (the click already did), but
+    /// still must re-arm the deferred re-enable for B rather than
+    /// leaving it armed for the no-longer-focused A.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_same_field_click_cancel_still_blocks_a_late_commit_after_focus_moves_elsewhere() {
@@ -12679,11 +12693,6 @@ mod tests {
             .child(mikui_core::components::TextField::new("yo"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        // Widened past the default `IME_STALE_GUARD_WINDOW` — this test
-        // does real tessellation work (`rebuild_scene_from_tree`) between
-        // extending the guard and asserting it is still active, which a
-        // loaded CI runner could conceivably stretch past 100ms.
-        app.ime_stale_guard_window = std::time::Duration::from_secs(10);
         let root = app.core.as_ref().unwrap().borrow().tree().root();
         let (field_a, field_b) = {
             let core_ref = app.core.as_ref().unwrap().borrow();
@@ -12695,7 +12704,7 @@ mod tests {
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "abn");
 
         // A same-field click cancels the composition right away — before
-        // any tick runs — and extends the stale-event guard.
+        // any tick runs — and disables IME, deferring the re-enable.
         app.rebuild_scene_from_tree();
         let field_rect = app
             .hit_tests
@@ -12706,23 +12715,21 @@ mod tests {
         let text_rect = field_rect.inset(app.theme.input(true).padding);
         app.begin_text_field_drag(Some(field_a), text_rect.origin.x);
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
-        assert!(app.ime_stale_guard_active());
+        assert!(!app.ime_allowed);
 
         // Before the OS ever acknowledges that reset, focus moves to B
-        // — the click's own synchronous resolve (round 7) finds nothing
-        // of its own to cancel (A's composition is already gone) and
-        // must not clear the still-pending guard; the tick call right
-        // after is a deliberately redundant no-op on top of that.
+        // — the click's own synchronous resolve finds nothing of its
+        // own to cancel (A's composition is already gone) but must
+        // still re-arm the deferred re-enable for B, not leave it
+        // targeting the no-longer-focused A.
         app.handle_text_field_focus_click(Some(field_b));
-        app.on_about_to_wait_tick();
-        assert!(
-            app.ime_stale_guard_active(),
-            "a focus change that cancels nothing of its own must not \
-             clear an already-pending reset from an earlier cancellation"
-        );
+        assert_eq!(app.ime_pending_enable, Some(field_b));
+        assert!(!app.ime_allowed);
 
         // The stale commit from A's click-cancelled session must be
-        // dropped outright, not land in B just because B is now focused.
+        // dropped outright, not land in B just because B is now focused
+        // — `ime_allowed` is still `false`, so by winit's own contract
+        // nothing legitimate for B could exist yet either.
         assert!(!app.apply_focused_text_field_ime(Ime::Commit("z".into())));
         assert_eq!(
             text_field_value_caret_anchor(&app, field_b).0,
@@ -12731,17 +12738,15 @@ mod tests {
         );
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
 
-        // #317 review round 7 (P2): dropping that straggler above no
-        // longer clears the guard itself — only expiry does now (see
-        // `ime_stale_guard_until`'s own doc) — so a commit arriving
-        // before the window closes is *still* dropped, even one meant
-        // for B legitimately.
+        // Still dropped with zero ticks elapsed — no guessed deadline to
+        // race against.
         assert!(!app.apply_focused_text_field_ime(Ime::Commit("z".into())));
         assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yo");
 
-        // Only once the window actually expires does a fresh commit for
-        // B land normally.
-        expire_ime_stale_guard(&mut app);
+        // Only once the deferred re-enable actually resolves does a
+        // fresh commit for B land normally.
+        drain_ime_enable_ticks(&mut app);
+        assert!(app.ime_allowed);
         assert!(app.apply_focused_text_field_ime(Ime::Commit("z".into())));
         assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yoz");
     }
@@ -12780,9 +12785,6 @@ mod tests {
             .child(mikui_core::components::TextField::new("ab"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        // Widened past the default window — see the sibling test above
-        // for why `rebuild_scene_from_tree`'s real work needs the margin.
-        app.ime_stale_guard_window = std::time::Duration::from_secs(10);
         let field = text_field_node(&app);
         app.handle_text_field_focus_click(Some(field));
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
@@ -12803,8 +12805,8 @@ mod tests {
              detachment and must not be recorded as one"
         );
         assert!(
-            app.ime_stale_guard_active(),
-            "the stale-event guard must still be set after the cancel"
+            !app.ime_allowed,
+            "the cancel must disable IME right away, deferring only the re-enable"
         );
     }
 
@@ -12815,10 +12817,6 @@ mod tests {
             .child(mikui_core::components::TextField::new("ab"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        // Widened past the default window — this test does real
-        // tessellation work (`rebuild_scene_from_tree`) between
-        // extending the guard and its later assertions.
-        app.ime_stale_guard_window = std::time::Duration::from_secs(10);
         let field = text_field_node(&app);
         app.handle_text_field_focus_click(Some(field));
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
@@ -12834,24 +12832,26 @@ mod tests {
         let text_rect = field_rect.inset(app.theme.input(true).padding);
         app.begin_text_field_drag(Some(field), text_rect.origin.x);
         assert_eq!(text_field_value_caret_anchor(&app, field).0, "ab");
-        assert!(app.ime_stale_guard_active());
+        assert!(!app.ime_allowed);
 
         // Winit's own locally-queued echo of the off/on cycle the click
         // above just forced — delivered strictly before anything the
-        // compositor itself sends.
+        // compositor itself sends. These never touch `ime_allowed`
+        // themselves (see the `Ime::Enabled`/`Ime::Disabled` arms' own
+        // doc), so they cannot race ahead of the deferred re-enable.
         assert!(!app.apply_focused_text_field_ime(Ime::Disabled));
         assert!(!app.apply_focused_text_field_ime(Ime::Enabled));
         assert_eq!(
             text_field_value_caret_anchor(&app, field),
             ("ab".to_string(), 0, None),
-            "the guard must still be up after winit's own local echo of \
-             the reset — that echo is not the compositor's real stale \
-             event, and must not be mistaken for it"
+            "winit's own local echo of the reset is not the compositor's \
+             real stale event, and must not be mistaken for it"
         );
+        assert!(!app.ime_allowed);
 
         // The compositor's actual, separately-arriving stale session
         // tail — must still be dropped, not inserted at the caret the
-        // click above left behind.
+        // click above left behind, since `ime_allowed` is still `false`.
         assert!(!app.apply_focused_text_field_ime(Ime::Preedit(String::new(), None)));
         assert!(!app.apply_focused_text_field_ime(Ime::Commit("stale".into())));
         assert_eq!(
@@ -12861,15 +12861,14 @@ mod tests {
              own Disabled/Enabled pair has already drained"
         );
 
-        // #317 review round 7 (P2): dropping that straggler no longer
-        // consumes the guard by itself — only expiry does now. A
-        // commit arriving before the window closes is still dropped.
+        // Still dropped with zero ticks elapsed — nothing legitimate for
+        // this field could exist yet either.
         assert!(!app.apply_focused_text_field_ime(Ime::Commit("z".into())));
         assert_eq!(text_field_value_caret_anchor(&app, field).0, "ab");
 
-        // Once the window actually expires, the next genuinely new
-        // input lands normally.
-        expire_ime_stale_guard(&mut app);
+        // Once the deferred re-enable actually resolves, the next
+        // genuinely new input lands normally.
+        drain_ime_enable_ticks(&mut app);
         assert!(app.apply_focused_text_field_ime(Ime::Commit("z".into())));
         assert_eq!(text_field_value_caret_anchor(&app, field).0, "zab");
     }
@@ -12931,20 +12930,19 @@ mod tests {
         );
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
 
-        // #317 review round 7 (P2): dropping that straggler no longer
-        // consumes the guard by itself — a fresh `Preedit` for B inside
-        // the window is still dropped too (a stale, non-empty `Preedit`
-        // from A's own cancelled session would look identical at the
-        // event level — see `ime_stale_guard_until`'s own doc for why
-        // there is no reliable content-based way to tell them apart).
+        // Still dropped with `ime_allowed` still `false` — a fresh
+        // `Preedit` for B is indistinguishable at the event level from a
+        // stale, non-empty `Preedit` from A's own cancelled session, so
+        // winit's own contract (no `Preedit`/`Commit` before the next
+        // `Enabled`) is what this app leans on, not event content.
         assert!(!app.apply_focused_text_field_ime(Ime::Preedit("x".into(), Some((1, 1)))));
         assert_eq!(text_field_value_caret_anchor(&app, field_b), b_before);
 
-        // Once the window actually expires, B's next, genuinely new
-        // input lands right away, with no further `Ime::Enabled` needed.
-        // B's selection covered the whole value, so composing replaces
-        // it entirely, same as typing over a selection always does.
-        expire_ime_stale_guard(&mut app);
+        // Once the deferred re-enable actually resolves, B's next,
+        // genuinely new input lands right away. B's selection covered
+        // the whole value, so composing replaces it entirely, same as
+        // typing over a selection always does.
+        drain_ime_enable_ticks(&mut app);
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("x".into(), Some((1, 1)))));
         assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "x");
     }
@@ -13490,22 +13488,20 @@ mod tests {
         (f.value.clone(), f.caret, f.anchor)
     }
 
-    /// #317 review round 7 (P2): force [`WgpuApp::ime_stale_guard_until`]'s
-    /// deadline into the past, the same `checked_sub`-backdating shape
-    /// [`backdate_caret_blink_into_the_off_phase`] already uses for the
-    /// caret-blink anchor — never a `std::thread::sleep` in a test, and
-    /// never a plain `None` either, since this exercises "the deadline
-    /// expired" specifically, not "no guard was ever set."
+    /// #317 review round 9 (P2): advance a pending/armed deferred IME
+    /// re-enable all the way through to a real `sync_ime_allowed(true)`
+    /// call — exactly two `on_about_to_wait_tick` calls, no more, no
+    /// fewer (see [`WgpuApp::arm_ime_enable`]'s own doc for why it's
+    /// exactly two) — rather than the `std::thread::sleep`-free
+    /// `checked_sub` backdating round 7/8's time-bounded guard needed; a
+    /// tick-based design has nothing to backdate.
     #[cfg(not(target_arch = "wasm32"))]
-    fn expire_ime_stale_guard(app: &mut WgpuApp) {
-        app.ime_stale_guard_until = Some(
-            std::time::Instant::now()
-                .checked_sub(std::time::Duration::from_millis(1))
-                .expect("backdating one millisecond never underflows"),
-        );
+    fn drain_ime_enable_ticks(app: &mut WgpuApp) {
+        app.on_about_to_wait_tick();
+        app.on_about_to_wait_tick();
         assert!(
-            !app.ime_stale_guard_active(),
-            "sanity: the backdated deadline must actually have expired"
+            app.ime_pending_enable.is_none() && app.ime_enable_armed.is_none(),
+            "sanity: two ticks must fully resolve any outstanding deferred re-enable"
         );
     }
 
@@ -13772,13 +13768,13 @@ mod tests {
     /// `Ime::Disabled` entirely (both are winit's own synchronous local
     /// echo, not a real OS ack); review round 7 (P2) moved the click
     /// handler's own resolve to be synchronous
-    /// (`WgpuApp::resolve_ime_for_current_tree_focus`'s own doc — the
-    /// `on_about_to_wait_tick` call below is kept only to prove it's a
-    /// harmless no-op on top of that now) *and* replaced round 6's
-    /// content-based guard release with a time-bounded one
-    /// (`ime_stale_guard_until`'s own doc), which is why the body below
-    /// now expects B's own fresh composition to be dropped too while
-    /// still inside the window, not let through immediately.
+    /// (`WgpuApp::resolve_ime_for_current_tree_focus`'s own doc); review
+    /// round 9 (P2) replaced rounds 7/8's time-bounded guard with the
+    /// deferred-enable split (`WgpuApp::ime_pending_enable`'s own doc),
+    /// which is why the body below calls `on_about_to_wait_tick` once —
+    /// the first of the two ticks that split actually needs — and still
+    /// expects B's own fresh composition to be dropped until the second
+    /// one resolves it, not let through immediately.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_click_from_one_composing_field_straight_into_another_does_not_leak_preedit_across_fields()
@@ -13813,13 +13809,12 @@ mod tests {
              involved at all"
         );
 
-        // #317 review round 7 (P2): the guard is now time-bounded (see
-        // `ime_stale_guard_until`'s own doc) — a non-empty `Preedit`
-        // arriving *inside* the window is no longer treated as proof of
-        // a genuinely new composition (round 6's rule for that was
-        // disproven: a stale, non-empty `Preedit` from the very session
-        // just cancelled can look identical at the event level), so it
-        // is dropped here too, misrouting to neither A nor B.
+        // #317 review round 9 (P2): `ime_allowed` is still `false` here
+        // (the re-enable for B is deferred, not immediate — see
+        // `WgpuApp::ime_pending_enable`'s own doc) — a non-empty
+        // `Preedit` arriving before it resolves is dropped by that gate
+        // alone, misrouting to neither A nor B, with nothing to guess
+        // about how stale it might be.
         assert!(!app.apply_focused_text_field_ime(Ime::Preedit("x".into(), Some((1, 1)))));
         assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yo");
         assert_eq!(
@@ -13828,9 +13823,10 @@ mod tests {
             "A must stay exactly as the earlier cancel left it"
         );
 
-        // Once the window actually expires, a genuinely new composition
-        // for B goes through normally, targeting B and leaving A alone.
-        expire_ime_stale_guard(&mut app);
+        // Once the deferred re-enable actually resolves, a genuinely
+        // new composition for B goes through normally, targeting B and
+        // leaving A alone.
+        drain_ime_enable_ticks(&mut app);
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("x".into(), Some((1, 1)))));
         assert_eq!(
             text_field_value_caret_anchor(&app, field_b).0,
@@ -13858,11 +13854,11 @@ mod tests {
     /// synchronously, in the click handler itself, closing the window
     /// entirely. This test now proves the *consequence* of that fix: a
     /// commit arriving after the click is **not** "still in A" anymore
-    /// — it finds A's composition already finalized and is dropped by
-    /// the stale-event guard, rather than landing anywhere at all. The
-    /// residual cost is documented on `ime_stale_guard_until`'s own
-    /// doc — bounded to the window, and B's own content is never put at
-    /// risk, which is what actually matters here.
+    /// — it finds A's composition already finalized, and `ime_allowed`
+    /// already `false` (review round 9's deferred-enable split —
+    /// `WgpuApp::ime_pending_enable`'s own doc), so it is dropped
+    /// outright rather than landing anywhere at all. B's own content is
+    /// never put at risk, which is what actually matters here.
     #[test]
     fn a_commit_delivered_right_after_a_focus_changing_click_is_dropped_not_misrouted() {
         let core = mikui_core::components::Mikui::new()
@@ -14028,16 +14024,11 @@ mod tests {
     /// path clears the stale-event guard." Review round 7 (P2) moved
     /// the cancel from the tick into the click handler itself
     /// (`WgpuApp::resolve_ime_for_current_tree_focus`'s own doc has the
-    /// full story) — the redundant `on_about_to_wait_tick` call below
-    /// is kept to prove that calling it again afterward, as production
-    /// still does every frame, is a harmless no-op rather than a second,
-    /// conflicting resolution — and proves `resolve_ime_on_focus_change`
-    /// *extends* `ime_stale_guard_until` itself when it cancels a
-    /// stranded composition, rather than unconditionally overwriting it
-    /// (what let this bug through in review round 3). Round 7 also
-    /// replaced the guard's event-content release rule with a
-    /// time-bounded one, which is why a subsequent commit for B below
-    /// is still dropped until the window actually expires.
+    /// full story) — the first `on_about_to_wait_tick` call below is
+    /// one of the two ticks review round 9's deferred-enable split
+    /// (`WgpuApp::ime_pending_enable`'s own doc) actually needs before
+    /// B's IME re-enables, which is why a subsequent commit for B below
+    /// is still dropped until the second tick resolves it.
     #[test]
     fn a_late_commit_after_the_focus_change_tick_lands_on_neither_field() {
         let core = mikui_core::components::Mikui::new()
@@ -14074,16 +14065,15 @@ mod tests {
         );
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
 
-        // #317 review round 7 (P2): dropping that straggler no longer
-        // clears the guard by itself — only expiry does now — so a
-        // commit for B arriving before the window closes is still
-        // dropped.
+        // `ime_allowed` is still `false` — the tick above only promoted
+        // the deferred re-enable, it didn't resolve it yet — so a
+        // commit for B is still dropped too.
         assert!(!app.apply_focused_text_field_ime(Ime::Commit("z".into())));
         assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yo");
 
-        // Once the window actually expires, a subsequent, genuinely new
-        // commit for B goes through normally.
-        expire_ime_stale_guard(&mut app);
+        // Once the deferred re-enable actually resolves, a subsequent,
+        // genuinely new commit for B goes through normally.
+        drain_ime_enable_ticks(&mut app);
         assert!(app.apply_focused_text_field_ime(Ime::Commit("z".into())));
         assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yoz");
     }
@@ -14372,22 +14362,19 @@ mod tests {
     /// `ime_composing` to resolve it against (`apply_focused_text_field_ime`
     /// would otherwise fall back to whatever's currently focused — the
     /// same field, at its new, post-click caret). Also proves the
-    /// `ime_stale_guard_until` guard this relies on doesn't wedge the
-    /// field forever: once the window actually expires, a genuinely new
-    /// commit goes through normally — not because the OS's own
-    /// `Ime::Enabled` acknowledged anything (round 6 already established
-    /// it never does), and not because dropping the stale commit cleared
-    /// anything either (round 7: only expiry does).
+    /// deferred re-enable this relies on (review round 9 —
+    /// `WgpuApp::ime_pending_enable`'s own doc) doesn't wedge the field
+    /// forever: once it actually resolves, a genuinely new commit goes
+    /// through normally — not because the OS's own `Ime::Enabled`
+    /// acknowledged anything (round 6 already established it never
+    /// does), and not because dropping the stale commit resolved
+    /// anything either.
     #[test]
     fn clicking_mid_composition_drops_a_late_commit_from_the_cancelled_session() {
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("ab"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        // Widened past the default window — this test does real
-        // tessellation work (`rebuild_scene_from_tree`) between
-        // extending the guard and its later assertions.
-        app.ime_stale_guard_window = std::time::Duration::from_secs(10);
         let field = text_field_node(&app);
         app.handle_text_field_focus_click(Some(field));
 
@@ -14417,27 +14404,25 @@ mod tests {
             "a stale commit from the cancelled session must not reach the field"
         );
 
-        // #317 review round 7 (P2): dropping that straggler above does
-        // not clear the guard by itself (see `ime_stale_guard_until`'s
-        // own doc — only expiry does now). The off/on cycle
-        // `cancel_ime_composition_and_reset_native_session` forced still
-        // eventually delivers this pair for real — exercised here to
-        // prove it's harmless and does not move the deadline either way
-        // (round 6 already established `Enabled`/`Disabled` never did).
-        // A commit still inside the window stays dropped.
+        // The off/on cycle `cancel_ime_composition_and_reset_native_session`
+        // forced still eventually delivers this pair for real — exercised
+        // here to prove it's harmless and does not touch the deferred
+        // re-enable either way (round 6 already established `Enabled`/
+        // `Disabled` never did). A commit before the re-enable resolves
+        // stays dropped.
         assert!(!app.apply_focused_text_field_ime(Ime::Disabled));
         assert!(!app.apply_focused_text_field_ime(Ime::Enabled));
         assert!(!app.apply_focused_text_field_ime(Ime::Commit("y".into())));
         assert_eq!(text_field_value_caret_anchor(&app, field).0, "ab");
 
-        // Only once the window actually expires does a genuinely new
-        // commit go through normally.
-        expire_ime_stale_guard(&mut app);
+        // Only once the deferred re-enable actually resolves does a
+        // genuinely new commit go through normally.
+        drain_ime_enable_ticks(&mut app);
         assert!(app.apply_focused_text_field_ime(Ime::Commit("y".into())));
         assert_eq!(
             text_field_value_caret_anchor(&app, field),
             ("yab".to_string(), 1, None),
-            "a real commit once the window has expired must not be dropped"
+            "a real commit once IME has re-enabled must not be dropped"
         );
     }
 
@@ -14457,9 +14442,10 @@ mod tests {
     /// queued it before processing this app's own disable/commit
     /// request. Round 6's rule would have cleared the guard here and let
     /// the stale session's own subsequent `Commit` through, landing in
-    /// B. The time-bounded guard (`ime_stale_guard_until`'s own doc)
-    /// drops the `Preedit` too and leaves the deadline untouched either
-    /// way.
+    /// B. Review round 9's `ime_allowed`-gated drop
+    /// (`WgpuApp::ime_pending_enable`'s own doc) drops the `Preedit` too,
+    /// for the same reason it drops everything else before the deferred
+    /// re-enable resolves — no event content is ever consulted.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_stale_non_empty_preedit_from_the_cancelled_session_does_not_release_the_guard() {
@@ -14490,7 +14476,7 @@ mod tests {
         let b_before = text_field_value_caret_anchor(&app, field_b);
         assert_eq!(b_before, ("yo".to_string(), 2, Some(0)));
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
-        assert!(app.ime_stale_guard_active());
+        assert!(!app.ime_allowed);
 
         // A's cancelled session's own leftover, non-empty `Preedit` —
         // no empty one first, no `Commit` either, the exact bare shape
@@ -14519,43 +14505,38 @@ mod tests {
             "the stale session's commit must not land in B either"
         );
 
-        // Once the window actually expires, a fresh composition for B
-        // works normally.
-        expire_ime_stale_guard(&mut app);
+        // Once the deferred re-enable actually resolves, a fresh
+        // composition for B works normally.
+        drain_ime_enable_ticks(&mut app);
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("x".into(), Some((1, 1)))));
         assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "x");
     }
 
     /// #317 review round 7 (P2), finding 2, first half: "if cancellation
     /// produces no trailing event, the first legitimate commit without a
-    /// nonempty preedit is discarded." Pins the residual round 6 already
-    /// accepted for one straggler, now generalized to the whole window:
-    /// a same-field click cancel extends the guard, and some input
-    /// methods commit plain characters as a bare `Commit` with no
-    /// preceding `Preedit` at all — the very next character the user
-    /// types this way, while still inside the window, is dropped rather
-    /// than any stale event being let through. Documented as an API
-    /// limitation (winit/Wayland expose no session identifier to tell
-    /// the two apart), not fixed further.
+    /// nonempty preedit is discarded." Some input methods commit plain
+    /// characters as a bare `Commit` with no preceding `Preedit` at all
+    /// — the very next character the user types this way, before the
+    /// deferred re-enable (review round 9 —
+    /// `WgpuApp::ime_pending_enable`'s own doc) actually resolves, is
+    /// dropped rather than any stale event being let through. This is
+    /// the one real cost the `ime_allowed` gate pays, in exchange for
+    /// never dropping input once IME has genuinely re-enabled.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn a_bare_commit_with_no_trailing_event_is_dropped_inside_the_window_then_lands_after_it_expires(
-    ) {
+    fn a_bare_commit_with_no_trailing_event_is_dropped_until_the_deferred_reenable_resolves() {
         let core =
             mikui_core::components::Mikui::new().child(mikui_core::components::TextField::new(""));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
-        // Widened past the default window — this test does real
-        // tessellation work (`rebuild_scene_from_tree`) between
-        // extending the guard and its later assertions.
-        app.ime_stale_guard_window = std::time::Duration::from_secs(10);
         let field = text_field_node(&app);
         app.handle_text_field_focus_click(Some(field));
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
         assert_eq!(text_field_value_caret_anchor(&app, field).0, "n");
 
-        // A same-field click cancels the composition and extends the
-        // guard — no trailing stale event of any kind follows it.
+        // A same-field click cancels the composition and disables IME,
+        // deferring the re-enable — no trailing stale event of any kind
+        // follows it.
         app.rebuild_scene_from_tree();
         let field_rect = app
             .hit_tests
@@ -14566,22 +14547,114 @@ mod tests {
         let text_rect = field_rect.inset(app.theme.input(true).padding);
         app.begin_text_field_drag(Some(field), text_rect.origin.x);
         assert_eq!(text_field_value_caret_anchor(&app, field).0, "");
-        assert!(app.ime_stale_guard_active());
+        assert!(!app.ime_allowed);
 
         // The documented residual: a bare `Commit`, with no preceding
-        // `Preedit` at all, inside the window — dropped deliberately,
-        // not inserted.
+        // `Preedit` at all, before the re-enable resolves — dropped
+        // deliberately, not inserted.
         assert!(!app.apply_focused_text_field_ime(Ime::Commit("、".into())));
         assert_eq!(
             text_field_value_caret_anchor(&app, field).0,
             "",
-            "a bare commit inside the window is dropped, by design"
+            "a bare commit before the deferred re-enable resolves is dropped, by design"
         );
 
-        // Once the window expires, the same shape lands normally.
-        expire_ime_stale_guard(&mut app);
+        // Once the deferred re-enable actually resolves, the same shape
+        // lands normally.
+        drain_ime_enable_ticks(&mut app);
         assert!(app.apply_focused_text_field_ime(Ime::Commit("、".into())));
         assert_eq!(text_field_value_caret_anchor(&app, field).0, "、");
+    }
+
+    /// #317 review round 9 (P2): the complement to the residual the test
+    /// above pins — only *IME-composed* input pays the deferred-enable
+    /// cost, not ordinary typing. `WgpuApp::apply_focused_text_field_key`
+    /// never reads `ime_allowed` at all (`WgpuApp::sync_ime_allowed`'s
+    /// own doc: disallowing IME only suppresses winit's own
+    /// `KeyboardInput` suppression *during a preedit*, it does not
+    /// suppress `KeyboardInput` itself), so a plain keystroke for B must
+    /// land immediately even while B's own IME re-enable is still
+    /// pending — this is what actually answers review round 9's finding
+    /// 1 ("preserves fresh input"): the fresh input finding 1 describes
+    /// losing is overwhelmingly ordinary typing, not a mid-flight IME
+    /// composition racing a focus change in the same instant.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ordinary_keystrokes_are_never_dropped_while_the_ime_reenable_is_deferred() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"))
+            .child(mikui_core::components::TextField::new("yo"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let root = app.core.as_ref().unwrap().borrow().tree().root();
+        let (field_a, field_b) = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let children = &core_ref.tree().get(root).unwrap().children;
+            (children[0], children[1])
+        };
+        app.handle_text_field_focus_click(Some(field_a));
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+
+        app.handle_text_field_focus_click(Some(field_b));
+        assert!(
+            !app.ime_allowed,
+            "the re-enable for B must still be deferred at this point"
+        );
+
+        assert!(app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyX), Some("x")));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_b).0,
+            "yox",
+            "an ordinary keystroke for B must land immediately, even \
+             while B's own IME re-enable is still deferred"
+        );
+    }
+
+    /// #317 review round 9 (P2): pins the exact tick count
+    /// [`WgpuApp::arm_ime_enable`]'s own doc argues for — one tick to
+    /// promote [`WgpuApp::ime_pending_enable`] into
+    /// [`WgpuApp::ime_enable_armed`], a *second*, separate tick to
+    /// actually resolve it into `sync_ime_allowed(true)` — not one tick
+    /// doing both, which would collapse `disable()` and `enable()` back
+    /// into the same flushed batch the whole redesign exists to avoid.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_deferred_reenable_takes_exactly_two_ticks_not_one() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"))
+            .child(mikui_core::components::TextField::new("yo"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let root = app.core.as_ref().unwrap().borrow().tree().root();
+        let (field_a, field_b) = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let children = &core_ref.tree().get(root).unwrap().children;
+            (children[0], children[1])
+        };
+        app.handle_text_field_focus_click(Some(field_a));
+        app.handle_text_field_focus_click(Some(field_b));
+        assert!(!app.ime_allowed, "sanity: the re-enable starts deferred");
+        assert_eq!(app.ime_pending_enable, Some(field_b));
+        assert_eq!(app.ime_enable_armed, None);
+
+        app.on_about_to_wait_tick();
+        assert!(
+            !app.ime_allowed,
+            "the first tick must only promote pending to armed, not \
+             resolve it — resolving here would flush enable() in the \
+             same batch as disable(), exactly what this design exists \
+             to avoid"
+        );
+        assert_eq!(app.ime_pending_enable, None);
+        assert_eq!(app.ime_enable_armed, Some(field_b));
+
+        app.on_about_to_wait_tick();
+        assert!(
+            app.ime_allowed,
+            "the second tick must actually resolve the armed re-enable"
+        );
+        assert_eq!(app.ime_pending_enable, None);
+        assert_eq!(app.ime_enable_armed, None);
     }
 
     /// #317 review round 8 (P2), finding 2: "a commit-only IME can
@@ -14595,8 +14668,8 @@ mod tests {
     /// `ime_composing` stays `None` throughout even though the native
     /// text-input object was genuinely live. This test moves focus away
     /// from A with *no* `Ime::Preedit` for A ever having been sent at
-    /// all — reproducing exactly that shape — and proves the guard is
-    /// still armed by the focus change itself, not by anything
+    /// all — reproducing exactly that shape — and proves IME is still
+    /// disabled by the focus change itself, not by anything
     /// `ime_composing` tracked.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -14630,8 +14703,8 @@ mod tests {
         let b_before = text_field_value_caret_anchor(&app, field_b);
         assert_eq!(b_before, ("yo".to_string(), 2, Some(0)));
         assert!(
-            app.ime_stale_guard_active(),
-            "the guard must be armed by the focus change itself, even \
+            !app.ime_allowed,
+            "IME must be disabled by the focus change itself, even \
              though ime_composing was never populated for A"
         );
 
@@ -14647,24 +14720,24 @@ mod tests {
         );
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
 
-        // Once the window expires, a fresh composition for B works
-        // normally. B's selection covered the whole value, so the
-        // commit replaces it entirely, same as typing over a selection
-        // always does.
-        expire_ime_stale_guard(&mut app);
+        // Once the deferred re-enable actually resolves, a fresh
+        // composition for B works normally. B's selection covered the
+        // whole value, so the commit replaces it entirely, same as
+        // typing over a selection always does.
+        drain_ime_enable_ticks(&mut app);
         assert!(app.apply_focused_text_field_ime(Ime::Commit("z".into())));
         assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "z");
     }
 
     /// #317 review round 8 (P2), finding 2, sibling check: moving focus
     /// *into* the very first focused field — nothing was focused a
-    /// moment ago — must not arm the guard at all. There is no old
-    /// native session to protect against, so a brand new composition on
-    /// the first field a user ever focuses must not be penalized for a
+    /// moment ago — must not defer the re-enable at all. There is no old
+    /// native session to drain, so a brand new composition on the first
+    /// field a user ever focuses must not be penalized for a
     /// cancellation that never happened.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn focusing_the_first_field_with_nothing_focused_before_it_does_not_arm_the_guard() {
+    fn focusing_the_first_field_with_nothing_focused_before_it_enables_ime_right_away() {
         let core =
             mikui_core::components::Mikui::new().child(mikui_core::components::TextField::new(""));
         let registry = WgpuRendererRegistry::with_defaults();
@@ -14672,9 +14745,9 @@ mod tests {
         let field = text_field_node(&app);
         app.handle_text_field_focus_click(Some(field));
         assert!(
-            !app.ime_stale_guard_active(),
+            app.ime_allowed,
             "nothing was focused before this click, so there is no \
-             old session for the guard to protect against"
+             old session to drain — IME must be allowed right away"
         );
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
         assert_eq!(text_field_value_caret_anchor(&app, field).0, "n");
@@ -14778,6 +14851,63 @@ mod tests {
         assert!(
             !has_thin_quad(&app),
             "a committed composition must not leave the underline behind"
+        );
+    }
+
+    /// #317 review round 9 (P2), finding 2: `winit::event::Ime::Preedit`'s
+    /// own doc — `Preedit(text, None)` means "the cursor should be
+    /// hidden" — must actually suppress the caret bar through the real
+    /// `rebuild_scene_from_tree` path, not just at the
+    /// `TextEditState::composing_cursor_hidden` level
+    /// (`headless::text_edit::tests::set_composing_cursor_hidden_*`
+    /// already cover that in isolation). The caret bar and the
+    /// composing underline both paint with `style.caret_color`
+    /// (`crate::components::text_field_editable`'s own doc), so this
+    /// distinguishes them by aspect ratio instead: the underline is wide
+    /// and 1px *tall*; the caret bar is 1px *wide* and as tall as the
+    /// text row.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_ime_preedit_with_a_hidden_cursor_paints_no_caret_bar() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        let has_caret_bar = |app: &WgpuApp| {
+            app.scene().primitives.iter().any(|p| {
+                matches!(p, crate::types::Primitive::Quad(q) if q.rect.size.width <= 1.5 && q.rect.size.height > 1.5)
+            })
+        };
+
+        // A normal, visible composing cursor still paints the caret bar
+        // — the control this test's own absence-of-it check is only
+        // meaningful against.
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        app.rebuild_scene_from_tree();
+        assert!(
+            has_caret_bar(&app),
+            "sanity: a visible composing cursor must paint the caret bar"
+        );
+
+        // `None` — winit's own "hide the cursor" signal — must suppress
+        // it, not leave it blinking through its normal on/off phase.
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("候補".into(), None)));
+        app.rebuild_scene_from_tree();
+        assert!(
+            !has_caret_bar(&app),
+            "a hidden composing cursor must paint no caret bar at all"
+        );
+
+        // A later update with an explicit position must restore it.
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("候補2".into(), Some((6, 6)))));
+        app.rebuild_scene_from_tree();
+        assert!(
+            has_caret_bar(&app),
+            "an explicit cursor position in a later preedit update must \
+             un-hide the caret bar again"
         );
     }
 
