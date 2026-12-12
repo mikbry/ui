@@ -63,6 +63,8 @@ web-sys = { workspace = true, features = [
     "WheelEvent",
     "DomRect",
     "ResizeObserver",
+    "MutationObserver",
+    "MutationObserverInit",
     "FocusEvent",
     # Real OS clipboard, both for the `webgpu` canvas path's Ctrl/Cmd+C/X/V
     # (#447) and for the default DOM path's `WebPlatformHost` (#220) —
@@ -117,7 +119,7 @@ webgpu = [
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }
-web-sys = { workspace = true, features = ["Range"] }
+web-sys = { workspace = true, features = ["HtmlIFrameElement", "Range"] }
 
 [dev-dependencies]
 # Drift test only (#550): proves `styles.css`'s baked-in `var(--token,
