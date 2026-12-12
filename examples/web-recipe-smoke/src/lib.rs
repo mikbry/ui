@@ -2,9 +2,14 @@
 use mikui_core::components::{Button, Card, Text, View};
 use wasm_bindgen::prelude::*;
 
+mod aspect_ratio;
+
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
     let document = web_sys::window().unwrap().document().unwrap();
+    if document.get_element_by_id("aspect-ratio-smoke").is_some() {
+        return aspect_ratio::run();
+    }
     let style = document.create_element("style")?;
     style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
     document.head().unwrap().append_child(&style)?;

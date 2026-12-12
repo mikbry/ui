@@ -259,7 +259,7 @@ fn render_node(
         .ok_or_else(|| JsValue::from_str("stale NodeId encountered during render"))?;
     let element = match &node.kind {
         NodeKind::Root => return Err(JsValue::from_str("Root cannot be rendered as a child")),
-        NodeKind::View(_) => {
+        NodeKind::View(props) => {
             let el = document.create_element("div")?;
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
@@ -311,6 +311,25 @@ fn render_node(
             // here, as a separate pass over the now-fully-built `el`,
             // rather than inside `render_tabs` itself.
             wire_tabs_panel_aria(&el);
+            if let Some(ratio) = props.aspect_ratio {
+                el.set_attribute("data-radix-aspect-ratio-wrapper", "")?;
+                el.set_attribute(
+                    "style",
+                    &format!(
+                        "position:relative;width:100%;padding-bottom:{}%",
+                        ratio.height_for_width(100.0),
+                    ),
+                )?;
+                // Inline positioning wins over content layout classes, just
+                // like Radix's Primitive.div. The content View retains its
+                // ordinary styles, descendants and event ownership.
+                for i in 0..el.children().length() {
+                    let child = el.children().item(i).expect("child exists");
+                    child.set_attribute("data-slot", "aspect-ratio")?;
+                    let style = child.get_attribute("style").unwrap_or_default();
+                    child.set_attribute("style", &format!("{style};position:absolute;inset:0"))?;
+                }
+            }
             el
         }
         NodeKind::Text(t) => {

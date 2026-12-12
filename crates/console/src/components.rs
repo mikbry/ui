@@ -1259,7 +1259,8 @@ fn walk_children(
         }
         let opacity = ancestor_opacity * node.transform.opacity;
         match &node.kind {
-            NodeKind::View(_) => {
+            NodeKind::View(props) => {
+                let start = layout.len();
                 walk_children(
                     tree,
                     &node.children,
@@ -1270,6 +1271,39 @@ fn walk_children(
                     stats,
                     opacity,
                 );
+                if props.aspect_ratio.is_some() {
+                    // Reuse the shared engine, including ancestor width,
+                    // padding, max-width and row shrink. Existing wrappers
+                    // remain responsible for constraints on every backend.
+                    // Use 8x16 logical-pixel terminal cells: two columns per
+                    // row make a visually square frame, subject to rounding.
+                    let width = if stats.term_width == 0 {
+                        80
+                    } else {
+                        stats.term_width
+                    };
+                    let rects = mikui_layout::compute_layout(
+                        tree,
+                        mikui_layout::Size::new(width as f32 * crate::measure::COLUMN_PX, 0.0),
+                        &crate::measure::ConsoleMeasure,
+                    );
+                    if let Some(rect) = rects.get(*child_id) {
+                        let columns =
+                            (rect.size.width / crate::measure::COLUMN_PX).floor() as usize;
+                        let rows =
+                            (rect.size.height / (crate::measure::COLUMN_PX * 2.0)).ceil() as usize;
+                        // Keep controls and their selectable indices intact.
+                        // Overflow remains readable; short content reserves
+                        // the frame's height instead of collapsing to a line.
+                        for line in &mut layout[start..] {
+                            fit_ratio_line(line, columns);
+                        }
+                        while layout.len() - start < rows {
+                            layout
+                                .push(dim_if_transparent(Line::Body(" ".repeat(columns)), opacity));
+                        }
+                    }
+                }
             }
             // #337: paginated into fixed-size windows of flattened lines,
             // each followed by a `[page/total_pages]` `Line::ScrollIndicator`
@@ -2447,6 +2481,17 @@ fn format_table_row(cells: &[String], widths: &[usize]) -> String {
         .map(|(i, &width)| fit_to_width(cells.get(i).map(String::as_str).unwrap_or(""), width))
         .collect::<Vec<_>>()
         .join(TABLE_COLUMN_SEPARATOR)
+}
+
+// Textual lines can fit the ratio frame without changing control identity.
+fn fit_ratio_line(line: &mut Line, width: usize) {
+    match line {
+        Line::Heading(text) | Line::Body(text) | Line::Muted(text) => {
+            *text = fit_to_width(text, width);
+        }
+        Line::Dimmed(inner) => fit_ratio_line(inner, width),
+        _ => {}
+    }
 }
 
 /// Pad `s` with trailing spaces up to exactly `width` display columns, or

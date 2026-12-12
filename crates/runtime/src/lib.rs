@@ -87,6 +87,6 @@ pub use style::{
     BREAKPOINT_MD_PX, BREAKPOINT_SM_PX,
 };
 pub use tree::{
-    AppTree, ButtonProps, ImageProps, ImageSource, Node, NodeId, NodeKind, TextFieldProps,
-    TextProps, TextureHandle, Transform, ViewProps,
+    AppTree, AspectRatioValue, ButtonProps, ImageProps, ImageSource, Node, NodeId, NodeKind,
+    TextFieldProps, TextProps, TextureHandle, Transform, ViewProps,
 };
