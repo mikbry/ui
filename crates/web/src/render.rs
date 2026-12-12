@@ -165,7 +165,7 @@ pub fn render_tree(
     wrapper_class: &str,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
-    crate::renderer::connect_reduced_motion();
+    crate::renderer::connect_reduced_motion(document);
     let wrapper = document.create_element("div")?;
     if !wrapper_class.is_empty() {
         wrapper.set_class_name(wrapper_class);
@@ -193,6 +193,16 @@ pub fn render_tree(
         ensure_transformable_box(document, &wrapper, &root.transform)?;
     }
     Ok(wrapper)
+}
+
+fn create_html_element<T: JsCast>(document: &Document, tag: &str) -> Result<T, JsValue> {
+    let element = document.create_element(tag)?;
+    if element.namespace_uri().as_deref() != Some("http://www.w3.org/1999/xhtml") {
+        return Err(element.into());
+    }
+    // The HTML tag determines the interface, even in a different window
+    // where instanceof against this window's constructor would fail.
+    Ok(element.unchecked_into())
 }
 
 fn render_node(
@@ -1198,9 +1208,7 @@ fn render_segmented_select(
 
     let mut buttons = Vec::with_capacity(options.len());
     for (option_index, option) in options.iter().enumerate() {
-        let button = document
-            .create_element("button")?
-            .dyn_into::<web_sys::HtmlButtonElement>()?;
+        let button: web_sys::HtmlButtonElement = create_html_element(document, "button")?;
         button.set_type("button");
         button.set_class_name("segmented-select-option");
         button.set_text_content(Some(option));
@@ -1493,9 +1501,7 @@ fn render_text_field(
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
-    let input = document
-        .create_element("input")?
-        .dyn_into::<web_sys::HtmlInputElement>()?;
+    let input: web_sys::HtmlInputElement = create_html_element(document, "input")?;
     input.set_type("text");
     input.set_value(&field.value);
     input.set_placeholder(&field.placeholder);
@@ -1535,11 +1541,10 @@ fn render_text_field(
     };
     input.set_class_name(&class);
 
-    let html: &web_sys::HtmlElement = input.dyn_ref().unwrap();
     if field.invalid {
-        html.set_attribute("aria-invalid", "true")?;
+        input.set_attribute("aria-invalid", "true")?;
     } else {
-        html.remove_attribute("aria-invalid")?;
+        input.remove_attribute("aria-invalid")?;
     }
 
     // Disabled native inputs never fire `input`/`focus` — no listeners to

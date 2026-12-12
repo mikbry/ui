@@ -1,18 +1,63 @@
 use crate::utils::document;
 use wasm_bindgen::prelude::*;
-use web_sys::Element;
+use web_sys::{Document, Element};
 
-pub(crate) fn connect_reduced_motion() {
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    // Rendering into an iframe must not keep its document alive after removal.
+    static REDUCED_MOTION_DOCUMENTS: std::cell::RefCell<Vec<js_sys::WeakRef<Document>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn connect_reduced_motion(document: &Document) {
     #[cfg(target_arch = "wasm32")]
-    mikui_runtime::animation::observe_reduced_motion(|enabled| {
-        let Some(root) = web_sys::window()
-            .and_then(|window| window.document())
-            .and_then(|document| document.document_element())
-        else {
-            return;
-        };
-        let _ = root.toggle_attribute_with_force("data-mikui-reduced-motion", enabled);
+    {
+        use mikui_runtime::animation::{observe_reduced_motion, reduced_motion};
+
+        observe_reduced_motion(update_reduced_motion_documents);
+        REDUCED_MOTION_DOCUMENTS.with_borrow_mut(|documents| {
+            let mut registered = false;
+            documents.retain(|reference| {
+                let Some(existing) = reference.deref() else {
+                    return false;
+                };
+                registered |= existing == *document;
+                true
+            });
+            if !registered {
+                documents.push(js_sys::WeakRef::new(document));
+            }
+        });
+        update_reduced_motion_document(document, reduced_motion());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = document;
+}
+
+#[cfg(target_arch = "wasm32")]
+fn update_reduced_motion_documents(enabled: bool) {
+    let documents = REDUCED_MOTION_DOCUMENTS.with_borrow_mut(|references| {
+        let mut documents = Vec::with_capacity(references.len());
+        references.retain(|reference| {
+            let Some(document) = reference.deref() else {
+                return false;
+            };
+            documents.push(document);
+            true
+        });
+        documents
     });
+    for document in documents {
+        update_reduced_motion_document(&document, enabled);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn update_reduced_motion_document(document: &Document, enabled: bool) {
+    if let Some(root) = document.document_element() {
+        let _ = root.toggle_attribute_with_force("data-mikui-reduced-motion", enabled);
+    }
 }
 
 pub struct WebRenderer {
@@ -26,7 +71,7 @@ impl WebRenderer {
             JsValue::from_str(&format!("Element with id '{}' not found", root_id))
         })?;
 
-        connect_reduced_motion();
+        connect_reduced_motion(&document);
         Ok(Self { root })
     }
 
