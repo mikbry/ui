@@ -19,6 +19,8 @@ SIZES = [(127, 73), (640, 360), (1920, 1080), (3840, 2160)]
 CONTENTS = ['scene', 'grid', 'alpha', 'edge']
 RADII = [16, 32, 64, 128]
 LAYOUTS = ['full', 'quarter', 'overlap']
+CANDIDATES = {'half': 'half-bilinear-physical-taps-v1',
+              'selective': 'selective-full-resolution-halo-v1'}
 
 
 def expected_quality():
@@ -58,7 +60,7 @@ def require(condition, message):
 def check_header(record):
     require(record['type'] in ['quality_header', 'timing_header'], 'unexpected header')
     require(record['schema'] == 1, 'unsupported schema')
-    require(record['candidate'] == 'half-bilinear-physical-taps-v1',
+    require(record['candidate'] in CANDIDATES.values(),
             'candidate configuration changed')
     require(isinstance(record['slug'], bool), 'missing feature lane')
 
@@ -122,6 +124,7 @@ def quality_summary(dataset):
 
 def timing_summary(dataset):
     header = dataset['header']
+    candidate = next(k for k, v in CANDIDATES.items() if v == header['candidate'])
     require(header['build'] == 'release', 'timing must use a release build')
     require((header['cold'], header['warm'], header['dpr'], header['format']) ==
             (1, 30, 1, 'Rgba8Unorm'), 'timing configuration changed')
@@ -129,14 +132,14 @@ def timing_summary(dataset):
     groups = defaultdict(list)
     for sample in dataset['records']:
         groups[key(sample) + (sample['algorithm'],)].append(sample)
-    expected = {k + (algorithm,) for k in expected_timing() for algorithm in ['full', 'half']}
+    expected = {k + (algorithm,) for k in expected_timing() for algorithm in ['full', candidate]}
     require(set(groups) == expected, 'timing matrix incomplete')
     summaries = {}
     for k, samples in groups.items():
         require([s['frame'] for s in samples] == list(range(31)), 'missing/duplicate frames')
         for s in samples:
             require(s['phase'] == ('cold' if s['frame'] == 0 else 'warm'), 'phase mismatch')
-            require(s['order'] == (int(s['algorithm'] == 'half') - s['frame']) % 2,
+            require(s['order'] == (int(s['algorithm'] == candidate) - s['frame']) % 2,
                     'non-alternating sample order')
             require(s['end_tick'] > s['begin_tick'], 'invalid GPU timestamp interval')
             actual_ms = (s['end_tick'] - s['begin_tick']) * header['period_ns'] / 1e6
@@ -144,7 +147,8 @@ def timing_summary(dataset):
             for metric in ['gpu_ms', 'cpu_encode_ms', 'submit_wait_ms', 'setup_ms']:
                 require(math.isfinite(s[metric]) and s[metric] >= 0, 'invalid timing')
             w, h = s['width'], s['height']
-            scratch = w * h * 4 if s['algorithm'] == 'full' else math.ceil(w / 2) * math.ceil(h / 2) * 12 + 4
+            scratch = (math.ceil(w / 2) * math.ceil(h / 2) * 12 + 4
+                       if s['algorithm'] == 'half' else w * h * 4)
             require(s['scratch_bytes'] == scratch,
                     'scratch accounting mismatch')
         summary = {k: samples[0][k] for k in ['width', 'height', 'content', 'radius', 'layout', 'algorithm', 'scratch_bytes', 'setup_ms']}
@@ -153,12 +157,12 @@ def timing_summary(dataset):
         summaries[k] = summary
     comparisons = []
     for k in sorted(expected_timing()):
-        full, half = [summaries[k + (a,)] for a in ['full', 'half']]
+        full, half = [summaries[k + (a,)] for a in ['full', candidate]]
         paired = [h['gpu_ms'] / f['gpu_ms'] for f, h in
-                  zip(groups[k + ('full',)][1:], groups[k + ('half',)][1:])]
+                  zip(groups[k + ('full',)][1:], groups[k + (candidate,)][1:])]
         ratio = {m: half['gpu_ms'][m] / full['gpu_ms'][m] for m in ['median', 'p95']}
         comparisons.append({**dict(zip(['width', 'height', 'content', 'radius', 'layout'], k)),
-                            'gpu_half_over_full': ratio, 'paired_gpu_ratio': stats(paired),
+                            f'gpu_{candidate}_over_full': ratio, 'paired_gpu_ratio': stats(paired),
                             'timing_pass': all(r <= 0.8 for r in ratio.values())})
     return {'header': header, 'cases': list(summaries.values()), 'comparisons': comparisons}
 
@@ -166,6 +170,8 @@ def timing_summary(dataset):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--candidate', choices=CANDIDATES, default='half',
+                        help='candidate identity and artifact filename prefix')
     parser.add_argument('--from-raw', type=Path,
                         help='regenerate summaries directly from the saved gzip artifact')
     parser.add_argument('logs', nargs='*')
@@ -183,6 +189,8 @@ def main():
                         for r in dataset['records']), 'mixed saved experiment types')
     else:
         datasets = parse(args.logs)
+    require(all(d['header']['candidate'] == CANDIDATES[args.candidate] for d in datasets),
+            'mixed or incorrect candidate identity')
     raw = json.dumps({'schema': 'host-glass-downsample-250/1', 'datasets': datasets},
                      separators=(',', ':'), allow_nan=False).encode() + b'\n'
     summary = {'schema': 'host-glass-downsample-250/1',
@@ -196,8 +204,9 @@ def main():
         else:
             summary['timing'].append(timing_summary(dataset))
     args.output.mkdir(parents=True, exist_ok=True)
-    (args.output / 'downsample-raw.json.gz').write_bytes(gzip.compress(raw, mtime=0))
-    (args.output / 'downsample-summary.json').write_text(json.dumps(summary, indent=2, allow_nan=False) + '\n')
+    prefix = 'downsample' if args.candidate == 'half' else args.candidate
+    (args.output / f'{prefix}-raw.json.gz').write_bytes(gzip.compress(raw, mtime=0))
+    (args.output / f'{prefix}-summary.json').write_text(json.dumps(summary, indent=2, allow_nan=False) + '\n')
     print(f"Validated {len(summary['quality'])} quality and {len(summary['timing'])} timing data sets")
 
 
