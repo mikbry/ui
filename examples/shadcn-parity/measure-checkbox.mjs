@@ -9,13 +9,21 @@ import { port, withPage, evaluate, closeServer } from './measure-input-text.mjs'
 
 const out = resolve(process.env.CHECKBOX_OUT ?? 'docs/reports/checkbox-276/production');
 const candidate = process.env.CHECKBOX_CSS ? await readFile(process.env.CHECKBOX_CSS, 'utf8') : null;
+const canvasLane = process.env.CHECKBOX_TEXT ?? 'slug';
+assert(['slug', 'bitmap'].includes(canvasLane), 'known canvas text lane');
+const canvasGeometry = process.env.CHECKBOX_GEOMETRY ?? 'measured';
+assert(['measured', 'legacy'].includes(canvasGeometry), 'known canvas geometry');
 const hash = data => createHash('sha256').update(data).digest('hex');
 const report = {
   status: 'incomplete', revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-  measurementLabel: candidate ? 'isolated CSS candidate' : 'production after PR #756 P2 fixes (uncommitted source)',
+  measurementLabel: process.env.CHECKBOX_LABEL ?? (candidate ? 'isolated CSS candidate' : 'production'),
+  canvasLane,
+  canvasGeometry,
   generatedAt: new Date().toISOString(),
   sourceSha256: Object.fromEntries(await Promise.all([
     'crates/web/styles.css', 'crates/web/tests/reduced_motion.rs',
+    'crates/wgpu/src/components/checkbox.rs', 'crates/wgpu/src/bridge.rs',
+    'crates/wgpu/src/theme.rs', 'crates/wgpu/src/walker.rs',
     'examples/shadcn-parity/shadcn.html', 'examples/shadcn-parity/mikui.html',
     'examples/shadcn-parity/webgpu.html', 'examples/shadcn-parity/src/lib.rs',
     'examples/shadcn-parity/mikui.css', 'examples/shadcn-parity/tokens.css',
@@ -61,9 +69,19 @@ try {
   await save();
   for (const theme of ['light', 'dark']) for (const pane of ['shadcn', 'mikui', 'webgpu']) {
     console.log(`Measuring Checkbox ${pane}-${theme}`);
-    const record = await withPage(`http://127.0.0.1:${port}/${pane}.html?theme=${theme}`, async cdp => {
+    const record = await withPage(`http://127.0.0.1:${port}/${pane}.html?theme=${theme}&checkboxText=${canvasLane}&checkboxGeometry=${canvasGeometry}`, async cdp => {
       report.browser ??= await cdp.send('Browser.getVersion');
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 2400, deviceScaleFactor: 1, mobile: false });
+      const lane = pane === 'webgpu' ? await evaluate(cdp, `({
+        hasSlugFont: document.documentElement.dataset.hasSlugFont,
+        slugBytes: Number(document.documentElement.dataset.lastFrameSlugBytes)
+      })`) : null;
+      if (lane) {
+        assert.equal(lane.hasSlugFont, String(canvasLane === 'slug'));
+        if (canvasLane === 'slug') assert(lane.slugBytes > 0, 'Slug GPU buffers actually rendered');
+        // Bitmap text can coexist with Slug vector component chrome, so
+        // buffer bytes are recorded, not misused as a zero-byte bitmap gate.
+      }
       if (candidate && pane === 'mikui') await evaluate(cdp, `(() => {
         const style = document.createElement('style'); style.textContent = ${JSON.stringify(candidate)};
         document.head.append(style);
@@ -133,7 +151,21 @@ try {
         const shot = await cdp.send('Page.captureScreenshot', { format: 'png', clip: {
           x: Math.round(center[0] - 20), y: Math.round(center[1] - 20), width: 40, height: 40, scale: 1,
         } });
-        frames.push({ state, png: shot.data, observed: await observe(), pixels: await evaluate(cdp, `(${decode})(${JSON.stringify(shot.data)})`, { awaitPromise: true }) });
+        const pixels = await evaluate(cdp, `(${decode})(${JSON.stringify(shot.data)})`, { awaitPromise: true });
+        // Midline extent is measured from the compositor, independently of
+        // layout/debug centers. Focus states include their halo and are not
+        // interpreted as box dimensions. Retain color probes for both themes.
+        const rgb = (x, y) => pixels.slice((y * 40 + x) * 4, (y * 40 + x) * 4 + 3);
+        const extent = horizontal => {
+          const background = horizontal ? rgb(0, 20) : rgb(20, 0);
+          const ink = Array.from({ length: 40 }, (_, p) => p).filter(p =>
+            (horizontal ? rgb(p, 20) : rgb(20, p)).some((v, c) => Math.abs(v - background[c]) > 8));
+          assert(ink.length > 0, 'visible Checkbox midline');
+          return { first: ink[0], last: ink.at(-1), span: ink.at(-1) - ink[0] + 1 };
+        };
+        frames.push({ state, png: shot.data, observed: await observe(), pixels,
+          paint: { horizontal: extent(true), vertical: extent(false),
+            background: rgb(0, 0), center: rgb(20, 20), inset: rgb(15, 20) } });
       };
       for (const [i, state] of ['unchecked', 'checked', 'mixed', 'disabled'].entries()) await capture(state, i);
       const click = async index => {
@@ -182,7 +214,7 @@ try {
       await writeFile(resolve(out, name), png);
       report.filmstripSha256 ??= {};
       report.filmstripSha256[name] = hash(png);
-      return { pane, theme, centers, inputEvents: afterDisabled.events, samples: frames.map(({ png, ...f }) => f) };
+      return { pane, theme, lane, centers, inputEvents: afterDisabled.events, samples: frames.map(({ png, ...f }) => f) };
     });
     report.records.push(record); await save();
   }

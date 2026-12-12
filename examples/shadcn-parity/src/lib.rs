@@ -725,6 +725,19 @@ pub fn alert_dialogs(harness: bool) -> View {
 /// `checkbox.tsx` itself exposes.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn checkboxes(harness: bool) -> View {
+    checkbox_row(harness, false)
+}
+
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+fn checkbox_row(harness: bool, measured_geometry: bool) -> View {
+    let class = |marker: &str| {
+        let classes = if measured_geometry {
+            format!("{marker} w-4 h-4")
+        } else {
+            marker.to_string()
+        };
+        harness_class(&classes, harness)
+    };
     // `mt-6` = `mikui.css`'s `.parity-checkbox-row { margin-top: 1.5rem }`.
     View::new()
         .class(harness_class(
@@ -734,23 +747,23 @@ pub fn checkboxes(harness: bool) -> View {
         .child(
             Checkbox::new()
                 .checked(false)
-                .class(harness_class("parity-checkbox", harness)),
+                .class(class("parity-checkbox")),
         )
         .child(
             Checkbox::new()
                 .checked(true)
-                .class(harness_class("parity-checkbox", harness)),
+                .class(class("parity-checkbox")),
         )
         .child(
             Checkbox::new()
                 .indeterminate(true)
-                .class(harness_class("parity-checkbox", harness)),
+                .class(class("parity-checkbox")),
         )
         .child(
             Checkbox::new()
                 .checked(false)
                 .disabled(true)
-                .class(harness_class("parity-checkbox-disabled", harness)),
+                .class(class("parity-checkbox-disabled")),
         )
 }
 
@@ -1036,7 +1049,8 @@ pub fn menu_triggers(harness: bool) -> View {
 /// `#[wasm_bindgen(start)]` shape included. #570: `examples/native-showcase`
 /// builds its interactive window's app from this same tree under that same
 /// feature, so its window, the real WebGPU canvas pane, and the native-GPU
-/// screenshot binary are all now verifiably the same interface.
+/// screenshot binary share the fixture inventory. The browser canvas now
+/// derives a 16px Checkbox candidate; this native-facing root retains 18px.
 ///
 /// #587: `harness` gates whether `card()`/`buttons()`/`inputs()`/
 /// `scroll_area()` apply their fixture-only `parity-*` marker classes
@@ -1059,6 +1073,17 @@ pub fn menu_triggers(harness: bool) -> View {
     feature = "native-screenshot"
 ))]
 pub fn canvas_root(harness: bool) -> View {
+    canvas_root_with_checkbox_geometry(harness, false)
+}
+
+// Only the opt-in browser canvas fixture requests the measured 16px box.
+// The shared theme, DOM recipe and native fixture retain their defaults.
+#[cfg(any(
+    test,
+    all(target_arch = "wasm32", feature = "webgpu-canvas"),
+    feature = "native-screenshot"
+))]
+fn canvas_root_with_checkbox_geometry(harness: bool, measured_geometry: bool) -> View {
     View::new()
         .class("flex flex-col p-6")
         .child(card(harness))
@@ -1078,7 +1103,7 @@ pub fn canvas_root(harness: bool) -> View {
         .child(menu_triggers(harness))
         .child(table(harness))
         // Append #581's rows after the existing #580, #271, and #274 rows.
-        .child(checkboxes(harness))
+        .child(checkbox_row(harness, measured_geometry))
         .child(radio_groups(harness))
         .child(separators(harness))
         .child(labels(harness))
@@ -1232,7 +1257,7 @@ pub fn theme_for(value: Option<&str>) -> WgpuTheme {
 /// pipeline via `mikui_web::canvas::mount` (ADR 0012's host-owned-GPU path).
 #[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
 mod canvas_demo {
-    use super::{canvas_root, theme_for};
+    use super::theme_for;
     use mikui_text::CompositeTextSystem;
     use mikui_wgpu::WgpuRendererRegistry;
     use std::cell::RefCell;
@@ -1564,7 +1589,10 @@ mod canvas_demo {
                 .class("flex flex-col p-6")
                 .child(super::inputs(true))
         } else {
-            canvas_root(true)
+            super::canvas_root_with_checkbox_geometry(
+                true,
+                query_param("checkboxGeometry").as_deref() != Some("legacy"),
+            )
         };
         let core = mikui_core::components::Mikui::new().child(root);
         let registry = WgpuRendererRegistry::with_defaults();
@@ -1596,15 +1624,24 @@ mod canvas_demo {
             .expect("Lato-Medium registers");
 
         let initial_theme = theme_for(query_param("theme").as_deref());
+        // Fixture-only lane probe for Checkbox captures. Keep the normal
+        // registered-font path as the default; exercise actual bitmap GPU
+        // rendering with BitmapTextSystem and no Slug font IDs.
+        let checkbox_bitmap = query_param("checkboxText").as_deref() == Some("bitmap");
+        let text_system: Box<dyn mikui_text::TextSystem> = if checkbox_bitmap {
+            Box::new(mikui_text::BitmapTextSystem::new())
+        } else {
+            Box::new(text_system)
+        };
         let handle = mikui_web::canvas::mount(
             canvas,
             core,
             registry,
             initial_theme,
-            Box::new(text_system),
-            Some(lato_font_id),
-            Some(lato_bold_font_id),
-            Some(lato_medium_font_id),
+            text_system,
+            (!checkbox_bitmap).then_some(lato_font_id),
+            (!checkbox_bitmap).then_some(lato_bold_font_id),
+            (!checkbox_bitmap).then_some(lato_medium_font_id),
         )
         .await
         .map_err(JsValue::from)?;
@@ -1637,6 +1674,68 @@ mod tests {
     use super::*;
     use mikui_runtime::{NodeId, NodeKind};
     use mikui_wgpu::{Color, WgpuTheme};
+
+    #[test]
+    fn browser_checkbox_geometry_changes_only_box_size_and_retains_native_defaults() {
+        use mikui_text::BitmapTextSystem;
+        use mikui_wgpu::{walk_app_tree, Primitive, Size, WalkOptions, WgpuRendererRegistry};
+        use std::collections::HashMap;
+
+        for measured in [false, true] {
+            let app = Mikui::new().child(checkbox_row(true, measured));
+            let text = BitmapTextSystem::new();
+            let options = WalkOptions {
+                viewport: Size::new(400.0, 100.0),
+                theme: light_theme(),
+                text_system: &text,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &HashMap::new(),
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+                root_backdrop: None,
+                blend_space: mikui_wgpu::BlendSpace::SrgbDirect,
+            };
+            let out = walk_app_tree(app.tree(), &WgpuRendererRegistry::with_defaults(), &options)
+                .expect("Checkbox row walks");
+            let boxes: Vec<_> = app.tree().nodes().filter(|n|
+                matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "checkbox")
+            ).collect();
+            assert_eq!(boxes.len(), 4);
+            let size = Size::new(
+                if measured { 16.0 } else { 18.0 },
+                if measured { 16.0 } else { 18.0 },
+            );
+            for (i, node) in boxes.iter().enumerate() {
+                let rect = out.layouts.iter().find(|l| l.node == node.id).unwrap().rect;
+                assert_eq!(rect.size, size, "actual resolved box {i}");
+                let hit = out.hit_tests.iter().find(|h| h.node == node.id).unwrap();
+                assert_eq!(hit.rect, rect.expand(6.0), "hit padding remains 6px");
+                assert_eq!(hit.disabled, i == 3);
+                assert!(
+                    out.scene
+                        .primitives
+                        .iter()
+                        .any(|p| matches!(p, Primitive::Quad(q) if q.rect == rect)),
+                    "painter uses the resolved box, not an 18px fallback"
+                );
+            }
+        }
+        // The native fixture and DOM builder keep the unsized row. This is
+        // a browser-fixture candidate, not a change to the shared default.
+        for root in [canvas_root(false), canvas_root(true), checkboxes(true)] {
+            let app = Mikui::new().child(root);
+            for node in app.tree().nodes().filter(|n|
+                matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "checkbox")
+            ) {
+                assert!(!node.class.raw().split_whitespace().any(|c| c == "w-4" || c == "h-4"));
+            }
+        }
+    }
 
     /// #504 regression: `light_theme()` must set its own `primary`/
     /// `primary_foreground` rather than silently inheriting
@@ -1795,15 +1894,15 @@ mod tests {
         assert_eq!(theme_for(None).tokens.primary, light_theme().tokens.primary);
     }
 
-    /// #374 review round 5 / #483: also the exact shape `canvas_demo::
-    /// canvas_start` mounts — `canvas_root()`'s `p-6` page-margin wrapper
+    /// #374 review round 5 / #483: the base shape `canvas_demo::
+    /// canvas_start` derives from — `canvas_root()`'s `p-6` page-margin wrapper
     /// included, so this host-side harness walks the same tree the real
     /// canvas pane does. `mikui_web::canvas::CanvasApp::rebuild_and_render`
     /// still grows the `<canvas>` element itself to match this tree's
     /// natural content height, so this pane needs no page-level *scroll*
     /// chrome of its own any more than the DOM pane does — #483's wrapper
     /// is a margin, not a scroll container. #587: `harness: true`, matching
-    /// `canvas_demo::canvas_start`'s own call — this suite's existing
+    /// `canvas_demo::canvas_start`'s marker setting — this suite's existing
     /// `parity-*`-class assertions (e.g.
     /// `fixture_has_one_scroll_area_with_ten_rows`) pin that real pane's
     /// shape; `canvas_root_without_harness_drops_every_parity_class_but_
