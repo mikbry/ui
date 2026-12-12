@@ -81,7 +81,7 @@ impl ApplicationHandler for Showcase {
             ),
             uv_min: [0.0, 0.0],
             uv_max: [1.0, 1.0],
-            corner_radii: CornerRadii::default(),
+            corner_radii: CornerRadii::all(0.0),
             source: ImageSource::Host(handle.0),
         });
         mikui_wgpu::components::label(

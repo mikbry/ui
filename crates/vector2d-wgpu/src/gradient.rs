@@ -1,6 +1,15 @@
-use mikui_vector2d_svg::{Color, Gradient, GradientKind, Paint, Shape};
+use mikui_vector2d_svg::{Color, Gradient, GradientKind, Paint, Shape, Stop};
 
 use crate::{PathPaint, PlacedStroke, PlacedVectorPath, Stroke, VectorPath};
+
+/// Coordinate system used to resolve the gradient into local path units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GradientUnits {
+    /// Coordinates were resolved against the original path bounds.
+    ObjectBoundingBox,
+    /// Coordinates were resolved in the path's local user space.
+    UserSpaceOnUse,
+}
 
 /// A path fill or stroke shaded with a resolved SVG gradient.
 #[derive(Debug, Clone, PartialEq)]
@@ -13,6 +22,8 @@ pub struct PlacedGradientPath {
     pub origin_px: [f32; 2],
     /// Pixels per path unit, applied after the path's own transform.
     pub scale_px_per_unit: f32,
+    /// Units used before resolving the coordinates in `gradient`.
+    pub units: GradientUnits,
     /// Resolved geometry in pre-transform path units. Stops carry
     /// straight-alpha sRGB and must have nondecreasing offsets in [0, 1].
     pub gradient: Gradient,
@@ -49,6 +60,7 @@ pub fn svg_path_paints(
             stroke: stroke.cloned(),
             origin_px,
             scale_px_per_unit,
+            units: GradientUnits::ObjectBoundingBox,
             gradient: gradient.clone(),
         }),
     };
@@ -75,38 +87,68 @@ fn linear_rgba(color: Color) -> [f32; 4] {
     [linear(color.r), linear(color.g), linear(color.b), color.a]
 }
 
-/// Append paint words to the curve index buffer so gradients use the same
-/// bind group as solids. The layout mirrors `slug_paint` in slug.wgsl:
-/// radial flag, stop count, two affine rows, then (offset, RGBA) per stop.
-/// The returned offset is one-based, reserving zero for solid paint.
-pub(crate) fn pack_gradient(words: &mut Vec<u32>, placed: &PlacedGradientPath) -> u32 {
-    let base = words.len() as u32 + 1;
-    let (radial, rows) = gradient_mapping(placed);
-    words.extend([u32::from(radial), placed.gradient.stops.len() as u32]);
-    words.extend(rows.into_iter().flatten().map(f32::to_bits));
-    for stop in &placed.gradient.stops {
-        let Color { r, g, b, a } = stop.color;
-        words.extend([stop.offset, r, g, b, a].map(f32::to_bits));
+pub(crate) struct MappedGradient<'a> {
+    radial: bool,
+    rows: [[f32; 3]; 2],
+    stops: &'a [Stop],
+}
+
+impl PlacedGradientPath {
+    pub(crate) fn map_gradient(&self) -> Option<MappedGradient<'_>> {
+        let stops = self.gradient.stops.as_slice();
+        if stops.is_empty() {
+            return None;
+        }
+        let dimensions = match self.units {
+            GradientUnits::ObjectBoundingBox => {
+                // SVG excludes stroke width and uses bounds in local path space.
+                let bounds = self.path.bounds;
+                if bounds.is_degenerate() {
+                    return None;
+                }
+                [bounds.width(), bounds.height()].map(f64::from)
+            }
+            GradientUnits::UserSpaceOnUse => [1.0, 1.0],
+        };
+        let (radial, rows) = gradient_mapping(self, dimensions);
+        Some(MappedGradient {
+            radial,
+            rows,
+            stops,
+        })
     }
-    base
+}
+
+impl MappedGradient<'_> {
+    /// Append paint words to the curve index buffer so gradients use the same
+    /// bind group as solids. The layout mirrors `slug_paint` in slug.wgsl:
+    /// radial flag, stop count, two affine rows, then (offset, RGBA) per stop.
+    /// The returned offset is one-based, reserving zero for solid paint.
+    pub(crate) fn pack(&self, words: &mut Vec<u32>) -> u32 {
+        let base = words.len() as u32 + 1;
+        words.extend([u32::from(self.radial), self.stops.len() as u32]);
+        words.extend(self.rows.into_iter().flatten().map(f32::to_bits));
+        for stop in self.stops {
+            let Color { r, g, b, a } = stop.color;
+            words.extend([stop.offset, r, g, b, a].map(f32::to_bits));
+        }
+        base
+    }
 }
 
 /// Map the transformed y-up sample from Slug to linear t or to unit-circle
 /// coordinates. Do the composition in f64 so short gradients or small
 /// transforms don't underflow when squared or inverted.
-fn gradient_mapping(placed: &PlacedGradientPath) -> (bool, [[f32; 3]; 2]) {
+fn gradient_mapping(
+    placed: &PlacedGradientPath,
+    [width, height]: [f64; 2],
+) -> (bool, [[f32; 3]; 2]) {
     const LAST_STOP: (bool, [[f32; 3]; 2]) = (false, [[0.0, 0.0, 1.0], [0.0; 3]]);
     let (radial, center, axes) = match placed.gradient.kind {
         GradientKind::Linear { x1, y1, x2, y2 } => {
             let [x1, y1, x2, y2] = [x1, y1, x2, y2].map(f64::from);
-            let bounds = placed.path.bounds;
-            let width = f64::from(bounds.width());
-            let height = f64::from(bounds.height());
-            // Project in object-bounding-box space so a diagonal gradient
-            // keeps the SVG normal on non-square shapes. A collapsed axis
-            // contributes no endpoint delta for geometry from the parser.
-            let width = if width > 0.0 { width } else { 1.0 };
-            let height = if height > 0.0 { height } else { 1.0 };
+            // Project in the gradient's coordinate system so a diagonal
+            // object-bounding-box gradient keeps its normal on non-square shapes.
             let dx = (x2 - x1) / width;
             let dy = (y2 - y1) / height;
             let length_sq = dx * dx + dy * dy;
@@ -164,8 +206,10 @@ mod tests {
 
     fn sample_mapping(gradient: &PlacedGradientPath, local: Vec2) -> [f32; 2] {
         let p = gradient.path.transform.transform_point(local);
-        gradient_mapping(gradient)
-            .1
+        gradient
+            .map_gradient()
+            .expect("drawable gradient")
+            .rows
             .map(|[a, b, offset]| a * p.x + b * p.y + offset)
     }
 
@@ -201,6 +245,83 @@ mod tests {
         for sample in [Vec2::new(50.0, -30.0), Vec2::new(25.0, -20.0)] {
             let [x, y] = sample_mapping(radial, sample);
             assert!((x.hypot(y) - 0.5).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn collapsed_bounds_skip_svg_gradients_but_allow_user_space_strokes() {
+        for (tag, user_space_kind, radial, expected) in [
+            (
+                "linearGradient",
+                GradientKind::Linear {
+                    x1: 0.0,
+                    y1: 0.0,
+                    x2: 12.0,
+                    y2: -12.0,
+                },
+                0,
+                0.25,
+            ),
+            (
+                "radialGradient",
+                GradientKind::Radial {
+                    cx: 0.0,
+                    cy: 0.0,
+                    rx: 12.0,
+                    ry: 12.0,
+                },
+                1,
+                0.5,
+            ),
+        ] {
+            let doc = parse_svg(&format!(
+                r##"<svg>
+                    <defs>
+                      <{tag} id="g">
+                        <stop offset="0" stop-color="#000"/>
+                        <stop offset="1" stop-color="#fff"/>
+                      </{tag}>
+                    </defs>
+                    <path d="M0 0 H12" transform="rotate(30)" fill="url(#g)"
+                          stroke="url(#g)" stroke-width="3"/>
+                    <line y2="12" fill="none" stroke="url(#g)" stroke-width="3"/>
+                    <line y2="12" fill="none" stroke="#fff" stroke-width="3"/>
+                </svg>"##
+            ))
+            .unwrap();
+            let paints = svg_path_paints(&doc.shapes, [0.0; 2], 1.0);
+            let [PathPaint::Gradient(fill), PathPaint::Gradient(horizontal), PathPaint::Gradient(vertical), PathPaint::Stroke(solid)] =
+                paints.as_slice()
+            else {
+                panic!("expected a gradient fill, two gradient strokes and a solid stroke");
+            };
+            assert!(fill.map_gradient().is_none(), "{tag} fill");
+            let packed = pack_path_paints(&paints, 1.0);
+            let [solid_gpu] = packed.glyphs.as_slice() else {
+                panic!("expected only the solid stroke for {tag}");
+            };
+            assert_eq!(solid_gpu.gradient_base, 0);
+            assert_eq!(solid_gpu.color, solid.color);
+
+            for (stroke, sample) in [
+                (horizontal, Vec2::new(6.0, 0.0)),
+                (vertical, Vec2::new(0.0, -6.0)),
+            ] {
+                assert!(stroke.map_gradient().is_none(), "{tag} stroke");
+                let mut user_space = stroke.clone();
+                user_space.units = GradientUnits::UserSpaceOnUse;
+                user_space.gradient.kind = user_space_kind;
+                let [x, y] = sample_mapping(&user_space, sample);
+                let t = if radial == 0 { x } else { x.hypot(y) };
+                assert!((t - expected).abs() < 1e-5, "{tag} sample");
+                let packed = pack_path_paints(&[PathPaint::Gradient(user_space)], 1.0);
+                let [glyph] = packed.glyphs.as_slice() else {
+                    panic!("expected a user-space {tag} stroke");
+                };
+                assert!(glyph.gradient_base > 0);
+                let base = glyph.gradient_base as usize - 1;
+                assert_eq!(&packed.indices[base..base + 2], &[radial, 2]);
+            }
         }
     }
 

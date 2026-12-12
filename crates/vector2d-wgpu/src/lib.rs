@@ -79,7 +79,7 @@ pub use mikui_vector2d::{
 use mikui_vector2d::{encode_vector_path, stroke_to_fill, SlugConfig};
 
 mod gradient;
-pub use gradient::{svg_path_paints, PlacedGradientPath};
+pub use gradient::{svg_path_paints, GradientUnits, PlacedGradientPath};
 
 /// Half a *physical* pixel, expressed in font units via a glyph's own
 /// placement scale and the frame's logical→physical pixel ratio (#157 Phase 2
@@ -320,9 +320,7 @@ fn pack_path_paints(paints: &[PathPaint], device_pixel_ratio: f32) -> PackedSlug
         PathPaint::Fill(fill) => Some((encode_fill(fill)?, None)),
         PathPaint::Stroke(stroke) => Some((encode_stroke(stroke)?, None)),
         PathPaint::Gradient(gradient) => {
-            if gradient.gradient.stops.is_empty() {
-                return None;
-            }
+            let mapped = gradient.map_gradient()?;
             let glyph = encode_placed_path(
                 &gradient.path,
                 gradient.stroke.as_ref(),
@@ -330,7 +328,7 @@ fn pack_path_paints(paints: &[PathPaint], device_pixel_ratio: f32) -> PackedSlug
                 gradient.scale_px_per_unit,
                 [0.0; 4],
             )?;
-            Some((glyph, Some(gradient)))
+            Some((glyph, Some(mapped)))
         }
     });
     let mut packed = PackedSlug::default();
@@ -445,7 +443,7 @@ impl PackedSlug {
         &mut self,
         placed: &PlacedSlugGlyph,
         device_pixel_ratio: f32,
-        gradient: Option<&PlacedGradientPath>,
+        gradient: Option<gradient::MappedGradient<'_>>,
     ) {
         let blob = placed.blob.as_ref();
         if blob.curves.is_empty() {
@@ -581,9 +579,7 @@ impl PackedSlug {
             bottom = bottom.max(sy);
         }
 
-        let gradient_base = gradient.map_or(0, |gradient| {
-            gradient::pack_gradient(&mut self.indices, gradient)
-        });
+        let gradient_base = gradient.map_or(0, |gradient| gradient.pack(&mut self.indices));
         self.glyphs.push(GpuGlyph {
             color: placed.color,
             quad_min: [left, top],
@@ -866,7 +862,8 @@ impl SlugAdapter {
     /// [`Self::prepare_paths`], which groups all fills before all strokes.
     /// Each item uses the same [`SlugGlyph`] coverage records as
     /// [`Self::prepare_paths`]. The shader evaluates gradient paint at the
-    /// covered sample. Gradients with zero stops paint nothing.
+    /// covered sample. Gradients with zero stops and object-bounding-box
+    /// gradients on zero-width or zero-height local geometry paint nothing.
     pub fn prepare_path_paints(
         &self,
         device: &wgpu::Device,
