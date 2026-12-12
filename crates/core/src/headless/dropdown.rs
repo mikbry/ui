@@ -74,6 +74,15 @@ impl Dropdown {
         self.menu.is_item_disabled(index)
     }
 
+    /// Highlight an enabled action, without confirming it. Pointer projections
+    /// use this same selection as keyboard navigation. Invalid/disabled rows
+    /// leave the highlight unchanged.
+    pub fn select_index(&mut self, index: usize) {
+        if index < self.len() && !self.is_item_disabled(index) {
+            self.menu.select_index(index);
+        }
+    }
+
     pub fn move_up(&mut self) {
         self.menu.move_up();
     }
@@ -207,6 +216,27 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    #[test]
+    fn pointer_selection_guards_disabled_and_invalid_rows_and_confirms_once() {
+        let fired = Rc::new(RefCell::new(Vec::new()));
+        let observed = fired.clone();
+        let mut menu = Dropdown::builder()
+            .item("One")
+            .item_disabled("Two")
+            .item("Three")
+            .on_select(move |i| observed.borrow_mut().push(i))
+            .build();
+        menu.open();
+        menu.select_index(2);
+        menu.select_index(1);
+        menu.select_index(99);
+        assert_eq!(menu.selected_index(), Some(2));
+        assert!(fired.borrow().is_empty());
+        menu.confirm();
+        assert_eq!(*fired.borrow(), vec![2]);
+        assert!(!menu.is_open());
+    }
 
     #[test]
     fn starts_closed_with_the_first_enabled_item_preselected() {

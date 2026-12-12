@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DOM Dropdown action menus</title>
+<style>
+body { font: 16px system-ui; margin: 24px; }
+button { padding: 10px; margin: 6px; }
+#after { margin-left: 400px; }
+.mikui-dropdown { display: inline-block; }
+.mikui-dropdown-popup { background: white; color: #181818; border: 1px solid #888; padding: 6px; min-width: 180px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow: auto; box-shadow: 0 4px 12px #0003; }
+[role=menuitem] { padding: 10px; cursor: default; }
+[aria-disabled=true] { color: #777; }
+[role=menuitem][data-highlighted=true] { background: #dceaff; }
+:focus-visible { outline: 3px solid #1559c0; outline-offset: 1px; }
+</style>
+<h1>Actions</h1>
+<p>Enter, Space or Down opens the menu. Up opens at the last action.
+Up/Down wrap and skip disabled actions. Escape returns focus. Tab leaves.</p>
+<button id="before">Before menus</button>
+<div id="examples"></div>
+<button id="after">After menus</button>
+<output id="actions" aria-label="Actions invoked"></output>
+<div style="height:1200px"></div>
+<script type="module">
+import init, * as recipe from './pkg/dropdown_dom.js';
+await init(); window.recipe = recipe;
+</script>
+</html>
