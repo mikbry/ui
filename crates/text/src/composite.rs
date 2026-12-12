@@ -48,8 +48,8 @@ use crate::font_id::{FontId, FontIdAllocator};
 use crate::outline::{GlyphOutline, OutlineKey};
 use crate::sfnt::{apply_transform, SfntError, SfntFace};
 use crate::system::{
-    FontQuery, GlyphCacheKey, GlyphFormat, GlyphImage, LayoutGlyph, LayoutRun, LayoutSpec,
-    TextAlign, TextError, TextRenderClass, TextSystem,
+    FontQuery, FontRegistryRevision, GlyphCacheKey, GlyphFormat, GlyphImage, LayoutGlyph,
+    LayoutRun, LayoutSpec, TextAlign, TextError, TextRenderClass, TextSystem,
 };
 
 /// Where a registered face's data originates — modeled **separately** from
@@ -840,6 +840,7 @@ fn next_generation(current: u32, font_id: FontId) -> Result<u32, RegistryError> 
 pub struct CompositeTextSystem {
     providers: Vec<Box<dyn FontProvider>>,
     registry: FontRegistry,
+    registry_revision: FontRegistryRevision,
     /// The shared #61 allocator handle. The registry owns it and is the only
     /// thing that mints public [`FontId`] values (the bitmap face uses the
     /// reserved [`FontId::BITMAP`], not the allocator).
@@ -869,6 +870,7 @@ impl CompositeTextSystem {
         let mut system = Self {
             providers: Vec::new(),
             registry: FontRegistry::default(),
+            registry_revision: FontRegistryRevision::fresh(),
             allocator: FontIdAllocator::new(),
         };
 
@@ -973,6 +975,7 @@ impl CompositeTextSystem {
                 .or_default()
                 .push(font_id);
         }
+        self.registry_revision = FontRegistryRevision::fresh();
         Ok(font_id)
     }
 
@@ -1004,6 +1007,7 @@ impl CompositeTextSystem {
         let next = next_generation(record.generation, font_id)?;
         record.generation = next;
         record.source = source;
+        self.registry_revision = FontRegistryRevision::fresh();
         Ok(next)
     }
 
@@ -1141,6 +1145,10 @@ impl CompositeTextSystem {
 }
 
 impl TextSystem for CompositeTextSystem {
+    fn font_registry_revision(&self) -> Option<FontRegistryRevision> {
+        Some(self.registry_revision)
+    }
+
     fn resolve_font(&self, query: &FontQuery) -> Option<FontId> {
         // Family index first: registered faces resolve directly by family,
         // picking among that family's weight/italic variants (#181) when it
@@ -1855,11 +1863,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(sys.font_generation(id), Some(0));
+        let registered_revision = sys.font_registry_revision();
 
         assert_eq!(sys.reload_face(id, FontSource::Bytes), Ok(1));
         assert_eq!(sys.font_generation(id), Some(1));
+        let reloaded_revision = sys.font_registry_revision();
+        assert_ne!(registered_revision, reloaded_revision);
         assert_eq!(sys.reload_face(id, FontSource::Bytes), Ok(2));
         assert_eq!(sys.font_generation(id), Some(2));
+        assert_ne!(reloaded_revision, sys.font_registry_revision());
 
         // Public identity + render class preserved across reloads.
         assert_eq!(sys.render_class(id), Some(TextRenderClass::Outline));
@@ -1881,6 +1893,7 @@ mod tests {
         // Drive the generation to the ceiling via the private registry (a
         // descendant module can reach the parent's private fields).
         sys.registry.reverse.get_mut(&id).unwrap().generation = u32::MAX;
+        let revision = sys.font_registry_revision();
 
         assert_eq!(
             sys.reload_face(id, FontSource::Builtin),
@@ -1889,6 +1902,7 @@ mod tests {
         // Old mapping intact: generation unchanged, source not replaced.
         assert_eq!(sys.font_generation(id), Some(u32::MAX));
         assert_eq!(sys.font_source(id), Some(FontSource::Bytes));
+        assert_eq!(sys.font_registry_revision(), revision);
     }
 
     // ---- Source vs render class are orthogonal ---------------------------

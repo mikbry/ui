@@ -23,13 +23,29 @@
 //! a single render-lane signal flows from font resolution through layout into
 //! the renderer's command builder. Bitmap is the compatibility default.
 
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 use crate::canonical::{Affine2Fixed, OpenTypeTag, VariationSettings};
+use crate::font_id::allocate_serial;
 use crate::outline::{GlyphOutline, OutlineKey};
 use crate::sfnt::SfntFace;
 
 pub use crate::font_id::{FontId, FontIdAllocator};
+
+/// Identifies a text system's font registry at a particular revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FontRegistryRevision(u64);
+
+impl FontRegistryRevision {
+    pub(crate) const BITMAP: Self = Self(0);
+
+    /// Mint a fresh revision when creating a registry or changing its fonts.
+    pub fn fresh() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(allocate_serial(&NEXT).expect("font registry revisions exhausted"))
+    }
+}
 
 /// Backend-neutral render-lane signal carried by every [`LayoutRun`].
 ///
@@ -402,6 +418,14 @@ pub enum TextError {
 /// Implementors must be `Send + Sync + 'static` so the renderer can hold an
 /// `Arc<dyn TextSystem>` across threads.
 pub trait TextSystem: Send + Sync + 'static {
+    /// Revision for caches that depend on font selection or layout. Keep it
+    /// stable across reads and issue a fresh revision when a face is added or
+    /// replaced. The default `None` lets callers bypass revision-based caches
+    /// for implementations that do not track registry changes.
+    fn font_registry_revision(&self) -> Option<FontRegistryRevision> {
+        None
+    }
+
     /// Resolve a font query to a registered face. Returns `None` if no face
     /// matches. The bitmap path always returns `Some(FontId::BITMAP)` because
     /// it ships exactly one face.

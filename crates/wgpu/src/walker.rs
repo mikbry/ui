@@ -119,7 +119,9 @@ use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ColorRole, ImageFormat, ImageSource as RuntimeImageSource,
     NodeId, NodeKind, ResolvedStyle, TextVariant,
 };
-use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
+use mikui_text::{
+    FontId, FontRegistryRevision, HintingMode, LayoutSpec, TextSystem, VariationSettings,
+};
 
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
@@ -581,8 +583,8 @@ struct CacheEntry {
 /// [`AppTree::epoch`] has moved (the coarse "something changed outside the
 /// tracked setters" signal — see that method's docs).
 ///
-/// The cache also flushes when the focused component highlights a different
-/// button, since updating the trigger can leave the buttons' revisions intact.
+/// The cache also flushes on font registry or explicit face changes, and when
+/// the focused component highlights a different button.
 ///
 /// `WalkOptions::hovered_node` (#294) rides the same `epoch` escape hatch
 /// rather than growing its own dimension on `CacheKey`: it is host-side
@@ -600,6 +602,7 @@ pub struct WalkCache {
     last_epoch: Option<u64>,
     last_viewport: Option<Size>,
     last_theme: Option<WgpuTheme>,
+    last_font_registry_revision: Option<FontRegistryRevision>,
     last_text_faces: TextFaces,
     last_highlighted_node: Option<NodeId>,
 }
@@ -614,12 +617,14 @@ impl WalkCache {
         epoch: u64,
         viewport: Size,
         theme: WgpuTheme,
+        font_registry_revision: FontRegistryRevision,
         text_faces: TextFaces,
         highlighted_node: Option<NodeId>,
     ) {
         let stale = self.last_epoch != Some(epoch)
             || self.last_viewport != Some(viewport)
             || self.last_theme != Some(theme)
+            || self.last_font_registry_revision != Some(font_registry_revision)
             || self.last_text_faces != text_faces
             || self.last_highlighted_node != highlighted_node;
         if stale {
@@ -627,6 +632,7 @@ impl WalkCache {
             self.last_epoch = Some(epoch);
             self.last_viewport = Some(viewport);
             self.last_theme = Some(theme);
+            self.last_font_registry_revision = Some(font_registry_revision);
             self.last_text_faces = text_faces;
             self.last_highlighted_node = highlighted_node;
         }
@@ -1713,12 +1719,8 @@ pub fn walk_app_tree(
 ///
 /// `cache` is keyed by `NodeId` and persists across calls — the caller
 /// (`WgpuApp`) owns one for the life of the app and passes it every frame.
-/// A theme or viewport change flushes it wholesale (those aren't part of
-/// the per-node cache key). `options.text_system` is **not** checked —
-/// swapping it mid-flight (e.g. `WgpuApp::set_text_system`) changes how a
-/// cached `Text` node measures without moving `AppTree::subtree_revision`
-/// at all, so a caller that does this must hand in a fresh [`WalkCache`]
-/// itself rather than rely on this function to notice.
+/// A theme, viewport, or font registry change flushes it wholesale.
+/// Text systems that return no [`FontRegistryRevision`] bypass this cache.
 pub fn walk_app_tree_cached(
     tree: &AppTree,
     registry: &WgpuRendererRegistry,
@@ -1969,7 +1971,7 @@ fn walk_app_tree_inner(
     tree: &AppTree,
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
-    mut cache: Option<&mut WalkCache>,
+    cache: Option<&mut WalkCache>,
     supports_disabled_layers: bool,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
     // The trigger's props can change without revising either item button.
@@ -1994,16 +1996,18 @@ fn walk_app_tree_inner(
         slug_font_id_medium: options.slug_font_id_medium,
         viewport_width: options.viewport.width,
     };
-    if let Some(cache) = cache.as_deref_mut() {
+    let cache = cache.and_then(|cache| {
         cache.invalidate_if_stale(
             tree.epoch(),
             options.viewport,
             options.theme,
+            options.text_system.font_registry_revision()?,
             measure.text_faces(),
             highlighted_node,
         );
         cache.prune_removed(tree);
-    }
+        Some(cache)
+    });
     let mut layout_result = mikui_layout::compute_layout(
         tree,
         mikui_layout::Size::new(options.viewport.width, options.viewport.height),

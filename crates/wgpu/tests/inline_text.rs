@@ -212,6 +212,9 @@ fn rich_bitmap_wrap_and_breaks_set_the_following_buttons_hit_bounds() {
 }
 
 #[cfg(feature = "slug")]
+const LATO_ITALIC: &[u8] = include_bytes!("../../text/tests/fixtures/lato/Lato-Italic.ttf");
+
+#[cfg(feature = "slug")]
 fn lato(
     italic: bool,
 ) -> (
@@ -222,12 +225,11 @@ fn lato(
 ) {
     const REGULAR: &[u8] = include_bytes!("../../text/tests/fixtures/lato/Lato-Regular.ttf");
     const BOLD: &[u8] = include_bytes!("../../text/tests/fixtures/lato/Lato-Bold.ttf");
-    const ITALIC: &[u8] = include_bytes!("../../text/tests/fixtures/lato/Lato-Italic.ttf");
 
     let mut system = mikui_text::CompositeTextSystem::new();
     let regular = system.register_sfnt_face(REGULAR.into(), 0).unwrap();
     let bold = system.register_sfnt_face(BOLD.into(), 0).unwrap();
-    let italic = italic.then(|| system.register_sfnt_face(ITALIC.into(), 0).unwrap());
+    let italic = italic.then(|| system.register_sfnt_face(LATO_ITALIC.into(), 0).unwrap());
     (system, regular, bold, italic)
 }
 
@@ -291,6 +293,55 @@ fn rich_slug_uses_authored_advances_and_shares_a_baseline() {
         runs(&out).iter().map(|run| run.font_id).collect::<Vec<_>>(),
         [regular, bold]
     );
+}
+
+#[cfg(feature = "slug")]
+#[test]
+fn rich_cached_walk_resolves_new_italic_face() {
+    use mikui_wgpu::walker::{walk_app_tree_cached, WalkCache};
+
+    let (mut system, regular, _, _) = lato(false);
+    let app = Mikui::new().child(Text::from_markup("<em>AV</em>"));
+    let tree = app.tree();
+    let registry = WgpuRendererRegistry::with_defaults();
+    let mut cache = WalkCache::new();
+    let viewport = Size::new(200.0, 160.0);
+    {
+        let options = WalkOptions {
+            slug_font_id: Some(regular),
+            ..options(viewport, &system)
+        };
+        walk_app_tree_cached(tree, &registry, &options, &mut cache).unwrap();
+        let (warm, stats) = walk_app_tree_cached(tree, &registry, &options, &mut cache).unwrap();
+        assert!(stats.reused > 0);
+        assert_eq!(runs(&warm)[0].font_id, regular);
+    }
+
+    let italic = system.register_sfnt_face(LATO_ITALIC.into(), 0).unwrap();
+    let revised_options = WalkOptions {
+        slug_font_id: Some(regular),
+        ..options(viewport, &system)
+    };
+    let fresh = walk_app_tree(tree, &registry, &revised_options).unwrap();
+    let (cached, _) = walk_app_tree_cached(tree, &registry, &revised_options, &mut cache).unwrap();
+    assert_eq!(runs(&fresh)[0].font_id, italic);
+    assert_eq!(cached, fresh);
+
+    let (reused, stats) =
+        walk_app_tree_cached(tree, &registry, &revised_options, &mut cache).unwrap();
+    assert!(stats.reused > 0);
+    assert_eq!(reused, fresh);
+
+    let (other, _, _, _) = lato(true);
+    let other_options = WalkOptions {
+        text_system: &other,
+        ..revised_options
+    };
+    let other_fresh = walk_app_tree(tree, &registry, &other_options).unwrap();
+    let (other_cached, _) =
+        walk_app_tree_cached(tree, &registry, &other_options, &mut cache).unwrap();
+    assert_eq!(runs(&other_fresh)[0].font_id, FontId::BITMAP);
+    assert_eq!(other_cached, other_fresh);
 }
 
 #[cfg(feature = "gpu-tests")]
