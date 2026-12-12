@@ -361,6 +361,7 @@ shared `mikui_conformance` pin-oracle/extract/gen-tests/track-gaps harness
 ```sh
 node examples/shadcn-parity/compare-computed-styles.mjs --export examples/shadcn-parity/oracle/web-report.json
 cargo test -p shadcn-parity conformance
+cargo test -p mikui-wgpu --test shadcn_token_parity   # #407: WgpuTheme geometry tokens vs the same shadcn_raw
 ```
 
 - `--export <path>` (new on #406's existing diff workflow): in addition to

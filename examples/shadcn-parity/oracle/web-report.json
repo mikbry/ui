@@ -2,7 +2,17 @@
   "oracle": {
     "id": "shadcn-ui",
     "version": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (captured with Google Chrome 158.0.8127.108)",
-    "source": "examples/shadcn-parity/shadcn.html"
+    "source": "examples/shadcn-parity/shadcn.html",
+    "viewports": [
+      {
+        "name": "desktop",
+        "width": 1280
+      },
+      {
+        "name": "narrow",
+        "width": 500
+      }
+    ]
   },
   "known_gaps": [],
   "cases": [

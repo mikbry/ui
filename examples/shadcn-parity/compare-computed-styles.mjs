@@ -124,13 +124,13 @@ try {
   const chrome = chromeBinary();
   execFileSync(chrome, ['--version']);
 
-  const viewports = [[1280, 'desktop'], [500, 'narrow']];
+  const viewports = [{ name: 'desktop', width: 1280 }, { name: 'narrow', width: 500 }];
   const themes = ['light', 'dark'];
   const focusModes = ['button', 'input'];
   const pages = ['mikui', 'shadcn'];
 
   const reports = {};
-  for (const [width, widthLabel] of viewports) {
+  for (const { name: widthLabel, width } of viewports) {
     for (const theme of themes) {
       for (const focus of focusModes) {
         const key = `${theme}-${widthLabel}-${focus}`;
@@ -212,6 +212,7 @@ try {
         id: 'shadcn-ui',
         version: `${SHADCN_PIN} (captured with ${chromeVersion})`,
         source: 'examples/shadcn-parity/shadcn.html',
+        viewports,
       },
       known_gaps: Object.entries(KNOWN_GAPS),
       cases,

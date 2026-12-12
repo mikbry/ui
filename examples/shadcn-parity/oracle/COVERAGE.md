@@ -26,6 +26,12 @@ classes; see mikui-wgpu's own conformance_known_gaps.rs for those).
 | input-disabled | PASS | PARTIAL | PARTIAL | N/A |
 | input-invalid | PASS | PARTIAL | GAP | N/A |
 | input-focus-target | PASS | PARTIAL | GAP | N/A |
+| badge-default | PASS | PASS | PASS | N/A |
+| badge-secondary | PASS | PASS | GAP | N/A |
+| badge-destructive | PASS | PASS | GAP | N/A |
+| badge-outline | PASS | GAP | GAP | N/A |
+| badge-ghost | PASS | GAP | GAP | N/A |
+| badge-link | PASS | PASS | PASS | N/A |
 | scroll-area | PASS | UNSUPPORTED | UNSUPPORTED | N/A |
 | scroll-item (representative) | PASS | UNSUPPORTED | UNSUPPORTED | N/A |
 
@@ -4583,6 +4589,24 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   UNSUPPORTED  wgpu/light/card-footer — card-header/card-footer are plain containers (a View, not a themed NodeKind) — conformance_snapshot only themes Button/Card/Text/TextField; a container only ever contributes to its children's ambient cascade, never a theme value of its own
   UNSUPPORTED  wgpu/light/scroll-area — conformance_snapshot has no resolver for ScrollArea's own theme at all — outside #589's spec, not a deferral
   UNSUPPORTED  wgpu/light/scroll-item (representative) — conformance_snapshot has no resolver for ScrollArea's own theme at all — outside #589's spec, not a deferral
+  PASS  wgpu/light/badge-default/fill
+  PASS  wgpu/light/badge-default/label
+  PASS  wgpu/light/badge-default/border
+  PASS  wgpu/light/badge-secondary/fill
+  PASS  wgpu/light/badge-secondary/label
+  PASS  wgpu/light/badge-secondary/border
+  PASS  wgpu/light/badge-destructive/fill
+  PASS  wgpu/light/badge-destructive/label
+  PASS  wgpu/light/badge-destructive/border
+  PASS  wgpu/light/badge-outline/fill
+  FAIL  wgpu/light/badge-outline/label — conformance_snapshot Rgba { r: 115, g: 115, b: 115, a: 255 } vs shadcn/ui oracle Rgba { r: 10, g: 10, b: 10, a: 255 }
+  PASS  wgpu/light/badge-outline/border
+  PASS  wgpu/light/badge-ghost/fill
+  FAIL  wgpu/light/badge-ghost/label — conformance_snapshot Rgba { r: 115, g: 115, b: 115, a: 255 } vs shadcn/ui oracle Rgba { r: 10, g: 10, b: 10, a: 255 }
+  PASS  wgpu/light/badge-ghost/border
+  PASS  wgpu/light/badge-link/fill
+  PASS  wgpu/light/badge-link/label
+  PASS  wgpu/light/badge-link/border
   PASS  wgpu/dark/button-default/fill
   PASS  wgpu/dark/button-default/text
   PASS  wgpu/dark/button-default/font-size
@@ -4637,4 +4661,22 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   UNSUPPORTED  wgpu/dark/card-footer — card-header/card-footer are plain containers (a View, not a themed NodeKind) — conformance_snapshot only themes Button/Card/Text/TextField; a container only ever contributes to its children's ambient cascade, never a theme value of its own
   UNSUPPORTED  wgpu/dark/scroll-area — conformance_snapshot has no resolver for ScrollArea's own theme at all — outside #589's spec, not a deferral
   UNSUPPORTED  wgpu/dark/scroll-item (representative) — conformance_snapshot has no resolver for ScrollArea's own theme at all — outside #589's spec, not a deferral
+  PASS  wgpu/dark/badge-default/fill
+  PASS  wgpu/dark/badge-default/label
+  PASS  wgpu/dark/badge-default/border
+  FAIL  wgpu/dark/badge-secondary/fill — conformance_snapshot Rgba { r: 38, g: 38, b: 38, a: 245 } vs shadcn/ui oracle Rgba { r: 38, g: 38, b: 38, a: 255 }
+  FAIL  wgpu/dark/badge-secondary/label — conformance_snapshot Rgba { r: 250, g: 250, b: 250, a: 245 } vs shadcn/ui oracle Rgba { r: 250, g: 250, b: 250, a: 255 }
+  PASS  wgpu/dark/badge-secondary/border
+  FAIL  wgpu/dark/badge-destructive/fill — conformance_snapshot Rgba { r: 255, g: 100, b: 103, a: 235 } vs shadcn/ui oracle Rgba { r: 255, g: 100, b: 103, a: 153 }
+  PASS  wgpu/dark/badge-destructive/label
+  PASS  wgpu/dark/badge-destructive/border
+  PASS  wgpu/dark/badge-outline/fill
+  FAIL  wgpu/dark/badge-outline/label — conformance_snapshot Rgba { r: 161, g: 161, b: 161, a: 255 } vs shadcn/ui oracle Rgba { r: 250, g: 250, b: 250, a: 255 }
+  FAIL  wgpu/dark/badge-outline/border — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 41 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 26 }
+  PASS  wgpu/dark/badge-ghost/fill
+  FAIL  wgpu/dark/badge-ghost/label — conformance_snapshot Rgba { r: 161, g: 161, b: 161, a: 255 } vs shadcn/ui oracle Rgba { r: 250, g: 250, b: 250, a: 255 }
+  PASS  wgpu/dark/badge-ghost/border
+  PASS  wgpu/dark/badge-link/fill
+  PASS  wgpu/dark/badge-link/label
+  PASS  wgpu/dark/badge-link/border
 ```
