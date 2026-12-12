@@ -195,6 +195,72 @@ const CONTENTS: [&str; 4] = ["scene", "grid", "alpha", "edge"];
 const RADII: [f32; 4] = [16.0, 32.0, 64.0, 128.0];
 const LAYOUTS: [&str; 3] = ["full", "quarter", "overlap"];
 
+const HALF_ID: &str = "half-bilinear-physical-taps-v1";
+const SELECTIVE_ID: &str = "selective-full-resolution-halo-v1";
+
+enum Candidate {
+    Half(Box<HalfResolution>),
+    Selective(BackdropBlur),
+}
+
+impl Candidate {
+    fn scratch_bytes(&self) -> u64 {
+        match self {
+            Self::Half(half) => half.scratch_bytes(),
+            Self::Selective(exact) => exact.scratch_bytes(),
+        }
+    }
+
+    fn timing(&mut self, queries: &wgpu::QuerySet, first: bool, last: bool) {
+        if let Self::Selective(exact) = self {
+            exact.timing_queries = Some(queries.clone());
+            exact.timing_indices = (first.then_some(0), last.then_some(1));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)] // Same private baseline seam.
+    fn composite(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &wgpu::TextureView,
+        destination: &wgpu::TextureView,
+        panel: &Backdrop,
+        dpr: f32,
+        clip: &wgpu::BindGroup,
+        queries: Option<(&wgpu::QuerySet, bool, bool)>,
+    ) {
+        match self {
+            Self::Half(half) => half.composite(
+                device,
+                encoder,
+                source,
+                destination,
+                panel,
+                dpr,
+                clip,
+                queries,
+            ),
+            Self::Selective(exact) => exact.composite(
+                device,
+                encoder,
+                BackdropCompositeTarget {
+                    source,
+                    draw_target: destination,
+                    resolve_target: None,
+                },
+                panel,
+                None,
+                dpr,
+                None,
+                (0, 0, exact.width, exact.height),
+                clip,
+                |_| {},
+            ),
+        }
+    }
+}
+
 // Deterministic generated host snapshots. The scene combines a sky/ground
 // gradient, silhouettes, light disks and HUD-like one-pixel strokes. These
 // are reproducible stress fixtures, not a captured game or photograph.
@@ -300,20 +366,32 @@ struct Fixture {
     source: wgpu::Texture,
     target: wgpu::Texture,
     baseline: BackdropBlur,
-    candidate: HalfResolution,
+    candidate: Candidate,
     clip: wgpu::BindGroup,
     size: (u32, u32),
     setup_ms: [f64; 2],
 }
 
 impl Fixture {
-    fn new(device: &wgpu::Device, size: (u32, u32), format: wgpu::TextureFormat) -> Self {
+    fn with_candidate(
+        device: &wgpu::Device,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+        candidate_id: &str,
+    ) -> Self {
         let layout = build_clip_mask_bind_group_layout(device);
         let start = Instant::now();
         let baseline = BackdropBlur::new(device, format, size.0, size.1, 1, &layout);
         let baseline_ms = start.elapsed().as_secs_f64() * 1000.0;
         let start = Instant::now();
-        let candidate = HalfResolution::new(device, size, format);
+        let candidate = if candidate_id == SELECTIVE_ID {
+            let mut exact = BackdropBlur::new(device, format, size.0, size.1, 1, &layout);
+            exact.study_selective_horizontal = true;
+            Candidate::Selective(exact)
+        } else {
+            assert_eq!(candidate_id, HALF_ID);
+            Candidate::Half(Box::new(HalfResolution::new(device, size, format)))
+        };
         let candidate_ms = start.elapsed().as_secs_f64() * 1000.0;
         Self {
             source: texture(
@@ -530,6 +608,54 @@ fn coverage_mask(
 
 #[test]
 fn downsample_candidate_preserves_snapshot_alpha_edges_and_order() {
+    candidate_semantics(HALF_ID);
+}
+
+#[test]
+fn selective_candidate_preserves_snapshot_alpha_edges_and_order() {
+    candidate_semantics(SELECTIVE_ID);
+}
+
+#[test]
+fn selective_matches_exact_for_fractional_and_screen_edge_panes() {
+    let host =
+        crate::render::offscreen::OffscreenRenderer::with_backends(backends(), 1, 1).unwrap();
+    let (device, queue) = (host.device(), host.queue());
+    for size in [(127, 73), (256, 192)] {
+        let f =
+            Fixture::with_candidate(device, size, wgpu::TextureFormat::Rgba8Unorm, SELECTIVE_ID);
+        for kind in CONTENTS {
+            upload(queue, &f.source, &content(size, kind));
+            for dpr in [1.0, 1.5, 2.0] {
+                for radius in [17.0, 65.0, 129.0] {
+                    let mut p = panels(size, radius / dpr, dpr, "overlap");
+                    p[0].rect.origin = Point::new(-3.25 / dpr, -0.75 / dpr);
+                    p[1].rect.origin.x += 0.375 / dpr;
+                    p[1].rect.origin.y += 0.625 / dpr;
+                    assert_eq!(
+                        f.image(device, queue, &p, dpr, false),
+                        f.image(device, queue, &p, dpr, true),
+                        "selective footprint must preserve all taps: {size:?} {kind} {dpr} {radius}"
+                    );
+                }
+            }
+        }
+    }
+    // Prove the candidate actually restricts work, while retaining a full
+    // target control. This is pixel coverage, not an asserted timing gain.
+    for size in [(1920, 1080), (3840, 2160)] {
+        let p = panels(size, 128.0, 1.0, "quarter");
+        let (_, _, w, h) = super::super::selective_horizontal_bounds(&p[0], 1.0, size);
+        assert!(u64::from(w) * u64::from(h) < u64::from(size.0) * u64::from(size.1) / 3);
+        let p = panels(size, 128.0, 1.0, "full");
+        assert_eq!(
+            super::super::selective_horizontal_bounds(&p[0], 1.0, size),
+            (0, 0, size.0, size.1)
+        );
+    }
+}
+
+fn candidate_semantics(candidate_id: &str) {
     let host =
         crate::render::offscreen::OffscreenRenderer::with_backends(backends(), 1, 1).unwrap();
     eprintln!("#250 candidate semantics adapter={:?}", host.adapter_info());
@@ -539,7 +665,7 @@ fn downsample_candidate_preserves_snapshot_alpha_edges_and_order() {
             wgpu::TextureFormat::Rgba8Unorm,
             wgpu::TextureFormat::Rgba8UnormSrgb,
         ] {
-            let f = Fixture::new(device, size, format);
+            let f = Fixture::with_candidate(device, size, format, candidate_id);
             for dpr in [1.0, 2.0] {
                 let p = panels(size, 64.0 / dpr, dpr, "overlap");
                 for a in [64_u8, 160] {
@@ -660,15 +786,26 @@ fn downsample_candidate_preserves_snapshot_alpha_edges_and_order() {
 #[test]
 #[ignore = "explicit reproducible full-size quality experiment"]
 fn compare_downsample_quality() {
+    compare_quality(HALF_ID);
+}
+
+#[test]
+#[ignore = "explicit reproducible full-size quality experiment"]
+fn compare_selective_quality() {
+    compare_quality(SELECTIVE_ID);
+}
+
+fn compare_quality(candidate_id: &str) {
     let host =
         crate::render::offscreen::OffscreenRenderer::with_backends(backends(), 1, 1).unwrap();
     let (device, queue) = (host.device(), host.queue());
     eprintln!(
         "downsample_json {}",
-        serde_json::json!({"type":"quality_header", "schema":1, "slug":cfg!(feature = "slug"), "candidate":"half-bilinear-physical-taps-v1", "adapter":format!("{:?}", host.adapter_info()), "format":"Rgba8Unorm", "threshold":{"mae_byte":1,"p99_byte":4,"max_byte":16}, "scope":"four-channel linear premultiplied bytes relative to shipped full-resolution nine-tap baseline"})
+        serde_json::json!({"type":"quality_header", "schema":1, "slug":cfg!(feature = "slug"), "candidate":candidate_id, "adapter":format!("{:?}", host.adapter_info()), "format":"Rgba8Unorm", "threshold":{"mae_byte":1,"p99_byte":4,"max_byte":16}, "scope":"four-channel linear premultiplied bytes relative to shipped full-resolution nine-tap baseline"})
     );
     for size in [(127, 73), (640, 360), (1920, 1080), (3840, 2160)] {
-        let f = Fixture::new(device, size, wgpu::TextureFormat::Rgba8Unorm);
+        let f =
+            Fixture::with_candidate(device, size, wgpu::TextureFormat::Rgba8Unorm, candidate_id);
         for kind in CONTENTS {
             upload(queue, &f.source, &content(size, kind));
             for radius in RADII {
@@ -691,6 +828,16 @@ fn compare_downsample_quality() {
 #[test]
 #[ignore = "explicit release paired actual-pass timing experiment"]
 fn profile_downsample_host_glass() {
+    profile_candidate(HALF_ID);
+}
+
+#[test]
+#[ignore = "explicit release paired actual-pass timing experiment"]
+fn profile_selective_host_glass() {
+    profile_candidate(SELECTIVE_ID);
+}
+
+fn profile_candidate(candidate_id: &str) {
     if cfg!(debug_assertions) {
         panic!("run the timing experiment with --release");
     }
@@ -713,7 +860,7 @@ fn profile_downsample_host_glass() {
     assert!(period.is_finite() && period > 0.0);
     eprintln!(
         "downsample_json {}",
-        serde_json::json!({"type":"timing_header", "schema":1, "slug":cfg!(feature = "slug"), "candidate":"half-bilinear-physical-taps-v1", "build":"release","adapter":format!("{info:?}"),"period_ns":period,"format":"Rgba8Unorm","cold":1,"warm":30,"dpr":1,"order":"alternating per frame","interval":"first actual pass beginning to last composite end; empty uses markers","mode":"offscreen submit and wait per sample"})
+        serde_json::json!({"type":"timing_header", "schema":1, "slug":cfg!(feature = "slug"), "candidate":candidate_id, "build":"release","adapter":format!("{info:?}"),"period_ns":period,"format":"Rgba8Unorm","cold":1,"warm":30,"dpr":1,"order":"alternating per frame","interval":"first actual pass beginning to last composite end; empty uses markers","mode":"offscreen submit and wait per sample"})
     );
     let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
         label: None,
@@ -745,7 +892,12 @@ fn profile_downsample_host_glass() {
                     if layout == "empty" && (kind != "scene" || radius != 128.0) {
                         continue;
                     }
-                    let mut f = Fixture::new(&device, size, wgpu::TextureFormat::Rgba8Unorm);
+                    let mut f = Fixture::with_candidate(
+                        &device,
+                        size,
+                        wgpu::TextureFormat::Rgba8Unorm,
+                        candidate_id,
+                    );
                     f.target = texture(
                         &device,
                         size,
@@ -773,6 +925,7 @@ fn profile_downsample_host_glass() {
                                     let first = index == 0;
                                     let last = index == p.len() - 1;
                                     if half {
+                                        f.candidate.timing(&queries, first, last);
                                         f.candidate.composite(
                                             &device,
                                             &mut encoder,
@@ -821,7 +974,7 @@ fn profile_downsample_host_glass() {
                             let gpu_ms = (ticks[1] - ticks[0]) as f64 * f64::from(period) / 1e6;
                             eprintln!(
                                 "downsample_json {}",
-                                serde_json::json!({"type":"timing","width":size.0,"height":size.1,"content":kind,"radius":radius,"layout":layout,"algorithm":if half {"half"} else {"full"},"frame":frame,"order":order,"phase":if frame==0 {"cold"} else {"warm"},"setup_ms":f.setup_ms[usize::from(half)],"cpu_encode_ms":cpu_encode_ms,"submit_wait_ms":submit_wait_ms,"gpu_ms":gpu_ms,"begin_tick":ticks[0],"end_tick":ticks[1],"scratch_bytes":if half {f.candidate.scratch_bytes()} else {f.baseline.scratch_bytes()}})
+                                serde_json::json!({"type":"timing","width":size.0,"height":size.1,"content":kind,"radius":radius,"layout":layout,"algorithm":if half {if candidate_id == SELECTIVE_ID {"selective"} else {"half"}} else {"full"},"frame":frame,"order":order,"phase":if frame==0 {"cold"} else {"warm"},"setup_ms":f.setup_ms[usize::from(half)],"cpu_encode_ms":cpu_encode_ms,"submit_wait_ms":submit_wait_ms,"gpu_ms":gpu_ms,"begin_tick":ticks[0],"end_tick":ticks[1],"scratch_bytes":if half {f.candidate.scratch_bytes()} else {f.baseline.scratch_bytes()}})
                             );
                         }
                     }

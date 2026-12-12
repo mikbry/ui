@@ -138,6 +138,10 @@ pub struct BackdropBlur {
     timing_queries: Option<wgpu::QuerySet>,
     #[cfg(all(test, feature = "gpu-tests"))]
     timing_indices: (Option<u32>, Option<u32>),
+    // #250 experiment only: preserve the exact kernel and physical UVs,
+    // restricting horizontal writes to the final pane's sampling footprint.
+    #[cfg(all(test, feature = "gpu-tests"))]
+    study_selective_horizontal: bool,
     format: wgpu::TextureFormat,
     blur_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
@@ -303,6 +307,8 @@ impl BackdropBlur {
             timing_queries: None,
             #[cfg(all(test, feature = "gpu-tests"))]
             timing_indices: (Some(0), Some(1)),
+            #[cfg(all(test, feature = "gpu-tests"))]
+            study_selective_horizontal: false,
             format,
             blur_pipeline,
             composite_pipeline,
@@ -451,6 +457,16 @@ impl BackdropBlur {
             });
             pass.set_pipeline(&self.blur_pipeline);
             pass.set_bind_group(0, &blur_bind_group, &[]);
+            #[cfg(all(test, feature = "gpu-tests"))]
+            if self.study_selective_horizontal {
+                assert!(transform.is_none() && coverage_scale_y.is_none());
+                let (x, y, w, h) = selective_horizontal_bounds(
+                    backdrop,
+                    device_pixel_ratio,
+                    (self.width, self.height),
+                );
+                pass.set_scissor_rect(x, y, w, h);
+            }
             pass.draw(0..3, 0..1);
         }
 
@@ -543,6 +559,31 @@ impl BackdropBlur {
             pass.draw(0..vertices.len() as u32, 0..1);
         }
     }
+}
+
+#[cfg(all(test, feature = "gpu-tests"))]
+fn selective_horizontal_bounds(
+    panel: &Backdrop,
+    dpr: f32,
+    size: (u32, u32),
+) -> (u32, u32, u32, u32) {
+    let sigma = (panel.blur_radius.max(0.0) * dpr * 0.5).max(0.0001);
+    // Vertical taps read horizontal results up to 4 * step pixels away.
+    // Two extra pixels conservatively cover bilinear support, fractional
+    // pane bounds and UV interpolation roundoff. Horizontal source taps
+    // still sample the complete immutable snapshot; no x halo is needed
+    // for those reads. Scratch extent, viewport and normalized UVs stay exact.
+    let halo_y = 4.0 * (sigma / TAPS).max(1.0) + 2.0;
+    let x0 = (panel.rect.origin.x * dpr - 2.0).floor().max(0.0) as u32;
+    let y0 = (panel.rect.origin.y * dpr - halo_y).floor().max(0.0) as u32;
+    let x1 = ((panel.rect.origin.x + panel.rect.size.width) * dpr + 2.0)
+        .ceil()
+        .min(size.0 as f32) as u32;
+    let y1 = ((panel.rect.origin.y + panel.rect.size.height) * dpr + halo_y)
+        .ceil()
+        .min(size.1 as f32) as u32;
+    assert!(x1 > x0 && y1 > y0, "study requires a visible pane");
+    (x0, y0, x1 - x0, y1 - y0)
 }
 
 fn create_scratch_view(

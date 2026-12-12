@@ -7,6 +7,10 @@ host-snapshot semantics. The candidate is compiled only inside the
 The existing render/backdrop API, default intermediate format, theme and host
 HUD paths are unchanged. #250 remains open.
 
+The subsequent [selective full-resolution study](selective-study.md) evaluates
+one different option against these same controls and thresholds. The original
+half-resolution implementation and saved measurements remain available.
+
 ## Measured result and threshold decision (2026-12-12)
 
 **Keep the full-resolution production path.** The candidate improves large
