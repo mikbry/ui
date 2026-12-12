@@ -225,7 +225,7 @@ conformance until its protocol adapter passes the proof.
 | --- | --- | --- |
 | G0: design review | Agree lifecycle, safe handle leases, session boundary and platform capability behavior; reconcile ongoing changes | Proposed here |
 | G1: dependency/ABI | Standalone native window/input graph contains no `objc2` on arm64 and Intel; audited selector ledger and architecture tests | Existing menu/tray graph checked; new backend pending |
-| G2: isolated prototype | Small opt-in WGPU window using this interface and borrowed-device renderer; owned-loop and host-loop modes; explicit teardown | Partial: standalone first-frame/surface lease proof below; host-loop and renderer embedding pending |
+| G2: isolated prototype | Small opt-in WGPU window using this interface and borrowed-device renderer; owned-loop and host-loop modes; explicit teardown | Partial: standalone first-frame/surface lease proof; bounded resize fixture below awaits visible native execution; host-loop and renderer embedding pending |
 | G3: physical macOS | Matrix below on unlocked Apple Silicon and Intel hardware, oldest supported deployment OS and current OS | Pending |
 | G4: session fence | Deterministic queued-batch tests plus real Wayland compositor/input-method trace | Pending |
 | G5: migration | Adapter parity on macOS/Windows/X11/Wayland, host embedding, documented rollout/rollback; review before changing defaults | Pending |
@@ -454,7 +454,7 @@ imports; the executable owns WGPU directly and does not use or change the
 shared renderer. Production backend routing and the native library API stay
 unchanged. No native input or text implementation is added.
 
-This slice verifies one first-frame submission/presentation per attachment.
+The #747 slice verified one first-frame submission/presentation per attachment.
 It compares logical bounds and `convertRectToBacking:` with the measured
 window backing scale, configured CAMetalLayer drawable size/contents scale
 and actual acquired texture extent. The surface adapter's borrow prevents
@@ -464,12 +464,12 @@ attach/present/detach cycles check surface-before-child-before-window
 teardown and preservation of the host content view, child count, delegates,
 menu and activation policy. Only initial standalone launch chooses policy.
 
-The window deliberately has fixed dimensions. The bounded native event pump
-keeps it interactive during observation, with no scheduler/quiescence claim.
-Arbitrary external host loops, dynamic resize/redraw, display/backing
-transitions, minimize/restore, text sessions and migration remain pending.
-This advances G2's surface lifetime/first-frame portion; it does not complete
-G2–G5 or justify changing production routing.
+At #747 the window deliberately had fixed dimensions. The bounded native
+event pump kept it interactive during observation, with no scheduler/idle
+claim. Dynamic resize/redraw was left for the next slice below. Arbitrary
+external host loops, display/backing transitions, minimize/restore, text
+sessions and migration remain pending. That first-frame evidence did not
+complete G2–G5 or justify changing production routing.
 
 The [surface verification record](../reports/appkit-surface-676/README.md)
 contains arm64 window-only captures and runtime transcripts. On Apple M4
@@ -481,3 +481,40 @@ all three cycles under Rosetta (`sysctl.proc_translated = 1`); physical Intel
 and older macOS remain untested. Workspace tests/build/strict Clippy with
 separated showcases, Python and the recorded compatible feature combinations
 passed. No commits or remote mutations were made.
+
+## Contained AppKit resize/reconfiguration after #747
+
+The same [surface probe](../../examples/appkit-surface-probe/README.md) now
+keeps one Metal surface/device/queue per attachment across native host
+content resizes. AppKit's autoresizing mask makes the child follow the host;
+main-thread observed view/backing metrics alone size the GPU configuration.
+The bounded sequence covers small/large sizes, twelve rapid alternating
+changes, 25 native requests coalesced into one observed-size frame and a
+restored final frame. Each of three attachments requires 17 completed
+frames and 17 configurations. Acquired presentation resources end before
+the next resize, then the surface/device/queue end before the child, and
+the host window ends last.
+
+Checks now preserve exact host child identities and order, content pointer,
+delegates, menu and policy throughout attachment and after another native
+turn following detach. The child keeps its parent/window/layer identities
+and matches the actual host content bounds. Requested sizes remain in the
+host fixture; the surface never consumes them. No production routing,
+shared renderer, native window/input dependency or public API changes.
+
+The [resize verification record](../reports/appkit-resize-676/README.md)
+distinguishes native Metal runtime evidence from compile checks and pending
+hardware/visual acceptance. Scripted resizing does not prove mouse-driven
+live-resize lifecycle callbacks, event-tracking modes, all edges/corners,
+zero-size restoration, surface-loss recovery, minimize/restore, fullscreen,
+cross-display backing transitions or an idle scheduler. The bounded final
+observation logs actual `inLiveResize` and redraws changed bounds; it does
+not replace those acceptance gates. Retina backing, physical Intel and
+older macOS remain explicit limits. This advances G2 without completing
+G2–G5 or changing production routing.
+
+In this pass the real Metal adapter was available, but first drawable
+acquisition returned `Occluded` on arm64 and under Rosetta, as did the
+unchanged #747 first-frame source in the same session. The new native
+resize/presentation acceptance remains blocked on a visible macOS session;
+regression checks and compilation do not substitute for that runtime proof.
