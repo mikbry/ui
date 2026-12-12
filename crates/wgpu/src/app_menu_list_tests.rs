@@ -36,6 +36,220 @@ fn props(app: &WgpuApp, id: NodeId) -> serde_json::Value {
     props.clone()
 }
 
+fn scroll_fixture(menu: MenuList, nested: bool) -> (WgpuApp, NodeId) {
+    use mikui_core::components::View;
+    let inner = ScrollArea::new().class("h-32").child(menu);
+    let core = if nested {
+        Mikui::new().child(
+            ScrollArea::new()
+                .class("h-64")
+                .child(View::new().class("h-48 shrink-0"))
+                .child(inner.class("h-32 shrink-0"))
+                .child(View::new().class("h-48 shrink-0")),
+        )
+    } else {
+        Mikui::new().child(inner)
+    };
+    let id = core
+        .tree()
+        .nodes()
+        .find(|node| matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "menu_list"))
+        .unwrap()
+        .id;
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    assert!(app.update_frame());
+    (app, id)
+}
+
+fn ten_items() -> MenuList {
+    (0..10).fold(MenuList::new(), |menu, index| {
+        menu.item(format!("Item {index}"))
+    })
+}
+
+/// Read the renderer's actual highlight, rather than deriving the expected
+/// row from the scroll implementation's own arithmetic or clipped hit entries.
+fn assert_selected_row_visible(app: &WgpuApp, id: NodeId) {
+    let row = app
+        .scene()
+        .primitives
+        .iter()
+        .find_map(|primitive| match primitive {
+            crate::types::Primitive::Quad(quad) if quad.fill == app.theme().tokens.accent => {
+                Some(quad.rect)
+            }
+            _ => None,
+        })
+        .expect("an enabled selected row must be painted");
+    let areas = app.ancestor_scroll_areas(id);
+    assert!(!areas.is_empty());
+    for (area, _) in areas {
+        let viewport = app.scroll_viewports[&area].rect;
+        assert!(
+            row.origin.y >= viewport.origin.y - 0.01
+                && row.height_end() <= viewport.height_end() + 0.01,
+            "selected row {row:?} must fit inside ancestor {area:?}: {viewport:?}"
+        );
+    }
+    assert!(app
+        .hit_tests
+        .iter()
+        .any(|hit| hit.node == id && hit.rect == row));
+}
+
+#[test]
+fn tab_into_ten_item_menu_keeps_initial_selected_row_visible() {
+    for selected in [0, 9] {
+        for reverse in [false, true] {
+            let (mut app, id) = scroll_fixture(ten_items().selected_index(selected), false);
+            if !reverse {
+                assert!(app.apply_tab_press(false)); // ScrollArea
+            }
+            assert!(app.apply_tab_press(reverse));
+            assert_eq!(app.focused_node, Some(id));
+            app.update_frame();
+            assert_selected_row_visible(&app, id);
+            if selected == 0 {
+                assert!(app.scroll_offsets.values().all(|offset| *offset == 0.0));
+            }
+        }
+    }
+}
+
+#[test]
+fn menu_navigation_scrolls_both_directions_and_wraps_through_nested_ancestors() {
+    for nested in [false, true] {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_in = Rc::clone(&seen);
+        let (mut app, id) = scroll_fixture(
+            ten_items().on_select(move |index| seen_in.borrow_mut().push(index)),
+            nested,
+        );
+        assert!(app.apply_tab_press(true));
+        assert_eq!(app.focused_node, Some(id));
+        app.update_frame();
+        assert_selected_row_visible(&app, id);
+        let space = PhysicalKey::Code(KeyCode::Space);
+        app.route_activation_key(space, true, false, false);
+        for (code, selected) in [(KeyCode::ArrowUp, 9), (KeyCode::ArrowDown, 0)]
+            .into_iter()
+            .chain((1..10).map(|index| (KeyCode::ArrowDown, index)))
+            .chain((0..9).rev().map(|index| (KeyCode::ArrowUp, index)))
+        {
+            assert!(app.apply_custom_control_key_down(PhysicalKey::Code(code), true));
+            app.update_frame();
+            assert_eq!(props(&app, id)["selected_index"], selected);
+            assert_selected_row_visible(&app, id);
+        }
+        app.route_activation_key(space, false, false, false);
+        assert!(seen.borrow().is_empty(), "navigation cancels the old press");
+        app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowUp), false);
+        app.update_frame();
+        assert_selected_row_visible(&app, id);
+        assert_eq!(
+            app.route_activation_key(space, true, false, false),
+            Some(true)
+        );
+        app.update_frame();
+        assert_eq!(
+            app.route_activation_key(space, false, false, false),
+            Some(true)
+        );
+        assert_eq!(
+            *seen.borrow(),
+            [9],
+            "release confirms the visible row after re-layout"
+        );
+        assert!(app.apply_tab_press(false)); // leave for outer ScrollArea
+        app.update_frame();
+        assert!(app.apply_tab_press(true));
+        assert_eq!(app.focused_node, Some(id));
+        app.update_frame();
+        assert_selected_row_visible(&app, id);
+    }
+}
+
+#[test]
+fn menu_focus_scrolls_effective_enabled_row_and_navigation_skips_disabled_rows() {
+    for selection in [
+        serde_json::Value::Null,
+        serde_json::json!(99),
+        serde_json::json!(0),
+    ] {
+        let menu = (0..10).fold(MenuList::new(), |menu, index| {
+            if index < 6 || index == 8 {
+                menu.item_disabled(format!("Disabled {index}"))
+            } else {
+                menu.item(format!("Item {index}"))
+            }
+        });
+        let (mut app, id) = scroll_fixture(menu, false);
+        let mut updated = props(&app, id);
+        updated["selected_index"] = selection;
+        app.core
+            .as_ref()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_custom_props(id, &updated);
+        app.update_frame();
+        app.apply_tab_press(true);
+        assert_eq!(app.focused_node, Some(id));
+        app.update_frame();
+        assert_selected_row_visible(&app, id);
+        for (code, selected) in [
+            (KeyCode::ArrowDown, 7),
+            (KeyCode::ArrowDown, 9),
+            (KeyCode::ArrowDown, 6),
+            (KeyCode::ArrowUp, 9),
+        ] {
+            app.apply_custom_control_key_down(PhysicalKey::Code(code), false);
+            app.update_frame();
+            assert_eq!(props(&app, id)["selected_index"], selected);
+            assert_selected_row_visible(&app, id);
+        }
+    }
+}
+
+#[test]
+fn menu_navigation_scroll_uses_current_layout_after_items_grow() {
+    let (mut app, id) = scroll_fixture(ten_items(), false);
+    app.apply_tab_press(true);
+    app.update_frame();
+    let mut updated = props(&app, id);
+    updated["items"]
+        .as_array_mut()
+        .unwrap()
+        .extend((10..14).map(|index| serde_json::json!(format!("Item {index}"))));
+    app.core
+        .as_ref()
+        .unwrap()
+        .borrow_mut()
+        .tree_mut()
+        .set_custom_props(id, &updated);
+    // Deliberately navigate before the next projection: both the natural
+    // menu height and ScrollArea content length are stale until rebuilt.
+    assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowUp), false));
+    app.update_frame();
+    assert_eq!(props(&app, id)["selected_index"], 13);
+    assert_selected_row_visible(&app, id);
+}
+
+#[test]
+fn menu_without_effective_selection_has_no_focus_scroll_target() {
+    for menu in [
+        MenuList::new(),
+        MenuList::new().item_disabled("A"),
+        ten_items().disabled(true),
+    ] {
+        let (mut app, id) = scroll_fixture(menu, false);
+        let original = app.scroll_offsets.clone();
+        assert!(!app.focus_order().contains(&id));
+        assert!(!app.scroll_into_view(id));
+        assert_eq!(app.scroll_offsets, original);
+    }
+}
+
 #[test]
 fn menu_is_one_tab_stop_and_navigation_persists_across_projection() {
     let (mut app, id, seen) = fixture();

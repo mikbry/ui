@@ -2,8 +2,12 @@
 
 This advances #601 with shared core state/navigation and a used native WGPU
 integration. Run `cargo run -p native-showcase --release`: the scrollable page
-ends with New game / unavailable Continue / Settings. The callback reports the
-activated index. #601 remains open for canvas keyboard integration.
+ends with a ten-item menu in a 128px (`h-32 shrink-0`) ScrollArea, from New game
+through Quit, with Continue disabled. Tab into the menu: New game must stay
+visible. Up wraps to Quit, Down wraps back, and continued Up/Down navigation
+keeps the enabled selection visible in both the short viewport and the outer
+page. Enter/Space reports the activated index on release. #601 remains open
+for canvas keyboard integration.
 
 ## Contract implemented
 
@@ -31,6 +35,17 @@ activated index. #601 remains open for canvas keyboard integration.
   handlerless menus. Empty/all-disabled/disabled/hidden menus are skipped. The
   renderer paints the live selection and keyboard focus ring using shared menu
   primitives, reserves natural row height, and honors explicit width.
+- Native Tab/Shift+Tab focus and Up/Down navigation (including repeats and
+  wrapping) scroll the **effective enabled selected row**, rather than the
+  composite's full box, into every ancestor ScrollArea. Row geometry uses the
+  unclipped tree layout and the renderer's theme padding/row height; scrolling
+  reuses the existing innermost-first, border-inset focus-scroll loop. Missing,
+  invalid or disabled raw selections use the same first-enabled fallback as
+  rendering and activation. Empty/all-disabled/whole-disabled menus have no
+  row target. Navigation refreshes layout/content limits before scrolling and
+  leaves the next frame dirty to project the resulting offsets. Navigation
+  still cancels a held activation; a fresh press/release confirms the visible
+  selected slot after re-layout.
 - Enter/Space/NumpadEnter arm on the first real non-repeat down and activate
   once on matching physical release using #725's `KeyboardActivation` and the
   headless Button release state machine. The selected index and entire ordered
@@ -80,19 +95,27 @@ Native regression coverage includes immediate headless compatibility, shared
 tree navigation, duplicate-label identity, disabled/handlerless/empty menus,
 matching release/repeat/synthetic-event rules, live handlers, cancellation and
 recovery, modal priority, row hit geometry, cached highlight/focus paint, and
-80-row traversal with stale-release rejection. The native showcase asserts the
-actual demo is present.
+80-row traversal with stale-release rejection. Five focus-scroll regressions
+cover the ten-item `h-32` Tab/Shift+Tab repro with first/last initial selection,
+Up/Down and both wrap directions in single/nested ScrollAreas, refocus and
+release after re-layout, effective enabled selection/disabled skipping, item
+growth before projection, and menus without an effective selection. Four of
+these tests failed against the pre-fix implementation. The native showcase
+asserts the actual ten-item short-viewport demo is present. This follow-up
+changes native focus/keyboard scrolling only; shared canvas render/pointer
+behavior and the remaining canvas keyboard scope are unchanged.
 
 | Check | Result |
 | --- | --- |
-| Workspace tests, including doctests; three backend showcases excluded | Passed; 1,295 WGPU unit tests |
-| Workspace release build and all-target strict Clippy (`-D warnings`) | Passed |
+| Workspace tests, including doctests; three backend showcases excluded | Passed; 1,302 WGPU unit tests |
+| Workspace release build, all-target strict Clippy and rustdoc (`-D warnings`) | Passed |
 | Console, native and web showcases: separate tests, release build, all-target strict Clippy | Passed |
 | Web showcase: additional Wasm release build and all-target strict Clippy | Passed |
 | `mikui-web --features webgpu`: Wasm all-target strict Clippy | Passed |
-| MenuList bitmap fallback | All 9 integration tests passed |
+| MenuList bitmap fallback | All 14 native integration tests passed; bitmap all-target strict Clippy passed |
+| Package feature checks | Core/runtime/text/web/console/vector crates' all-feature tests passed; WGPU all-feature tests compiled; bridge backends and C web/console checked separately; native showcase bitmap checked |
 | Wasm unit tests under Node | All 147 passed |
-| Real WebGPU MenuList and Toggle browser fixtures | Compiled; execution blocked as described below |
+| Real WebGPU MenuList and Toggle browser fixtures | Passed in headless Chrome with WebGPU |
 | Formatting and diff whitespace | Passed |
 
 The new browser test is `crates/web/tests/menu_list_canvas.rs`. It mounts a
@@ -105,7 +128,10 @@ wasm-pack test --headless --chrome crates/web --features webgpu --test menu_list
 wasm-pack test --headless --chrome crates/web --features webgpu --test toggle_keyboard --locked
 ```
 
-Both tests ran and passed in headless Chrome with the Wasm test runner and
-software-accelerated WebGPU. The MenuList test covers the shared row renderer
-and pointer dispatch. Canvas MenuList keyboard support remains the next step.
-The 147 Wasm unit tests also passed under Node.
+For this focus-scroll follow-up, both browser fixtures compiled, but the
+current execution environment blocks ChromeDriver before test execution:
+`session not created: cannot create temp dir for unpacking extensions`.
+The MenuList fixture covers shared row rendering/pointer dispatch, not native
+keyboard scrolling. Canvas MenuList keyboard support remains the next step.
+All 147 Wasm unit tests passed under Node. Native validation uses Homebrew Rust;
+Wasm validation uses Rustup in a separate target directory.
