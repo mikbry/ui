@@ -67,7 +67,11 @@ another mount. Active dispatch already owns an action clone: a Button can
 remove itself, patch/reorder survivors and create another owner before its
 callback returns. Its RuntimeCtx signals still propagate to its owning tree.
 Native removal may synchronously blur a departing input, so internal field
-handlers tolerate the retained operation's temporary mutable tree borrow.
+handlers queue focus, blur and value/selection events for that owner while
+the retained operation holds its mutable tree borrow. After removal commits,
+events for surviving generations replay in order; departing events are inert.
+The guard stays held across native removal. Failed removal discards the queue,
+and nested independent mounts keep separate queues that end with each operation.
 No runtime or worker API changes are needed.
 
 ## Real browser controls
@@ -92,6 +96,9 @@ live update APIs. It checks:
   another mount. A payload destructor independently reenters the live APIs.
 - Removal of the focused field, immediate runtime-focus clearing and saved
   detached input/blur events that cannot disturb the surviving focused field.
+- Native blur handlers focusing and editing surviving inputs, including Unicode
+  selection, nested independent removal with equal IDs, continued same-owner
+  rejection during native removal, and field-event cleanup after an exception.
 - A throwing `removeChild` control followed by recovery; a raw DOM-only removal
   negative control which demonstrably leaves its registration, payload and
   saved callback alive. The lifetime checks therefore distinguish cleanup from

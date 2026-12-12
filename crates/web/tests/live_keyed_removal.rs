@@ -627,6 +627,244 @@ fn callback_can_remove_its_own_subtree_patch_reorder_and_mount_then_dispose() {
 }
 
 #[wasm_bindgen_test]
+fn departing_blur_preserves_reentrant_survivor_focus_value_and_selection() {
+    let (host, app) = host_app();
+    let mount = app
+        .child(View::new().child(TextField::new("departing")))
+        .child(TextField::new("first"))
+        .child(TextField::new("last"))
+        .mount()
+        .unwrap();
+    let root = mount.tree().root();
+    let ids = children(&mount, root);
+    let departing: HtmlInputElement = mount
+        .root()
+        .query_selector("input")
+        .unwrap()
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    let inputs = elements(mount.root());
+    let first: HtmlInputElement = inputs[1].clone().dyn_into().unwrap();
+    let last: HtmlInputElement = inputs[2].clone().dyn_into().unwrap();
+    // A real native removal must synchronously blur the departing field and
+    // run this JavaScript handler while the retained operation holds the tree.
+    let onblur = js_sys::Function::new_with_args(
+        "first,last",
+        r#"
+        return function () {
+            this.dataset.blurred = 'yes';
+            first.focus();
+            first.value = 'é🦀one';
+            first.setSelectionRange(1, 3, 'backward');
+            first.dispatchEvent(new Event('input'));
+            last.focus();
+            last.value = 'A🦀BC';
+            last.setSelectionRange(1, 4, 'backward');
+            last.dispatchEvent(new Event('input'));
+        };
+    "#,
+    )
+    .call2(&JsValue::NULL, &first, &last)
+    .unwrap()
+    .dyn_into::<js_sys::Function>()
+    .unwrap();
+    departing.set_onblur(Some(&onblur));
+    departing.focus().unwrap();
+    mount.remove_child(root, ids[0]).unwrap();
+    assert_eq!(
+        departing.get_attribute("data-blurred").as_deref(),
+        Some("yes")
+    );
+    assert_eq!(
+        document().active_element().as_ref(),
+        Some(last.unchecked_ref())
+    );
+    assert_eq!(mount.tree().focused_text_field(), Some(ids[2]));
+    assert!(matches!(&mount.tree().get(ids[1]).unwrap().kind,
+        NodeKind::TextField(p) if p.value == "é🦀one" && p.caret == 2 && p.anchor == Some(6)));
+    assert!(matches!(&mount.tree().get(ids[2]).unwrap().kind,
+        NodeKind::TextField(p) if p.value == "A🦀BC" && p.caret == 1 && p.anchor == Some(6)));
+    assert_eq!(last.selection_start().unwrap(), Some(1));
+    assert_eq!(last.selection_end().unwrap(), Some(4));
+    assert_eq!(
+        last.selection_direction().unwrap().as_deref(),
+        Some("backward")
+    );
+    // Ordinary listeners continue synchronously once the removal has returned.
+    first.focus().unwrap();
+    assert_eq!(mount.tree().focused_text_field(), Some(ids[1]));
+    first.set_value("after removal");
+    first
+        .dispatch_event(&web_sys::Event::new("input").unwrap())
+        .unwrap();
+    assert!(
+        matches!(&mount.tree().get(ids[1]).unwrap().kind, NodeKind::TextField(p) if p.value == "after removal")
+    );
+    departing.set_onblur(None);
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn native_blur_can_remove_from_an_independent_mount_without_releasing_outer_guard() {
+    let (host, app) = host_app();
+    let payload = Rc::new(());
+    let weak_payload = Rc::downgrade(&payload);
+    let mount = Rc::new(
+        app.child(TextField::new("departing"))
+            .child(TextField::new("survivor"))
+            .child(Button::new("retained action").on_press(move || {
+                let _keep = &payload;
+            }))
+            .mount()
+            .unwrap(),
+    );
+    let root = mount.tree().root();
+    let ids = children(&mount, root);
+    let inputs = elements(mount.root());
+    let departing: HtmlInputElement = inputs[0].clone().dyn_into().unwrap();
+    let survivor: HtmlInputElement = inputs[1].clone().dyn_into().unwrap();
+    let weak = Rc::downgrade(&mount);
+    let target = survivor.clone();
+    let called = Rc::new(Cell::new(false));
+    let flag = called.clone();
+    let survivor_id = ids[1];
+    let callback = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
+        let mount = weak.upgrade().unwrap();
+        assert!(matches!(
+            mount.remove_child(root, survivor_id),
+            Err(DomUpdateError::Busy)
+        ));
+        target.focus().unwrap();
+        let (nested_host, nested_app) = host_app();
+        let nested = nested_app
+            .child(TextField::new("inner departing"))
+            .child(TextField::new("inner survivor"))
+            .mount()
+            .unwrap();
+        let nested_root = nested.tree().root();
+        let nested_ids = children(&nested, nested_root);
+        assert_eq!(
+            nested_ids[1], survivor_id,
+            "independent owners have equal raw IDs"
+        );
+        let inner = elements(nested.root());
+        let inner_departing: HtmlInputElement = inner[0].clone().dyn_into().unwrap();
+        let inner_survivor: HtmlInputElement = inner[1].clone().dyn_into().unwrap();
+        let focus_survivor =
+            js_sys::Function::new_with_args("target", "return function () { target.focus(); };")
+                .call1(&JsValue::NULL, &inner_survivor)
+                .unwrap()
+                .dyn_into::<js_sys::Function>()
+                .unwrap();
+        inner_departing.set_onblur(Some(&focus_survivor));
+        inner_departing.focus().unwrap();
+        nested.remove_child(nested_root, nested_ids[0]).unwrap();
+        assert_eq!(nested.tree().focused_text_field(), Some(nested_ids[1]));
+        assert_eq!(
+            document().active_element().as_ref(),
+            Some(inner_survivor.unchecked_ref())
+        );
+        assert!(matches!(
+            mount.remove_child(root, survivor_id),
+            Err(DomUpdateError::Busy)
+        ));
+        // The outer queue must still receive events after the inner guard ends.
+        target.focus().unwrap();
+        assert_eq!(nested.tree().focused_text_field(), None);
+        inner_departing.set_onblur(None);
+        drop(nested);
+        nested_host.remove();
+        flag.set(true);
+    });
+    departing
+        .add_event_listener_with_callback("blur", callback.as_ref().unchecked_ref())
+        .unwrap();
+    departing.focus().unwrap();
+    mount.remove_child(root, ids[0]).unwrap();
+    assert!(called.get());
+    assert_eq!(mount.tree().focused_text_field(), Some(ids[1]));
+    assert_eq!(
+        document().active_element().as_ref(),
+        Some(survivor.unchecked_ref())
+    );
+    departing
+        .remove_event_listener_with_callback("blur", callback.as_ref().unchecked_ref())
+        .unwrap();
+    drop(mount);
+    assert!(
+        weak_payload.upgrade().is_none(),
+        "event queues must not retain their owner"
+    );
+    assert_eq!(host.child_nodes().length(), 0);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn throwing_native_removal_discards_reentrant_field_events_and_allows_retry() {
+    let (host, app) = host_app();
+    let mount = app
+        .child(TextField::new("departing"))
+        .child(TextField::new("survivor"))
+        .mount()
+        .unwrap();
+    let root = mount.tree().root();
+    let ids = children(&mount, root);
+    let inputs = elements(mount.root());
+    let departing: HtmlInputElement = inputs[0].clone().dyn_into().unwrap();
+    let survivor: HtmlInputElement = inputs[1].clone().dyn_into().unwrap();
+    departing.focus().unwrap();
+    let revision = mount.tree().subtree_revision(root);
+    let throwing = js_sys::Function::new_with_args(
+        "target",
+        r#"
+        return function () {
+            target.focus();
+            target.value = 'uncommitted';
+            target.dispatchEvent(new Event('input'));
+            throw new Error('removal failure after field events');
+        };
+    "#,
+    )
+    .call1(&JsValue::NULL, &survivor)
+    .unwrap()
+    .dyn_into::<js_sys::Function>()
+    .unwrap();
+    let method = JsValue::from_str("removeChild");
+    js_sys::Reflect::set(mount.root(), &method, &throwing).unwrap();
+    let observer = watch(mount.root());
+    assert!(matches!(
+        mount.remove_child(root, ids[0]),
+        Err(DomUpdateError::Dom(_))
+    ));
+    assert_eq!(mount.tree().subtree_revision(root), revision);
+    assert_eq!(mount.tree().focused_text_field(), Some(ids[0]));
+    assert_eq!(children(&mount, root), ids);
+    assert_eq!(observer.take_records().length(), 0);
+    assert!(
+        matches!(&mount.tree().get(ids[1]).unwrap().kind, NodeKind::TextField(p) if p.value == "survivor")
+    );
+    js_sys::Reflect::delete_property(mount.root(), &method).unwrap();
+    // The failed operation must leave no queue that swallows later events or
+    // replays old snapshots over this current value on the next removal.
+    survivor.blur().unwrap();
+    survivor.focus().unwrap();
+    survivor.set_value("current");
+    survivor
+        .dispatch_event(&web_sys::Event::new("input").unwrap())
+        .unwrap();
+    assert_eq!(mount.tree().focused_text_field(), Some(ids[1]));
+    mount.remove_child(root, ids[0]).unwrap();
+    assert_eq!(mount.tree().focused_text_field(), Some(ids[1]));
+    assert!(
+        matches!(&mount.tree().get(ids[1]).unwrap().kind, NodeKind::TextField(p) if p.value == "current")
+    );
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 fn removing_focused_field_clears_runtime_focus_and_saved_events_stay_inert() {
     let (host, app) = host_app();
     let mount = app

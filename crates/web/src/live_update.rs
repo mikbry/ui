@@ -399,10 +399,12 @@ impl DomMount {
             .collect();
         let element = self.targets.borrow().nodes[&child].clone();
         let parent_element = self.targets.borrow().nodes[&parent].clone();
+        let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
         parent_element
             .remove_child(&element)
             .map_err(DomUpdateError::Dom)?;
         tree.remove_node(child);
+        field_events.commit(&mut tree);
         let mut targets = self.targets.borrow_mut();
         for id in removed {
             targets.nodes.remove(&id);
