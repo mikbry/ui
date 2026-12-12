@@ -130,7 +130,9 @@ impl Mikui {
     ///
     /// Uses the same input, tree update and identity-preserving layout route
     /// as [`Self::run`]. Flat root-level text, button, toggle and text-field
-    /// trees reuse unchanged leaf layouts; other trees use full layout.
+    /// trees, also including leaf Select, RadioGroup and SegmentedSelect
+    /// pickers, reuse unchanged layouts across keyed moves and prop changes.
+    /// Other trees use full layout.
     /// Noninteractive trees keep the one-shot full repaint behavior.
     /// The session owns stdout; callbacks that print to it must use `run`
     /// instead, since external writes cannot be detected by the presenter.
