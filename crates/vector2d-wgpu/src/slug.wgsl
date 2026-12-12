@@ -76,9 +76,10 @@ struct Glyph {
     // Winding rule this instance's coverage is read under (#304): `0u` for
     // non-zero, `1u` for even-odd. See `calc_coverage`.
     fill_rule: u32,
-    // One-based offset of the gradient record in frame_words, or zero for solid.
+    // One-based offset of the gradient record, or zero for solid.
     gradient_base: u32,
-    _pad: array<u32, 3>,
+    paint_in_indices: u32,
+    _pad: array<u32, 2>,
 };
 
 @group(0) @binding(0) var<uniform> viewport: Viewport;
@@ -96,11 +97,12 @@ fn load_glyph(index: u32) -> Glyph {
     let horizontal = frame_words[base + 3u];
     let bounds = bitcast<vec4<f32>>(frame_words[base + 4u]);
     let vertical = frame_words[base + 5u];
+    let paint = frame_words[base + 6u];
     return Glyph(
         bitcast<vec4<f32>>(frame_words[base]), quad.xy, quad.zw,
         placement.xy, placement.zw, horizontal.x, horizontal.y, horizontal.z, horizontal.w,
         bounds.xy, bounds.zw, vertical.x, vertical.y, vertical.z, vertical.w,
-        frame_words[base + 6u].x, array<u32, 3>(0u, 0u, 0u),
+        paint.x, paint.y, array<u32, 2>(0u, 0u),
     );
 }
 
@@ -347,64 +349,68 @@ fn slug_coverage(g: Glyph, sample: vec2<f32>) -> Coverage {
     return result;
 }
 
-fn paint_bits(index: u32) -> u32 {
+fn paint_bits(in_indices: bool, index: u32) -> u32 {
+    if (in_indices) {
+        return indices[index];
+    }
     return frame_words[index / 4u][index % 4u];
 }
 
-fn paint_word(index: u32) -> f32 {
-    return bitcast<f32>(paint_bits(index));
+fn paint_word(in_indices: bool, index: u32) -> f32 {
+    return bitcast<f32>(paint_bits(in_indices, index));
 }
 
-fn paint_row(index: u32) -> vec3<f32> {
-    return vec3<f32>(paint_word(index), paint_word(index + 1u), paint_word(index + 2u));
+fn paint_row(in_indices: bool, index: u32) -> vec3<f32> {
+    return vec3<f32>(paint_word(in_indices, index), paint_word(in_indices, index + 1u), paint_word(in_indices, index + 2u));
 }
 
-fn stop_color(index: u32) -> vec4<f32> {
-    return vec4<f32>(paint_row(index + 1u), paint_word(index + 4u));
+fn stop_color(in_indices: bool, index: u32) -> vec4<f32> {
+    return vec4<f32>(paint_row(in_indices, index + 1u), paint_word(in_indices, index + 4u));
 }
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
 }
 
-fn gradient_stops(base: u32, count: u32, t: f32) -> vec4<f32> {
+fn gradient_stops(in_indices: bool, base: u32, count: u32, t: f32) -> vec4<f32> {
     // Find the first stop strictly above t. At a shared offset the last
     // authored stop takes effect, allowing hard transitions.
     var low = 0u;
     var high = count;
     while (low < high) {
         let mid = low + (high - low) / 2u;
-        if (t < paint_word(base + mid * 5u)) {
+        if (t < paint_word(in_indices, base + mid * 5u)) {
             high = mid;
         } else {
             low = mid + 1u;
         }
     }
     if (low == 0u) {
-        return stop_color(base);
+        return stop_color(in_indices, base);
     }
     let left = base + (low - 1u) * 5u;
     if (low == count) {
-        return stop_color(left);
+        return stop_color(in_indices, left);
     }
     let right = left + 5u;
-    let weight = (t - paint_word(left)) / (paint_word(right) - paint_word(left));
-    return mix(stop_color(left), stop_color(right), weight);
+    let weight = (t - paint_word(in_indices, left)) / (paint_word(in_indices, right) - paint_word(in_indices, left));
+    return mix(stop_color(in_indices, left), stop_color(in_indices, right), weight);
 }
 
 fn slug_paint(g: Glyph, sample: vec2<f32>) -> vec4<f32> {
     if (g.gradient_base == 0u) {
         return g.color;
     }
+    let in_indices = g.paint_in_indices != 0u;
     let base = g.gradient_base - 1u;
     let p = vec3<f32>(sample, 1.0);
-    var t = dot(paint_row(base + 2u), p);
-    if (paint_bits(base) != 0u) {
-        t = length(vec2<f32>(t, dot(paint_row(base + 5u), p)));
+    var t = dot(paint_row(in_indices, base + 2u), p);
+    if (paint_bits(in_indices, base) != 0u) {
+        t = length(vec2<f32>(t, dot(paint_row(in_indices, base + 5u), p)));
     }
     // SVG's default interpolation is sRGB. Convert RGB after sampling so
     // blend sees the same linear, straight-alpha color as the solid path.
-    let rgba = gradient_stops(base + 8u, paint_bits(base + 1u), t);
+    let rgba = gradient_stops(in_indices, base + 8u, paint_bits(in_indices, base + 1u), t);
     return vec4<f32>(srgb_to_linear(rgba.rgb), rgba.a);
 }
 

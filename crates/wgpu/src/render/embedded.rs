@@ -350,6 +350,8 @@ pub struct EmbeddedRenderer {
     last_frame_slug_bytes: usize,
     #[cfg(feature = "slug")]
     last_frame_slug_geometry_uploaded_bytes: u64,
+    #[cfg(feature = "slug")]
+    last_frame_slug_geometry_resident_bytes: u64,
     #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
     last_frame_slug_prepare_time: std::time::Duration,
 }
@@ -430,6 +432,8 @@ impl EmbeddedRenderer {
             last_frame_slug_bytes: 0,
             #[cfg(feature = "slug")]
             last_frame_slug_geometry_uploaded_bytes: 0,
+            #[cfg(feature = "slug")]
+            last_frame_slug_geometry_resident_bytes: 0,
             #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
             last_frame_slug_prepare_time: std::time::Duration::ZERO,
         }
@@ -470,6 +474,12 @@ impl EmbeddedRenderer {
     #[cfg(feature = "slug")]
     pub fn last_frame_slug_geometry_uploaded_bytes(&self) -> u64 {
         self.last_frame_slug_geometry_uploaded_bytes
+    }
+
+    /// Allocated bytes of the distinct resident Slug arenas referenced by the last frame.
+    #[cfg(feature = "slug")]
+    pub fn last_frame_slug_geometry_resident_bytes(&self) -> u64 {
+        self.last_frame_slug_geometry_resident_bytes
     }
 
     /// CPU time spent inside Slug adapter preparation on the last frame.
@@ -900,15 +910,16 @@ impl EmbeddedRenderer {
                     #[cfg(feature = "slug")]
                     {
                         let paths = scene_vector_paths(&primitives[range]);
-                        let paints = vector_path_paints(&paths, transform_stack.last());
+                        let (paints, rotation) = vector_path_paints(&paths, transform_stack.last());
                         #[cfg(not(target_arch = "wasm32"))]
                         let prepare_start = std::time::Instant::now();
-                        let prepared = self.slug_adapter.prepare_path_paints(
+                        let prepared = self.slug_adapter.prepare_rotated_path_paints(
                             device,
                             queue,
                             [scene.viewport.width, scene.viewport.height],
                             device_pixel_ratio,
                             &paints,
+                            rotation,
                         );
                         #[cfg(not(target_arch = "wasm32"))]
                         {
@@ -1043,12 +1054,19 @@ impl EmbeddedRenderer {
                 LaneDraw::Slug(prepared, _, _) => Some(prepared),
                 _ => None,
             });
-            self.last_frame_slug_bytes = slug_draws
-                .clone()
-                .map(|draw| draw.memory_bytes() as usize)
-                .sum();
-            self.last_frame_slug_geometry_uploaded_bytes =
-                slug_draws.map(|draw| draw.geometry_uploaded_bytes()).sum();
+            let mut arenas = std::collections::HashSet::new();
+            self.last_frame_slug_bytes = 0;
+            self.last_frame_slug_geometry_uploaded_bytes = 0;
+            self.last_frame_slug_geometry_resident_bytes = 0;
+            for draw in slug_draws {
+                self.last_frame_slug_bytes += draw.memory_bytes() as usize;
+                self.last_frame_slug_geometry_uploaded_bytes += draw.geometry_uploaded_bytes();
+                if let Some((generation, bytes)) = draw.resident_geometry_arena() {
+                    if arenas.insert(generation) {
+                        self.last_frame_slug_geometry_resident_bytes += bytes;
+                    }
+                }
+            }
         }
 
         #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
@@ -2187,6 +2205,158 @@ mod tests {
             // GPU-memory estimate a host (e.g. `examples/host-embed-wgpu`)
             // builds its own `ui_gpu_mem_bytes` figure from, backed by
             // `mikui_vector2d_wgpu::PreparedSlug::memory_bytes`.
+
+            #[test]
+            fn frame_counts_each_referenced_slug_arena_once_across_rollovers() {
+                let size = 64;
+                let host = host(size, size);
+                let mut embedded = EmbeddedRenderer::new(
+                    host.device(),
+                    host.format(),
+                    EmbeddedColorSpace::EncodedUnorm,
+                );
+                let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
+                let large_glyph = |color| {
+                    let mut blob = square_glyph();
+                    let outline = Arc::make_mut(&mut blob);
+                    outline.curves.resize(8192, outline.curves[0]);
+                    PlacedSlugGlyph {
+                        blob,
+                        origin_px: [7.0, 57.0],
+                        scale_px_per_unit: 0.5,
+                        color,
+                        cap_height_px: f32::INFINITY,
+                        snap_pen_x: false,
+                        snap_baseline: false,
+                        rotation: 0.0,
+                    }
+                };
+                let green = large_glyph([0.0, 1.0, 0.0, 1.0]);
+                for glyph in [
+                    green.clone(),
+                    green,
+                    large_glyph([0.0, 0.0, 1.0, 1.0]),
+                    large_glyph([1.0, 0.0, 0.0, 1.0]),
+                ] {
+                    // Separate Slug lane draws, including two using the same arena.
+                    scene.push_transform(crate::types::NodeTransform {
+                        pivot: Point::new(0.0, 0.0),
+                        rotation: 0.0,
+                        scale: 1.0,
+                        opacity: 1.0,
+                    });
+                    scene.slug_glyph(glyph);
+                    scene.pop_transform();
+                }
+
+                host.clear(wgpu::Color::BLACK);
+                let mut encoder = host.device().create_command_encoder(&Default::default());
+                embedded.render_into(
+                    host.device(),
+                    host.queue(),
+                    &mut encoder,
+                    host.view(),
+                    (size, size),
+                    &scene,
+                    &BitmapTextSystem::new(),
+                );
+                let arena_bytes = 448 * 1024;
+                let geometry_bytes = 8192 * 24 + 2 * 16 + 4 * 4;
+                assert_eq!(embedded.slug_geometry_cache_stats().gpu_evictions, 1);
+                assert_eq!(
+                    embedded.last_frame_slug_geometry_resident_bytes(),
+                    2 * arena_bytes
+                );
+                assert_eq!(
+                    embedded.last_frame_slug_geometry_uploaded_bytes(),
+                    3 * geometry_bytes
+                );
+                assert_eq!(
+                    embedded.last_frame_slug_bytes(),
+                    4 * (16 + 112) + geometry_bytes as usize
+                );
+                host.queue().submit([encoder.finish()]);
+                assert_eq!(
+                    pixel_at(&host.read_rgba().unwrap(), size, 32, 32),
+                    [255, 0, 0, 255]
+                );
+            }
+
+            #[test]
+            fn rotating_scene_paths_reuses_fill_and_stroke_geometry() {
+                use mikui_vector2d_wgpu::{Bounds, PathCommand, Stroke, VectorPath};
+
+                let size = 64;
+                let host = host(size, size);
+                let mut embedded = EmbeddedRenderer::new(
+                    host.device(),
+                    host.format(),
+                    EmbeddedColorSpace::EncodedUnorm,
+                );
+                let mut path = VectorPath::new(
+                    vec![
+                        PathCommand::MoveTo(Vec2::new(0.0, 4.0)),
+                        PathCommand::LineTo(Vec2::new(16.0, 4.0)),
+                        PathCommand::LineTo(Vec2::new(16.0, 12.0)),
+                        PathCommand::LineTo(Vec2::new(0.0, 12.0)),
+                        PathCommand::Close,
+                    ],
+                    FillRule::NonZero,
+                    Bounds::new(Vec2::ZERO, Vec2::ZERO),
+                );
+                path.transform.tx = 4.0;
+                let path = crate::PlacedVectorPath {
+                    path: Arc::new(path),
+                    origin_px: [32.0, 32.0],
+                    scale_px_per_unit: 1.0,
+                    fill_color: Some(crate::Color::rgb(0.0, 1.0, 0.0)),
+                    stroke: Some(Stroke::new(2.0)),
+                    stroke_color: crate::Color::rgb(0.0, 0.0, 1.0),
+                };
+                let mut render = |rotations: &[f32]| {
+                    host.clear(wgpu::Color::BLACK);
+                    let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
+                    for &rotation in rotations {
+                        scene.push_transform(crate::types::NodeTransform {
+                            pivot: Point::new(32.0, 32.0),
+                            rotation,
+                            scale: 1.0,
+                            opacity: 1.0,
+                        });
+                        scene.vector_path(path.clone());
+                        scene.pop_transform();
+                    }
+                    let mut encoder = host.device().create_command_encoder(&Default::default());
+                    embedded.render_into(
+                        host.device(),
+                        host.queue(),
+                        &mut encoder,
+                        host.view(),
+                        (size, size),
+                        &scene,
+                        &BitmapTextSystem::new(),
+                    );
+                    host.queue().submit([encoder.finish()]);
+                    (
+                        host.read_rgba().unwrap(),
+                        embedded.last_frame_slug_geometry_uploaded_bytes(),
+                        embedded.slug_geometry_cache_stats(),
+                    )
+                };
+                let (cold, upload, stats) = render(&[0.0, std::f32::consts::FRAC_PI_2]);
+                assert!(upload > 0);
+                assert_eq!((stats.cpu_path_entries, stats.gpu_entries), (2, 2));
+                assert_eq!(pixel_at(&cold, size, 42, 24), [0, 255, 0, 255]);
+                assert_eq!(pixel_at(&cold, size, 40, 42), [0, 255, 0, 255]);
+                assert_eq!(pixel_at(&cold, size, 44, 42), [0, 0, 255, 255]);
+
+                let (warm, upload, warm_stats) = render(&[-std::f32::consts::FRAC_PI_2]);
+                assert_eq!(upload, 0);
+                assert_eq!(warm_stats, stats);
+                assert_eq!(pixel_at(&warm, size, 24, 22), [0, 255, 0, 255]);
+                assert_eq!(pixel_at(&warm, size, 19, 22), [0, 0, 255, 255]);
+                assert_eq!(pixel_at(&warm, size, 40, 42), [0, 0, 0, 255]);
+            }
 
             #[test]
             fn last_frame_slug_bytes_counts_a_drawn_glyphs_gpu_buffers() {

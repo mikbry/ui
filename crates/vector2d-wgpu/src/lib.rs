@@ -187,16 +187,7 @@ pub struct PlacedSlugGlyph {
     pub snap_baseline: bool,
     /// Clockwise-positive rotation, radians, about `origin_px` — applied by
     /// `pack`/`vs_slug` *on top of* the `scale_px_per_unit` placement (#267).
-    /// `0.0` for every producer with no such concept, which is the
-    /// overwhelming common case: `encode_fill`/`encode_stroke` always pass
-    /// `0.0` here, because an arbitrary path's own rotation already lives in
-    /// its [`VectorPath::transform`] (folded into the glyph geometry at
-    /// encode time, same as a path's scale/translate — see
-    /// [`PlacedVectorPath`]'s docs); a real glyph blob has no such per-frame
-    /// transform hook at all (its curves are pre-encoded once, upstream, at
-    /// text-layout time), so this field is the *only* way `mikui-wgpu`'s
-    /// per-node rotation (a `Primitive::PushTransform` scope) can ever
-    /// reach actual Slug text.
+    /// Scene rotation is independent of any authored path transform.
     pub rotation: f32,
 }
 
@@ -360,7 +351,8 @@ pub(crate) struct GpuGlyph {
     vindex_base: u32,
     fill_rule: u32,
     gradient_base: u32,
-    _pad: [u32; 3],
+    paint_in_indices: u32,
+    _pad: [u32; 2],
 }
 
 /// Map a [`FillRule`] to the `u32` code `slug.wgsl`'s `Glyph.fill_rule` and
@@ -506,7 +498,8 @@ impl GpuGlyph {
             vindex_base: (start.indices + blob.horizontal_curve_indices.len()) as u32,
             fill_rule: fill_rule_code(blob.fill_rule),
             gradient_base,
-            _pad: [0; 3],
+            paint_in_indices: 0,
+            _pad: [0; 2],
         }
     }
 }
@@ -791,12 +784,36 @@ impl SlugAdapter {
         device_pixel_ratio: f32,
         paints: &[PathPaint],
     ) -> Option<PreparedSlug> {
+        self.prepare_rotated_path_paints(
+            device,
+            queue,
+            viewport_px,
+            device_pixel_ratio,
+            paints,
+            0.0,
+        )
+    }
+
+    /// Prepare ordered paints with a clockwise-positive rotation in radians
+    /// around each paint's origin, after the authored path transform.
+    pub fn prepare_rotated_path_paints(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        viewport_px: [f32; 2],
+        device_pixel_ratio: f32,
+        paints: &[PathPaint],
+        rotation: f32,
+    ) -> Option<PreparedSlug> {
+        if !rotation.is_finite() {
+            return None;
+        }
         let mut cache = self.geometry.lock().unwrap();
-        let placed = cache.paths.place(
-            paints
-                .iter()
-                .filter_map(geometry::PathPlacement::from_paint),
-        );
+        let placed = cache.paths.place(paints.iter().filter_map(|paint| {
+            let mut placed = geometry::PathPlacement::from_paint(paint)?;
+            placed.rotation = rotation;
+            Some(placed)
+        }));
         let batch = cache.prepare(
             device,
             queue,
@@ -823,7 +840,7 @@ impl SlugAdapter {
             mut glyphs,
             paint,
             uploaded_bytes,
-            resident,
+            arena,
         } = batch?;
         let viewport = GpuViewport {
             size: viewport_px,
@@ -887,12 +904,13 @@ impl SlugAdapter {
             instance_count,
             memory_bytes: viewport_buffer.size()
                 + glyph_buffer.size()
-                + if resident {
+                + if arena.is_some() {
                     0
                 } else {
                     curves.size() + bands.size() + indices.size()
                 },
             geometry_uploaded_bytes: uploaded_bytes,
+            arena,
             _buffers: [viewport_buffer, curves, bands, indices, glyph_buffer],
         })
     }
@@ -904,6 +922,10 @@ impl SlugAdapter {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &prepared.bind_group, &[]);
         pass.draw(0..6, 0..prepared.instance_count);
+        self.geometry
+            .lock()
+            .unwrap()
+            .track_draw(pass, prepared.arena.as_ref());
     }
 
     /// The #511 (`mikui-wgpu`) clip-masked counterpart to [`Self::draw`]:
@@ -924,6 +946,10 @@ impl SlugAdapter {
         pass.set_bind_group(0, &prepared.bind_group, &[]);
         pass.set_bind_group(1, clip_mask_bind_group, &[]);
         pass.draw(0..6, 0..prepared.instance_count);
+        self.geometry
+            .lock()
+            .unwrap()
+            .track_draw(pass, prepared.arena.as_ref());
     }
 }
 
@@ -935,6 +961,7 @@ pub struct PreparedSlug {
     instance_count: u32,
     memory_bytes: u64,
     geometry_uploaded_bytes: u64,
+    arena: Option<geometry::ArenaAllocation>,
     _buffers: [wgpu::Buffer; 5],
 }
 
@@ -945,9 +972,17 @@ impl PreparedSlug {
     }
 
     /// Transient GPU buffer bytes allocated for this draw, including fallback
-    /// geometry. Add the adapter's resident GPU bytes once across draws.
+    /// geometry. Add each referenced arena's allocation once across draws.
     pub fn memory_bytes(&self) -> u64 {
         self.memory_bytes
+    }
+
+    /// Adapter-local generation and allocated bytes of the referenced arena.
+    /// Draws using transient geometry return `None`.
+    pub fn resident_geometry_arena(&self) -> Option<(u64, u64)> {
+        self.arena
+            .as_ref()
+            .map(|arena| (arena.generation, arena.bytes))
     }
 
     /// Actual geometry payload written by this preparation. Excludes instance,

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::mem::{size_of, size_of_val};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use mikui_vector2d::VectorPathKey;
@@ -13,6 +14,7 @@ use crate::gradient::MappedGradient;
 const PATH_BYTES: usize = 2 * 1024 * 1024;
 const PATH_ENTRIES: usize = 1024;
 const ARENA_ENTRIES: usize = 4096;
+const MAX_ARENA_GENERATIONS: usize = 2;
 const ARENA_CAPACITY: GeometrySize = GeometrySize {
     curves: 8192,
     bands: 8192,
@@ -44,6 +46,23 @@ pub(super) struct GeometryCache {
     pub paths: PathCache,
     arena: Option<Arena>,
     evictions: u64,
+    retired: Vec<RetiredArena>,
+    completed_retirements: Arc<AtomicU64>,
+}
+
+#[derive(Debug)]
+struct RetiredArena {
+    retirement: u64,
+    lease: Weak<()>,
+    // Pending writes can retain the buffers even after every prepared draw drops.
+    pending_writes: Option<Arc<()>>,
+}
+
+#[derive(Debug)]
+pub(super) struct ArenaAllocation {
+    pub generation: u64,
+    pub bytes: u64,
+    lease: Arc<()>,
 }
 
 impl GeometryCache {
@@ -60,6 +79,32 @@ impl GeometryCache {
             gpu_used_bytes: self.arena.as_ref().map_or(0, |arena| arena.used.bytes()),
             gpu_evictions: self.evictions,
         }
+    }
+
+    pub fn track_draw(&self, pass: &wgpu::RenderPass<'_>, arena: Option<&ArenaAllocation>) {
+        let retirement = self.evictions;
+        let completed = Arc::clone(&self.completed_retirements);
+        let lease = arena.map(|arena| Arc::clone(&arena.lease));
+        if lease.is_some() || retirement > completed.load(Ordering::Relaxed) {
+            // Keep recorded and submitted draws charged to the budget. A
+            // completed pass also covers queue writes issued before it was
+            // recorded, including writes for discarded preparations.
+            pass.on_submitted_work_done(move || {
+                completed.fetch_max(retirement, Ordering::Relaxed);
+                drop(lease);
+            });
+        }
+    }
+
+    fn can_replace(&mut self) -> bool {
+        let completed = self.completed_retirements.load(Ordering::Relaxed);
+        self.retired.retain_mut(|arena| {
+            if arena.retirement <= completed {
+                arena.pending_writes = None;
+            }
+            arena.lease.strong_count() > 0
+        });
+        self.retired.len() + 1 < MAX_ARENA_GENERATIONS
     }
 
     pub fn prepare<'a>(
@@ -87,35 +132,71 @@ impl GeometryCache {
         let old_entries = self.arena.as_ref().map_or(0, |arena| arena.entries.len());
         let replace = !(start + batch.streams.size()).fits(capacity)
             || old_entries + batch.entries.len() > ARENA_ENTRIES;
-        if replace && self.arena.is_some() {
+
+        let limits = device.limits();
+        let binding_limit = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
+        let paint_in_indices = !batch.paint.is_empty()
+            && ((batch.glyphs.len() * GLYPH_WORDS + batch.paint.len()).next_multiple_of(4)
+                * size_of::<u32>()) as u64
+                > binding_limit;
+        if (replace || paint_in_indices) && self.arena.is_some() {
             batch = Batch::pack(placements, dpr, None);
             start = GeometrySize::default();
         }
 
         let size = batch.streams.size();
-        let resident = size.fits(capacity) && batch.entries.len() <= ARENA_ENTRIES;
+        let resident = !paint_in_indices
+            && size.fits(capacity)
+            && batch.entries.len() <= ARENA_ENTRIES
+            && (!replace || self.arena.is_none() || self.can_replace());
         let uploaded_bytes = size.bytes();
-        let geometry = if resident {
-            if replace && self.arena.take().is_some() {
-                self.evictions += 1;
+        let (geometry, arena) = if resident {
+            if replace {
+                if let Some(arena) = self.arena.take() {
+                    self.evictions += 1;
+                    self.retired.push(RetiredArena {
+                        retirement: self.evictions,
+                        lease: Arc::downgrade(&arena.lease),
+                        pending_writes: Some(arena.lease),
+                    });
+                }
             }
             let arena = self
                 .arena
                 .get_or_insert_with(|| Arena::new(device, capacity));
             arena.append(queue, start, batch.streams);
             arena.entries.extend(batch.entries);
-            arena.buffers.clone()
+            (
+                arena.buffers.clone(),
+                Some(ArenaAllocation {
+                    generation: self.evictions,
+                    bytes: capacity.bytes(),
+                    lease: Arc::clone(&arena.lease),
+                }),
+            )
         } else {
-            // A large working set still draws as a single ordered batch and
-            // leaves the resident arena intact for smaller batches.
-            batch.streams.upload(device)
+            // Upload only the working set, with the original index/paint
+            // layout when the combined instance binding would be too large.
+            if paint_in_indices {
+                let paint_start = batch.streams.indices.len() as u32;
+                for glyph in &mut batch.glyphs {
+                    if glyph.gradient_base != 0 {
+                        glyph.gradient_base += paint_start;
+                        glyph.paint_in_indices = 1;
+                    }
+                }
+                batch.streams.indices.append(&mut batch.paint);
+            }
+            (batch.streams.upload(device), None)
         };
         Some(UploadedBatch {
             geometry,
             glyphs: batch.glyphs,
             paint: batch.paint,
             uploaded_bytes,
-            resident,
+            arena,
         })
     }
 }
@@ -125,7 +206,7 @@ pub(super) struct UploadedBatch {
     pub glyphs: Vec<GpuGlyph>,
     pub paint: Vec<u32>,
     pub uploaded_bytes: u64,
-    pub resident: bool,
+    pub arena: Option<ArenaAllocation>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -193,6 +274,7 @@ pub(super) struct Arena {
     capacity: GeometrySize,
     used: GeometrySize,
     buffers: [wgpu::Buffer; 3],
+    lease: Arc<()>,
     entries: HashMap<usize, Entry>,
 }
 
@@ -213,6 +295,7 @@ impl Arena {
             capacity,
             used: GeometrySize::default(),
             buffers,
+            lease: Arc::new(()),
             entries: HashMap::new(),
         }
     }
@@ -410,7 +493,7 @@ impl PathCache {
                     cap_height_px: f32::INFINITY,
                     snap_pen_x: false,
                     snap_baseline: false,
-                    rotation: 0.0,
+                    rotation: path.rotation,
                 };
                 Some((glyph, path.gradient))
             })
@@ -444,6 +527,7 @@ pub(super) struct PathPlacement<'a> {
     stroke: Option<&'a Stroke>,
     origin_px: [f32; 2],
     scale: f32,
+    pub rotation: f32,
     color: [f32; 4],
     gradient: Option<MappedGradient<'a>>,
 }
@@ -458,6 +542,7 @@ impl<'a> PathPlacement<'a> {
                 stroke: gradient.stroke.as_ref(),
                 origin_px: gradient.origin_px,
                 scale: gradient.scale_px_per_unit,
+                rotation: 0.0,
                 color: [0.0; 4],
                 gradient: Some(gradient.map_gradient()?),
             },
@@ -472,6 +557,7 @@ impl<'a> From<&'a PlacedVectorPath> for PathPlacement<'a> {
             stroke: None,
             origin_px: fill.origin_px,
             scale: fill.scale_px_per_unit,
+            rotation: 0.0,
             color: fill.color,
             gradient: None,
         }
@@ -485,6 +571,7 @@ impl<'a> From<&'a PlacedStroke> for PathPlacement<'a> {
             stroke: Some(&stroke.stroke),
             origin_px: stroke.origin_px,
             scale: stroke.scale_px_per_unit,
+            rotation: 0.0,
             color: stroke.color,
             gradient: None,
         }

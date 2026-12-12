@@ -137,14 +137,14 @@
 //!   despite the double-buffered resolve above; treat it as a dropped
 //!   sample for that one frame, not a real negative-duration pass.
 //! - `ui_gpu_mem_bytes` — triangle vertex buffers, transient Slug draw
-//!   buffers, and the active Slug geometry arena counted once. Older arenas
-//!   and transient buffers retained by in-flight frames can increase peak use.
+//!   buffers, and each Slug geometry arena referenced by the frame counted once.
+//!   Resources retained by other in-flight frames can increase peak use.
 //! - `slug_prepare_ms` — CPU time inside the Slug adapter, including
 //!   path cache lookups, encoding on misses, uploads, and bind-group creation.
 //! - `slug_geometry_upload_bytes` — actual curve, band, and index payload
 //!   written this frame. Instances, viewport, and gradient paint are separate.
-//! - `slug_geometry_resident_bytes` — active GPU arena allocation,
-//!   including spare capacity. This is already included in `ui_gpu_mem_bytes`.
+//! - `slug_geometry_resident_bytes` — allocations of the arenas referenced by
+//!   this frame, including spare capacity and already included in `ui_gpu_mem_bytes`.
 //! - `host_gpu_mem_bytes` — this *host's* own static GPU allocations (cube
 //!   vertex buffer, uniform buffer, depth texture) — logged separately so it
 //!   never gets mistaken for UI cost; at 1080p the depth texture alone
@@ -894,10 +894,7 @@ impl Gpu {
         let cpu_ui_ms = ui_start.elapsed().as_secs_f64() * 1000.0;
         let ui_vertex_bytes = self.embedded.last_frame_ui_vertex_bytes() as u64;
         #[cfg(feature = "slug")]
-        let slug_geometry_resident_bytes = self
-            .embedded
-            .slug_geometry_cache_stats()
-            .gpu_allocated_bytes;
+        let slug_geometry_resident_bytes = self.embedded.last_frame_slug_geometry_resident_bytes();
         #[cfg(feature = "slug")]
         let ui_gpu_mem_bytes = ui_vertex_bytes
             + self.embedded.last_frame_slug_bytes() as u64
@@ -2411,8 +2408,8 @@ mod tests {
         let stats = embedded.slug_geometry_cache_stats();
         let info = adapter.get_info();
         println!(
-            "HUD warm adapter={:?} backend={:?} viewport={width}x{height} samples={} slug_prepare_median_ms={median:.4} slug_geometry_upload_bytes=0 cold_geometry_upload_bytes={cold_bytes} gpu_allocated_bytes={} gpu_used_bytes={} cpu_path_bytes={}",
-            info.name, info.backend, samples.len(), stats.gpu_allocated_bytes, stats.gpu_used_bytes, stats.cpu_path_bytes,
+            "HUD warm adapter={:?} backend={:?} viewport={width}x{height} samples={} slug_prepare_median_ms={median:.4} slug_geometry_upload_bytes=0 cold_geometry_upload_bytes={cold_bytes} frame_resident_bytes={} gpu_allocated_bytes={} gpu_used_bytes={} cpu_path_bytes={}",
+            info.name, info.backend, samples.len(), embedded.last_frame_slug_geometry_resident_bytes(), stats.gpu_allocated_bytes, stats.gpu_used_bytes, stats.cpu_path_bytes,
         );
     }
 

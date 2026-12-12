@@ -266,6 +266,59 @@ fn resident_slug_geometry_survives_eviction_with_submitted_and_recorded_draws() 
     assert_eq!(prepare(&[blue]).geometry_uploaded_bytes(), 0);
 }
 
+#[test]
+fn dropped_preparations_charge_arena_rollovers_until_submission_completes() {
+    let renderer = harness();
+    let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
+    let prepare = |mut glyph: PlacedSlugGlyph| {
+        let blob = Arc::make_mut(&mut glyph.blob);
+        blob.curves.resize(8192, blob.curves[0]);
+        adapter
+            .prepare(
+                renderer.device(),
+                renderer.queue(),
+                [W as f32, H as f32],
+                1.0,
+                &[glyph],
+            )
+            .unwrap()
+    };
+    let green = [0.0, 1.0, 0.0, 1.0];
+    assert_eq!(
+        prepare(placed_square(green)).resident_geometry_arena(),
+        Some((0, 448 * 1024))
+    );
+    assert_eq!(
+        prepare(placed_square(green)).resident_geometry_arena(),
+        Some((1, 448 * 1024))
+    );
+    for _ in 0..4 {
+        let fallback = prepare(placed_square(green));
+        assert_eq!(fallback.resident_geometry_arena(), None);
+        drop(fallback);
+    }
+    assert_eq!(adapter.geometry_cache_stats().gpu_evictions, 1);
+
+    let fallback = prepare(placed_square(green));
+    let recorded = record_slug_draw(
+        &renderer,
+        &adapter,
+        Some(&fallback),
+        |_| {},
+        wgpu::Color::BLACK,
+    );
+    drop(fallback);
+    renderer.queue().submit([recorded]);
+    assert_eq!(
+        texel(&renderer.read_rgba().unwrap(), 32, 32),
+        [0, 255, 0, 255]
+    );
+    assert_eq!(
+        prepare(placed_square(green)).resident_geometry_arena(),
+        Some((2, 448 * 1024))
+    );
+}
+
 /// Number of texels that differ between two equal-length RGBA byte buffers.
 fn changed_pixels(a: &[u8], b: &[u8]) -> usize {
     a.chunks_exact(BYTES_PER_PIXEL as usize)
@@ -544,13 +597,14 @@ fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
                 }
                 RenderCommand::VectorPath(_) => {
                     let paths = super::scene_vector_paths(&scene.primitives[range]);
-                    let paints = super::vector_path_paints(&paths, None);
-                    if let Some(prepared) = adapter.prepare_path_paints(
+                    let (paints, rotation) = super::vector_path_paints(&paths, None);
+                    if let Some(prepared) = adapter.prepare_rotated_path_paints(
                         renderer.device(),
                         renderer.queue(),
                         [W as f32, H as f32],
                         1.0,
                         &paints,
+                        rotation,
                     ) {
                         prepared_in_order.push(prepared);
                     }

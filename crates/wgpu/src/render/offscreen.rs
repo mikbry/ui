@@ -142,13 +142,29 @@ impl OffscreenRenderer {
         width: u32,
         height: u32,
     ) -> Result<Self, OffscreenError> {
-        pollster::block_on(Self::new_async(backends, width, height))
+        Self::with_limits(
+            backends,
+            width,
+            height,
+            super::device_descriptor().required_limits,
+        )
+    }
+
+    /// Provision an offscreen device with the specified WebGPU limits.
+    pub fn with_limits(
+        backends: wgpu::Backends,
+        width: u32,
+        height: u32,
+        limits: wgpu::Limits,
+    ) -> Result<Self, OffscreenError> {
+        pollster::block_on(Self::new_async(backends, width, height, limits))
     }
 
     async fn new_async(
         backends: wgpu::Backends,
         width: u32,
         height: u32,
+        limits: wgpu::Limits,
     ) -> Result<Self, OffscreenError> {
         let width = width.max(1);
         let height = height.max(1);
@@ -172,7 +188,10 @@ impl OffscreenRenderer {
         let adapter_info = adapter.get_info();
 
         let (device, queue) = adapter
-            .request_device(&super::device_descriptor())
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: limits,
+                ..super::device_descriptor()
+            })
             .await
             .map_err(|e| OffscreenError::DeviceUnavailable(e.to_string()))?;
 
