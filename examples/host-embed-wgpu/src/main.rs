@@ -184,6 +184,7 @@ use winit::{
 use mikui_core::headless::{Combobox, Dropdown, KeyboardInteractable, MenuList, Select};
 use mikui_core::input::Key;
 use mikui_core::overlay::{place_anchored, Anchor, OverlayBinding, OverlayStack, Side};
+use mikui_core::world_anchor::WorldAnchorLayout;
 use mikui_runtime::NodeId;
 use mikui_text::CompositeTextSystem;
 use mikui_wgpu::components::{
@@ -1872,20 +1873,19 @@ fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: 
 
 /// Build this frame's full HUD scene: the always-on base HUD, plus the
 /// pause overlay (and its nested quit-confirm dialog) whenever
-/// `hud.overlay` isn't [`OverlayState::Closed`]. Rebuilt fresh every frame
-/// — like every other `Scene` producer in this crate, nothing here is
-/// retained between frames; `hud` (owned by [`HostApp`] across frames) is
-/// what makes two consecutive calls differ.
+/// `hud.overlay` isn't [`OverlayState::Closed`]. The host retains HUD state
+/// and world-label placements between scene builds.
 fn build_hud_scene(
     viewport: Size,
     elapsed_secs: f32,
     hud: &HudState,
     theme: &WgpuTheme,
     mvp: mat4::Mat4,
+    world_anchor_layout: &mut WorldAnchorLayout,
 ) -> Scene {
     let mut scene = Scene::new(viewport);
     draw_base_hud(&mut scene, viewport, elapsed_secs, hud, theme);
-    world_labels::draw(&mut scene, mvp, theme);
+    world_labels::draw(&mut scene, mvp, theme, world_anchor_layout);
     if hud.overlay != OverlayState::Closed {
         draw_pause_overlay(&mut scene, viewport, hud, theme);
     }
@@ -1901,6 +1901,7 @@ struct HostApp {
     viewport: Size,
     theme: WgpuTheme,
     hud: HudState,
+    world_anchor_layout: WorldAnchorLayout,
     // Real anti-aliased TTF text via the Slug lane (#259), gated on this
     // crate's own `slug` feature (default ON — see its `Cargo.toml`): a
     // composite registry seeded with the built-in bitmap face plus Lato
@@ -1939,6 +1940,7 @@ impl HostApp {
             viewport: Size::new(960.0, 720.0),
             theme: WgpuTheme::default(),
             hud: HudState::new(),
+            world_anchor_layout: WorldAnchorLayout::default(),
             text_system,
             #[cfg(feature = "slug")]
             hud_font_id,
@@ -2251,7 +2253,14 @@ impl ApplicationHandler for HostApp {
                 );
                 self.update_tooltip(update_start);
                 let mvp = world_labels::cube_mvp(self.viewport, elapsed);
-                let scene = build_hud_scene(self.viewport, elapsed, &self.hud, &self.theme, mvp);
+                let scene = build_hud_scene(
+                    self.viewport,
+                    elapsed,
+                    &self.hud,
+                    &self.theme,
+                    mvp,
+                    &mut self.world_anchor_layout,
+                );
                 let cpu_update_ms = update_start.elapsed().as_secs_f64() * 1000.0;
                 if let Some(gpu) = self.gpu.as_mut() {
                     if let Some(stats) = gpu.render(mvp, &scene, &self.text_system) {
@@ -2293,6 +2302,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &HudState::new(),
             &WgpuTheme::default(),
             world_labels::cube_mvp(viewport, 0.0),
+            &mut WorldAnchorLayout::default(),
         );
         return Ok(());
     }
@@ -2512,6 +2522,7 @@ mod tests {
             hud,
             theme,
             world_labels::cube_mvp(viewport, elapsed),
+            &mut WorldAnchorLayout::default(),
         )
     }
 
@@ -2536,11 +2547,22 @@ mod tests {
         let hud = HudState::new();
         let theme = WgpuTheme::default();
         let viewport = viewport();
-        let first = demo_scene(viewport, 0.0, &hud, &theme);
+        let mut layout = WorldAnchorLayout::default();
+        let mut scene_at = |elapsed| {
+            build_hud_scene(
+                viewport,
+                elapsed,
+                &hud,
+                &theme,
+                world_labels::cube_mvp(viewport, elapsed),
+                &mut layout,
+            )
+        };
+        let first = scene_at(0.0);
         assert!(!has_text(&first, "Orbit"), "point starts behind the camera");
         let mut previous = badge_rect(&first, "Cube").unwrap();
         for frame in 1..=60 {
-            let scene = demo_scene(viewport, frame as f32 / 60.0, &hud, &theme);
+            let scene = scene_at(frame as f32 / 60.0);
             let cube = badge_rect(&scene, "Cube").unwrap();
             let inspect = badge_rect(&scene, "Inspect").unwrap();
             assert!(inspect.origin.y + inspect.size.height <= cube.origin.y);
@@ -2550,7 +2572,7 @@ mod tests {
         }
 
         assert!((1..=60).any(|frame| {
-            let scene = demo_scene(viewport, frame as f32 / 12.0, &hud, &theme);
+            let scene = scene_at(frame as f32 / 12.0);
             badge_rect(&scene, "Orbit").is_some_and(|rect| {
                 rect.origin.x == 0.0
                     || rect.origin.y == 0.0

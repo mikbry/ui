@@ -1,5 +1,5 @@
 use mikui_core::overlay::Side;
-use mikui_core::world_anchor::{place_world_anchors, ProjectedAnchor, WorldAnchor};
+use mikui_core::world_anchor::{ProjectedAnchor, WorldAnchor, WorldAnchorLayout};
 use mikui_wgpu::components::badge;
 use mikui_wgpu::{BadgeSize, BadgeVariant, Point, Scene, Size, WgpuTheme};
 
@@ -33,7 +33,12 @@ fn project(point: [f32; 3], mvp: mat4::Mat4, viewport: Size) -> ProjectedAnchor 
     )))
 }
 
-pub(super) fn draw(scene: &mut Scene, mvp: mat4::Mat4, theme: &WgpuTheme) {
+pub(super) fn draw(
+    scene: &mut Scene,
+    mvp: mat4::Mat4,
+    theme: &WgpuTheme,
+    layout: &mut WorldAnchorLayout,
+) {
     // The cube's two nearby labels can overlap in projection. The orbiting
     // point also passes off-screen and behind the camera as the model turns.
     let labels = [
@@ -48,8 +53,8 @@ pub(super) fn draw(scene: &mut Scene, mvp: mat4::Mat4, theme: &WgpuTheme) {
         gap: 6.0,
     });
 
-    let placements = place_world_anchors(to_core_size(scene.viewport), &anchors);
-    for ((label, _), placement) in labels.into_iter().zip(placements) {
+    let placements = layout.place(to_core_size(scene.viewport), &anchors);
+    for ((label, _), &placement) in labels.into_iter().zip(placements) {
         if let Some(rect) = placement {
             badge(
                 scene,

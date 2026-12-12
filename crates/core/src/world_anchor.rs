@@ -26,7 +26,7 @@ pub struct WorldAnchor {
     pub gap: f32,
 }
 
-/// Place measured elements in a viewport with origin `(0, 0)`.
+/// Place measured elements for a single frame in a viewport with origin `(0, 0)`.
 ///
 /// The result has one entry per input, in the same order. Earlier elements
 /// have priority and keep their positions when later elements overlap them.
@@ -37,17 +37,56 @@ pub struct WorldAnchor {
 /// fractional pixels and use the current frame's coordinates directly.
 ///
 /// `None` means the anchor is behind the camera, the input geometry is
-/// invalid, or the element cannot fit in the remaining space. Keep the input
-/// order consistent across frames to preserve priority as points move.
+/// invalid, or the element cannot fit in the remaining space. Use
+/// [`WorldAnchorLayout`] to stabilize near-tied displacements across frames.
 pub fn place_world_anchors(viewport: Size, anchors: &[WorldAnchor]) -> Vec<Option<Rect>> {
+    place_frame(viewport, anchors, &[])
+}
+
+/// Places moving world anchors with continuity between consecutive frames.
+#[derive(Default)]
+pub struct WorldAnchorLayout {
+    placements: Vec<Option<Rect>>,
+}
+
+impl WorldAnchorLayout {
+    /// Place the current frame with the same priority and geometry rules as
+    /// [`place_world_anchors`]. When a fallback is needed, prefer continuity
+    /// with the previous placement among positions within one logical pixel
+    /// of the shortest displacement.
+    ///
+    /// Keep each element at the same input index across frames, including
+    /// anchors behind the camera. Start a fresh layout when reusing slots for
+    /// different elements.
+    pub fn place(&mut self, viewport: Size, anchors: &[WorldAnchor]) -> &[Option<Rect>] {
+        self.placements = place_frame(viewport, anchors, &self.placements);
+        &self.placements
+    }
+}
+
+fn place_frame(
+    viewport: Size,
+    anchors: &[WorldAnchor],
+    previous: &[Option<Rect>],
+) -> Vec<Option<Rect>> {
     let mut placed = Vec::with_capacity(anchors.len());
-    for anchor in anchors {
-        placed.push(place_one(viewport, *anchor, &placed));
+    for (index, &anchor) in anchors.iter().enumerate() {
+        let previous_origin = previous
+            .get(index)
+            .copied()
+            .flatten()
+            .map(|rect| rect.origin);
+        placed.push(place_one(viewport, anchor, &placed, previous_origin));
     }
     placed
 }
 
-fn place_one(viewport: Size, anchor: WorldAnchor, placed: &[Option<Rect>]) -> Option<Rect> {
+fn place_one(
+    viewport: Size,
+    anchor: WorldAnchor,
+    placed: &[Option<Rect>],
+    previous: Option<Point>,
+) -> Option<Rect> {
     let ProjectedAnchor::InFront(point) = anchor.projection else {
         return None;
     };
@@ -89,18 +128,37 @@ fn place_one(viewport: Size, anchor: WorldAnchor, placed: &[Option<Rect>]) -> Op
         [before(rect.origin.y, anchor.size.height), rect.bottom()]
     });
 
-    x.flat_map(|x| {
+    let candidates = x.flat_map(|x| {
         y.clone()
             .map(move |y| Rect::new(Point::new(x, y), anchor.size))
-    })
-    .filter(|&rect| is_clear(rect, placed))
-    .min_by(|&a, &b| {
-        let (a_fallback, a_distance) = displacement(preferred, a, anchor.side);
-        let (b_fallback, b_distance) = displacement(preferred, b, anchor.side);
-        a_fallback
-            .cmp(&b_fallback)
-            .then_with(|| a_distance.total_cmp(&b_distance))
-    })
+    });
+    let nearest = candidates
+        .clone()
+        .filter(|&rect| is_clear(rect, placed))
+        .min_by(|&a, &b| {
+            let (a_fallback, a_distance) = displacement(preferred, a, anchor.side);
+            let (b_fallback, b_distance) = displacement(preferred, b, anchor.side);
+            a_fallback
+                .cmp(&b_fallback)
+                .then_with(|| a_distance.total_cmp(&b_distance))
+        })?;
+    let (fallback, nearest_distance) = displacement(preferred, nearest, anchor.side);
+    let Some(previous) = previous.filter(|_| fallback) else {
+        return Some(nearest);
+    };
+
+    // Keep near-tied fallbacks stable while regenerating the candidates from
+    // the current projections, viewport, and higher-priority placements.
+    const FALLBACK_TOLERANCE: f64 = 1.0;
+    let distance_limit = (nearest_distance.sqrt() + FALLBACK_TOLERANCE)
+        .powi(2)
+        .max(nearest_distance);
+    candidates
+        .filter(|rect| distance_squared(preferred.origin, rect.origin) <= distance_limit)
+        .filter(|&rect| is_clear(rect, placed))
+        .min_by(|a, b| {
+            distance_squared(previous, a.origin).total_cmp(&distance_squared(previous, b.origin))
+        })
 }
 
 fn origins<'a>(
@@ -138,15 +196,27 @@ fn is_clear(rect: Rect, placed: &[Option<Rect>]) -> bool {
 }
 
 fn displacement(preferred: Rect, candidate: Rect, side: Side) -> (bool, f64) {
-    let x = f64::from(candidate.origin.x) - f64::from(preferred.origin.x);
-    let y = f64::from(candidate.origin.y) - f64::from(preferred.origin.y);
+    let Point { x, y } = candidate.origin;
+    let Point {
+        x: preferred_x,
+        y: preferred_y,
+    } = preferred.origin;
     let slides_outward = match side {
-        Side::Top => x == 0.0 && y < 0.0,
-        Side::Bottom => x == 0.0 && y > 0.0,
-        Side::Left => y == 0.0 && x < 0.0,
-        Side::Right => y == 0.0 && x > 0.0,
+        Side::Top => x == preferred_x && y < preferred_y,
+        Side::Bottom => x == preferred_x && y > preferred_y,
+        Side::Left => y == preferred_y && x < preferred_x,
+        Side::Right => y == preferred_y && x > preferred_x,
     };
-    (!slides_outward, x * x + y * y)
+    (
+        !slides_outward,
+        distance_squared(preferred.origin, candidate.origin),
+    )
+}
+
+fn distance_squared(a: Point, b: Point) -> f64 {
+    let x = f64::from(a.x) - f64::from(b.x);
+    let y = f64::from(a.y) - f64::from(b.y);
+    x * x + y * y
 }
 
 #[cfg(test)]
@@ -205,6 +275,49 @@ mod tests {
         assert_eq!(result[0].unwrap().origin, Point::ZERO);
         assert_eq!(result[1].unwrap().origin, Point::new(32.0, 0.0));
         assert_eq!(result[2], None);
+    }
+
+    #[test]
+    fn near_tied_fallback_stays_on_its_side_during_subpixel_motion() {
+        let viewport = Size::new(200.0, 120.0);
+        let label = |x, y| WorldAnchor {
+            size: Size::new(32.0, 32.0),
+            ..anchor(x, y)
+        };
+        for (fixed_y, moving_y) in [(20.0, 20.0), (36.0, 35.875), (36.125, 36.125)] {
+            for (first_x, expected_x, switch_x, switched_x) in
+                [(99.875, 52.0, 104.0, 116.0), (100.125, 116.0, 96.0, 52.0)]
+            {
+                let mut layout = WorldAnchorLayout::default();
+                let fixed = label(100.0, fixed_y);
+                for frame in 0..60 {
+                    let moving_x = if frame % 2 == 0 {
+                        first_x
+                    } else {
+                        200.0 - first_x
+                    };
+                    let moving_y = moving_y + (frame % 3) as f32 * 0.125;
+                    let placed = layout.place(viewport, &[fixed, label(moving_x, moving_y)]);
+                    let first = placed[0].unwrap();
+                    let second = placed[1].unwrap();
+                    assert_eq!(first.origin, Point::new(84.0, (fixed_y - 36.0).max(0.0)));
+                    assert_eq!(
+                        second.origin,
+                        Point::new(expected_x, (moving_y - 36.0).max(0.0)),
+                        "frame {frame}"
+                    );
+                }
+
+                let switched = layout.place(viewport, &[fixed, label(switch_x, moving_y)]);
+                assert_eq!(switched[1].unwrap().origin.x, switched_x);
+
+                let stacked = layout.place(viewport, &[label(100.0, 72.0), label(100.125, 72.0)]);
+                assert_eq!(stacked[1].unwrap().origin, Point::new(84.125, 4.0));
+
+                let clear = layout.place(viewport, &[fixed, label(145.125, moving_y)]);
+                assert_eq!(clear[1].unwrap().origin.x, 129.125);
+            }
+        }
     }
 
     #[test]
