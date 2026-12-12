@@ -3837,6 +3837,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "precision-canvas"
+version = "0.10.0"
+dependencies = [
+ "mikui-core",
+ "mikui-runtime",
+ "mikui-text",
+ "mikui-web",
+ "mikui-wgpu",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "presser"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
