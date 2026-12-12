@@ -60,8 +60,15 @@ The Focus setter returns void; selector eligibility and the acknowledgement,
 not its return value, describe acceptance/execution. A successful native
 Press return means **queued**, never completed.
 
-Only the main-thread owner drains. It checks the session/generation, unchanged
-same-root revision, fresh live semantics using the retained geometry, current
+Only the main-thread owner drains. It first binds the supplied mailbox to the
+owner by `Arc` identity and the published walk to the current local tree
+allocation by retained `Weak` identity. Session numbers, full node/action IDs
+and subtree revisions can all coincide across independent owners/trees; none
+of those values establishes ownership. The local `Rc<RefCell<AppTree>>` never
+crosses into the mailbox or worker threads. Tree replacement uses a new local
+allocation. Drain also rejects a direct handle swap that bypasses replacement.
+It then checks the session/generation, unchanged same-root revision,
+fresh live semantics using the retained geometry, current
 visibility, complete node generation, host route availability and captured
 hit/action consistency. It rejects missing/disabled/stale nodes or removed
 runtime action slots. The handler executes after releasing all mailbox locks
@@ -74,6 +81,12 @@ No callback waits for an owner acknowledgement; there is no synchronous
 cross-thread round trip or lock-order cycle.
 
 Publication invalidates pending work with a rejection acknowledgement.
+Tree replacement fences before swapping, clears the retained walk/output and
+revision, resets router focus/modal scope, and retires the projection's old
+IDs through an empty update without resetting its monotonic allocator. The
+replacement is published before accepting new work. Replacing with the same
+tree handle/source is a no-op that preserves queued work and generation;
+closed owners cannot be revived, and repeated close is also a no-op.
 Removal retires the native identity; arena-slot reuse has a different runtime
 generation, native ID and object. The owner reinstalls the replacement's
 router scope. Close fences before detachment and registry removal, clears
@@ -88,6 +101,16 @@ routes, live disabled state before publication, disabled focus fallback,
 removed action slots, callback reentrancy, removed/reused nodes, unknown/root
 targets, pending close, retained callbacks after owner destruction and replay
 of earlier-session envelopes into the new owner.
+
+The owner/tree regressions were first run against exact PR head
+`32225958a223029813245dd669ca45d222db51e7`. Both a foreign owner (with equal
+or different session numbers) and a replacement tree returned `Applied` and
+ran an unrelated handler once. The replacement trees are independently
+constructed with equal complete root/button/action IDs and subtree revision.
+The fixed proof requires rejection with zero unrelated calls and an empty
+second drain. Additional native checks cover replacement publication,
+retained old callbacks, new native IDs, fresh Focus/Press, idempotent
+replacement, replacement during handler reentry (`Superseded`) and teardown.
 
 ## Real WGPU pixels and native bounds
 
@@ -114,9 +137,10 @@ The bitmap fixture loads no app font and changes none of #204's policy.
 From the repository root:
 
 ```sh
-python3 docs/reports/native-a11y-605/host-validate.py
+python3 docs/reports/native-a11y-605/host-validate.py \
+  --out target/605-host/fix-round/focused --target-dir target
 python3 docs/reports/native-a11y-605/validate.py \
-  --out target/605-host/workspace --target-dir target
+  --out target/605-host/fix-round/workspace --target-dir target
 ```
 
 Both recipes use locked/offline Cargo resolution, two jobs, no debug info or
@@ -155,7 +179,7 @@ both. The bitmap-only capture/lint checks pass separately. **Thirty** PNGs
 The [command/results record](host-ingress-validation.txt) and
 [compact machine-readable evidence](host-ingress-evidence.json) record the
 focused results, toolchains, exact callback encodings, SDK/header/source
-digests and pixel hashes. Full logs and PNGs remain under `target/605-host/`.
+digests and pixel hashes. Full logs and PNGs for this fix round remain under `target/605-host/fix-round/`.
 The focused recipe uses Homebrew Rust 1.100.1 for native builds and the
 already-installed rustup stable 1.100.1 toolchain with Intel stdlib for
 x86_64. It installs nothing. Rosetta executes the Intel binary on the same

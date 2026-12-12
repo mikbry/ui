@@ -186,7 +186,10 @@ fn element_class() -> Id {
 }
 
 struct Owner {
-    tree: AppTree,
+    // The local allocation is the tree incarnation; a retained weak identity
+    // cannot alias a later allocation even after the old tree is destroyed.
+    tree: Rc<RefCell<AppTree>>,
+    published_tree: std::rc::Weak<RefCell<AppTree>>,
     text: BitmapTextSystem,
     router: InputRouter,
     source: NodeId,
@@ -220,7 +223,8 @@ impl Owner {
             vec![source],
         );
         Self {
-            tree,
+            tree: Rc::new(RefCell::new(tree)),
+            published_tree: std::rc::Weak::new(),
             text: BitmapTextSystem,
             router,
             source,
@@ -239,6 +243,7 @@ impl Owner {
         }
     }
     fn publish(&mut self) -> NativeSnapshot {
+        let tree = self.tree.borrow();
         let registry = WgpuRendererRegistry::with_defaults();
         let offsets = Default::default();
         let options = WalkOptions {
@@ -257,9 +262,9 @@ impl Owner {
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
         };
-        let (output, walk) = walk_app_tree_with_snapshot(&self.tree, &registry, &options).unwrap();
-        let access = compute_accessibility_tree(&self.tree, &walk.layout);
-        self.revision = self.tree.subtree_revision(self.tree.root());
+        let (output, walk) = walk_app_tree_with_snapshot(&tree, &registry, &options).unwrap();
+        let access = compute_accessibility_tree(&tree, &walk.layout);
+        self.revision = tree.subtree_revision(tree.root());
         let snapshot = self
             .projection
             .update(
@@ -268,10 +273,10 @@ impl Owner {
                 walk.focused_node,
                 |access_node| {
                     let id = access_node.id;
-                    let executable = self.tree.get(id).is_some_and(|node| match &node.kind {
+                    let executable = tree.get(id).is_some_and(|node| match &node.kind {
                         NodeKind::Button(button) => button
                             .on_press
-                            .is_some_and(|action| self.tree.actions().get(action).is_some()),
+                            .is_some_and(|action| tree.actions().get(action).is_some()),
                         _ => false,
                     });
                     if id == self.source && executable {
@@ -295,6 +300,7 @@ impl Owner {
             assert_eq!(hit.rect.size.height, node.bounds.size.height);
             assert_eq!(walk.layout.get(self.source), Some(node.bounds));
         }
+        self.published_tree = Rc::downgrade(&self.tree);
         self.walk = Some(walk);
         self.output = Some(output);
         let mut mailbox = self.shared.lock().unwrap();
@@ -317,9 +323,37 @@ impl Owner {
     }
     fn close(&mut self) {
         let mut mailbox = self.shared.lock().unwrap();
+        if mailbox.closed {
+            return;
+        }
         mailbox.fence();
         mailbox.closed = true;
         self.router.route_focus_lost();
+    }
+    fn replace_tree(&mut self, tree: Rc<RefCell<AppTree>>, source: NodeId) -> bool {
+        let mut mailbox = self.shared.lock().unwrap();
+        if mailbox.closed || (Rc::ptr_eq(&self.tree, &tree) && self.source == source) {
+            return false;
+        }
+        assert!(tree.borrow().get(source).is_some());
+        mailbox.fence();
+        // Retire IDs without resetting the projection's monotonic allocator.
+        self.projection
+            .update(&Default::default(), "", None, |_| HostActions::default())
+            .unwrap();
+        self.published_tree = std::rc::Weak::new();
+        self.walk = None;
+        self.output = None;
+        self.revision = None;
+        self.router = InputRouter::new();
+        self.router.push_modal(
+            tree.borrow().root(),
+            UiRect::new(UiPoint::new(0.0, 0.0), UiSize::new(400.0, 240.0)),
+            vec![source],
+        );
+        self.tree = tree;
+        self.source = source;
+        true
     }
 }
 // Drain never waits for a callback or locks the mailbox while entering the owner.
@@ -343,21 +377,26 @@ fn drain(owner: &Rc<RefCell<Owner>>, shared: &Shared) -> Option<Verdict> {
     };
     let plan = (|| {
         let mut owner = owner.try_borrow_mut().ok()?;
-        if !shared.try_lock().ok()?.current(request) {
+        if !Arc::ptr_eq(shared, &owner.shared)
+            || !shared.try_lock().ok()?.current(request)
+            || !owner.published_tree.ptr_eq(&Rc::downgrade(&owner.tree))
+        {
             return None;
         }
-        if owner.revision != owner.tree.subtree_revision(owner.tree.root()) {
+        let tree_handle = owner.tree.clone();
+        let tree = tree_handle.try_borrow().ok()?;
+        if owner.revision != tree.subtree_revision(tree.root()) {
             return None;
         }
-        let fresh = compute_accessibility_tree(&owner.tree, &owner.walk.as_ref()?.layout);
+        let fresh = compute_accessibility_tree(&tree, &owner.walk.as_ref()?.layout);
         let source =
             owner
                 .projection
                 .resolve_request(request.target, request.action, &fresh, |_| owner.routes)?;
-        if owner.tree.is_hidden_at_viewport(source, 400.0) {
+        if tree.is_hidden_at_viewport(source, 400.0) {
             return None;
         }
-        let NodeKind::Button(button) = &owner.tree.get(source)?.kind else {
+        let NodeKind::Button(button) = &tree.get(source)?.kind else {
             return None;
         };
         if button.disabled {
@@ -372,7 +411,7 @@ fn drain(owner: &Rc<RefCell<Owner>>, shared: &Shared) -> Option<Verdict> {
         if hit.action != button.on_press {
             return None;
         }
-        let handler = owner.tree.actions().get(hit.action?).cloned()?;
+        let handler = tree.actions().get(hit.action?).cloned()?;
         match request.action {
             NativeAction::Focus => {
                 owner.router.notify_focus_moved(Some(source));
@@ -586,6 +625,8 @@ fn set_disabled(tree: &mut AppTree, source: NodeId, disabled: bool) {
 
 pub fn run() {
     let main = Main::acquire();
+    owner_binding_regressions();
+    replacement_regressions(&main);
     let mut retired: Vec<(Owned<'_>, Request)> = Vec::new();
     for session in 1..=3 {
         let _pool = Pool::new(&main);
@@ -686,7 +727,7 @@ pub fn run() {
         owner.borrow_mut().routes.focus = true;
         submit(&shared, target, NativeAction::Press);
         let source = owner.borrow().source;
-        set_disabled(&mut owner.borrow_mut().tree, source, true);
+        set_disabled(&mut owner.borrow().tree.borrow_mut(), source, true);
         assert_eq!(drain(&owner, &shared), Some(Verdict::Rejected));
         publish(&owner, &mut attachment);
         unsafe {
@@ -696,17 +737,18 @@ pub fn run() {
                 boolean(false)
             );
         }
-        set_disabled(&mut owner.borrow_mut().tree, source, false);
+        set_disabled(&mut owner.borrow().tree.borrow_mut(), source, false);
         publish(&owner, &mut attachment);
         // A removed runtime action slot does not execute, even without a tree revision.
         submit(&shared, target, NativeAction::Press);
         let saved_handler = {
-            let mut owner = owner.borrow_mut();
-            let NodeKind::Button(button) = &owner.tree.get(source).unwrap().kind else {
+            let owner = owner.borrow();
+            let mut tree = owner.tree.borrow_mut();
+            let NodeKind::Button(button) = &tree.get(source).unwrap().kind else {
                 unreachable!()
             };
             let action = button.on_press.unwrap();
-            owner.tree.actions_mut().remove(action).unwrap()
+            tree.actions_mut().remove(action).unwrap()
         };
         assert_eq!(drain(&owner, &shared), Some(Verdict::Rejected));
         publish(&owner, &mut attachment);
@@ -714,12 +756,13 @@ pub fn run() {
             assert!(!perform(object));
         }
         {
-            let mut owner = owner.borrow_mut();
+            let owner = owner.borrow();
             let action = owner
                 .tree
+                .borrow_mut()
                 .actions_mut()
                 .register_local_action(saved_handler);
-            owner.tree.set_button_props(
+            owner.tree.borrow_mut().set_button_props(
                 source,
                 "WGPU host action",
                 ButtonVariant::Primary,
@@ -735,6 +778,7 @@ pub fn run() {
         let action = owner
             .borrow_mut()
             .tree
+            .borrow_mut()
             .actions_mut()
             .register_local(move |_| {
                 calls.set(calls.get() + 1);
@@ -750,6 +794,7 @@ pub fn run() {
                     let source = owner.source;
                     owner
                         .tree
+                        .borrow_mut()
                         .set_button_label(source, "After reentrant callback");
                     owner.publish();
                 }
@@ -759,7 +804,7 @@ pub fn run() {
                     .submit(target, NativeAction::Press)
                     .is_none());
             });
-        owner.borrow_mut().tree.set_button_props(
+        owner.borrow().tree.borrow_mut().set_button_props(
             source,
             "Reentrant action",
             ButtonVariant::Primary,
@@ -773,7 +818,7 @@ pub fn run() {
         assert_eq!(count.get(), 3);
         // Removed node, reused arena slot and stale retained native callback.
         submit(&shared, target, NativeAction::Press);
-        owner.borrow_mut().tree.remove_node(source);
+        owner.borrow().tree.borrow_mut().remove_node(source);
         assert_eq!(drain(&owner, &shared), Some(Verdict::Rejected));
         publish(&owner, &mut attachment);
         unsafe {
@@ -781,14 +826,16 @@ pub fn run() {
         }
         let replacement = {
             let mut owner = owner.borrow_mut();
-            let root = owner.tree.root();
+            let root = owner.tree.borrow().root();
             let calls = count.clone();
             let replacement_action = owner
                 .tree
+                .borrow_mut()
                 .actions_mut()
                 .register_local(move |_| calls.set(calls.get() + 1));
             let id = owner
                 .tree
+                .borrow_mut()
                 .push_button(
                     root,
                     "Replacement",
@@ -843,4 +890,218 @@ pub fn run() {
         retired.push((retained, ack.0));
         println!("macos_a11y_host: session={session} same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed");
     }
+}
+
+fn owner_binding_regressions() {
+    let mut failures = Vec::new();
+    for other_session in [41, 42] {
+        let calls = Rc::new(Cell::new(0));
+        let unrelated_calls = Rc::new(Cell::new(0));
+        let owner = Rc::new(RefCell::new(Owner::new(41, calls.clone())));
+        let other = Rc::new(RefCell::new(Owner::new(
+            other_session,
+            unrelated_calls.clone(),
+        )));
+        owner.borrow_mut().publish();
+        other.borrow_mut().publish();
+        let shared = owner.borrow().shared.clone();
+        let target = owner.borrow().target();
+        assert_eq!(
+            owner.borrow().tree.borrow().root(),
+            other.borrow().tree.borrow().root()
+        );
+        assert_eq!(owner.borrow().source, other.borrow().source);
+        assert_eq!(owner.borrow().revision, other.borrow().revision);
+        assert_eq!(target, other.borrow().target());
+        let request = submit(&shared, target, NativeAction::Press);
+        let verdict = drain(&other, &shared);
+        println!(
+            "owner binding: session={other_session}, verdict={verdict:?}, unrelated calls={}",
+            unrelated_calls.get()
+        );
+        if verdict != Some(Verdict::Rejected) || unrelated_calls.get() != 0 {
+            failures.push("foreign owner/mailbox executed unrelated handler");
+        }
+        assert_eq!(
+            shared.lock().unwrap().ack,
+            Some((request, verdict.unwrap()))
+        );
+        assert_eq!(drain(&other, &shared), None);
+        assert_eq!(calls.get(), 0);
+
+        // Independently allocated trees collide in full node/action IDs and
+        // subtree revision, not just arena indices or an artificial revision.
+        let replacement = Owner::new(99, unrelated_calls.clone());
+        assert_eq!(
+            owner.borrow().tree.borrow().root(),
+            replacement.tree.borrow().root()
+        );
+        assert_eq!(owner.borrow().source, replacement.source);
+        assert_eq!(
+            owner.borrow().revision,
+            replacement
+                .tree
+                .borrow()
+                .subtree_revision(replacement.tree.borrow().root())
+        );
+        let action_id = |tree: &AppTree, source| match &tree.get(source).unwrap().kind {
+            NodeKind::Button(button) => button.on_press,
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            action_id(&owner.borrow().tree.borrow(), owner.borrow().source),
+            action_id(&replacement.tree.borrow(), replacement.source)
+        );
+        // Deliberately bypass the replacement API to exercise drain's own
+        // incarnation check, with all captured IDs/revision still matching.
+        owner.borrow_mut().tree = replacement.tree;
+        let before = unrelated_calls.get();
+        submit(&shared, target, NativeAction::Press);
+        let verdict = drain(&owner, &shared);
+        println!(
+            "tree binding: verdict={verdict:?}, replacement calls={}",
+            unrelated_calls.get() - before
+        );
+        if verdict != Some(Verdict::Rejected) || unrelated_calls.get() != before {
+            failures.push("replacement tree executed unrelated handler");
+        }
+        assert_eq!(drain(&owner, &shared), None);
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+fn replacement_regressions(main: &Main) {
+    let _pool = Pool::new(main);
+    let calls = Rc::new(Cell::new(0));
+    let replacement_calls = Rc::new(Cell::new(0));
+    let owner = Rc::new(RefCell::new(Owner::new(51, calls.clone())));
+    let next = Owner::new(52, replacement_calls.clone());
+    let next_tree = next.tree.clone();
+    let next_source = next.source;
+    let shared = owner.borrow().shared.clone();
+    let mut attachment = Attachment::new(main, shared.clone());
+    publish(&owner, &mut attachment);
+    let old_target = owner.borrow().target();
+    let retained = attachment.element.as_ref().unwrap().retained(main);
+    let old = submit(&shared, old_target, NativeAction::Focus);
+    assert_eq!(drain(&owner, &shared), Some(Verdict::Applied));
+    publish(&owner, &mut attachment);
+    assert_eq!(
+        owner.borrow().router.trapped_focus_node(),
+        Some(next_source)
+    );
+    let pending = submit(&shared, old_target, NativeAction::Press);
+    let generation = shared.lock().unwrap().generation;
+    assert!(owner
+        .borrow_mut()
+        .replace_tree(next_tree.clone(), next_source));
+    {
+        let mailbox = shared.lock().unwrap();
+        assert_eq!(mailbox.generation, generation + 1);
+        assert_eq!(mailbox.ack, Some((pending, Verdict::Rejected)));
+        assert!(mailbox.snapshot.is_none());
+        assert!(mailbox.pending.is_none());
+    }
+    {
+        let owner = owner.borrow();
+        assert!(owner.walk.is_none());
+        assert!(owner.output.is_none());
+        assert!(owner.revision.is_none());
+        assert_eq!(owner.router.trapped_focus_node(), None);
+    }
+    unsafe {
+        assert!(!perform(retained.0));
+    }
+    assert_eq!(drain(&owner, &shared), None);
+    publish(&owner, &mut attachment);
+    let target = owner.borrow().target();
+    assert_ne!(target, old_target);
+    assert_ne!(attachment.element.as_ref().unwrap().0, retained.0);
+    unsafe {
+        assert!(!perform(retained.0));
+    }
+    // Both earlier requests remain rejected even if replayed after publication.
+    for request in [old, pending] {
+        shared.lock().unwrap().pending = Some(request);
+        assert_eq!(drain(&owner, &shared), Some(Verdict::Rejected));
+    }
+    let request = submit(&shared, target, NativeAction::Press);
+    let generation = shared.lock().unwrap().generation;
+    assert!(!owner
+        .borrow_mut()
+        .replace_tree(next_tree.clone(), next_source));
+    assert_eq!(shared.lock().unwrap().generation, generation);
+    assert_eq!(shared.lock().unwrap().pending, Some(request));
+    assert_eq!(drain(&owner, &shared), Some(Verdict::Applied));
+    assert_eq!(drain(&owner, &shared), None);
+    assert_eq!(calls.get(), 0);
+    assert_eq!(replacement_calls.get(), 1);
+    submit(&shared, target, NativeAction::Focus);
+    assert_eq!(drain(&owner, &shared), Some(Verdict::Applied));
+    publish(&owner, &mut attachment);
+    assert_eq!(
+        shared.lock().unwrap().snapshot.as_ref().unwrap().focus,
+        target
+    );
+
+    // Replacement from inside a handler preserves reentry and fences its ack.
+    let weak_owner = Rc::downgrade(&owner);
+    let third_calls = Rc::new(Cell::new(0));
+    let third = Owner::new(53, third_calls.clone());
+    let third_tree = third.tree.clone();
+    let third_source = third.source;
+    let mailbox = shared.clone();
+    let reentries = Rc::new(Cell::new(0));
+    let reentered = reentries.clone();
+    let action = next_tree
+        .borrow_mut()
+        .actions_mut()
+        .register_local(move |_| {
+            reentered.set(reentered.get() + 1);
+            let owner = weak_owner.upgrade().unwrap();
+            assert!(mailbox.try_lock().is_ok());
+            {
+                let owner = owner.try_borrow_mut().unwrap();
+                assert!(owner.tree.try_borrow_mut().is_ok());
+            }
+            assert_eq!(drain(&owner, &mailbox), None);
+            assert!(owner
+                .borrow_mut()
+                .replace_tree(third_tree.clone(), third_source));
+            owner.borrow_mut().publish();
+            assert!(mailbox.lock().unwrap().running);
+        });
+    next_tree.borrow_mut().set_button_props(
+        next_source,
+        "Replace in handler",
+        ButtonVariant::Primary,
+        Some(action),
+    );
+    publish(&owner, &mut attachment);
+    submit(&shared, target, NativeAction::Press);
+    assert_eq!(drain(&owner, &shared), Some(Verdict::Superseded));
+    assert_eq!(drain(&owner, &shared), None);
+    assert_eq!(reentries.get(), 1);
+    publish(&owner, &mut attachment);
+    let target = owner.borrow().target();
+    submit(&shared, target, NativeAction::Press);
+    assert_eq!(drain(&owner, &shared), Some(Verdict::Applied));
+    assert_eq!(third_calls.get(), 1);
+    let closing = submit(&shared, target, NativeAction::Press);
+    owner.borrow_mut().close();
+    let generation = shared.lock().unwrap().generation;
+    owner.borrow_mut().close();
+    assert!(!owner.borrow_mut().replace_tree(next_tree, next_source));
+    assert_eq!(shared.lock().unwrap().generation, generation);
+    assert_eq!(
+        shared.lock().unwrap().ack,
+        Some((closing, Verdict::Rejected))
+    );
+    assert_eq!(drain(&owner, &shared), None);
+    drop(attachment);
+    drop(owner);
+    unsafe {
+        assert!(!perform(retained.0));
+    }
+    println!("macos_a11y_host: owner/tree binding, coherent idempotent replacement, replacement reentry and teardown passed");
 }
