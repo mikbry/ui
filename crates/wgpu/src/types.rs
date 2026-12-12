@@ -633,16 +633,6 @@ pub struct Scene {
     pub viewport: Size,
     pub primitives: Vec<Primitive>,
     pub animations: Vec<DotAnimationInstance>,
-    /// Whether a [`Scene::push_layer`] span is currently open — never
-    /// `true` on a finished scene, since [`Scene::pop_layer`] always
-    /// closes it again. Tracked so [`Scene::push_layer`]/[`Scene::
-    /// backdrop`] can enforce [`DisabledLayerMarker`]'s own "exactly one
-    /// span, never nested, never containing a `Backdrop`" contract with
-    /// an immediate, clear panic at the actual misuse site (#558
-    /// vibrancy review round 10, Finding 2) instead of letting a
-    /// malformed scene reach the renderer and panic somewhere far less
-    /// diagnostic.
-    in_layer: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1322,12 +1312,33 @@ impl Scene {
             viewport,
             primitives: Vec::new(),
             animations: Vec::new(),
-            in_layer: false,
         }
     }
 
     pub fn push(&mut self, primitive: Primitive) {
         self.primitives.push(primitive);
+    }
+
+    /// Whether a [`Scene::push_layer`] span is currently open, derived
+    /// directly from `self.primitives` itself — never a separately
+    /// tracked flag (#558 vibrancy review round 14, Finding 1: a flag
+    /// mirroring the primitive stream can desync from it, e.g. a caller
+    /// that pairs `Scene::push_layer` with a raw `Scene::push(Primitive
+    /// ::PopLayer)` instead of the matching [`Scene::pop_layer`], or
+    /// mutates the public `primitives` field directly — with the stream
+    /// itself as the only state, there is nothing left to desync).
+    /// Scans backward from the end for the most recent `PushLayer`/
+    /// `PopLayer` marker; `false` if neither has ever been pushed.
+    fn in_layer(&self) -> bool {
+        self.primitives
+            .iter()
+            .rev()
+            .find_map(|p| match p {
+                Primitive::PushLayer(_) => Some(true),
+                Primitive::PopLayer => Some(false),
+                _ => None,
+            })
+            .unwrap_or(false)
     }
 
     /// Open a clip scope (#336): see [`Primitive::PushClip`].
@@ -1376,14 +1387,13 @@ impl Scene {
     /// [`Scene::pop_layer`] first.
     pub fn push_layer(&mut self, rect: Rect, opacity: f32) {
         assert!(
-            !self.in_layer,
+            !self.in_layer(),
             "Scene::push_layer cannot nest — close the active layer with \
              Scene::pop_layer before opening another one (#558 vibrancy \
              review round 10, Finding 2: the renderer finds a layer's \
              matching PopLayer by scanning forward for the next one and \
              has no support for a nested span inside it)"
         );
-        self.in_layer = true;
         self.push(Primitive::PushLayer(DisabledLayerMarker { rect, opacity }));
     }
 
@@ -1394,10 +1404,9 @@ impl Scene {
     /// If no layer span is currently open.
     pub fn pop_layer(&mut self) {
         assert!(
-            self.in_layer,
+            self.in_layer(),
             "Scene::pop_layer called with no active Scene::push_layer scope to close"
         );
-        self.in_layer = false;
         self.push(Primitive::PopLayer);
     }
 
@@ -1418,7 +1427,7 @@ impl Scene {
     /// instead.
     pub fn backdrop(&mut self, backdrop: Backdrop) {
         assert!(
-            !self.in_layer,
+            !self.in_layer(),
             "Scene::backdrop cannot be called inside an active \
              Scene::push_layer span (#558 vibrancy review round 10, \
              Finding 2) — the layer's own offscreen scratch target has \
@@ -2108,6 +2117,44 @@ mod tests {
     #[should_panic(expected = "Scene::pop_layer called with no active")]
     fn pop_layer_panics_with_no_open_layer_span() {
         let mut scene = Scene::new(Size::new(100.0, 100.0));
+        scene.pop_layer();
+    }
+
+    // #558 vibrancy review round 14, Finding 1: a caller that pairs
+    // `push_layer` with a raw `push(Primitive::PopLayer)` instead of
+    // the matching `pop_layer` produced a *balanced primitive stream*
+    // (a real PushLayer/PopLayer pair) but left the old separately
+    // tracked `in_layer` flag stuck at `true` — the stream itself said
+    // "closed", but the flag disagreed, so the very next `push_layer`
+    // call panicked incorrectly. `Scene::in_layer` is now derived
+    // directly from `self.primitives`, so there is no separate flag
+    // left to desync: the mixed-API sequence below must produce the
+    // exact same result as always calling `pop_layer` would.
+    #[test]
+    fn push_layer_then_raw_push_pop_layer_then_push_layer_again_does_not_panic() {
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        scene.push_layer(rect, 0.5);
+        // The exact reviewer repro: close the span via the raw `push`
+        // API instead of `pop_layer`. The primitive stream this
+        // produces is indistinguishable from calling `pop_layer`
+        // itself — `in_layer` must treat it identically.
+        scene.push(Primitive::PopLayer);
+        scene.push_layer(rect, 0.5);
+        scene.pop_layer();
+    }
+
+    // The public `primitives` field is just as reachable as `push` —
+    // directly appending a `PushLayer`/`PopLayer` primitive (bypassing
+    // every `Scene` method entirely) must be tracked identically, for
+    // the same "the stream is the only state" reason.
+    #[test]
+    fn push_layer_then_direct_primitives_pop_layer_then_push_layer_again_does_not_panic() {
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        scene.push_layer(rect, 0.5);
+        scene.primitives.push(Primitive::PopLayer);
+        scene.push_layer(rect, 0.5);
         scene.pop_layer();
     }
 

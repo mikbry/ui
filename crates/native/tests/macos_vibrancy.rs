@@ -215,13 +215,18 @@ fn main() {
     );
 
     // --- the real call under test ------------------------------------
-    unsafe {
+    // The returned handle is kept alive for the rest of this function
+    // (#558 vibrancy review round 14, Finding 2): `install_vibrancy` no
+    // longer owns the installed view itself — dropping this handle
+    // immediately would remove it right away, which is exactly the
+    // bug Finding 2 reports for a caller that discards it.
+    let vibrancy_handle = unsafe {
         mikui_native::install_vibrancy(
             original_content_view,
             mikui_native::VibrancyMaterial::Sidebar,
             mikui_native::VibrancyState::Active,
-        );
-    }
+        )
+    };
 
     // --- Finding 1 regression: contentView identity must be untouched ---
     let content_view_after: Id = unsafe { send0(window, sel("contentView")) };
@@ -282,10 +287,22 @@ fn main() {
         );
     }
 
+    // #558 vibrancy review round 14, Finding 3: `Sidebar` is only
+    // genuinely available from macOS 10.11 onward (round 13) — on an
+    // older OS, production substitutes `Titlebar` instead, so this
+    // test's own expectation must track the *effective* material for
+    // the OS it's actually running on, via the real production
+    // fallback pipeline (`__debug_effective_material_raw_value`), not
+    // a hardcoded raw value that silently assumed the fallback never
+    // fires.
+    let expected_material_raw =
+        mikui_native::__debug_effective_material_raw_value(mikui_native::VibrancyMaterial::Sidebar)
+            as NSInteger;
     let material: NSInteger = unsafe { send0(effect_view, sel("material")) };
     check!(
-        material == 7,
-        "VibrancyMaterial::Sidebar (raw 7) must round-trip onto the real NSVisualEffectView"
+        material == expected_material_raw,
+        "VibrancyMaterial::Sidebar must round-trip onto the real NSVisualEffectView as \
+         whatever the real effective-material fallback resolves to on this OS"
     );
 
     let state: NSInteger = unsafe { send0(effect_view, sel("state")) };
@@ -349,12 +366,15 @@ fn main() {
         // (and so `original_content_view`, its own superview) grows.
         send1::<NSUInteger, ()>(sidebar, sel("setAutoresizingMask:"), NS_VIEW_HEIGHT_SIZABLE);
         send1::<Id, ()>(original_content_view, sel("addSubview:"), sidebar);
+    }
+    // Kept alive alongside `vibrancy_handle` above, same reasoning.
+    let sidebar_vibrancy_handle = unsafe {
         mikui_native::install_vibrancy(
             sidebar,
             mikui_native::VibrancyMaterial::Sidebar,
             mikui_native::VibrancyState::Active,
-        );
-    }
+        )
+    };
 
     let sidebar_effect_view: Id = {
         let siblings: Id = unsafe { send0(original_content_view, sel("subviews")) };
@@ -419,6 +439,109 @@ fn main() {
              effect width vs sidebar width"
         );
     }
+
+    // --- Finding 2 regression (#558 round 14): dropping a
+    // VibrancyHandle must actually remove its NSVisualEffectView, and
+    // reinstalling afterward must not leave a second one behind. ---
+    fn effect_view_count_among(superview_subviews_owner: Id) -> usize {
+        let siblings: Id = unsafe { send0(superview_subviews_owner, sel("subviews")) };
+        let count: NSUInteger = unsafe { send0(siblings, sel("count")) };
+        (0..count)
+            .filter(|&i| {
+                let candidate: Id = unsafe { send1(siblings, sel("objectAtIndex:"), i) };
+                class_name_of(candidate) == "NSVisualEffectView"
+            })
+            .count()
+    }
+
+    let sidebar_effect_view_ptr =
+        mikui_native::__debug_vibrancy_handle_effect_view_ptr(&sidebar_vibrancy_handle);
+    check!(
+        sidebar_effect_view_ptr == sidebar_effect_view as usize,
+        "the handle's own tracked effect view must be the exact same object the earlier \
+         subview scan found"
+    );
+    check!(
+        effect_view_count_among(original_content_view) == 1,
+        "exactly one NSVisualEffectView must exist in the sidebar's superview before removal"
+    );
+
+    drop(sidebar_vibrancy_handle);
+
+    check!(
+        effect_view_count_among(original_content_view) == 0,
+        "dropping a VibrancyHandle must remove its NSVisualEffectView from the \
+         superview — an orphaned effect view here means a caller that tears down the \
+         view vibrancy was installed against (while keeping the window open) would \
+         leak it forever"
+    );
+
+    // Reinstalling against the same (not torn down) sidebar afterward
+    // must leave exactly one effect view, not stack a second one on
+    // top of a leaked first.
+    let reinstalled_handle = unsafe {
+        mikui_native::install_vibrancy(
+            sidebar,
+            mikui_native::VibrancyMaterial::Sidebar,
+            mikui_native::VibrancyState::Active,
+        )
+    };
+    check!(
+        effect_view_count_among(original_content_view) == 1,
+        "reinstalling vibrancy against the same target after a proper removal must \
+         leave exactly one NSVisualEffectView, never two"
+    );
+
+    // --- the reviewer's own exact scenario: the TARGET itself is torn
+    // down (removed from its superview) while its window stays open,
+    // before the handle is ever dropped — not just the handle dropped
+    // against a still-attached target, which is a strictly easier case.
+    // `pin_edges_to_target`'s constraints reference `sidebar` directly;
+    // removing it first exercises constraint teardown with the
+    // constrained *target* gone, not just the constrained effect view.
+    unsafe {
+        send0::<()>(sidebar, sel("removeFromSuperview"));
+    }
+    drop(reinstalled_handle);
+    check!(
+        effect_view_count_among(original_content_view) == 0,
+        "dropping a VibrancyHandle after its own target was already removed from the \
+         superview (the reviewer's exact reported scenario) must still cleanly remove \
+         the effect view and must not crash"
+    );
+
+    // Recreate a brand new sidebar (not the removed one) and install
+    // vibrancy against it: must leave exactly one effect view, not a
+    // second one stacked on an orphan the old (pre-handle) code would
+    // have left behind.
+    let new_sidebar: Id = unsafe { send0(class("NSView"), sel("alloc")) };
+    let new_sidebar: Id = unsafe { send1(new_sidebar, sel("initWithFrame:"), sidebar_frame) };
+    let new_sidebar_handle = unsafe {
+        send1::<Id, ()>(original_content_view, sel("addSubview:"), new_sidebar);
+        mikui_native::install_vibrancy(
+            new_sidebar,
+            mikui_native::VibrancyMaterial::Sidebar,
+            mikui_native::VibrancyState::Active,
+        )
+    };
+    check!(
+        effect_view_count_among(original_content_view) == 1,
+        "installing vibrancy against a brand new sidebar, after the old one was torn \
+         down and its handle dropped, must leave exactly one NSVisualEffectView — the \
+         reviewer's own \"recreating the sidebar\" complaint"
+    );
+    drop(new_sidebar_handle);
+    check!(
+        effect_view_count_among(original_content_view) == 0,
+        "the recreated sidebar's own handle drop must remove its effect view too"
+    );
+
+    // `vibrancy_handle` (installed against `original_content_view`
+    // itself, in *its* superview) is still alive here and is dropped
+    // naturally at the end of `main` along with everything else —
+    // nothing left to additionally assert about it beyond what the
+    // checks above already cover for the sidebar case.
+    drop(vibrancy_handle);
 
     if failures.is_empty() {
         println!("macos_vibrancy: all checks passed");

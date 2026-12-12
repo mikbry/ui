@@ -1038,6 +1038,22 @@ fn effective_material(material: crate::VibrancyMaterial) -> crate::VibrancyMater
     select_available_material(material, os_at_least(min_major, min_minor))
 }
 
+/// Test-only introspection seam (#558 vibrancy review round 14, Finding
+/// 3): the real raw `NSVisualEffectMaterial` value `install_vibrancy`
+/// would actually hand `setMaterial:` for `material`, on the OS version
+/// the test is *actually running on* — i.e. `material_raw_value(
+/// effective_material(material))`, the exact production pipeline, not a
+/// copy of its fallback table a test could keep passing against even if
+/// it drifted from the real one. Needed because the integration test's
+/// previous hardcoded expectations (`Sidebar` always raw `7`,
+/// `UnderWindowBackground` always raw `21`) silently assumed the
+/// fallback never fires, which is false on any macOS older than each
+/// material's own floor (round 12/13's whole point).
+#[doc(hidden)]
+pub fn __debug_effective_material_raw_value(material: crate::VibrancyMaterial) -> isize {
+    material_raw_value(effective_material(material)) as isize
+}
+
 /// `NSVisualEffectView.State` raw values (`AppKit/NSVisualEffectView.h`).
 fn state_raw_value(state: crate::VibrancyState) -> NSInteger {
     use crate::VibrancyState::*;
@@ -1046,6 +1062,43 @@ fn state_raw_value(state: crate::VibrancyState) -> NSInteger {
         Active => 1,
         Inactive => 2,
     }
+}
+
+/// Keeps the installed `NSVisualEffectView` alive and removable (#558
+/// vibrancy review round 14, Finding 2). Before this, `install_vibrancy`
+/// released its own `alloc`/`init` ownership right after `addSubview:`,
+/// leaving the superview's `subviews` array as the view's *only* owner
+/// and returning the caller no way to ever take it back out — removing
+/// a sidebar (or any other view vibrancy was installed against) while
+/// its window stayed open left an orphaned `NSVisualEffectView` behind,
+/// and reinstalling vibrancy against a recreated sidebar stacked a
+/// second one on top. Dropping this handle removes the view from its
+/// superview and releases this struct's own retain — the view's
+/// `pin_edges_to_target` constraints go with it (AppKit removes/
+/// deactivates a view's constraints as part of `removeFromSuperview`).
+#[derive(Debug)]
+pub(crate) struct VibrancyHandleImpl {
+    effect_view: Id,
+}
+
+impl Drop for VibrancyHandleImpl {
+    fn drop(&mut self) {
+        let _pool = AutoreleasePool::new();
+        unsafe {
+            send0::<()>(self.effect_view, sel("removeFromSuperview"));
+            send0::<()>(self.effect_view, sel("release"));
+        }
+    }
+}
+
+/// Test-only introspection seam (#558 vibrancy review round 14, Finding
+/// 2): the raw `NSVisualEffectView*` a [`crate::VibrancyHandle`] owns,
+/// as an opaque integer identity a test can look for (by pointer
+/// equality, not by guessing at AppKit's own object identity rules) in
+/// a window's real subview list, before and after dropping the handle.
+#[doc(hidden)]
+pub fn __debug_vibrancy_handle_effect_view_ptr(handle: &crate::VibrancyHandle) -> usize {
+    handle.0.effect_view as usize
 }
 
 /// Real implementation behind [`crate::install_vibrancy`] — see that
@@ -1058,7 +1111,7 @@ pub(crate) fn install_vibrancy(
     ns_view: Id,
     material: crate::VibrancyMaterial,
     state: crate::VibrancyState,
-) {
+) -> VibrancyHandleImpl {
     assert_main_thread();
     assert!(
         !ns_view.is_null(),
@@ -1106,8 +1159,11 @@ pub(crate) fn install_vibrancy(
             ns_view,
         );
         pin_edges_to_target(effect_view, ns_view);
-        send0::<()>(effect_view, sel("release"));
     }
+    // No `release()` here, unlike before round 14: `effect_view` keeps
+    // its own `alloc`/`init` +1 ownership so `VibrancyHandleImpl::drop`
+    // can remove and release it later — see that struct's own doc.
+    VibrancyHandleImpl { effect_view }
 }
 
 /// Keep `effect_view`'s own frame exactly equal to `target`'s, on every
@@ -1234,6 +1290,47 @@ mod tests {
             materials.len(),
             "every VibrancyMaterial variant must map to a distinct raw NSInteger"
         );
+    }
+
+    // #558 vibrancy review round 14, Finding 3 self-review: the
+    // integration tests (`crates/native/tests/macos_vibrancy.rs`,
+    // `crates/wgpu/tests/macos_vibrancy.rs`) now derive their own
+    // expected raw value from `material_raw_value(effective_material(
+    // ..))` — the exact pipeline under test — so neither can catch
+    // `material_raw_value` itself mapping a variant to the wrong
+    // `NSVisualEffectMaterial` raw value (the round-13-style tautology
+    // the round-13 self-review already flagged for a different pair of
+    // tests). Pins every variant directly against AppKit's own SDK
+    // header literals (`NSVisualEffectView.h`'s `NSVisualEffectMaterial`
+    // enum), independent of `effective_material`'s own fallback logic,
+    // so the integration tests can legitimately limit themselves to
+    // checking the real AppKit round-trip.
+    #[test]
+    fn material_raw_value_matches_the_sdk_headers_literal_enum_values() {
+        use crate::VibrancyMaterial::*;
+        let expected = [
+            (Titlebar, 3),
+            (Selection, 4),
+            (Menu, 5),
+            (Popover, 6),
+            (Sidebar, 7),
+            (HeaderView, 10),
+            (Sheet, 11),
+            (WindowBackground, 12),
+            (HudWindow, 13),
+            (FullScreenUi, 15),
+            (Tooltip, 17),
+            (ContentBackground, 18),
+            (UnderWindowBackground, 21),
+            (UnderPageBackground, 22),
+        ];
+        for (material, raw) in expected {
+            assert_eq!(
+                material_raw_value(material),
+                raw,
+                "{material:?} must map to AppKit's own NSVisualEffectMaterial raw value {raw}"
+            );
+        }
     }
 
     #[test]

@@ -762,6 +762,25 @@ fn root_backdrop_for_window_state(
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 struct WgpuAppState {
+    /// Keeps the installed `NSVisualEffectView` alive for exactly as
+    /// long as this window exists (#558 vibrancy review round 14,
+    /// Finding 2) — dropping it (e.g. when this state is replaced or
+    /// the app exits) removes and releases the view. `None` whenever
+    /// vibrancy was never armed, or on every non-macOS target (`#[cfg]`
+    /// would need gating this struct itself, not just the field, so it
+    /// just stays `None` there instead — `mikui_native::VibrancyHandle`'s
+    /// own `Drop` is already a no-op off macOS).
+    ///
+    /// Declared *first* deliberately: Rust drops struct fields in
+    /// declaration order, and removing the effect view needs `window`'s
+    /// real `NSWindow` still intact — dropped after `window`/`renderer`
+    /// instead, `removeFromSuperview` would run against a view whose
+    /// own window (and superview chain) winit had already torn down.
+    ///
+    /// Leading underscore: kept alive only for this Drop side effect,
+    /// never otherwise read — same idiom `rustc`'s own `dead_code` lint
+    /// recognizes for an unused local binding, applied here to a field.
+    _vibrancy_handle: Option<mikui_native::VibrancyHandle>,
     window: Arc<Window>,
     renderer: Renderer,
 }
@@ -4675,16 +4694,23 @@ pub fn __debug_embedded_titlebar_window_attributes() -> WindowAttributes {
 /// is only ever called from the `#[cfg(target_os = "macos")]` call site
 /// in `resumed` below — but there is no sound way to turn an unexpected
 /// `RawWindowHandle` variant into a `*mut c_void` to pass on regardless).
+/// Returns the [`mikui_native::VibrancyHandle`] the caller must keep
+/// alive for as long as the installed effect should stay visible (#558
+/// vibrancy review round 14, Finding 2) — `None` if `window`'s raw
+/// handle isn't the `AppKit` variant (see this function's own doc
+/// above for why that's unreachable in practice). `resumed` below
+/// threads this into `WgpuAppState` so it lives exactly as long as the
+/// window itself; dropping it immediately instead would remove the
+/// installed view right away.
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)] // second FFI seam in the crate — see crate-root `deny` rationale
-fn apply_vibrancy(window: &Window) {
+#[must_use = "dropping the returned handle immediately removes the installed NSVisualEffectView"]
+fn apply_vibrancy(window: &Window) -> Option<mikui_native::VibrancyHandle> {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    let Ok(handle) = window.window_handle() else {
-        return;
-    };
+    let handle = window.window_handle().ok()?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-        return;
+        return None;
     };
     let ns_view = handle.ns_view.as_ptr().cast();
     // SAFETY: `ns_view` comes straight from winit's own `RawWindowHandle`
@@ -4697,11 +4723,11 @@ fn apply_vibrancy(window: &Window) {
     // ever runs on winit's main thread, and `window_handle()` having
     // just succeeded on a live window already implies the latter.
     unsafe {
-        mikui_native::install_vibrancy(
+        Some(mikui_native::install_vibrancy(
             ns_view,
             mikui_native::VibrancyMaterial::default(),
             mikui_native::VibrancyState::default(),
-        );
+        ))
     }
 }
 
@@ -4710,11 +4736,13 @@ fn apply_vibrancy(window: &Window) {
 /// contract (`#[doc(hidden)]`) — same shape, and same reason, as
 /// [`__debug_embedded_titlebar_window_attributes`]: a real-AppKit test
 /// needs to exercise the exact production call, not a reimplementation
-/// of it.
+/// of it. The caller must keep the returned handle alive — see
+/// [`apply_vibrancy`]'s own doc.
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
-pub fn __debug_apply_vibrancy(window: &Window) {
-    apply_vibrancy(window);
+#[must_use = "dropping the returned handle immediately removes the installed NSVisualEffectView"]
+pub fn __debug_apply_vibrancy(window: &Window) -> Option<mikui_native::VibrancyHandle> {
+    apply_vibrancy(window)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -4748,11 +4776,18 @@ impl ApplicationHandler for WgpuApp {
         // after the window exists — this has no `WindowAttributes`
         // equivalent (see `apply_vibrancy`'s own doc), so it can't be
         // folded into `window_attributes()` the way `embedded_titlebar`
-        // is.
+        // is. The returned handle is threaded into `WgpuAppState` below
+        // (#558 vibrancy review round 14, Finding 2) so it stays alive
+        // for exactly as long as this window does — binding it to a
+        // discarded local here would remove the view again immediately.
         #[cfg(target_os = "macos")]
-        if self.vibrancy {
-            apply_vibrancy(&window);
-        }
+        let vibrancy_handle = if self.vibrancy {
+            apply_vibrancy(&window)
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "macos"))]
+        let vibrancy_handle = None;
         // #555: resolve `System` from the real window's own initial
         // light/dark report before the renderer is constructed, so the
         // `renderer.set_clear_color(self.theme.tokens.surface)` call
@@ -4806,7 +4841,11 @@ impl ApplicationHandler for WgpuApp {
                 // clear_color`'s own doc comment.
                 let mut renderer = renderer;
                 renderer.set_clear_color(self.clear_color_for_theme(renderer.is_transparent()));
-                self.state = Some(WgpuAppState { window, renderer });
+                self.state = Some(WgpuAppState {
+                    _vibrancy_handle: vibrancy_handle,
+                    window,
+                    renderer,
+                });
                 if self.core.is_some() {
                     // Re-derive the viewport from the window's real
                     // inner_size()/scale_factor() rather than trusting

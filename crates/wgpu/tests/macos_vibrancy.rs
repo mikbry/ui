@@ -128,6 +128,11 @@ fn main() {
     struct Handler {
         failures: Vec<String>,
         ran: bool,
+        // Kept alive for the rest of the run (#558 vibrancy review
+        // round 14, Finding 2): `__debug_apply_vibrancy` no longer owns
+        // the installed view itself — dropping this immediately would
+        // remove it right away, before the checks below ever run.
+        vibrancy_handle: Option<mikui_native::VibrancyHandle>,
     }
 
     impl Handler {
@@ -166,7 +171,7 @@ fn main() {
             );
 
             // --- the real production call under test ---------------
-            mikui_wgpu::__debug_apply_vibrancy(&window);
+            self.vibrancy_handle = mikui_wgpu::__debug_apply_vibrancy(&window);
 
             // --- Finding 1 regression: nothing winit owns was touched ---
             self.check(
@@ -221,16 +226,27 @@ fn main() {
             }
 
             if !effect_view.is_null() {
-                // `VibrancyMaterial::default()`/`VibrancyState::default()` —
-                // `UnderWindowBackground` (raw 21) / `FollowsWindowActiveState`
-                // (raw 0), matching `apply_vibrancy`'s own production call —
-                // see `mikui_native::macos`'s own `material_raw_value`/
-                // `state_raw_value`.
+                // #558 vibrancy review round 14, Finding 3:
+                // `UnderWindowBackground` is only genuinely available
+                // from macOS 10.14 onward — on an older OS, production
+                // substitutes `Titlebar` instead (round 12/13), so the
+                // expectation here must track the real effective-
+                // material fallback for the OS this test is actually
+                // running on, via the real production pipeline
+                // (`__debug_effective_material_raw_value`), not a
+                // hardcoded raw value that silently assumed the
+                // fallback never fires. `VibrancyState::default()` —
+                // `FollowsWindowActiveState` (raw 0) — has no such
+                // fallback, so it stays a plain literal.
+                let expected_material_raw = mikui_native::__debug_effective_material_raw_value(
+                    mikui_native::VibrancyMaterial::default(),
+                ) as NSInteger;
                 let material: NSInteger = unsafe { send0(effect_view, sel("material")) };
                 self.check(
-                    material == 21,
-                    "the production default VibrancyMaterial::UnderWindowBackground (raw \
-                     21) must round-trip onto the real NSVisualEffectView",
+                    material == expected_material_raw,
+                    "the production default VibrancyMaterial::UnderWindowBackground must \
+                     round-trip onto the real NSVisualEffectView as whatever the real \
+                     effective-material fallback resolves to on this OS",
                 );
                 let state: NSInteger = unsafe { send0(effect_view, sel("state")) };
                 self.check(
@@ -295,6 +311,7 @@ fn main() {
     let mut handler = Handler {
         failures: Vec::new(),
         ran: false,
+        vibrancy_handle: None,
     };
     event_loop.run_app(&mut handler).expect("run_app");
 

@@ -86,9 +86,10 @@ use macos as platform;
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
 pub use macos::{
-    __debug_status_item_menu_item_count, __debug_status_item_title,
-    __debug_top_level_menu_delegate_is_shared_target, __debug_top_level_menu_titles,
-    __debug_trigger_status_item_menu, __debug_trigger_top_level_submenu_item,
+    __debug_effective_material_raw_value, __debug_status_item_menu_item_count,
+    __debug_status_item_title, __debug_top_level_menu_delegate_is_shared_target,
+    __debug_top_level_menu_titles, __debug_trigger_status_item_menu,
+    __debug_trigger_top_level_submenu_item, __debug_vibrancy_handle_effect_view_ptr,
     __debug_windows_menu_is_none, __debug_windows_menu_is_top_level_submenu,
     __debug_windows_menu_item_count,
 };
@@ -169,6 +170,28 @@ pub fn poll_actions() -> Vec<MenuItemId> {
     platform::poll_actions()
 }
 
+/// A live macOS window-vibrancy installation, returned by
+/// [`install_vibrancy`]. Dropping it removes the installed
+/// `NSVisualEffectView` from its superview and releases it (macOS); a
+/// no-op `Drop` on every non-macOS target.
+///
+/// Keep this alive for as long as the vibrancy effect should stay
+/// installed — typically for the lifetime of the window/view it was
+/// installed against (#558 vibrancy review round 14, Finding 2: before
+/// this handle existed, `install_vibrancy` released its own ownership
+/// immediately after installing, leaving the view's superview as its
+/// only owner and giving the caller no way to ever remove it again, so
+/// removing a view vibrancy had been installed against — e.g. tearing
+/// down a sidebar while keeping its window open — orphaned the effect
+/// view, and reinstalling against a recreated one stacked a second
+/// view on top of the first). Dropping this handle immediately, without
+/// storing it anywhere, removes the effect view right away.
+#[derive(Debug)]
+#[must_use = "dropping this immediately removes the NSVisualEffectView it installed — keep \
+              it alive for as long as the vibrancy effect should stay installed (#558 \
+              vibrancy review round 14, Finding 2)"]
+pub struct VibrancyHandle(platform::VibrancyHandleImpl);
+
 /// Apply macOS window vibrancy (#558): install a real `NSVisualEffectView`
 /// as a new sibling of `ns_view`, in `ns_view`'s own `superview`, ordered
 /// directly behind it — never as a replacement for `ns_view` or for
@@ -195,6 +218,10 @@ pub fn poll_actions() -> Vec<MenuItemId> {
 /// every target can call this unconditionally rather than gating the
 /// call itself behind `#[cfg(target_os = "macos")]`.
 ///
+/// Returns a [`VibrancyHandle`] the caller must keep alive for as long
+/// as the effect should stay installed (#558 vibrancy review round 14,
+/// Finding 2) — see that type's own doc.
+///
 /// # Safety
 ///
 /// On macOS, `ns_view` must be a valid, non-null pointer to a live
@@ -210,10 +237,12 @@ pub fn poll_actions() -> Vec<MenuItemId> {
 /// if it isn't installed in a real window yet, or if it has no
 /// `superview`. Never panics on any other target (the pointer is
 /// unused there).
+#[must_use = "dropping the returned handle immediately removes the installed \
+              NSVisualEffectView — see VibrancyHandle's own doc"]
 pub unsafe fn install_vibrancy(
     ns_view: *mut std::ffi::c_void,
     material: VibrancyMaterial,
     state: VibrancyState,
-) {
-    platform::install_vibrancy(ns_view, material, state);
+) -> VibrancyHandle {
+    VibrancyHandle(platform::install_vibrancy(ns_view, material, state))
 }

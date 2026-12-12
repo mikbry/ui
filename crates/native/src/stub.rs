@@ -20,11 +20,15 @@ pub(crate) fn poll_actions() -> Vec<MenuItemId> {
     Vec::new()
 }
 
+#[derive(Debug)]
+pub(crate) struct VibrancyHandleImpl;
+
 pub(crate) fn install_vibrancy(
     _ns_view: *mut c_void,
     _material: VibrancyMaterial,
     _state: VibrancyState,
-) {
+) -> VibrancyHandleImpl {
+    VibrancyHandleImpl
 }
 
 #[cfg(test)]
@@ -45,8 +49,8 @@ mod tests {
     }
 
     #[test]
-    fn install_vibrancy_is_a_no_op() {
-        install_vibrancy(
+    fn install_vibrancy_is_a_no_op_and_returns_a_handle() {
+        let _handle = install_vibrancy(
             std::ptr::null_mut(),
             VibrancyMaterial::default(),
             VibrancyState::default(),
