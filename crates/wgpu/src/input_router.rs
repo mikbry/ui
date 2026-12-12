@@ -436,7 +436,7 @@ impl InputRouter {
         // life of it, must not resurface once it's pushed again — the new
         // life was never actually dismissed (see `last_dismissed`'s doc).
         self.last_dismissed.retain(|(n, _)| *n != node);
-        self.modal_stack.push(OverlayEntry {
+        let dropped = self.modal_stack.push(OverlayEntry {
             node,
             rect: to_core_rect(rect),
             owned,
@@ -444,6 +444,31 @@ impl InputRouter {
             modal,
             trigger,
         });
+        // Review, this round: a push that replaces an existing entry
+        // can shrink its own `owned` set — a dialog's own text field
+        // removed on a refresh, say, while a popover opened from that
+        // field is still open above it. `OverlayStack::push` already
+        // clears any *other* entry's dangling `trigger` into a node
+        // this dropped; the armed pointer and `text_focus` are this
+        // router's own state with no core-side equivalent, so they're
+        // checked here, unconditionally — same as
+        // `remove_overlay_with_trigger`'s identical checks (review, two
+        // rounds back) — since either can belong to a *covered* entry's
+        // own control regardless of whether the entry doing the
+        // dropping is topmost right now.
+        if self
+            .pointer
+            .armed()
+            .is_some_and(|armed| dropped.contains(&armed))
+        {
+            self.pointer.cancel();
+        }
+        if self
+            .text_focus
+            .is_some_and(|focus| dropped.contains(&focus))
+        {
+            self.text_focus = None;
+        }
         // Review, this round: `OverlayStack::push` now replaces an
         // existing entry for the same node in place (round 5's dedup
         // fix) rather than always appending, so a push can land on a
@@ -460,6 +485,21 @@ impl InputRouter {
         // already topmost — where the entry whose Tab cycle `trap_focus`
         // describes is the very one that just changed shape.
         if self.modal_stack.top_node() == Some(node) {
+            self.trap_focus = None;
+            self.boundary_crossed = false;
+        } else if self
+            .trap_focus
+            .is_some_and(|focus| dropped.contains(&focus))
+        {
+            // Adversarial self-review, this round: `trap_focus` can
+            // delegate into a *covered* modal's own owned set
+            // (`notify_focus_moved`'s `nearest_modal_owned` leg, and
+            // `remove_overlay_with_trigger`'s matching fix above) just
+            // as easily as it can belong to whatever's genuinely
+            // topmost. A re-push that shrinks a covered entry's own
+            // `owned` set — dropping the exact control `trap_focus`
+            // delegates into — is just as able to leave it dangling as
+            // removing that entry outright.
             self.trap_focus = None;
             self.boundary_crossed = false;
         }
@@ -586,6 +626,15 @@ impl InputRouter {
     /// was covering it closing later (checks only *its own* `owned` set)
     /// ever noticed the claim belonged to a container that was already
     /// gone.
+    ///
+    /// `trap_focus` gets a second check too (review, this round): a
+    /// `DismissOn::none()` overlay sitting on top of a modal delegates
+    /// Tab into that modal regardless (`notify_focus_moved`'s
+    /// `nearest_modal_owned` leg) — `trap_focus` can reference the
+    /// covered modal's own control even though the modal isn't topmost.
+    /// Removing that modal while the opted-out overlay stays on top
+    /// (`was_top` false) used to leave `trap_focus` pointing at a
+    /// control that no longer exists anywhere in the stack.
     pub fn remove_overlay_with_trigger(&mut self, node: NodeId) -> Option<Option<NodeId>> {
         let was_top = self.modal_stack.top_node() == Some(node);
         let removed = self.modal_stack.remove(node)?;
@@ -593,6 +642,12 @@ impl InputRouter {
             self.trap_focus = removed
                 .trigger
                 .filter(|trigger| self.modal_stack.top_owned().contains(trigger));
+            self.boundary_crossed = false;
+        } else if self
+            .trap_focus
+            .is_some_and(|focus| removed.owned.contains(&focus))
+        {
+            self.trap_focus = None;
             self.boundary_crossed = false;
         }
         if self
@@ -3642,6 +3697,140 @@ mod tests {
             router.top_modal(),
             Some(child),
             "the still-open child above it must be untouched"
+        );
+    }
+
+    #[test]
+    fn re_pushing_a_covered_dialogs_shrunk_owned_set_releases_state_referencing_the_dropped_control(
+    ) {
+        // Review, this round: a text field inside a dialog holds
+        // `text_focus`; a popover opens from that same field (its own
+        // trigger). The dialog then refreshes — re-pushed (same node,
+        // `OverlayStack::push`'s own dedup replaces it in place) with a
+        // new `owned` set that no longer includes the field, while the
+        // popover stays open above it. Closing the popover used to
+        // return the now-dropped field as its own refocus destination
+        // (the popover's own `trigger`, never invalidated by the
+        // dialog's in-place replace); closing the dialog afterward then
+        // left `focused_text_node()` still pointing at it, consuming
+        // every subsequent ordinary key.
+        let text_field = NodeId::from_raw(10, 0);
+        let other = NodeId::from_raw(11, 0);
+        let dialog = NodeId::from_raw(1, 0);
+        let popover = NodeId::from_raw(2, 0);
+        let mut router = InputRouter::new();
+        router.push_modal(dialog, dialog_panel_rect(), vec![text_field, other]);
+        router.focus_text(text_field);
+        router.push_overlay_with_trigger(
+            popover,
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            text_field,
+        );
+
+        // The dialog refreshes with the field dropped from its own layout.
+        router.push_modal(dialog, dialog_panel_rect(), vec![other]);
+
+        let outcome = router.route_keyboard(RouterKey::Escape, true, false, &[]);
+        assert!(outcome.routed.is_consumed());
+        assert_eq!(
+            router.take_dismissed_for(popover),
+            Some(None),
+            "the field is gone from the dialog's own layout — nowhere \
+             valid to land focus, not the popover's own stale trigger"
+        );
+
+        let outcome = router.route_keyboard(RouterKey::Escape, true, false, &[]);
+        assert!(outcome.routed.is_consumed());
+        assert!(
+            !router.is_text_focused(),
+            "the dropped field's own text-focus claim must not survive \
+             the dialog's refresh"
+        );
+    }
+
+    #[test]
+    fn removing_a_covered_modal_releases_a_trap_focus_delegated_into_it() {
+        // Review, this round: a `DismissOn::none()` overlay opened on
+        // top of a modal dialog — Tab delegates into the covered modal
+        // regardless (`notify_focus_moved`'s `nearest_modal_owned` leg,
+        // exercised here through a reported focus move rather than an
+        // actual Tab press). Removing the dialog directly by identity,
+        // while the opted-out overlay stays topmost (`was_top` false,
+        // so `trap_focus`'s own recompute above never runs), used to
+        // leave `trapped_focus_node()` reporting a button that no
+        // longer exists anywhere in the stack.
+        let btn = NodeId::from_raw(10, 0);
+        let dialog = NodeId::from_raw(1, 0);
+        let overlay = NodeId::from_raw(2, 0);
+        let mut router = InputRouter::new();
+        router.push_modal(dialog, dialog_panel_rect(), vec![btn]);
+        router.push_overlay(overlay, popover_rect(), vec![], DismissOn::none());
+
+        assert_eq!(
+            router.notify_focus_moved(Some(btn)),
+            None,
+            "the opted-out overlay doesn't dismiss on focus loss"
+        );
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(btn),
+            "Tab delegates into the covered modal regardless"
+        );
+
+        router.remove_overlay_with_trigger(dialog);
+
+        assert_eq!(
+            router.trapped_focus_node(),
+            None,
+            "the button is gone along with the dialog that owned it — \
+             must not keep reporting a vanished control"
+        );
+        assert_eq!(
+            router.top_modal(),
+            Some(overlay),
+            "the opted-out overlay itself is untouched"
+        );
+    }
+
+    #[test]
+    fn re_pushing_a_covered_modals_shrunk_owned_set_releases_a_trap_focus_delegated_into_it() {
+        // Adversarial self-review, this round: the same dangling-
+        // `trap_focus` class as `removing_a_covered_modal_releases_a_
+        // trap_focus_delegated_into_it` above, but triggered by a push
+        // that shrinks a covered modal's own `owned` set rather than
+        // removing it outright — a dialog refreshing its layout while
+        // a `DismissOn::none()` overlay opened on top of it stays open.
+        let btn = NodeId::from_raw(10, 0);
+        let other = NodeId::from_raw(11, 0);
+        let dialog = NodeId::from_raw(1, 0);
+        let overlay = NodeId::from_raw(2, 0);
+        let mut router = InputRouter::new();
+        router.push_modal(dialog, dialog_panel_rect(), vec![btn]);
+        router.push_overlay(overlay, popover_rect(), vec![], DismissOn::none());
+
+        assert_eq!(router.notify_focus_moved(Some(btn)), None);
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(btn),
+            "Tab delegates into the covered modal regardless"
+        );
+
+        // The dialog refreshes with the button dropped from its own
+        // layout, while the opted-out overlay stays topmost.
+        router.push_modal(dialog, dialog_panel_rect(), vec![other]);
+
+        assert_eq!(
+            router.trapped_focus_node(),
+            None,
+            "the button is gone from the dialog's own refreshed layout \
+             — must not keep reporting a vanished control"
+        );
+        assert_eq!(
+            router.top_modal(),
+            Some(overlay),
+            "the opted-out overlay itself is untouched"
         );
     }
 

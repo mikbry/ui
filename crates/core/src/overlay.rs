@@ -282,11 +282,46 @@ impl OverlayStack {
     /// through this one method, so the invariant holds everywhere a node
     /// can be pushed, not just the specific call site the bug was first
     /// reported against.
-    pub fn push(&mut self, entry: OverlayEntry) {
+    /// Returns every node this push just dropped from the entry's own
+    /// `owned` set — present before this call, absent from `entry`'s
+    /// own, only when replacing an existing entry (a brand new one has
+    /// nothing to have dropped). Empty in every other case.
+    ///
+    /// Review (#271, this round): replacing an entry in place can
+    /// shrink its `owned` set — a dialog's own text field removed on a
+    /// refresh, say — exactly the way removing the entry outright drops
+    /// every control it owned. A surviving entry's own `trigger`
+    /// pointing into that now-dropped portion is just as dangling as
+    /// [`OverlayStack::remove`] already treats one pointing into a
+    /// fully removed entry, so this clears it the same way, using the
+    /// *old* `owned` set captured before `entry` replaces it. Returned
+    /// too — not just handled internally — because `mikui-wgpu`'s own
+    /// `InputRouter::push_overlay_entry` tracks state of its own
+    /// (`text_focus`, the armed pointer) that can equally reference a
+    /// now-dropped control and has no other way to learn which ones.
+    pub fn push(&mut self, entry: OverlayEntry) -> Vec<NodeId> {
         if let Some(existing) = self.entries.iter_mut().find(|e| e.node == entry.node) {
+            let dropped: Vec<NodeId> = existing
+                .owned
+                .iter()
+                .filter(|node| !entry.owned.contains(node))
+                .copied()
+                .collect();
             *existing = entry;
+            if !dropped.is_empty() {
+                for other in &mut self.entries {
+                    if other
+                        .trigger
+                        .is_some_and(|trigger| dropped.contains(&trigger))
+                    {
+                        other.trigger = None;
+                    }
+                }
+            }
+            dropped
         } else {
             self.entries.push(entry);
+            Vec::new()
         }
     }
 
