@@ -12,6 +12,10 @@
 use mikui_runtime::{AppTree, TextVariant};
 use serde_json::json;
 
+/// Native worker delivery recipe; the default atom fixture stays unchanged.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod worker;
+
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
 /// example only, same fixture `examples/native-showcase`'s own `canvas_root()`
 /// mirror uses (#381/#568): this example renders shadcn/ui-styled badge
