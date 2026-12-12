@@ -10029,16 +10029,25 @@ mod tests {
             out.scene
                 .primitives
                 .iter()
-                .filter_map(|p| match p {
+                .find_map(|p| match p {
                     Primitive::Quad(q)
                         if (q.rect.size.width - style.thumb_diameter).abs() < 0.01 =>
                     {
                         Some(q.rect.origin.x)
                     }
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path)
+                        if path.fill_color == Some(style.thumb_fill)
+                            && (path.path.bounds.width() * path.scale_px_per_unit
+                                - style.thumb_diameter)
+                                .abs()
+                                < 0.01 =>
+                    {
+                        Some(path.origin_px[0])
+                    }
                     _ => None,
                 })
-                .next()
-                .expect("thumb quad present")
+                .expect("thumb fill present")
         };
 
         let theme = WgpuTheme::default();

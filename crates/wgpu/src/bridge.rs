@@ -3306,13 +3306,18 @@ mod tests {
             "value_rect must carry the unwidened track geometry, not the widened hit rect"
         );
         assert!(
-            scene.primitives.iter().any(|p| matches!(
-                p,
-                crate::types::Primitive::Quad(q)
-                    if (q.rect.size.height - crate::components::SLIDER_TRACK_HEIGHT_PX).abs() < 0.01
-            )),
-            "the painted track quad must be the thin SLIDER_TRACK_HEIGHT_PX, \
-             not the full hit-box height"
+            scene.primitives.iter().any(|p| {
+                let height = match p {
+                    Primitive::Quad(q) => q.rect.size.height,
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path) => {
+                        path.path.bounds.height() * path.scale_px_per_unit
+                    }
+                    _ => return false,
+                };
+                (height - crate::components::SLIDER_TRACK_HEIGHT_PX).abs() < 0.01
+            }),
+            "the painted slider track must use SLIDER_TRACK_HEIGHT_PX"
         );
         assert_eq!(
             cursor_y,
