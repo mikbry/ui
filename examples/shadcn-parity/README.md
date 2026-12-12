@@ -44,6 +44,8 @@ that path does and doesn't cover yet.
   focus recapture in both themes and motion modes, reusing #534's CDP
   harness. Uses the opt-in `webgpu.html?focusCapture=1` Input-only scene.
   See [measured frames, timing brackets and limitations](../../docs/reports/focus-ring-461/README.md).
+  The [post-#706 focused-border alignment](../../docs/reports/focus-border-461/README.md)
+  records the confined painter change, normal/reduced recapture and sample verifier for #461/#276.
 
 ## Catalogue coverage index (#276)
 
