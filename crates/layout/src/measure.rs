@@ -50,6 +50,30 @@ pub trait LeafMeasure {
         max_width_px: Option<f32>,
     ) -> Measured;
 
+    /// Measure parsed inline text. Backends can use the plain projection.
+    fn measure_rich_text(
+        &self,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.measure_text(text.as_str(), variant, style, max_width_px)
+    }
+
+    /// The width of the widest unbreakable word in parsed inline text.
+    fn min_content_rich_text_width(
+        &self,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+    ) -> f32 {
+        text.as_str()
+            .split_whitespace()
+            .map(|word| self.measure_text(word, variant, style, None).size.width)
+            .fold(0.0, f32::max)
+    }
+
     /// Measure a `Button` node's label.
     fn measure_button(
         &self,

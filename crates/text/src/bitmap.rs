@@ -22,8 +22,9 @@ use std::sync::Arc;
 
 use crate::canonical::{Affine2Fixed, VariationSettings};
 use crate::system::{
-    FontId, FontQuery, GlyphCacheKey, GlyphFormat, GlyphImage, HintingMode, LayoutGlyph, LayoutRun,
-    LayoutSpec, ShapedGlyph, ShapedText, TextAlign, TextError, TextRenderClass, TextSystem,
+    FontId, FontQuery, FontRegistryRevision, GlyphCacheKey, GlyphFormat, GlyphImage, HintingMode,
+    LayoutGlyph, LayoutRun, LayoutSpec, ShapedGlyph, ShapedText, TextAlign, TextError,
+    TextRenderClass, TextSystem,
 };
 
 /// Family name reported by [`TextSystem::families`] for the bitmap face.
@@ -56,6 +57,10 @@ impl BitmapTextSystem {
 }
 
 impl TextSystem for BitmapTextSystem {
+    fn font_registry_revision(&self) -> Option<FontRegistryRevision> {
+        Some(FontRegistryRevision::BITMAP)
+    }
+
     fn resolve_font(&self, _query: &FontQuery) -> Option<FontId> {
         Some(FontId::BITMAP)
     }

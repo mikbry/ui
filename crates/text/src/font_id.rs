@@ -146,24 +146,23 @@ impl FontIdAllocator {
     /// Mint the next monotonic [`FontId`], or [`TextError::FontIdOverflow`] if
     /// the `1..=u64::MAX` space is exhausted.
     pub fn allocate(&self) -> Result<FontId, TextError> {
-        let counter = self.counter();
-        let mut current = counter.load(Ordering::Relaxed);
-        loop {
-            // `0` is the exhausted sentinel — set only after `u64::MAX` was
-            // handed out. We never hand out `0` (the reserved bitmap face).
-            if current == 0 {
-                return Err(TextError::FontIdOverflow);
-            }
-            // After handing out `u64::MAX` the next value would wrap to `0`;
-            // store the `0` sentinel instead of a wrapped, reusable value.
-            let next = current.checked_add(1).unwrap_or(0);
-            match counter.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed)
-            {
-                Ok(_) => return Ok(FontId::from_raw(current)),
-                Err(observed) => current = observed,
-            }
+        allocate_serial(self.counter())
+            .map(FontId::from_raw)
+            .ok_or(TextError::FontIdOverflow)
+    }
+}
+
+/// Take the next nonzero serial. Zero marks an exhausted counter.
+pub(crate) fn allocate_serial(counter: &AtomicU64) -> Option<u64> {
+    let mut current = counter.load(Ordering::Relaxed);
+    while current != 0 {
+        let next = current.checked_add(1).unwrap_or(0);
+        match counter.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return Some(current),
+            Err(observed) => current = observed,
         }
     }
+    None
 }
 
 impl Default for FontIdAllocator {

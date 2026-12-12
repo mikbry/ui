@@ -340,28 +340,6 @@ pub fn expand_slug_text(
                 out.push(primitive.clone());
             }
             Primitive::Text(text) => {
-                let raw_node_scale = transform_stack
-                    .last()
-                    .map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
-                // `render::scene_slug_glyphs` skips drawing this glyph
-                // outright once the active transform's own scale collapses
-                // below `MIN_VISIBLE_SCALE_PX_PER_UNIT` (#267 review
-                // follow-up — `set_scale(node, 0.0)` must make it actually
-                // disappear). Folding a literal collapsed scale into the
-                // hint key here anyway would still grid-fit (and cache) a
-                // real outline for a glyph that is never drawn, wasting a
-                // distinct `SlugBlobCache` slot on it. Since the glyph is
-                // invisible either way below this threshold, which scale
-                // gets hinted at doesn't change what renders — `1.0` keeps
-                // the resulting blob identical to this same glyph
-                // un-transformed, maximizing the chance of a cache hit
-                // against an unrelated un-transformed instance.
-                let node_scale =
-                    if raw_node_scale.abs() < crate::render::MIN_VISIBLE_SCALE_PX_PER_UNIT {
-                        1.0
-                    } else {
-                        raw_node_scale
-                    };
                 out.extend(expand_text_primitive(
                     text,
                     slug_font_id,
@@ -369,15 +347,86 @@ pub fn expand_slug_text(
                     slug_font_id_medium,
                     hinting,
                     device_pixel_ratio,
-                    node_scale,
+                    active_node_scale(&transform_stack),
                     text_system,
                     cache,
                 ));
+            }
+            Primitive::PositionedText { run, origin, color }
+                if run.render_class == TextRenderClass::Slug =>
+            {
+                let mut run = (**run).clone();
+                run.hinting = hinting;
+                let result = place_slug_run(
+                    text_system,
+                    cache,
+                    &run,
+                    device_pixel_ratio,
+                    active_node_scale(&transform_stack),
+                    [origin.x, origin.y],
+                    *color,
+                );
+                out.extend(result.glyphs.into_iter().map(Primitive::SlugGlyph));
+                let spec = LayoutSpec {
+                    font_size_px: run.font_size_px,
+                    line_height_px: mikui_text::GLYPH_CELL_HEIGHT_PX
+                        * mikui_text::bitmap_scale(run.font_size_px),
+                    ..LayoutSpec::default()
+                };
+                for fallback in result.bitmap_fallback {
+                    if let Some(ch) = fallback.fallback_char {
+                        let glyph_origin = Point::new(
+                            fallback.pen_x_px,
+                            origin.y + run.line_y_baseline_px - spec.line_height_px,
+                        );
+                        out.extend(
+                            text_system
+                                .layout(ch.encode_utf8(&mut [0; 4]), &spec, None)
+                                .into_iter()
+                                .map(|run| Primitive::PositionedText {
+                                    run: std::sync::Arc::new(run),
+                                    origin: glyph_origin,
+                                    color: *color,
+                                }),
+                        );
+                    }
+                }
             }
             other => out.push(other.clone()),
         }
     }
     out
+}
+
+pub(crate) fn has_positioned_slug_text(primitives: &[Primitive]) -> bool {
+    primitives.iter().any(|primitive| {
+        matches!(primitive, Primitive::PositionedText { run, .. }
+            if run.render_class == TextRenderClass::Slug)
+    })
+}
+
+fn active_node_scale(transform_stack: &[crate::types::ActiveTransform]) -> f32 {
+    let raw_node_scale = transform_stack
+        .last()
+        .map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
+    // `render::scene_slug_glyphs` skips drawing this glyph
+    // outright once the active transform's own scale collapses
+    // below `MIN_VISIBLE_SCALE_PX_PER_UNIT` (#267 review
+    // follow-up — `set_scale(node, 0.0)` must make it actually
+    // disappear). Folding a literal collapsed scale into the
+    // hint key here anyway would still grid-fit (and cache) a
+    // real outline for a glyph that is never drawn, wasting a
+    // distinct `SlugBlobCache` slot on it. Since the glyph is
+    // invisible either way below this threshold, which scale
+    // gets hinted at doesn't change what renders — `1.0` keeps
+    // the resulting blob identical to this same glyph
+    // un-transformed, maximizing the chance of a cache hit
+    // against an unrelated un-transformed instance.
+    if raw_node_scale.abs() < crate::render::MIN_VISIBLE_SCALE_PX_PER_UNIT {
+        1.0
+    } else {
+        raw_node_scale
+    }
 }
 
 #[allow(clippy::too_many_arguments)] // see `expand_slug_text`'s matching allow, just above.
@@ -413,11 +462,12 @@ fn expand_text_primitive(
     // `measure_text_inner` already measured against Slug's (narrower)
     // metrics. Only a weight with *no* applicable face at all bails to the
     // unchanged-primitive/bitmap path below.
-    let font_id = match text.style.weight {
-        crate::types::FontWeight::Bold => slug_font_id_bold.or(slug_font_id),
-        crate::types::FontWeight::Medium => slug_font_id_medium.or(slug_font_id),
-        crate::types::FontWeight::Regular => slug_font_id,
-    };
+    let font_id = crate::rich_text::TextFaces {
+        regular: slug_font_id,
+        bold: slug_font_id_bold,
+        medium: slug_font_id_medium,
+    }
+    .for_weight(text.style.weight);
     let Some(font_id) = font_id else {
         return vec![Primitive::Text(text.clone())];
     };

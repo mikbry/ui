@@ -355,6 +355,16 @@ pub(crate) fn tessellate_primitives_with_scale(
             Primitive::Text(text) => {
                 tessellate_text(&mut emitted, text, text_system, device_pixel_ratio)
             }
+            Primitive::PositionedText { run, origin, color } => {
+                tessellate_text_run(
+                    &mut emitted,
+                    run,
+                    *origin,
+                    *color,
+                    text_system,
+                    device_pixel_ratio,
+                );
+            }
             Primitive::Icon(icon) => {
                 tessellate_icon(&mut emitted, icon, text_system, device_pixel_ratio)
             }
@@ -954,46 +964,64 @@ fn tessellate_text(
 
     let runs = system.layout(&text.content, &spec, Some(text.rect.size.width));
     for run in &runs {
-        for glyph in &run.glyphs {
-            // Space (0x20) has an all-zero bitmap; skip the rasterize call
-            // entirely so the renderer never allocates an empty image.
-            if glyph.glyph_id == ' ' as u32 {
-                continue;
-            }
-            let key = run.cache_key(glyph);
-            let image = match system.rasterize(key) {
-                Ok(image) => image,
-                Err(_) => continue,
-            };
-            if image.format != GlyphFormat::Alpha {
-                continue;
-            }
-            let base_x = text.rect.origin.x + run.origin_x_px + glyph.x_px + image.left_px as f32;
-            let base_y = text.rect.origin.y + run.origin_y_px + glyph.y_px + image.top_px as f32;
-            // #157 Phase 4 variant B: snap the whole glyph cell's origin as
-            // one unit (not each output pixel independently) so its 5×7
-            // raster shape is preserved exactly, just aligned to the device
-            // pixel grid. Unconditional — every bitmap glyph snaps,
-            // regardless of font size (Codex plan step 8's literal text;
-            // Codex round 1 of this PR's review correctly rejected an
-            // earlier cut that gated this on the same small-text threshold
-            // Phase 3 uses for Slug, which would have left the demo's own
-            // 16px label unsnapped).
-            let base_x = snap_to_physical_pixel(base_x, device_pixel_ratio);
-            let base_y = snap_to_physical_pixel(base_y, device_pixel_ratio);
-            for oy in 0..image.height_px {
-                for ox in 0..image.width_px {
-                    let alpha = image.data[(oy * image.width_px + ox) as usize];
-                    if alpha == 0 {
-                        continue;
-                    }
-                    push_text_cell(
-                        triangles,
-                        Point::new(base_x + ox as f32, base_y + oy as f32),
-                        1.0,
-                        text.style.color.multiply_alpha(alpha as f32 / 255.0),
-                    );
+        tessellate_text_run(
+            triangles,
+            run,
+            text.rect.origin,
+            text.style.color,
+            system,
+            device_pixel_ratio,
+        );
+    }
+}
+
+fn tessellate_text_run(
+    triangles: &mut Vec<GuiTriangle>,
+    run: &mikui_text::LayoutRun,
+    origin: Point,
+    color: Color,
+    system: &dyn TextSystem,
+    device_pixel_ratio: f32,
+) {
+    for glyph in &run.glyphs {
+        // Space (0x20) has an all-zero bitmap; skip the rasterize call
+        // entirely so the renderer never allocates an empty image.
+        if glyph.glyph_id == ' ' as u32 {
+            continue;
+        }
+        let key = run.cache_key(glyph);
+        let image = match system.rasterize(key) {
+            Ok(image) => image,
+            Err(_) => continue,
+        };
+        if image.format != GlyphFormat::Alpha {
+            continue;
+        }
+        let base_x = origin.x + run.origin_x_px + glyph.x_px + image.left_px as f32;
+        let base_y = origin.y + run.origin_y_px + glyph.y_px + image.top_px as f32;
+        // #157 Phase 4 variant B: snap the whole glyph cell's origin as
+        // one unit (not each output pixel independently) so its 5×7
+        // raster shape is preserved exactly, just aligned to the device
+        // pixel grid. Unconditional — every bitmap glyph snaps,
+        // regardless of font size (Codex plan step 8's literal text;
+        // Codex round 1 of this PR's review correctly rejected an
+        // earlier cut that gated this on the same small-text threshold
+        // Phase 3 uses for Slug, which would have left the demo's own
+        // 16px label unsnapped).
+        let base_x = snap_to_physical_pixel(base_x, device_pixel_ratio);
+        let base_y = snap_to_physical_pixel(base_y, device_pixel_ratio);
+        for oy in 0..image.height_px {
+            for ox in 0..image.width_px {
+                let alpha = image.data[(oy * image.width_px + ox) as usize];
+                if alpha == 0 {
+                    continue;
                 }
+                push_text_cell(
+                    triangles,
+                    Point::new(base_x + ox as f32, base_y + oy as f32),
+                    1.0,
+                    color.multiply_alpha(alpha as f32 / 255.0),
+                );
             }
         }
     }

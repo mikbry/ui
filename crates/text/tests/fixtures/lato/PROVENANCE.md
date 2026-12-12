@@ -1,16 +1,16 @@
 # Lato test-font provenance
 
 - Family: Lato
-- Styles: Regular, Bold, Medium (#434 added Bold and Medium for
-  font-weight rendering support)
-- PostScript names: Lato-Regular, Lato-Bold, Lato-Medium
+- Styles: Regular, Bold, Medium, Italic
+- PostScript names: Lato-Regular, Lato-Bold, Lato-Medium, Lato-Italic
 - Upstream: https://github.com/google/fonts
 - Upstream revision: `b992d238136f804eb32e21b78d1c737c560223b3`
 - Font source: https://raw.githubusercontent.com/google/fonts/b992d238136f804eb32e21b78d1c737c560223b3/ofl/lato/Lato-Regular.ttf,
-  .../ofl/lato/Lato-Bold.ttf, and .../ofl/lato/Lato-Medium.ttf
+  .../ofl/lato/Lato-Bold.ttf, .../ofl/lato/Lato-Medium.ttf, and
+  .../ofl/lato/Lato-Italic.ttf
 - License source: https://raw.githubusercontent.com/google/fonts/b992d238136f804eb32e21b78d1c737c560223b3/ofl/lato/OFL.txt
-- Retrieved: 2026-12-04 (Regular), 2026-12-07 (Bold, Medium)
-- License: SIL Open Font License 1.1 (see `OFL.txt`), covers all three styles
+- Retrieved: 2026-12-04 (Regular), 2026-12-07 (Bold, Medium), 2026-12-12 (Italic)
+- License: SIL Open Font License 1.1 (see `OFL.txt`), covers all four styles
 
 ## Integrity
 
@@ -18,6 +18,7 @@
 d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251  Lato-Regular.ttf
 8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1  Lato-Bold.ttf
 d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338  Lato-Medium.ttf
+e399c44efe1387100531d26c7e4800c5d12251b890d6654a3098c7c679cb1786  Lato-Italic.ttf
 74ba064d03f1f1c4a952da936c3eb71866c34404916734de3cae73b34357e59e  OFL.txt
 ```
 
