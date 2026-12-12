@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SegmentedSelect forced-colors selection</title>
+<link rel="stylesheet" href="/styles.css">
+<style>
+  /* Consumer-owned themes/fonts, including a distinct decorative HUD face. */
+  body { margin: 24px; background: #fff; color: #18181b; --accent: #ddd; --accent-foreground: #111; }
+  body.dark { background: #18181b; color: #fafafa; --accent: #444; --accent-foreground: #fff; }
+  .author-font { font-family: Georgia, serif; }
+  .hud-font { font-family: fantasy; }
+  .segmented-select-option { font-family: inherit; }
+  .segmented-select { margin: 12px 0; }
+  /* The documented low-priority defaults must remain overridable. */
+  .consumer-override .segmented-select-option { text-decoration-line: overline; }
+</style>
+<main id="forced-colors-smoke">
+  <h1>Selected option remains underlined in forced colors</h1>
+  <div id="app"></div>
+</main>
+<pre id="events"></pre>
+<script type="module">
+  import init from '/pkg/web_recipe_smoke.js';
+  try {
+    await init();
+    document.documentElement.dataset.smoke = 'ready';
+  } catch (error) {
+    document.documentElement.dataset.smoke = 'fail';
+    document.querySelector('#events').textContent = String(error);
+  }
+</script>
+</html>
