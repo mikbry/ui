@@ -68,6 +68,9 @@ use mikui_wgpu::{
     TextStyle,
 };
 
+#[cfg(feature = "slug")]
+mod svg_art;
+
 const WINDOW: Size = Size::new(860.0, 660.0);
 
 const COL_LEFT_X: f32 = 60.0;
@@ -101,7 +104,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "vector-primitives showcase: {} scene primitive(s) — close the window to exit",
         scene.primitives.len()
     );
-    mikui_wgpu::Mikui::with_scene(scene).run()?;
+    let app = mikui_wgpu::Mikui::with_scene(scene);
+    #[cfg(feature = "slug")]
+    svg_art::run(app)?;
+    #[cfg(not(feature = "slug"))]
+    app.run()?;
     Ok(())
 }
 

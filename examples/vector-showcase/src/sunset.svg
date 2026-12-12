@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 116 144">
+  <defs>
+    <linearGradient id="sky" x2="75%" y2="100%">
+      <stop offset="0" stop-color="#161737"/>
+      <stop offset="0.55" stop-color="#754468"/>
+      <stop offset="1" stop-color="#e99472"/>
+    </linearGradient>
+    <radialGradient id="sun" cy="33%">
+      <stop offset="0" stop-color="#fff5c6"/>
+      <stop offset="0.58" stop-color="#ffd38a"/>
+      <stop offset="1" stop-color="#e87b64"/>
+    </radialGradient>
+    <linearGradient id="stream" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0" stop-color="#db8e91" stop-opacity="0.3"/>
+      <stop offset="0.65" stop-color="#f8bb8d"/>
+      <stop offset="1" stop-color="#f5d6a5" stop-opacity="0.45"/>
+    </linearGradient>
+  </defs>
+  <path d="M11 1 H105 A10 10 0 0 1 115 11 V133 A10 10 0 0 1 105 143 H11 A10 10 0 0 1 1 133 V11 A10 10 0 0 1 11 1 Z"
+        fill="url(#sky)"/>
+  <ellipse cx="70" cy="49" rx="26" ry="23" fill="url(#sun)" transform="rotate(-12 70 49)"/>
+  <circle cx="25" cy="31" r="1.5" fill="#fff5c6"/>
+  <circle cx="39" cy="18" r="1" fill="#fff5c6" opacity="0.7"/>
+  <path d="M1 87 L30 55 L52 75 L69 64 L115 93 L115 120 L1 120 Z" fill="#4a3457"/>
+  <path d="M1 109 Q33 88 60 101 Q93 112 115 99 L115 132 Q115 143 104 143 H12 Q1 143 1 132 Z"
+        fill="#25233f"/>
+  <path d="M69 105 C38 108 41 116 60 119 S82 129 38 139"
+        fill="none" stroke="url(#stream)" stroke-width="2.5"/>
+</svg>

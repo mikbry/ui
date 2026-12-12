@@ -76,6 +76,9 @@ struct Glyph {
     // Winding rule this instance's coverage is read under (#304): `0u` for
     // non-zero, `1u` for even-odd. See `calc_coverage`.
     fill_rule: u32,
+    // One-based offset of the gradient record in indices, or zero for solid.
+    gradient_base: u32,
+    _pad: array<u32, 3>,
 };
 
 @group(0) @binding(0) var<uniform> viewport: Viewport;
@@ -327,6 +330,63 @@ fn slug_coverage(g: Glyph, sample: vec2<f32>) -> Coverage {
     return result;
 }
 
+fn paint_word(index: u32) -> f32 {
+    return bitcast<f32>(indices[index]);
+}
+
+fn paint_row(index: u32) -> vec3<f32> {
+    return vec3<f32>(paint_word(index), paint_word(index + 1u), paint_word(index + 2u));
+}
+
+fn stop_color(index: u32) -> vec4<f32> {
+    return vec4<f32>(paint_row(index + 1u), paint_word(index + 4u));
+}
+
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+fn gradient_stops(base: u32, count: u32, t: f32) -> vec4<f32> {
+    // Find the first stop strictly above t. At a shared offset the last
+    // authored stop takes effect, allowing hard transitions.
+    var low = 0u;
+    var high = count;
+    while (low < high) {
+        let mid = low + (high - low) / 2u;
+        if (t < paint_word(base + mid * 5u)) {
+            high = mid;
+        } else {
+            low = mid + 1u;
+        }
+    }
+    if (low == 0u) {
+        return stop_color(base);
+    }
+    let left = base + (low - 1u) * 5u;
+    if (low == count) {
+        return stop_color(left);
+    }
+    let right = left + 5u;
+    let weight = (t - paint_word(left)) / (paint_word(right) - paint_word(left));
+    return mix(stop_color(left), stop_color(right), weight);
+}
+
+fn slug_paint(g: Glyph, sample: vec2<f32>) -> vec4<f32> {
+    if (g.gradient_base == 0u) {
+        return g.color;
+    }
+    let base = g.gradient_base - 1u;
+    let p = vec3<f32>(sample, 1.0);
+    var t = dot(paint_row(base + 2u), p);
+    if (indices[base] != 0u) {
+        t = length(vec2<f32>(t, dot(paint_row(base + 5u), p)));
+    }
+    // SVG's default interpolation is sRGB. Convert RGB after sampling so
+    // blend sees the same linear, straight-alpha color as the solid path.
+    let rgba = gradient_stops(base + 8u, indices[base + 1u], t);
+    return vec4<f32>(srgb_to_linear(rgba.rgb), rgba.a);
+}
+
 @fragment
 fn fs_slug(in: VsOut) -> @location(0) vec4<f32> {
     let g = glyphs[in.glyph_index];
@@ -334,7 +394,8 @@ fn fs_slug(in: VsOut) -> @location(0) vec4<f32> {
     if (cov.value <= 0.0) {
         discard;
     }
-    return vec4<f32>(g.color.rgb, g.color.a * cov.value);
+    let color = slug_paint(g, in.font_pos);
+    return vec4<f32>(color.rgb, color.a * cov.value);
 }
 
 // linear -> sRGB OETF, matching `mikui-wgpu`'s `ui_triangles.wgsl` function of
@@ -361,7 +422,8 @@ fn fs_slug_encode_srgb(in: VsOut) -> @location(0) vec4<f32> {
     if (cov.value <= 0.0) {
         discard;
     }
-    return vec4<f32>(linear_to_srgb(g.color.rgb), g.color.a * cov.value);
+    let color = slug_paint(g, in.font_pos);
+    return vec4<f32>(linear_to_srgb(color.rgb), color.a * cov.value);
 }
 
 // #511 (mikui-wgpu): a `ScrollArea`'s rounded content clip, applied to
@@ -430,11 +492,12 @@ fn fs_slug_clip_masked(in: VsOut) -> @location(0) vec4<f32> {
     let g = glyphs[in.glyph_index];
     let cov = slug_coverage(g, in.font_pos);
     let mask_coverage = clip_mask_coverage(in.pos.xy);
-    let a = g.color.a * cov.value * mask_coverage;
+    let color = slug_paint(g, in.font_pos);
+    let a = color.a * cov.value * mask_coverage;
     if (a <= 0.0) {
         discard;
     }
-    return vec4<f32>(g.color.rgb, a);
+    return vec4<f32>(color.rgb, a);
 }
 
 @fragment
@@ -442,11 +505,12 @@ fn fs_slug_encode_srgb_clip_masked(in: VsOut) -> @location(0) vec4<f32> {
     let g = glyphs[in.glyph_index];
     let cov = slug_coverage(g, in.font_pos);
     let mask_coverage = clip_mask_coverage(in.pos.xy);
-    let a = g.color.a * cov.value * mask_coverage;
+    let color = slug_paint(g, in.font_pos);
+    let a = color.a * cov.value * mask_coverage;
     if (a <= 0.0) {
         discard;
     }
-    return vec4<f32>(linear_to_srgb(g.color.rgb), a);
+    return vec4<f32>(linear_to_srgb(color.rgb), a);
 }
 
 // Debug entry point exposing the coverage the fragment shader computes just

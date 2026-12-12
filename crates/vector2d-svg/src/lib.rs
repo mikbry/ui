@@ -38,12 +38,8 @@
 //!
 //! ## What this crate does not do
 //!
-//! Gradient *data* is fully parsed and resolved ([`gradient::Gradient`]),
-//! but no GPU adapter in this workspace can shade one yet —
-//! `mikui_wgpu::PlacedVectorPath`/`PlacedStroke` only carry a solid
-//! [`color::Color`]. Wiring gradient shading into the `slug` coverage
-//! pipeline is out of scope for this issue and tracked as a follow-up (see
-//! the PR description's "Scope decision" section).
+//! This crate parses and resolves [`gradient::Gradient`] data. Rendering is
+//! handled by consumers such as `mikui_vector2d_wgpu::svg_path_paints`.
 
 pub mod arc;
 pub mod color;

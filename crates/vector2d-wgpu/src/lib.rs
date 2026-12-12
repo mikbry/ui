@@ -78,6 +78,9 @@ pub use mikui_vector2d::{
 
 use mikui_vector2d::{encode_vector_path, stroke_to_fill, SlugConfig};
 
+mod gradient;
+pub use gradient::{svg_path_paints, GradientUnits, PlacedGradientPath};
+
 /// Half a *physical* pixel, expressed in font units via a glyph's own
 /// placement scale and the frame's logical→physical pixel ratio (#157 Phase 2
 /// step 4: bounded 2D dilation). Added to every edge of a glyph's *font-unit*
@@ -246,13 +249,13 @@ pub struct PlacedStroke {
     pub color: [f32; 4],
 }
 
-/// One scene-ordered paint operation for [`SlugAdapter::prepare_path_paints`]
-/// (#139): either a fill or a stroke, carried as an owned item so a caller can
-/// build an order-preserving list across several placed paths.
+/// One solid or gradient fill or stroke for [`SlugAdapter::prepare_path_paints`],
+/// carried as an owned item so callers can retain scene order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PathPaint {
     Fill(PlacedVectorPath),
     Stroke(PlacedStroke),
+    Gradient(PlacedGradientPath),
 }
 
 /// Band counts for encoding arbitrary paths/strokes. Glyphs carry a caller-tuned
@@ -268,57 +271,71 @@ fn default_path_config() -> SlugConfig {
 /// Encode a placed fill into a drawable [`PlacedSlugGlyph`], or `None` when the
 /// path carries no drawable geometry (empty or non-finite) so it is skipped.
 fn encode_fill(placed: &PlacedVectorPath) -> Option<PlacedSlugGlyph> {
-    let glyph = encode_vector_path(&placed.path, &default_path_config()).ok()?;
-    Some(PlacedSlugGlyph {
-        blob: Arc::new(glyph),
-        origin_px: placed.origin_px,
-        scale_px_per_unit: placed.scale_px_per_unit,
-        color: placed.color,
-        // Arbitrary path fills have no cap-height concept; opt out of the
-        // Phase 3 small-text baseline snap.
-        cap_height_px: f32::INFINITY,
-        snap_pen_x: false,
-        snap_baseline: false,
-        // #267: a fill's own rotation already lives in `placed.path.transform`
-        // (honoured by `encode_vector_path` above, into the glyph geometry
-        // itself) — see `PlacedSlugGlyph::rotation`'s doc.
-        rotation: 0.0,
-    })
+    encode_placed_path(
+        &placed.path,
+        None,
+        placed.origin_px,
+        placed.scale_px_per_unit,
+        placed.color,
+    )
 }
 
-/// Expand a placed stroke to a fill outline and encode it, or `None` when the
-/// stroke paints nothing (non-positive width, empty, or fully degenerate).
+/// Expand a placed stroke to a fill outline and encode it, or skip it if empty.
 fn encode_stroke(placed: &PlacedStroke) -> Option<PlacedSlugGlyph> {
-    let outline = stroke_to_fill(&placed.path, &placed.stroke);
-    let glyph = encode_vector_path(&outline, &default_path_config()).ok()?;
+    encode_placed_path(
+        &placed.path,
+        Some(&placed.stroke),
+        placed.origin_px,
+        placed.scale_px_per_unit,
+        placed.color,
+    )
+}
+
+fn encode_placed_path(
+    path: &VectorPath,
+    stroke: Option<&Stroke>,
+    origin_px: [f32; 2],
+    scale_px_per_unit: f32,
+    color: [f32; 4],
+) -> Option<PlacedSlugGlyph> {
+    let outline = stroke.map(|stroke| stroke_to_fill(path, stroke));
+    let glyph =
+        encode_vector_path(outline.as_ref().unwrap_or(path), &default_path_config()).ok()?;
     Some(PlacedSlugGlyph {
         blob: Arc::new(glyph),
-        origin_px: placed.origin_px,
-        scale_px_per_unit: placed.scale_px_per_unit,
-        color: placed.color,
-        // Stroked outlines have no cap-height concept either; opt out.
+        origin_px,
+        scale_px_per_unit,
+        color,
+        // Paths opt out of text snapping. Their transform (including any
+        // rotation) is already baked into the coverage geometry.
         cap_height_px: f32::INFINITY,
         snap_pen_x: false,
         snap_baseline: false,
-        // #267: same reasoning as `encode_fill` — the centreline's
-        // rotation already lives in `placed.path.transform`, carried onto
-        // the expanded outline by `stroke_to_fill` before encoding.
         rotation: 0.0,
     })
 }
 
-/// Encode an ordered list of [`PathPaint`]s into drawable glyph records,
-/// preserving `paints`' order exactly (items that paint nothing are dropped,
-/// not reordered). Factored out of [`SlugAdapter::prepare_path_paints`] so
-/// the ordering contract is unit-testable without a `wgpu::Device`.
-fn encode_path_paints(paints: &[PathPaint]) -> Vec<PlacedSlugGlyph> {
-    paints
-        .iter()
-        .filter_map(|paint| match paint {
-            PathPaint::Fill(fill) => encode_fill(fill),
-            PathPaint::Stroke(stroke) => encode_stroke(stroke),
-        })
-        .collect()
+fn pack_path_paints(paints: &[PathPaint], device_pixel_ratio: f32) -> PackedSlug {
+    let placed = paints.iter().filter_map(|paint| match paint {
+        PathPaint::Fill(fill) => Some((encode_fill(fill)?, None)),
+        PathPaint::Stroke(stroke) => Some((encode_stroke(stroke)?, None)),
+        PathPaint::Gradient(gradient) => {
+            let mapped = gradient.map_gradient()?;
+            let glyph = encode_placed_path(
+                &gradient.path,
+                gradient.stroke.as_ref(),
+                gradient.origin_px,
+                gradient.scale_px_per_unit,
+                [0.0; 4],
+            )?;
+            Some((glyph, Some(mapped)))
+        }
+    });
+    let mut packed = PackedSlug::default();
+    for (glyph, gradient) in placed {
+        packed.push_glyph(&glyph, device_pixel_ratio, gradient);
+    }
+    packed
 }
 
 /// GPU curve record matching the WGSL `Curve` struct (std430): three `vec2`s,
@@ -342,16 +359,16 @@ pub(crate) struct GpuBand {
     curve_count: u32,
 }
 
-/// GPU per-glyph instance matching the WGSL `Glyph` struct (std430), 96 bytes.
+/// GPU per-glyph instance matching the WGSL `Glyph` struct (std430), 112 bytes.
 /// Field order is chosen so the `vec4` colour leads and every member is
-/// naturally aligned — `repr(C)` then matches std430 with no manual padding.
+/// naturally aligned. The trailing pad rounds the stride up to 16 bytes.
 /// The trailing vertical-band trio + font-unit bounds (#157 Phase 1) let the
 /// fragment shader select both the horizontal (row) and vertical (column)
 /// band for a sample the same way the reference adapter's `band_transform`
 /// does: a clamped index derived from the glyph's own font-unit bounds, not a
 /// containment scan — so AA coverage stays correct in the dilation margin
 /// just outside the exact glyph bounds. `fill_rule` (#304, formerly the spare
-/// `_pad` field — the struct's size is unchanged) is `0` for non-zero or `1`
+/// `_pad` field) is `0` for non-zero or `1`
 /// for even-odd; `slug.wgsl`'s `calc_coverage` branches on it. `params.y`
 /// (#267, formerly an always-`0.0` pad) carries [`PlacedSlugGlyph::rotation`]
 /// through unchanged — `slug.wgsl`'s `vs_slug` is the only reader.
@@ -373,6 +390,8 @@ pub(crate) struct GpuGlyph {
     vband_count: u32,
     vindex_base: u32,
     fill_rule: u32,
+    gradient_base: u32,
+    _pad: [u32; 3],
 }
 
 /// Map a [`FillRule`] to the `u32` code `slug.wgsl`'s `Glyph.fill_rule` and
@@ -414,50 +433,59 @@ pub(crate) struct PackedSlug {
 pub(crate) fn pack(glyphs: &[PlacedSlugGlyph], device_pixel_ratio: f32) -> PackedSlug {
     let mut packed = PackedSlug::default();
     for placed in glyphs {
+        packed.push_glyph(placed, device_pixel_ratio, None);
+    }
+    packed
+}
+
+impl PackedSlug {
+    fn push_glyph(
+        &mut self,
+        placed: &PlacedSlugGlyph,
+        device_pixel_ratio: f32,
+        gradient: Option<gradient::MappedGradient<'_>>,
+    ) {
         let blob = placed.blob.as_ref();
         if blob.curves.is_empty() {
-            continue;
+            return;
         }
         let scale = placed.scale_px_per_unit.max(f32::EPSILON);
-        let curve_base = packed.curves.len() as u32;
-        let band_base = packed.bands.len() as u32;
-        let index_base = packed.indices.len() as u32;
+        let curve_base = self.curves.len() as u32;
+        let band_base = self.bands.len() as u32;
+        let index_base = self.indices.len() as u32;
 
         for c in &blob.curves {
-            packed.curves.push(GpuCurve {
+            self.curves.push(GpuCurve {
                 p0: [c.p0.x, c.p0.y],
                 p1: [c.p1.x, c.p1.y],
                 p2: [c.p2.x, c.p2.y],
             });
         }
         for band in &blob.horizontal_bands {
-            packed.bands.push(GpuBand {
+            self.bands.push(GpuBand {
                 lower: band.lower,
                 upper: band.upper,
                 first_curve: band.first_curve,
                 curve_count: band.curve_count,
             });
         }
-        packed
-            .indices
+        self.indices
             .extend_from_slice(&blob.horizontal_curve_indices);
 
         // Vertical bands + their curve-index stream follow immediately after
         // the horizontal ones in the same shared buffers (#157 Phase 1): one
         // extra base offset per glyph, no new GPU bindings.
-        let vband_base = packed.bands.len() as u32;
-        let vindex_base = packed.indices.len() as u32;
+        let vband_base = self.bands.len() as u32;
+        let vindex_base = self.indices.len() as u32;
         for band in &blob.vertical_bands {
-            packed.bands.push(GpuBand {
+            self.bands.push(GpuBand {
                 lower: band.lower,
                 upper: band.upper,
                 first_curve: band.first_curve,
                 curve_count: band.curve_count,
             });
         }
-        packed
-            .indices
-            .extend_from_slice(&blob.vertical_curve_indices);
+        self.indices.extend_from_slice(&blob.vertical_curve_indices);
 
         // Dilated screen quad: expand the font-unit bounds by half a
         // *physical* pixel's worth of font units *before* projecting to
@@ -551,7 +579,8 @@ pub(crate) fn pack(glyphs: &[PlacedSlugGlyph], device_pixel_ratio: f32) -> Packe
             bottom = bottom.max(sy);
         }
 
-        packed.glyphs.push(GpuGlyph {
+        let gradient_base = gradient.map_or(0, |gradient| gradient.pack(&mut self.indices));
+        self.glyphs.push(GpuGlyph {
             color: placed.color,
             quad_min: [left, top],
             quad_max: [right, bottom],
@@ -567,9 +596,10 @@ pub(crate) fn pack(glyphs: &[PlacedSlugGlyph], device_pixel_ratio: f32) -> Packe
             vband_count: blob.vertical_bands.len() as u32,
             vindex_base,
             fill_rule: fill_rule_code(blob.fill_rule),
+            gradient_base,
+            _pad: [0; 3],
         });
     }
-    packed
 }
 
 /// Native WGPU adapter that renders `mikui-vector2d` Slug glyph blobs.
@@ -827,14 +857,13 @@ impl SlugAdapter {
         )
     }
 
-    /// Encode and prepare an ordered mix of [`PlacedVectorPath`] fills and
-    /// [`PlacedStroke`]s (#139), preserving `paints`' exact order — unlike
+    /// Encode and prepare an ordered mix of solid and gradient fills and
+    /// strokes, preserving `paints`' exact order — unlike
     /// [`Self::prepare_paths`], which groups all fills before all strokes.
-    /// Each item encodes to the shared [`SlugGlyph`] records exactly as
-    /// [`Self::prepare_paths`] does; only the instance ordering within the
-    /// packed batch differs, so a caller composing several scene primitives'
-    /// fill(s)/stroke(s) into one draw (the `mikui-wgpu` `VectorPath` render
-    /// lane) can interleave them to match scene paint order.
+    /// Each item uses the same [`SlugGlyph`] coverage records as
+    /// [`Self::prepare_paths`]. The shader evaluates gradient paint at the
+    /// covered sample. Gradients with zero stops and object-bounding-box
+    /// gradients on zero-width or zero-height local geometry paint nothing.
     pub fn prepare_path_paints(
         &self,
         device: &wgpu::Device,
@@ -847,7 +876,7 @@ impl SlugAdapter {
             device,
             queue,
             viewport_px,
-            pack(&encode_path_paints(paints), device_pixel_ratio),
+            pack_path_paints(paints, device_pixel_ratio),
         )
     }
 
@@ -981,7 +1010,7 @@ impl PreparedSlug {
     }
 
     /// Total GPU buffer bytes this frame's Slug draw allocated (viewport +
-    /// curves + bands + indices + glyph storage buffers) — for a host
+    /// curves + bands + indices and gradient data + glyph records) — for a host
     /// building a GPU-memory estimate (mikui-wgpu's #263).
     pub fn memory_bytes(&self) -> u64 {
         self.memory_bytes
@@ -1664,7 +1693,7 @@ mod tests {
         // Lock the layout the WGSL std430 structs assume.
         assert_eq!(std::mem::size_of::<GpuCurve>(), 24);
         assert_eq!(std::mem::size_of::<GpuBand>(), 16);
-        assert_eq!(std::mem::size_of::<GpuGlyph>(), 96);
+        assert_eq!(std::mem::size_of::<GpuGlyph>(), 112);
         assert_eq!(std::mem::size_of::<GpuViewport>(), 16);
     }
 
@@ -1689,6 +1718,25 @@ mod tests {
         validator
             .validate(&module)
             .expect("Slug WGSL must pass naga validation");
+
+        let (_, glyph) = module
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some("Glyph"))
+            .expect("Glyph storage record");
+        let naga::TypeInner::Struct { members, span } = &glyph.inner else {
+            panic!("Glyph must be a struct");
+        };
+        assert_eq!(*span as usize, std::mem::size_of::<GpuGlyph>());
+        let paint_offset = members
+            .iter()
+            .find(|member| member.name.as_deref() == Some("gradient_base"))
+            .expect("gradient offset field")
+            .offset;
+        assert_eq!(
+            paint_offset as usize,
+            std::mem::offset_of!(GpuGlyph, gradient_base)
+        );
     }
 
     // ---- VectorPath + Stroke lanes (#138) -----------------------------------
@@ -1826,10 +1874,10 @@ mod tests {
     // ---- Ordered fill/stroke paints (#139) ----------------------------------
 
     #[test]
-    fn encode_path_paints_preserves_caller_order_across_fill_and_stroke() {
+    fn pack_path_paints_preserves_caller_order_across_fill_and_stroke() {
         // A, B's fill, A's stroke, B — interleaved on purpose so a naive
         // "all fills then all strokes" grouping (as `prepare_paths` does)
-        // would reorder this. `encode_path_paints` must not.
+        // would reorder this. `pack_path_paints` must not.
         let a_fill = PlacedVectorPath {
             color: [1.0, 0.0, 0.0, 1.0],
             ..fill_triangle()
@@ -1851,7 +1899,7 @@ mod tests {
             PathPaint::Fill(b_fill.clone()),
             PathPaint::Stroke(a_stroke.clone()),
         ];
-        let glyphs = encode_path_paints(&paints);
+        let glyphs = pack_path_paints(&paints, 1.0).glyphs;
         let colors: Vec<[f32; 4]> = glyphs.iter().map(|g| g.color).collect();
         assert_eq!(
             colors,
@@ -1861,7 +1909,7 @@ mod tests {
     }
 
     #[test]
-    fn encode_path_paints_skips_undrawable_items_without_reordering() {
+    fn pack_path_paints_skips_undrawable_items_without_reordering() {
         let drawable = PlacedVectorPath {
             color: [1.0, 1.0, 1.0, 1.0],
             ..fill_triangle()
@@ -1875,7 +1923,7 @@ mod tests {
             ..fill_triangle()
         };
         let paints = vec![PathPaint::Fill(empty), PathPaint::Fill(drawable.clone())];
-        let glyphs = encode_path_paints(&paints);
+        let glyphs = pack_path_paints(&paints, 1.0).glyphs;
         assert_eq!(glyphs.len(), 1, "the undrawable empty fill is skipped");
         assert_eq!(glyphs[0].color, drawable.color);
     }

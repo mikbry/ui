@@ -51,12 +51,6 @@
 //!   color), not true offscreen group compositing. Overlapping same-group
 //!   siblings will look slightly different from a spec-exact renderer;
 //!   documented here rather than silently assumed.
-//! - Gradient rendering itself is not wired to any GPU adapter yet —
-//!   `PlacedVectorPath`/`PlacedStroke` (`mikui-wgpu`) only carry a solid
-//!   `Color`. This crate still parses and resolves gradients into
-//!   [`crate::gradient::Gradient`] data so the acceptance criterion's
-//!   "every element/attribute in the subset" is met at the parser level;
-//!   GPU gradient shading is deferred to a follow-up issue.
 
 use std::collections::{HashMap, HashSet};
 
