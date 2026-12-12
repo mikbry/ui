@@ -885,13 +885,17 @@ pub struct ButtonStyle {
     /// not an intra-doc link here since it's less visible than this public
     /// field) solves the disabled-state alpha against, when this style is
     /// used through the low-level, context-free `components::button`/
-    /// `button_with` API directly (no real ambient render context to read).
-    /// `card_fill` is only a best guess here (#506 review round 5: a real
-    /// app's disabled `Button` isn't always inside a `Card` — the page
-    /// itself, or a `bg-*` `View`, are just as real) — `walker::
-    /// render_button`, the path every actual app tree renders through,
-    /// ignores this field entirely and uses `WgpuRenderCtx::
-    /// current_background`'s real ambient value instead.
+    /// `button_with` API directly (no real ambient render context to read)
+    /// **and** that caller passes `supports_disabled_layers: false` (the
+    /// only case this field is still read at all — #558 vibrancy review
+    /// round 12 added a `true` path that defers to the real GPU compositor
+    /// instead of this guess entirely; see `button_with`'s own doc). `card_fill`
+    /// is only a best guess here (#506 review round 5: a real app's
+    /// disabled `Button` isn't always inside a `Card` — the page itself,
+    /// or a `bg-*` `View`, are just as real) — `walker::render_button`,
+    /// the path every actual app tree renders through, ignores this field
+    /// entirely and uses `WgpuRenderCtx::current_background`'s real
+    /// ambient value instead.
     pub disabled_backdrop: Color,
 }
 

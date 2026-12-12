@@ -60,6 +60,7 @@ pub mod hinting;
 pub mod outline;
 pub mod sfnt;
 pub mod system;
+pub mod wrap;
 
 pub use bitmap::{
     bitmap_glyph, bitmap_scale, cache_key_for, max_glyphs_for_width, measure_line_width,
@@ -75,6 +76,7 @@ pub use hinting::{compute_blue_zones, hint_outline, hint_outline_with_zones, Blu
 pub use outline::{GlyphOutline, OutlineBounds, OutlineCommand, OutlineKey};
 pub use sfnt::{SfntError, SfntFace, SfntMetrics};
 pub use system::{
-    FontQuery, GlyphCacheKey, GlyphFormat, GlyphImage, HintingMode, LayoutGlyph, LayoutRun,
-    LayoutSpec, ShapedGlyph, ShapedText, TextAlign, TextError, TextRenderClass, TextSystem,
+    FontQuery, FontRegistryRevision, GlyphCacheKey, GlyphFormat, GlyphImage, HintingMode,
+    LayoutGlyph, LayoutRun, LayoutSpec, ShapedGlyph, ShapedText, TextAlign, TextError,
+    TextRenderClass, TextSystem,
 };

@@ -56,7 +56,9 @@ impl CompositeTextSystem {
     /// bitmap is the implicit final tier. Secondary chains are not recursive.
     /// Empty lists restore the default SFNT-to-bitmap behavior. Duplicates and
     /// the primary itself are ignored. Invalid lists leave the old policy and
-    /// cache intact. Registering a face alone never opts it into a chain.
+    /// cache intact. Effective policy changes refresh the font registry revision;
+    /// identical policies preserve it. Registering a face alone never opts it
+    /// into a chain.
     pub fn set_fallback_chain(
         &mut self,
         primary: FontId,
@@ -82,7 +84,7 @@ impl CompositeTextSystem {
             != chain.as_slice()
         {
             self.fallback.chains.insert(primary, chain);
-            self.fallback.invalidate();
+            self.invalidate_font_registry();
         }
         Ok(())
     }
@@ -260,6 +262,50 @@ mod tests {
         assert_eq!(sys.layout("中", &spec, None)[0].font_id, other);
         sys.set_fallback_chain(spec.font_id, &[]).unwrap();
         assert_eq!(sys.layout("中", &spec, None)[0].font_id, FontId::BITMAP);
+    }
+
+    #[test]
+    fn only_effective_policy_changes_refresh_registry_revision() {
+        let (mut sys, spec, secondary, other) = system();
+        let primary = spec.font_id;
+        let initial = sys.font_registry_revision().unwrap();
+        sys.set_fallback_chain(primary, &[primary]).unwrap();
+        assert_eq!(sys.font_registry_revision(), Some(initial));
+
+        sys.set_fallback_chain(primary, &[secondary, other])
+            .unwrap();
+        let configured = sys.font_registry_revision().unwrap();
+        assert_ne!(configured, initial);
+        sys.set_fallback_chain(primary, &[primary, secondary, secondary, other])
+            .unwrap();
+        assert_eq!(sys.font_registry_revision(), Some(configured));
+        assert_eq!(
+            sys.set_fallback_chain(primary, &[other, FontId::BITMAP]),
+            Err(FallbackError::NotSfnt(FontId::BITMAP))
+        );
+        assert_eq!(
+            sys.set_fallback_chain(FontId::BITMAP, &[]),
+            Err(FallbackError::NotSfnt(FontId::BITMAP))
+        );
+        assert_eq!(sys.font_registry_revision(), Some(configured));
+        assert_eq!(sys.layout("中", &spec, None)[0].font_id, secondary);
+
+        sys.set_fallback_chain(primary, &[other, secondary])
+            .unwrap();
+        let reordered = sys.font_registry_revision().unwrap();
+        assert_ne!(reordered, configured);
+        assert_eq!(sys.layout("中", &spec, None)[0].font_id, other);
+        sys.set_fallback_chain(primary, &[]).unwrap();
+        let cleared = sys.font_registry_revision().unwrap();
+        assert_ne!(cleared, reordered);
+        assert_eq!(sys.layout("中", &spec, None)[0].font_id, FontId::BITMAP);
+        sys.set_fallback_chain(primary, &[]).unwrap();
+        assert_eq!(sys.font_registry_revision(), Some(cleared));
+        for id in [primary, secondary, other] {
+            assert_eq!(sys.font_generation(id), Some(0));
+            assert_eq!(sys.render_class(id), Some(TextRenderClass::Slug));
+            assert_eq!(sys.font_source(id), Some(FontSource::Bytes));
+        }
     }
 
     #[test]

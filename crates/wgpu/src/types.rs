@@ -183,6 +183,8 @@ pub struct DisabledLayerMarker {
     /// away by the composite step even though it drew into the scratch
     /// layer fine.
     pub rect: Rect,
+    /// Group opacity applied to the composited layer.
+    pub opacity: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -257,6 +259,12 @@ pub enum Primitive {
     Shadow(Shadow),
     Quad(Quad),
     Text(Text),
+    /// A measured inline run with glyph positions relative to its text box.
+    PositionedText {
+        run: std::sync::Arc<mikui_text::LayoutRun>,
+        origin: Point,
+        color: Color,
+    },
     Icon(Icon),
     /// GPU-texture or decoded-bytes image content (#196), drawn through its
     /// own textured-quad pipeline — see `render::build_image_pipeline` and
@@ -1366,7 +1374,12 @@ impl Scene {
     /// Open an offscreen-layer-compositing scope (#533): see
     /// [`Primitive::PushLayer`]/[`DisabledLayerMarker`].
     pub fn push_layer(&mut self, rect: Rect) {
-        self.push(Primitive::PushLayer(DisabledLayerMarker { rect }));
+        self.push_layer_with_opacity(rect, crate::components::DISABLED_CSS_ALPHA_FACTOR);
+    }
+
+    /// Open a layer using an explicit group opacity in the range `0.0..=1.0`.
+    pub fn push_layer_with_opacity(&mut self, rect: Rect, opacity: f32) {
+        self.push(Primitive::PushLayer(DisabledLayerMarker { rect, opacity }));
     }
 
     /// Close the most recently opened [`Scene::push_layer`] scope.

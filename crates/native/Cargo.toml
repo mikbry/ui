@@ -6,7 +6,7 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Native OS menu bar + tray icon (#555). macOS first: NSMenu/NSStatusItem via hand-written Objective-C FFI (objc_msgSend, manual class/selector lookup, manual retain/release) — zero external dependencies, not muda/tray-icon/objc2/cacao. Off macOS, the same public API compiles to documented no-ops so callers stay cfg-free."
+description = "Native OS menu bar + tray icon (#555) and window vibrancy (#558). macOS first: NSMenu/NSStatusItem/NSVisualEffectView via hand-written Objective-C FFI (objc_msgSend, manual class/selector lookup, manual retain/release) — zero external dependencies, not muda/tray-icon/objc2/cacao/window-vibrancy. Off macOS, the same public API compiles to documented no-ops so callers stay cfg-free."
 
 [dependencies]
 
@@ -19,3 +19,8 @@ path = "tests/macos_appkit.rs"
 name = "macos_status_item_only"
 harness = false
 path = "tests/macos_status_item_only.rs"
+
+[[test]]
+name = "macos_vibrancy"
+harness = false
+path = "tests/macos_vibrancy.rs"

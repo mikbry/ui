@@ -84,13 +84,14 @@ emoji ZWJ sequences or grapheme-atomic fallback. A font mapping an individual
 scalar does not prove that it can shape the surrounding cluster.
 
 [#302](https://github.com/mikbry/ui/issues/302) owns positioned shaping runs,
-direction and source clusters. Until then, ordinary `LayoutGlyph::cluster` is
-the zero-based Unicode **scalar index into the original whole string**, not a
-UTF-8 byte offset and not a per-run index. Newlines retain their source index
-even though they emit no glyph. Caret consumers convert through `char_indices`
-and the existing byte-based edit state. #182 owns multiline layout, and #185
-owns caret/selection state; their existing scope covers this issue's scalar
-layout. General shaped-cluster selection and caret behavior belong to #302.
+direction and source clusters. In SFNT-primary layout, `LayoutGlyph::cluster`
+is the zero-based Unicode **scalar index into the original whole string**.
+Secondary SFNT and bitmap fallback runs retain that index. Newlines retain
+their source index even though they emit no glyph. Standalone bitmap layout
+numbers clusters from zero on each displayed line. SFNT caret consumers
+convert through `char_indices` and the existing byte-based edit state.
+#182 owns multiline layout, #185 owns caret and selection state, and #302
+owns shaped-cluster selection and caret behavior.
 
 For #302, select a face capable of the whole shaping cluster, retain its
 original source span through fallback and run segmentation, and key selection

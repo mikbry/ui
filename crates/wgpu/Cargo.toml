@@ -77,6 +77,14 @@ serde_json = { workspace = true }
 # `<canvas>` host, mirroring `examples/host-embed-wgpu`'s native one).
 wgpu = { workspace = true }
 bytemuck = { workspace = true }
+# macOS window vibrancy (#558): hand-written AppKit FFI, already housed
+# in `mikui-native` (#555's own "zero external dependencies" crate)
+# rather than duplicated here. Its public API is a documented no-op on
+# every non-macOS target (see its own crate doc), so this is an
+# unconditional dependency, not a `[target.'cfg(target_os = "macos")']`
+# one — `resumed`'s own `#[cfg(target_os = "macos")]` call site is what
+# actually gates the real AppKit call.
+mikui-native = { path = "../native" }
 
 # Native Slug adapter (#66), pulled in only by the `slug` feature. Kept out of
 # the `cfg(not(wasm32))` target table so the `slug` feature and its
@@ -130,3 +138,10 @@ mikui-conformance = { path = "../conformance" }
 name = "macos_embedded_titlebar"
 harness = false
 path = "tests/macos_embedded_titlebar.rs"
+
+# #558: real-AppKit structural verification for window vibrancy — same
+# `harness = false` reasoning as `macos_embedded_titlebar` just above.
+[[test]]
+name = "macos_vibrancy"
+harness = false
+path = "tests/macos_vibrancy.rs"
