@@ -1213,8 +1213,7 @@ pub fn walk_app_tree(
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
 ) -> Result<WalkOutput, MikuiError> {
-    walk_app_tree_inner(tree, registry, options, None, false)
-        .map(|(output, _stats)| output)
+    walk_app_tree_inner(tree, registry, options, None, false).map(|(output, _stats)| output)
 }
 
 /// Incremental sibling of [`walk_app_tree`] (#229): same output, but a
@@ -1253,7 +1252,13 @@ pub(crate) fn walk_app_tree_cached_with_capabilities(
     cache: &mut WalkCache,
     supports_disabled_layers: bool,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
-    walk_app_tree_inner(tree, registry, options, Some(cache), supports_disabled_layers)
+    walk_app_tree_inner(
+        tree,
+        registry,
+        options,
+        Some(cache),
+        supports_disabled_layers,
+    )
 }
 
 /// Apply each live `ScrollArea`'s scroll offset (#328) to its descendants'
@@ -10681,7 +10686,7 @@ mod tests {
         let text_style = primitives[push_at + 1..pop_at]
             .iter()
             .find_map(|p| match p {
-                Primitive::Text(t) => Some(t.style.clone()),
+                Primitive::Text(t) => Some(t.style),
                 _ => None,
             })
             .expect(
@@ -10785,7 +10790,7 @@ mod tests {
             .iter()
             .chain(primitives[pop_at + 1..].iter())
             .find_map(|p| match p {
-                Primitive::Text(t) => Some(t.style.clone()),
+                Primitive::Text(t) => Some(t.style),
                 _ => None,
             })
             .expect("the label must still be painted, just outside the scope");

@@ -2184,8 +2184,7 @@ fn draw_pass_segment(
         // to the full target for an unclipped one — `set_scissor_rect`
         // state persists across draws *within* this one pass, so a clipped
         // draw's scissor would otherwise leak onto the next, unrelated one.
-        let Some((x, y, width, height)) =
-            resolved_scissor(clip, target_width, target_height)
+        let Some((x, y, width, height)) = resolved_scissor(clip, target_width, target_height)
         else {
             // The clip narrowed to nothing (#336) — skip this draw rather
             // than asking `wgpu` for a zero-size scissor rect.

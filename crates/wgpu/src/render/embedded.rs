@@ -2828,6 +2828,7 @@ mod tests {
 
         #[test]
         fn disabled_outline_label_and_border_blend_over_the_same_live_backdrop() {
+            use crate::components::DISABLED_CSS_ALPHA_FACTOR;
             use crate::walker::{walk_app_tree, WalkOptions};
             use crate::{
                 BlendSpace, Color, CornerRadii, Point, Primitive, Quad, Rect, Size,
@@ -2875,7 +2876,7 @@ mod tests {
                     .scene
             };
 
-            let mut enabled = button_scene(false);
+            let enabled = button_scene(false);
             let rect = enabled
                 .primitives
                 .iter()
@@ -2900,9 +2901,20 @@ mod tests {
 
             // Mark glyph coverage in the enabled reference so black-on-black
             // cannot pass merely because the renderer dropped the glyph.
-            for primitive in &mut enabled.primitives {
+            let mut coverage = enabled.clone();
+            for primitive in &mut coverage.primitives {
                 if let Primitive::Text(text) = primitive {
                     text.style.color = white;
+                }
+            }
+
+            // Bitmap text draws a translucent halo under each solid cell.
+            // Use the enabled glyph's theme color and scale its paint alpha
+            // before rasterization so both draws contribute to the reference.
+            let mut enabled_at_disabled_alpha = enabled;
+            for primitive in &mut enabled_at_disabled_alpha.primitives {
+                if let Primitive::Text(text) = primitive {
+                    text.style.color = text.style.color.multiply_alpha(DISABLED_CSS_ALPHA_FACTOR);
                 }
             }
 
@@ -2928,11 +2940,12 @@ mod tests {
                 host.read_rgba().expect("readback")
             };
             let background = read(&backdrop);
+            let expected_on_white = read(&enabled_at_disabled_alpha);
             let disabled_on_white = read(&disabled);
             let black_patch = backdrop.primitives[0].clone();
-            enabled.primitives.insert(0, black_patch.clone());
+            coverage.primitives.insert(0, black_patch.clone());
             disabled.primitives.insert(0, black_patch);
-            let reference = read(&enabled);
+            let coverage = read(&coverage);
             let actual = read(&disabled);
 
             let border_x = (rect.origin.x + stroke_width * 0.5) as u32;
@@ -2942,7 +2955,7 @@ mod tests {
                 [0, 0, 0, 255]
             );
             assert_eq!(pixel_at(&background, size, size - 1, size - 1), [255; 4]);
-            assert_eq!(pixel_at(&reference, size, border_x, border_y), [255; 4]);
+            assert_eq!(pixel_at(&coverage, size, border_x, border_y), [255; 4]);
             assert_close(
                 pixel_at(&actual, size, border_x, border_y),
                 [128, 128, 128, 255],
@@ -2956,7 +2969,7 @@ mod tests {
             let inner_bottom = (rect.origin.y + rect.size.height - stroke_width - 1.0) as u32;
             let (glyph_x, glyph_y) = (inner_top..inner_bottom)
                 .flat_map(|y| (inner_left..inner_right).map(move |x| (x, y)))
-                .find(|&(x, y)| pixel_at(&reference, size, x, y) == [255; 4])
+                .find(|&(x, y)| pixel_at(&coverage, size, x, y) == [255; 4])
                 .expect("a fully covered glyph pixel inside the Outline border");
             assert_eq!(
                 pixel_at(&background, size, glyph_x, glyph_y),
@@ -2970,7 +2983,7 @@ mod tests {
             );
             assert_close(
                 pixel_at(&disabled_on_white, size, glyph_x, glyph_y),
-                [128, 128, 128, 255],
+                pixel_at(&expected_on_white, size, glyph_x, glyph_y),
                 4,
                 "the same disabled glyph over white",
             );
