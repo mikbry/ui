@@ -89,11 +89,15 @@ pub fn slider(
         }),
     });
 
+    // Keep the padded track target large enough for the painted thumb.
+    let hit_padding = style
+        .hit_padding
+        .max((thumb_rect.size.height - track_rect.size.height) * 0.5);
     let hit_rect = Rect::new(
-        Point::new(track_rect.origin.x, track_rect.origin.y - style.hit_padding),
+        Point::new(track_rect.origin.x, track_rect.origin.y - hit_padding),
         Size::new(
             track_rect.size.width,
-            track_rect.size.height + style.hit_padding * 2.0,
+            track_rect.size.height + hit_padding * 2.0,
         ),
     );
 

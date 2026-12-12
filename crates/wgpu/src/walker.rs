@@ -13638,6 +13638,31 @@ mod tests {
             .any(|quad| quad.rect.size == Size::new(22.0, 22.0)));
     }
 
+    #[test]
+    fn oversized_slider_thumb_is_hittable_at_both_vertical_edges() {
+        let core = CoreMikui::new().child(mikui_core::components::Slider::new().value(0.5));
+        let default = walk(&core);
+        let mut theme = WgpuTheme::default();
+        theme.tokens.spacing.slider_thumb_diameter = 32.0;
+        let out = walk_with_theme(&core, theme);
+
+        assert_eq!(out.layouts[0].rect, default.layouts[0].rect);
+        assert_eq!(out.layouts[0].rect.size.height, 24.0);
+        let track = default.hit_tests[0].value_rect.unwrap();
+        let thumb = quads(&out.scene)
+            .into_iter()
+            .find(|quad| quad.rect.size == Size::new(32.0, 32.0))
+            .expect("custom thumb");
+        let center_x = thumb.rect.origin.x + thumb.rect.size.width * 0.5;
+        for y in [thumb.rect.origin.y, thumb.rect.height_end()] {
+            let point = Point::new(center_x, y);
+            assert!(crate::pointer::hit_test(&default.hit_tests, point).is_none());
+            let hit = crate::pointer::hit_test(&out.hit_tests, point).expect("thumb edge hit");
+            assert_eq!(hit.node, out.layouts[0].node);
+            assert_eq!(hit.value_rect, Some(track));
+        }
+    }
+
     fn quads(scene: &Scene) -> Vec<&Quad> {
         scene
             .primitives

@@ -1361,7 +1361,10 @@ fn button_styled_content(
 
     if button.disabled {
         let (bg, fg) = button.style.disabled_colors().unwrap_or_default();
-        let styled = apply_color_roles(text.dark_grey(), bg.or(background), fg.or(foreground));
+        let foreground = fg.or(foreground);
+        let styled = apply_color_roles(text.dark_grey(), bg.or(background), foreground);
+        // An authored foreground replaces the fallback dark-grey disabled cue.
+        let styled = dim_if(styled, foreground.is_some());
         return if is_selected {
             styled.underlined()
         } else {
@@ -2192,6 +2195,46 @@ mod tests {
         }
     }
 
+    #[test]
+    fn disabled_primary_with_base_colors_has_an_independent_dim_attribute() {
+        use crossterm::style::Attribute;
+
+        let button = || {
+            CoreButton::new("Save")
+                .variant(ButtonVariant::Primary)
+                .class("bg-card text-foreground")
+        };
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(button())
+            .child(button().disabled(true));
+        app.build_layout();
+        let [Selectable::Button(enabled), Selectable::Button(disabled)] = &app.selectables[..]
+        else {
+            panic!("expected two button rows");
+        };
+        let enabled = button_styled_content(enabled, false);
+        assert_eq!(enabled.style().background_color, Some(Color::Grey));
+        assert_eq!(enabled.style().foreground_color, Some(Color::White));
+        assert!(!enabled.style().attributes.has(Attribute::Dim));
+        for selected in [false, true] {
+            let disabled = button_styled_content(disabled, selected);
+            assert_eq!(
+                disabled.style().background_color,
+                enabled.style().background_color
+            );
+            assert_eq!(
+                disabled.style().foreground_color,
+                enabled.style().foreground_color
+            );
+            assert!(disabled.style().attributes.has(Attribute::Dim));
+            assert_eq!(
+                disabled.style().attributes.has(Attribute::Underlined),
+                selected
+            );
+        }
+    }
+
     /// #269 acceptance criterion: at least one state variant (`hover:`) is
     /// parsed and applied conditionally in at least one backend. Here,
     /// "applied conditionally" means the override only wins while the
@@ -2270,6 +2313,8 @@ mod tests {
     /// selection state, and never applies a `hover:` override.
     #[test]
     fn disabled_button_renders_dimmed_regardless_of_variant_or_selection() {
+        use crossterm::style::Attribute;
+
         let mut app = Mikui::new().expect("init mikui-console");
         app = app.child(
             CoreButton::new("Save")
@@ -2288,6 +2333,7 @@ mod tests {
             let styled = button_styled_content(button, selected);
             assert_eq!(styled.style().background_color, None);
             assert_eq!(styled.style().foreground_color, Some(Color::DarkGrey));
+            assert!(!styled.style().attributes.has(Attribute::Dim));
         }
 
         // The keyboard cursor must still be visible while parked on a
