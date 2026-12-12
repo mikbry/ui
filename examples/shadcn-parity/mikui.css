@@ -300,3 +300,61 @@
   gap: 1rem;
   margin-top: 1.5rem;
 }
+
+/* Checkbox/RadioGroup/Separator/Label/Textarea row layout (#581) — same
+   relationship as the Badge/Toggle/Slider/SegmentedSelect rows above:
+   these are plain row/spacing recipes for this comparison page, not a
+   claim of pixel-exact Tailwind-formula parity against checkbox.tsx/
+   radio-group.tsx/separator.tsx/label.tsx/textarea.tsx (that deeper
+   oracle-diffing methodology is #278/#353's own ongoing scope, not
+   #581's). Each control's own structural chrome comes from
+   `DEFAULT_COMPONENT_CSS` (crates/web/styles.css) already — only row
+   layout lives here. */
+.parity-checkbox-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.parity-radio-group-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 2rem;
+  margin-top: 1.5rem;
+}
+
+.parity-separator-row {
+  margin-top: 1.5rem;
+}
+
+.parity-label-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+}
+
+.parity-textarea-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin-top: 1.5rem;
+  max-width: 20rem;
+}
+
+.parity-tabs-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.parity-select-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}

@@ -1,6 +1,26 @@
 use super::menu_list::{MenuList, MenuListBuilder, MenuListItem};
-use super::traits::{Focusable, KeyboardInteractable};
-use crate::overlay::{OverlayMenu, PopoverState};
+use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
+use crate::event::Event;
+use crate::overlay::PopoverState;
+use crate::state::State;
+
+/// Events for a select component.
+#[derive(Debug, Clone)]
+pub enum SelectEvent {
+    Open,
+    Close,
+    Toggle,
+    Confirm,
+    HighlightNext,
+    HighlightPrevious,
+    HighlightFirst,
+    HighlightLast,
+    Focus,
+    Blur,
+    KeyDown(String),
+}
+
+impl Event for SelectEvent {}
 
 /// Headless state for a single-value select (#271) — the same overlay
 /// shape as [`super::dropdown::Dropdown`], but its options are a
@@ -12,14 +32,31 @@ use crate::overlay::{OverlayMenu, PopoverState};
 /// dropdown-style widget commonly shows both at once — a checkmark on the
 /// value, a hover/focus ring on whichever row the arrow keys are on).
 ///
-/// Same layering/dismissal/navigation delegation as `Dropdown` — see its
-/// doc for why this does not implement
-/// [`super::traits::HeadlessComponent`].
+/// Overlay hosts drive dismissal through [`crate::overlay::OverlayBinding`].
+/// The renderable Select can also drive this state directly through its trigger.
 pub struct Select {
-    popover: PopoverState,
+    state: SelectState,
     menu: MenuList,
-    value: Option<usize>,
+    trigger_keys: bool,
+    on_change: Option<Box<dyn Fn(usize)>>,
 }
+
+/// State owned by the select itself. The menu owns focus and the highlighted
+/// row, exposed through [`Focusable`] and [`Select::highlighted`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelectState {
+    popover: PopoverState,
+    pub value: Option<usize>,
+    pub disabled: bool,
+}
+
+impl SelectState {
+    pub fn is_open(&self) -> bool {
+        self.popover.is_open()
+    }
+}
+
+impl State for SelectState {}
 
 impl Select {
     pub fn builder() -> SelectBuilder {
@@ -27,21 +64,24 @@ impl Select {
     }
 
     pub fn is_open(&self) -> bool {
-        self.popover.is_open()
+        self.state.is_open()
     }
 
     /// Opens the select, re-highlighting the current value (if any) so
     /// reopening doesn't lose context the way always restarting at the
     /// first item would.
     pub fn open(&mut self) {
-        if let Some(value) = self.value {
+        if self.is_disabled() || (self.trigger_keys && (self.is_open() || self.is_empty())) {
+            return;
+        }
+        if let Some(value) = self.value() {
             self.menu.select_index(value);
         }
-        self.popover.open();
+        self.state.popover.open();
     }
 
     pub fn close(&mut self) {
-        self.popover.close();
+        self.state.popover.close();
     }
 
     pub fn toggle(&mut self) {
@@ -64,13 +104,13 @@ impl Select {
         self.menu.is_empty()
     }
 
-    /// The committed value, if one has ever been confirmed.
+    /// The initial or most recently committed value, if any.
     pub fn value(&self) -> Option<usize> {
-        self.value
+        self.state.value
     }
 
     pub fn selected_item(&self) -> Option<&MenuListItem> {
-        self.value.and_then(|index| self.items().get(index))
+        self.value().and_then(|index| self.items().get(index))
     }
 
     /// Whether `index` is the keyboard-highlighted row (not necessarily
@@ -81,36 +121,141 @@ impl Select {
 
     /// Whether `index` is the committed value.
     pub fn is_value(&self, index: usize) -> bool {
-        self.value == Some(index)
+        self.value() == Some(index)
     }
 
     pub fn is_item_disabled(&self, index: usize) -> bool {
         self.menu.is_item_disabled(index)
     }
 
+    /// The renderable Select's committed index, with zero as the empty fallback.
+    pub fn selected(&self) -> usize {
+        self.value().unwrap_or(0)
+    }
+
+    pub fn highlighted(&self) -> usize {
+        self.menu.selected_index().unwrap_or(0)
+    }
+
+    pub fn option_count(&self) -> usize {
+        self.len()
+    }
+
+    pub fn is_disabled(&self) -> bool {
+        self.state.disabled
+    }
+
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.state.disabled = disabled;
+    }
+
     pub fn move_up(&mut self) {
-        self.menu.move_up();
+        if !self.is_disabled() {
+            self.menu.move_up();
+        }
     }
 
     pub fn move_down(&mut self) {
-        self.menu.move_down();
+        if !self.is_disabled() {
+            self.menu.move_down();
+        }
     }
 
-    /// Commits the highlighted item as the new value and closes. A no-op
-    /// (neither commits nor closes) when the highlight is on a disabled
-    /// item or nothing is highlighted, same guard as
-    /// [`MenuList::confirm`].
-    pub fn confirm(&mut self) {
-        if let Some(index) = self.menu.selected_index() {
-            if self.menu.is_item_disabled(index) {
-                return;
+    pub fn highlight_next(&mut self) {
+        if self.is_open() {
+            self.move_down();
+        }
+    }
+
+    pub fn highlight_previous(&mut self) {
+        if self.is_open() {
+            self.move_up();
+        }
+    }
+
+    pub fn highlight_first(&mut self) {
+        if self.is_open() && !self.is_disabled() {
+            if let Some(index) = self.items().iter().position(|item| !item.is_disabled()) {
+                self.menu.select_index(index);
             }
-        } else {
+        }
+    }
+
+    pub fn highlight_last(&mut self) {
+        if self.is_open() && !self.is_disabled() {
+            if let Some(index) = self.items().iter().rposition(|item| !item.is_disabled()) {
+                self.menu.select_index(index);
+            }
+        }
+    }
+
+    /// Commits the highlighted enabled item and closes.
+    pub fn confirm(&mut self) {
+        if self.trigger_keys && !self.is_open() {
             return;
         }
+        self.commit_highlight();
+    }
+
+    /// Commits an index directly and closes, including from the closed state.
+    /// Indices past the last item clamp to the last item.
+    pub fn select(&mut self, index: usize) {
+        if self.is_disabled() || self.is_empty() {
+            return;
+        }
+        let index = index.min(self.len() - 1);
+        if !self.is_item_disabled(index) {
+            self.menu.select_index(index);
+            self.commit_highlight();
+        }
+    }
+
+    fn commit_highlight(&mut self) {
+        let Some(index) = self.menu.selected_index() else {
+            return;
+        };
+        if self.is_disabled() || self.menu.is_item_disabled(index) {
+            return;
+        }
+
         self.menu.confirm();
-        self.value = self.menu.selected_index();
-        self.popover.close();
+        let changed = self.value() != Some(index);
+        self.state.value = Some(index);
+        self.close();
+        if changed {
+            if let Some(on_change) = &self.on_change {
+                on_change(index);
+            }
+        }
+    }
+}
+
+impl HeadlessComponent for Select {
+    type State = SelectState;
+    type Event = SelectEvent;
+
+    fn new() -> Self {
+        Self::builder().option_count(0).build()
+    }
+
+    fn state(&self) -> &Self::State {
+        &self.state
+    }
+
+    fn handle_event(&mut self, event: Self::Event) {
+        match event {
+            SelectEvent::Open => self.open(),
+            SelectEvent::Close => self.close(),
+            SelectEvent::Toggle => self.toggle(),
+            SelectEvent::Confirm => self.confirm(),
+            SelectEvent::HighlightNext => self.highlight_next(),
+            SelectEvent::HighlightPrevious => self.highlight_previous(),
+            SelectEvent::HighlightFirst => self.highlight_first(),
+            SelectEvent::HighlightLast => self.highlight_last(),
+            SelectEvent::Focus => self.focus(),
+            SelectEvent::Blur => self.blur(),
+            SelectEvent::KeyDown(key) => self.handle_key_down(&key),
+        }
     }
 }
 
@@ -130,11 +275,23 @@ impl Focusable for Select {
 
 impl KeyboardInteractable for Select {
     fn handle_key_down(&mut self, key: &str) {
-        if key == "Enter" || key == " " {
-            self.confirm();
+        if self.is_disabled() {
             return;
         }
-        self.menu.handle_key_down(key);
+        if self.trigger_keys && !self.is_open() {
+            if matches!(key, "Enter" | " " | "ArrowDown" | "ArrowUp") {
+                self.open();
+            }
+            return;
+        }
+
+        match key {
+            "Enter" | " " => self.confirm(),
+            "Home" if self.trigger_keys => self.highlight_first(),
+            "End" if self.trigger_keys => self.highlight_last(),
+            "Escape" if self.trigger_keys => self.close(),
+            _ => self.menu.handle_key_down(key),
+        }
     }
 
     fn handle_key_up(&mut self, key: &str) {
@@ -144,21 +301,13 @@ impl KeyboardInteractable for Select {
 
 /// Lets [`crate::overlay::OverlayBinding`] drive a `Select` generically,
 /// alongside any other composed menu — see that trait's own doc.
-impl OverlayMenu for Select {
+impl crate::overlay::OverlayMenu for Select {
     fn is_open(&self) -> bool {
         Select::is_open(self)
     }
 
     fn selected_index(&self) -> Option<usize> {
-        // The keyboard-highlight concept (`menu_list`'s own
-        // `selected_index`), matching `Dropdown`'s "highlighted" meaning
-        // — not the committed `value()`, which `is_selected`/`is_value`
-        // already keep independent of each other.
-        self.items()
-            .iter()
-            .enumerate()
-            .find(|(i, _)| self.is_selected(*i))
-            .map(|(i, _)| i)
+        self.menu.selected_index()
     }
 
     fn handle_key_down(&mut self, key: &str) {
@@ -178,6 +327,12 @@ impl OverlayMenu for Select {
 pub struct SelectBuilder {
     menu: MenuListBuilder,
     initial_value: Option<usize>,
+    option_count: Option<usize>,
+    selected: Option<usize>,
+    open: bool,
+    highlighted: Option<usize>,
+    disabled: bool,
+    on_change: Option<Box<dyn Fn(usize)>>,
 }
 
 impl SelectBuilder {
@@ -185,6 +340,12 @@ impl SelectBuilder {
         Self {
             menu: MenuList::builder(),
             initial_value: None,
+            option_count: None,
+            selected: None,
+            open: false,
+            highlighted: None,
+            disabled: false,
+            on_change: None,
         }
     }
 
@@ -221,15 +382,80 @@ impl SelectBuilder {
         self
     }
 
+    /// Adds unnamed options for a renderable Select whose labels are managed
+    /// by its host. This enables trigger keyboard behavior: activation and
+    /// arrows open the closed list, Escape closes it, and Home/End navigate.
+    pub fn option_count(mut self, count: usize) -> Self {
+        self.option_count = Some(count);
+        self
+    }
+
+    /// Sets the component's initial selection, clamped to the available range.
+    pub fn selected(mut self, index: usize) -> Self {
+        self.selected = Some(index);
+        self
+    }
+
+    /// Restores the persisted disclosure state of the component.
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    /// Restores the persisted highlight, clamped to the available range.
+    pub fn highlighted(mut self, index: usize) -> Self {
+        self.highlighted = Some(index);
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Fires only when the committed value changes.
+    pub fn on_change<F: Fn(usize) + 'static>(mut self, f: F) -> Self {
+        self.on_change = Some(Box::new(f));
+        self
+    }
+
     pub fn build(self) -> Select {
-        let menu = self.menu.build();
+        let trigger_keys = self.option_count.is_some();
+        let mut menu = self
+            .menu
+            .items(std::iter::repeat_n("", self.option_count.unwrap_or(0)))
+            .build();
+        let clamp = |index: usize| index.min(menu.len().saturating_sub(1));
+        let component_value = self.selected.or(trigger_keys.then_some(0));
         let value = self
             .initial_value
+            .or_else(|| component_value.map(clamp))
             .filter(|&index| index < menu.len() && !menu.is_item_disabled(index));
+        let highlight = self
+            .highlighted
+            .map(clamp)
+            .or(if self.open || component_value.is_some() {
+                value
+            } else {
+                None
+            });
+        if let Some(highlight) = highlight {
+            menu.select_index(highlight);
+        }
+
+        let mut popover = PopoverState::new();
+        if self.open {
+            popover.open();
+        }
         Select {
-            popover: PopoverState::new(),
+            state: SelectState {
+                popover,
+                value,
+                disabled: self.disabled,
+            },
             menu,
-            value,
+            trigger_keys,
+            on_change: self.on_change,
         }
     }
 }
@@ -243,6 +469,7 @@ impl Default for SelectBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::Key;
 
     #[test]
     fn starts_closed_with_no_value() {
@@ -328,5 +555,196 @@ mod tests {
         KeyboardInteractable::handle_key_down(&mut select, "Enter");
         assert_eq!(select.value(), Some(1));
         assert!(!select.is_open());
+    }
+
+    #[test]
+    fn opening_seeds_the_highlight_from_the_current_selection() {
+        let mut select = Select::builder().option_count(3).selected(2).build();
+        assert!(!select.is_open());
+        select.open();
+        assert!(select.is_open());
+        assert_eq!(select.highlighted(), 2);
+    }
+
+    #[test]
+    fn confirm_commits_the_highlight_and_closes() {
+        let mut select = Select::builder().option_count(3).selected(0).build();
+        select.open();
+        select.highlight_next();
+        select.highlight_next();
+        assert_eq!(select.highlighted(), 2);
+        select.confirm();
+        assert!(!select.is_open());
+        assert_eq!(select.selected(), 2);
+    }
+
+    #[test]
+    fn select_commits_an_index_directly_whether_open_or_closed() {
+        let mut select = Select::builder().option_count(3).selected(0).build();
+        assert!(!select.is_open());
+        select.select(2);
+        assert_eq!(select.selected(), 2);
+        assert!(!select.is_open());
+
+        select.open();
+        select.select(1);
+        assert_eq!(select.selected(), 1);
+        assert!(!select.is_open(), "select(index) must close the list too");
+    }
+
+    #[test]
+    fn escape_closes_without_committing_the_highlight() {
+        let mut select = Select::builder().option_count(3).selected(0).build();
+        select.open();
+        select.highlight_next();
+        select.close();
+        assert!(!select.is_open());
+        assert_eq!(
+            select.selected(),
+            0,
+            "closing must not commit the highlight"
+        );
+    }
+
+    #[test]
+    fn highlight_next_and_previous_wrap_at_the_ends_while_open() {
+        let mut select = Select::builder().option_count(3).selected(0).build();
+        select.open();
+        select.highlight_previous();
+        assert_eq!(
+            select.highlighted(),
+            2,
+            "previous from the first option must wrap to the last"
+        );
+        select.highlight_next();
+        select.highlight_next();
+        assert_eq!(
+            select.highlighted(),
+            1,
+            "next from the last option must wrap to the first, then advance"
+        );
+    }
+
+    #[test]
+    fn highlighting_while_closed_is_a_no_op() {
+        let mut select = Select::builder().option_count(3).selected(0).build();
+        select.highlight_next();
+        assert_eq!(select.highlighted(), 0);
+        assert!(!select.is_open());
+    }
+
+    #[test]
+    fn arrow_down_opens_a_closed_select_seeded_at_the_current_selection() {
+        let mut select = Select::builder().option_count(3).selected(1).build();
+        select.handle_key_down(Key::Down.as_str().unwrap());
+        assert!(select.is_open());
+        assert_eq!(
+            select.highlighted(),
+            1,
+            "opening via ArrowDown must not itself move the highlight"
+        );
+    }
+
+    #[test]
+    fn enter_opens_then_confirms_via_the_shared_key_contract() {
+        let mut select = Select::builder().option_count(3).build();
+        select.handle_key_down(Key::Enter.as_str().unwrap());
+        assert!(select.is_open());
+        select.handle_key_down(Key::Down.as_str().unwrap());
+        select.handle_key_down(Key::Enter.as_str().unwrap());
+        assert!(!select.is_open());
+        assert_eq!(select.selected(), 1);
+    }
+
+    #[test]
+    fn home_and_end_jump_the_highlight_while_open() {
+        let mut select = Select::builder().option_count(4).selected(1).build();
+        select.open();
+        select.handle_key_down("End");
+        assert_eq!(select.highlighted(), 3);
+        select.handle_key_down("Home");
+        assert_eq!(select.highlighted(), 0);
+    }
+
+    #[test]
+    fn disabled_select_ignores_every_mutation() {
+        let mut select = Select::builder()
+            .option_count(3)
+            .selected(0)
+            .disabled(true)
+            .build();
+        select.open();
+        select.handle_key_down("ArrowDown");
+        assert!(!select.is_open());
+        assert_eq!(select.selected(), 0);
+    }
+
+    #[test]
+    fn zero_options_never_panics() {
+        let mut select = Select::builder().option_count(0).build();
+        select.open();
+        select.highlight_next();
+        select.confirm();
+        assert!(!select.is_open());
+        assert_eq!(select.selected(), 0);
+    }
+
+    #[test]
+    fn out_of_range_initial_selection_clamps_at_build() {
+        let select = Select::builder().option_count(3).selected(99).build();
+        assert_eq!(select.selected(), 2);
+    }
+
+    #[test]
+    fn on_change_fires_only_when_the_committed_value_actually_changes() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let calls = Rc::new(Cell::new(0));
+        let calls_in = Rc::clone(&calls);
+        let mut select = Select::builder()
+            .option_count(3)
+            .on_change(move |_| calls_in.set(calls_in.get() + 1))
+            .build();
+        select.open();
+        select.confirm();
+        assert_eq!(calls.get(), 0, "confirming the same option must not fire");
+        select.open();
+        select.highlight_next();
+        select.confirm();
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn focus_and_blur_track_focused_state() {
+        let mut select = Select::builder().option_count(3).build();
+        assert!(!select.is_focused());
+        select.focus();
+        assert!(select.is_focused());
+        select.blur();
+        assert!(!select.is_focused());
+    }
+    #[test]
+    fn overlay_select_keeps_closed_key_and_repeat_confirmation_behavior() {
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let on_select_calls = calls.clone();
+        let mut select = Select::builder()
+            .item("First")
+            .item_disabled("Unavailable")
+            .item("Last")
+            .on_select(move |_| on_select_calls.set(on_select_calls.get() + 1))
+            .build();
+
+        KeyboardInteractable::handle_key_down(&mut select, "ArrowDown");
+        assert!(!select.is_open());
+        assert_eq!(
+            crate::overlay::OverlayMenu::selected_index(&select),
+            Some(2)
+        );
+        KeyboardInteractable::handle_key_down(&mut select, "Enter");
+        assert_eq!(select.value(), Some(2));
+
+        select.open();
+        select.confirm();
+        assert_eq!(calls.get(), 2);
     }
 }

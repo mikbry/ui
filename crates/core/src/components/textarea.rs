@@ -1,0 +1,287 @@
+use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
+use serde_json::json;
+
+use super::{Component, LowerToTree, LoweringRegistry};
+use crate::headless::TextareaEditState;
+
+/// Cross-platform `Textarea` component (#581) — a multi-line editable text
+/// area.
+///
+/// Lowers through the [`NodeKind::Custom`] extension slot (`type_name =
+/// "textarea"`), **not** [`NodeKind::TextField`]: that node kind is
+/// single-line by design at multiple layers (see
+/// [`crate::headless::textarea`]'s own module doc), so a genuinely
+/// multi-line field gets its own node kind rather than retrofitting that
+/// one. The live `value`/`caret`/`anchor`/`preferred_column` all live in
+/// this node's props, the same way [`super::Checkbox`]'s `checked` does —
+/// every backend drives them through [`edit`], the one write-back path,
+/// rather than each backend reimplementing caret/selection logic.
+///
+/// Like [`super::TextField`], there is deliberately no `.on_change(...)`:
+/// `mikui_runtime::ActionRegistry` actions are `FnMut(&mut RuntimeCtx)`
+/// with no argument slot for the new value, so there's no existing
+/// mechanism to hang one on without inventing a new, payload-carrying
+/// action shape. The current value lives in the tree itself — any code
+/// holding a `NodeId` and the tree reads it back directly.
+pub struct Textarea {
+    value: String,
+    placeholder: String,
+    rows: u32,
+    disabled: bool,
+    class: String,
+}
+
+impl Textarea {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            placeholder: String::new(),
+            rows: 3,
+            disabled: false,
+            class: String::new(),
+        }
+    }
+
+    pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
+        self.placeholder = placeholder.into();
+        self
+    }
+
+    /// Visible row count — `mikui-web` sets the real `<textarea rows="…">`
+    /// attribute; `mikui-wgpu`/`mikui-console` use it to size the field's
+    /// painted/printed height. Default `3`, matching shadcn's own
+    /// `Textarea` default.
+    pub fn rows(mut self, rows: u32) -> Self {
+        self.rows = rows;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+}
+
+impl Default for Textarea {
+    fn default() -> Self {
+        Self::new("")
+    }
+}
+
+impl Component for Textarea {}
+
+impl LowerToTree for Textarea {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        _registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        let value = std::mem::take(&mut self.value);
+        let placeholder = std::mem::take(&mut self.placeholder);
+        let class = std::mem::take(&mut self.class);
+        let caret = value.len();
+
+        let props = json!({
+            "value": value,
+            "placeholder": placeholder,
+            "rows": self.rows,
+            "disabled": self.disabled,
+            "caret": caret,
+            "anchor": null,
+            "preferred_column": null,
+        });
+        tree.push_custom(parent, "textarea", props, class)
+    }
+}
+
+/// Read a `"textarea"` node's live `value`/`caret`/`anchor`/
+/// `preferred_column` props into a transient [`TextareaEditState`], run
+/// `f` against it, and write the result back via
+/// [`AppTree::set_custom_props`] — the one write-back path every backend's
+/// activation path drives, mirrors [`super::checkbox::activate`]'s own
+/// contract (clone the whole props bag, overwrite only the keys this type
+/// owns, never rebuild from a fixed key list — so a backend-specific extra
+/// prop like `x`/`y`/`width`/`height` round-trips untouched).
+///
+/// `preferred_column` is the one prop with no visible-state meaning of its
+/// own: it exists purely so a chain of `move_up`/`move_down` calls, each
+/// arriving as its own fresh [`TextareaEditState`] (same per-edit rebuild
+/// every backend already does for [`super::TextField`]), still lands on
+/// the *original* column rather than narrowing to whatever a too-short
+/// line in between clamped it to — see
+/// [`TextareaEditState::with_preferred_column`]'s own doc.
+///
+/// Returns `false` (and does not call `f`) if `id` isn't a `"textarea"`
+/// node, or the node is disabled.
+pub fn edit(tree: &mut AppTree, id: NodeId, f: impl FnOnce(&mut TextareaEditState)) -> bool {
+    let Some(node) = tree.get(id) else {
+        return false;
+    };
+    let NodeKind::Custom { type_name, props } = &node.kind else {
+        return false;
+    };
+    if type_name != "textarea" {
+        return false;
+    }
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if disabled {
+        return false;
+    }
+
+    let value = props.get("value").and_then(|v| v.as_str()).unwrap_or("");
+    let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let anchor = props
+        .get("anchor")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
+    let preferred_column = props
+        .get("preferred_column")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
+
+    let mut state =
+        TextareaEditState::from_parts(value, caret, anchor).with_preferred_column(preferred_column);
+    f(&mut state);
+
+    let mut new_props = props.clone();
+    new_props["value"] = json!(state.text());
+    new_props["caret"] = json!(state.caret());
+    new_props["anchor"] = json!(state.anchor());
+    new_props["preferred_column"] = json!(state.preferred_column());
+    tree.set_custom_props(id, &new_props);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::Mikui;
+
+    fn props_of(tree: &AppTree, id: NodeId) -> serde_json::Value {
+        let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        props.clone()
+    }
+
+    #[test]
+    fn textarea_lowers_to_a_custom_node_with_its_construction_time_state() {
+        let app = Mikui::new().child(Textarea::new("hello\nworld").rows(5).disabled(false));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let node = app.tree().get(root.children[0]).unwrap();
+        let NodeKind::Custom { type_name, props } = &node.kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(type_name, "textarea");
+        assert_eq!(props["value"], json!("hello\nworld"));
+        assert_eq!(props["rows"], json!(5));
+        assert_eq!(props["disabled"], json!(false));
+        assert_eq!(props["caret"], json!("hello\nworld".len()));
+        assert_eq!(props["anchor"], json!(null));
+    }
+
+    #[test]
+    fn edit_inserts_a_character_and_writes_the_new_caret_back() {
+        let mut app = Mikui::new().child(Textarea::new("ab"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+
+        let changed = edit(app.tree_mut(), id, |state| {
+            state.move_left(false);
+            state.insert_char('x');
+        });
+        assert!(changed);
+        let props = props_of(app.tree(), id);
+        assert_eq!(props["value"], json!("axb"));
+        assert_eq!(props["caret"], json!(2));
+    }
+
+    #[test]
+    fn edit_inserts_a_newline() {
+        let mut app = Mikui::new().child(Textarea::new("ab"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+
+        edit(app.tree_mut(), id, |state| {
+            state.move_left(false);
+            state.insert_newline();
+        });
+        assert_eq!(props_of(app.tree(), id)["value"], json!("a\nb"));
+    }
+
+    #[test]
+    fn edit_persists_preferred_column_across_separate_calls() {
+        let mut app = Mikui::new().child(Textarea::new("abcd\nxy\nefgh"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+
+        // Land at column 3 of line 1 first.
+        edit(app.tree_mut(), id, |state| {
+            *state = TextareaEditState::from_parts("abcd\nxy\nefgh", 3, None);
+        });
+        edit(app.tree_mut(), id, |state| state.move_down(false));
+        assert_eq!(
+            props_of(app.tree(), id)["caret"],
+            json!(7),
+            "clamped to the end of the short line"
+        );
+        assert_eq!(props_of(app.tree(), id)["preferred_column"], json!(3));
+
+        // A brand-new `edit` call (its own fresh `TextareaEditState`,
+        // same as every real backend's write-back cycle) still lands on
+        // the original column 3 of line 3, not the clamped 2.
+        edit(app.tree_mut(), id, |state| state.move_down(false));
+        assert_eq!(props_of(app.tree(), id)["caret"], json!(11));
+    }
+
+    #[test]
+    fn edit_on_a_disabled_textarea_is_a_no_op() {
+        let mut app = Mikui::new().child(Textarea::new("ab").disabled(true));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+
+        let changed = edit(app.tree_mut(), id, |state| state.insert_char('x'));
+        assert!(!changed);
+        assert_eq!(props_of(app.tree(), id)["value"], json!("ab"));
+    }
+
+    #[test]
+    fn edit_on_a_non_textarea_node_is_a_no_op() {
+        let mut app = Mikui::new().child(super::super::Badge::new("x"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+
+        assert!(!edit(app.tree_mut(), id, |state| state.insert_char('x')));
+    }
+
+    #[test]
+    fn edit_preserves_props_it_does_not_own() {
+        let mut app = Mikui::new();
+        let root = app.tree().root();
+        let id = app
+            .tree_mut()
+            .push_custom(
+                root,
+                "textarea",
+                json!({"value": "ab", "caret": 2, "anchor": null, "x": 5.0, "width": 100.0}),
+                "",
+            )
+            .unwrap();
+
+        edit(app.tree_mut(), id, |state| state.insert_char('c'));
+
+        let props = props_of(app.tree(), id);
+        assert_eq!(props["value"], json!("abc"));
+        assert_eq!(props["x"], json!(5.0));
+        assert_eq!(props["width"], json!(100.0));
+    }
+}

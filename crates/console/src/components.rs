@@ -144,6 +144,28 @@ pub struct ConsoleToggle {
     pub scroll_area: Option<NodeId>,
 }
 
+/// Console-side projection of a `"checkbox"` `NodeKind::Custom` node
+/// (#581) — same "carries its live `NodeId`, no precomputed
+/// `on_activate()`" shape as [`ConsoleToggle`], with one addition:
+/// `indeterminate`, a display-only flag rendered as `[~]` (vs. `[x]`/`[ ]`
+/// for checked/unchecked) but otherwise inert — Space always clears it,
+/// same as every other backend (see `mikui_core::headless::Checkbox`'s
+/// own doc). Unlike `Toggle`, console's checkbox has no inline label
+/// prop of its own (see `mikui_core::components::Checkbox`'s own doc) —
+/// callers pair it with a separate `Label`/`Text` row, so this struct
+/// carries none.
+#[derive(Clone, Debug)]
+pub struct ConsoleCheckbox {
+    pub node: NodeId,
+    pub checked: bool,
+    pub indeterminate: bool,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc.
+    pub scroll_area: Option<NodeId>,
+}
+
 /// Console-side projection of a `"slider"` `NodeKind::Custom` node
 /// (#580/#598).
 ///
@@ -186,6 +208,106 @@ pub struct ConsoleSegmentedSelect {
     pub node: NodeId,
     pub options: Vec<String>,
     pub selected: usize,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc.
+    pub scroll_area: Option<NodeId>,
+}
+
+/// Console-side projection of a `"radio_group"` `NodeKind::Custom` node
+/// (#581) — same Left/Right-adjusts, Up/Down-navigates split
+/// [`ConsoleSegmentedSelect`] shares (the console backend has no
+/// separate "move within a visually-vertical widget" gesture; Left/Right
+/// is simply this backend's one "adjust the focused control" key pair,
+/// independent of the widget's own visual orientation), with the two
+/// differences `mikui_core::headless::RadioGroup`'s own doc gives:
+/// `selected` is optional, and the adjustment wraps instead of clamping
+/// — see `crate::high_level::Mikui::adjust_selected`'s own radio-group
+/// arm.
+#[derive(Clone, Debug)]
+pub struct ConsoleRadioGroup {
+    pub node: NodeId,
+    pub options: Vec<String>,
+    pub selected: Option<usize>,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc.
+    pub scroll_area: Option<NodeId>,
+}
+
+/// Console-side projection of a `"tabs"` `NodeKind::Custom` bar node
+/// (#581) — same Left/Right-adjusts, Up/Down-navigates split
+/// [`ConsoleRadioGroup`]/[`ConsoleSegmentedSelect`] share. Unlike
+/// `ConsoleRadioGroup`, `selected` is never optional — same reason
+/// `mikui_core::headless::Tabs`' own doc gives: a `Tabs` always has an
+/// active tab, there is no "nothing selected" state to represent. The
+/// panel this bar switches to is a sibling `View` the tree's own
+/// `"hidden"` class already shows/hides (see
+/// `mikui_core::components::tabs`' doc) — this struct carries no panel
+/// reference at all, since `walk_children`'s existing `hidden`-class
+/// check (the same one every other backend's `Custom` leaf relies on)
+/// handles that for free once `select_next`/`select_previous` writes
+/// the new `selected` back and the layout rebuilds.
+#[derive(Clone, Debug)]
+pub struct ConsoleTabs {
+    pub node: NodeId,
+    pub labels: Vec<String>,
+    pub selected: usize,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc.
+    pub scroll_area: Option<NodeId>,
+}
+
+/// Console-side projection of a `"select"` `NodeKind::Custom` node
+/// (#581). Unlike `mikui-wgpu`/`mikui-web`, which give `Select` a real
+/// disclosure list (an in-flow expanding list / a native `<select>`
+/// respectively), this backend has no mouse and no floating popover to
+/// open — so, like [`ConsoleRadioGroup`]/[`ConsoleSegmentedSelect`]
+/// above, it renders as a single cycling row: Left/Right calls
+/// `mikui_core::components::select::select_next`/`select_previous`
+/// directly, which always commits immediately and never opens a list at
+/// all (see that function's own doc). This struct therefore carries no
+/// `open`/`highlighted` field — this backend never sets either to
+/// anything but their already-closed defaults.
+#[derive(Clone, Debug)]
+pub struct ConsoleSelect {
+    pub node: NodeId,
+    pub options: Vec<String>,
+    pub selected: usize,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc.
+    pub scroll_area: Option<NodeId>,
+}
+
+/// Console-side projection of a `"textarea"` `NodeKind::Custom` node
+/// (#581) — carries `node`, same reason [`ConsoleTextField`] does: every
+/// edit writes back through `mikui_core::components::textarea::edit`,
+/// not just a construction-time snapshot. Unlike [`ConsoleTextField`],
+/// this struct carries no `anchor`/`preferred_column` of its own — those
+/// only matter to the *live* edit state `edit_selected_textarea` builds
+/// fresh from the tree's current props on every key, never to this
+/// render-time snapshot (same reasoning `ConsoleTextField`'s own typed-
+/// edit loop gives for leaving Shift-extended selection out of scope
+/// here: this backend has no modifier-aware key source to drive an
+/// `anchor` with anyway).
+///
+/// `rows` is this box's *fixed* visible height in terminal rows — see
+/// [`Line::Textarea`]'s own doc for why one `ConsoleTextarea` backs
+/// `rows` separate `Line`s instead of the one-`Line`-per-`Selectable`
+/// shape every other row here uses.
+#[derive(Clone, Debug)]
+pub struct ConsoleTextarea {
+    pub node: NodeId,
+    pub value: String,
+    pub caret: usize,
+    pub rows: u32,
+    pub placeholder: String,
     pub disabled: bool,
     /// See [`ConsoleButton::dimmed`]'s own doc.
     pub dimmed: bool,
@@ -263,8 +385,13 @@ pub enum Selectable {
     MenuItem(ConsoleMenuItem),
     TextField(ConsoleTextField),
     Toggle(ConsoleToggle),
+    Checkbox(ConsoleCheckbox),
     Slider(ConsoleSlider),
     SegmentedSelect(ConsoleSegmentedSelect),
+    RadioGroup(ConsoleRadioGroup),
+    Tabs(ConsoleTabs),
+    Select(ConsoleSelect),
+    Textarea(ConsoleTextarea),
 }
 
 impl Selectable {
@@ -286,8 +413,13 @@ impl Selectable {
             Selectable::MenuItem(item) => item.on_select,
             Selectable::TextField(_) => None,
             Selectable::Toggle(_) => None,
+            Selectable::Checkbox(_) => None,
             Selectable::Slider(_) => None,
             Selectable::SegmentedSelect(_) => None,
+            Selectable::RadioGroup(_) => None,
+            Selectable::Tabs(_) => None,
+            Selectable::Select(_) => None,
+            Selectable::Textarea(_) => None,
         }
     }
 
@@ -297,12 +429,29 @@ impl Selectable {
             Selectable::MenuItem(item) => &item.label,
             Selectable::TextField(field) => &field.value,
             Selectable::Toggle(toggle) => &toggle.label,
+            Selectable::Checkbox(_) => "",
             Selectable::Slider(_) => "",
             Selectable::SegmentedSelect(select) => select
                 .options
                 .get(select.selected)
                 .map(String::as_str)
                 .unwrap_or(""),
+            Selectable::RadioGroup(group) => group
+                .selected
+                .and_then(|i| group.options.get(i))
+                .map(String::as_str)
+                .unwrap_or(""),
+            Selectable::Tabs(tabs) => tabs
+                .labels
+                .get(tabs.selected)
+                .map(String::as_str)
+                .unwrap_or(""),
+            Selectable::Select(select) => select
+                .options
+                .get(select.selected)
+                .map(String::as_str)
+                .unwrap_or(""),
+            Selectable::Textarea(field) => &field.value,
         }
     }
 
@@ -316,6 +465,15 @@ impl Selectable {
         ) || matches!(
             self,
             Selectable::SegmentedSelect(select) if !select.disabled
+        ) || matches!(
+            self,
+            Selectable::RadioGroup(group) if !group.disabled
+        ) || matches!(
+            self,
+            Selectable::Tabs(tabs) if !tabs.disabled
+        ) || matches!(
+            self,
+            Selectable::Select(select) if !select.disabled
         )
     }
 
@@ -329,8 +487,13 @@ impl Selectable {
             Selectable::MenuItem(item) => item.scroll_area,
             Selectable::TextField(field) => field.scroll_area,
             Selectable::Toggle(toggle) => toggle.scroll_area,
+            Selectable::Checkbox(checkbox) => checkbox.scroll_area,
             Selectable::Slider(slider) => slider.scroll_area,
             Selectable::SegmentedSelect(select) => select.scroll_area,
+            Selectable::RadioGroup(group) => group.scroll_area,
+            Selectable::Textarea(textarea) => textarea.scroll_area,
+            Selectable::Tabs(tabs) => tabs.scroll_area,
+            Selectable::Select(select) => select.scroll_area,
         }
     }
 
@@ -342,8 +505,13 @@ impl Selectable {
             Selectable::MenuItem(item) => SelectableId::MenuItem(item.menu_node, item.item_index),
             Selectable::TextField(field) => SelectableId::Node(field.node),
             Selectable::Toggle(toggle) => SelectableId::Node(toggle.node),
+            Selectable::Checkbox(checkbox) => SelectableId::Node(checkbox.node),
             Selectable::Slider(slider) => SelectableId::Node(slider.node),
             Selectable::SegmentedSelect(select) => SelectableId::Node(select.node),
+            Selectable::RadioGroup(group) => SelectableId::Node(group.node),
+            Selectable::Textarea(textarea) => SelectableId::Node(textarea.node),
+            Selectable::Tabs(tabs) => SelectableId::Node(tabs.node),
+            Selectable::Select(select) => SelectableId::Node(select.node),
         }
     }
 }
@@ -375,6 +543,12 @@ pub enum Line {
     /// Space/Enter on this row goes through `activate_selected`'s special
     /// case rather than `Selectable::on_activate`.
     Toggle(usize),
+    /// A `Checkbox` row (#581), referencing its [`Selectable::Checkbox`]
+    /// in the same unified cursor space — see that variant's own doc for
+    /// why Space (not Enter — see `mikui_core::headless::Checkbox`'s own
+    /// doc) on this row goes through `activate_selected`'s special case
+    /// rather than `Selectable::on_activate`.
+    Checkbox(usize),
     /// A `Slider` row (#580/#598), referencing its [`Selectable::Slider`]
     /// in the same unified cursor space — see that variant's own doc for
     /// why Left/Right (not Up/Down/Space/Enter) adjust it.
@@ -384,6 +558,40 @@ pub enum Line {
     /// see [`ConsoleSlider`]'s own doc for the same Left/Right-adjusts
     /// split.
     SegmentedSelect(usize),
+    /// A `RadioGroup` row (#581), referencing its
+    /// [`Selectable::RadioGroup`] in the same unified cursor space — see
+    /// [`ConsoleRadioGroup`]'s own doc for the same Left/Right-adjusts
+    /// split, plus the wrap-instead-of-clamp and optional-selection
+    /// differences from [`Line::SegmentedSelect`].
+    RadioGroup(usize),
+    /// A `Tabs` bar row (#581), referencing its [`Selectable::Tabs`] in
+    /// the same unified cursor space — see [`ConsoleTabs`]'s own doc for
+    /// the same Left/Right-adjusts split. The panel this bar switches
+    /// to is never its own `Line` — it's a sibling `View`'s ordinary
+    /// `Line`s, shown or skipped entirely by `walk_children`'s existing
+    /// `hidden`-class check.
+    Tabs(usize),
+    /// A `Select` row (#581), referencing its [`Selectable::Select`] in
+    /// the same unified cursor space — see [`ConsoleSelect`]'s own doc
+    /// for why this backend's `Select` never actually opens a disclosure
+    /// list, unlike `mikui-wgpu`/`mikui-web`'s own renderers for it.
+    Select(usize),
+    /// One row of a `Textarea` box (#581): `.0` is its
+    /// [`Selectable::Textarea`]'s index in the same unified cursor space
+    /// every other row shares; `.1` is this row's own 0-based position
+    /// within the box (`0..field.rows`). Unlike every other
+    /// `Selectable`-indexed `Line` variant here, which is a strict
+    /// one-`Line`-per-`Selectable` pairing, a multi-line `Textarea`
+    /// pushes `field.rows` of these sharing one `.0` — `walk_children`'s
+    /// own `"textarea"` arm pushes the `Selectable` exactly once, then
+    /// one `Line::Textarea(index, row)` per visible row, so Up/Down
+    /// within the field (while editing) and the box's own multi-row
+    /// caret/highlight (while just selected) both resolve against the
+    /// one shared `ConsoleTextarea`, not `rows` independent copies of
+    /// it. `push_scroll_area_lines`'s remap keeps that invariant across
+    /// a page boundary too — see its own doc for why that one arm needs
+    /// a small local cache the other remap arms don't.
+    Textarea(usize, u32),
     /// Top border of a `Card` node's bordered box (#270) — the console's
     /// own native primitive for the card chrome every other backend paints
     /// as a filled/stroked rect. Everything between a `CardTop` and its
@@ -445,6 +653,14 @@ pub enum Line {
         label: String,
         variant: ConsoleBadgeVariant,
     },
+    /// Console-native rendering of a `"separator"` `NodeKind::Custom` node
+    /// (#581) — a dashed full-width row (orientation has no representable
+    /// effect in this backend: a terminal has no second axis to draw a
+    /// vertical rule along, same documented "console may only
+    /// meaningfully support a subset" gap ADR 0015 allows for `rotation`/
+    /// `scale` on [`Line::Dimmed`]). Non-interactive, no `Selectable`
+    /// entry, same as [`Line::Badge`].
+    Separator,
     /// A content-bearing line wrapped because its source node's `#267`
     /// [`mikui_runtime::Transform::opacity`] was set below `1.0` (via
     /// `AppTree::set_opacity`) — the console's only representable piece of
@@ -783,6 +999,17 @@ fn walk_children(
         let Some(node) = tree.get(*child_id) else {
             continue;
         };
+        // #581: honor the `hidden` utility class — previously ignored
+        // entirely on this backend (a pre-existing gap, not something
+        // #580 introduced), which `Tabs`' own panel-switching now relies
+        // on (see `mikui_core::components::tabs`' doc). The console has
+        // no viewport-width axis of its own, so a responsive override
+        // (`hidden sm:block`) is deliberately never honored here — only
+        // an *unconditional* `hidden` (one that still applies at every
+        // width) skips the child, hence the `f32::INFINITY` probe.
+        if tree.is_hidden_at_viewport(*child_id, f32::INFINITY) {
+            continue;
+        }
         let opacity = ancestor_opacity * node.transform.opacity;
         match &node.kind {
             NodeKind::View(_) => {
@@ -915,6 +1142,9 @@ fn walk_children(
             NodeKind::Custom { type_name, props } if type_name == "badge" => {
                 push_badge_line(props, layout, opacity);
             }
+            NodeKind::Custom { type_name, .. } if type_name == "separator" => {
+                layout.push(dim_if_transparent(Line::Separator, opacity));
+            }
             NodeKind::Custom { type_name, props } if type_name == "toggle" => {
                 let index = selectables.len();
                 selectables.push(Selectable::Toggle(ConsoleToggle {
@@ -936,6 +1166,27 @@ fn walk_children(
                     scroll_area: area_id,
                 }));
                 layout.push(Line::Toggle(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "checkbox" => {
+                let index = selectables.len();
+                selectables.push(Selectable::Checkbox(ConsoleCheckbox {
+                    node: *child_id,
+                    checked: props
+                        .get("checked")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    indeterminate: props
+                        .get("indeterminate")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::Checkbox(index));
             }
             NodeKind::Custom { type_name, props } if type_name == "slider" => {
                 let index = selectables.len();
@@ -971,6 +1222,91 @@ fn walk_children(
                     scroll_area: area_id,
                 }));
                 layout.push(Line::SegmentedSelect(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "radio_group" => {
+                let index = selectables.len();
+                selectables.push(Selectable::RadioGroup(ConsoleRadioGroup {
+                    node: *child_id,
+                    options: props
+                        .get("options")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default(),
+                    selected: props
+                        .get("selected")
+                        .and_then(|v| v.as_u64())
+                        .map(|v| v as usize),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::RadioGroup(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "tabs" => {
+                let index = selectables.len();
+                selectables.push(Selectable::Tabs(ConsoleTabs {
+                    node: *child_id,
+                    labels: props
+                        .get("labels")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default(),
+                    selected: props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::Tabs(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "select" => {
+                let index = selectables.len();
+                selectables.push(Selectable::Select(ConsoleSelect {
+                    node: *child_id,
+                    options: props
+                        .get("options")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default(),
+                    selected: props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::Select(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "textarea" => {
+                let index = selectables.len();
+                let rows = props.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as u32;
+                selectables.push(Selectable::Textarea(ConsoleTextarea {
+                    node: *child_id,
+                    value: props
+                        .get("value")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    caret: props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+                    rows,
+                    placeholder: props
+                        .get("placeholder")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                for row in 0..rows {
+                    layout.push(Line::Textarea(index, row));
+                }
             }
             // #274: a `Table` consumes its entire subtree itself — see
             // `push_table_lines`. Its `TableSection`/`TableRow`/`TableCell`
@@ -1083,6 +1419,18 @@ fn push_scroll_area_lines(
     let start = page * page_lines;
     let end = (start + page_lines).min(total_lines);
 
+    // #581: unlike every other `Line`-to-`Selectable` pairing here, a
+    // `Textarea`'s `rows` lines all share one local index (see
+    // `Line::Textarea`'s own doc) — a plain per-line `remap_selectable`
+    // call would push a fresh copy of that one `ConsoleTextarea` into
+    // `selectables` for every row, splitting what must stay one shared
+    // control into `rows` unrelated ones. This cache remaps a given
+    // local index to its new global one exactly once, on that
+    // `Textarea`'s first row, and every later row of the same control
+    // (on the same page — this cache lives only for the duration of one
+    // `push_scroll_area_lines` call) reuses it.
+    let mut textarea_remap: std::collections::HashMap<usize, usize> =
+        std::collections::HashMap::new();
     for line in &content[start..end] {
         let remapped = match line {
             Line::Button(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Button),
@@ -1093,9 +1441,25 @@ fn push_scroll_area_lines(
                 remap_selectable(*i, &scoped_selectables, selectables, Line::TextField)
             }
             Line::Toggle(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Toggle),
+            Line::Checkbox(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::Checkbox)
+            }
             Line::Slider(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Slider),
             Line::SegmentedSelect(i) => {
                 remap_selectable(*i, &scoped_selectables, selectables, Line::SegmentedSelect)
+            }
+            Line::RadioGroup(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::RadioGroup)
+            }
+            Line::Tabs(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Tabs),
+            Line::Select(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Select),
+            Line::Textarea(i, row) => {
+                let global_index = *textarea_remap.entry(*i).or_insert_with(|| {
+                    let global_index = selectables.len();
+                    selectables.push(scoped_selectables[*i].clone());
+                    global_index
+                });
+                Line::Textarea(global_index, *row)
             }
             other => other.clone(),
         };
@@ -1733,7 +2097,7 @@ pub(crate) fn custom_node_plain_text(type_name: &str, props: &serde_json::Value)
 mod tests {
     use super::*;
     use mikui_core::components::{
-        Badge, BadgeVariant, Button, MenuList, Mikui, Text, TextField, View,
+        Badge, BadgeVariant, Button, MenuList, Mikui, Separator, Text, TextField, View,
     };
     use mikui_core::headless::TextVariant;
     use std::cell::Cell;
@@ -2160,6 +2524,96 @@ mod tests {
     }
 
     #[test]
+    fn label_renders_as_a_muted_line_through_the_existing_text_variant_path() {
+        // #581: `Label` is a thin `TextVariant::Label` wrapper (see that
+        // component's own doc) — console already maps this variant to
+        // `Line::Muted` via the plain `NodeKind::Text` arm above, so no
+        // new console code was needed. This proves the full
+        // `mikui_core::components::Label` → console path end-to-end,
+        // not just the internal variant match.
+        let app = Mikui::new().child(mikui_core::components::Label::new("Email"));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert!(selectables.is_empty());
+        assert_eq!(layout, vec![Line::Muted("Email".to_string()), Line::Spacer]);
+    }
+
+    #[test]
+    fn walk_tree_produces_a_separator_line_with_no_selectable() {
+        // #581: a separator is non-interactive, mirroring badge's own
+        // "stub, no Selectable" shape above.
+        let app = Mikui::new().child(Separator::new());
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert!(selectables.is_empty());
+        assert_eq!(layout, vec![Line::Separator]);
+    }
+
+    #[test]
+    fn walk_children_skips_a_node_with_the_bare_hidden_class() {
+        // #581 fix: console previously ignored the `hidden` utility class
+        // entirely — a pre-existing gap, not a #580 regression — which
+        // `Tabs`' own panel-switching now relies on. A bare `hidden` (no
+        // `sm:`/`md:` override) must be skipped at every width, including
+        // the `f32::INFINITY` probe `walk_children` itself uses.
+        let app = Mikui::new()
+            .child(Text::new("visible"))
+            .child(Text::new("gone").class("hidden"));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            layout,
+            vec![Line::Body("visible".to_string()), Line::Spacer]
+        );
+    }
+
+    #[test]
+    fn walk_children_does_not_skip_a_responsively_hidden_node() {
+        // `hidden sm:block` is hidden only *below* the `sm:` breakpoint —
+        // at `f32::INFINITY` the `sm:` override applies, so this node must
+        // stay visible (unlike the bare-`hidden` case above).
+        let app = Mikui::new().child(Text::new("still here").class("hidden sm:block"));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            layout,
+            vec![Line::Body("still here".to_string()), Line::Spacer]
+        );
+    }
+
+    #[test]
     fn badge_with_an_unrecognized_variant_falls_back_to_default() {
         // Mirrors `mikui_wgpu::bridge::builtins::badge_variant`'s own
         // fallback for a malformed/legacy prop value.
@@ -2213,6 +2667,45 @@ mod tests {
         );
 
         let node = app.tree().get(toggle.node);
+        assert!(
+            node.is_some(),
+            "the carried NodeId must resolve in the tree"
+        );
+    }
+
+    #[test]
+    fn walk_tree_produces_a_checkbox_selectable_carrying_its_node_id() {
+        // #581: like `Toggle`, a `Checkbox` carries its live `NodeId` (so
+        // `activate_selected`'s special case can write back to it) and
+        // never has a precomputed action to fire.
+        use mikui_core::components::Checkbox;
+
+        let app = Mikui::new().child(Checkbox::new().checked(true).indeterminate(false));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::Checkbox(0)]));
+        let Selectable::Checkbox(checkbox) = &selectables[0] else {
+            panic!("expected a Checkbox selectable")
+        };
+        assert!(checkbox.checked);
+        assert!(!checkbox.indeterminate);
+        assert!(!checkbox.disabled);
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a Checkbox never has a precomputed action to fire"
+        );
+
+        let node = app.tree().get(checkbox.node);
         assert!(
             node.is_some(),
             "the carried NodeId must resolve in the tree"
@@ -2302,6 +2795,165 @@ mod tests {
     }
 
     #[test]
+    fn walk_tree_produces_a_radio_group_selectable_carrying_its_node_id() {
+        use mikui_core::components::RadioGroup;
+
+        let app = Mikui::new().child(
+            RadioGroup::new()
+                .option("Small")
+                .option("Medium")
+                .option("Large")
+                .selected(1),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::RadioGroup(0)]));
+        let Selectable::RadioGroup(group) = &selectables[0] else {
+            panic!("expected a RadioGroup selectable")
+        };
+        assert_eq!(group.options, vec!["Small", "Medium", "Large"]);
+        assert_eq!(group.selected, Some(1));
+        assert!(!group.disabled);
+        assert_eq!(
+            selectables[0].label(),
+            "Medium",
+            "label() reports the selected option"
+        );
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a RadioGroup never has a precomputed action to fire"
+        );
+        assert!(app.tree().get(group.node).is_some());
+    }
+
+    #[test]
+    fn walk_tree_produces_a_tabs_selectable_and_skips_the_hidden_panel() {
+        use mikui_core::components::Tabs;
+        use mikui_core::prelude::{Text, View};
+
+        let app = Mikui::new().child(
+            Tabs::new()
+                .tab("Account", View::new().child(Text::new("account content")))
+                .tab("Password", View::new().child(Text::new("password content")))
+                .selected(1),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            1,
+            "only the tabs bar is selectable, not its panels' own content"
+        );
+        assert!(
+            matches!(
+                layout.as_slice(),
+                [Line::Tabs(0), Line::Body(_), Line::Spacer]
+            ),
+            "layout was {layout:?}, must show only the visible panel's content, \
+             not the hidden one's"
+        );
+        let Selectable::Tabs(tabs) = &selectables[0] else {
+            panic!("expected a Tabs selectable")
+        };
+        assert_eq!(tabs.labels, vec!["Account", "Password"]);
+        assert_eq!(tabs.selected, 1);
+        assert!(!tabs.disabled);
+        assert_eq!(
+            selectables[0].label(),
+            "Password",
+            "label() reports the selected tab"
+        );
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a Tabs bar never has a precomputed action to fire"
+        );
+        assert!(app.tree().get(tabs.node).is_some());
+    }
+
+    #[test]
+    fn walk_tree_produces_a_select_selectable_that_cycles_directly() {
+        use mikui_core::components::Select;
+
+        let app = Mikui::new().child(
+            Select::new()
+                .option("Light")
+                .option("Dark")
+                .option("System")
+                .selected(1),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::Select(0)]));
+        let Selectable::Select(select) = &selectables[0] else {
+            panic!("expected a Select selectable")
+        };
+        assert_eq!(select.options, vec!["Light", "Dark", "System"]);
+        assert_eq!(select.selected, 1);
+        assert!(!select.disabled);
+        assert_eq!(selectables[0].label(), "Dark");
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a Select row never has a precomputed action to fire"
+        );
+        assert!(app.tree().get(select.node).is_some());
+    }
+
+    #[test]
+    fn walk_tree_produces_a_radio_group_selectable_with_no_selection() {
+        use mikui_core::components::RadioGroup;
+
+        let app = Mikui::new().child(RadioGroup::new().option("A").option("B"));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        let Selectable::RadioGroup(group) = &selectables[0] else {
+            panic!("expected a RadioGroup selectable")
+        };
+        assert_eq!(group.selected, None);
+        assert_eq!(
+            selectables[0].label(),
+            "",
+            "label() reports empty when nothing is selected"
+        );
+    }
+
+    #[test]
     fn text_variant_drives_line_style() {
         let app = Mikui::new().child(
             View::new()
@@ -2383,8 +3035,13 @@ mod tests {
                 Selectable::Button(_) => panic!("expected only menu items"),
                 Selectable::TextField(_) => panic!("expected only menu items"),
                 Selectable::Toggle(_) => panic!("expected only menu items"),
+                Selectable::Checkbox(_) => panic!("expected only menu items"),
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
+                Selectable::RadioGroup(_) => panic!("expected only menu items"),
+                Selectable::Tabs(_) => panic!("expected only menu items"),
+                Selectable::Select(_) => panic!("expected only menu items"),
+                Selectable::Textarea(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(menu_items[0].label, "New Game");
@@ -2420,8 +3077,13 @@ mod tests {
                 Selectable::Button(_) => panic!("expected only menu items"),
                 Selectable::TextField(_) => panic!("expected only menu items"),
                 Selectable::Toggle(_) => panic!("expected only menu items"),
+                Selectable::Checkbox(_) => panic!("expected only menu items"),
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
+                Selectable::RadioGroup(_) => panic!("expected only menu items"),
+                Selectable::Tabs(_) => panic!("expected only menu items"),
+                Selectable::Select(_) => panic!("expected only menu items"),
+                Selectable::Textarea(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);
@@ -4032,6 +4694,55 @@ mod tests {
         );
     }
 
+    /// Same collision class `scroll_area_toggle_does_not_collide_with_an_
+    /// outside_controls_index` guards against (#581: `push_scroll_area_
+    /// lines`'s remap `match` must also carry a `Line::Checkbox` arm).
+    #[test]
+    fn scroll_area_checkbox_does_not_collide_with_an_outside_controls_index() {
+        use mikui_core::components::Checkbox;
+
+        let app = Mikui::new()
+            .child(Checkbox::new().checked(true))
+            .child(mikui_core::components::ScrollArea::new().child(Checkbox::new().checked(false)));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            2,
+            "both the outside and the inside checkbox must get their own \
+             real, global selectable"
+        );
+        let checkbox_lines: Vec<usize> = layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::Checkbox(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(checkbox_lines.len(), 2);
+        assert_ne!(
+            checkbox_lines[0], checkbox_lines[1],
+            "the inside checkbox must not collide with the outside checkbox's index"
+        );
+
+        let Selectable::Checkbox(outside) = &selectables[checkbox_lines[0]] else {
+            panic!("expected the outside row to be a Checkbox selectable")
+        };
+        let Selectable::Checkbox(inside) = &selectables[checkbox_lines[1]] else {
+            panic!("expected the inside row to be a Checkbox selectable")
+        };
+        assert!(outside.checked);
+        assert!(!inside.checked);
+    }
+
     /// Same collision `scroll_area_toggle_does_not_collide_with_an_
     /// outside_controls_index` guards against, for `Slider` and
     /// `SegmentedSelect` — `push_scroll_area_lines`'s remap `match` needs
@@ -4106,5 +4817,199 @@ mod tests {
         };
         assert_eq!(select.options, vec!["A", "B"]);
         assert_eq!(select.selected, 1);
+    }
+
+    #[test]
+    fn walk_children_builds_one_textarea_selectable_with_one_line_per_row() {
+        use mikui_core::components::Textarea;
+
+        let app = Mikui::new().child(Textarea::new("abc").rows(3).placeholder("Type here"));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            1,
+            "a multi-row Textarea must still be exactly one Selectable"
+        );
+        let Selectable::Textarea(field) = &selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        assert_eq!(field.value, "abc");
+        assert_eq!(field.caret, "abc".len());
+        assert_eq!(field.rows, 3);
+        assert_eq!(field.placeholder, "Type here");
+        assert!(!field.disabled);
+
+        let rows: Vec<(usize, u32)> = layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::Textarea(index, row) => Some((*index, *row)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![(0, 0), (0, 1), (0, 2)],
+            "exactly `rows` lines, all sharing the same selectable index, in order"
+        );
+    }
+
+    /// Same collision `scroll_area_checkbox_does_not_collide_with_an_
+    /// outside_controls_index` guards against, for `Textarea` — plus the
+    /// extra invariant that a multi-row `Textarea`'s remap must not split
+    /// its own rows into separate selectables (see `Line::Textarea`'s own
+    /// doc and `push_scroll_area_lines`'s `textarea_remap` cache).
+    #[test]
+    fn scroll_area_textarea_does_not_collide_with_an_outside_controls_index() {
+        use mikui_core::components::Textarea;
+
+        let app = Mikui::new().child(Textarea::new("outside").rows(2)).child(
+            mikui_core::components::ScrollArea::new().child(Textarea::new("inside").rows(2)),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            2,
+            "both the outside and the inside textarea must get their own \
+             real, global selectable — the inside one's rows must not \
+             fragment into more than one"
+        );
+        let textarea_lines: Vec<usize> = layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::Textarea(i, _) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            textarea_lines,
+            vec![0, 0, 1, 1],
+            "2 rows per textarea, each pair sharing one index"
+        );
+
+        let Selectable::Textarea(outside) = &selectables[0] else {
+            panic!("expected the outside row to be a Textarea selectable")
+        };
+        let Selectable::Textarea(inside) = &selectables[1] else {
+            panic!("expected the inside row to be a Textarea selectable")
+        };
+        assert_eq!(outside.value, "outside");
+        assert_eq!(inside.value, "inside");
+    }
+
+    /// Same collision `scroll_area_checkbox_does_not_collide_with_an_
+    /// outside_controls_index` guards against, for `Tabs` and `Select`
+    /// (review follow-up: `push_scroll_area_lines`'s remap `match` was
+    /// missing both arms, so either variant inside a `ScrollArea` fell
+    /// through to `other => other.clone()`, kept its scoped-local index
+    /// as if already global, and either resolved to the wrong
+    /// `Selectable` or panicked once that index ran past `selectables`'s
+    /// real length).
+    #[test]
+    fn scroll_area_tabs_and_select_do_not_collide_with_an_outside_controls_index() {
+        use mikui_core::components::{Select, Tabs};
+        use mikui_core::prelude::{Text, View};
+
+        let app = Mikui::new()
+            .child(
+                Tabs::new()
+                    .tab("Account", View::new().child(Text::new("account")))
+                    .tab("Password", View::new().child(Text::new("password"))),
+            )
+            .child(
+                mikui_core::components::ScrollArea::new()
+                    .child(
+                        Tabs::new()
+                            .tab("General", View::new().child(Text::new("general")))
+                            .tab("Advanced", View::new().child(Text::new("advanced")))
+                            .selected(1),
+                    )
+                    .child(
+                        Select::new()
+                            .option("Light")
+                            .option("Dark")
+                            .option("System")
+                            .selected(2),
+                    ),
+            );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            3,
+            "the outside tabs bar plus both inside controls must each get \
+             their own real, global selectable"
+        );
+        let tabs_lines: Vec<usize> = layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::Tabs(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            tabs_lines.len(),
+            2,
+            "both tabs bars must have a Line::Tabs row"
+        );
+        assert_ne!(
+            tabs_lines[0], tabs_lines[1],
+            "the inside tabs bar must not collide with the outside one's index"
+        );
+        let Selectable::Tabs(outside) = &selectables[tabs_lines[0]] else {
+            panic!("expected the outside row to be a Tabs selectable")
+        };
+        let Selectable::Tabs(inside) = &selectables[tabs_lines[1]] else {
+            panic!("expected the inside row to be a Tabs selectable")
+        };
+        assert_eq!(outside.labels, vec!["Account", "Password"]);
+        assert_eq!(outside.selected, 0);
+        assert_eq!(inside.labels, vec!["General", "Advanced"]);
+        assert_eq!(
+            inside.selected, 1,
+            "the inside tabs bar's own selection, independent of the outside one"
+        );
+
+        let select_line = layout
+            .iter()
+            .find_map(|l| match l {
+                Line::Select(i) => Some(*i),
+                _ => None,
+            })
+            .expect("the inside Select must have a Line::Select row");
+        assert!(
+            selectables.get(select_line).is_some(),
+            "a remapped Select's global index must resolve in selectables"
+        );
+        let Selectable::Select(select) = &selectables[select_line] else {
+            panic!("expected a Select selectable")
+        };
+        assert_eq!(select.options, vec!["Light", "Dark", "System"]);
+        assert_eq!(select.selected, 2);
     }
 }

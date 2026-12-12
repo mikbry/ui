@@ -261,11 +261,16 @@ mod tests {
     /// the exact function `main` calls) must carry `shadcn-parity`'s own
     /// canonical `canvas_root()` fixture (Card, then the Button row, then
     /// the Input row, then the ScrollArea, then the #580 Badge/Toggle/
-    /// Slider/Toggle-Group rows, then #271's menu triggers and #274's
-    /// Table, in that order) inside `showcase_root()`'s `ScrollArea`
-    /// wrapper. The fixture lowers into a backend-free
-    /// `mikui_core::components::Mikui` tree so the default `--workspace`
-    /// test leg can verify it without a GPU or display server.
+    /// Slider/Toggle-Group rows, the #271 menu triggers, the #274 Table, and the #581 rows,
+    /// in that order) inside `showcase_root()`'s `ScrollArea` wrapper, not a
+    /// separate, independently maintained component list — the whole
+    /// point of this crate's switch away from
+    /// `showcase-common::create_showcase_ui` (see this file's own module
+    /// doc). Lowers into a backend-free `mikui_core::components::Mikui`
+    /// tree, same pattern `examples/showcase-common`'s and
+    /// `examples/shadcn-parity`'s own tests already use, so this runs
+    /// under the default `--workspace` test leg with no GPU/display
+    /// server required.
     #[test]
     fn renders_shadcn_paritys_canonical_fixture_in_order() {
         let app = CoreMikui::new().child(showcase_root());
@@ -279,10 +284,8 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            10,
-            "canvas_root's own card + button row + input row + scroll area \
-             + #580's badge/toggle/slider/toggle-group rows + #271's menu triggers \
-             + #274's table"
+            17,
+            "canvas_root includes the #580, #271, #274, and #581 rows"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -380,5 +383,55 @@ mod tests {
             3,
             "header + body + footer TableSections"
         );
+
+        // #581: Checkbox/RadioGroup/Separator/Textarea each lower through
+        // `NodeKind::Custom` the same way; `Label` does not (see
+        // `mikui_core::components::Label`'s own doc) — it reuses
+        // `NodeKind::Text` with `TextVariant::Label` instead, so it gets
+        // its own assertion below rather than going through
+        // `assert_custom_row`.
+        assert_custom_row(10, 4, "checkbox", "checkbox");
+        assert_custom_row(11, 2, "radio_group", "radio-group");
+        assert_custom_row(12, 1, "separator", "separator");
+
+        let label_row = app.tree().get(wrapper.children[13]).unwrap();
+        assert_eq!(label_row.children.len(), 2, "label row length");
+        for &id in &label_row.children {
+            let node = app.tree().get(id).unwrap();
+            let NodeKind::Text(text) = &node.kind else {
+                panic!("every label-row child must be a NodeKind::Text node")
+            };
+            assert_eq!(
+                text.variant,
+                mikui_runtime::TextVariant::Label,
+                "every label-row child must use TextVariant::Label"
+            );
+        }
+
+        assert_custom_row(14, 3, "textarea", "textarea");
+
+        // #581: `Tabs` lowers to a `View` wrapper (containing a Custom
+        // "tabs" bar as its first child, then one panel `View` per tab)
+        // rather than a bare `Custom` node directly (see
+        // `mikui_core::components::Tabs`' own doc) — so unlike every
+        // row above, this one can't go through `assert_custom_row`;
+        // each of its own two children is itself a wrapper `View` whose
+        // first child is the real "tabs" bar.
+        let tabs_row = app.tree().get(wrapper.children[15]).unwrap();
+        assert_eq!(tabs_row.children.len(), 2, "tabs row length");
+        for &id in &tabs_row.children {
+            let tabs_wrapper = app.tree().get(id).unwrap();
+            assert!(
+                matches!(tabs_wrapper.kind, NodeKind::View(_)),
+                "every tabs-row child must be Tabs' own View wrapper"
+            );
+            let bar = app.tree().get(tabs_wrapper.children[0]).unwrap();
+            let NodeKind::Custom { type_name, .. } = &bar.kind else {
+                panic!("the wrapper's first child must be the \"tabs\" bar")
+            };
+            assert_eq!(type_name, "tabs");
+        }
+
+        assert_custom_row(16, 2, "select", "select");
     }
 }
