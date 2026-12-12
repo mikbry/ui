@@ -437,3 +437,13 @@ The separate [`worker-ingress.html`](worker-ingress.html) proves real Web
 Worker delivery through an owner-thread latest-value queue into a mounted
 Rust tree and its plain-text DOM output. See [the contract, lifecycle and
 trusted browser checks](WORKER-INGRESS.md) for reproduction and limits.
+
+
+## Opt-in canvas worker ingress (#272)
+
+[`worker-canvas.html`](worker-canvas.html) independently reuses the DOM
+Worker bridge and shared Rust owner-thread reducer with a consumer-owned
+WebGPU mount. Build the separate `worker-webgpu` feature and run
+`check-worker-canvas.mjs` for real idle-to-wake draw/pixel, two-mount,
+teardown, stale-handle and drain/re-arm coverage, including the no-drain
+negative control. See [the recipe and reproduction](WORKER-CANVAS.md).
