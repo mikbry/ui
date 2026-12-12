@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Calendar #583</title>
+<style>
+body { font: 16px system-ui; padding: 24px; }
+section { width: 380px; margin: 16px 0; }
+button { padding: 8px; margin: 2px; }
+table { width: 100%; table-layout: fixed; }
+caption { padding: 12px; font-weight: bold; }
+td { height: 44px; text-align: center; }
+.calendar-day { width: 40px; }
+[aria-pressed=true] { background: #222; color: white; }
+[aria-disabled=true] { opacity: .5; }
+:focus-visible { outline: 3px solid #006bb3; outline-offset: 2px; }
+</style>
+<button id="before">Before calendar</button><div id="calendar"></div><button id="after">After calendar</button>
+<script type="module">import init, * as recipe from '/pkg/calendar_dom.js'; await init(); window.recipe = recipe;</script>
+</html>
