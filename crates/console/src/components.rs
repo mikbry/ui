@@ -1469,6 +1469,13 @@ fn walk_children(
             NodeKind::Custom { type_name, props } if type_name == "badge" => {
                 push_badge_line(props, layout, opacity);
             }
+            NodeKind::Custom { type_name, props } if type_name == "tooltip" => {
+                if mikui_core::components::tooltip::visible(props) {
+                    layout.push(row_style.apply(Line::Muted(
+                        mikui_core::components::tooltip::content(props).to_owned(),
+                    )));
+                }
+            }
             NodeKind::Custom { type_name, .. } if type_name == "separator" => {
                 layout.push(dim_if_transparent(Line::Separator, opacity));
             }

@@ -15,6 +15,7 @@ pub mod text;
 pub mod text_edit;
 pub mod textarea;
 pub mod toggle;
+pub mod tooltip;
 pub mod traits;
 
 pub use accordion::*;
@@ -34,4 +35,5 @@ pub use text::*;
 pub use text_edit::*;
 pub use textarea::*;
 pub use toggle::*;
+pub use tooltip::*;
 pub use traits::*;
