@@ -241,7 +241,7 @@ fn set_disclosure_content_open(tree: &mut AppTree, content_id: NodeId, open: boo
 
 /// Native/console/canvas/web entry point for every disclosure trigger
 /// press (#582 round 4). Reads `id`'s whole sibling group under its
-/// wrapper, applies [`next_open`], writes every changed sibling's `open`
+/// wrapper, applies `next_open`, writes every changed sibling's `open`
 /// prop plus its content `View`'s `"hidden"` class, and returns the
 /// pressed trigger's own pre-registered `on_toggle` action for the caller
 /// to fire right after (same two-step contract [`super::toggle::activate`]

@@ -76,7 +76,7 @@ impl Collapsible {
 
     /// Fires when the trigger is pressed, regardless of direction — the
     /// caller reads its own external `open` flag (which it owns) to
-    /// decide the new value, same contract [`Button::on_press`] has.
+    /// decide the new value, same contract `Button::on_press` has.
     pub fn on_toggle<F>(mut self, handler: F) -> Self
     where
         F: Fn() + 'static,
