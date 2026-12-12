@@ -484,6 +484,7 @@ enum LaneDraw {
         mask: ClipMask,
         shadow: Option<Box<LaneDraw>>,
         transform: Option<Affine2>,
+        coverage_scale_y: Option<f32>,
     },
     #[cfg(feature = "slug")]
     Slug(PreparedSlug, ActiveClip, wgpu::BindGroup),
@@ -1580,8 +1581,10 @@ impl Renderer {
                     let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
                     let active_transform = transform_stack.last();
                     for primitive in &primitives[range] {
-                        let (backdrop, shadow, transform) = match primitive {
-                            crate::types::Primitive::Backdrop(backdrop) => (backdrop, None, None),
+                        let (backdrop, shadow, transform, coverage_scale_y) = match primitive {
+                            crate::types::Primitive::Backdrop(backdrop) => {
+                                (backdrop, None, None, None)
+                            }
                             crate::types::Primitive::BackdropWithShadow { backdrop, shadow } => {
                                 let vertices = shadow_vertices(
                                     shadow,
@@ -1603,7 +1606,12 @@ impl Renderer {
                                             ),
                                         })
                                     });
-                                (backdrop, draw, active_transform.map(|t| t.affine))
+                                (
+                                    backdrop,
+                                    draw,
+                                    active_transform.map(|t| t.affine),
+                                    Some(device_pixel_ratio_y),
+                                )
                             }
                             _ => unreachable!("only backdrop primitives use the backdrop lane"),
                         };
@@ -1613,6 +1621,7 @@ impl Renderer {
                             mask: mask.clone(),
                             shadow,
                             transform,
+                            coverage_scale_y,
                         });
                     }
                 }
@@ -1753,6 +1762,7 @@ impl Renderer {
                     mask,
                     shadow,
                     transform,
+                    coverage_scale_y,
                 } = draw
                 else {
                     continue;
@@ -1786,6 +1796,7 @@ impl Renderer {
                         backdrop,
                         *transform,
                         device_pixel_ratio,
+                        *coverage_scale_y,
                         scissor,
                         &self.clip_mask_bind_group(mask, device_pixel_ratio, device_pixel_ratio_y),
                         |encoder| {

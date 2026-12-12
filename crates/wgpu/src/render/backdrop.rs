@@ -332,7 +332,8 @@ impl BackdropBlur {
     /// ratio (ADR 0006 §"Viewport units contract") — `backdrop.blur_radius`
     /// is authored in logical px like every other geometry value in the
     /// scene, so it scales with DPI here, at draw time, the same way a
-    /// `Stroke` or corner radius does.
+    /// `Stroke` or corner radius does. Exterior-halo backdrops supply
+    /// `coverage_scale_y` to project their logical coverage per axis.
     ///
     /// See [`BackdropCompositeTarget`] for what each of its three fields
     /// must be and why; see the module docs' "Compositing back into the
@@ -369,6 +370,7 @@ impl BackdropBlur {
         backdrop: &Backdrop,
         transform: Option<Affine2>,
         device_pixel_ratio: f32,
+        coverage_scale_y: Option<f32>,
         scissor: (u32, u32, u32, u32),
         clip_mask_bind_group: &wgpu::BindGroup,
         draw_underlay: impl FnOnce(&mut wgpu::CommandEncoder),
@@ -444,6 +446,7 @@ impl BackdropBlur {
             backdrop,
             transform,
             device_pixel_ratio,
+            coverage_scale_y,
             self.width as f32,
             self.height as f32,
         );
@@ -546,13 +549,14 @@ fn create_scratch_view(
 /// `backdrop.rect`/`corner_radii` are authored in **logical** px (ADR 0006
 /// §"Viewport units contract"), like every other geometry value in the
 /// scene, while `width`/`height` are the target's **physical**-pixel size —
-/// so the rect and radii are scaled by `device_pixel_ratio` before building
-/// the boundary. The affine maps each point of that boundary and its fan
-/// center before projection and screen-space UV calculation.
+/// legacy backdrops build the boundary in physical pixels using the scalar
+/// ratio. Exterior-halo backdrops build and transform the boundary in logical
+/// pixels, then apply both target ratios to match the halo and clip.
 fn composite_vertices(
     backdrop: &Backdrop,
     transform: Option<Affine2>,
     device_pixel_ratio: f32,
+    coverage_scale_y: Option<f32>,
     width: f32,
     height: f32,
 ) -> Vec<CompositeVertex> {
@@ -562,18 +566,25 @@ fn composite_vertices(
     let width = width.max(1.0);
     let height = height.max(1.0);
     let dpr = device_pixel_ratio.max(f32::EPSILON);
+    let (boundary_scale, pixel_scale) = match coverage_scale_y {
+        Some(scale_y) => (1.0, [dpr, scale_y.max(f32::EPSILON)]),
+        None => (dpr, [1.0, 1.0]),
+    };
     let rect = Rect::new(
-        Point::new(backdrop.rect.origin.x * dpr, backdrop.rect.origin.y * dpr),
+        Point::new(
+            backdrop.rect.origin.x * boundary_scale,
+            backdrop.rect.origin.y * boundary_scale,
+        ),
         Size::new(
-            backdrop.rect.size.width * dpr,
-            backdrop.rect.size.height * dpr,
+            backdrop.rect.size.width * boundary_scale,
+            backdrop.rect.size.height * boundary_scale,
         ),
     );
     let corner_radii = CornerRadii {
-        top_left: backdrop.corner_radii.top_left * dpr,
-        top_right: backdrop.corner_radii.top_right * dpr,
-        bottom_right: backdrop.corner_radii.bottom_right * dpr,
-        bottom_left: backdrop.corner_radii.bottom_left * dpr,
+        top_left: backdrop.corner_radii.top_left * boundary_scale,
+        top_right: backdrop.corner_radii.top_right * boundary_scale,
+        bottom_right: backdrop.corner_radii.bottom_right * boundary_scale,
+        bottom_left: backdrop.corner_radii.bottom_left * boundary_scale,
     };
     let radii = clamp_corner_radii(rect, corner_radii);
     let boundary = rounded_rect_boundary(rect, radii, CORNER_ARC_SEGMENTS);
@@ -584,16 +595,15 @@ fn composite_vertices(
         rect.origin.x + rect.size.width * 0.5,
         rect.origin.y + rect.size.height * 0.5,
     );
-    // The points are already in physical pixels, so convert the affine's
-    // logical translation to physical pixels as well.
+    // Keep the affine translation in the same units as the boundary.
     let transform = transform.map(|affine| Affine2 {
-        tx: affine.tx * dpr,
-        ty: affine.ty * dpr,
+        tx: affine.tx * boundary_scale,
+        ty: affine.ty * boundary_scale,
         ..affine
     });
     let to_vertex = |point: Point| {
         let p = transform.map_or(point, |affine| affine.apply(point));
-        let uv = [p.x / width, p.y / height];
+        let uv = [p.x * pixel_scale[0] / width, p.y * pixel_scale[1] / height];
         CompositeVertex {
             position: [uv[0] * 2.0 - 1.0, 1.0 - uv[1] * 2.0, 0.0],
             uv,
@@ -638,7 +648,7 @@ mod tests {
             blur_radius: 24.0,
             tint: crate::types::Color::rgba(0.0, 0.0, 0.0, 0.4),
         };
-        assert!(composite_vertices(&backdrop, None, 1.0, 400.0, 300.0).is_empty());
+        assert!(composite_vertices(&backdrop, None, 1.0, None, 400.0, 300.0).is_empty());
     }
 
     #[test]
@@ -652,7 +662,7 @@ mod tests {
             blur_radius: 24.0,
             tint: crate::types::Color::rgba(0.0, 0.0, 0.0, 0.4),
         };
-        let vertices = composite_vertices(&backdrop, None, 1.0, 400.0, 300.0);
+        let vertices = composite_vertices(&backdrop, None, 1.0, None, 400.0, 300.0);
         assert!(!vertices.is_empty());
         for v in &vertices {
             assert!((-1.0..=1.0).contains(&v.position[0]));
@@ -691,8 +701,8 @@ mod tests {
             blur_radius: 24.0,
             tint: crate::types::Color::rgba(0.0, 0.0, 0.0, 0.4),
         };
-        let at_1x = composite_vertices(&backdrop, None, 1.0, 400.0, 300.0);
-        let at_2x = composite_vertices(&backdrop, None, 2.0, 800.0, 600.0);
+        let at_1x = composite_vertices(&backdrop, None, 1.0, None, 400.0, 300.0);
+        let at_2x = composite_vertices(&backdrop, None, 2.0, None, 800.0, 600.0);
         assert_eq!(at_1x.len(), at_2x.len());
         assert!(!at_1x.is_empty());
         for (a, b) in at_1x.iter().zip(at_2x.iter()) {
@@ -728,8 +738,8 @@ mod tests {
             ty: 15.0,
             ..Affine2::around_pivot(Point::new(0.0, 0.0), std::f32::consts::FRAC_PI_4, 2.0)
         };
-        let local = composite_vertices(&backdrop, None, 1.0, 400.0, 300.0);
-        let transformed = composite_vertices(&backdrop, Some(transform), 2.0, 800.0, 600.0);
+        let local = composite_vertices(&backdrop, None, 1.0, None, 400.0, 300.0);
+        let transformed = composite_vertices(&backdrop, Some(transform), 2.0, None, 800.0, 600.0);
         assert_eq!(local.len(), transformed.len());
         assert!(!local.is_empty());
         for (local, transformed) in local.iter().zip(&transformed) {
@@ -741,6 +751,54 @@ mod tests {
             assert!((transformed.uv[1] - v).abs() < 1e-5);
             assert!((transformed.position[0] - (2.0 * u - 1.0)).abs() < 1e-5);
             assert!((transformed.position[1] - (1.0 - 2.0 * v)).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn exterior_halo_composite_vertices_use_both_target_ratios() {
+        let backdrop = Backdrop {
+            rect: Rect::new(Point::new(35.0, 4800.0), Size::new(180.0, 340.0)),
+            corner_radii: CornerRadii::all(24.0),
+            blur_radius: 24.0,
+            tint: crate::types::Color::TRANSPARENT,
+        };
+        let logical_size = Size::new(390.0, 6000.0);
+        let target = Size::new(532.0, 8192.0);
+        let scale_x = target.width / logical_size.width;
+        let scale_y = target.height / logical_size.height;
+        let transform = Affine2::around_pivot(Point::new(125.0, 4970.0), 0.2, 0.8);
+        let local = composite_vertices(
+            &backdrop,
+            None,
+            1.0,
+            None,
+            logical_size.width,
+            logical_size.height,
+        );
+        assert!(!local.is_empty());
+        for transform in [None, Some(transform)] {
+            let vertices = composite_vertices(
+                &backdrop,
+                transform,
+                scale_x,
+                Some(scale_y),
+                target.width,
+                target.height,
+            );
+            assert_eq!(local.len(), vertices.len());
+            for (local, vertex) in local.iter().zip(&vertices) {
+                let point = Point::new(
+                    local.uv[0] * logical_size.width,
+                    local.uv[1] * logical_size.height,
+                );
+                let point = transform.map_or(point, |affine| affine.apply(point));
+                let u = point.x / logical_size.width;
+                let v = point.y / logical_size.height;
+                assert!((vertex.uv[0] - u).abs() < 1e-6);
+                assert!((vertex.uv[1] - v).abs() < 1e-6);
+                assert!((vertex.position[0] - (2.0 * u - 1.0)).abs() < 1e-6);
+                assert!((vertex.position[1] - (1.0 - 2.0 * v)).abs() < 1e-6);
+            }
         }
     }
 
@@ -884,6 +942,7 @@ mod tests {
                         backdrop,
                         coverage_transform,
                         1.0,
+                        matches!(primitive, Primitive::BackdropWithShadow { .. }).then_some(1.0),
                         (0, 0, size, size),
                         &clip_mask,
                         |encoder| {
@@ -993,6 +1052,7 @@ mod tests {
                     &backdrop,
                     None,
                     1.0,
+                    None,
                     (0, 0, size, size),
                     &clip_mask_bind_group,
                     |_| {},
@@ -1029,6 +1089,7 @@ mod tests {
                     &backdrop,
                     None,
                     1.0,
+                    None,
                     (0, 0, size, size),
                     &clip_mask_bind_group,
                     |_| {},
@@ -1158,6 +1219,7 @@ mod tests {
                     &backdrop,
                     None,
                     1.0,
+                    None,
                     (0, 0, size, size),
                     &clip_mask_bind_group,
                     |_| {},
@@ -1240,6 +1302,7 @@ mod tests {
                 &backdrop,
                 None,
                 1.0,
+                None,
                 (0, 0, size, size),
                 &clip_mask_bind_group,
                 |_| {},
@@ -1375,6 +1438,7 @@ mod tests {
                 &backdrop,
                 None,
                 1.0,
+                None,
                 (0, 0, size, size),
                 &clip_mask_bind_group,
                 |_| {},
