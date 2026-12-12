@@ -1071,15 +1071,19 @@ mod tests {
                     tokens.surface_foreground,
                 ),
             ] {
-                let app =
-                    Mikui::new().child(Button::new("Action").variant(variant).on_press(|| {}));
-                let button_id = app
-                    .tree()
-                    .nodes()
-                    .find(|node| matches!(node.kind, mikui_runtime::NodeKind::Button(_)))
-                    .expect("fixture has a Button")
-                    .id;
-                let paint = |hovered: bool, armed: bool| {
+                let paint = |class: &str, hovered: bool, armed: bool| {
+                    let app = Mikui::new().child(
+                        Button::new("Action")
+                            .variant(variant)
+                            .class(class)
+                            .on_press(|| {}),
+                    );
+                    let button_id = app
+                        .tree()
+                        .nodes()
+                        .find(|node| matches!(node.kind, mikui_runtime::NodeKind::Button(_)))
+                        .expect("fixture has a Button")
+                        .id;
                     let mut snapshot = conformance_snapshot(
                         app.tree(),
                         LayoutSize::new(800.0, 600.0),
@@ -1102,7 +1106,7 @@ mod tests {
 
                 let style = theme.button_style(map_button_variant(variant), ButtonSize::Default);
                 assert_eq!(
-                    paint(false, false),
+                    paint("", false, false),
                     (
                         Some(to_rgba(style.idle_fill)),
                         Some(to_rgba(style.idle_label))
@@ -1110,11 +1114,21 @@ mod tests {
                     "{variant:?} idle"
                 );
                 let hover = (hover_fill, hover_label);
-                assert_eq!(paint(true, false), hover, "{variant:?} hovered");
-                assert_eq!(paint(true, true), hover, "{variant:?} held over button");
+                assert_eq!(paint("", true, false), hover, "{variant:?} hovered");
+                assert_eq!(paint("", true, true), hover, "{variant:?} held over button");
+                assert_eq!(
+                    paint("active:text-foreground", true, true),
+                    (hover_fill, Some(to_rgba(tokens.surface_foreground))),
+                    "{variant:?} held over button with an active text override"
+                );
+                assert_eq!(
+                    paint("active:bg-card", true, true),
+                    (Some(to_rgba(tokens.card_fill)), hover_label),
+                    "{variant:?} held over button with an active background override"
+                );
                 let pressed = (Some(to_rgba(pressed_fill)), Some(to_rgba(pressed_label)));
                 assert_eq!(
-                    paint(false, true),
+                    paint("", false, true),
                     pressed,
                     "{variant:?} armed without hover"
                 );
