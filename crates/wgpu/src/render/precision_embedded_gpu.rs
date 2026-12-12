@@ -627,6 +627,81 @@ fn typed_fallback_and_real_layer_negative_control() {
     );
 }
 
+// Independent IEC 61966-2-1 equations: do not call the renderer's Color or
+// present helpers for the oracle. Q models each eight-bit attachment write.
+fn reference_decode(c: f64) -> f64 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn reference_encode(c: f64) -> f64 {
+    if c <= 0.0031308 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn reference_store(c: f64, format: wgpu::TextureFormat) -> u8 {
+    let encoded = if format == SRGB {
+        reference_encode(c)
+    } else {
+        c
+    };
+    (encoded.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn reference_load(byte: u8, format: wgpu::TextureFormat) -> f64 {
+    let c = f64::from(byte) / 255.0;
+    if format == SRGB {
+        reference_decode(c)
+    } else {
+        c
+    }
+}
+
+fn reference_source(c: f64, decodes: u32) -> f64 {
+    (0..decodes).fold(c, |c, _| reference_decode(c))
+}
+
+fn reference_blur(
+    formats: (wgpu::TextureFormat, wgpu::TextureFormat),
+    transfers: (u32, u32),
+    left: [f64; 3],
+    right: [f64; 3],
+    right_weight: f64,
+) -> [u8; 4] {
+    let (destination, source) = formats;
+    let (source_decodes, present_encodes) = transfers;
+    let mut rgba = [255; 4];
+    for i in 0..3 {
+        let sample = |c| {
+            reference_load(
+                reference_store(reference_source(c, source_decodes), source),
+                source,
+            )
+        };
+        let horizontal = sample(left[i]) * (1.0 - right_weight) + sample(right[i]) * right_weight;
+        let scratch = reference_load(reference_store(horizontal, destination), destination);
+        // All vertical taps at these probes see the same horizontal result.
+        let output = reference_load(reference_store(scratch, destination), destination);
+        let displayed = (0..present_encodes).fold(output, |c, _| reference_encode(c));
+        rgba[i] = reference_store(displayed, LINEAR);
+    }
+    rgba
+}
+
+fn assert_blur_pixel(actual: [u8; 4], expected: [u8; 4]) {
+    assert_eq!(actual[3], 255, "opaque blur alpha");
+    assert!(
+        max_delta(&actual, &expected) <= 2,
+        "blur transfer: {actual:?}, expected {expected:?} +/- 2"
+    );
+}
+
 #[test]
 fn actual_embedded_blur_snapshot_and_host_resolve() {
     let host = harness();
@@ -638,144 +713,257 @@ fn actual_embedded_blur_snapshot_and_host_resolve() {
         (SRGB, LINEAR),
         (SRGB, SRGB),
     ] {
-        let target = texture(device, format);
-        let source = texture(device, source_format);
-        let mut proof = TargetProof::new(device, &target, EmbeddedColorSpace::Linear).unwrap();
-        let mut snapshot_renderer =
-            EmbeddedRenderer::new(device, source_format, EmbeddedColorSpace::Linear);
-        let mut snapshot = Scene::new(Size::new(W as f32, H as f32));
-        quad(
-            &mut snapshot,
-            rect(96.0, 0.0, 96.0, H as f32),
-            Color::rgb(1.0, 1.0, 1.0),
-        );
-        let mut scene = Scene::new(snapshot.viewport);
-        // This destination-only red draw must not leak into the host snapshot.
-        quad(
-            &mut scene,
-            rect(64.0, 48.0, 64.0, 64.0),
-            Color::rgb(1.0, 0.0, 0.0),
-        );
-        scene.push_clip_rounded(rect(64.0, 48.0, 64.0, 64.0), CornerRadii::all(8.0));
-        scene.backdrop(Backdrop {
-            rect: rect(64.0, 48.0, 64.0, 64.0),
-            corner_radii: CornerRadii::all(8.0),
-            blur_radius: 8.0,
-            tint: Color::TRANSPARENT,
-        });
-        scene.pop_clip();
-        quad(
-            &mut scene,
-            rect(88.0, 72.0, 16.0, 16.0),
-            Color::rgb(0.0, 1.0, 0.0),
-        );
-        proof.validate(&target, &scene).unwrap();
-        let source_view = source.create_view(&Default::default());
-        let target_view = target.create_view(&Default::default());
-        let mut encoder = device.create_command_encoder(&Default::default());
-        clear(&mut encoder, &source_view, wgpu::Color::BLACK);
-        snapshot_renderer.render_into(
-            device,
-            host.queue(),
-            &mut encoder,
-            &source_view,
-            (W, H),
-            &snapshot,
-            &BitmapTextSystem::new(),
-        );
-        // Host-owned 4x clear resolves into the matching single-sample target.
-        // EmbeddedRenderer itself remains strictly 1x and loads that resolve.
-        let msaa = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("#464 host-owned MSAA"),
-            size: target.size(),
-            mip_level_count: 1,
-            sample_count: 4,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let msaa_view = msaa.create_view(&Default::default());
-        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &msaa_view,
-                depth_slice: None,
-                resolve_target: Some(&target_view),
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLUE),
-                    store: wgpu::StoreOp::Store,
+        // The extra controls are source-producer faults: omit the authored
+        // sRGB decode, or decode twice. Storage/sampling still use the real API.
+        let mut pairing = Vec::new();
+        for (control, source_decodes) in [
+            ("correct", 1),
+            ("missing_source_decode", 0),
+            ("double_source_decode", 2),
+        ] {
+            let target = texture(device, format);
+            let source = texture(device, source_format);
+            let mut proof = TargetProof::new(device, &target, EmbeddedColorSpace::Linear).unwrap();
+            let mut snapshot_renderer = EmbeddedRenderer::new(
+                device,
+                source_format,
+                if source_decodes == 0 {
+                    EmbeddedColorSpace::EncodedUnorm
+                } else {
+                    EmbeddedColorSpace::Linear
                 },
-            })],
-            ..Default::default()
-        }));
-        proof
-            .renderer
-            .render_into_with_backdrop(
+            );
+            let mut snapshot = Scene::new(Size::new(W as f32, H as f32));
+            quad(
+                &mut snapshot,
+                rect(96.0, 0.0, 96.0, H as f32),
+                Color::rgb(1.0, 1.0, 1.0),
+            );
+            // A wide, colored midtone step makes both transfer and linear mixing
+            // observable. Plateau probes isolate transfer; the edge tests the mix.
+            let left = [0.25, 0.5, 0.75];
+            let right = [0.75, 0.25, 0.5];
+            for (x, color) in [(0.0, left), (96.0, right)] {
+                let authored = color.map(|c| {
+                    if source_decodes == 2 {
+                        reference_decode(c)
+                    } else {
+                        c
+                    }
+                });
+                quad(
+                    &mut snapshot,
+                    rect(x, 128.0, 96.0, 64.0),
+                    Color::rgb(authored[0] as f32, authored[1] as f32, authored[2] as f32),
+                );
+            }
+            let mut scene = Scene::new(snapshot.viewport);
+            // This destination-only red draw must not leak into the host snapshot.
+            quad(
+                &mut scene,
+                rect(64.0, 48.0, 64.0, 64.0),
+                Color::rgb(1.0, 0.0, 0.0),
+            );
+            scene.push_clip_rounded(rect(64.0, 48.0, 64.0, 64.0), CornerRadii::all(8.0));
+            scene.backdrop(Backdrop {
+                rect: rect(64.0, 48.0, 64.0, 64.0),
+                corner_radii: CornerRadii::all(8.0),
+                blur_radius: 8.0,
+                tint: Color::TRANSPARENT,
+            });
+            scene.pop_clip();
+            quad(
+                &mut scene,
+                rect(88.0, 72.0, 16.0, 16.0),
+                Color::rgb(0.0, 1.0, 0.0),
+            );
+            scene.backdrop(Backdrop {
+                rect: rect(64.0, 136.0, 64.0, 40.0),
+                corner_radii: CornerRadii::all(8.0),
+                blur_radius: 8.0,
+                tint: Color::TRANSPARENT,
+            });
+            proof.validate(&target, &scene).unwrap();
+            let source_view = source.create_view(&Default::default());
+            let target_view = target.create_view(&Default::default());
+            let mut encoder = device.create_command_encoder(&Default::default());
+            clear(&mut encoder, &source_view, wgpu::Color::BLACK);
+            snapshot_renderer.render_into(
                 device,
                 host.queue(),
                 &mut encoder,
-                EmbeddedBackdropTarget {
-                    source: &source,
-                    destination: &target,
-                },
-                &scene,
+                &source_view,
+                (W, H),
+                &snapshot,
                 &BitmapTextSystem::new(),
-            )
-            .unwrap();
-        host.queue().submit([encoder.finish()]);
-        let display = present(&host, &target, false, false, false);
-        let hardware = present(&host, &target, true, false, false);
-        assert!(max_delta(&display, &hardware) <= 1);
-        assert_eq!(
-            pixel(&display, 8, 8),
-            [0, 0, 255, 255],
-            "host resolve survives Load"
-        );
-        assert_eq!(
-            pixel(&display, 96, 80),
-            [0, 255, 0, 255],
-            "later UI remains sharp"
-        );
-        let blur = pixel(&display, 96, 96);
-        assert!(
-            blur[0] > 100
-                && blur[0] < 230
-                && blur[0].abs_diff(blur[1]) <= 1
-                && blur[0].abs_diff(blur[2]) <= 1,
-            "linear blur of separate black/white snapshot, no destination red: {blur:?}"
-        );
-        assert_eq!(
-            proof.renderer.backdrop_scratch_bytes(),
-            u64::from(W * H * 4)
-        );
-        // The API rejects source/destination aliasing before touching commands.
-        let mut encoder = device.create_command_encoder(&Default::default());
-        assert_eq!(
-            proof.renderer.render_into_with_backdrop(
-                device,
-                host.queue(),
-                &mut encoder,
-                EmbeddedBackdropTarget {
-                    source: &target,
-                    destination: &target
-                },
-                &scene,
-                &BitmapTextSystem::new()
-            ),
-            Err(super::embedded::EmbeddedBackdropError::AliasedTextures)
-        );
-        let before = raw(&host, &source);
-        assert_eq!(pixel(&before, 8, 8), [0, 0, 0, 255]);
-        assert_eq!(pixel(&before, 180, 8), [255; 4]);
-        proof.renderer.release_backdrop_resources();
-        assert_eq!(proof.renderer.backdrop_scratch_bytes(), 0);
-        assert_eq!(
-            before,
-            raw(&host, &source),
-            "snapshot remains host-owned and unchanged"
-        );
-        records.push(serde_json::json!({"format":format!("{format:?}"),"source_format":format!("{source_format:?}"),"blur":blur,
+            );
+            // Host-owned 4x clear resolves into the matching single-sample target.
+            // EmbeddedRenderer itself remains strictly 1x and loads that resolve.
+            let msaa = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("#464 host-owned MSAA"),
+                size: target.size(),
+                mip_level_count: 1,
+                sample_count: 4,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let msaa_view = msaa.create_view(&Default::default());
+            drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &msaa_view,
+                    depth_slice: None,
+                    resolve_target: Some(&target_view),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLUE),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            }));
+            proof
+                .renderer
+                .render_into_with_backdrop(
+                    device,
+                    host.queue(),
+                    &mut encoder,
+                    EmbeddedBackdropTarget {
+                        source: &source,
+                        destination: &target,
+                    },
+                    &scene,
+                    &BitmapTextSystem::new(),
+                )
+                .unwrap();
+            host.queue().submit([encoder.finish()]);
+            let storage = raw(&host, &target);
+            let display = present(&host, &target, false, false, false);
+            let hardware = present(&host, &target, true, false, false);
+            assert!(max_delta(&display, &hardware) <= 1);
+            assert_eq!(
+                pixel(&display, 8, 8),
+                [0, 0, 255, 255],
+                "host resolve survives Load"
+            );
+            assert_eq!(
+                pixel(&display, 96, 80),
+                [0, 255, 0, 255],
+                "later UI remains sharp"
+            );
+            // Radius 8 at DPR 1 gives sigma 4 and nine unit-spaced taps.
+            // At x=96 the center and positive taps are on the right of the step.
+            // This is a geometric/kernel expectation, not a measured golden.
+            let tail: f64 = (1..=4)
+                .map(|i| (-0.5 * f64::from(i * i) / 16.0).exp())
+                .sum();
+            let right_weight = (1.0 + tail) / (1.0 + 2.0 * tail);
+            let formats = (format, source_format);
+            let blur = pixel(&display, 96, 96);
+            let blur_expected = reference_blur(formats, (1, 1), [0.0; 3], [1.0; 3], right_weight);
+            assert_blur_pixel(blur, blur_expected);
+            let witnesses = [(80, 152, 0.0), (96, 152, right_weight), (112, 152, 1.0)];
+            let mut midtones = Vec::new();
+            for (x, y, weight) in witnesses {
+                let actual = pixel(&display, x, y);
+                let expected = reference_blur(formats, (source_decodes, 1), left, right, weight);
+                let correct = reference_blur(formats, (1, 1), left, right, weight);
+                assert_blur_pixel(actual, expected);
+                let raw_expected = reference_blur(
+                    formats,
+                    (source_decodes, u32::from(format == SRGB)),
+                    left,
+                    right,
+                    weight,
+                );
+                let raw_actual = pixel(&storage, x, y);
+                assert_blur_pixel(raw_actual, raw_expected);
+                if source_decodes != 1 {
+                    assert!(
+                        max_delta(&actual, &correct) >= 16,
+                        "source fault must fail positive bounds"
+                    );
+                }
+                midtones.push(serde_json::json!({"xy":[x,y],"actual":actual,"expected":expected,"correct_expected":correct,"raw":raw_actual,"raw_expected":raw_expected}));
+            }
+            let mut destination_controls = Vec::new();
+            if source_decodes == 1 {
+                for (name, output_srgb, encodes) in [
+                    ("missing_destination_encode", false, 0),
+                    ("double_destination_encode", true, 2),
+                ] {
+                    let wrong = present(&host, &target, output_srgb, false, true);
+                    for (x, y, weight) in witnesses {
+                        let actual = pixel(&wrong, x, y);
+                        let expected = reference_blur(formats, (1, encodes), left, right, weight);
+                        let correct = reference_blur(formats, (1, 1), left, right, weight);
+                        assert_blur_pixel(actual, expected);
+                        assert!(
+                            max_delta(&actual, &correct) >= 16,
+                            "destination fault must fail positive bounds"
+                        );
+                        destination_controls.push(serde_json::json!({"control":name,"xy":[x,y],"actual":actual,"expected":expected}));
+                    }
+                }
+            }
+            assert_eq!(
+                proof.renderer.backdrop_scratch_bytes(),
+                u64::from(W * H * 4)
+            );
+            // The API rejects source/destination aliasing before touching commands.
+            let mut encoder = device.create_command_encoder(&Default::default());
+            assert_eq!(
+                proof.renderer.render_into_with_backdrop(
+                    device,
+                    host.queue(),
+                    &mut encoder,
+                    EmbeddedBackdropTarget {
+                        source: &target,
+                        destination: &target
+                    },
+                    &scene,
+                    &BitmapTextSystem::new()
+                ),
+                Err(super::embedded::EmbeddedBackdropError::AliasedTextures)
+            );
+            let before = raw(&host, &source);
+            assert_eq!(pixel(&before, 8, 8), [0, 0, 0, 255]);
+            assert_eq!(pixel(&before, 180, 8), [255; 4]);
+            for (x, color) in [(80, left), (112, right)] {
+                let expected = color
+                    .map(|c| reference_store(reference_source(c, source_decodes), source_format));
+                let actual = pixel(&before, x, 152);
+                assert!(
+                    max_delta(&actual[..3], &expected) <= 1,
+                    "raw source midtone: {actual:?}, expected {expected:?}"
+                );
+                assert_eq!(actual[3], 255);
+            }
+            proof.renderer.release_backdrop_resources();
+            assert_eq!(proof.renderer.backdrop_scratch_bytes(), 0);
+            assert_eq!(
+                before,
+                raw(&host, &source),
+                "snapshot remains host-owned and unchanged"
+            );
+            if let Ok(dir) = std::env::var("MIKUI_PRECISION_OUTPUT") {
+                std::fs::create_dir_all(&dir).unwrap();
+                let name = format!("blur-{format:?}-{source_format:?}-{control}");
+                for (boundary, bytes) in [
+                    ("source", &before),
+                    ("raw", &storage),
+                    ("display", &display),
+                ] {
+                    std::fs::write(format!("{dir}/{name}-{boundary}.rgba"), bytes).unwrap();
+                }
+            }
+            pairing.push(serde_json::json!({"control":control,"source_decodes":source_decodes,"blur":blur,"blur_expected":blur_expected,
+            "midtones":midtones,"source_left":pixel(&before,80,152),"source_right":pixel(&before,112,152),
+            "destination_controls":destination_controls,
             "untouched":pixel(&display,8,8),"foreground":pixel(&display,96,80),"present_view_max_delta":max_delta(&display,&hardware)}));
+        }
+        records.push(serde_json::json!({"format":format!("{format:?}"),"source_format":format!("{source_format:?}"),
+            "tolerance":2,"cases":pairing}));
     }
     eprintln!(
         "PRECISION_EMBEDDED_BLUR_JSON={}",

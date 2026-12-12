@@ -1,7 +1,7 @@
 {
-  "base": "e622e1b2c15a5776e98ea6f49ee708a723494d18",
+  "base": "d769d4b277ead1f0a16011bf8f81adc608555806",
   "validator_sha256": "75036d1bf6aa13cdfada841ad8ec8f9104c1bbe8a7ac180a08b7fd4f69104902",
-  "proof_sha256": "2ffb8dcadbdc548cf2493a9d3298c2838405a48b33fb92867311759db9018d50",
+  "proof_sha256": "606305462b67efddff5b74f8ba5281243ed02da4a21bb09fda1613c750b291ba",
   "cargo_lock_sha256": "060994daa8954995adb2d3f480b4ba02dc0e5b3928d2ecb70bc8252dcef54347",
   "environment": {
     "CARGO_BUILD_JOBS": "2",
@@ -9,7 +9,7 @@
     "CARGO_PROFILE_DEV_DEBUG": "0",
     "CARGO_PROFILE_TEST_DEBUG": "0"
   },
-  "cache_policy": "Dedicated native/WASM target; distinct Lavapipe volume. Serial builds, two compilation jobs; no debug information or incremental build. No broad cache copies.",
+  "cache_policy": "Dedicated native/WASM target; distinct Lavapipe volume. Serial builds per backend, two compilation jobs; no debug information or incremental build. No broad cache copies.",
   "initial": {
     "environment": {
       "CARGO_BUILD_JOBS": "2",
@@ -28,7 +28,7 @@
           "--check"
         ],
         "status": 0,
-        "seconds": 1.76,
+        "seconds": 1.79,
         "log": "target/precision-464/embedded/validation/000.log",
         "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       },
@@ -59,9 +59,9 @@
           "mikui-py"
         ],
         "status": 0,
-        "seconds": 133.51,
+        "seconds": 96.2,
         "log": "target/precision-464/embedded/validation/002.log",
-        "log_sha256": "dbb27f34617219ed7e6dfaff898801a539373eef68796ef7f99b7563a70fd4c8"
+        "log_sha256": "0ba88bf8a70dc75e736d8a4b03cf159c42df8e051a91c31e2fdb03eca1ce08b7"
       },
       {
         "command": [
@@ -80,9 +80,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 3.22,
+        "seconds": 2.49,
         "log": "target/precision-464/embedded/validation/003.log",
-        "log_sha256": "ae43f561de6010afcbfe73e9b732bf2d452facbe6b837f54d759e60c1dc1e8e6"
+        "log_sha256": "822f018f046e8ef285c9231145737f148bbe3d0cd06cb3b7eb1c6cc5e669308c"
       },
       {
         "command": [
@@ -104,9 +104,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 22.17,
+        "seconds": 15.98,
         "log": "target/precision-464/embedded/validation/004.log",
-        "log_sha256": "6b519de6b5f70dc0903d221497feb3bf2627f4c6ce0628276bcb2792fbd34fc8"
+        "log_sha256": "d4a2437a97399178a5ec29f4417825941c3016aee59dcd7ac49f800eeecbc2b1"
       },
       {
         "command": [
@@ -125,9 +125,9 @@
           "--no-deps"
         ],
         "status": 0,
-        "seconds": 6.7,
+        "seconds": 5.67,
         "log": "target/precision-464/embedded/validation/005.log",
-        "log_sha256": "7f5bd15d664e72c2d9f2ca08fcc7146afde4fe721236d274e8b96a0a0b16d717"
+        "log_sha256": "5065557dfea3b4613fe0c60d628ab4790820bd3e4f4c12f74791558b066d41f0"
       },
       {
         "command": [
@@ -138,9 +138,9 @@
           "console-showcase"
         ],
         "status": 0,
-        "seconds": 7.82,
+        "seconds": 4.78,
         "log": "target/precision-464/embedded/validation/006.log",
-        "log_sha256": "ce812100536b429456aff0bc39f7dd2c3029246bc7a319ba532d9f5489422e69"
+        "log_sha256": "0810d46345f31f85d9f91ef5ad629b9fb11ce689f9a14b484927cfafe48521fc"
       },
       {
         "command": [
@@ -152,9 +152,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.4,
+        "seconds": 0.23,
         "log": "target/precision-464/embedded/validation/007.log",
-        "log_sha256": "26b8313947a7162721cff71e604bbf5b4d94a607b493f53148d51ba5720bebcc"
+        "log_sha256": "fee2529a77fda589ffd0329bf8be8fb63281e9b0d70a59c64350b887ba57ae6f"
       },
       {
         "command": [
@@ -169,9 +169,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 3.67,
+        "seconds": 3.22,
         "log": "target/precision-464/embedded/validation/008.log",
-        "log_sha256": "672db76e0877ce4e5851590fee07d818fbdfa2fea0c2afc7b00c9c0029743227"
+        "log_sha256": "8fdf3b93b4ff92825692d416f57d91b9c2a313e57ccd12c563cb6f840d297a00"
       },
       {
         "command": [
@@ -182,9 +182,9 @@
           "web-showcase"
         ],
         "status": 0,
-        "seconds": 4.07,
+        "seconds": 3.49,
         "log": "target/precision-464/embedded/validation/009.log",
-        "log_sha256": "ec3a95be002233591984597ea30ffeea25fc61f517a52ccf5601d8f2d5256fd4"
+        "log_sha256": "4fa54416e68a306f2a6c85ad1a3577c93715a82ba4c66c95d08184b85530735c"
       },
       {
         "command": [
@@ -196,9 +196,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.22,
+        "seconds": 0.19,
         "log": "target/precision-464/embedded/validation/010.log",
-        "log_sha256": "4ad13967dab4bb21878fc0da50152c92593982b851a270d5ad5f369371b72577"
+        "log_sha256": "ad3492c8259a25375fde1cbed739a2178d608648e86ecbfe6492a664b7f9a613"
       },
       {
         "command": [
@@ -213,9 +213,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 3.26,
+        "seconds": 2.92,
         "log": "target/precision-464/embedded/validation/011.log",
-        "log_sha256": "3133d4a5e352bc447a7e8a53823229b3fccfa55d448cec5fa2a20e00c037ef46"
+        "log_sha256": "78715140a05587735258ed72c79da605e2b5263d5b8549ff16a314da2d492f16"
       },
       {
         "command": [
@@ -226,9 +226,9 @@
           "native-showcase"
         ],
         "status": 0,
-        "seconds": 9.06,
+        "seconds": 7.66,
         "log": "target/precision-464/embedded/validation/012.log",
-        "log_sha256": "47979aa455eb02661f8065f1e19ed5dcbf2a4f0d49710590a45d714ad3c51d74"
+        "log_sha256": "e807cf3ab14bea888d186da65a3d9db64f36953d3fe61cc3a64d15f107e877cc"
       },
       {
         "command": [
@@ -240,9 +240,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.59,
+        "seconds": 0.37,
         "log": "target/precision-464/embedded/validation/013.log",
-        "log_sha256": "c2e8b987db2e19c5316ce7e599a26660721d51be617a828db75f31dbf8539a37"
+        "log_sha256": "beb946bac05c569f270d27e2c7dc6e2013f5c66cb5031b53c1bb9c1d876d7ac1"
       },
       {
         "command": [
@@ -257,9 +257,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 8.01,
+        "seconds": 5.38,
         "log": "target/precision-464/embedded/validation/014.log",
-        "log_sha256": "202d0e735227f9163a794f25c6b79cc6fdd7b879ae6e6dbc7f9ba3b14ab59475"
+        "log_sha256": "f1d23dd668bbb5c5e21a6f53a77761f9fb98b3b5032ee5b347d1f214e366e8bc"
       },
       {
         "command": [
@@ -270,9 +270,9 @@
           "mikui-py"
         ],
         "status": 0,
-        "seconds": 12.88,
+        "seconds": 9.3,
         "log": "target/precision-464/embedded/validation/015.log",
-        "log_sha256": "3c22d2a286611a703616e9ee5eae1ba06a7b6ab306b1677bf112f3df21f5ad9c"
+        "log_sha256": "64df51cbb0795ef6786ca632e5006dacb953fb8f90c5703c466538c427610828"
       },
       {
         "command": [
@@ -284,9 +284,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.24,
+        "seconds": 0.12,
         "log": "target/precision-464/embedded/validation/016.log",
-        "log_sha256": "6942cdcbb84c6e689b3dcc4d36fbdc1754c949da22376d4b10fd93461569b4fd"
+        "log_sha256": "a55b30255b70e4e43df82d12fec42b9845aecb04f8732203a9bb359ff1d39327"
       },
       {
         "command": [
@@ -301,9 +301,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 5.22,
+        "seconds": 3.4,
         "log": "target/precision-464/embedded/validation/017.log",
-        "log_sha256": "17976a1da6bd72c99b4cad39a64f624ea3a94b43dbad1113bfae7d6c96d7707d"
+        "log_sha256": "7ecf911a6bd6d4d1d225cb63a9e41dd9fad52c252be4ac2f9aa3ef8312efd152"
       },
       {
         "command": [
@@ -315,9 +315,9 @@
           "--all-features"
         ],
         "status": 0,
-        "seconds": 4.41,
+        "seconds": 3.22,
         "log": "target/precision-464/embedded/validation/018.log",
-        "log_sha256": "517725773fa44c9d1fd56725e9ce8ef580412ce086003f1339a35a440a47c2a3"
+        "log_sha256": "bfa3a3b6005a0fe78d16915e5fda71dda85f6e5d3f67a584bec79b5621374d63"
       },
       {
         "command": [
@@ -330,9 +330,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.1,
+        "seconds": 0.08,
         "log": "target/precision-464/embedded/validation/019.log",
-        "log_sha256": "1c8dc2b6b976121e67595ed446c53dcb2f61ab7e03fb8ae405d0030e1455fb87"
+        "log_sha256": "f9958a5232091dcfeb651526e49fd1e885cf5ccb51d8bec5c548a297d13c4c92"
       },
       {
         "command": [
@@ -348,9 +348,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 1.49,
+        "seconds": 1.3,
         "log": "target/precision-464/embedded/validation/020.log",
-        "log_sha256": "bae74a60f4d24d99814789b78a97edb9970e207002098110926087cf8255655c"
+        "log_sha256": "9b870f7cd8e799617f2ea8ea18b5ed37a82778da3bd77facea2f32a2e4ecf69d"
       },
       {
         "command": [
@@ -362,9 +362,9 @@
           "--all-features"
         ],
         "status": 0,
-        "seconds": 3.97,
+        "seconds": 3.99,
         "log": "target/precision-464/embedded/validation/021.log",
-        "log_sha256": "a28a85a1b53b2984cfbe80e95deb1554da63036c79190ae5a8f57d7e13f77212"
+        "log_sha256": "818347a882c0a60458ad3440f46b0908f904e8c4ce447ecad8c80202cf0ca10e"
       },
       {
         "command": [
@@ -379,7 +379,7 @@
         "status": 0,
         "seconds": 0.08,
         "log": "target/precision-464/embedded/validation/022.log",
-        "log_sha256": "2f763cb8d21631e95f9c1a7fe508bd2e6956f45279b5c1fd855a904f4f09e947"
+        "log_sha256": "4f04be99109fd36d401b966fb59e759cd70e975f0411f401caf9d2d7be53a827"
       },
       {
         "command": [
@@ -395,9 +395,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 0.84,
+        "seconds": 0.8,
         "log": "target/precision-464/embedded/validation/023.log",
-        "log_sha256": "bcb4b9677ab5c110557d8097c58f85dc2ad92f8025ddfd3cb37b587cccd5f550"
+        "log_sha256": "8a693b8b74d4051187c5b2d41bb12b543ec09e1a9b4c2ecb6ab2c6b199343324"
       },
       {
         "command": [
@@ -409,9 +409,9 @@
           "--all-features"
         ],
         "status": 0,
-        "seconds": 8.94,
+        "seconds": 6.4,
         "log": "target/precision-464/embedded/validation/024.log",
-        "log_sha256": "aff672c02bb4b4425963218047b785cf118a85459f75c9072e0cccb70b0bd2f7"
+        "log_sha256": "9a10e017315e0d98f4496c3dab5df781b831cbcef3ee53b4bdffb244048f7066"
       },
       {
         "command": [
@@ -420,201 +420,201 @@
           "--locked",
           "-p",
           "mikui-text",
+          "--all-features",
+          "--all-targets"
+        ],
+        "status": 0,
+        "seconds": 0.08,
+        "log": "target/precision-464/embedded/validation/025.log",
+        "log_sha256": "b1e1ba30c99d37606c40704a5a4dbe31a6851ed13ba29d5de65d4f549969fd76"
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-text",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "status": 0,
+        "seconds": 0.64,
+        "log": "target/precision-464/embedded/validation/026.log",
+        "log_sha256": "da4a7a218c69171f88caf9223af0c0e067915c2cbc8053fe4e9fbeebc70f3db3"
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-web",
+          "--all-features"
+        ],
+        "status": 0,
+        "seconds": 10.04,
+        "log": "target/precision-464/embedded/validation/027.log",
+        "log_sha256": "7b616c56162261db0b544682ea9ad8ce61825eeea42f9d21672f1bd0afc59f4b"
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-web",
+          "--all-features",
+          "--all-targets"
+        ],
+        "status": 0,
+        "seconds": 0.13,
+        "log": "target/precision-464/embedded/validation/028.log",
+        "log_sha256": "d78f7badeb2ad76e21c7dd52e44748f52e2bf8ed7605088f2adb1ac64bb677fc"
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-web",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "status": 0,
+        "seconds": 1.73,
+        "log": "target/precision-464/embedded/validation/029.log",
+        "log_sha256": "2e3506d5cad41f82014ef370641172ab68914b5dfff81885fdf8916bc3640894"
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-console",
+          "--all-features"
+        ],
+        "status": 0,
+        "seconds": 4.03,
+        "log": "target/precision-464/embedded/validation/030.log",
+        "log_sha256": "c021c4b9fedddfdabd66e5a7292a6d11e97ef613186d8a75f8ab173039a5c67d"
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-console",
+          "--all-features",
+          "--all-targets"
+        ],
+        "status": 0,
+        "seconds": 0.27,
+        "log": "target/precision-464/embedded/validation/031.log",
+        "log_sha256": "0a24e7fa66617e23b99e6bab697c66a189067e5b80d7417c2632cdea261eceef"
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-console",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "status": 0,
+        "seconds": 0.62,
+        "log": "target/precision-464/embedded/validation/032.log",
+        "log_sha256": "685b0d360e37abc280c95e94de92b3d14c79134350bf1bb75768ffc8a730fecc"
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-vector2d",
+          "--all-features"
+        ],
+        "status": 0,
+        "seconds": 1.21,
+        "log": "target/precision-464/embedded/validation/033.log",
+        "log_sha256": "d5dffb55dade0e7e56274407d748eb9a684a661746404a114e2c9721c39f2b8b"
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-vector2d",
+          "--all-features",
+          "--all-targets"
+        ],
+        "status": 0,
+        "seconds": 0.07,
+        "log": "target/precision-464/embedded/validation/034.log",
+        "log_sha256": "320accc7e484a03b2a7798e34521f898aaa65f5ee3b8d44bbb6f843169d35baa"
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-vector2d",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "status": 0,
+        "seconds": 0.33,
+        "log": "target/precision-464/embedded/validation/035.log",
+        "log_sha256": "be0b84dcb743a0d84f57664bdd0e4b0734300136d73e4ce858a178003c781599"
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-vector2d-wgpu",
+          "--all-features"
+        ],
+        "status": 0,
+        "seconds": 0.85,
+        "log": "target/precision-464/embedded/validation/036.log",
+        "log_sha256": "d6f9e67bee95f402880cd35357a57ebbbf836083d06f5e3f17c3c2c64319ba37"
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-vector2d-wgpu",
           "--all-features",
           "--all-targets"
         ],
         "status": 0,
         "seconds": 0.09,
-        "log": "target/precision-464/embedded/validation/025.log",
-        "log_sha256": "a8a09805bfce0371a59554c6775b3fe3a0470cd71060eecdbbd542b3dc99f94f"
-      },
-      {
-        "command": [
-          "cargo",
-          "clippy",
-          "--locked",
-          "-p",
-          "mikui-text",
-          "--all-features",
-          "--all-targets",
-          "--",
-          "-D",
-          "warnings"
-        ],
-        "status": 0,
-        "seconds": 0.75,
-        "log": "target/precision-464/embedded/validation/026.log",
-        "log_sha256": "17f34e9ef5b544e42f3be4f9cd456f0fb82df04cc5671d7c922aa23415dcf334"
-      },
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-web",
-          "--all-features"
-        ],
-        "status": 0,
-        "seconds": 23.27,
-        "log": "target/precision-464/embedded/validation/027.log",
-        "log_sha256": "c5e58f083ff771a17d99c7c22df5f7da0bd0fbde4f8b887b46b07d92bb807f30"
-      },
-      {
-        "command": [
-          "cargo",
-          "build",
-          "--locked",
-          "-p",
-          "mikui-web",
-          "--all-features",
-          "--all-targets"
-        ],
-        "status": 0,
-        "seconds": 0.39,
-        "log": "target/precision-464/embedded/validation/028.log",
-        "log_sha256": "b906b682b68d8098472b8c38b3f55ef3fb3bc456adb243caab329e669ecc8f57"
-      },
-      {
-        "command": [
-          "cargo",
-          "clippy",
-          "--locked",
-          "-p",
-          "mikui-web",
-          "--all-features",
-          "--all-targets",
-          "--",
-          "-D",
-          "warnings"
-        ],
-        "status": 0,
-        "seconds": 6.36,
-        "log": "target/precision-464/embedded/validation/029.log",
-        "log_sha256": "9a5325d5a912520ad5d30a3f9be19be3839e5b860a845dc877502b344c47fa93"
-      },
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-console",
-          "--all-features"
-        ],
-        "status": 0,
-        "seconds": 5.18,
-        "log": "target/precision-464/embedded/validation/030.log",
-        "log_sha256": "236da90b757f9393191655f0914f59fd73a7078d30b8fe41003a14bc03cda8f1"
-      },
-      {
-        "command": [
-          "cargo",
-          "build",
-          "--locked",
-          "-p",
-          "mikui-console",
-          "--all-features",
-          "--all-targets"
-        ],
-        "status": 0,
-        "seconds": 0.46,
-        "log": "target/precision-464/embedded/validation/031.log",
-        "log_sha256": "adb35531b3c9e4f2e415255537442f2e21b4920f835791fb7c0c9a26da2ea722"
-      },
-      {
-        "command": [
-          "cargo",
-          "clippy",
-          "--locked",
-          "-p",
-          "mikui-console",
-          "--all-features",
-          "--all-targets",
-          "--",
-          "-D",
-          "warnings"
-        ],
-        "status": 0,
-        "seconds": 1.06,
-        "log": "target/precision-464/embedded/validation/032.log",
-        "log_sha256": "79668d50bc594de2948dba8f5595555928ffbad8eb52a54b6c8d730a20f14b59"
-      },
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-vector2d",
-          "--all-features"
-        ],
-        "status": 0,
-        "seconds": 1.54,
-        "log": "target/precision-464/embedded/validation/033.log",
-        "log_sha256": "f1af0aeeec2156588f7cadb44a7affdb0e11cf7f9dff6df1fb57c23357b409ac"
-      },
-      {
-        "command": [
-          "cargo",
-          "build",
-          "--locked",
-          "-p",
-          "mikui-vector2d",
-          "--all-features",
-          "--all-targets"
-        ],
-        "status": 0,
-        "seconds": 0.1,
-        "log": "target/precision-464/embedded/validation/034.log",
-        "log_sha256": "65d0eee4b10c558a8afbaaec8fd1da7b56b51375e858900b9eaf8e902d1f3c19"
-      },
-      {
-        "command": [
-          "cargo",
-          "clippy",
-          "--locked",
-          "-p",
-          "mikui-vector2d",
-          "--all-features",
-          "--all-targets",
-          "--",
-          "-D",
-          "warnings"
-        ],
-        "status": 0,
-        "seconds": 0.56,
-        "log": "target/precision-464/embedded/validation/035.log",
-        "log_sha256": "efb1f3ffbd3ee157ea34f695d204bd6d01cf0b13b33f3f8f5e325808f254709d"
-      },
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-vector2d-wgpu",
-          "--all-features"
-        ],
-        "status": 0,
-        "seconds": 1.77,
-        "log": "target/precision-464/embedded/validation/036.log",
-        "log_sha256": "cdf784c0ef699c234de7c86c375516979260de6345fad6e4534850beed33a29b"
-      },
-      {
-        "command": [
-          "cargo",
-          "build",
-          "--locked",
-          "-p",
-          "mikui-vector2d-wgpu",
-          "--all-features",
-          "--all-targets"
-        ],
-        "status": 0,
-        "seconds": 0.17,
         "log": "target/precision-464/embedded/validation/037.log",
-        "log_sha256": "1001e9b8cb2daa6ad2e13f9f9b63e426d8bd37b04c0d9741cd351007fe8e09ca"
+        "log_sha256": "8b475544afc4c64643eff00e6eec776f14731e3027a33bcacc8315f60a3be8e1"
       },
       {
         "command": [
@@ -630,9 +630,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 0.6,
+        "seconds": 0.33,
         "log": "target/precision-464/embedded/validation/038.log",
-        "log_sha256": "1bcde601fe91fe5640978223e5cb6d6df3511f1171a1a92f94f9125a3889d903"
+        "log_sha256": "193fbc1474cdf6dc874a39881496f4964a701c4bf0b746df70e80dc0b371c7b5"
       },
       {
         "command": [
@@ -646,9 +646,9 @@
           "console"
         ],
         "status": 0,
-        "seconds": 7.42,
+        "seconds": 5.29,
         "log": "target/precision-464/embedded/validation/039.log",
-        "log_sha256": "439039972a5fae9b60c1e2733967e423e0776c2410665824f21e6c56de9f3d70"
+        "log_sha256": "0c97572aae6282a46002730cf8d910c42247e36bf3beae7d6b290b8171eafa70"
       },
       {
         "command": [
@@ -663,9 +663,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.16,
+        "seconds": 0.11,
         "log": "target/precision-464/embedded/validation/040.log",
-        "log_sha256": "f39ce7352bf5cff99c7f7b7c9eed15b33ca0b780584ea7ff9eae34ce5711d35b"
+        "log_sha256": "01a65a7026bc05a59f2def9480028c7bf89a6d82afab94e9c5e67db30b515718"
       },
       {
         "command": [
@@ -683,9 +683,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 4.27,
+        "seconds": 3.12,
         "log": "target/precision-464/embedded/validation/041.log",
-        "log_sha256": "4f402b1323e14959da9e43cc5053364cced6c5693f3f687b3330d4a768a65127"
+        "log_sha256": "61a1213fe8c022d52f108a22b659689051702e7e3d1b46ee796e575d393093e1"
       },
       {
         "command": [
@@ -699,9 +699,9 @@
           "web"
         ],
         "status": 0,
-        "seconds": 2.52,
+        "seconds": 1.82,
         "log": "target/precision-464/embedded/validation/042.log",
-        "log_sha256": "12be7cb5435e528c5f3ab60869a37cd25d68aec436b2b57467d27ce56da5b6e8"
+        "log_sha256": "483dfb30594e4bd2858f905219eb6fad5300e8666497a8750e23b76c6296fa6c"
       },
       {
         "command": [
@@ -716,9 +716,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.15,
+        "seconds": 0.12,
         "log": "target/precision-464/embedded/validation/043.log",
-        "log_sha256": "e60fcf9388ac5fff967af025c5c9dbabe980b33b941ce87ab4eeb7c45a386160"
+        "log_sha256": "e1162300ab4ebd9a260ba6712d4723d073d23c2f3f5e0f3d2cfc6e1688433263"
       },
       {
         "command": [
@@ -736,9 +736,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 1.32,
+        "seconds": 0.97,
         "log": "target/precision-464/embedded/validation/044.log",
-        "log_sha256": "87ec17353dbc2f0f8f7d8125cf2356a5ac988c69f18f432fadce139f47e3171a"
+        "log_sha256": "7cc179365336f99c177d3406977d71ffee468ed420621ea491cde40514f82336"
       },
       {
         "command": [
@@ -750,9 +750,9 @@
           "--no-default-features"
         ],
         "status": 0,
-        "seconds": 2.28,
+        "seconds": 1.4,
         "log": "target/precision-464/embedded/validation/045.log",
-        "log_sha256": "7a0b39cadc629ce7cde92b37a7d217e9d1e6c19d35680359b3c69b4c741c4cd3"
+        "log_sha256": "98d12f7a410b1fe1714f7a78c674f2d61e2784d8b81bed90ee4156641f929f3f"
       },
       {
         "command": [
@@ -765,9 +765,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.1,
+        "seconds": 0.07,
         "log": "target/precision-464/embedded/validation/046.log",
-        "log_sha256": "0fa308c47c3013eb4e6c2373962182e107f7e9e8d94447bbd5d74c113e3e95ec"
+        "log_sha256": "79577a7d35e7557e294fa07bbd3a67489c194f32818f97f393cd1f7b177df747"
       },
       {
         "command": [
@@ -783,9 +783,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 0.26,
+        "seconds": 0.19,
         "log": "target/precision-464/embedded/validation/047.log",
-        "log_sha256": "860ffb6d4ed1ce5be1957d103000c6705bfb95e52d504b9dc0209fca38d28065"
+        "log_sha256": "a6fec7e2a1c7779393d53dce671610ca6afec639c97990fc9e4c914f56ac3dd4"
       },
       {
         "command": [
@@ -799,9 +799,9 @@
           "web"
         ],
         "status": 0,
-        "seconds": 2.14,
+        "seconds": 1.92,
         "log": "target/precision-464/embedded/validation/048.log",
-        "log_sha256": "ca09edba1f406e23472e7146b73c27bf958c4ee4bb2d3e5416943260aa04718f"
+        "log_sha256": "f65a39b7bdec390b4de188b6a98326d13f8aff0a50081a74a23c2818f63ec5e4"
       },
       {
         "command": [
@@ -816,9 +816,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.12,
+        "seconds": 0.09,
         "log": "target/precision-464/embedded/validation/049.log",
-        "log_sha256": "03ac7f2ef3490b74cf6222e402dccadff927be2cafb169e23d2704990827c37a"
+        "log_sha256": "b8733b160cd2ad44753e2d42e7535e4fc7fd18289209701fd9ae56809e5be5f2"
       },
       {
         "command": [
@@ -836,9 +836,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 0.79,
+        "seconds": 0.53,
         "log": "target/precision-464/embedded/validation/050.log",
-        "log_sha256": "a80907f221f9b78aaf521cfa6a0c071bf4ffc7ff0e8b0fd0e914207e973356b0"
+        "log_sha256": "eea669b067c65a9dafd245495777b1cadc618fd2ae86496626ee0c947316433a"
       },
       {
         "command": [
@@ -852,9 +852,9 @@
           "console"
         ],
         "status": 0,
-        "seconds": 2.4,
+        "seconds": 1.29,
         "log": "target/precision-464/embedded/validation/051.log",
-        "log_sha256": "9b385e6a7dc005aced14f44dea5831d8ca557c408c8b87feec9420348b471b02"
+        "log_sha256": "217884553ecb711ed55f50eb63544fb3a8b8c74d493ac11867edae7b3d77a17c"
       },
       {
         "command": [
@@ -869,9 +869,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.14,
+        "seconds": 0.08,
         "log": "target/precision-464/embedded/validation/052.log",
-        "log_sha256": "eace8cb63a95669f6ba230c0ce1fc232c3c4abdfabecf3982e94efc29a5bbd7d"
+        "log_sha256": "97883616666256176eff97d47f356e7fb838e22c8240902ea77a80fcc397ab7c"
       },
       {
         "command": [
@@ -889,9 +889,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 0.32,
+        "seconds": 0.21,
         "log": "target/precision-464/embedded/validation/053.log",
-        "log_sha256": "9559fbf5daf8e41d3add961eb1fdde8dca10c31756e4cace36a7bf5911a27d76"
+        "log_sha256": "62d4a1263081b966a0f5b27fc4077f0a656ad9f6fe0d310000391cf0e3f7daab"
       },
       {
         "command": [
@@ -905,9 +905,9 @@
           "wgpu"
         ],
         "status": 0,
-        "seconds": 3.77,
+        "seconds": 1.63,
         "log": "target/precision-464/embedded/validation/054.log",
-        "log_sha256": "b3b6dda45150e884af5d272c86382d914e50216a97614d88fc2bdb91d8c1cbca"
+        "log_sha256": "4ea158b7d17c1518b14ae55d23c0d0e662addf5591c939462bdf82d28bf737bf"
       },
       {
         "command": [
@@ -922,9 +922,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.17,
+        "seconds": 0.1,
         "log": "target/precision-464/embedded/validation/055.log",
-        "log_sha256": "bc57e1d91c13b30e88145da7add8bf6a821955c834d0fd468619ff66b53bbd27"
+        "log_sha256": "a721259eec1e9b6c70d8d40126b7cf847bf4de54a939d8a83ea191f9d73dd344"
       },
       {
         "command": [
@@ -942,9 +942,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 1.24,
+        "seconds": 0.28,
         "log": "target/precision-464/embedded/validation/056.log",
-        "log_sha256": "e78edd79c39ec667248cf662f414ca69408dfd41ffcf892e85b7181c07a03627"
+        "log_sha256": "9870218657ac54e2ba2c6e199ee10e38997759e12ec1d3cfeff247766693e2a8"
       },
       {
         "command": [
@@ -958,9 +958,9 @@
           "wgpu,slug"
         ],
         "status": 0,
-        "seconds": 3.46,
+        "seconds": 2.6,
         "log": "target/precision-464/embedded/validation/057.log",
-        "log_sha256": "18ec7d59656ec077f75e09cbe369c43aa78538cdd8dd59f3bb74ba29387c95c1"
+        "log_sha256": "5b89ccf8670dca1346c67d8aa7142045cff1931222ef0654d3c89a362bf08543"
       },
       {
         "command": [
@@ -975,9 +975,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.13,
+        "seconds": 0.1,
         "log": "target/precision-464/embedded/validation/058.log",
-        "log_sha256": "4a6912ef55c1474fc68b3b2fc94aca894ddeef077ed6187609cb3e314521c5a2"
+        "log_sha256": "4935a6fca75bf70b35f0b0b2341e0e3271929c847f53a34ecacb4fa5a662f04a"
       },
       {
         "command": [
@@ -995,9 +995,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 1.07,
+        "seconds": 0.95,
         "log": "target/precision-464/embedded/validation/059.log",
-        "log_sha256": "fcdb165e6132774d1bcadd632434a923df502aef01a185f628c7415f415268c3"
+        "log_sha256": "22f7cb07dec83e61ee03d621d128ed558b8dcc90d2eb1a2b3a057693b882042a"
       },
       {
         "command": [
@@ -1009,9 +1009,9 @@
           "--no-default-features"
         ],
         "status": 0,
-        "seconds": 38.98,
+        "seconds": 31.15,
         "log": "target/precision-464/embedded/validation/060.log",
-        "log_sha256": "c9b3445a83525f28bff35367ef28f51a835f9b3dd848d57e1790f02e59ac0bb2"
+        "log_sha256": "e7bc092feeb70b613ffe396ac994ae69c1c8b7a0db0235008802b9361e000131"
       },
       {
         "command": [
@@ -1024,9 +1024,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.21,
+        "seconds": 0.12,
         "log": "target/precision-464/embedded/validation/061.log",
-        "log_sha256": "462477d06c67323f21e8f46aeffb10c69afe18fbea79cfeb2f843dc7ab3b13a7"
+        "log_sha256": "23970eac240f4a1b14c061d7c3fad309dc41a8be83ea6c10df3df428b7bbf6a0"
       },
       {
         "command": [
@@ -1042,9 +1042,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 4.4,
+        "seconds": 2.52,
         "log": "target/precision-464/embedded/validation/062.log",
-        "log_sha256": "0238b2c497dc2ea19e4e033c334a713263b65c19fb842a2e3f3a2f3abb39c583"
+        "log_sha256": "10f3d717fbc41097e8549bc62727a4b3ded4da0f62c407282291ea0170e41fe4"
       },
       {
         "command": [
@@ -1057,9 +1057,9 @@
           "webgpu"
         ],
         "status": 0,
-        "seconds": 19.35,
+        "seconds": 9.2,
         "log": "target/precision-464/embedded/validation/063.log",
-        "log_sha256": "d9d9c8c66ecd26cdda60e33727a6bc0361601e32c5c88df292cd7d71eda76cae"
+        "log_sha256": "103b612731926532a7ac0e31f138ae395b3948ab72ab114f80209f409879c0e9"
       },
       {
         "command": [
@@ -1073,9 +1073,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.2,
+        "seconds": 0.14,
         "log": "target/precision-464/embedded/validation/064.log",
-        "log_sha256": "0f19669133cedb18127031d05f99ffdb83a9a7c0c9a77c815f675704ba34e36c"
+        "log_sha256": "5d26dcb75d45637ec3648b417c833bf68474f96cea3838a59d1ced3195e34794"
       },
       {
         "command": [
@@ -1092,9 +1092,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 1.56,
+        "seconds": 1.13,
         "log": "target/precision-464/embedded/validation/065.log",
-        "log_sha256": "86491933922ad0bf3bccfd70f283204b063ced3634b13f66bb7a571e388f66d8"
+        "log_sha256": "35d74a9d461b3fd5f54c6216bc1736ae4ecd562cb801e0f2f6933b605210cfa6"
       },
       {
         "command": [
@@ -1106,10 +1106,10 @@
           "--all-features",
           "--no-run"
         ],
-        "status": 101,
-        "seconds": 1.46,
+        "status": 0,
+        "seconds": 5.09,
         "log": "target/precision-464/embedded/validation/066.log",
-        "log_sha256": "1bb0ac32e4dbeabba173efe1d1623dd103cae5d54b154e8c683fe7229d560bac"
+        "log_sha256": "fa8a5fdb1389c4e96ca0c584c27823fb56d275140c497ac6cba2d259d6e3aaa8"
       },
       {
         "command": [
@@ -1125,10 +1125,10 @@
           "--",
           "--nocapture"
         ],
-        "status": 101,
-        "seconds": 0.51,
+        "status": 0,
+        "seconds": 5.0,
         "log": "target/precision-464/embedded/validation/067.log",
-        "log_sha256": "4725295dbdb3945d42f1c0323615846ebec00abb05223605776c1f49a992d320"
+        "log_sha256": "ed1ae603a0ad51cd6bdfc0a5f5b4276d9a7326c9e56a2d95bd73e4e7c11446c2"
       },
       {
         "command": [
@@ -1144,10 +1144,10 @@
           "--",
           "--nocapture"
         ],
-        "status": 101,
-        "seconds": 0.57,
+        "status": 0,
+        "seconds": 0.52,
         "log": "target/precision-464/embedded/validation/068.log",
-        "log_sha256": "203fd6a2a95ce612fd0d7e347798ae0266d82723401d8242cb16882bca327356"
+        "log_sha256": "aeacd17e0e4a1dba242d49a109698510ad2f2b9b1fd0dd59b2c9d933e037807a"
       },
       {
         "command": [
@@ -1163,10 +1163,10 @@
           "--",
           "--nocapture"
         ],
-        "status": 101,
-        "seconds": 0.49,
+        "status": 0,
+        "seconds": 2.59,
         "log": "target/precision-464/embedded/validation/069.log",
-        "log_sha256": "4725295dbdb3945d42f1c0323615846ebec00abb05223605776c1f49a992d320"
+        "log_sha256": "59817e591ad7c6e8156d884407c157bb8c16d7a6d27ff0b545a2947907bad49c"
       },
       {
         "command": [
@@ -1182,10 +1182,10 @@
           "--",
           "--nocapture"
         ],
-        "status": 101,
-        "seconds": 0.49,
+        "status": 0,
+        "seconds": 0.36,
         "log": "target/precision-464/embedded/validation/070.log",
-        "log_sha256": "4725295dbdb3945d42f1c0323615846ebec00abb05223605776c1f49a992d320"
+        "log_sha256": "7ef58943687571e334cc6e5b9a05af39146cb03098bf784b914b7b66d90a5f43"
       },
       {
         "command": [
@@ -1201,10 +1201,10 @@
           "--",
           "--nocapture"
         ],
-        "status": 101,
-        "seconds": 0.49,
+        "status": 0,
+        "seconds": 7.42,
         "log": "target/precision-464/embedded/validation/071.log",
-        "log_sha256": "4725295dbdb3945d42f1c0323615846ebec00abb05223605776c1f49a992d320"
+        "log_sha256": "eb9ad2ea02c90eacbdcc27803221c28b598f133da6eba7900602632c0836e647"
       },
       {
         "command": [
@@ -1221,372 +1221,10 @@
           "--",
           "--nocapture"
         ],
-        "status": 101,
-        "seconds": 0.45,
+        "status": 0,
+        "seconds": 7.89,
         "log": "target/precision-464/embedded/validation/072.log",
-        "log_sha256": "4725295dbdb3945d42f1c0323615846ebec00abb05223605776c1f49a992d320"
-      },
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-wgpu",
-          "--no-default-features",
-          "--features",
-          "gpu-tests",
-          "--lib",
-          "precision_gpu",
-          "--",
-          "--nocapture"
-        ],
-        "status": 101,
-        "seconds": 0.43,
-        "log": "target/precision-464/embedded/validation/073.log",
-        "log_sha256": "4725295dbdb3945d42f1c0323615846ebec00abb05223605776c1f49a992d320"
-      },
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-wgpu",
-          "--no-default-features",
-          "--features",
-          "gpu-tests",
-          "--lib",
-          "precision_opaque_gpu",
-          "--",
-          "--nocapture"
-        ],
-        "status": 101,
-        "seconds": 0.47,
-        "log": "target/precision-464/embedded/validation/074.log",
-        "log_sha256": "4725295dbdb3945d42f1c0323615846ebec00abb05223605776c1f49a992d320"
-      },
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-wgpu",
-          "--no-default-features",
-          "--features",
-          "gpu-tests",
-          "--lib",
-          "present_premultiply_gpu",
-          "--",
-          "--nocapture"
-        ],
-        "status": 101,
-        "seconds": 0.44,
-        "log": "target/precision-464/embedded/validation/075.log",
-        "log_sha256": "db0c909b085ac07525cfa8c56d575f82efaeba04275c443b834e365b3ab6c459"
-      },
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-wgpu",
-          "--no-default-features",
-          "--features",
-          "gpu-tests",
-          "--lib",
-          "host_glass_probe",
-          "--",
-          "--nocapture"
-        ],
-        "status": 101,
-        "seconds": 0.42,
-        "log": "target/precision-464/embedded/validation/076.log",
-        "log_sha256": "4725295dbdb3945d42f1c0323615846ebec00abb05223605776c1f49a992d320"
-      },
-      {
-        "command": [
-          "cargo",
-          "build",
-          "--locked",
-          "-p",
-          "precision-canvas",
-          "--target",
-          "wasm32-unknown-unknown"
-        ],
-        "status": 101,
-        "seconds": 0.17,
-        "log": "target/precision-464/embedded/validation/077.log",
-        "log_sha256": "c9ddc69cd6776c6eef2684542048b78301c35fb74a9a7f1f23707376adab4f64"
-      },
-      {
-        "command": [
-          "cargo",
-          "clippy",
-          "--locked",
-          "-p",
-          "precision-canvas",
-          "--target",
-          "wasm32-unknown-unknown",
-          "--",
-          "-D",
-          "warnings"
-        ],
-        "status": 101,
-        "seconds": 0.22,
-        "log": "target/precision-464/embedded/validation/078.log",
-        "log_sha256": "a5f8055b32a06e26f240b8c452d84fb0741dc73b7a0a7b6cf541dd9606591eef"
-      },
-      {
-        "command": [
-          "cargo",
-          "build",
-          "--locked",
-          "-p",
-          "mikui-web",
-          "--features",
-          "webgpu",
-          "--lib",
-          "--target",
-          "wasm32-unknown-unknown"
-        ],
-        "status": 101,
-        "seconds": 0.18,
-        "log": "target/precision-464/embedded/validation/079.log",
-        "log_sha256": "c9ddc69cd6776c6eef2684542048b78301c35fb74a9a7f1f23707376adab4f64"
-      },
-      {
-        "command": [
-          "cargo",
-          "clippy",
-          "--locked",
-          "-p",
-          "mikui-web",
-          "--features",
-          "webgpu",
-          "--lib",
-          "--target",
-          "wasm32-unknown-unknown",
-          "--",
-          "-D",
-          "warnings"
-        ],
-        "status": 101,
-        "seconds": 0.21,
-        "log": "target/precision-464/embedded/validation/080.log",
-        "log_sha256": "a5f8055b32a06e26f240b8c452d84fb0741dc73b7a0a7b6cf541dd9606591eef"
-      },
-      {
-        "command": [
-          "cargo",
-          "build",
-          "--locked",
-          "-p",
-          "mikui-wgpu",
-          "--no-default-features",
-          "--lib",
-          "--target",
-          "wasm32-unknown-unknown"
-        ],
-        "status": 101,
-        "seconds": 0.19,
-        "log": "target/precision-464/embedded/validation/081.log",
-        "log_sha256": "f5e23b7ad50cf3a4e364fd21651a0b09be7a6679bbd03ff750f0ac784b9fb526"
-      },
-      {
-        "command": [
-          "cargo",
-          "clippy",
-          "--locked",
-          "-p",
-          "mikui-wgpu",
-          "--no-default-features",
-          "--lib",
-          "--target",
-          "wasm32-unknown-unknown",
-          "--",
-          "-D",
-          "warnings"
-        ],
-        "status": 101,
-        "seconds": 0.21,
-        "log": "target/precision-464/embedded/validation/082.log",
-        "log_sha256": "6008d3c696d81c487f513829cf0348a0540da6cedb3fe1266589062a352f60be"
-      },
-      {
-        "command": [
-          "node",
-          "--test",
-          "docs/studies/precision-464/model.test.mjs",
-          "docs/studies/precision-464/adapter-evidence.test.mjs"
-        ],
-        "status": 0,
-        "seconds": 0.06,
-        "log": "target/precision-464/embedded/validation/083.log",
-        "log_sha256": "5f389e3390a6fd5226338f20b75d444fd0ae196e0d88be9906f07cb5bdeb7091"
-      },
-      {
-        "command": [
-          "cargo",
-          "clippy",
-          "--locked",
-          "-p",
-          "mikui-wgpu",
-          "--features",
-          "gpu-tests",
-          "--lib",
-          "--tests",
-          "--",
-          "-D",
-          "warnings"
-        ],
-        "status": 101,
-        "seconds": 0.88,
-        "log": "target/precision-464/embedded/validation/084.log",
-        "log_sha256": "57ce4bbada6a971bbb484ed6fe98cf65f7d1eb3183e8b6a15dc5a444b402e481"
-      }
-    ]
-  },
-  "rechecks": {
-    "environment": {
-      "CARGO_BUILD_JOBS": "2",
-      "CARGO_INCREMENTAL": "0",
-      "CARGO_PROFILE_DEV_DEBUG": "0",
-      "CARGO_PROFILE_TEST_DEBUG": "0"
-    },
-    "target": "target/embedded-native",
-    "checks": [
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-wgpu",
-          "--all-features",
-          "--no-run"
-        ],
-        "status": 0,
-        "seconds": 39.98,
-        "log": "target/precision-464/embedded/validation-rechecks/000.log",
-        "log_sha256": "77986b95ba7385cb69f1530aca71d6cc580b6d1d955fa4de82f033d5ee1c2b6c"
-      },
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-wgpu",
-          "--features",
-          "gpu-tests",
-          "--lib",
-          "precision_embedded_gpu",
-          "--",
-          "--nocapture"
-        ],
-        "status": 0,
-        "seconds": 6.26,
-        "log": "target/precision-464/embedded/validation-rechecks/001.log",
-        "log_sha256": "a82adee18972daa32e6a48f11edc4562768e88d04891aeaf0306ad4d0c745b18"
-      },
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-wgpu",
-          "--features",
-          "gpu-tests",
-          "--lib",
-          "precision_gpu",
-          "--",
-          "--nocapture"
-        ],
-        "status": 0,
-        "seconds": 1.46,
-        "log": "target/precision-464/embedded/validation-rechecks/002.log",
-        "log_sha256": "11eeb93417626ec676c7046f367ed20f748eabdb89b37c594a1831814b48ff64"
-      },
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-wgpu",
-          "--features",
-          "gpu-tests",
-          "--lib",
-          "precision_opaque_gpu",
-          "--",
-          "--nocapture"
-        ],
-        "status": 0,
-        "seconds": 3.29,
-        "log": "target/precision-464/embedded/validation-rechecks/003.log",
-        "log_sha256": "613f496f317dc38ffa2fb49d5898815e3de34071ec657173f563e5118f1e0c07"
-      },
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-wgpu",
-          "--features",
-          "gpu-tests",
-          "--lib",
-          "present_premultiply_gpu",
-          "--",
-          "--nocapture"
-        ],
-        "status": 0,
-        "seconds": 0.57,
-        "log": "target/precision-464/embedded/validation-rechecks/004.log",
-        "log_sha256": "6724c5a8138c3d1bcb7d580bc364b486c3a9a2f7cbe0a6deedff547d86f5d561"
-      },
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-wgpu",
-          "--features",
-          "gpu-tests",
-          "--lib",
-          "host_glass_probe",
-          "--",
-          "--nocapture"
-        ],
-        "status": 0,
-        "seconds": 8.68,
-        "log": "target/precision-464/embedded/validation-rechecks/005.log",
-        "log_sha256": "92123b7cfacf178dc1ca844c20100989db6f0d96e427e9a9cb3491ee59bfe30d"
-      },
-      {
-        "command": [
-          "cargo",
-          "test",
-          "--locked",
-          "-p",
-          "mikui-wgpu",
-          "--no-default-features",
-          "--features",
-          "gpu-tests",
-          "--lib",
-          "precision_embedded_gpu",
-          "--",
-          "--nocapture"
-        ],
-        "status": 0,
-        "seconds": 7.05,
-        "log": "target/precision-464/embedded/validation-rechecks/006.log",
-        "log_sha256": "5261514f9f79bba6f2a3002ddb55436c9af588c9d33bafc6976782ff5c858625"
+        "log_sha256": "ea0037cadf5b8a6ecec07dd9443acca8c34529efd4724518a5ab0f5fc36dd9e8"
       },
       {
         "command": [
@@ -1605,8 +1243,8 @@
         ],
         "status": 0,
         "seconds": 0.58,
-        "log": "target/precision-464/embedded/validation-rechecks/007.log",
-        "log_sha256": "7719c73d20bc48ff244dcda29af0795db0a1b6a8c158f6abbff3d5ff9468ca0e"
+        "log": "target/precision-464/embedded/validation/073.log",
+        "log_sha256": "4fa3e8dcf8328d45e8ce9d12debea05bf86a4133823113325ebf2d9e987b8dfa"
       },
       {
         "command": [
@@ -1624,9 +1262,9 @@
           "--nocapture"
         ],
         "status": 0,
-        "seconds": 1.69,
-        "log": "target/precision-464/embedded/validation-rechecks/008.log",
-        "log_sha256": "601359c7dad6e6d73469d036060a3bfcb5892080c436d1ec3527c2b892b6f83a"
+        "seconds": 1.59,
+        "log": "target/precision-464/embedded/validation/074.log",
+        "log_sha256": "03be8e8e5f9426b21ac83d19a6148032365f210b85e01bfe5a11ffef4a565573"
       },
       {
         "command": [
@@ -1644,9 +1282,9 @@
           "--nocapture"
         ],
         "status": 0,
-        "seconds": 0.31,
-        "log": "target/precision-464/embedded/validation-rechecks/009.log",
-        "log_sha256": "9e1d98ba01900864961751d124b1f16c84f310014e44a5c664d4e8762a51d159"
+        "seconds": 0.38,
+        "log": "target/precision-464/embedded/validation/075.log",
+        "log_sha256": "f0c2e19657f2f995bdbd9ca8c7cdcd06af157c57efc0ab08d429752401cacc6a"
       },
       {
         "command": [
@@ -1664,9 +1302,9 @@
           "--nocapture"
         ],
         "status": 0,
-        "seconds": 3.65,
-        "log": "target/precision-464/embedded/validation-rechecks/010.log",
-        "log_sha256": "a561ad6414ea0a2b0f0f7907f9184bbce3f54d98df66ad99704aec681b1f7958"
+        "seconds": 5.15,
+        "log": "target/precision-464/embedded/validation/076.log",
+        "log_sha256": "148dd49183ca5074ad7d12da5ef123a73300f4b0115fca9a47fc2b0a94e3c3ea"
       },
       {
         "command": [
@@ -1679,70 +1317,70 @@
           "wasm32-unknown-unknown"
         ],
         "status": 0,
-        "seconds": 23.03,
-        "log": "target/precision-464/embedded/validation-rechecks/011.log",
-        "log_sha256": "44f765543f97a27a79ad4564b1b3fdd5e64be8e16e9133bbb1c9d52226c7661d"
-      },
-      {
-        "command": [
-          "cargo",
-          "clippy",
-          "--locked",
-          "-p",
-          "precision-canvas",
-          "--target",
-          "wasm32-unknown-unknown",
-          "--",
-          "-D",
-          "warnings"
-        ],
-        "status": 0,
-        "seconds": 11.95,
-        "log": "target/precision-464/embedded/validation-rechecks/012.log",
-        "log_sha256": "0599a7e1e12b60b3cebe0d342b00e8753e1d15399da22074e232039783f2e148"
-      },
-      {
-        "command": [
-          "cargo",
-          "build",
-          "--locked",
-          "-p",
-          "mikui-web",
-          "--features",
-          "webgpu",
-          "--lib",
-          "--target",
-          "wasm32-unknown-unknown"
-        ],
-        "status": 0,
-        "seconds": 0.21,
-        "log": "target/precision-464/embedded/validation-rechecks/013.log",
-        "log_sha256": "2c851e29df6cb0da14affcda755204b0263e8a3b58bbdeea4aac201462191e4f"
-      },
-      {
-        "command": [
-          "cargo",
-          "clippy",
-          "--locked",
-          "-p",
-          "mikui-web",
-          "--features",
-          "webgpu",
-          "--lib",
-          "--target",
-          "wasm32-unknown-unknown",
-          "--",
-          "-D",
-          "warnings"
-        ],
-        "status": 0,
-        "seconds": 0.19,
-        "log": "target/precision-464/embedded/validation-rechecks/014.log",
+        "seconds": 0.17,
+        "log": "target/precision-464/embedded/validation/077.log",
         "log_sha256": "79c814981c73861e7f2b38c437003dc077620e09649ef4752fc8c60da96e4688"
       },
       {
         "command": [
           "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "precision-canvas",
+          "--target",
+          "wasm32-unknown-unknown",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "status": 0,
+        "seconds": 0.21,
+        "log": "target/precision-464/embedded/validation/078.log",
+        "log_sha256": "408fd4a8b2a81ba4cb5c703f51e16eb94c642e431caa45c995205c86a3cce4bd"
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-web",
+          "--features",
+          "webgpu",
+          "--lib",
+          "--target",
+          "wasm32-unknown-unknown"
+        ],
+        "status": 0,
+        "seconds": 0.15,
+        "log": "target/precision-464/embedded/validation/079.log",
+        "log_sha256": "7567ee31a098ce52b36873028899fdbd3c8e019c2b8cb3644849227fb998bf89"
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-web",
+          "--features",
+          "webgpu",
+          "--lib",
+          "--target",
+          "wasm32-unknown-unknown",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "status": 0,
+        "seconds": 0.17,
+        "log": "target/precision-464/embedded/validation/080.log",
+        "log_sha256": "7567ee31a098ce52b36873028899fdbd3c8e019c2b8cb3644849227fb998bf89"
+      },
+      {
+        "command": [
+          "cargo",
           "build",
           "--locked",
           "-p",
@@ -1753,9 +1391,9 @@
           "wasm32-unknown-unknown"
         ],
         "status": 0,
-        "seconds": 8.5,
-        "log": "target/precision-464/embedded/validation-rechecks/015.log",
-        "log_sha256": "2e468b391ae17143bbd0a9ecc6c9e45ecc892f1f12e4be3014da354d9015bc23"
+        "seconds": 0.15,
+        "log": "target/precision-464/embedded/validation/081.log",
+        "log_sha256": "7567ee31a098ce52b36873028899fdbd3c8e019c2b8cb3644849227fb998bf89"
       },
       {
         "command": [
@@ -1773,9 +1411,21 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 7.47,
-        "log": "target/precision-464/embedded/validation-rechecks/016.log",
-        "log_sha256": "c1c6f91dbd43875133c2bc74e30488b7bd2d390e1a27e24b1625897109658076"
+        "seconds": 0.17,
+        "log": "target/precision-464/embedded/validation/082.log",
+        "log_sha256": "7567ee31a098ce52b36873028899fdbd3c8e019c2b8cb3644849227fb998bf89"
+      },
+      {
+        "command": [
+          "node",
+          "--test",
+          "docs/studies/precision-464/model.test.mjs",
+          "docs/studies/precision-464/adapter-evidence.test.mjs"
+        ],
+        "status": 0,
+        "seconds": 0.06,
+        "log": "target/precision-464/embedded/validation/083.log",
+        "log_sha256": "04b4396166e746501385b66c676c5d87c2b938a9842f6ad11c5f2a0ea8d7c522"
       },
       {
         "command": [
@@ -1793,9 +1443,9 @@
           "warnings"
         ],
         "status": 101,
-        "seconds": 13.95,
-        "log": "target/precision-464/embedded/validation-rechecks/017.log",
-        "log_sha256": "d45a0741ca5176e885d616792baf2a385817a8fb3db35c66a4c4f3de4a43c84c"
+        "seconds": 3.2,
+        "log": "target/precision-464/embedded/validation/084.log",
+        "log_sha256": "6d5828e86e4432ca28747d28563c8893499b07bc995929c25774657b527cdfe4"
       }
     ]
   },
@@ -1819,9 +1469,9 @@
           "game"
         ],
         "status": 0,
-        "seconds": 8.41,
+        "seconds": 0.17,
         "log": "target/precision-464/embedded/host-feature-validation/000.log",
-        "log_sha256": "ab31164023b82dad279663feab40225c28b8d1dfcac2d76e5593c40ff259e9cc"
+        "log_sha256": "e56f3902677aa4c42e245d18ef66cb8524823b63717efcd187ba3737a8101b12"
       },
       {
         "command": [
@@ -1835,9 +1485,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.38,
+        "seconds": 0.11,
         "log": "target/precision-464/embedded/host-feature-validation/001.log",
-        "log_sha256": "4d138c40bb49637de01f86e0b066fe86239bdbb275796cc28fa8852f73785dc8"
+        "log_sha256": "ca124afc244b64d7a211b8599356eda15cfb5c6813b70dd853e706475165ffa3"
       },
       {
         "command": [
@@ -1854,9 +1504,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 5.4,
+        "seconds": 0.17,
         "log": "target/precision-464/embedded/host-feature-validation/002.log",
-        "log_sha256": "081b4b4a47741fa9f1689c2fd9c8b5143c86b48ba8853abbccb959e2d2883a64"
+        "log_sha256": "7567ee31a098ce52b36873028899fdbd3c8e019c2b8cb3644849227fb998bf89"
       },
       {
         "command": [
@@ -1868,9 +1518,9 @@
           "--all-features"
         ],
         "status": 0,
-        "seconds": 3.08,
+        "seconds": 0.21,
         "log": "target/precision-464/embedded/host-feature-validation/003.log",
-        "log_sha256": "17df2fcbdb5a87c2f4089ec7a93553092de78189a11721d6c70a02208fb47277"
+        "log_sha256": "5036ca08e4ec5728c19b2846d724d810cd0eb2166923ceaf99731025ab60eaf7"
       },
       {
         "command": [
@@ -1883,9 +1533,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.55,
+        "seconds": 0.11,
         "log": "target/precision-464/embedded/host-feature-validation/004.log",
-        "log_sha256": "93c29110d2e209042a6ada867e1626c0a20641e75f388c7438ff5622752821b0"
+        "log_sha256": "ff29938f43e405a17fdc4ad6aaaafe2cfd26f6d24d17af1874c9c8b183413242"
       },
       {
         "command": [
@@ -1901,9 +1551,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 1.38,
+        "seconds": 0.16,
         "log": "target/precision-464/embedded/host-feature-validation/005.log",
-        "log_sha256": "ed687474c1b1f642c1815d477a97c756c90954e6e08126affe2033cc346df952"
+        "log_sha256": "618138b04690f912efa614fd4845765c7dee0a22d910a751fc5588a2837a1619"
       },
       {
         "command": [
@@ -1915,9 +1565,9 @@
           "--no-default-features"
         ],
         "status": 0,
-        "seconds": 2.09,
+        "seconds": 0.19,
         "log": "target/precision-464/embedded/host-feature-validation/006.log",
-        "log_sha256": "eecd8a105c8819e0646f3b3dd58cabfdd542e8ef1e546c2a7857b26af856d083"
+        "log_sha256": "0aafd80bf29c1ae6ae719bce10f53eaae0e203ec0d20b8506f9e1ed1a697e565"
       },
       {
         "command": [
@@ -1930,9 +1580,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 0.54,
+        "seconds": 0.11,
         "log": "target/precision-464/embedded/host-feature-validation/007.log",
-        "log_sha256": "acdf3ed0afd412dfce41962e299794f121ad1d5b91abee4d37806a7b39f21c6b"
+        "log_sha256": "77f2ced03fe3746a71871cd81ac38f6818974c3d737f66a701c7ee471439c769"
       },
       {
         "command": [
@@ -1948,9 +1598,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 1.1,
+        "seconds": 0.16,
         "log": "target/precision-464/embedded/host-feature-validation/008.log",
-        "log_sha256": "4f0f31a4d75f871f53effc3b331fde58086c2b6f0d302597be4e827d815c1ae4"
+        "log_sha256": "618138b04690f912efa614fd4845765c7dee0a22d910a751fc5588a2837a1619"
       },
       {
         "command": [
@@ -1963,9 +1613,9 @@
           "bevy"
         ],
         "status": 0,
-        "seconds": 79.87,
+        "seconds": 1.08,
         "log": "target/precision-464/embedded/host-feature-validation/009.log",
-        "log_sha256": "e3653c9482b0227d5c37a61e79dbfd7d31a419ca59efc1102415b6af13a1bb56"
+        "log_sha256": "1ab5e8ac7b576ed96f0de138a93d988a62dde6284117b8ab1291f85f7c46ca09"
       },
       {
         "command": [
@@ -1979,9 +1629,9 @@
           "--all-targets"
         ],
         "status": 0,
-        "seconds": 1.66,
+        "seconds": 0.18,
         "log": "target/precision-464/embedded/host-feature-validation/010.log",
-        "log_sha256": "07748c04f902ad5082f18cb8f5599c8138ef81b4f89da2ece9b7728e47aeebdc"
+        "log_sha256": "a2a71395503bcf904bbfb3b482a79fc7707714b3105bf22f72fdcd0e0274da89"
       },
       {
         "command": [
@@ -1998,9 +1648,9 @@
           "warnings"
         ],
         "status": 0,
-        "seconds": 31.06,
+        "seconds": 0.3,
         "log": "target/precision-464/embedded/host-feature-validation/011.log",
-        "log_sha256": "2e22cbb5202f5e95bc2ac7e085f7c3f2d93dc368db81a6f401fb9f635e504e96"
+        "log_sha256": "ff6f131aaea29f7383669e270737645558d84107fb1757aec269ea918c38219d"
       },
       {
         "command": [
@@ -2014,14 +1664,14 @@
           "--no-deps"
         ],
         "status": 0,
-        "seconds": 2.08,
+        "seconds": 1.38,
         "log": "target/precision-464/embedded/host-feature-validation/012.log",
-        "log_sha256": "28e423a2552d1eb8fbc5a1d09b3585d0cf37c378611391059a9728ebe87ca68e"
+        "log_sha256": "38d8896aea2b97e13ff41bfced20f507e3043d2dee8cf7577e1d17dbc93b2e6f"
       }
     ]
   },
   "final_metal_capture": {
-    "source_sha256": "2ffb8dcadbdc548cf2493a9d3298c2838405a48b33fb92867311759db9018d50",
+    "source_sha256": "606305462b67efddff5b74f8ba5281243ed02da4a21bb09fda1613c750b291ba",
     "checks": [
       {
         "command": [
@@ -2038,8 +1688,9 @@
           "--nocapture"
         ],
         "status": 0,
+        "seconds": 4.66,
         "log": "target/precision-464/embedded/metal-slug-final.log",
-        "log_sha256": "961f99e562824a798c1af253ea3e489e4cb93f196f33ab6dc78e506b28a1e54b"
+        "log_sha256": "126dd6adb6b587782b903fd5c0cc0a9d8c5ac7a3af9b7fe7401d534154d78971"
       },
       {
         "command": [
@@ -2057,39 +1708,107 @@
           "--nocapture"
         ],
         "status": 0,
+        "seconds": 3.01,
         "log": "target/precision-464/embedded/metal-bitmap-final.log",
-        "log_sha256": "ff02e603a1577e3baf84ffe67078e665652b837e53864ec4b854a79c387103ff"
+        "log_sha256": "943cab1bb4dc3554012351577450cc86478d322f912248cb75d17ec39a4f91c9"
       }
     ]
   },
   "effective_summary": {
+    "passed": 105,
+    "blocked": 3
+  },
+  "native_validator_summary": {
     "passed": 97,
     "blocked": 1
   },
-  "initial_failures_resolved": [
-    "GPU fixture metadata macro syntax corrected; all affected compile/GPU commands rerun successfully.",
-    "WASM commands originally selected Homebrew without a WASM sysroot. Pinned installed Rustup stable; all six WASM build/strict-Clippy commands passed. Both compilers report Rust 1.100.1, commit 20ddd0171."
-  ],
-  "remaining_failure": {
-    "command": [
-      "cargo",
-      "clippy",
-      "--locked",
-      "-p",
-      "mikui-wgpu",
-      "--features",
-      "gpu-tests",
-      "--lib",
-      "--tests",
-      "--",
-      "-D",
-      "warnings"
-    ],
-    "log": "target/precision-464/embedded/validation-rechecks/017.log",
-    "log_sha256": "d45a0741ca5176e885d616792baf2a385817a8fb3db35c66a4c4f3de4a43c84c",
-    "reason": "Existing unused plain UI/image/shadow builders and Rust 1.100 chunks_exact_to_as_chunks diagnostics outside the new fixture.",
-    "new_fixture_diagnostics": false
+  "capture_and_linux_summary": {
+    "passed": 8,
+    "blocked": 2
   },
+  "remaining_failures": [
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--features",
+        "gpu-tests",
+        "--lib",
+        "--tests",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "status": 101,
+      "seconds": 3.2,
+      "log": "target/precision-464/embedded/validation/084.log",
+      "log_sha256": "6d5828e86e4432ca28747d28563c8893499b07bc995929c25774657b527cdfe4",
+      "reason": "Existing unused plain UI/image/shadow builders and chunks_exact_to_as_chunks diagnostics outside this fixture.",
+      "new_fixture_diagnostics": false
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--features",
+        "gpu-tests",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "status": 101,
+      "log": "target/precision-464/embedded/lavapipe/slug-clippy.log",
+      "log_sha256": "3dd21fff162086b9002f8f1a27d74658d78558e1d1730729e9c6adb5e5626ded",
+      "test_summaries": [],
+      "adapter": "Vulkan / Cpu / llvmpipe Mesa 22.3.6 / LLVM 15.0.6",
+      "compiler": "rustc 1.99.0 (b940084d7 2026-09-28)",
+      "environment": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARGO_PROFILE_DEV_DEBUG": "0",
+        "CARGO_PROFILE_TEST_DEBUG": "0"
+      },
+      "reason": "Existing unused plain UI/image/shadow builders and chunks_exact_to_as_chunks diagnostics outside this fixture.",
+      "new_fixture_diagnostics": false
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--features",
+        "gpu-tests",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "status": 101,
+      "log": "target/precision-464/embedded/lavapipe/bitmap-clippy.log",
+      "log_sha256": "268dd2acffe755458a363c013449d250ea4a8a7d4a6be4beab3de4caa68ff29a",
+      "test_summaries": [],
+      "adapter": "Vulkan / Cpu / llvmpipe Mesa 22.3.6 / LLVM 15.0.6",
+      "compiler": "rustc 1.99.0 (b940084d7 2026-09-28)",
+      "environment": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARGO_PROFILE_DEV_DEBUG": "0",
+        "CARGO_PROFILE_TEST_DEBUG": "0"
+      },
+      "reason": "Existing unused plain UI/image/shadow builders and chunks_exact_to_as_chunks diagnostics outside this fixture.",
+      "new_fixture_diagnostics": false
+    }
+  ],
   "lavapipe": [
     {
       "command": [
@@ -2107,9 +1826,9 @@
       ],
       "status": 0,
       "log": "target/precision-464/embedded/lavapipe/slug.log",
-      "log_sha256": "48b51973e4624e53e35c3b95e65677eb713be67d03ee05af019e560480f99f1d",
+      "log_sha256": "c0690cc9fc53716c78dd2a465e768a242ae59f5abfc82a097eba7f426f7eee16",
       "test_summaries": [
-        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1504 filtered out; finished in 3.61s"
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1504 filtered out; finished in 3.29s"
       ],
       "adapter": "Vulkan / Cpu / llvmpipe Mesa 22.3.6 / LLVM 15.0.6",
       "compiler": "rustc 1.99.0 (b940084d7 2026-09-28)",
@@ -2119,6 +1838,7 @@
         "CARGO_PROFILE_DEV_DEBUG": "0",
         "CARGO_PROFILE_TEST_DEBUG": "0",
         "RUST_TEST_THREADS": "2",
+        "LP_NUM_THREADS": "2",
         "VK_ICD_FILENAMES": "/usr/share/vulkan/icd.d/lvp_icd.aarch64.json",
         "VK_INSTANCE_LAYERS": "VK_LAYER_KHRONOS_validation"
       }
@@ -2135,24 +1855,24 @@
       ],
       "status": 0,
       "log": "target/precision-464/embedded/lavapipe/slug-full.log",
-      "log_sha256": "3bffe4f7a027f2e74ce0dd04ae5b53421662a30d085756ae1f964e1d4a07aecd",
+      "log_sha256": "3dacbec79e50935230721b55630ecff33193304256c93ba63daa8676f115b8e8",
       "test_summaries": [
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1506 filtered out; finished in 0.00s",
-        "test result: ok. 1497 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 60.64s",
+        "test result: ok. 1497 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 48.52s",
         "test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
         "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
-        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s",
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s",
         "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s",
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
-        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s",
         "test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s",
-        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.95s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s",
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
-        "test result: ok. 2 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.98s"
+        "test result: ok. 2 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.85s"
       ],
       "adapter": "Vulkan / Cpu / llvmpipe Mesa 22.3.6 / LLVM 15.0.6",
       "compiler": "rustc 1.99.0 (b940084d7 2026-09-28)",
@@ -2162,9 +1882,63 @@
         "CARGO_PROFILE_DEV_DEBUG": "0",
         "CARGO_PROFILE_TEST_DEBUG": "0",
         "RUST_TEST_THREADS": "2",
+        "LP_NUM_THREADS": "2",
         "VK_ICD_FILENAMES": "/usr/share/vulkan/icd.d/lvp_icd.aarch64.json",
         "VK_INSTANCE_LAYERS": "VK_LAYER_KHRONOS_validation"
       }
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--features",
+        "gpu-tests",
+        "--all-targets"
+      ],
+      "status": 0,
+      "log": "target/precision-464/embedded/lavapipe/slug-build.log",
+      "log_sha256": "cf893c5be268f76f77aa6a1a1b8e5a3e12ac34c3a6325ba0ffc84ea05e2a50a1",
+      "test_summaries": [],
+      "adapter": "Vulkan / Cpu / llvmpipe Mesa 22.3.6 / LLVM 15.0.6",
+      "compiler": "rustc 1.99.0 (b940084d7 2026-09-28)",
+      "environment": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARGO_PROFILE_DEV_DEBUG": "0",
+        "CARGO_PROFILE_TEST_DEBUG": "0"
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--features",
+        "gpu-tests",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "status": 101,
+      "log": "target/precision-464/embedded/lavapipe/slug-clippy.log",
+      "log_sha256": "3dd21fff162086b9002f8f1a27d74658d78558e1d1730729e9c6adb5e5626ded",
+      "test_summaries": [],
+      "adapter": "Vulkan / Cpu / llvmpipe Mesa 22.3.6 / LLVM 15.0.6",
+      "compiler": "rustc 1.99.0 (b940084d7 2026-09-28)",
+      "environment": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARGO_PROFILE_DEV_DEBUG": "0",
+        "CARGO_PROFILE_TEST_DEBUG": "0"
+      },
+      "reason": "Existing unused plain UI/image/shadow builders and chunks_exact_to_as_chunks diagnostics outside this fixture.",
+      "new_fixture_diagnostics": false
     },
     {
       "command": [
@@ -2183,9 +1957,9 @@
       ],
       "status": 0,
       "log": "target/precision-464/embedded/lavapipe/bitmap.log",
-      "log_sha256": "3528fe6774f0ba2d1653602be7f8fe8d9481ebcc76cfc4062356b0dc98aa6de6",
+      "log_sha256": "73d7af0879783361288ddb86567d152aed78d3469d077cc6570e4c006433a772",
       "test_summaries": [
-        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1373 filtered out; finished in 0.74s"
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1373 filtered out; finished in 0.76s"
       ],
       "adapter": "Vulkan / Cpu / llvmpipe Mesa 22.3.6 / LLVM 15.0.6",
       "compiler": "rustc 1.99.0 (b940084d7 2026-09-28)",
@@ -2195,6 +1969,7 @@
         "CARGO_PROFILE_DEV_DEBUG": "0",
         "CARGO_PROFILE_TEST_DEBUG": "0",
         "RUST_TEST_THREADS": "2",
+        "LP_NUM_THREADS": "2",
         "VK_ICD_FILENAMES": "/usr/share/vulkan/icd.d/lvp_icd.aarch64.json",
         "VK_INSTANCE_LAYERS": "VK_LAYER_KHRONOS_validation"
       }
@@ -2212,24 +1987,24 @@
       ],
       "status": 0,
       "log": "target/precision-464/embedded/lavapipe/bitmap-full.log",
-      "log_sha256": "c7af818aa3d7fc622190833ba7f70a0e1920387e00eb299d0a13ff44c3bae5eb",
+      "log_sha256": "26bd918addb0aa86fed91bef3a0d566782101c52a07c6ed775b8b829a970b320",
       "test_summaries": [
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1375 filtered out; finished in 0.00s",
-        "test result: ok. 1368 passed; 0 failed; 8 ignored; 0 measured; 0 filtered out; finished in 31.96s",
-        "test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 1368 passed; 0 failed; 8 ignored; 0 measured; 0 filtered out; finished in 28.46s",
+        "test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
         "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
         "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
         "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s",
         "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
-        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s",
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
-        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s",
-        "test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s",
+        "test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s",
         "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
-        "test result: ok. 2 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.90s"
+        "test result: ok. 2 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.84s"
       ],
       "adapter": "Vulkan / Cpu / llvmpipe Mesa 22.3.6 / LLVM 15.0.6",
       "compiler": "rustc 1.99.0 (b940084d7 2026-09-28)",
@@ -2239,9 +2014,65 @@
         "CARGO_PROFILE_DEV_DEBUG": "0",
         "CARGO_PROFILE_TEST_DEBUG": "0",
         "RUST_TEST_THREADS": "2",
+        "LP_NUM_THREADS": "2",
         "VK_ICD_FILENAMES": "/usr/share/vulkan/icd.d/lvp_icd.aarch64.json",
         "VK_INSTANCE_LAYERS": "VK_LAYER_KHRONOS_validation"
       }
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--features",
+        "gpu-tests",
+        "--all-targets"
+      ],
+      "status": 0,
+      "log": "target/precision-464/embedded/lavapipe/bitmap-build.log",
+      "log_sha256": "887cf153266e55a985ffa3545e461bf7bc26f2b3e4bc79b3c0c079b2a5a02e80",
+      "test_summaries": [],
+      "adapter": "Vulkan / Cpu / llvmpipe Mesa 22.3.6 / LLVM 15.0.6",
+      "compiler": "rustc 1.99.0 (b940084d7 2026-09-28)",
+      "environment": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARGO_PROFILE_DEV_DEBUG": "0",
+        "CARGO_PROFILE_TEST_DEBUG": "0"
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--features",
+        "gpu-tests",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "status": 101,
+      "log": "target/precision-464/embedded/lavapipe/bitmap-clippy.log",
+      "log_sha256": "268dd2acffe755458a363c013449d250ea4a8a7d4a6be4beab3de4caa68ff29a",
+      "test_summaries": [],
+      "adapter": "Vulkan / Cpu / llvmpipe Mesa 22.3.6 / LLVM 15.0.6",
+      "compiler": "rustc 1.99.0 (b940084d7 2026-09-28)",
+      "environment": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARGO_PROFILE_DEV_DEBUG": "0",
+        "CARGO_PROFILE_TEST_DEBUG": "0"
+      },
+      "reason": "Existing unused plain UI/image/shadow builders and chunks_exact_to_as_chunks diagnostics outside this fixture.",
+      "new_fixture_diagnostics": false
     }
   ],
   "final_static_checks": [
@@ -2253,7 +2084,9 @@
         "--",
         "--check"
       ],
-      "status": 0
+      "status": 0,
+      "log": "target/precision-464/embedded/fix-round/static-0.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "command": [
@@ -2261,16 +2094,28 @@
         "diff",
         "--check"
       ],
-      "status": 0
+      "status": 0,
+      "log": "target/precision-464/embedded/fix-round/static-1.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "command": [
         "python3",
-        "-m",
-        "py_compile",
-        "docs/studies/precision-464/validate-embedded.py"
+        "-c",
+        "from pathlib import Path; p=Path(\"docs/studies/precision-464/validate-embedded.py\"); compile(p.read_text(), str(p), \"exec\")"
       ],
-      "status": 0
+      "status": 0,
+      "log": "target/precision-464/embedded/fix-round/static-2.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "python3",
+        "target/precision-464/embedded/verify-fix.py"
+      ],
+      "status": 0,
+      "log": "target/precision-464/embedded/fix-round/static-3.log",
+      "log_sha256": "b466737729aab8c8e360319c0e6ba9dc8b6a14aed379fba2bec3c2c54aeecf89"
     }
   ]
 }

@@ -120,13 +120,55 @@ the encoded fragment lane into sRGB storage gives gray 188 on Metal / 187 on
 Lavapipe, independently exposing that incompatible pairing. Both positive
 present views agree within one byte over every frame.
 
-The blur witness is neutral **199** with a linear8 destination and **198**
-with sRGB on both backends, independent of the source's linear/sRGB format.
-Untouched blue and later green are exact. These are opaque snapshot/blur
-results; transparent blur adoption is still open.
+The black/white blur witness remains neutral **199** with a linear8
+destination and **198** with sRGB on both backends, independent of the
+source's linear/sRGB format. It now has an equation-derived two-byte bound
+instead of the former 100–230 range. A second panel samples a colored step:
+left authored sRGB `(0.25, 0.5, 0.75)`, right `(0.75, 0.25, 0.5)`.
+Plateau probes `(80,152)` and `(112,152)` isolate transfer, and `(96,152)`
+checks linear-light mixing. Each RGB channel at all three probes, in both
+raw destination storage and display output, must be within **two bytes**
+of an independent CPU calculation; alpha must be exactly 255. The raw
+source plateaus must independently match within one byte.
+
+The oracle uses scalar f64 IEC 61966-2-1 equations, without calling the
+renderer’s `Color` conversion or present helpers. Let `D` be sRGB decode,
+`E` encode, `Q(x)=round(255*x)/255`, and attachment round-trip
+`R_linear(x)=Q(x)`, `R_srgb(x)=D(Q(E(x)))`. For authored channel values
+`a,b`, the horizontal mix is
+`h=(1-p)*R_source(D(a))+p*R_source(D(b))`.
+At radius 8 and DPR 1, sigma is 4, taps are -4 through 4 at unit spacing,
+and the edge's right-side weight is
+`p=(1+sum(exp(-i*i/32),i=1..4))/(1+2*sum(exp(-i*i/32),i=1..4))`.
+Plateaus use `p=0` or `1`. All vertical taps at these probes see the same
+horizontal result, giving `l=R_destination(R_destination(h))` after the
+scratch and destination writes, and expected display `Q(E(l))`.
+Raw destination bytes are `Q(l)` for linear8 or `Q(E(l))` for sRGB.
+The correct left/edge/right display expectations are respectively
+`[64,128,191] / [153,98,159] / [191,64,128]` across all four pairings;
+measured sRGB-source plateau channels at authored .5 are 127, within the
+bound. These are calculated expectations, not refreshed pixel goldens.
+
+Each pairing also executes four calibrated negative controls. The source
+producer omits the authored decode through the actual encoded fragment
+lane, or receives an extra-decoded authored color through the linear lane:
+replace `D(a)` with `a` or `D(D(a))` in the same equation. The destination
+presentation flags separately omit or double the final encode, predicting
+`Q(l)` or `Q(E(E(l)))`. These controls deliberately leave attachment
+storage/sampling on the real production path. Every control must both match
+its own independent prediction within two bytes and differ from the correct
+expectation by at least 16 bytes at **each** midtone probe. This proves the
+positive predicate rejects all four faults. Across the four refreshed runs,
+all **192 negative probe checks** are rejected, with a minimum observed
+separation of **60 bytes**; the maximum observed oracle error is one byte.
+Per-pairing results retain all expectations, raw
+source probes, raw destination probes, control readbacks and full-frame
+source/raw/display hashes. Untouched blue and later green are exact.
+These are opaque snapshot/blur results; transparent blur adoption is still
+open. No #250 blur region or production shader/renderer changes are made.
 
 [Validation](embedded-validation.json) records the passing matrix and the
-separate existing optional GPU lint failure. Raw/display `.rgba` files and
+existing optional GPU lint failures. Raw/display `.rgba` files and
 complete logs stay ignored under `target/precision-464/embedded/`.
 
 ## Why a public opt-in remains blocked
@@ -187,10 +229,11 @@ python3 docs/studies/precision-464/validate-embedded.py
 python3 docs/studies/precision-464/validate-embedded.py --host-features
 ```
 
-The final matrix has **97 passing effective commands and one blocked optional
-GPU strict-lint command**, with the initial failures and corrected rechecks
-retained separately. Final-source captures add two Metal and two Lavapipe
-focused runs. The full Lavapipe WGPU GPU suites also pass in both feature
+The refreshed matrix has **105 passing commands and three blocked optional
+GPU strict-lint commands**. The two unchanged native validators account for
+97 passes and one optional lint failure; final-source Metal captures and
+focused Linux test/build scopes add eight passes and two optional lint
+failures. The full Lavapipe WGPU GPU suites also pass in both feature
 builds: library summaries are 1497 passed / 10 ignored with Slug and 1368
 passed / 8 ignored without Slug, plus their integration tests and doctests.
 Ignored manual timing/profile cases were not represented as executed.
@@ -204,10 +247,10 @@ Ignored manual timing/profile cases were not represented as executed.
 | Actual WASM fixture/web/WGPU bitmap builds and strict Clippy | Passed on installed Rustup target |
 | Metal precision/opaque/premultiplied-present/host-snapshot regressions, both features | Passed |
 | Final embedded proof, Metal/Lavapipe, both features | Three tests passed in each of four runs |
-| Full Lavapipe GPU suites, both features | Passed |
+| Full Lavapipe GPU suites and all-target GPU builds, both features | Passed |
 | Gamepad, host-wgpu all features and bitmap, Bevy tests/build/strict Clippy and docs | Passed |
 | Formatting, whitespace, validator syntax and evidence source hashes | Passed |
-| Optional WGPU `gpu-tests` strict Clippy | Existing diagnostics outside this fixture; details below |
+| Optional WGPU `gpu-tests` strict Clippy, Metal and both Linux features | Existing diagnostics outside this fixture; details below |
 
 The validator serializes commands in a dedicated native/WASM target cache,
 with two compilation jobs, no debug information and no incremental build.
@@ -218,20 +261,21 @@ web WebGPU, WGPU all-feature compile-only and actual WASM builds/Clippy are
 separate suites. `--host-features` additionally checks gamepad, all host-wgpu
 features, host bitmap and Bevy embedding in the same scoped cache (the optional host matrix is intended for macOS). Focused
 GPU regressions remain backend-aware; broad existing
-GPU tests that hard-code Vulkan are not mislabeled as Metal passes. The last
-optional GPU strict lint attempt remains blocked by three existing unused
-plain pipeline builders and Rust 1.100 `chunks_exact_to_as_chunks` diagnostics
-in capture/offscreen/embedded/Slug test code outside this fixture. It emits
-no diagnostic in `precision_embedded_gpu.rs`; no allowance or unrelated cleanup
-was added. Workspace, feature-off and WASM strict Clippy pass separately.
+GPU tests that hard-code Vulkan are not mislabeled as Metal passes. Native
+and both Linux optional GPU strict lint attempts remain blocked by three
+existing unused plain pipeline builders and `chunks_exact_to_as_chunks`
+diagnostics in capture/offscreen/embedded/Slug test code outside this fixture
+(on Rust 1.100 and 1.99). None emits a diagnostic in
+`precision_embedded_gpu.rs`; no allowance or unrelated cleanup was added.
+Workspace, feature-off and WASM strict Clippy pass separately. The Linux
+image’s missing Clippy component was installed in an ephemeral container
+before rerunning both strict lint scopes; no missing-tool run is counted.
 
-Initial GPU compile checks caught an error in the fixture's metadata macro;
-it was fixed and all affected commands were rerun. Initial WASM commands
-selected Homebrew's compiler without its WASM sysroot. The validator now pins
-the installed Rustup stable toolchain; all six WASM build/strict-Clippy checks
-then passed. The two compilers report the same Rust 1.100.1 commit. The
-initial results and rechecks remain separately recorded in the manifest.
-`--retry-failed` reproduces only failed commands while preserving initial logs.
-Logs are local; the manifest contains relative paths and hashes only.
+The refreshed validation and capture records use exact base
+`d769d4b277ead1f0a16011bf8f81adc608555806` and the final fixture hash.
+Both native validators are rerun in full, including the separated showcase,
+Python, feature and WASM suites. `--retry-failed` reproduces only failed
+commands while preserving initial logs. Logs are local; the manifest
+contains relative paths and hashes only.
 
 No commits, pushes, public edits or external messages were made.
