@@ -1,5 +1,12 @@
 # Near-black storage study — public #464
 
+Follow-up after [#708](https://github.com/mikbry/ui/pull/708) and the
+[#734](https://github.com/mikbry/ui/pull/734) snapshot contract:
+[native opaque MSAA/present decision gate](opaque-msaa.md), with measured
+Metal/Lavapipe results in both feature lanes. That closes one compatibility
+requirement below; production formats remain unchanged. The original flat
+study and its execution record follow unchanged.
+
 Base: [`e65f50ae0227d7629aae39a70741878919af5e29`](https://github.com/mikbry/ui/commit/e65f50ae0227d7629aae39a70741878919af5e29).
 Audit date: 2026-12-12. Scope: the existing [#464](https://github.com/mikbry/ui/issues/464).
 No renderer format, pipeline, token, or hosting contract is changed by this study.
