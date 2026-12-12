@@ -3,6 +3,7 @@ use mikui_core::components::{Button, Card, Text, View};
 use wasm_bindgen::prelude::*;
 
 mod aspect_ratio;
+mod contrast;
 mod forced_colors;
 mod phone_flow;
 mod worker_ingress;
@@ -10,6 +11,9 @@ mod worker_ingress;
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
     let document = web_sys::window().unwrap().document().unwrap();
+    if document.get_element_by_id("contrast-proof").is_some() {
+        return contrast::run();
+    }
     if document.get_element_by_id("phone-flow").is_some() {
         return phone_flow::run();
     }

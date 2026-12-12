@@ -1,5 +1,38 @@
 # Public web recipe browser smoke
 
+## Selectable application contrast (#204)
+
+[`contrast.html`](contrast.html) renders real toolkit Card, Button, TextField
+and SegmentedSelect controls. The visible toggle calls `WebApp::set_contrast_mode`,
+preserving the light/dark and accent preferences. It installs the optional public
+`high-contrast.css` after the ordinary component and application recipes.
+
+```sh
+wasm-pack build examples/web-recipe-smoke --target web --out-dir ../../target/contrast-pkg --dev -- --locked
+node examples/web-recipe-smoke/check-contrast.mjs
+```
+
+Set `CHROME_BIN` for another Chrome/Chromium executable and `CHROME_EXTRA_ARGS`
+for environment-specific process flags. Requires Node 22+, Chrome and the Wasm
+toolchain; no npm dependencies. It starts a loopback-only server and an isolated
+temporary browser profile, then closes the test browser. Results and screenshots
+are written to `target/contrast-probe`.
+Use `node examples/web-recipe-smoke/check-contrast.mjs --serve` to keep the
+same fixture available at the printed loopback endpoint for host-browser checks.
+
+The probe measures light/dark × host CSS zoom 1/1.5/2, standard → high → standard,
+hover/pressed/keyboard focus, text selection, selected and disabled controls,
+reload persistence, and compatibility with emulated forced colors. It checks
+both multi-mount reporter sequences (A selects High, then B mounts or changes
+theme), shared getters and reversal, later construction, missing/malformed saved
+values, denied/absent storage, failed reads/writes, and recovery before and after
+an explicit selection. Each persistence check uses a real document reload.
+It also checks
+computed contrast plus actual screenshot pixels and rejects a selected class
+without the palette CSS. See the [measured scope and captures](../../docs/reports/contrast-204/README.md).
+Host CSS zoom is distinct from #179's native UI-scale setting. Live assistive
+technology and other backend palettes remain open in #204/#605.
+
 ## Representative phone host flow (#180)
 
 [`phone-flow.html`](phone-flow.html) is an isolated consumer recipe, separate

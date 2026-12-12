@@ -1,13 +1,71 @@
 use crate::renderer::WebRenderer;
 use mikui_core::theme::{ColorTheme, ThemeMode};
-use std::str::FromStr;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    str::FromStr,
+};
 use wasm_bindgen::prelude::*;
+
+/// Application contrast preference for the DOM backend.
+///
+/// Install [`crate::HIGH_CONTRAST_CSS`] after the component recipe and your
+/// theme CSS. `High` selects an opaque black/white/yellow palette independently
+/// of light/dark and accent choices; `Standard` restores those choices.
+/// Consumer overrides and other backends are outside this palette's contract.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContrastMode {
+    #[default]
+    Standard,
+    High,
+}
+
+struct DocumentContrast {
+    document: web_sys::Document,
+    mode: Rc<Cell<ContrastMode>>,
+}
+
+thread_local! {
+    // Contrast paints the whole document, so a mount must never keep a stale
+    // copy. Retain the selection even after all apps drop or storage fails.
+    static DOCUMENT_CONTRAST: RefCell<Option<DocumentContrast>> = const { RefCell::new(None) };
+}
+
+fn document_contrast_preference() -> Rc<Cell<ContrastMode>> {
+    DOCUMENT_CONTRAST.with(|preference| {
+        let document = crate::utils::document();
+        let mut preference = preference.borrow_mut();
+        if let Some(active) = preference.as_ref() {
+            if active.document == document {
+                return active.mode.clone();
+            }
+        }
+        // Read storage only for the first app in this document. Later mounts
+        // use the live selection, including when it could not be persisted.
+        let mode = crate::utils::window()
+            .local_storage()
+            .ok()
+            .flatten()
+            .and_then(|storage| storage.get_item("mikui-contrast-mode").ok().flatten());
+        let mode = Rc::new(Cell::new(if mode.as_deref() == Some("high") {
+            ContrastMode::High
+        } else {
+            ContrastMode::Standard
+        }));
+        *preference = Some(DocumentContrast {
+            document,
+            mode: mode.clone(),
+        });
+        mode
+    })
+}
 
 pub struct WebApp {
     renderer: WebRenderer,
     theme_mode: ThemeMode,
     color_theme: ColorTheme,
     cached_theme_class: Option<String>,
+    contrast_mode: Rc<Cell<ContrastMode>>,
 }
 
 impl WebApp {
@@ -30,6 +88,7 @@ impl WebApp {
             theme_mode: ThemeMode::Light,
             color_theme,
             cached_theme_class,
+            contrast_mode: document_contrast_preference(),
         };
 
         // Load saved theme preferences
@@ -73,6 +132,18 @@ impl WebApp {
         &self.color_theme
     }
 
+    /// Selects and persists contrast for every mount in this document.
+    /// Unavailable storage does not prevent sharing the in-memory selection.
+    pub fn set_contrast_mode(&mut self, mode: ContrastMode) -> Result<(), JsValue> {
+        self.contrast_mode.set(mode);
+        self.save_theme_preferences();
+        self.apply_theme()
+    }
+
+    pub fn get_contrast_mode(&self) -> ContrastMode {
+        self.contrast_mode.get()
+    }
+
     fn apply_theme(&self) -> Result<(), JsValue> {
         use crate::utils::document;
         let document = document();
@@ -99,6 +170,10 @@ impl WebApp {
         // Apply dark mode to body if it exists
         if let Some(body) = document.body() {
             let body_class_list = body.class_list();
+            body_class_list.toggle_with_force(
+                "mikui-high-contrast",
+                self.get_contrast_mode() == ContrastMode::High,
+            )?;
 
             // Clear theme mode classes
             body_class_list.remove_1("dark")?;
@@ -165,6 +240,13 @@ impl WebApp {
 
             let _ = storage.set_item("mikui-theme-mode", theme_mode);
             let _ = storage.set_item("mikui-color-theme", color_theme);
+            let _ = storage.set_item(
+                "mikui-contrast-mode",
+                match self.get_contrast_mode() {
+                    ContrastMode::Standard => "standard",
+                    ContrastMode::High => "high",
+                },
+            );
         }
     }
 
