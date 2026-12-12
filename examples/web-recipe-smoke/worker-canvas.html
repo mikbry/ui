@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opt-in WebGPU worker ingress</title>
+<style>
+body { font: 16px system-ui; margin: 24px; background: #e8edf3; color: #172033; }
+canvas { display: block; width: 480px; height: 144px; border: 1px solid #718096; }
+button { margin: 12px 8px 0 0; padding: 10px; }
+</style>
+<main id="worker-ingress">
+  <h1>Opt-in WebGPU worker ingress</h1>
+  <p>Two independent mounts. Workers update each scene automatically from idle.</p>
+  <section id="app-a"><h2>Application A</h2></section>
+  <section id="app-b"><h2>Application B</h2></section>
+  <button id="dispose">Dispose application A</button>
+  <button id="restart">Restart application A</button>
+  <output id="status">Starting WebGPU</output>
+</main>
+<script type="module">
+import init, * as api from './pkg/web_recipe_smoke.js';
+import { connectCanvas } from './worker-canvas.js';
+const root = document.documentElement;
+const params = new URLSearchParams(location.search);
+let a, b;
+const listeners = new AbortController();
+window.addEventListener('pagehide', () => {
+  a?.dispose(); b?.dispose(); listeners.abort();
+  // Optional probe observer records actual navigation cleanup while WASM lives.
+  window.ingressTeardown?.(JSON.stringify({ a:a?.state(), b:b?.state(),
+    mounts:api.worker_canvas_mount_count?.(), canvases:document.querySelectorAll('canvas').length }));
+}, { once: true });
+try {
+  await init();
+  if (!navigator.gpu || !api.worker_canvas_mount) throw Error('worker-webgpu package and WebGPU required');
+  a = await connectCanvas(api, 'app-a', {
+    ownerSignal: listeners.signal, noDrain: params.has('no-drain'), disposePending: params.has('dispose-pending'),
+    rearmDuringDrain: params.has('rearm') || params.has('dispose-draining'),
+    disposeDuringDrain: params.has('dispose-draining'), startDelay: 1000,
+  });
+  if (params.has('stale-node')) api.worker_canvas_recycle_title(a.state().id);
+  b = await connectCanvas(api, 'app-b', { startDelay: 1000, ownerSignal: listeners.signal });
+  const initialCanvases = [...document.querySelectorAll('canvas')];
+  document.getElementById('dispose').addEventListener('click', () => a.dispose(), { signal: listeners.signal });
+  document.getElementById('restart').addEventListener('click', async () => {
+    const restart = document.getElementById('restart');
+    restart.disabled = true;
+    a.dispose();
+    document.getElementById('app-a').removeAttribute('data-done');
+    document.getElementById('app-a').removeAttribute('data-closed');
+    try { a = await connectCanvas(api, 'app-a', { ownerSignal: listeners.signal }); }
+    catch (error) { root.dataset.ingress = 'fail'; document.getElementById('status').textContent = String(error); }
+    finally { restart.disabled = false; }
+  }, { signal: listeners.signal });
+  window.ingressProbe = {
+    initialCanvases,
+    state: () => ({ a: a.state(), b: b.state(), mounts: api.worker_canvas_mount_count() }),
+    lateRejected: id => ['worker_canvas_receive', 'worker_canvas_take', 'worker_canvas_draw', 'worker_canvas_state', 'worker_canvas_pointer']
+      .every(name => { try { api[name](id, ... (name.endsWith('receive') ? ['[[48,0]]'] : [false, 0, 0])); return false; } catch { return true; } }),
+    disposeAll: () => { a.dispose(); b.dispose(); listeners.abort(); },
+  };
+  document.getElementById('status').textContent = 'Mounted; workers start automatically';
+  if (root.dataset.ingress !== 'fail') root.dataset.ingress = 'ready';
+} catch (error) {
+  a?.dispose(); b?.dispose(); listeners.abort();
+  document.getElementById('status').textContent = String(error);
+  root.dataset.ingress = 'fail';
+}
+</script>

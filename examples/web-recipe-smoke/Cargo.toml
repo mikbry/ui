@@ -19,7 +19,11 @@ mikui-wgpu = { path = "../../crates/wgpu", optional = true, default-features = f
 mikui-text = { path = "../../crates/text", optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
 serde_json = { workspace = true }
+wgpu = { workspace = true, optional = true }
 
 [features]
 default = []
 phone-webgpu = ["mikui-web/webgpu", "dep:mikui-wgpu", "dep:mikui-text", "dep:wasm-bindgen-futures"]
+
+# Independent consumer-owned WebGPU ingress mount; DOM remains the default.
+worker-webgpu = ["dep:mikui-wgpu", "dep:mikui-text", "dep:wgpu", "dep:wasm-bindgen-futures"]

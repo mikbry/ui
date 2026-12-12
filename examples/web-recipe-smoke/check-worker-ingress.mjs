@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const target = resolve(root, 'target/worker-ingress');
-const pkg = resolve(root, 'target/worker-ingress-pkg');
+const target = resolve(root, process.env.WORKER_INGRESS_OUT || 'target/worker-ingress');
+const pkg = resolve(root, process.env.WORKER_INGRESS_PKG || 'target/worker-ingress-pkg');
 await mkdir(target, { recursive: true });
 await readFile(resolve(pkg, 'web_recipe_smoke_bg.wasm'));
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'

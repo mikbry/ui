@@ -30,7 +30,7 @@ computation latency; it never polls the UI.
 `worker-ingress.js` is the browser owner adapter. A real `message` event
 enters `worker_ingress_receive` in the main-thread WASM instance. The complete
 batch is size/shape/range checked before publication. The application-owned
-portable `Inbox` in `src/worker_ingress.rs` holds exactly one latest snapshot.
+portable `Inbox` in `src/worker_ingress_model.rs` holds exactly one latest snapshot.
 Its high-water mark rejects old and duplicate progress even after a drain.
 It is for replaceable progress, not ordered commands or transactions.
 Applications have separate slots, trees and monotonically allocated session
@@ -74,7 +74,7 @@ From the repository root, with Node 22+, Chrome/Chromium, Rust's WASM target,
 `wasm-pack` and a `wasm-bindgen` CLI matching `Cargo.lock`:
 
 ```sh
-cargo test --locked -p web-recipe-smoke --lib worker_ingress::tests
+cargo test --locked -p web-recipe-smoke --lib worker_ingress_model::tests
 node --test examples/web-recipe-smoke/test-worker-ingress.mjs
 wasm-pack build examples/web-recipe-smoke --target web --dev --no-opt --out-dir ../../target/worker-ingress-pkg --locked
 node examples/web-recipe-smoke/check-worker-ingress.mjs
@@ -90,9 +90,9 @@ For manual exploration, instead build with `--out-dir pkg`, serve
 
 The five Rust tests cover latest-value coalescing, high-water rejection,
 publication during a drain, two independent inboxes, closed sends,
-bounded/malformed batches and stale node generations. The five Node tests
-inject adapter scheduling/projection/startup/worker failures and disposal
-races. Those mocks are lifecycle checks, not browser integration evidence.
+bounded/malformed batches and stale node generations. The seven Node adapter tests inject scheduling/projection/startup/worker
+failures and disposal races, including canvas draw failure and held-drain
+disposal. Those mocks are lifecycle checks, not browser integration evidence.
 
 The Chrome runner verifies automatic **real worker → live Rust tree → DOM**
 delivery before sending any input, exactly three messages/frames/projections
@@ -139,3 +139,8 @@ was attached to a fresh browser for each test binary to avoid blocked
 temporary-directory creation and reuse of a browser with no open tabs.
 These are real browser Worker/DOM executions, under that desktop launch
 configuration; the portability and presentation limits above still apply.
+
+
+The [independent opt-in WebGPU consumer](WORKER-CANVAS.md) now reuses the
+same Rust reducer and Worker bridge. The DOM path and its mounted plain-text
+projection remain separate from that consumer's GPU resources and lifecycle.
