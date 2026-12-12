@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
+import assert from 'node:assert/strict';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), 'mikui-translucent-'));
@@ -23,6 +24,7 @@ cpSync(join(here, 'tokens.css'), join(scratch, 'tokens.css'));
 // Resolve Tailwind from its installed directory, while scanning this fixture.
 const cli = process.env.TAILWIND_CLI;
 if (!cli) throw Error('Set TAILWIND_CLI to the locked @tailwindcss/cli/dist/index.mjs');
+assert.equal(JSON.parse(readFileSync(join(dirname(cli), '../package.json'), 'utf8')).version, '4.1.12');
 const css = readFileSync(join(here, 'shadcn-source.css'), 'utf8')
   .replace('@import "tailwindcss";', `@import "${join(dirname(cli), '../../../tailwindcss/index.css')}";`)
   .replace('@source "./shadcn.html";', '@source "./audit.html";');
@@ -83,8 +85,16 @@ try {
           throw Error(`Pointer state did not reach ${state}: ${JSON.stringify(computed)}`);
         }
         const {data} = await send('Page.captureScreenshot', {format:'png', clip:{x:0,y:0,width:64,height:64,scale:1}});
-        const pixel = await evaluate(`(async()=>{const i=new Image();i.src='data:image/png;base64,${data}';await i.decode();const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');x.drawImage(i,0,0);return [...x.getImageData(32,32,1,1).data]})()`);
-        rows.push({theme,bg,name,state,...computed,pixel});
+        const {pixel, backdropPixel} = await evaluate(`(async()=>{const i=new Image();i.src='data:image/png;base64,${data}';await i.decode();const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');x.drawImage(i,0,0);return {pixel:[...x.getImageData(32,32,1,1).data],backdropPixel:[...x.getImageData(0,0,1,1).data]}})()`);
+        const backgroundByte = Number.parseInt(bg.slice(1, 3), 16);
+        assert.deepEqual(backdropPixel, [backgroundByte, backgroundByte, backgroundByte, 255]);
+        if (name === 'secondary') {
+          const idle = theme === 'light' ? 245 : 38;
+          const hover = {'#ffffff':247, '#f5f5f5':245, '#0a0a0a':32, '#171717':34}[bg];
+          const expected = state === 'idle' ? idle : hover;
+          assert.deepEqual(pixel, [expected, expected, expected, 255], `${theme}/${bg}/${name}/${state}`);
+        }
+        rows.push({theme,bg,name,state,...computed,pixel,backdropPixel});
         if (state === 'held') await send('Input.dispatchMouseEvent', {type:'mouseReleased', x:32,y:32,button:'left',clickCount:1});
       }
     }
