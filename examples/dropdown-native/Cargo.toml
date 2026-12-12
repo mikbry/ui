@@ -1,0 +1,25 @@
+[package]
+name = "dropdown-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "dropdown-native"
+
+[features]
+default = ["slug"]
+slug = ["mikui-wgpu/slug"]
+acceptance = ["mikui-wgpu/offscreen", "dep:wgpu", "dep:png"]
+
+[dependencies]
+mikui-core = { path = "../../crates/core" }
+mikui-runtime = { path = "../../crates/runtime" }
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
+winit.workspace = true
+serde_json.workspace = true
+wgpu = { workspace = true, optional = true }
+png = { workspace = true, optional = true }
+
+[[bin]]
+name = "dropdown-native-acceptance"
+path = "src/bin/acceptance.rs"
+required-features = ["acceptance"]

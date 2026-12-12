@@ -2040,6 +2040,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dropdown-native"
+version = "0.10.0"
+dependencies = [
+ "mikui-core",
+ "mikui-runtime",
+ "mikui-wgpu",
+ "png 0.17.16",
+ "serde_json",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
