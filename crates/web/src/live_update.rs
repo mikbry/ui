@@ -1,9 +1,10 @@
 //! Narrow retained DOM updates for ordinary [`crate::Mikui::mount`] owners.
 //!
-//! This slice of #296 patches plain leaf Text content/classes and permutes
-//! mounted siblings explicitly. It does not subscribe to arbitrary tree
-//! mutations or acknowledge the whole tree's dirty bit. Worker delivery (#272),
-//! themes (#204), and custom component projections (#597) keep their contracts.
+//! This slice of #296 patches plain leaf Text content/classes, permutes
+//! mounted siblings and removes supported children explicitly. It does not
+//! subscribe to arbitrary tree mutations or acknowledge the whole tree's dirty
+//! bit. Worker delivery (#272), themes (#204), and custom component projections
+//! (#597) keep their contracts.
 
 use mikui_runtime::{diff_keyed, AppTree, DiffOp, NodeId, NodeKind};
 use std::cell::{Ref, RefCell};
@@ -107,8 +108,10 @@ pub enum DomUpdateError {
     UnsupportedVisibility,
     #[error("invalid class: {0}")]
     InvalidClass(String),
-    #[error("keys must uniquely cover every current child")]
+    #[error("invalid child keys or sibling coverage")]
     InvalidKeys,
+    #[error("removed Button shares an action with a surviving Button: {0:?}")]
+    SharedAction(mikui_runtime::ActionId),
     #[error("DOM binding is detached, replaced, or out of order: {0:?}")]
     StaleBinding(NodeId),
     #[error("browser lacks state-preserving Element.moveBefore")]
@@ -124,7 +127,7 @@ impl From<DomUpdateError> for JsValue {
 }
 
 /// Creation-time key association for a complete mounted sibling list.
-/// Keys are local to this handle and cannot be rebound during reorder.
+/// Keys are local to this handle and cannot be rebound after removal.
 /// The borrowed mount owns every element and listener; dropping this key
 /// association does not dispose children.
 pub struct DomKeyedChildren<'a, K> {
@@ -134,6 +137,13 @@ pub struct DomKeyedChildren<'a, K> {
 }
 
 impl<K: Eq + Hash + Clone> DomKeyedChildren<'_, K> {
+    /// Remove one bound child and its descendants. A removed key stays stale;
+    /// it cannot be rebound, and removing it again returns `MissingNode`.
+    pub fn remove(&self, key: &K) -> Result<(), DomUpdateError> {
+        let id = self.bindings.get(key).ok_or(DomUpdateError::InvalidKeys)?;
+        self.mount.remove_child(self.parent, *id)
+    }
+
     /// Permute the bound keys, retaining each key's actual DOM subtree.
     pub fn reorder(&self, keys: &[K]) -> Result<bool, DomUpdateError> {
         let order: Result<Vec<_>, _> = keys
@@ -158,7 +168,7 @@ impl<K: Eq + Hash + Clone> DomKeyedChildren<'_, K> {
 pub struct DomMount {
     owner: Rc<RefCell<AppTree>>,
     wrapper: Element,
-    targets: DomTargets,
+    targets: RefCell<DomTargets>,
     dispose_on_drop: bool,
 }
 
@@ -167,7 +177,7 @@ impl DomMount {
         Self {
             owner,
             wrapper,
-            targets,
+            targets: RefCell::new(targets),
             dispose_on_drop: true,
         }
     }
@@ -190,6 +200,7 @@ impl DomMount {
     /// retained. This explicit update does not clear unrelated pending dirty
     /// state or rebuild custom component projections.
     pub fn set_text(&self, id: NodeId, content: &str) -> Result<bool, JsValue> {
+        let targets = self.targets.borrow();
         let mut tree = self
             .owner
             .try_borrow_mut()
@@ -205,8 +216,7 @@ impl DomMount {
                 "Only plain leaf Text updates are supported",
             ));
         }
-        let element = self
-            .targets
+        let element = targets
             .text
             .get(&id)
             .filter(|element| self.wrapper.is_connected() && self.wrapper.contains(Some(element)))
@@ -229,6 +239,7 @@ impl DomMount {
     /// A failed DOM write leaves runtime state unchanged. Pending dirtiness is
     /// never acknowledged. Release any `tree()` guard before calling.
     pub fn set_text_class(&self, id: NodeId, class: &str) -> Result<bool, DomUpdateError> {
+        let targets = self.targets.borrow();
         let mut tree = self
             .owner
             .try_borrow_mut()
@@ -245,23 +256,11 @@ impl DomMount {
         {
             return Err(DomUpdateError::UnsupportedVisibility);
         }
-        let element = self
-            .targets
+        let element = targets
             .text
             .get(&id)
             .ok_or(DomUpdateError::StaleBinding(id))?;
-        // A plain payload has either no child (empty content) or one Text
-        // node. Never accept injected markup/comments as an ordinary leaf.
-        let children = element.child_nodes();
-        if children.length() > 1
-            || children.item(0).is_some_and(|child| {
-                child.node_type() != web_sys::Node::TEXT_NODE
-                    || child.node_value().as_deref() != Some(text.content.as_str())
-            })
-            || (children.length() == 0 && !text.content.is_empty())
-        {
-            return Err(DomUpdateError::StaleBinding(id));
-        }
+        check_plain_payload(element, &text.content, id)?;
         self.check_property_path(&tree, id)?;
         if node.class.raw() == class {
             return Ok(false);
@@ -276,6 +275,7 @@ impl DomMount {
     }
 
     fn check_property_path(&self, tree: &AppTree, target: NodeId) -> Result<(), DomUpdateError> {
+        let targets = self.targets.borrow();
         let mut current = Some(target);
         while let Some(id) = current {
             let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
@@ -298,8 +298,7 @@ impl DomMount {
             }) {
                 return Err(DomUpdateError::UnsupportedScope(id));
             }
-            let element = self
-                .targets
+            let element = targets
                 .nodes
                 .get(&id)
                 .filter(|element| {
@@ -307,7 +306,7 @@ impl DomMount {
                 })
                 .ok_or(DomUpdateError::StaleBinding(id))?;
             if node.parent.is_some_and(|parent| {
-                element.parent_element().as_ref() != self.targets.nodes.get(&parent)
+                element.parent_element().as_ref() != targets.nodes.get(&parent)
             }) {
                 return Err(DomUpdateError::StaleBinding(id));
             }
@@ -325,14 +324,14 @@ impl DomMount {
         id: NodeId,
         element: &Element,
     ) -> Result<(), DomUpdateError> {
+        let targets = self.targets.borrow();
         let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
         let children = element.child_nodes();
         if children.length() as usize != node.children.len() {
             return Err(DomUpdateError::StaleBinding(id));
         }
         for (at, child) in node.children.iter().enumerate() {
-            let bound = self
-                .targets
+            let bound = targets
                 .nodes
                 .get(child)
                 .ok_or(DomUpdateError::StaleBinding(*child))?;
@@ -340,6 +339,79 @@ impl DomMount {
                 return Err(DomUpdateError::StaleBinding(*child));
             }
         }
+        Ok(())
+    }
+
+    /// Remove one direct child and its supported ordinary subtree.
+    ///
+    /// Checks the same Root/View scope and exact bindings as reorder, before
+    /// any writes. Missing IDs, non-children and unsupported subtrees reject
+    /// atomically. An action shared with a surviving Button also rejects:
+    /// runtime removal unregisters each removed Button's action.
+    /// Surviving nodes, native state and listeners stay in place. Removed
+    /// descendants lose their registrations, listeners and target bindings.
+    /// Pending dirtiness and the processing epoch are never acknowledged.
+    pub fn remove_child(&self, parent: NodeId, child: NodeId) -> Result<(), DomUpdateError> {
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        tree.get(parent)
+            .ok_or(DomUpdateError::MissingNode(parent))?;
+        let node = tree.get(child).ok_or(DomUpdateError::MissingNode(child))?;
+        if node.parent != Some(parent) {
+            return Err(DomUpdateError::InvalidKeys);
+        }
+        self.preflight(&tree, parent)?;
+        let mut removed = HashSet::new();
+        let mut pending = vec![child];
+        let mut actions = HashSet::new();
+        while let Some(id) = pending.pop() {
+            removed.insert(id);
+            let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+            pending.extend_from_slice(&node.children);
+            let targets = self.targets.borrow();
+            let element = &targets.nodes[&id];
+            match &node.kind {
+                NodeKind::Text(text) => check_plain_payload(element, &text.content, id)?,
+                NodeKind::Button(props) => {
+                    check_plain_payload(element, &props.label, id)?;
+                    actions.extend(props.on_press);
+                }
+                NodeKind::TextField(_) if element.child_nodes().length() != 0 => {
+                    return Err(DomUpdateError::StaleBinding(id));
+                }
+                _ => {}
+            }
+        }
+        for node in tree.nodes().filter(|node| !removed.contains(&node.id)) {
+            if let NodeKind::Button(props) = &node.kind {
+                if let Some(action) = props.on_press.filter(|action| actions.contains(action)) {
+                    return Err(DomUpdateError::SharedAction(action));
+                }
+            }
+        }
+        // Keep application payload destructors out of the tree borrow. The
+        // active dispatch already holds its own clone when removing itself.
+        let keep_actions: Vec<_> = actions
+            .iter()
+            .filter_map(|id| tree.actions().get(*id).cloned())
+            .collect();
+        let element = self.targets.borrow().nodes[&child].clone();
+        let parent_element = self.targets.borrow().nodes[&parent].clone();
+        parent_element
+            .remove_child(&element)
+            .map_err(DomUpdateError::Dom)?;
+        tree.remove_node(child);
+        let mut targets = self.targets.borrow_mut();
+        for id in removed {
+            targets.nodes.remove(&id);
+            targets.text.remove(&id);
+        }
+        drop(targets);
+        drop(tree);
+        crate::render::dispose_windowed_collections(&element);
+        drop(keep_actions);
         Ok(())
     }
 
@@ -384,6 +456,7 @@ impl DomMount {
         parent: NodeId,
         order: &[NodeId],
     ) -> Result<bool, DomUpdateError> {
+        let targets = self.targets.borrow();
         let mut tree = self
             .owner
             .try_borrow_mut()
@@ -399,7 +472,7 @@ impl DomMount {
         if ops.is_empty() {
             return Ok(false);
         }
-        let element = &self.targets.nodes[&parent];
+        let element = &targets.nodes[&parent];
         let mover = js_sys::Reflect::get(element, &JsValue::from_str("moveBefore"))
             .map_err(DomUpdateError::Dom)?
             .dyn_into::<js_sys::Function>()
@@ -412,10 +485,10 @@ impl DomMount {
             if let DiffOp::Move { node, at, .. } = op {
                 let before = order
                     .get(at + 1)
-                    .map(|id| self.targets.nodes[id].as_ref())
+                    .map(|id| targets.nodes[id].as_ref())
                     .unwrap_or(&null);
                 mover
-                    .call2(element, &self.targets.nodes[node], before)
+                    .call2(element, &targets.nodes[node], before)
                     .map_err(DomUpdateError::Dom)?;
             }
         }
@@ -427,6 +500,7 @@ impl DomMount {
     }
 
     fn preflight(&self, tree: &AppTree, parent: NodeId) -> Result<DomReorderLevel, DomUpdateError> {
+        let targets = self.targets.borrow();
         let node = tree
             .get(parent)
             .ok_or(DomUpdateError::MissingNode(parent))?;
@@ -451,18 +525,16 @@ impl DomMount {
             }) {
                 return Err(DomUpdateError::UnsupportedScope(id));
             }
-            let element = self
-                .targets
+            let element = targets
                 .nodes
                 .get(&id)
                 .ok_or(DomUpdateError::StaleBinding(id))?;
-            let descendant = self
-                .targets
+            let descendant = targets
                 .nodes
                 .get(&parent)
                 .ok_or(DomUpdateError::StaleBinding(parent))?;
             if node.parent.is_some_and(|parent| {
-                element.parent_element().as_ref() != self.targets.nodes.get(&parent)
+                element.parent_element().as_ref() != targets.nodes.get(&parent)
             }) || !self.wrapper.contains(Some(element))
                 || !element.contains(Some(descendant))
             {
@@ -475,6 +547,7 @@ impl DomMount {
     }
 
     fn check_subtree(&self, tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {
+        let targets = self.targets.borrow();
         let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
         let supported = match &node.kind {
             NodeKind::Root => id == tree.root(),
@@ -486,14 +559,13 @@ impl DomMount {
         if !supported {
             return Err(DomUpdateError::UnsupportedScope(id));
         }
-        let element = self
-            .targets
+        let element = targets
             .nodes
             .get(&id)
             .filter(|element| self.wrapper.is_connected() && self.wrapper.contains(Some(element)))
             .ok_or(DomUpdateError::StaleBinding(id))?;
         if let Some(parent) = node.parent {
-            if element.parent_element().as_ref() != self.targets.nodes.get(&parent) {
+            if element.parent_element().as_ref() != targets.nodes.get(&parent) {
                 return Err(DomUpdateError::StaleBinding(id));
             }
         }
@@ -522,6 +594,22 @@ impl Drop for DomMount {
             self.wrapper.remove();
         }
     }
+}
+
+// A plain payload has either no child (empty content) or one Text node.
+// Never accept injected markup/comments as an ordinary leaf.
+fn check_plain_payload(element: &Element, content: &str, id: NodeId) -> Result<(), DomUpdateError> {
+    let children = element.child_nodes();
+    if children.length() > 1
+        || children.item(0).is_some_and(|child| {
+            child.node_type() != web_sys::Node::TEXT_NODE
+                || child.node_value().as_deref() != Some(content)
+        })
+        || (children.length() == 0 && !content.is_empty())
+    {
+        return Err(DomUpdateError::StaleBinding(id));
+    }
+    Ok(())
 }
 
 fn validate_order(tree: &AppTree, parent: NodeId, order: &[NodeId]) -> Result<(), DomUpdateError> {

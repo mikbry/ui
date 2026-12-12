@@ -5905,11 +5905,8 @@ fn render_button(
             let onclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
                 fire_action(&owner, action_idx, action_gen);
             }) as Box<dyn FnMut(_)>);
-            button
-                .dyn_ref::<web_sys::HtmlElement>()
-                .unwrap()
-                .set_onclick(Some(onclick.as_ref().unchecked_ref()));
-            windowed::keep_listener(onclick);
+            button.add_event_listener_with_callback("click", onclick.as_ref().unchecked_ref())?;
+            windowed::keep_event_listener(&button, "click", onclick);
         }
     }
 
@@ -5938,7 +5935,7 @@ fn render_button(
 /// generation stops matching the tree's slot once the action has been
 /// removed (`ActionRegistry::remove`, e.g. via `AppTree::remove_node`) —
 /// expected when a button's DOM node outlives its tree-side removal because
-/// there is no general live removal reconciliation yet (#296). Registry
+/// only bounded ordinary removal is reconciled (#296). Registry
 /// lookup treats a generation mismatch as "nothing to fire", leaving a
 /// non-dirty `RuntimeCtx` with no emitted signals, so a stale click is a
 /// silent no-op rather than firing a recycled slot's unrelated callback.
@@ -6037,9 +6034,11 @@ fn sync_text_field(
     };
     let caret = utf16_offset_to_byte_offset(&value, caret_utf16);
     let anchor = anchor_utf16.map(|a| utf16_offset_to_byte_offset(&value, a));
+    // Native removal can synchronously blur the departing input while its
+    // retained operation holds the tree. Removal owns that final state.
     owner
-        .borrow_mut()
-        .set_text_field_value(id, &value, caret, anchor)
+        .try_borrow_mut()
+        .is_ok_and(|mut tree| tree.set_text_field_value(id, &value, caret, anchor))
 }
 
 fn sync_text_field_event(
@@ -6060,7 +6059,9 @@ fn sync_text_field_event(
 /// a `TextField`'s `onfocus` closure installed in [`render_text_field`].
 fn focus_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -> bool {
     let id = NodeId::from_raw(index, generation);
-    owner.borrow_mut().focus_text_field(id)
+    owner
+        .try_borrow_mut()
+        .is_ok_and(|mut tree| tree.focus_text_field(id))
 }
 
 /// Blur whichever `TextField` is focused in `owner`, if any (#312). Called
@@ -6068,7 +6069,9 @@ fn focus_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -
 /// [`mikui_runtime::AppTree::blur_text_field`] itself, since only one field
 /// is ever focused at a time.
 fn blur_text_field(owner: &Rc<RefCell<AppTree>>) -> bool {
-    owner.borrow_mut().blur_text_field()
+    owner
+        .try_borrow_mut()
+        .is_ok_and(|mut tree| tree.blur_text_field())
 }
 
 /// Renders [`mikui_runtime::NodeKind::TextField`] (#312) through a real
@@ -6149,23 +6152,23 @@ fn render_text_field(
         let oninput = Closure::wrap(Box::new(move |event: web_sys::Event| {
             sync_text_field_event(&owner_for_input, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
-        input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
-        windowed::keep_listener(oninput);
+        input.add_event_listener_with_callback("input", oninput.as_ref().unchecked_ref())?;
+        windowed::keep_event_listener(&input, "input", oninput);
 
         let owner_for_focus = Rc::clone(owner);
         let onfocus = Closure::wrap(Box::new(move |_event: web_sys::Event| {
             focus_text_field(&owner_for_focus, node_idx, node_gen);
         }) as Box<dyn FnMut(_)>);
-        input.set_onfocus(Some(onfocus.as_ref().unchecked_ref()));
-        windowed::keep_listener(onfocus);
+        input.add_event_listener_with_callback("focus", onfocus.as_ref().unchecked_ref())?;
+        windowed::keep_event_listener(&input, "focus", onfocus);
 
         let owner_for_blur = Rc::clone(owner);
         let onblur = Closure::wrap(Box::new(move |event: web_sys::Event| {
             sync_text_field_event(&owner_for_blur, node_idx, node_gen, &event);
             blur_text_field(&owner_for_blur);
         }) as Box<dyn FnMut(_)>);
-        input.set_onblur(Some(onblur.as_ref().unchecked_ref()));
-        windowed::keep_listener(onblur);
+        input.add_event_listener_with_callback("blur", onblur.as_ref().unchecked_ref())?;
+        windowed::keep_event_listener(&input, "blur", onblur);
 
         // #329: `input`/`blur` only fire on a value change, so a
         // selection-only change (arrow-key caret movement, a mouse-driven
@@ -6188,21 +6191,21 @@ fn render_text_field(
             "selectionchange",
             onselectionchange.as_ref().unchecked_ref(),
         )?;
-        windowed::keep_listener(onselectionchange);
+        windowed::keep_event_listener(&input, "selectionchange", onselectionchange);
 
         let owner_for_keyup = Rc::clone(owner);
         let onkeyup = Closure::wrap(Box::new(move |event: web_sys::Event| {
             sync_text_field_event(&owner_for_keyup, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
-        input.set_onkeyup(Some(onkeyup.as_ref().unchecked_ref()));
-        windowed::keep_listener(onkeyup);
+        input.add_event_listener_with_callback("keyup", onkeyup.as_ref().unchecked_ref())?;
+        windowed::keep_event_listener(&input, "keyup", onkeyup);
 
         let owner_for_mouseup = Rc::clone(owner);
         let onmouseup = Closure::wrap(Box::new(move |event: web_sys::Event| {
             sync_text_field_event(&owner_for_mouseup, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
-        input.set_onmouseup(Some(onmouseup.as_ref().unchecked_ref()));
-        windowed::keep_listener(onmouseup);
+        input.add_event_listener_with_callback("mouseup", onmouseup.as_ref().unchecked_ref())?;
+        windowed::keep_event_listener(&input, "mouseup", onmouseup);
     }
 
     Ok(input.into())
