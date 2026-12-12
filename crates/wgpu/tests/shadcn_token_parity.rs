@@ -130,10 +130,10 @@ fn core_badge_variant(v: BadgeVariant) -> CoreBadgeVariant {
 }
 
 /// What the real renderer paints for a badge: walks a one-badge tree through
-/// `walk_app_tree` and returns the emitted fill `Quad` and label `Text`, so
-/// the parity rows below measure *painted* geometry (the renderer computes
-/// its own rect, independent of layout's reserved size).
-fn paint_badge(t: &WgpuTheme, variant: BadgeVariant) -> (Quad, Text) {
+/// `walk_app_tree` and returns chrome bounds, effective radius, and label.
+/// Painted geometry comes from the actual Quad or vector contour, independently
+/// of layout's reserved size. Ghost/Link retain only configured geometry.
+fn paint_badge(t: &WgpuTheme, variant: BadgeVariant) -> (Rect, f32, Text) {
     let text_system = BitmapTextSystem::new();
     let registry = WgpuRendererRegistry::with_defaults();
     let app = Mikui::new().child(Badge::new("New").variant(core_badge_variant(variant)));
@@ -154,15 +154,6 @@ fn paint_badge(t: &WgpuTheme, variant: BadgeVariant) -> (Quad, Text) {
         blend_space: BlendSpace::Linear,
     };
     let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
-    let quad = out
-        .scene
-        .primitives
-        .iter()
-        .find_map(|p| match p {
-            Primitive::Quad(q) => Some(*q),
-            _ => None,
-        })
-        .expect("badge paints a fill quad");
     let text = out
         .scene
         .primitives
@@ -172,7 +163,55 @@ fn paint_badge(t: &WgpuTheme, variant: BadgeVariant) -> (Quad, Text) {
             _ => None,
         })
         .expect("badge paints a label");
-    (quad, text)
+    let geometry = out.scene.primitives.iter().find_map(|p| match p {
+        Primitive::Quad(q) => Some((q.rect, painted_effective_radius(q))),
+        #[cfg(feature = "slug")]
+        Primitive::VectorPath(path) => {
+            let bounds = path.path.bounds;
+            let rect = Rect::new(
+                Point::new(
+                    path.origin_px[0] + bounds.min.x * path.scale_px_per_unit,
+                    path.origin_px[1] - bounds.max.y * path.scale_px_per_unit,
+                ),
+                Size::new(
+                    (bounds.max.x - bounds.min.x) * path.scale_px_per_unit,
+                    (bounds.max.y - bounds.min.y) * path.scale_px_per_unit,
+                ),
+            );
+            // Read the outer contour's top-left tangent, not the theme token:
+            // a hard-coded or incorrectly clamped painted radius must fail.
+            let Some(mikui_vector2d::PathCommand::MoveTo(tangent)) = path.path.commands.first()
+            else {
+                panic!("badge outer contour starts with MoveTo")
+            };
+            Some((rect, (tangent.x - bounds.min.x) * path.scale_px_per_unit))
+        }
+        _ => None,
+    });
+    let (rect, radius) = geometry.unwrap_or_else(|| {
+        // Slug elides fully transparent Ghost/Link chrome. Preserve the old
+        // configured-radius rows and assert that neither paints a silhouette.
+        assert!(matches!(variant, BadgeVariant::Ghost | BadgeVariant::Link));
+        assert_eq!(out.scene.primitives.len(), 1);
+        let style = t.badge_style(variant, BadgeSize::Default);
+        assert_eq!(style.fill.a, 0.0);
+        assert_eq!(style.stroke_width, 0.0);
+        let rect = Rect::new(
+            Point::new(
+                text.rect.origin.x - style.padding.left,
+                text.rect.origin.y - style.padding.top,
+            ),
+            Size::new(
+                text.rect.size.width + style.padding.left + style.padding.right,
+                text.rect.size.height + style.padding.top + style.padding.bottom,
+            ),
+        );
+        (
+            rect,
+            effective_radius(style.corner_radius, rect.size.width.min(rect.size.height)),
+        )
+    });
+    (rect, radius, text)
 }
 
 /// A label past `measure_button`'s minimum-width floor.
@@ -356,25 +395,24 @@ fn painted_effective_radius(q: &Quad) -> f32 {
 
 /// (left, right) line box insets of the default badge's label.
 fn badge_insets(t: &WgpuTheme) -> (f32, f32) {
-    let (q, x) = paint_badge(t, BadgeVariant::Default);
-    label_insets(q.rect, label_line_box(&x))
+    let (rect, _, text) = paint_badge(t, BadgeVariant::Default);
+    label_insets(rect, label_line_box(&text))
 }
 
 /// (top, bottom) line box insets of the default badge's label.
 fn badge_insets_y(t: &WgpuTheme) -> (f32, f32) {
-    let (q, text) = paint_badge(t, BadgeVariant::Default);
-    label_box_insets(q.rect, &text)
+    let (rect, _, text) = paint_badge(t, BadgeVariant::Default);
+    label_box_insets(rect, &text)
 }
 
-/// Painted effective corner radius of `variant`'s badge.
+/// Painted effective radius, or the configured radius for invisible chrome.
 fn badge_radius(t: &WgpuTheme, variant: BadgeVariant) -> f32 {
-    let (q, _) = paint_badge(t, variant);
-    painted_effective_radius(&q)
+    paint_badge(t, variant).1
 }
 
 /// Painted height of the default badge.
 fn badge_painted_height(t: &WgpuTheme) -> f32 {
-    paint_badge(t, BadgeVariant::Default).0.rect.size.height
+    paint_badge(t, BadgeVariant::Default).0.size.height
 }
 
 const MAPPING: &[Row] = &[

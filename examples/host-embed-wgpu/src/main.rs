@@ -3372,6 +3372,20 @@ mod tests {
             [Primitive::Quad(quad), Primitive::Text(text)] if text.content == label => {
                 Some(quad.rect)
             }
+            #[cfg(feature = "slug")]
+            [Primitive::VectorPath(path), Primitive::Text(text)] if text.content == label => {
+                let bounds = path.path.bounds;
+                Some(Rect::new(
+                    Point::new(
+                        path.origin_px[0] + bounds.min.x * path.scale_px_per_unit,
+                        path.origin_px[1] - bounds.max.y * path.scale_px_per_unit,
+                    ),
+                    Size::new(
+                        (bounds.max.x - bounds.min.x) * path.scale_px_per_unit,
+                        (bounds.max.y - bounds.min.y) * path.scale_px_per_unit,
+                    ),
+                ))
+            }
             _ => None,
         })
     }

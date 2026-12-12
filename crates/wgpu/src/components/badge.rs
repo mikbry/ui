@@ -1,13 +1,21 @@
 //! Generic shadcn-aligned `Badge` atom.
 //!
 //! Non-interactive label chip used for status signals on rows and inline
-//! markers. Four variants (`Default`, `Destructive`, `Outline`,
-//! `Secondary`) and two sizes (`Default`, `Sm`) — product-specific
+//! markers. Six variants (`Default`, `Destructive`, `Outline`,
+//! `Secondary`, `Ghost`, `Link`) and two sizes (`Default`, `Sm`) — product-specific
 //! signals (state pills, role tags, tier markers) compose this atom in
 //! downstream crates and do **not** extend the enum.
+//!
+//! With `slug`, supported chrome uses the shared rounded fill/inset border
+//! path. Labels keep their existing placement and text lane. Without `slug`,
+//! or for unsupported geometry, the original Quad is retained.
 
 use crate::theme::{BadgeSize, BadgeVariant, WgpuTheme};
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, Text, TextStyle};
+
+#[cfg(test)]
+#[path = "badge_chrome_tests.rs"]
+mod chrome_tests;
 
 /// Emit a badge into `scene` at `rect`. The caller picks the rect so the
 /// atom can be laid out by the parent (table row, header strip, etc.);
@@ -31,12 +39,28 @@ pub fn badge(
         None
     };
 
-    scene.quad(Quad {
+    let chrome = Quad {
         rect,
         fill: style.fill,
         corner_radii: CornerRadii::all(style.corner_radius),
         stroke,
-    });
+    };
+    #[cfg(feature = "slug")]
+    let supported = rect.origin.x.is_finite()
+        && rect.origin.y.is_finite()
+        && rect.size.width.is_finite()
+        && rect.size.height.is_finite()
+        && rect.size.width > 0.0
+        && rect.size.height > 0.0
+        && style.corner_radius.is_finite()
+        && style.stroke_width.is_finite();
+    #[cfg(not(feature = "slug"))]
+    let supported = true;
+    if supported {
+        super::rounded_chrome::emit_rounded_chrome(scene, chrome);
+    } else {
+        scene.quad(chrome);
+    }
 
     let label_style = TextStyle {
         color: style.label_color,
@@ -69,6 +93,7 @@ mod tests {
         Scene::new(Size::new(200.0, 80.0))
     }
 
+    #[cfg(not(feature = "slug"))]
     fn quads(scene: &Scene) -> Vec<&Quad> {
         scene
             .primitives
@@ -92,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn emits_quad_and_text_for_every_variant_size_combination() {
+    fn emits_chrome_then_text_for_every_variant_size_combination() {
         let theme = WgpuTheme::default();
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(60.0, 22.0));
         for variant in [
@@ -106,11 +131,18 @@ mod tests {
             for size in [BadgeSize::Default, BadgeSize::Sm] {
                 let mut s = scene();
                 badge(&mut s, rect, "v1.0", variant, size, &theme);
+                #[cfg(not(feature = "slug"))]
                 assert_eq!(
                     quads(&s).len(),
                     1,
                     "{variant:?}/{size:?} should emit one quad"
                 );
+                #[cfg(feature = "slug")]
+                match variant {
+                    BadgeVariant::Ghost | BadgeVariant::Link => assert_eq!(s.primitives.len(), 1),
+                    _ => assert!(matches!(s.primitives[0], Primitive::VectorPath(_))),
+                }
+                assert!(matches!(s.primitives.last(), Some(Primitive::Text(_))));
                 let labels = texts(&s);
                 assert_eq!(
                     labels.len(),
@@ -123,6 +155,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "slug"))]
     fn outline_variant_has_stroke_other_variants_do_not() {
         let theme = WgpuTheme::default();
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(60.0, 22.0));

@@ -3047,41 +3047,55 @@ mod tests {
         };
         let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
 
-        // Each badge paints exactly one fill `Quad` (`components::badge`) —
-        // `badges()`'s own six children, in document/paint order.
-        let badge_quads: Vec<_> = out
+        // Read all six emitted label boxes: Ghost/Link have no Slug chrome.
+        // Restore their horizontal padding to measure the same outer row extent
+        // as the original Quad-based check, including the transparent variants.
+        let padding = options
+            .theme
+            .badge_style(
+                mikui_wgpu::theme::BadgeVariant::Default,
+                mikui_wgpu::theme::BadgeSize::Default,
+            )
+            .padding;
+        let badge_labels: Vec<_> = out
             .scene
             .primitives
             .iter()
             .filter_map(|p| match p {
-                Primitive::Quad(q) => Some(*q),
+                Primitive::Text(text) => Some(text),
                 _ => None,
             })
             .collect();
         assert_eq!(
-            badge_quads.len(),
-            6,
-            "badges() declares exactly six badges (New/Beta/Error/Draft/Muted/Link)"
+            badge_labels
+                .iter()
+                .map(|text| text.content.as_str())
+                .collect::<Vec<_>>(),
+            ["New", "Beta", "Error", "Draft", "Muted", "Link"],
+            "badges() declares exactly six badges in paint order"
         );
 
-        let first_y = badge_quads[0].rect.origin.y;
+        let first_y = badge_labels[0].rect.origin.y;
         assert!(
-            badge_quads
+            badge_labels
                 .iter()
-                .all(|q| (q.rect.origin.y - first_y).abs() < 0.5),
+                .all(|text| (text.rect.origin.y - first_y).abs() < 0.5),
             "all six short-label badges must land on the same row — a \
              flex-wrap container wrapping any of them here would mean the \
              row is still reserving more width per badge than it needs: {:?}",
-            badge_quads.iter().map(|q| q.rect).collect::<Vec<_>>()
+            badge_labels
+                .iter()
+                .map(|text| text.rect)
+                .collect::<Vec<_>>()
         );
 
-        let row_extent = badge_quads
+        let row_extent = badge_labels
             .iter()
-            .map(|q| q.rect.origin.x + q.rect.size.width)
+            .map(|text| text.rect.width_end() + padding.right)
             .fold(0.0_f32, f32::max)
-            - badge_quads
+            - badge_labels
                 .iter()
-                .map(|q| q.rect.origin.x)
+                .map(|text| text.rect.origin.x - padding.left)
                 .fold(f32::INFINITY, f32::min);
         const OLD_FIXED_WIDTH_TOTAL_PX: f32 = 6.0 * 80.0 + 5.0 * 8.0; // 520px
         assert!(
