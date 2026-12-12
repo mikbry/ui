@@ -1,5 +1,10 @@
 # Near-black storage study — public #464
 
+After #744 and #778, the [actual embedded integration proof](embedded.md)
+checks sRGB storage through the unmodified dispatcher, text, transparent
+present and host blur paths. It also reproduces the linear-target layer
+blocker and keeps adoption internal. Production setup remains unchanged.
+
 After [#744](https://github.com/mikbry/ui/pull/744), the next bounded gate is
 the [real Chrome WebGPU canvas experiment](canvas.md): shipped canvas trace,
 opaque linear8/sRGB storage, 1x/4x resolve, both present views, encoding

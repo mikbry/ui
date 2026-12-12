@@ -676,6 +676,10 @@ mod precision_gpu;
 #[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]
 mod precision_opaque_gpu;
 
+// #464: exercise the real embedded dispatcher before exposing a storage opt-in.
+#[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]
+mod precision_embedded_gpu;
+
 /// Cross-consumer GPU acceptance test for `Image` (#196): renders the real
 /// textured-quad pipeline on #106's Lavapipe harness and reads back pixels,
 /// proving both source paths render, both fit modes behave correctly, and
