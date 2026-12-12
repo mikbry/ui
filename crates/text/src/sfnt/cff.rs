@@ -1,10 +1,14 @@
 //! Adapter from Skrifa's CFF outlines to the quadratic glyph contract.
 
 use skrifa::charmap::MappingIndex;
+use skrifa::raw::ps::cff::dict::{self, Entry};
+use skrifa::raw::ps::cff::fd_select::FdSelect;
+use skrifa::raw::ps::cff::v1::Cff;
 use skrifa::raw::ps::cff::CffFontRef;
 use skrifa::raw::ps::cs::{CommandSink, NopFilterSink};
 use skrifa::raw::ps::transform::Transform;
 use skrifa::raw::types::{Fixed, GlyphId, Tag};
+use skrifa::raw::FontRead;
 use skrifa::FontRef;
 
 use super::{bounds_of, SfntError};
@@ -14,18 +18,29 @@ use crate::outline::{GlyphOutline, OutlineCommand};
 pub(super) struct CffSource {
     index: u32,
     mapping: MappingIndex,
+    fd_select: Result<(), SfntError>,
 }
 
 impl CffSource {
     pub(super) fn parse(data: &[u8], index: u32, units_per_em: u16) -> Result<Self, SfntError> {
         let font =
             FontRef::from_index(data, index).map_err(|_| SfntError::Malformed("CFF face"))?;
-        Self::outlines(&font, units_per_em)?;
+        let cff = Self::outlines(&font, units_per_em)?;
+        // Keep FDSelect errors on the outline path, like charstring errors.
+        let fd_select = if cff.is_cid() {
+            validate_cid_fd_select(&cff)
+        } else {
+            Ok(())
+        };
         let mapping = MappingIndex::new(&font);
         if !mapping.charmap(&font).has_map() {
             return Err(SfntError::UnsupportedCmap);
         }
-        Ok(Self { index, mapping })
+        Ok(Self {
+            index,
+            mapping,
+            fd_select,
+        })
     }
 
     fn outlines<'a>(font: &FontRef<'a>, units_per_em: u16) -> Result<CffFontRef<'a>, SfntError> {
@@ -54,9 +69,8 @@ impl CffSource {
         if glyph_id.to_u32() >= cff.num_glyphs() {
             return Err(SfntError::Malformed("CFF glyph"));
         }
-        let subfont_index = cff
-            .subfont_index(glyph_id)
-            .ok_or(SfntError::Malformed("CFF FDSelect"))?;
+        self.fd_select.clone()?;
+        let subfont_index = cff.subfont_index(glyph_id).ok_or(MALFORMED_FD_SELECT)?;
         let subfont = cff
             .subfont(subfont_index, &[])
             .map_err(|_| SfntError::Malformed("CFF charstring"))?;
@@ -77,6 +91,52 @@ impl CffSource {
             commands: pen.commands,
         })
     }
+}
+
+const MALFORMED_FD_SELECT: SfntError = SfntError::Malformed("CFF FDSelect");
+
+fn validate_cid_fd_select(cff: &CffFontRef<'_>) -> Result<(), SfntError> {
+    // Skrifa falls back to subfont 0 if its FDSelect parser rejects the table.
+    // Read the offset from the same Top DICT to validate the table explicitly.
+    let data = cff.data();
+    let cff_table = Cff::read(data.into()).map_err(|_| MALFORMED_FD_SELECT)?;
+    let top_dict = cff_table
+        .top_dicts()
+        .get(0)
+        .map_err(|_| MALFORMED_FD_SELECT)?;
+    let offset = dict::entries(top_dict, None)
+        .filter_map(|entry| match entry {
+            Ok(Entry::FdSelectOffset(offset)) => Some(offset),
+            _ => None,
+        })
+        .last()
+        .ok_or(MALFORMED_FD_SELECT)?;
+    let fd_select = data.get(offset..).ok_or(MALFORMED_FD_SELECT)?;
+    validate_fd_select(fd_select, cff.num_glyphs(), cff.num_subfonts())
+}
+
+fn validate_fd_select(data: &[u8], glyph_count: u32, subfont_count: u16) -> Result<(), SfntError> {
+    let fd_select = FdSelect::read(data.into()).map_err(|_| MALFORMED_FD_SELECT)?;
+    let valid = match fd_select {
+        FdSelect::Format0(table) => table
+            .fds()
+            .get(..glyph_count as usize)
+            .is_some_and(|fds| fds.iter().all(|&fd| u16::from(fd) < subfont_count)),
+        FdSelect::Format3(table) => {
+            let ranges = table.ranges();
+            // Each range ends where the next begins, or at the sentinel.
+            ranges.first().is_some_and(|range| range.first() == 0)
+                && u32::from(table.sentinel()) == glyph_count
+                && ranges
+                    .windows(2)
+                    .all(|pair| pair[0].first() < pair[1].first())
+                && ranges.iter().all(|range| {
+                    u32::from(range.first()) < glyph_count && u16::from(range.fd()) < subfont_count
+                })
+        }
+        FdSelect::Format4(_) => false, // Format 4 is defined for CFF2.
+    };
+    valid.then_some(()).ok_or(MALFORMED_FD_SELECT)
 }
 
 type Point = [f64; 2];
@@ -165,5 +225,24 @@ impl CommandSink for QuadraticPen {
 
     fn close(&mut self) {
         self.commands.push(OutlineCommand::Close);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{validate_fd_select, MALFORMED_FD_SELECT};
+
+    #[test]
+    fn fd_select_rejects_unsupported_format() {
+        assert_eq!(
+            validate_fd_select(&[1, 0, 0], 2, 1),
+            Err(MALFORMED_FD_SELECT)
+        );
+    }
+
+    #[test]
+    fn fd_select_ranges_must_start_at_glyph_zero() {
+        let data = [3, 0, 1, 0, 1, 0, 0, 2];
+        assert_eq!(validate_fd_select(&data, 2, 1), Err(MALFORMED_FD_SELECT));
     }
 }
