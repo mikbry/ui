@@ -106,6 +106,59 @@ fn tooltip_chrome_preserves_text_and_legacy_triangles() {
 }
 
 #[test]
+#[cfg(feature = "slug")]
+fn tooltip_chrome_uses_the_effective_radius() {
+    use mikui_vector2d::{PathCommand, Vec2};
+
+    // Explicit expectations, independent of rounded_chrome/Card's clamp.
+    // Exercise both choices of the shorter side, plus a square.
+    for (width, height, limit) in [(48.0, 24.0, 12.0), (24.0, 48.0, 12.0), (20.0, 20.0, 10.0)] {
+        for (requested, effective) in [(-2.0, 0.0), (0.0, 0.0), (6.0, 6.0), (100.0, limit)] {
+            let mut theme = theme();
+            theme.tokens.spacing.radius_compact = requested;
+            let mut actual = scene();
+            tooltip(
+                &mut actual,
+                Rect::new(Point::new(8.0, 8.0), Size::new(width, height)),
+                "",
+                &theme,
+            );
+            let Primitive::VectorPathWithBorder { fill, border, .. } = &actual.primitives[0] else {
+                panic!("expected combined fill and inset border");
+            };
+            // These are the eight straight/arc tangent points in y-up space.
+            // A fixed radius of 6 fails for negative, zero and oversized inputs.
+            let expected = [
+                Vec2::new(effective, 0.0),
+                Vec2::new(width - effective, 0.0),
+                Vec2::new(width, -effective),
+                Vec2::new(width, -(height - effective)),
+                Vec2::new(width - effective, -height),
+                Vec2::new(effective, -height),
+                Vec2::new(0.0, -(height - effective)),
+                Vec2::new(0.0, -effective),
+                Vec2::new(effective, 0.0),
+            ];
+            assert_eq!(fill.path.commands.len(), expected.len() + 1);
+            for (command, point) in fill.path.commands.iter().zip(expected) {
+                let to = match command {
+                    PathCommand::MoveTo(to)
+                    | PathCommand::LineTo(to)
+                    | PathCommand::CubicTo { to, .. } => *to,
+                    other => panic!("unexpected contour command: {other:?}"),
+                };
+                assert_eq!(
+                    to, point,
+                    "requested radius {requested}, effective {effective}, {width}x{height}"
+                );
+            }
+            assert_eq!(fill.path.commands.last(), Some(&PathCommand::Close));
+            assert!(border.commands.starts_with(&fill.path.commands));
+        }
+    }
+}
+
+#[test]
 fn tooltip_transparency_keeps_the_text_and_no_shadow() {
     for (fill, stroke) in [(true, true), (true, false), (false, true), (false, false)] {
         let mut theme = theme();

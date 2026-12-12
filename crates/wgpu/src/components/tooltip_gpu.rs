@@ -201,6 +201,48 @@ fn tooltip_gpu_chrome_coverage_border_and_alpha_at_1x_and_4x_msaa() {
 }
 
 #[test]
+fn tooltip_gpu_radius_clamps_at_1x_and_4x_msaa() {
+    let host = harness();
+    for samples in [1, 4] {
+        for size in [Size::new(48.0, 24.0), Size::new(24.0, 48.0)] {
+            // Probe pixels distinguish square corners, radius 6, and the
+            // half-short-side radius 12 without consulting a path helper.
+            for (radius, corner_alpha, inset_alpha) in [
+                (-2.0, 255, 255),
+                (0.0, 255, 255),
+                (6.0, 0, 255),
+                (100.0, 0, 0),
+            ] {
+                let mut theme = theme();
+                theme.tokens.spacing.radius_compact = radius;
+                theme.tokens.card_border = Color::TRANSPARENT;
+                let mut actual = scene();
+                tooltip(
+                    &mut actual,
+                    Rect::new(Point::new(8.0, 8.0), size),
+                    "",
+                    &theme,
+                );
+                actual.primitives.pop();
+                let actual = render(&host, &actual, samples);
+                assert_eq!(
+                    pixel(&actual, 8, 8)[3],
+                    corner_alpha,
+                    "radius {radius}, {samples}x, {size:?}"
+                );
+                assert_eq!(
+                    pixel(&actual, 10, 10)[3],
+                    inset_alpha,
+                    "radius {radius}, {samples}x, {size:?}"
+                );
+                assert_eq!(pixel(&actual, 20, 20), [0, 0, 255, 255]);
+                assert_eq!(pixel(&actual, 7, 20), [0; 4]);
+            }
+        }
+    }
+}
+
+#[test]
 fn tooltip_gpu_bitmap_text_paint_order_clipping_and_opacity() {
     use crate::types::NodeTransform;
     let host = harness();
