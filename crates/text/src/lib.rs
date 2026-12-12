@@ -1,13 +1,9 @@
 //! # mikui-text — domain-neutral text system trait + from-scratch bitmap prototype.
 //!
 //! `mikui-text` owns the contract every mikui backend uses to lay out and
-//! rasterize text. Per the workspace's "own the stack" commitment, the crate
-//! never pulls in an external text-stack dependency — no `cosmic-text`,
-//! `swash`, `HarfRust`, `rustybuzz`, `skrifa`, `fontdb`, `glyphon`, `parley`,
-//! `fontdue`, `ab_glyph`, `ttf-parser`, `harfbuzz_rs`, `core-text`,
-//! `core-graphics`, `core-foundation`, `windows` (DWrite), `pango`, or
-//! `freetype`. Each subsequent sprint adds a fully in-house implementation
-//! behind the same trait.
+//! rasterize text. The crate owns TrueType decoding, font registration, layout,
+//! and the outline contract. Static OpenType CFF decoding and its character
+//! mapping use Skrifa behind the same [`SfntFace`] API.
 //!
 //! ## Layers
 //!

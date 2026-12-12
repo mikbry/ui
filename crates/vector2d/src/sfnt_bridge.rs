@@ -181,9 +181,7 @@ fn map_sfnt_error(err: SfntError) -> TextExtractionError {
         SfntError::GlyphOutOfRange(_) => {
             TextExtractionError::MissingOutlineData("glyph id out of range")
         }
-        SfntError::Malformed(_) => {
-            TextExtractionError::MissingOutlineData("malformed glyf/loca data")
-        }
+        SfntError::Malformed(reason) => TextExtractionError::MissingOutlineData(reason),
         _ => TextExtractionError::MissingOutlineData("SFNT glyph decode failed"),
     }
 }
@@ -291,7 +289,7 @@ mod tests {
         );
         assert_eq!(
             map_sfnt_error(SfntError::Malformed("glyf flags")),
-            TextExtractionError::MissingOutlineData("malformed glyf/loca data")
+            TextExtractionError::MissingOutlineData("glyf flags")
         );
     }
 

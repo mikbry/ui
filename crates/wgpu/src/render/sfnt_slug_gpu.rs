@@ -191,6 +191,65 @@ fn texel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
     [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
 }
 
+#[test]
+fn static_cff_scene_text_renders_through_public_capture() {
+    use super::capture::capture_scene_rgba_with_slug_weights;
+    use crate::types::FontWeight;
+
+    let renderer = harness();
+    for (bytes, content) in [
+        (
+            &include_bytes!("../../../text/tests/fixtures/cff/MikuiSerifFixture-BoldItalic.otf")[..],
+            "O",
+        ),
+        (
+            &include_bytes!("../../../text/tests/fixtures/cff/MikuiCIDFixture-Regular.otf")[..],
+            "𠀋",
+        ),
+    ] {
+        let mut text = CompositeTextSystem::new();
+        let id = text.register_sfnt_face(Arc::from(bytes), 0).unwrap();
+        let size = Size::new(W as f32, H as f32);
+        let mut scene = Scene::new(size);
+        scene.text(Text {
+            rect: Rect::new(Point::new(8.0, 4.0), Size::new(80.0, 88.0)),
+            content: content.into(),
+            style: TextStyle {
+                font: FontFaceId(id.raw()),
+                font_size_px: 64.0,
+                line_height_px: 76.0,
+                color: Color::rgb(1.0, 1.0, 1.0),
+                align: TextAlign::Start,
+                weight: FontWeight::Regular,
+            },
+        });
+        let capture = |font_id| {
+            capture_scene_rgba_with_slug_weights(
+                &renderer,
+                &scene,
+                &text,
+                font_id,
+                None,
+                None,
+                Some(Color::rgb(0.0, 0.0, 0.0)),
+            )
+            .unwrap()
+        };
+        let slug = capture(Some(id));
+        let bitmap = capture(None);
+        assert_ne!(slug, bitmap, "{content} must draw differently from bitmap");
+        assert!(
+            slug.chunks_exact(4).filter(|pixel| pixel[0] == 255).count() > 100,
+            "{content} must have visible ink"
+        );
+        assert!(
+            slug.chunks_exact(4)
+                .any(|pixel| (1..255).contains(&pixel[0])),
+            "{content} must have antialiased edge pixels"
+        );
+    }
+}
+
 /// Count texels that differ between `baseline` and `drawn` **inside** the
 /// half-open screen rectangle `[x0, x1) × [y0, y1)`, clamped to the target.
 fn changed_in_rect(baseline: &[u8], drawn: &[u8], rect: (i64, i64, i64, i64)) -> usize {

@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use mikui_text::SfntError;
 use mikui_vector2d::{
     extract_slug_glyph, Affine2Fixed, FontId, FontIdAllocator, HintingMode, SfntFace,
     SlugBlobCache, SlugConfig, SlugGlyphKey, SlugHintSpec, TextExtractionError, VariationSettings,
@@ -33,6 +34,33 @@ fn key_for(font_id: FontId, glyph_id: u32) -> SlugGlyphKey {
         outline_transform: Affine2Fixed::IDENTITY,
         hint: None,
     }
+}
+
+#[test]
+fn malformed_cff_charstring_keeps_the_decoder_reason() {
+    let mut bytes =
+        include_bytes!("../../text/tests/fixtures/cff/MikuiFractional-1000.otf").to_vec();
+    // Replace A's final endchar with a 16.16 operand marker that has no
+    // operand bytes left in the charstring.
+    let endchar = &mut bytes[0x02c3];
+    assert_eq!(*endchar, 14);
+    *endchar = 255;
+
+    let face = SfntFace::parse(Arc::from(bytes), 0).unwrap();
+    let gid = face.glyph_index('A').unwrap();
+    assert_eq!(
+        face.glyph_outline(gid),
+        Err(SfntError::Malformed("CFF charstring"))
+    );
+
+    let font_id = FontIdAllocator::new().allocate().unwrap();
+    let mut cache = cache();
+    let err = extract_slug_glyph(&mut cache, key_for(font_id, u32::from(gid)), &face).unwrap_err();
+    assert_eq!(
+        err,
+        TextExtractionError::MissingOutlineData("CFF charstring")
+    );
+    assert!(cache.is_empty());
 }
 
 #[test]

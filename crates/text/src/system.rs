@@ -4,10 +4,8 @@
 //! layout, raster). Layer 6 (atlas + GPU upload) lives in the renderer crate
 //! and consumes [`LayoutRun`] / [`GlyphImage`] outputs from this trait.
 //!
-//! Per the workspace's "own the stack" commitment, no external text-stack
-//! crates appear here — the types are deliberately small and the trait is
-//! shaped to admit future SFNT-parser / outline-rasterizer / Slug-encoder
-//! implementations without changing consumer code.
+//! The types are renderer-neutral so font decoders and rasterizers can
+//! evolve behind this trait while consumers keep the same API.
 //!
 //! ## Identity domain
 //!

@@ -1,15 +1,13 @@
-//! Narrow, from-scratch SFNT/TrueType provider for the Sprint 7 Slug slice.
+//! SFNT provider for TrueType and static OpenType CFF outlines.
 //!
-//! This module decodes a narrow slice of the SFNT container so the workspace keeps
-//! its "own the stack" commitment (no runtime `ttf-parser`/`freetype`/shaping
-//! dependency; the crate-level forbid-list in [`crate`] applies here too).
-//! `ttf-parser` appears only as a **dev-dependency test oracle**, never in this
-//! parser.
+//! The SFNT container, metrics, style metadata, kerning, and TrueType
+//! outlines are decoded here. Skrifa decodes static CFF outlines and
+//! their Unicode maps. Both sources feed the same quadratic outline API.
 //!
 //! ## Deliberately narrow runtime scope
 //!
-//! - face index 0 of a single-font `sfnt` (or the index-0 member of a `ttcf`
-//!   collection),
+//! - face index 0 of a single-font `sfnt` or a selected member of a `ttcf`
+//!   collection,
 //! - the SFNT table directory, validated for in-bounds offsets/lengths,
 //! - `head` / `maxp` / `hhea` / `hmtx` for metrics, `cmap` **format 4** (the
 //!   format the fixture's Unicode subtable uses), `loca` + `glyf` for simple
@@ -27,10 +25,11 @@
 //!   unreadable — never a hard parse failure,
 //! - horizontal pair kerning from the `GPOS` `kern` feature, with the legacy
 //!   `kern` table's version-0 format-0 horizontal subtables as a fallback,
-//! - Unicode scalar → glyph id for the ASCII/Latin showcase set,
+//! - static `CFF ` Type 2 outlines, converted to quadratics, and Unicode
+//!   character mapping via `cmap` format 4 or 12 for these faces,
 //! - advances and simple-or-composite quadratic outlines, y-up in font units.
 //!
-//! Everything outside that slice is a **typed** [`SfntError`]: CFF/CFF2 outlines
+//! Everything outside that slice is a **typed** [`SfntError`]: CFF2 outlines
 //! ([`SfntError::UnsupportedOutlineFormat`]), color/bitmap glyph tables
 //! ([`SfntError::UnsupportedColorGlyphs`]), a composite component placed by
 //! point-matching rather than an explicit offset
@@ -54,6 +53,7 @@ use std::sync::Arc;
 use crate::canonical::{Affine2Fixed, Fixed16_16};
 use crate::outline::{GlyphOutline, OutlineBounds, OutlineCommand};
 
+mod cff;
 mod gpos;
 
 /// Typed failure modes of the narrow SFNT decoder.
@@ -70,7 +70,7 @@ pub enum SfntError {
     #[error("malformed or truncated SFNT: {0}")]
     Malformed(&'static str),
     /// The `sfnt` version tag is not one this decoder accepts (`0x00010000`,
-    /// `true`, or `ttcf`).
+    /// `true`, `OTTO`, or `ttcf`).
     #[error("unrecognized sfnt version: {0:#010x}")]
     UnknownSfntVersion(u32),
     /// A required table is absent from the directory.
@@ -80,17 +80,16 @@ pub enum SfntError {
     /// nonzero for a single-font file).
     #[error("face index {0} out of range")]
     FaceIndexOutOfRange(u32),
-    /// The font carries PostScript/CFF outlines (`CFF ` / `CFF2`) rather than
-    /// TrueType `glyf` outlines, which this narrow decoder does not parse.
-    #[error("CFF/CFF2 outlines are not supported by the narrow SFNT decoder")]
+    /// The font uses an unsupported outline source, such as CFF2.
+    #[error("unsupported SFNT outline format (expected TrueType or static OpenType CFF)")]
     UnsupportedOutlineFormat,
     /// The font's primary glyph source is a color or embedded-bitmap table
     /// (`CBDT`/`CBLC`/`sbix`/`COLR`), unsupported here.
     #[error("color/bitmap glyph tables are not supported by the narrow SFNT decoder")]
     UnsupportedColorGlyphs,
     /// No Unicode `cmap` subtable in a format this decoder understands
-    /// (format 4) was found.
-    #[error("no supported Unicode cmap subtable (format 4) found")]
+    /// (format 4 for TrueType, format 4 or 12 for CFF) was found.
+    #[error("no supported Unicode cmap subtable found")]
     UnsupportedCmap,
     /// A glyph id was requested that is past `maxp.numGlyphs`.
     #[error("glyph id {0} out of range")]
@@ -194,25 +193,33 @@ struct KernSubtable {
     override_values: bool,
 }
 
-/// A decoded SFNT face — the narrow TrueType slice the fixture exercises.
+#[derive(Debug, Clone)]
+enum OutlineSource {
+    TrueType {
+        index_to_loc_long: bool,
+        cmap_format4: TableRecord,
+        loca: TableRecord,
+        glyf: TableRecord,
+    },
+    Cff(cff::CffSource),
+}
+
+/// A decoded SFNT face with TrueType or static CFF outlines.
 ///
 /// Owns its backing bytes via `Arc<[u8]>` so the parsed face is
 /// `Send + Sync + 'static` and can live behind the registry's
 /// `Arc<dyn TextSystem>` / provider boxes. Table offsets are validated at parse
-/// time; per-glyph `glyf` data is decoded on demand.
+/// time; individual glyph outlines are decoded on demand.
 #[derive(Debug, Clone)]
 pub struct SfntFace {
     data: Arc<[u8]>,
     units_per_em: u16,
     num_glyphs: u16,
-    index_to_loc_long: bool,
     number_of_h_metrics: u16,
     ascender: i16,
     descender: i16,
     line_gap: i16,
-    cmap_format4: TableRecord,
-    loca: TableRecord,
-    glyf: TableRecord,
+    outlines: OutlineSource,
     hmtx: TableRecord,
     family_name: Option<String>,
     /// `OS/2.usWeightClass`, or `400` (regular) when the table is absent or
@@ -257,10 +264,11 @@ impl SfntFace {
 
         let find = |tag: &[u8; 4]| tables.iter().find(|(t, _)| t == tag).map(|(_, r)| *r);
 
-        // Reject non-TrueType glyph sources with distinct typed errors rather
-        // than a generic "missing glyf": the *reason* is load-bearing.
-        if find(b"glyf").is_none() || find(b"loca").is_none() {
-            if find(b"CFF ").is_some() || find(b"CFF2").is_some() {
+        let otto = read_tag(&bytes, table_dir)? == *b"OTTO";
+        let truetype = find(b"glyf").zip(find(b"loca")).filter(|_| !otto);
+        let has_cff = find(b"CFF ").is_some();
+        if truetype.is_none() && !(otto && has_cff) {
+            if has_cff || find(b"CFF2").is_some() {
                 return Err(SfntError::UnsupportedOutlineFormat);
             }
             if find(b"CBDT").is_some()
@@ -270,7 +278,11 @@ impl SfntFace {
             {
                 return Err(SfntError::UnsupportedColorGlyphs);
             }
-            return Err(SfntError::MissingTable("glyf/loca"));
+            return Err(SfntError::MissingTable(if otto {
+                "CFF "
+            } else {
+                "glyf/loca"
+            }));
         }
 
         let head = find(b"head").ok_or(SfntError::MissingTable("head"))?;
@@ -278,21 +290,13 @@ impl SfntFace {
         let hhea = find(b"hhea").ok_or(SfntError::MissingTable("hhea"))?;
         let hmtx = find(b"hmtx").ok_or(SfntError::MissingTable("hmtx"))?;
         let cmap = find(b"cmap").ok_or(SfntError::MissingTable("cmap"))?;
-        let loca = find(b"loca").ok_or(SfntError::MissingTable("loca"))?;
-        let glyf = find(b"glyf").ok_or(SfntError::MissingTable("glyf"))?;
 
-        // `head`: units-per-em (offset 18) and the loca index format (offset
-        // 50: 0 = short u16×2, 1 = long u32).
+        // `head`: units-per-em (offset 18).
         let head_bytes = head.slice(&bytes, "head")?;
         let units_per_em = read_u16(head_bytes, 18)?;
         if units_per_em == 0 {
             return Err(SfntError::Malformed("head.unitsPerEm == 0"));
         }
-        let index_to_loc_long = match read_i16(head_bytes, 50)? {
-            0 => false,
-            1 => true,
-            _ => return Err(SfntError::Malformed("head.indexToLocFormat")),
-        };
 
         let num_glyphs = read_u16(maxp.slice(&bytes, "maxp")?, 4)?;
 
@@ -307,7 +311,21 @@ impl SfntFace {
             return Err(SfntError::Malformed("hhea.numberOfHMetrics == 0"));
         }
 
-        let cmap_format4 = Self::find_unicode_cmap_format4(&bytes, cmap)?;
+        let outlines = if let Some((glyf, loca)) = truetype {
+            let index_to_loc_long = match read_i16(head_bytes, 50)? {
+                0 => false,
+                1 => true,
+                _ => return Err(SfntError::Malformed("head.indexToLocFormat")),
+            };
+            OutlineSource::TrueType {
+                index_to_loc_long,
+                cmap_format4: Self::find_unicode_cmap_format4(&bytes, cmap)?,
+                loca,
+                glyf,
+            }
+        } else {
+            OutlineSource::Cff(cff::CffSource::parse(&bytes, index)?)
+        };
         let family_name = find(b"name").and_then(|name| Self::read_family_name(&bytes, name).ok());
         let (weight_class, italic) = find(b"OS/2")
             .and_then(|os2| Self::read_os2(&bytes, os2).ok())
@@ -324,14 +342,11 @@ impl SfntFace {
             data: bytes,
             units_per_em,
             num_glyphs,
-            index_to_loc_long,
             number_of_h_metrics,
             ascender,
             descender,
             line_gap,
-            cmap_format4,
-            loca,
-            glyf,
+            outlines,
             hmtx,
             family_name,
             weight_class,
@@ -353,23 +368,28 @@ impl SfntFace {
                 if index >= num_fonts {
                     return Err(SfntError::FaceIndexOutOfRange(index));
                 }
-                let off = read_u32(data, 12 + index as usize * 4)? as usize;
+                let entry = (index as usize)
+                    .checked_mul(4)
+                    .and_then(|offset| offset.checked_add(12))
+                    .filter(|&offset| offset <= data.len().saturating_sub(4))
+                    .ok_or(SfntError::Malformed("collection face offsets"))?;
+                let off = read_u32(data, entry)? as usize;
+                if off > data.len().saturating_sub(12) {
+                    return Err(SfntError::Malformed("collection face directory"));
+                }
                 // The per-face offset table itself carries an sfnt version.
                 match read_u32(data, off)? {
-                    0x0001_0000 | 0x7472_7565 => Ok(off),
-                    0x4F54_544F => Err(SfntError::UnsupportedOutlineFormat),
+                    0x0001_0000 | 0x7472_7565 | 0x4F54_544F => Ok(off),
                     other => Err(SfntError::UnknownSfntVersion(other)),
                 }
             }
-            // Single-font TrueType (`0x00010000`) or the legacy `true` tag.
-            0x0001_0000 | 0x7472_7565 => {
+            // Single-font TrueType, legacy TrueType, or OpenType CFF.
+            0x0001_0000 | 0x7472_7565 | 0x4F54_544F => {
                 if index != 0 {
                     return Err(SfntError::FaceIndexOutOfRange(index));
                 }
                 Ok(0)
             }
-            // `OTTO`: OpenType with CFF outlines — narrow decoder declines.
-            0x4F54_544F => Err(SfntError::UnsupportedOutlineFormat),
             other => Err(SfntError::UnknownSfntVersion(other)),
         }
     }
@@ -701,23 +721,24 @@ impl SfntFace {
         None
     }
 
-    /// Map a Unicode scalar to a glyph id via the format-4 cmap, or `None` if
+    /// Map a Unicode scalar to a glyph id, or `None` if
     /// the character is unmapped (the layout-time bitmap-fallback boundary).
     pub fn glyph_index(&self, ch: char) -> Option<u16> {
-        let cp = ch as u32;
-        // Format 4 only addresses the BMP; anything above is unmapped here.
-        if cp > 0xFFFF {
-            return None;
-        }
-        self.cmap_format4_lookup(cp as u16).filter(|&g| g != 0)
+        let glyph = match &self.outlines {
+            OutlineSource::TrueType { cmap_format4, .. } => {
+                self.cmap_format4_lookup(*cmap_format4, u16::try_from(ch as u32).ok()?)
+            }
+            OutlineSource::Cff(source) => source.glyph_index(&self.data, ch),
+        };
+        glyph.filter(|&g| g != 0)
     }
 
     /// Format-4 segment search. Layout mirrors the Apple/Microsoft spec:
     /// `segCountX2` (6), then `endCode[]`, a reserved pad, `startCode[]`,
     /// `idDelta[]`, and `idRangeOffset[]`.
-    fn cmap_format4_lookup(&self, cp: u16) -> Option<u16> {
+    fn cmap_format4_lookup(&self, table: TableRecord, cp: u16) -> Option<u16> {
         let data = &self.data;
-        let base = self.cmap_format4.offset;
+        let base = table.offset;
         let seg_count = read_u16(data, base + 6).ok()? as usize / 2;
         let end_codes = base + 14;
         let start_codes = end_codes + seg_count * 2 + 2;
@@ -766,15 +787,24 @@ impl SfntFace {
             return Err(SfntError::GlyphOutOfRange(glyph_id));
         }
         let gid = glyph_id as usize;
-        let (start, end) = if self.index_to_loc_long {
-            let o = self.loca.offset;
+        let OutlineSource::TrueType {
+            index_to_loc_long,
+            loca,
+            glyf,
+            ..
+        } = self.outlines
+        else {
+            unreachable!("glyf_range is only called for TrueType outlines");
+        };
+        let (start, end) = if index_to_loc_long {
+            let o = loca.offset;
             (
                 read_u32(&self.data, o + gid * 4)? as usize,
                 read_u32(&self.data, o + (gid + 1) * 4)? as usize,
             )
         } else {
             // Short loca stores half-offsets.
-            let o = self.loca.offset;
+            let o = loca.offset;
             (
                 read_u16(&self.data, o + gid * 2)? as usize * 2,
                 read_u16(&self.data, o + (gid + 1) * 2)? as usize * 2,
@@ -783,17 +813,21 @@ impl SfntFace {
         if end < start {
             return Err(SfntError::Malformed("loca offsets out of order"));
         }
-        Ok((self.glyf.offset + start, end - start))
+        Ok((glyf.offset + start, end - start))
     }
 
-    /// Decode the TrueType outline of `glyph_id` into a fully-resolved
+    /// Decode the outline of `glyph_id` into a fully-resolved
     /// [`GlyphOutline`], font units **y-up**, with `ink_bounds` matching the
     /// emitted points.
     ///
     /// An empty glyph (e.g. the space glyph: `loca[gid] == loca[gid+1]`)
     /// resolves to an outline with no commands and zero bounds.
     ///
-    /// A composite (component) glyph — `:`/`;` in Lato, built from two
+    /// Static CFF decoding retains fractional font units. Cubic curves are
+    /// converted to quadratic segments with a maximum approximation error
+    /// of 0.0001 em.
+    ///
+    /// A TrueType composite (component) glyph — `:`/`;` in Lato, built from two
     /// `period`-component references rather than their own contours, is the
     /// repro that motivated this — is decomposed: each component's own
     /// glyph is decoded (recursively, through a nested composite, up to
@@ -808,6 +842,12 @@ impl SfntFace {
     /// across two already-decoded outlines is meaningfully more machinery
     /// than this narrow decoder's "own the stack" scope has taken on so far.
     pub fn glyph_outline(&self, glyph_id: u16) -> Result<GlyphOutline, SfntError> {
+        if let OutlineSource::Cff(source) = &self.outlines {
+            if glyph_id >= self.num_glyphs {
+                return Err(SfntError::GlyphOutOfRange(glyph_id));
+            }
+            return source.glyph_outline(&self.data, self.units_per_em, glyph_id);
+        }
         let mut budget = MAX_COMPOSITE_COMPONENTS;
         self.glyph_outline_with_depth(glyph_id, 0, &mut budget)
     }
@@ -1850,10 +1890,8 @@ mod tests {
     }
 
     #[test]
-    fn cff_outlines_rejected_with_typed_error() {
-        // `OTTO` sfnt version => CFF outlines, unsupported.
-        let bytes: Arc<[u8]> =
-            Arc::from(vec![0x4F, 0x54, 0x54, 0x4F, 0, 0, 0, 0].into_boxed_slice());
+    fn cff2_outlines_rejected_with_typed_error() {
+        let bytes = Arc::from(*b"OTTO\0\x01\0\0\0\0\0\0CFF2\0\0\0\0\0\0\0\x1c\0\0\0\0");
         assert_eq!(
             SfntFace::parse(bytes, 0).unwrap_err(),
             SfntError::UnsupportedOutlineFormat
