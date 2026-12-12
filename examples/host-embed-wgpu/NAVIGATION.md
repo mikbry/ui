@@ -137,6 +137,106 @@ Cargo unused-workspace-dependency manifest warnings remain; Rust/Clippy
 diagnostics passed. `git diff --check` passed. No renderer or shared parity
 files changed.
 
+## Host collection follow-up after #705 and #736
+
+The pause menu now orders Resume, Settings, Field guide, Quit. Field guide
+opens a fixed collection of sixteen sample stones plus a final Back control.
+It is a host-owned demonstration data source. South, Enter or Space opens
+the selected entry's description and focuses its Back control. East, Start
+or Escape returns to the same list row and scroll offset; confirming the
+detail Back control does the same. Back from the list returns to pause with
+Field guide selected. Reopening retains the list selection and scroll.
+Next/Previous wrap through the list and reveal the destination in both
+directions. Settings values survive the whole journey.
+
+`FieldGuide` implements the existing `NavigationDelegate` with typed
+`NavigationIntent` and `Routed`. Its retained `MenuList` supplies selection,
+order, wrapping and activation. The immediate-scene host reuses the shipped
+[public #690](https://github.com/mikbry/ui/pull/690) `WindowedRows` range,
+extent and overscan geometry, plus WGPU `ScrollState::ensure_visible`,
+clipping and scrollbar chrome. It emits only the viewport's rows and bounded
+overscan. There is no AppTree in this host to reconcile; durable selection
+and scroll live in the host, independently of emitted rows. Resize updates
+the viewport extent and reveals the selected row.
+
+Only the active collection list or detail control paints the existing focus
+highlight. The composed overlay retains input priority and suppresses the
+underlying highlight. Dismissing it restores collection focus without
+opening an entry or leaving the collection. Window blur blocks keyboard and
+controller intents and preserves selection, scroll and settings. The existing
+stick thresholds, per-device lifecycle and button event policy remain in use.
+The field guide requires no text entry. Gameplay, shared input/focus contracts,
+dependencies and the retained-resolution example are unchanged; gilrs remains
+an optional example dependency.
+
+The `collection_` regressions drive the typed host handler, actual winit
+logical-key adapter and synthetic gilrs button adapter through the same full
+journey. They check a unique selected-control highlight, visible selected
+labels, clipping and bounded row emission at 1280×800; forward/reverse wrap;
+scrolling beyond a full page; detail activation and both Back paths; reentry;
+retained settings; composed-overlay priority; blur suppression; and resize.
+The Slug text-routing regression includes both the scrolled collection and
+detail scenes.
+
+The opt-in `collection_offscreen_focus_and_restore` test uses a real
+`EmbeddedRenderer` and GPU readback at 1280×800. It compares each frame to
+the same scene with its focus quad removed, requiring visible changed pixels
+only inside the selected control. It also compares full list pixels before
+and after detail Back, overlay dismissal and blur/refocus. The existing
+`resolution-probe` feature supplies optional PNG output; no dependencies were
+added. Run both text paths separately:
+
+```sh
+export CARGO_TARGET_DIR="$PWD/target" CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+cargo test -p host-embed-wgpu --features game,resolution-probe --locked
+cargo test -p host-embed-wgpu --no-default-features \
+  --features game,resolution-probe --locked
+MIKUI_COLLECTION_CAPTURE_DIR="$CARGO_TARGET_DIR/collection-slug" \
+  cargo test -p host-embed-wgpu --features game,resolution-probe --locked \
+  collection_offscreen_focus_and_restore -- --ignored --nocapture --test-threads=1
+MIKUI_COLLECTION_CAPTURE_DIR="$CARGO_TARGET_DIR/collection-bitmap" \
+  cargo test -p host-embed-wgpu --no-default-features \
+  --features game,resolution-probe --locked \
+  collection_offscreen_focus_and_restore -- --ignored --nocapture --test-threads=1
+```
+
+These are software adapter and offscreen rendering checks. Physical controller,
+handheld presentation, display scaling and platform keyboard acceptance remain
+open in [public #203](https://github.com/mikbry/ui/issues/203).
+
+Validation on 2026-12-12: Rust 1.100.1, macOS arm64, locked dependencies.
+The final workspace aggregate passed all-target tests, build, strict Clippy
+(`--all-targets -- -D warnings`), doctests and rustdoc with warnings denied.
+It included default-mode Python and excluded only the three mutually exclusive
+backend showcases. Console, web and native showcases each passed separate
+tests/build/strict Clippy; the native bitmap configuration passed too. Python
+also passed its separately linked `parity-test,console` tests/build/strict Clippy.
+
+Package-aware all-feature tests passed for core, runtime, text, web, console,
+vector2d and vector2d-wgpu. WGPU passed default and bitmap tests, bitmap strict
+Clippy and all-feature compilation (the Vulkan-specific GPU suite was not run
+on Metal). C and bridge backend splits passed. The gamepad-scroll game feature,
+and the atoms, text and vector examples in both Slug and bitmap modes, passed
+tests/build/strict Clippy.
+
+Host game + Slug passed 62 tests with two opt-in GPU tests ignored; game + bitmap
+passed 61 with one ignored. Both configurations passed build and strict Clippy.
+The collection offscreen test was then run explicitly in each configuration and
+passed on Apple M4 Max / Metal, producing six 1280×800 captures per text path.
+Focus pixels stayed inside the selected control, and restored frames matched
+byte for byte. The scrolled Slug/bitmap lists and Slug detail capture were
+visually inspected. The unchanged retained-resolution helper passed all sixteen
+resize/DPI/UI-scale cases in each text mode. Controller discovery reported zero
+connected devices; no physical input was exercised. The existing timing profile
+was not used for a performance claim.
+
+All Cargo checks used one worktree-local target, two build jobs, disabled
+incremental compilation and zero dev/test/release debug information. Formatting
+and diff whitespace checks passed. Existing Cargo unused-dependency manifest
+warnings remain; strict Rust/Clippy diagnostics passed. This follow-up adds no
+shared library, dependency, lockfile or retained-resolution-helper changes.
+
 ## Reproduce verification
 
 ```sh
@@ -215,9 +315,9 @@ manifest warnings remain; strict Rust/Clippy diagnostics passed.
 - Human visual/readability and presentation testing at 1280×800, including
   display scaling, contrast, tooltip occlusion and legible controller prompts.
   CPU geometry checks and offscreen rendering do not establish this.
-- Controller access to collections, all other P0 application screens and
-  entry/cycling of the composed-menu fixture. This patch covers the host's
-  pause, quit and settings menus; it does not make the entire example
+- Controller access to other application collections, remaining P0 screens and
+  entry/cycling of the composed-menu fixture. This example covers the host's
+  pause, quit, settings and bounded field guide; it does not make the entire example
   controller-only.
   Directional/spatial movement and general `WgpuApp` delegate integration are
   deferred; Next/Previous currently express sequential menu navigation only.

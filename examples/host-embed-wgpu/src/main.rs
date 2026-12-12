@@ -43,6 +43,8 @@
 //! out. The quit dialog starts on Cancel. Focusing Quit shows its tooltip.
 //! Select Settings for audio, volume and quality. Confirm toggles audio or
 //! cycles a value; muted audio disables volume. Back returns to the pause menu.
+//! Select Field guide for a scrollable collection. South opens an entry;
+//! East returns to its row, then to pause, preserving selection and scroll.
 //! See `NAVIGATION.md` for the bounded #203 scope and pending hardware checks.
 //!
 //! `cargo run -p host-embed-wgpu --example resolve-compat --locked` runs
@@ -174,6 +176,9 @@
 
 #[cfg(any(feature = "game", test))]
 mod controller;
+mod field_guide;
+#[cfg(test)]
+mod field_guide_acceptance;
 mod mat4;
 mod world_labels;
 
@@ -1091,7 +1096,8 @@ fn log_frame_stats(cpu_update_ms: f64, stats: &FrameStats, width: u32, height: u
     );
 }
 
-/// Whether the overlay is hidden, in the pause menu, editing settings, or
+/// Whether the overlay is hidden, in the pause menu, editing settings, browsing
+/// the field guide, or
 /// showing its nested "quit to desktop?" confirmation. `QuitConfirm` stacks a second
 /// [`titled_dialog`] *on top of* the already-drawn overlay — stacking falls
 /// out of call order, same as [`mikui_wgpu::components::dialog`]'s own doc
@@ -1102,6 +1108,7 @@ enum OverlayState {
     Closed,
     Open,
     Settings,
+    Collection,
     QuitConfirm,
 }
 
@@ -1111,11 +1118,12 @@ enum OverlayState {
 /// selection from the last time it was open.
 fn build_pause_menu() -> MenuList {
     MenuList::builder()
-        .items(["Resume", "Settings", "Quit"])
+        .items(["Resume", "Settings", "Field guide", "Quit"])
         .build()
 }
 
 const SETTINGS_ROW: usize = 1;
+const COLLECTION_ROW: usize = 2;
 const AUDIO_SETTING: usize = 0;
 const VOLUME_SETTING: usize = 1;
 const QUALITY_SETTING: usize = 2;
@@ -1447,6 +1455,7 @@ struct HudState {
     menu: MenuList,
     quit_menu: MenuList,
     settings_menu: MenuList,
+    field_guide: field_guide::FieldGuide,
     /// Settings are host-owned demo values, retained when leaving the panel.
     mute: bool,
     volume: f32,
@@ -1466,6 +1475,7 @@ impl HudState {
             menu: build_pause_menu(),
             quit_menu: MenuList::builder().item("Cancel").item("Quit").build(),
             settings_menu: build_settings_menu(false),
+            field_guide: field_guide::FieldGuide::new(),
             mute: false,
             volume: 0.65,
             quality: 1,
@@ -1755,7 +1765,7 @@ fn pause_menu_row_rect(rect: Rect, index: usize) -> Rect {
     )
 }
 
-const QUIT_ROW: usize = 2;
+const QUIT_ROW: usize = 3;
 const QUIT_TOOLTIP: &str = "Exit to desktop.";
 const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(400);
 const TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(120);
@@ -1961,6 +1971,12 @@ fn pause_menu_rect(content: Rect, title_height: f32) -> Rect {
     )
 }
 
+fn field_guide_rect(viewport: Size, theme: &WgpuTheme) -> Rect {
+    let content = pause_panel_rect(viewport).inset(theme.glass_panel_style().padding);
+    let menu = pause_menu_rect(content, theme.title_style().line_height_px);
+    Rect::new(menu.origin, Size::new(content.size.width, menu.size.height))
+}
+
 /// The pause/settings overlay's outer chrome (a `glass_panel`) plus its
 /// menu + settings columns, and — only in [`OverlayState::QuitConfirm`] —
 /// a second `titled_dialog` stacked on top asking to confirm quitting.
@@ -1986,7 +2002,9 @@ fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: 
             content.origin,
             Size::new(content.size.width, title_style.line_height_px),
         ),
-        if hud.overlay == OverlayState::Settings {
+        if hud.overlay == OverlayState::Collection {
+            "Field guide"
+        } else if hud.overlay == OverlayState::Settings {
             "Settings"
         } else {
             "Paused"
@@ -1994,6 +2012,15 @@ fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: 
         title_style,
     );
     let menu_rect = pause_menu_rect(content, title_style.line_height_px);
+    if hud.overlay == OverlayState::Collection {
+        hud.field_guide.render(
+            scene,
+            field_guide_rect(viewport, theme),
+            theme,
+            !hud.composed.is_open(),
+        );
+        return;
+    }
     const COLUMN_GAP: f32 = 24.0;
     let settings_rect = Rect::new(
         Point::new(menu_rect.width_end() + COLUMN_GAP, menu_rect.origin.y),
@@ -2245,6 +2272,7 @@ impl HostApp {
                         self.hud.settings_menu = build_settings_menu(self.hud.mute);
                         self.hud.overlay = OverlayState::Settings;
                     }
+                    Some("Field guide") => self.hud.overlay = OverlayState::Collection,
                     Some("Quit") => {
                         self.hud.quit_menu =
                             MenuList::builder().item("Cancel").item("Quit").build();
@@ -2279,13 +2307,27 @@ impl HostApp {
     fn handle_intent(&mut self, intent: NavigationIntent, now: Instant) -> bool {
         let exit = if self.window_focused
             && !self.hud.composed.is_open()
-            && self.hud.overlay == OverlayState::Settings
-        {
-            self.hud.navigate_settings(intent);
+            && matches!(
+                self.hud.overlay,
+                OverlayState::Settings | OverlayState::Collection
+            ) {
+            if self.hud.overlay == OverlayState::Settings {
+                self.hud.navigate_settings(intent);
+            } else if self.hud.field_guide.navigate(intent) == Routed::Ignored
+                && matches!(intent, NavigationIntent::Back | NavigationIntent::Activate)
+            {
+                self.hud.menu.select_index(COLLECTION_ROW);
+                self.hud.overlay = OverlayState::Open;
+            }
             false
         } else {
             self.handle_navigation(intent.menu_key())
         };
+        if self.hud.overlay == OverlayState::Collection {
+            self.hud
+                .field_guide
+                .sync_viewport(field_guide_rect(self.viewport, &self.theme));
+        }
         self.update_tooltip(now);
         exit
     }
@@ -2376,7 +2418,7 @@ impl HostApp {
                     self.hud.toggle_mute();
                 }
             }
-            OverlayState::QuitConfirm => {}
+            OverlayState::QuitConfirm | OverlayState::Collection => {}
         }
         false
     }
@@ -2442,6 +2484,9 @@ impl ApplicationHandler for HostApp {
                     .map(|window| window.scale_factor())
                     .unwrap_or(1.0);
                 self.viewport = logical_viewport(size, scale);
+                self.hud
+                    .field_guide
+                    .sync_viewport(field_guide_rect(self.viewport, &self.theme));
                 // The anchor point `composed_menu_rect` places the panel
                 // against depends on `viewport` — re-register it so a
                 // resize while the composed demo is open can't leave a
@@ -2721,7 +2766,8 @@ mod tests {
 
         // A quit confirmation owns activation; M must not affect audio there.
         host_key(&mut app, NamedKey::Escape);
-        host_key(&mut app, NamedKey::ArrowDown);
+        host_key(&mut app, NamedKey::ArrowUp);
+        host_key(&mut app, NamedKey::ArrowUp);
         host_key(&mut app, NamedKey::Enter);
         assert_eq!(app.hud.overlay, OverlayState::QuitConfirm);
         assert!(!app.handle_host_key(
@@ -3555,6 +3601,7 @@ mod tests {
 
         app.handle_gamepad_button(Button::DPadDown, now);
         app.handle_gamepad_button(Button::DPadDown, now);
+        app.handle_gamepad_button(Button::DPadDown, now);
         assert!(app.hud.menu.is_selected(QUIT_ROW));
         let scene = demo_scene(app.viewport, 0.0, &app.hud, &app.theme);
         assert!(has_text(&scene, QUIT_TOOLTIP));
@@ -3855,14 +3902,20 @@ mod tests {
         let app = HostApp::new();
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
 
-        for overlay in [
-            OverlayState::Closed,
-            OverlayState::Open,
-            OverlayState::Settings,
-            OverlayState::QuitConfirm,
+        for (overlay, detail) in [
+            (OverlayState::Closed, false),
+            (OverlayState::Open, false),
+            (OverlayState::Settings, false),
+            (OverlayState::QuitConfirm, false),
+            (OverlayState::Collection, false),
+            (OverlayState::Collection, true),
         ] {
             let mut hud = HudState::new();
             hud.overlay = overlay;
+            hud.field_guide
+                .menu
+                .select_index(field_guide::ENTRIES.len() - 1);
+            hud.field_guide.detail = detail;
             hud.volume = 1.0;
             let mut last_toast_at = -TOAST_INTERVAL_SECS;
             let mut cycle = 0usize;
@@ -3893,13 +3946,20 @@ mod tests {
                     "{overlay:?}'s scene must contain the \"{label}\" label"
                 );
             }
-            if overlay != OverlayState::Closed {
+            if matches!(
+                overlay,
+                OverlayState::Open | OverlayState::Settings | OverlayState::QuitConfirm
+            ) {
                 for label in ["Audio (M)", "MEDIUM"] {
                     assert!(
                         has_text(&scene, label),
                         "{overlay:?}'s scene must contain the \"{label}\" label"
                     );
                 }
+            }
+            if overlay == OverlayState::Collection {
+                assert!(has_text(&scene, "Field guide"));
+                assert!(has_text(&scene, "Serpentine"));
             }
             if overlay == OverlayState::Open {
                 assert!(
