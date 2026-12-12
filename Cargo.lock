@@ -3015,6 +3015,7 @@ version = "0.10.0"
 dependencies = [
  "bytemuck",
  "mikui-vector2d",
+ "mikui-vector2d-svg",
  "wgpu",
 ]
 
@@ -4818,7 +4819,11 @@ name = "vector-showcase"
 version = "0.10.0"
 dependencies = [
  "mikui-vector2d",
+ "mikui-vector2d-svg",
+ "mikui-vector2d-wgpu",
  "mikui-wgpu",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]
