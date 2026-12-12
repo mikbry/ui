@@ -211,6 +211,15 @@ claim of conformance. Pin exact engine and Unicode versions in future fixtures.
 
 ## Completion gates for #302
 
+After #796, `layout_latin_span` bridges actual HarfRust output to the same
+retained-run measurement pass as `TextEngine`. The explicit WGPU shaping gate
+adds a preflighted root-scene seam, without installing a `TextSystem` provider.
+It accepts only an independent selected-face, unwrapped Latin span, rejects
+clipping and scalar repair, and preserves original byte/scalar source ranges.
+See the [guarded bridge contract and evidence](../reports/302-latin-textsystem-bridge.md).
+The legacy bitmap-only renderer rejects this paint seam deterministically;
+its ordinary text provider remains usable.
+
 Keep all public acceptance items pending until the shaping path actually sits
 behind `TextSystem` and a shared final layout drives production measurement and
 paint. Require font-derived ligature and mark fixtures, mixed-direction

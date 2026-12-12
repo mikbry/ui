@@ -123,6 +123,9 @@ pub mod walker;
 #[cfg(feature = "slug")]
 pub mod slug_text;
 
+#[cfg(feature = "opentype-shaping")]
+pub mod latin_text;
+
 mod rich_text;
 mod tessellation;
 

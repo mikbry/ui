@@ -56,8 +56,13 @@ an explicitly requested exception for independent, unwrapped Latin spans,
 not a change to `TextSystem` or renderer defaults. mikui retains registry
 identity, candidate order, whole-span fallback, source mapping, metric
 validation, outline validation and placement. No engine types escape the
-adapter. Script/language, variations, features, bidi, break safety and final
-run integration need separate contracts before expanding its scope.
+adapter. `layout_latin_span` and the explicitly forwarded
+`mikui-wgpu/opentype-shaping` gate permit a guarded measurement/retained-paint
+seam for that same selected-face span. It rejects wrapping, clipping and
+per-scalar paint repair, and does not install a global provider. See the
+[bridge boundary and evidence](../reports/302-latin-textsystem-bridge.md).
+Script/language, variations, features, bidi, break safety and general widget
+integration need separate contracts before expanding its scope.
 See the [dependency/target audit and evidence](../reports/302-opentype-shaping.md).
 
 ## Consequences

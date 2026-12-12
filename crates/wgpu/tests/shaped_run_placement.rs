@@ -427,19 +427,10 @@ fn scene(runs: &[LayoutRun], origin: Point, system: &dyn TextSystem, slug: bool)
 }
 
 #[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
-fn assert_same_frame(actual: &[u8], expected: &[u8]) {
-    assert_eq!(actual.len(), expected.len());
-    let differences = actual.iter().zip(expected).filter(|(a, b)| a != b).count();
-    let max_delta = actual
-        .iter()
-        .zip(expected)
-        .map(|(a, b)| a.abs_diff(*b))
-        .max();
-    assert_eq!(
-        differences, 0,
-        "RGBA byte differences in placement readback (max channel delta {max_delta:?})"
-    );
-}
+#[path = "common/shaped_frame.rs"]
+mod shaped_frame;
+#[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
+use shaped_frame::assert_same_frame;
 
 #[test]
 fn font_backed_marks_measure_and_paint_the_same_bounded_runs() {
