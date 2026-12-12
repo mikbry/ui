@@ -1,4 +1,5 @@
 use super::*;
+mod layout;
 use mikui_core::components::{Button, ScrollArea, Text, TextField, Toggle};
 use std::{
     cell::Cell,
@@ -44,9 +45,15 @@ fn frame(app: &Mikui, size: (u16, u16)) -> StyledFrame {
     frame
 }
 
+fn retained_app() -> io::Result<Mikui> {
+    let mut app = Mikui::new()?;
+    app.retained_layout = Some(RetainedLayout::default());
+    Ok(app)
+}
+
 #[test]
 fn retained_action_update_reuses_siblings_and_unchanged_frame_writes_and_flushes_nothing() {
-    let mut app = Mikui::new()
+    let mut app = retained_app()
         .unwrap()
         .child(Toggle::new().label("switch"))
         .child(Text::new("stationary"));
@@ -71,7 +78,7 @@ fn retained_action_update_reuses_siblings_and_unchanged_frame_writes_and_flushes
 
 #[test]
 fn retained_reorder_and_selection_changes_keep_runtime_identity_and_stationary_output() {
-    let mut app = Mikui::new()
+    let mut app = retained_app()
         .unwrap()
         .child(Button::new("first"))
         .child(Button::new("selected"))
@@ -107,7 +114,7 @@ fn retained_reorder_and_selection_changes_keep_runtime_identity_and_stationary_o
 #[test]
 fn retained_partial_write_and_flush_errors_retry_identical_or_acknowledged_frame_in_full() {
     for flush in [false, true] {
-        let mut app = Mikui::new().unwrap().child(Toggle::new().label("switch"));
+        let mut app = retained_app().unwrap().child(Toggle::new().label("switch"));
         app.handle_resize((80, 24));
         let sink = Sink::default();
         let fail_write = sink.fail_write.clone();
@@ -138,7 +145,7 @@ fn retained_resize_rebuilds_page_budget_exits_editing_and_invalidates_output() {
     for _ in 0..40 {
         area = area.child(TextField::new("field"));
     }
-    let mut app = Mikui::new().unwrap().child(area);
+    let mut app = retained_app().unwrap().child(area);
     app.handle_resize((80, 24));
     let old_count = app.selectables.len();
     app.editing = true;
@@ -163,7 +170,7 @@ fn retained_resize_rebuilds_page_budget_exits_editing_and_invalidates_output() {
 #[test]
 fn retained_projection_keeps_margins_empty_rows_footer_and_multistyle_editing() {
     use crossterm::style::Attribute;
-    let mut app = Mikui::new().unwrap().child(TextField::new("aé界"));
+    let mut app = retained_app().unwrap().child(TextField::new("aé界"));
     app.handle_resize((80, 24));
     app.handle_enter();
     app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
@@ -194,7 +201,7 @@ fn retained_scroll_focus_and_same_area_selection_fallback_remain_live() {
         a = a.child(Button::new(format!("A{i}")));
         b = b.child(Button::new(format!("B{i}")));
     }
-    let mut app = Mikui::new().unwrap().child(a).child(b);
+    let mut app = retained_app().unwrap().child(a).child(b);
     app.handle_resize((120, 24));
     let mut output = RetainedPresenter::new(Sink::default());
     app.render_retained(&mut output, (120, 24)).unwrap();
@@ -222,7 +229,7 @@ fn retained_scroll_focus_and_same_area_selection_fallback_remain_live() {
 fn retained_menu_and_command_highlights_patch_only_the_changed_rows() {
     use mikui_core::components::{Command, MenuList};
     for command in [false, true] {
-        let app = Mikui::new().unwrap();
+        let app = retained_app().unwrap();
         let mut app = if command {
             app.child(Command::new().item("Apple").item("Banana"))
         } else {
