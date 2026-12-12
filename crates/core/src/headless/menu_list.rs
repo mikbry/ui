@@ -1,5 +1,6 @@
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
+use crate::input::{NavigationDelegate, NavigationIntent, Routed};
 use crate::state::State;
 
 /// A single entry in a [`MenuList`].
@@ -204,6 +205,26 @@ impl MenuList {
                 on_select(index);
             }
         }
+    }
+}
+
+impl NavigationDelegate for MenuList {
+    fn navigate(&mut self, intent: NavigationIntent) -> Routed {
+        // Dismissal belongs to the enclosing scope. Activation needs an
+        // enabled selection; movement can leave a disabled selection as long
+        // as an enabled destination exists.
+        let has_target = match intent {
+            NavigationIntent::Back => false,
+            NavigationIntent::Activate => self.selected_item().is_some_and(|item| !item.disabled),
+            NavigationIntent::Next | NavigationIntent::Previous => {
+                self.items.iter().any(|item| !item.disabled)
+            }
+        };
+        if !has_target {
+            return Routed::Ignored;
+        }
+        self.handle_key_down(intent.menu_key().as_str().unwrap());
+        Routed::Consumed
     }
 }
 
