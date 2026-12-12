@@ -1,0 +1,213 @@
+//! Bounded host snapshot contract for #250. No host texture is retained.
+
+use super::{EmbeddedColorSpace, EmbeddedRenderer};
+use crate::Scene;
+use mikui_text::TextSystem;
+
+/// A full-frame host snapshot and a separate output texture.
+///
+/// Both must belong to the renderer's device, be live single-sample 2D
+/// textures with one mip and one layer, and have identical physical extents.
+/// The source needs `TEXTURE_BINDING`; the destination needs only
+/// `RENDER_ATTACHMENT`. The renderer creates whole-texture views itself so
+/// subresource, view-format and size declarations cannot disagree.
+///
+/// Supported source/output formats are RGBA8/BGRA8 UNORM and sRGB. Sampling
+/// an sRGB source decodes it; a plain UNORM source MUST contain linear values.
+/// The destination uses the renderer's format and `EmbeddedColorSpace::Linear`.
+/// Alpha follows the existing backdrop shader's premultiplied composition.
+/// Encoded bytes in a plain UNORM source, HDR, MSAA, scaling/cropping and
+/// tone mapping are outside this contract.
+#[derive(Debug, Clone, Copy)]
+pub struct EmbeddedBackdropTarget<'a> {
+    pub source: &'a wgpu::Texture,
+    pub destination: &'a wgpu::Texture,
+}
+
+/// Rejected before recording commands or changing frame counters/resources.
+/// Device ownership and destroyed-resource errors remain wgpu validation errors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmbeddedBackdropError {
+    AliasedTextures,
+    UnsupportedColorSpace,
+    UnsupportedFormat,
+    DestinationFormatMismatch,
+    UnsupportedShape,
+    ExtentMismatch,
+    MissingSourceUsage,
+    MissingDestinationUsage,
+    InvalidViewport,
+}
+
+impl std::fmt::Display for EmbeddedBackdropError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::AliasedTextures => "backdrop source and destination must be separate textures",
+            Self::UnsupportedColorSpace => "backdrop output requires EmbeddedColorSpace::Linear",
+            Self::UnsupportedFormat => "backdrop textures require RGBA8/BGRA8 UNORM or sRGB",
+            Self::DestinationFormatMismatch => "backdrop destination must match renderer format",
+            Self::UnsupportedShape => {
+                "backdrop textures require single-sample 2D, one mip and layer"
+            }
+            Self::ExtentMismatch => "backdrop source and destination extents must match",
+            Self::MissingSourceUsage => "backdrop source requires TEXTURE_BINDING",
+            Self::MissingDestinationUsage => "backdrop destination requires RENDER_ATTACHMENT",
+            Self::InvalidViewport => "backdrop viewport axes must be finite and at least one",
+        })
+    }
+}
+
+impl std::error::Error for EmbeddedBackdropError {}
+
+fn supported(format: wgpu::TextureFormat) -> bool {
+    matches!(
+        format,
+        wgpu::TextureFormat::Rgba8Unorm
+            | wgpu::TextureFormat::Rgba8UnormSrgb
+            | wgpu::TextureFormat::Bgra8Unorm
+            | wgpu::TextureFormat::Bgra8UnormSrgb
+    )
+}
+
+impl EmbeddedBackdropTarget<'_> {
+    fn validate(
+        self,
+        renderer: &EmbeddedRenderer,
+        scene: &Scene,
+    ) -> Result<(), EmbeddedBackdropError> {
+        use EmbeddedBackdropError as E;
+        if self.source == self.destination {
+            return Err(E::AliasedTextures);
+        }
+        if renderer.color_space != EmbeddedColorSpace::Linear {
+            return Err(E::UnsupportedColorSpace);
+        }
+        if !supported(self.source.format()) || !supported(self.destination.format()) {
+            return Err(E::UnsupportedFormat);
+        }
+        if self.destination.format() != renderer.target_format {
+            return Err(E::DestinationFormatMismatch);
+        }
+        for texture in [self.source, self.destination] {
+            if texture.dimension() != wgpu::TextureDimension::D2
+                || texture.sample_count() != 1
+                || texture.mip_level_count() != 1
+                || texture.depth_or_array_layers() != 1
+            {
+                return Err(E::UnsupportedShape);
+            }
+        }
+        if self.source.size() != self.destination.size() {
+            return Err(E::ExtentMismatch);
+        }
+        if !self
+            .source
+            .usage()
+            .contains(wgpu::TextureUsages::TEXTURE_BINDING)
+        {
+            return Err(E::MissingSourceUsage);
+        }
+        if !self
+            .destination
+            .usage()
+            .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+        {
+            return Err(E::MissingDestinationUsage);
+        }
+        if ![scene.viewport.width, scene.viewport.height]
+            .into_iter()
+            .all(|axis| axis.is_finite() && axis >= 1.0)
+        {
+            return Err(E::InvalidViewport);
+        }
+        Ok(())
+    }
+}
+
+impl EmbeddedRenderer {
+    /// Record UI and blurred glass against an explicit host snapshot.
+    ///
+    /// The host finishes writing/resolving `target.source` before this call,
+    /// possibly earlier in this same encoder. Every backdrop in this call
+    /// samples that same snapshot, including overlapping panels. Earlier UI
+    /// on the destination is NOT part of the sample; later UI remains sharp.
+    /// To include intervening UI, split the scene into calls and explicitly
+    /// refresh a separate source between them. The destination is loaded,
+    /// never cleared, sampled or copied. Screen-space UVs map the entire
+    /// source one-to-one to the entire destination, with scene viewport/DPR
+    /// and coverage conventions matching the existing renderer.
+    ///
+    /// No submission, acquisition, resolve or presentation occurs here.
+    /// The host owns freshness, color interpretation, synchronization and
+    /// resource lifetime through GPU execution. See [`EmbeddedBackdropTarget`]
+    /// for the enforced texture restrictions. Unsupported inputs return an
+    /// error; choose `GlassMode::Solid` explicitly if blur is unavailable.
+    /// Older rendering entry points retain their existing skip behavior.
+    ///
+    /// Scratch is allocated lazily for a scene containing backdrops, reused
+    /// across panels/frames, and resized on the next such call. Its logical
+    /// size is four bytes per physical pixel. No host source is cached.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_into_with_backdrop(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: EmbeddedBackdropTarget<'_>,
+        scene: &Scene,
+        text_system: &dyn TextSystem,
+    ) -> Result<(), EmbeddedBackdropError> {
+        target.validate(self, scene)?;
+        let size = (target.destination.width(), target.destination.height());
+        if scene.primitives.iter().any(|primitive| {
+            matches!(
+                primitive,
+                crate::Primitive::Backdrop(_) | crate::Primitive::BackdropWithShadow { .. }
+            )
+        }) {
+            if let Some(blur) = &mut self.backdrop {
+                blur.resize(device, size.0, size.1);
+            } else {
+                self.backdrop = Some(super::super::backdrop::BackdropBlur::new(
+                    device,
+                    self.target_format,
+                    size.0,
+                    size.1,
+                    1,
+                    &self.clip_mask_bind_group_layout,
+                ));
+            }
+        }
+        let source = target.source.create_view(&Default::default());
+        let destination = target.destination.create_view(&Default::default());
+        self.render_into_internal(
+            device,
+            queue,
+            encoder,
+            &destination,
+            size,
+            scene,
+            text_system,
+            None,
+            Some(&source),
+        );
+        Ok(())
+    }
+
+    /// Retained blur scratch's logical bytes, separate from triangle, Slug
+    /// and #722 shadow counters. Excludes host textures, transient blur
+    /// uniforms/vertices, clip buffers, pipelines and driver overhead.
+    /// Old frame counters remain per-call allocations; this is retained
+    /// storage, including on an empty or legacy call after blur was used.
+    pub fn backdrop_scratch_bytes(&self) -> u64 {
+        self.backdrop
+            .as_ref()
+            .map_or(0, |blur| blur.scratch_bytes())
+    }
+
+    /// Release retained blur scratch/pipelines when the host disables blur.
+    /// Resources referenced by in-flight commands live until wgpu releases them.
+    pub fn release_backdrop_resources(&mut self) {
+        self.backdrop = None;
+    }
+}

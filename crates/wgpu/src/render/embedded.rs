@@ -32,21 +32,11 @@
 //! the scene through `slug_text::expand_slug_text` before classification,
 //! same as the standalone path. (These three names are plain code spans,
 //! not doc links: all three exist only under `slug`, so a link would dangle
-//! on an off-feature build.) (#187) real backdrop blur
-//! (`Primitive::Backdrop`) is still not wired in; those primitives are
-//! silently skipped (the same no-op [`crate::tessellate_primitives`] already
-//! gives them on an unselected lane), not rejected. A glass panel still
-//! renders *something* here: it also emits a translucent `Quad` (the tint)
-//! that composites normally through the triangle lane — it just loses the
-//! blur, degrading to a flat tint over whatever the host already drew.
-//! Follow-up: extending the embedded path to the backdrop-blur lane is
-//! #187's own follow-up, so this stays scoped to render lanes that compose
-//! into the host's own view directly, with no sampling-the-frame-so-far
-//! step. `Primitive::Shadow` (#481 round 8) and `Primitive::Image` (#321)
-//! *are* wired in here, unlike `Backdrop` — both their pipelines
-//! (`render::shadow`, `render::image`) compose into the host's own view
-//! directly too, with no frame-sampling step, so there was no reason to
-//! leave either native-only the way `Backdrop` still is.
+//! on an off-feature build.) Backdrop blur is opt-in through
+//! [`render_into_with_backdrop`](crate::EmbeddedRenderer::render_into_with_backdrop), using a separate host
+//! snapshot. The older `render_into` and `render_into_timed` calls still
+//! skip backdrop interiors and preserve their shadows. Blur glass has no
+//! separate tint quad; choose `GlassMode::Solid` as an explicit fallback.
 //!
 //! ## Color space
 //!
@@ -125,6 +115,10 @@ use super::{
 use super::{scene_slug_glyphs, scene_vector_paths, vector_path_paints};
 
 use wgpu::util::DeviceExt;
+
+#[path = "embedded_backdrop.rs"]
+mod embedded_backdrop;
+pub use embedded_backdrop::{EmbeddedBackdropError, EmbeddedBackdropTarget};
 
 /// How [`EmbeddedRenderer`] should treat the host's target format for color
 /// output. See the module docs' "Color space" section for why this must be
@@ -266,15 +260,11 @@ pub struct EmbeddedRenderer {
     /// `super::Renderer::noop_clip_mask_bind_group`.
     noop_clip_mask_bind_group: wgpu::BindGroup,
     /// Analytic signed-distance pipeline for `Primitive::Shadow` (#481
-    /// round 8) — present unconditionally, unlike `render::image`/
-    /// `render::backdrop`'s still-native-only lanes (see `render::shadow`'s
-    /// own module doc), so a shadow renders the same way through this
+    /// round 8) — present unconditionally, so a shadow renders the same way through this
     /// host-owned path as it does in the standalone [`super::Renderer`].
     shadow_pipeline: wgpu::RenderPipeline,
     /// Textured-quad pipeline for `Primitive::Image` (#321) — present
-    /// unconditionally, like `shadow_pipeline` above and unlike
-    /// `render::backdrop`'s still-native-only lane (see this module's own
-    /// doc), built through
+    /// unconditionally, like `shadow_pipeline` above, built through
     /// [`EmbeddedColorSpace::image_clip_masked_fragment_entry_point`] so a
     /// draw writes into the host's target the same way the triangle/shadow
     /// lanes do.
@@ -286,6 +276,9 @@ pub struct EmbeddedRenderer {
     /// clear on resize.
     image_textures: ImageTextures,
     target_format: wgpu::TextureFormat,
+    /// One lazy full-resolution scratch texture, separate from #722's
+    /// per-frame analytic shadow allocation counter.
+    backdrop: Option<super::backdrop::BackdropBlur>,
     /// Native Slug glyph + vector-path lane adapter (#234), present only
     /// under the `slug` feature. Built once against the host's borrowed
     /// device, target format, and the Slug-lane fragment entry point
@@ -422,6 +415,7 @@ impl EmbeddedRenderer {
             image_pipeline,
             image_textures,
             target_format,
+            backdrop: None,
             #[cfg(feature = "slug")]
             slug_adapter,
             #[cfg(feature = "slug")]
@@ -594,9 +588,10 @@ impl EmbeddedRenderer {
     /// (UI shapes, bitmap text, borders) and Slug-lane primitives
     /// (`Primitive::SlugGlyph` / `Primitive::VectorPath`, `slug` feature
     /// only) interleave in `Scene::primitives` order, each lane switch
-    /// flushing the other so paint order holds. `Primitive::Backdrop` is
-    /// still not wired in (see the module docs); it is silently skipped,
-    /// not rejected, same as before.
+    /// flushing the other so paint order holds. This legacy entry point
+    /// skips backdrop interiors, preserving their shadows. Use
+    /// [`render_into_with_backdrop`](Self::render_into_with_backdrop) to
+    /// explicitly supply a sampleable host snapshot.
     ///
     /// `target_size` is the physical-pixel size of `view`'s underlying
     /// texture, used (like [`super::Renderer::render`]) to derive the
@@ -655,6 +650,32 @@ impl EmbeddedRenderer {
         scene: &Scene,
         text_system: &dyn TextSystem,
         timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        self.render_into_internal(
+            device,
+            queue,
+            encoder,
+            view,
+            target_size,
+            scene,
+            text_system,
+            timestamp_writes,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_into_internal(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        target_size: (u32, u32),
+        scene: &Scene,
+        text_system: &dyn TextSystem,
+        timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+        backdrop_source: Option<&wgpu::TextureView>,
     ) {
         // Only the `slug`-gated `SlugAdapter::prepare`/`prepare_path_paints`
         // calls below touch `queue`; an off-feature build never reaches
@@ -778,12 +799,9 @@ impl EmbeddedRenderer {
             })
         };
 
-        // With the `slug` feature off, `classify_primitive` only ever
-        // assigns `UiTriangles` / `BitmapText` / `Backdrop` (there is no
-        // `Primitive::SlugGlyph` / `Primitive::VectorPath` variant to
-        // classify), so this collapses to exactly the Phase 1 behavior: one
-        // contiguous triangle run per `Backdrop` boundary, with `Backdrop`
-        // itself still silently skipped.
+        // Without `slug`, vector commands disappear but the ordered lane
+        // boundaries remain. Legacy calls skip backdrop interiors; a
+        // supplied snapshot enables them in both feature lanes.
         let commands = build_render_commands(primitives, classify_primitive);
         let mut lane_draws: Vec<LaneDraw> = Vec::new();
         let composite_layers = self.color_space == EmbeddedColorSpace::EncodedUnorm
@@ -981,8 +999,7 @@ impl EmbeddedRenderer {
                     }
                 }
                 RenderCommand::Image(_) => {
-                    // `Image` (#321) *is* wired into the embedded path,
-                    // unlike `Backdrop` just above — same lane-flush
+                    // `Image` (#321) uses the same lane-flush
                     // invariant as every other non-triangle arm, and the
                     // same per-primitive resolve/skip shape
                     // `super::Renderer::render`'s own `RenderCommand::Image`
@@ -1033,8 +1050,8 @@ impl EmbeddedRenderer {
                     }
                 }
                 RenderCommand::Shadow(_) | RenderCommand::Backdrop(_) => {
-                    // Embedded rendering skips blur but still draws a glass
-                    // panel's shadow, in the same order as a plain shadow.
+                    // Keep the existing shadow lane and #722 accounting.
+                    // A supplied snapshot enables the separate blur boundary.
                     if let Some(open) = pending_triangles.take() {
                         lane_draws.extend(make_triangles(
                             open,
@@ -1043,32 +1060,76 @@ impl EmbeddedRenderer {
                             transform_stack.last().copied(),
                         ));
                     }
-                    let vertices = shadow_vertices_for_range(
-                        &primitives[range.clone()],
-                        scene.viewport.width,
-                        scene.viewport.height,
-                        device_pixel_ratio.min(device_pixel_ratio_y),
-                        transform_stack.last(),
-                    );
-                    if let Some(buffer) = shadow_vertex_buffer(device, &vertices) {
-                        let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
-                        let mask_bind_group = if mask.is_empty() {
-                            self.noop_clip_mask_bind_group.clone()
-                        } else {
-                            build_clip_mask_bind_group(
-                                device,
-                                &self.clip_mask_bind_group_layout,
-                                &mask,
-                                device_pixel_ratio,
-                                device_pixel_ratio_y,
-                            )
-                        };
-                        lane_draws.push(LaneDraw::Shadow {
-                            buffer,
-                            vertex_count: vertices.len() as u32,
-                            clip: clip_stack.last().copied(),
-                            mask_bind_group,
-                        });
+                    // Legacy calls retain their batched shadows. With blur,
+                    // preserve each panel's own shadow/composite ordering.
+                    let chunk_size = if backdrop_source.is_some() {
+                        1
+                    } else {
+                        range.len().max(1)
+                    };
+                    for chunk in primitives[range].chunks(chunk_size) {
+                        let vertices = shadow_vertices_for_range(
+                            chunk,
+                            scene.viewport.width,
+                            scene.viewport.height,
+                            device_pixel_ratio.min(device_pixel_ratio_y),
+                            transform_stack.last(),
+                        );
+                        if let Some(buffer) = shadow_vertex_buffer(device, &vertices) {
+                            let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                            let mask_bind_group = if mask.is_empty() {
+                                self.noop_clip_mask_bind_group.clone()
+                            } else {
+                                build_clip_mask_bind_group(
+                                    device,
+                                    &self.clip_mask_bind_group_layout,
+                                    &mask,
+                                    device_pixel_ratio,
+                                    device_pixel_ratio_y,
+                                )
+                            };
+                            lane_draws.push(LaneDraw::Shadow {
+                                buffer,
+                                vertex_count: vertices.len() as u32,
+                                clip: clip_stack.last().copied(),
+                                mask_bind_group,
+                            });
+                        }
+                        if backdrop_source.is_some() {
+                            for primitive in chunk {
+                                // Match standalone coverage: the exterior-halo
+                                // variant projects the active affine and both axes.
+                                let (backdrop, transform, coverage_scale_y) = match primitive {
+                                    crate::Primitive::Backdrop(backdrop) => (backdrop, None, None),
+                                    crate::Primitive::BackdropWithShadow { backdrop, .. } => (
+                                        backdrop,
+                                        transform_stack.last().map(|t| t.affine),
+                                        Some(device_pixel_ratio_y),
+                                    ),
+                                    _ => continue,
+                                };
+                                let mask =
+                                    mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                                let mask_bind_group = if mask.is_empty() {
+                                    self.noop_clip_mask_bind_group.clone()
+                                } else {
+                                    build_clip_mask_bind_group(
+                                        device,
+                                        &self.clip_mask_bind_group_layout,
+                                        &mask,
+                                        device_pixel_ratio,
+                                        device_pixel_ratio_y,
+                                    )
+                                };
+                                lane_draws.push(LaneDraw::Backdrop {
+                                    backdrop: *backdrop,
+                                    transform,
+                                    coverage_scale_y,
+                                    clip: clip_stack.last().copied(),
+                                    mask_bind_group,
+                                });
+                            }
+                        }
                     }
                 }
                 RenderCommand::Layer(_) => {
@@ -1216,6 +1277,7 @@ impl EmbeddedRenderer {
                     };
                     pass.set_scissor_rect(x, y, width, height);
                     match draw {
+                        LaneDraw::Backdrop { .. } => unreachable!("backdrop splits UI passes"),
                         LaneDraw::Triangles {
                             buffer,
                             vertex_count,
@@ -1258,6 +1320,68 @@ impl EmbeddedRenderer {
                     }
                 }
             };
+
+        if let Some(source) = backdrop_source {
+            // This entry point is linear-only, so encoded disabled layers
+            // never occur. All panels sample the SAME host snapshot; earlier
+            // UI is ordered on the destination but never silently resampled.
+            let mut start = 0;
+            for (index, draw) in lane_draws.iter().enumerate() {
+                let LaneDraw::Backdrop {
+                    backdrop,
+                    transform,
+                    coverage_scale_y,
+                    clip,
+                    mask_bind_group,
+                } = draw
+                else {
+                    continue;
+                };
+                if start < index {
+                    draw_pass(
+                        encoder,
+                        view,
+                        &lane_draws[start..index],
+                        wgpu::LoadOp::Load,
+                        None,
+                        None,
+                    );
+                }
+                if let Some(scissor) = resolved_scissor(*clip, target_width, target_height) {
+                    self.backdrop
+                        .as_ref()
+                        .expect("backdrop resources prepared")
+                        .composite(
+                            device,
+                            encoder,
+                            super::backdrop::BackdropCompositeTarget {
+                                source,
+                                draw_target: view,
+                                resolve_target: None,
+                            },
+                            backdrop,
+                            *transform,
+                            device_pixel_ratio,
+                            *coverage_scale_y,
+                            scissor,
+                            mask_bind_group,
+                            |_| {},
+                        );
+                }
+                start = index + 1;
+            }
+            if start < lane_draws.len() {
+                draw_pass(
+                    encoder,
+                    view,
+                    &lane_draws[start..],
+                    wgpu::LoadOp::Load,
+                    None,
+                    None,
+                );
+            }
+            return;
+        }
 
         // A single scratch target can be reused once each layer has been
         // blended over all earlier draws in scene order.
@@ -1416,11 +1540,17 @@ impl DisabledLayer {
 
 /// One frame's per-command GPU draw resource for [`EmbeddedRenderer`]
 /// (#234), built before the render pass so it outlives the borrow — the
-/// embedded parallel to [`super::LaneDraw`]. There is no `Backdrop` variant:
-/// unlike the standalone path, `EmbeddedRenderer` has no backdrop-blur pass
-/// to sample into, so `RenderCommand::Backdrop` never produces a draw (see
-/// [`EmbeddedRenderer::render_into`]).
+/// embedded parallel to [`super::LaneDraw`]. `Backdrop` is produced only
+/// when the caller supplies an explicit host snapshot (see
+/// [`EmbeddedRenderer::render_into_with_backdrop`]).
 enum LaneDraw {
+    Backdrop {
+        backdrop: crate::Backdrop,
+        transform: Option<crate::types::Affine2>,
+        coverage_scale_y: Option<f32>,
+        clip: super::ActiveClip,
+        mask_bind_group: wgpu::BindGroup,
+    },
     Triangles {
         buffer: wgpu::Buffer,
         vertex_count: u32,
@@ -1463,7 +1593,8 @@ impl LaneDraw {
     /// `super::LaneDraw::clip`.
     fn clip(&self) -> super::ActiveClip {
         match self {
-            LaneDraw::Triangles { clip, .. }
+            LaneDraw::Backdrop { clip, .. }
+            | LaneDraw::Triangles { clip, .. }
             | LaneDraw::Shadow { clip, .. }
             | LaneDraw::Image { clip, .. } => *clip,
             #[cfg(feature = "slug")]

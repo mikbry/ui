@@ -554,11 +554,8 @@ pub mod embedded;
 /// `Primitive::Backdrop`. See [`backdrop::BackdropBlur`] for the design and
 /// its own GPU acceptance tests (gated the same way as the ones below).
 ///
-/// Native-only today: wired into the winit-owned [`Renderer`]'s own
-/// `LaneDraw::Backdrop`/`Image` draw lanes, not (yet) into
-/// [`embedded::EmbeddedRenderer`] — see #250 for extending the host-owned
-/// path to the same backdrop-blur/image support.
-#[cfg(not(target_arch = "wasm32"))]
+/// Also used by [`embedded::EmbeddedRenderer::render_into_with_backdrop`]
+/// with an explicit host snapshot, including on WebGPU.
 mod backdrop;
 
 /// Offscreen-layer-compositing GPU resources behind `Primitive::PushLayer`/
@@ -570,8 +567,8 @@ mod disabled_layer;
 
 /// Textured-quad pipeline behind `Primitive::Image` (#196): the pipeline/
 /// shader builders, the vertex-mapping math, and [`image::ImageTextures`]
-/// (the decode/upload/cache + host-texture registry). Unlike [`backdrop`]
-/// above, **cross-platform, not native-only** (#321, mirroring [`shadow`]'s
+/// (the decode/upload/cache + host-texture registry). **Cross-platform**
+/// (#321, mirroring [`shadow`]'s
 /// own cross-platform promotion in #481 round 8): both [`Renderer`] and
 /// [`embedded::EmbeddedRenderer`] (the wasm32 `mikui-web` `webgpu-canvas`
 /// host) wire this pipeline in, so an `Image` renders the same way through
