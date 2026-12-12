@@ -1,7 +1,8 @@
 # Independent Lato placement oracle
 
 `shaped_run_placement.rs` uses the exact string `é e\u{301} é\u{301} `
-(including the final U+0020), at 40 px. Its `EXPECTED` constants are **not**
+(including the final U+0020), at 40 px for CPU measurement/geometry and at
+62.5 px for exact GPU readback. Its `EXPECTED` constants are **not**
 inputs to `FixtureSystem::new`. That adapter continues to read the production
 `SfntFace` and build a `ClusterLine`; assertions compare its output with the
 separately audited constants below. No general shaping behavior is implied.
@@ -62,7 +63,7 @@ from the pinned advances, independent of actual placement and run splitting.
 All four faces and caps 1 through 7 check the pinned measurement and glyph
 geometry. A negative control adds 1 px to only the final space's advance and
 calls the **same assertion** as the positive test, requiring a caught failure.
-The actual TextEngine width must increase by exactly 1 px. The real Metal test
+The actual TextEngine width must increase by exactly 1 px. The real GPU test
 also requires byte-identical RGBA before/after that mutation at every face/cap
 in each lane: invisible trailing ink cannot validate logical width.
 
@@ -72,4 +73,39 @@ lanes render on the real Slug GPU backend: the SFNT provider deliberately has
 no CPU bitmap rasterizer. Nonempty readback and GPU upload counters verify
 actual rendering in both paths. Each placement lane compares
 against a zero-offset, single-glyph reference positioned from the audited
-constants. Lost, reversed and doubled attachment offsets must change pixels.
+constants. Lost, reversed and doubled attachment offsets must change pixels
+at every face/cap in both lanes.
+
+## Exact GPU input boundary
+
+The 40 px oracle remains independent and retains its original numeric checks.
+GPU parity uses 62.5 px instead: with the audited 2000 units/em, its scale is
+exactly `1/32` px per font unit. The integer advances and anchors, run splits,
+font-metric baseline and scene translation therefore yield exactly representable
+binary coordinates throughout this bounded fixture. Before rendering, the test
+requires **exact** equality of all five visible glyph origins against the
+independently accumulated font-unit reference, plus exact total advance. It
+neither snaps coordinates nor feeds actual placement values into the reference.
+RGBA comparison still requires zero differing bytes; there is no pixel tolerance.
+The GPU widths are Regular 147, Medium 146.625, Bold 145.6875 and Italic
+133.59375 px; the original four 40 px width pins remain in `EXPECTED`.
+
+Why this matters: at head `d6a8011f50726160245e521cec3eb0e0d5ea1fce`,
+real Lavapipe (Mesa 22.3.6 / LLVM 15.0.6, aarch64) first fails on Bold,
+cap 1, legacy PositionedText, and reproduces across all caps 1..7 in both
+placement lanes. Exactly one pixel `(84,54)` differs: actual
+`[85,85,85,255]`, reference `[112,112,112,255]` (three bytes, maximum
+channel delta 27). Regular, Medium and Italic remain byte-identical.
+Readback is the existing `Rgba8Unorm` target in `EncodedUnorm` mode: 256 x 128
+pixels, 131072 RGBA bytes, 1024-byte rows (already 256-byte aligned). Only RGB
+changes; alpha stays 255. This is coverage/color output, not row padding or a
+channel-layout mismatch.
+The Bold base glyph's x origin is `78.159996` (`0x429c51eb`) versus
+`78.16` (`0x429c51ec`), a one-ULP difference of `2^-17` px from separately
+accumulating float advances versus converting an integer font-unit pen once.
+The stacked mark's y also differs by one ULP (`2^-18` px). Diagnostic runs
+matching only reference x accumulation eliminate the pixel difference;
+matching only y arithmetic does not. Thus near-equal CPU coordinates cannot
+justify a small RGBA tolerance: a discrete GPU coverage decision can amplify
+one ULP into a 27-level channel difference. The dyadic fixture removes this
+input ambiguity while preserving the independent oracle and real rendering.

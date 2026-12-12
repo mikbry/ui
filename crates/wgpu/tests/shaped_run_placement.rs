@@ -110,21 +110,28 @@ const SCALAR_RANGES: [(usize, usize); 6] = [(0, 1), (1, 2), (2, 4), (4, 5), (5, 
 const GLYPH_CLUSTERS: [usize; 8] = [0, 1, 2, 2, 3, 4, 4, 5];
 const FONT_UNIT_PX: f32 = 0.02; // 40 px / independently verified head.unitsPerEm = 2000
 
+// GPU parity needs identical geometry bits, not just mathematically equal
+// coordinates: Vulkan coverage can change discretely across a single f32 ULP.
+// 62.5 / 2000 = 1/32 exactly. All pinned integer advances/anchors, accumulated
+// pens and baseline translations are then dyadic and exact in this fixture.
+// Keep the independent 40px CPU oracle above/below unchanged in purpose.
+#[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
+const GPU_SIZE: f32 = 62.5;
+
 fn near(a: f32, b: f32) {
     assert!((a - b).abs() < 0.0001, "{a} != {b}");
 }
 
 fn assert_fixture(system: &FixtureSystem, runs: &[LayoutRun], width: f32, expected: &ExpectedFace) {
+    let scale = system.size / 2000.0; // independently audited head.unitsPerEm
+    let expected_width = expected.width_px * (system.size / SIZE);
     assert!(
-        (width - expected.width_px).abs() < 0.0001,
+        (width - expected_width).abs() < 0.0001,
         "{} independent measured width: {width} != {}",
         expected.name,
-        expected.width_px
+        expected_width
     );
-    near(
-        system.line.place().last().unwrap().right_px,
-        expected.width_px,
-    );
+    near(system.line.place().last().unwrap().right_px, expected_width);
     assert_eq!(system.line.clusters().len(), BYTE_RANGES.len());
     for (i, cluster) in system.line.clusters().iter().enumerate() {
         let (start, end) = BYTE_RANGES[i];
@@ -140,9 +147,9 @@ fn assert_fixture(system: &FixtureSystem, runs: &[LayoutRun], width: f32, expect
         assert_eq!(cluster.glyphs.len(), want.len());
         for (g, (id, advance, x, y)) in cluster.glyphs.iter().zip(want) {
             assert_eq!(g.glyph_id, id);
-            near(g.advance_px, f32::from(advance) * FONT_UNIT_PX);
-            near(g.offset_x_px, f32::from(x) * FONT_UNIT_PX);
-            near(g.offset_y_px, f32::from(y) * FONT_UNIT_PX);
+            near(g.advance_px, f32::from(advance) * scale);
+            near(g.offset_x_px, f32::from(x) * scale);
+            near(g.offset_y_px, f32::from(y) * scale);
         }
     }
     let cap = system.cap.get();
@@ -178,11 +185,11 @@ fn assert_fixture(system: &FixtureSystem, runs: &[LayoutRun], width: f32, expect
     {
         assert_eq!(g.glyph_id, id);
         assert_eq!(g.cluster, SCALAR_RANGES[cluster].0 as u32);
-        near(run.origin_x_px + g.x_px, f32::from(pen) * FONT_UNIT_PX);
+        near(run.origin_x_px + g.x_px, f32::from(pen) * scale);
         near(g.y_px, 0.0);
-        near(g.x_advance_px, f32::from(advance) * FONT_UNIT_PX);
-        near(g.x_offset_px, f32::from(x) * FONT_UNIT_PX);
-        near(g.y_offset_px, -f32::from(y) * FONT_UNIT_PX);
+        near(g.x_advance_px, f32::from(advance) * scale);
+        near(g.x_offset_px, f32::from(x) * scale);
+        near(g.y_offset_px, -f32::from(y) * scale);
         pen += advance;
     }
 }
@@ -201,14 +208,19 @@ struct FixtureSystem {
     font: FontId,
     line: ClusterLine,
     cap: NonZeroUsize,
+    size: f32,
 }
 
 impl FixtureSystem {
-    fn new(data: &[u8], [ex, ax, ay, mx, my]: [i16; 5], cap: usize) -> Self {
+    fn new(data: &[u8], anchors: [i16; 5], cap: usize) -> Self {
+        Self::at_size(data, anchors, cap, SIZE)
+    }
+
+    fn at_size(data: &[u8], [ex, ax, ay, mx, my]: [i16; 5], cap: usize, size: f32) -> Self {
         let mut inner = CompositeTextSystem::new();
         let font = inner.register_sfnt_face(Arc::from(data), 0).unwrap();
         let face = inner.sfnt_face(font).unwrap();
-        let scale = SIZE / f32::from(face.units_per_em());
+        let scale = size / f32::from(face.units_per_em());
         let glyph = |ch| {
             let id = face.glyph_index(ch).unwrap();
             ClusterGlyph {
@@ -250,13 +262,14 @@ impl FixtureSystem {
             font,
             line: ClusterLine::new(SOURCE.into(), clusters, (0..6).collect()).unwrap(),
             cap: NonZeroUsize::new(cap).unwrap(),
+            size,
         }
     }
 
     fn spec(&self) -> LayoutSpec {
         LayoutSpec {
             font_id: self.font,
-            font_size_px: SIZE,
+            font_size_px: self.size,
             line_height_px: 56.0,
             ..LayoutSpec::default()
         }
@@ -268,7 +281,7 @@ impl FixtureSystem {
             || text.contains(['\n', '\r'])
             || spec.font_id != self.font
             || spec.font_generation != 0
-            || spec.font_size_px != SIZE
+            || spec.font_size_px != self.size
             || spec.line_height_px != 56.0
             || spec.align != TextAlign::Start
             || spec.max_lines.is_some()
@@ -417,9 +430,14 @@ fn scene(runs: &[LayoutRun], origin: Point, system: &dyn TextSystem, slug: bool)
 fn assert_same_frame(actual: &[u8], expected: &[u8]) {
     assert_eq!(actual.len(), expected.len());
     let differences = actual.iter().zip(expected).filter(|(a, b)| a != b).count();
+    let max_delta = actual
+        .iter()
+        .zip(expected)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max();
     assert_eq!(
         differences, 0,
-        "RGBA byte differences in placement readback"
+        "RGBA byte differences in placement readback (max channel delta {max_delta:?})"
     );
 }
 
@@ -662,9 +680,12 @@ fn shaped_marks_renderer_readback_matches_explicit_glyph_placement() {
         EmbeddedColorSpace::EncodedUnorm,
     );
     for (&(data, anchors), expected) in FONTS.iter().zip(EXPECTED) {
-        let system = FixtureSystem::new(data, anchors, 2);
+        let system = FixtureSystem::at_size(data, anchors, 2, GPU_SIZE);
         let spec = system.spec();
         let origin = Point::new(16.0, 24.0);
+        let scale = 1.0 / 32.0; // independent of FixtureSystem and SfntFace
+        assert_eq!(GPU_SIZE / 2000.0, scale);
+        let expected_width = expected.width_px * (GPU_SIZE / SIZE);
         let draw = |renderer: &mut EmbeddedRenderer, scene: &Scene, system: &dyn TextSystem| {
             host.clear(wgpu::Color::WHITE);
             let mut encoder = host.device().create_command_encoder(&Default::default());
@@ -684,16 +705,21 @@ fn shaped_marks_renderer_readback_matches_explicit_glyph_placement() {
         // come only from the audited constants, never ClusterLine or SfntFace.
         let template = system.inner.layout("e", &spec, None).pop().unwrap();
         let mut reference = Vec::new();
+        let mut reference_origins = Vec::new();
         let mut pen = 0_i16;
         for &(id, advance, x, y) in &expected.glyphs {
             if id != 2 {
                 let mut run = template.clone();
-                run.origin_x_px = f32::from(pen + x) * FONT_UNIT_PX;
-                run.line_y_baseline_px += f32::from(y) * FONT_UNIT_PX;
+                run.origin_x_px = f32::from(pen + x) * scale;
+                run.line_y_baseline_px += f32::from(y) * scale;
                 run.glyphs[0].glyph_id = id;
                 run.glyphs[0].x_px = 0.0;
                 run.glyphs[0].x_offset_px = 0.0;
                 run.glyphs[0].y_offset_px = 0.0;
+                reference_origins.push([
+                    origin.x + f32::from(pen + x) * scale,
+                    origin.y + template.line_y_baseline_px + f32::from(y) * scale,
+                ]);
                 reference.push(run);
             }
             pen += advance;
@@ -716,11 +742,39 @@ fn shaped_marks_renderer_readback_matches_explicit_glyph_placement() {
                 ),
             );
             for cap in 1..=7 {
-                let capped = Arc::new(FixtureSystem::new(data, anchors, cap));
+                eprintln!(
+                    "checking face={} size={GPU_SIZE} cap={cap} lane={}",
+                    expected.name,
+                    if slug { "slug" } else { "legacy" }
+                );
+                let capped = Arc::new(FixtureSystem::at_size(data, anchors, cap, GPU_SIZE));
                 let layout = TextEngine::new(capped.clone())
                     .prepare(SOURCE, capped.spec())
                     .intrinsic_layout();
                 assert_fixture(&capped, &layout.runs, layout.logical_width_px, expected);
+                // Assert exact independent geometry *before* asking the GPU
+                // for exact pixels. Never snap inputs or borrow actual
+                // placement values to construct the reference.
+                assert_eq!(layout.logical_width_px, f32::from(pen) * scale);
+                let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+                let actual_origins: Vec<_> = layout
+                    .runs
+                    .iter()
+                    .flat_map(|run| {
+                        place_slug_run(
+                            &*capped,
+                            &mut cache,
+                            run,
+                            1.0,
+                            1.0,
+                            [origin.x, origin.y],
+                            Color::rgb(0.0, 0.0, 0.0),
+                        )
+                        .glyphs
+                    })
+                    .map(|g| g.origin_px)
+                    .collect();
+                assert_eq!(actual_origins, reference_origins);
                 let actual = draw(
                     &mut renderer,
                     &scene(&layout.runs, origin, &*capped, slug),
@@ -729,7 +783,7 @@ fn shaped_marks_renderer_readback_matches_explicit_glyph_placement() {
                 assert_same_frame(&actual, &reference_pixels);
                 assert!(actual.chunks_exact(4).filter(|p| p[0] < 240).count() > 200);
                 assert!(renderer.last_frame_slug_bytes() > 0);
-                let mut wrong = FixtureSystem::new(data, anchors, cap);
+                let mut wrong = FixtureSystem::at_size(data, anchors, cap, GPU_SIZE);
                 corrupt_trailing_space(&mut wrong);
                 let wrong = Arc::new(wrong);
                 let wrong_layout = TextEngine::new(wrong.clone())
@@ -744,7 +798,7 @@ fn shaped_marks_renderer_readback_matches_explicit_glyph_placement() {
                         &*wrong,
                     ),
                 );
-                near(wrong_layout.logical_width_px, expected.width_px + 1.0);
+                near(wrong_layout.logical_width_px, expected_width + 1.0);
                 assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     assert_fixture(
                         &wrong,
@@ -754,42 +808,41 @@ fn shaped_marks_renderer_readback_matches_explicit_glyph_placement() {
                     );
                 }))
                 .is_err());
-                if cap == 2 {
-                    // Retain lost-offset, y-sign and double-offset controls.
-                    for factor in [0.0, -1.0, 2.0] {
-                        let mut wrong = layout.runs.clone();
-                        for run in &mut wrong {
-                            for g in &mut run.glyphs {
-                                g.x_offset_px *= factor;
-                                g.y_offset_px *= factor;
-                            }
+                // Lost, reversed and doubled offsets must change visible
+                // pixels at every cap, including in the direct Slug lane.
+                for factor in [0.0, -1.0, 2.0] {
+                    let mut wrong = layout.runs.clone();
+                    for run in &mut wrong {
+                        for g in &mut run.glyphs {
+                            g.x_offset_px *= factor;
+                            g.y_offset_px *= factor;
                         }
-                        assert!(
-                            actual
-                                != draw(
-                                    &mut renderer,
-                                    &scene(&wrong, origin, &*capped, slug),
-                                    &*capped
-                                ),
-                            "offset factor {factor} must change pixels"
-                        );
                     }
                     assert!(
                         actual
                             != draw(
                                 &mut renderer,
-                                &scene(
-                                    &system.inner.layout(SOURCE, &spec, None),
-                                    origin,
-                                    &system,
-                                    false
-                                ),
-                                &system
-                            )
+                                &scene(&wrong, origin, &*capped, slug),
+                                &*capped
+                            ),
+                        "offset factor {factor} must change pixels"
                     );
                 }
+                assert!(
+                    actual
+                        != draw(
+                            &mut renderer,
+                            &scene(
+                                &system.inner.layout(SOURCE, &spec, None),
+                                origin,
+                                &system,
+                                false
+                            ),
+                            &system
+                        )
+                );
                 eprintln!("verified face={} width={} cap={cap} lane={} trailing-space delta=1px, identical RGBA",
-                    expected.name, expected.width_px, if slug { "slug" } else { "legacy" });
+                    expected.name, expected_width, if slug { "slug" } else { "legacy" });
             }
         }
     }
