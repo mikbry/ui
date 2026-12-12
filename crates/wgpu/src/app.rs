@@ -57,6 +57,9 @@ use winit::event::MouseButton;
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_menu_list_tests.rs"]
+mod menu_list_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_toggle_keyboard_tests.rs"]
 mod toggle_keyboard_tests;
 
@@ -549,7 +552,7 @@ pub struct WgpuApp {
     /// the signal, written directly by `apply_tab_press`.
     #[cfg(not(target_arch = "wasm32"))]
     focused_node: Option<NodeId>,
-    /// Focused Button/Toggle and physical key awaiting a matching release.
+    /// Focused release target and physical key awaiting a matching release.
     /// Both input sources feed `armed_node` for pressed paint.
     #[cfg(not(target_arch = "wasm32"))]
     key_pressed_button: Option<(NodeId, PhysicalKey, KeyboardActivation)>,
@@ -3700,8 +3703,8 @@ impl WgpuApp {
         }
     }
 
-    /// Button and Toggle share matching-key release semantics and repeat
-    /// suppression. Direct headless Toggle callers retain immediate key-down.
+    /// Button, Toggle and MenuList share matching-key release semantics and
+    /// repeat suppression. Immediate headless callers keep their key-down API.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_activation_key(
         &mut self,
@@ -4300,7 +4303,7 @@ impl WgpuApp {
                 Some(NodeKind::Custom { type_name, props })
                     if matches!(
                         type_name.as_str(),
-                        "checkbox" | "radio_group" | "select" | "tabs"
+                        "menu_list" | "checkbox" | "radio_group" | "select" | "tabs"
                     ) =>
                 {
                     let is_open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -4310,6 +4313,24 @@ impl WgpuApp {
             }
         };
         let action_id = match type_name.as_str() {
+            "menu_list" => {
+                use mikui_core::input::NavigationIntent;
+                if self.focused_activation_target() != Some(focused) {
+                    return false;
+                }
+                let intent = match physical_key {
+                    PhysicalKey::Code(KeyCode::ArrowDown) => NavigationIntent::Next,
+                    PhysicalKey::Code(KeyCode::ArrowUp) => NavigationIntent::Previous,
+                    _ => return false,
+                };
+                self.cancel_pending_activation_key();
+                return mikui_core::components::menu_list::navigate(
+                    core.borrow_mut().tree_mut(),
+                    focused,
+                    intent,
+                )
+                .is_consumed();
+            }
             "checkbox" => match physical_key {
                 PhysicalKey::Code(KeyCode::Space) if !repeat => {
                     mikui_core::components::checkbox::activate(

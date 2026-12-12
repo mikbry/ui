@@ -1,0 +1,111 @@
+# MenuList slice after #725
+
+This advances #601 with shared core state/navigation and a used native WGPU
+integration. Run `cargo run -p native-showcase --release`: the scrollable page
+ends with New game / unavailable Continue / Settings. The callback reports the
+activated index. #601 remains open for canvas keyboard integration.
+
+## Contract implemented
+
+- The existing `items: [string]` and `item_actions` representation stays intact.
+  `item_disabled: [bool]` and whole-control `disabled` are explicit, additive
+  props; omitted flags in older trees mean enabled. The builder exposes
+  `item_disabled(label)` and `disabled(bool)`. Disabled rows remain visible.
+- Identity is the item's **index in the ordered array**, not its label.
+  Duplicate labels are distinct slots. This slice does not introduce keyed
+  reconciliation for insertions/reordering: hosts editing the array must also
+  supply the intended `selected_index` and index-aligned flags/actions.
+- Native selection lives in `selected_index`, surviving redraws, cache hits,
+  and focus leaving/returning. An invalid, absent or disabled selection resolves
+  to the first enabled slot; navigation/activation writes the effective value
+  back. Empty/all-disabled/whole-disabled lists have no effective selection.
+  Selection belongs to the live node generation: a windowed row remount seeds
+  its builder again. Hosts needing persistence across eviction retain the
+  selection in their row model, following the existing row lifecycle.
+- Core `menu_list::navigate` reconstructs the existing headless `MenuList` and
+  uses its `NavigationDelegate`. Up/Down wrap and skip disabled slots, including
+  held navigation keys. Tab and dismissal remain host-owned. Direct headless
+  `handle_key_down`, `confirm` and `navigate(Activate)` retain immediate timing;
+  key-up remains inert for those callers.
+- Native has **one composite Tab stop** when an enabled slot exists, including
+  handlerless menus. Empty/all-disabled/disabled/hidden menus are skipped. The
+  renderer paints the live selection and keyboard focus ring using shared menu
+  primitives, reserves natural row height, and honors explicit width.
+- Enter/Space/NumpadEnter arm on the first real non-repeat down and activate
+  once on matching physical release using #725's `KeyboardActivation` and the
+  headless Button release state machine. The selected index and entire ordered
+  item array are captured. Navigation cancels immediately. An observed item
+  edit, selection change, selected-item disable, whole disable, hide, detach,
+  removal/generation replacement, kind change, or focus/modal change cancels.
+  Tab, Escape, pointer input and window blur retain the existing cancellation
+  paths. Eligibility is checked again on release without requiring a redraw.
+  As in #725, raw mutations restored before any observation are not a recorded
+  history of transitions. Handlers remain live until release.
+- Row hit entries use the painted row rectangles, with disabled blockers and
+  a whole-content `value_rect` for release-position lookup. Pointer activation
+  selects and confirms the enabled release row inside the same composite;
+  release on disabled rows/outside cancels. This shares the existing composite
+  pointer convention used by RadioGroup. Handlerless activation still stores
+  selection and requests redraw. Callbacks run outside the tree borrow.
+- Console honors the new flags by rendering disabled entries as muted inert
+  rows. Its existing global cursor and immediate confirm timing are retained.
+  Button/Toggle timing and modal/windowed-row lifecycle are reused unchanged.
+
+## Exact remaining backend path
+
+1. **WebGPU canvas keyboard** (`crates/web/src/canvas.rs`): add eligible
+   `menu_list` nodes to `is_keyboard_focusable_custom` (shared by `focus_order`
+   and `clicked_keyboard_focus`). The renderer, pointer dispatch, row geometry,
+   release snapshot and eligibility checks already come from `mikui-wgpu`.
+   In `CanvasApp::on_key_down`, route Up/Down before scroll-area input through
+   `core::components::menu_list::navigate`, clearing `key_pressed_button`
+   before navigation and preventing the browser default for consumed input.
+   Preserve ConfirmDialog/AlertDialog priority, modifier/composition filters,
+   canvas Tab exit, pointer cancellation and blur. Verify the existing shared
+   Enter/Space release path after focus becomes reachable. Test trusted keys,
+   repeat, cancellation/prop transitions, handlerless/empty/all-disabled menus,
+   reverse traversal and eviction/reuse across 80 windowed rows.
+2. **DOM**: `crates/web/src/render.rs`/`WebRendererRegistry::with_defaults`
+   still have no MenuList renderer. Implement its composite focus/selection
+   and disabled semantics, then update `crates/web/src/measure.rs`'s current
+   zero-size fallback. This slice does not claim DOM MenuList support.
+3. **Console**: any future move from its existing global item cursor to a
+   composite cursor and tree-backed live selection belongs in
+   `crates/console/src/high_level.rs` and `components.rs`; no such timing/focus
+   migration is included here. C/Python builders remain separate API work.
+
+## Validation
+
+Native regression coverage includes immediate headless compatibility, shared
+tree navigation, duplicate-label identity, disabled/handlerless/empty menus,
+matching release/repeat/synthetic-event rules, live handlers, cancellation and
+recovery, modal priority, row hit geometry, cached highlight/focus paint, and
+80-row traversal with stale-release rejection. The native showcase asserts the
+actual demo is present.
+
+| Check | Result |
+| --- | --- |
+| Workspace tests, including doctests; three backend showcases excluded | Passed; 1,295 WGPU unit tests |
+| Workspace release build and all-target strict Clippy (`-D warnings`) | Passed |
+| Console, native and web showcases: separate tests, release build, all-target strict Clippy | Passed |
+| Web showcase: additional Wasm release build and all-target strict Clippy | Passed |
+| `mikui-web --features webgpu`: Wasm all-target strict Clippy | Passed |
+| MenuList bitmap fallback | All 9 integration tests passed |
+| Wasm unit tests under Node | All 147 passed |
+| Real WebGPU MenuList and Toggle browser fixtures | Compiled; execution blocked as described below |
+| Formatting and diff whitespace | Passed |
+
+The new browser test is `crates/web/tests/menu_list_canvas.rs`. It mounts a
+real WebGPU canvas and drives pointer events through disabled and duplicate
+rows, including release onto a disabled row. Run it in an environment with
+Chrome/WebGPU and matching wasm-bindgen tools:
+
+```sh
+wasm-pack test --headless --chrome crates/web --features webgpu --test menu_list_canvas --locked
+wasm-pack test --headless --chrome crates/web --features webgpu --test toggle_keyboard --locked
+```
+
+Both tests ran and passed in headless Chrome with the Wasm test runner and
+software-accelerated WebGPU. The MenuList test covers the shared row renderer
+and pointer dispatch. Canvas MenuList keyboard support remains the next step.
+The 147 Wasm unit tests also passed under Node.

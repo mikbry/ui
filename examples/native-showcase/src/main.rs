@@ -58,6 +58,14 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
     mikui_core::components::ScrollArea::new()
         .class("flex-1")
         .child(shadcn_parity::canvas_root(false))
+        .child(
+            mikui_core::components::MenuList::new()
+                .item("New game")
+                .item_disabled("Continue (unavailable)")
+                .item("Settings")
+                .class("w-80")
+                .on_select(|index| println!("Menu item {index} activated")),
+        )
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
@@ -280,6 +288,9 @@ mod tests {
             matches!(scroll_wrapper.kind, NodeKind::ScrollArea(_)),
             "showcase_root's own ScrollArea wrapper (#570/#328)"
         );
+        let menu = app.tree().get(scroll_wrapper.children[1]).unwrap();
+        assert!(matches!(&menu.kind, NodeKind::Custom { type_name, props }
+            if type_name == "menu_list" && props["item_disabled"][1] == true));
 
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
