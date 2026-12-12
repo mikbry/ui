@@ -870,7 +870,13 @@ impl InputRouter {
     /// the shared dismissal contract (#271). A modal never dismisses this
     /// way ([`DismissOn::modal`]); a popover-style overlay does. Pops and
     /// returns the dismissed entry's node when it applies, same convention
-    /// as [`InputRouter::pop_modal`].
+    /// as [`InputRouter::pop_modal`] — except this cascades (review, this
+    /// round): a *newly-exposed* entry whose own focus-loss policy is
+    /// *also* satisfied by this same `node` is popped too, and so on,
+    /// rather than leaving it open just because only the originally
+    /// topmost one was ever checked. Returns the outermost (last) entry
+    /// this call dismissed, not the first — the one whose own survival or
+    /// removal is this call's actual, final outcome.
     ///
     /// When it doesn't dismiss, and the topmost entry is non-modal and
     /// opted out of this trigger altogether ([`DismissOn::none`]), this
@@ -891,7 +897,27 @@ impl InputRouter {
     /// afterward").
     pub fn notify_focus_moved(&mut self, node: Option<NodeId>) -> Option<NodeId> {
         if self.modal_stack.focus_loss_dismisses(node) {
-            let dismissed = self.dismiss_top();
+            // Review (#271, this round): a single `dismiss_top()` only
+            // ever closed the (previously) topmost entry. A *nested*
+            // popover stack — a submenu opened from a menu item, both
+            // `DismissOn::popover()`, no modal anywhere — can have the
+            // newly-exposed parent's own focus-loss policy *also* want
+            // to dismiss against this very same `node`, the same way
+            // `decide_tab_press`'s own loop already cascades through
+            // several non-modal entries on one Tab press. Without this,
+            // dismissing only the child left the parent open and set
+            // `boundary_crossed` on it anyway (right below) — and
+            // `decide_tab_press`'s very next call returns early on that
+            // flag (`tab_boundary_already_crossed`'s own gate) before
+            // ever re-checking the parent's own policy, so it could
+            // never be dismissed by Tab either. Keep dismissing while
+            // the (possibly new) top still wants to, given the exact
+            // same destination, instead of settling for "nothing claims
+            // `node`" after only the first.
+            let mut dismissed = None;
+            while self.modal_stack.focus_loss_dismisses(node) {
+                dismissed = self.dismiss_top();
+            }
             // Review, this round: `dismiss_top` -> `pop_overlay_with_trigger`
             // always restores the dismissed entry's own *trigger* onto
             // `trap_focus` — the generically correct answer for Escape or
@@ -1299,6 +1325,42 @@ impl InputRouter {
                     .outside_press_dismisses(to_core_point(cursor), armed.or(hit))
                 {
                     self.dismiss_top();
+                    // Adversarial self-review (#271, this round): same
+                    // cascade gap `notify_focus_moved`'s own dismiss
+                    // branch just had above — a nested, non-modal
+                    // popover stack where the newly-exposed parent also
+                    // opted into outside-press dismissal never got a
+                    // chance to dismiss too, even though this same click
+                    // position is just as much outside *its* own rect.
+                    // `armed` can't apply beyond the very first check —
+                    // the press only ever armed whatever the *original*
+                    // topmost entry scoped it to, and nothing new was
+                    // pressed on anything further down — so each
+                    // further check re-derives `hit` purely from the
+                    // click's own position against whatever's topmost
+                    // now.
+                    loop {
+                        let scoped = self.scope_to_topmost_modal(hit_entries).unwrap_or_default();
+                        let hit = hit_entry(&scoped, cursor).map(|entry| entry.node);
+                        if !self
+                            .modal_stack
+                            .outside_press_dismisses(to_core_point(cursor), hit)
+                        {
+                            break;
+                        }
+                        self.dismiss_top();
+                    }
+                    // A cascade through more than one entry can leave an
+                    // *inner* one's own queued trigger pointing at a
+                    // control that only existed inside an *outer* one
+                    // dismissed in this very same click — the same
+                    // reason `decide_tab_press`'s own cascade needs this
+                    // (`canonicalize_cascade_dismissal_triggers`'s own
+                    // doc). Harmless to call after a single dismissal
+                    // too: with nothing else queued, it rewrites that
+                    // one entry's trigger to exactly what it already
+                    // was.
+                    self.canonicalize_cascade_dismissal_triggers();
                 }
                 self.gesture_owned = true;
                 return RouteOutcome::from_consumed(true);
@@ -3091,6 +3153,86 @@ mod tests {
     }
 
     #[test]
+    fn outside_press_cascades_through_nested_popovers_whose_click_landed_outside_both() {
+        // Adversarial self-review (#271, this round): same cascade fix
+        // as `notify_focus_moved`'s own dismiss branch above, applied
+        // to a single outside press — a parent menu and its own
+        // submenu, both `DismissOn::popover()`, the submenu positioned
+        // away from the parent (a typical fly-out). A single click
+        // landing outside both rects used to only dismiss the submenu;
+        // the parent's own outside-press policy never got re-checked
+        // against the very same click position.
+        let parent = NodeId::from_raw(1, 0);
+        let child = NodeId::from_raw(2, 0);
+        let mut router = InputRouter::new();
+        router.push_overlay(
+            parent,
+            Rect::new(Point::new(0.0, 0.0), Size::new(80.0, 40.0)),
+            vec![],
+            DismissOn::popover(),
+        );
+        router.push_overlay(
+            child,
+            Rect::new(Point::new(200.0, 200.0), Size::new(80.0, 40.0)),
+            vec![],
+            DismissOn::popover(),
+        );
+
+        router.route(&cursor_moved(500.0, 500.0), &[], 1.0);
+        router.route(&mouse_input(ElementState::Pressed), &[], 1.0);
+
+        assert!(
+            router.top_modal().is_none(),
+            "the click landed outside both — neither's own outside-press \
+             policy is satisfied by the other still being open"
+        );
+    }
+
+    #[test]
+    fn outside_press_on_a_parents_own_control_dismisses_only_the_child_and_arms_nothing() {
+        // The cascade above must stop the instant the click actually
+        // lands on something the newly-exposed parent owns — that's
+        // not "outside its scope" at all, so the parent survives.
+        // Nothing new gets armed on it either: the original press only
+        // ever armed whatever the *child* (the original topmost) was
+        // scoped to.
+        let parent = NodeId::from_raw(1, 0);
+        let child = NodeId::from_raw(2, 0);
+        let parent_button = NodeId::from_raw(10, 0);
+        let mut router = InputRouter::new();
+        router.push_overlay(
+            parent,
+            Rect::new(Point::new(0.0, 0.0), Size::new(80.0, 40.0)),
+            vec![parent_button],
+            DismissOn::popover(),
+        );
+        router.push_overlay(
+            child,
+            Rect::new(Point::new(200.0, 200.0), Size::new(80.0, 40.0)),
+            vec![],
+            DismissOn::popover(),
+        );
+
+        let hits = [button_at(
+            10,
+            Rect::new(Point::new(0.0, 0.0), Size::new(80.0, 40.0)),
+        )];
+        router.route(&cursor_moved(10.0, 10.0), &hits, 1.0);
+        router.route(&mouse_input(ElementState::Pressed), &hits, 1.0);
+
+        assert_eq!(
+            router.top_modal(),
+            Some(parent),
+            "the click landed on the parent's own control — it survives"
+        );
+        assert!(
+            router.armed().is_none(),
+            "nothing on the parent was actually pressed through the \
+             child's own scoped hit-test"
+        );
+    }
+
+    #[test]
     fn notify_focus_moved_dismisses_a_popover_but_never_a_modal() {
         let mut router = InputRouter::new();
         router.push_modal(NodeId::from_raw(1, 0), dialog_panel_rect(), vec![]);
@@ -3365,6 +3507,64 @@ mod tests {
             "focus genuinely left the surviving overlay for a plain page \
              control — it has nothing left to trap a key for, and must \
              release it to the host rather than consuming it"
+        );
+    }
+
+    #[test]
+    fn notify_focus_moved_cascades_through_nested_popovers_that_all_lost_focus_to_the_same_destination(
+    ) {
+        // Review (#271, this round): a submenu (`DismissOn::popover()`)
+        // opened from its own parent menu's item, that parent *also*
+        // `DismissOn::popover()`, no modal anywhere. Reporting focus on
+        // a plain page button outside both used to only dismiss the
+        // child — the exposed parent's own focus-loss policy never got
+        // re-checked against that same destination, so it stayed open
+        // (and, worse, had `boundary_crossed` set on it, which made
+        // every subsequent Tab return early before ever re-checking
+        // the parent's policy either — see `tab_boundary_already_
+        // crossed`'s own gate in `decide_tab_press`).
+        let parent_item = NodeId::from_raw(20, 0);
+        let parent = NodeId::from_raw(1, 0);
+        let child = NodeId::from_raw(2, 0);
+        let page_button = NodeId::from_raw(99, 0);
+        let mut router = InputRouter::new();
+        router.push_overlay(
+            parent,
+            popover_rect(),
+            vec![parent_item],
+            DismissOn::popover(),
+        );
+        router.push_overlay_with_trigger(
+            child,
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            parent_item,
+        );
+
+        let dismissed = router.notify_focus_moved(Some(page_button));
+
+        assert!(
+            router.top_modal().is_none(),
+            "focus landed outside both — neither's own focus-loss policy \
+             is satisfied by the other still being open, so both must go"
+        );
+        assert_eq!(
+            dismissed,
+            Some(parent),
+            "the outermost (last) entry this cascade dismissed is the \
+             call's own final outcome, not the child dismissed first"
+        );
+        assert_eq!(
+            router.take_dismissed_for(child),
+            Some(Some(page_button)),
+            "the child's own destination is the real one the host reported"
+        );
+        assert_eq!(
+            router.take_dismissed_for(parent),
+            Some(Some(page_button)),
+            "the parent must be queued too — it was exposed by the same \
+             cascade and lost focus to the very same destination"
         );
     }
 

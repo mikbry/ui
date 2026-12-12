@@ -254,13 +254,13 @@ pub struct OverlayEntry {
 #[derive(Debug, Default)]
 pub struct OverlayStack {
     entries: Vec<OverlayEntry>,
-    /// Nodes whose own entry `trigger` was cleared because the control
-    /// it named vanished elsewhere (a parent's own removal, or a
-    /// shrinking push — [`OverlayStack::remove`]/[`OverlayStack::push`]
-    /// below), as opposed to one that simply never had a trigger to
-    /// begin with.
+    /// Pairs of (an entry's own node, the *specific* trigger value that
+    /// was cleared for it because the control it named vanished
+    /// elsewhere — a parent's own removal, or a shrinking push —
+    /// [`OverlayStack::remove`]/[`OverlayStack::push`] below), as
+    /// opposed to a trigger that simply never had one to begin with.
     ///
-    /// Review (#271, this round): the two look identical as a bare
+    /// Review (#271, a prior round): the two look identical as a bare
     /// `Option<NodeId>` — both are `None` — but they need opposite
     /// answers to "may a refresh of this same open entry replace it?"
     /// A binding's own constant `self.trigger`
@@ -272,9 +272,23 @@ pub struct OverlayStack {
     /// still-open node, say) must still be able to establish one on a
     /// later refresh. Tracked here, not on [`OverlayEntry`] itself, so
     /// every one of its 18-odd construction sites across the crate
-    /// stays untouched by an invariant only this stack's own two
-    /// mutating methods need to maintain.
-    invalidated_triggers: Vec<NodeId>,
+    /// stays untouched by an invariant only this stack's own mutating
+    /// methods need to maintain.
+    ///
+    /// Review, this round: recording only the entry's own *node*, with
+    /// no memory of *which* value was invalidated, rejected every
+    /// future trigger a refresh ever supplied — including a
+    /// genuinely different, still-valid one (surviving control B,
+    /// supplied explicitly after dangling control A's own
+    /// invalidation). Pairing the node with the exact stale value lets
+    /// a refresh reject that one value specifically while accepting
+    /// anything else outright. Each pair is also dropped the moment
+    /// its own entry is popped or removed
+    /// ([`OverlayStack::pop`]/[`OverlayStack::remove`]) rather than
+    /// only when a brand new life for the same node eventually starts
+    /// — a node that never comes back would otherwise accumulate here
+    /// forever in a long-lived stack.
+    invalidated_triggers: Vec<(NodeId, NodeId)>,
 }
 
 impl OverlayStack {
@@ -341,30 +355,37 @@ impl OverlayStack {
             // refreshing resurrected the parent's now-vanished control
             // as its own refocus destination right back.
             //
-            // Review, this round: that guarded on `existing.trigger`
+            // Review, a prior round: that guarded on `existing.trigger`
             // simply *being* `None` — indistinguishable from a trigger
             // that was never supplied in the first place
             // (`push_overlay`, then a later refresh through
             // `push_overlay_with_trigger` for the same still-open node,
             // establishing one for the first time), and blocked that
-            // legitimate case from ever taking effect too. Only the
-            // entries `invalidated_triggers` actually names — cleared
-            // because something else made the control they pointed at
-            // vanish, not because nothing was ever provided — get this
-            // treatment now.
-            let trigger_invalidated = self.invalidated_triggers.contains(&entry.node);
+            // legitimate case from ever taking effect too.
+            //
+            // Review, this round: rejecting *every* trigger a refresh
+            // ever supplied, once this node's own entry was invalidated
+            // even once, blocked a legitimate case of its own — a
+            // refresh explicitly supplying a genuinely different,
+            // still-valid control (surviving B) after dangling control
+            // A's own invalidation must take effect, not be treated as
+            // another resurrection attempt just because *some* trigger
+            // was invalidated for this node once. Only a refresh
+            // supplying that exact stale value back gets rejected now.
+            let stale = self
+                .invalidated_triggers
+                .iter()
+                .any(|&(node, trigger)| node == entry.node && entry.trigger == Some(trigger));
             *existing = entry;
-            if trigger_invalidated {
+            if stale {
                 existing.trigger = None;
             }
             if !dropped.is_empty() {
                 for other in &mut self.entries {
-                    if other
-                        .trigger
-                        .is_some_and(|trigger| dropped.contains(&trigger))
+                    if let Some(trigger) = other.trigger.filter(|trigger| dropped.contains(trigger))
                     {
                         other.trigger = None;
-                        self.invalidated_triggers.push(other.node);
+                        self.invalidated_triggers.push((other.node, trigger));
                     }
                 }
             }
@@ -375,7 +396,8 @@ impl OverlayStack {
             // *previous* life, already gone) starts with no such
             // baggage — whatever trigger the caller supplies here is
             // trusted outright, same as it always was.
-            self.invalidated_triggers.retain(|node| *node != entry.node);
+            self.invalidated_triggers
+                .retain(|&(node, _)| node != entry.node);
             self.entries.push(entry);
             Vec::new()
         }
@@ -384,8 +406,17 @@ impl OverlayStack {
     /// Close whichever overlay is topmost (by any means — a button, a
     /// backdrop click, Escape, focus loss). Callers close overlays in
     /// last-opened-first-closed order, same as `InputRouter::pop_modal`.
+    ///
+    /// Review (#271, this round): also expires any invalidation record
+    /// this entry's own node still carried in `invalidated_triggers` —
+    /// one that's gone for good, never pushed again, would otherwise
+    /// sit there forever (the review's own "distinct generational node
+    /// IDs can accumulate in a long-lived stack").
     pub fn pop(&mut self) -> Option<OverlayEntry> {
-        self.entries.pop()
+        let popped = self.entries.pop()?;
+        self.invalidated_triggers
+            .retain(|&(node, _)| node != popped.node);
+        Some(popped)
     }
 
     /// Remove the entry identified by `node`, wherever it sits in the
@@ -404,6 +435,11 @@ impl OverlayStack {
     pub fn remove(&mut self, node: NodeId) -> Option<OverlayEntry> {
         let index = self.entries.iter().position(|entry| entry.node == node)?;
         let removed = self.entries.remove(index);
+        // Review, a later round: expires this entry's own invalidation
+        // record the same way `pop` does, for the same reason — gone
+        // for good, with nothing left to ever refresh it, it would
+        // otherwise accumulate here forever.
+        self.invalidated_triggers.retain(|&(n, _)| n != node);
         // Review, this round: a surviving entry can have been opened
         // from a control that belonged to the one just removed — a
         // submenu opened from a parent menu's own item, say, with the
@@ -417,17 +453,20 @@ impl OverlayStack {
         // refocus`, `canonicalize_cascade_dismissal_triggers`): nowhere
         // valid to land focus, not "ask something else instead".
         for entry in &mut self.entries {
-            if entry
+            if let Some(trigger) = entry
                 .trigger
-                .is_some_and(|trigger| removed.owned.contains(&trigger))
+                .filter(|trigger| removed.owned.contains(trigger))
             {
                 entry.trigger = None;
                 // Review, a later round: recorded too, not just
                 // cleared, so a later refresh of this same still-open
                 // entry (`push`, above) can tell this apart from one
                 // that simply never had a trigger to begin with, and
-                // refuse to let it come back.
-                self.invalidated_triggers.push(entry.node);
+                // refuse to let *this exact value* come back — while
+                // still accepting a genuinely different, still-valid
+                // one the refresh might supply instead (review, this
+                // round).
+                self.invalidated_triggers.push((entry.node, trigger));
             }
         }
         Some(removed)
@@ -1305,6 +1344,131 @@ mod tests {
             stack.top().map(|entry| entry.trigger),
             Some(Some(trigger)),
             "a trigger established on a refresh, never invalidated, must take effect"
+        );
+    }
+
+    #[test]
+    fn push_refreshing_with_a_different_surviving_trigger_is_not_mistaken_for_a_resurrection() {
+        // Review (#271, this round): a child's trigger pointed at
+        // control A, owned by a parent that then removed it. A later
+        // refresh explicitly supplying a *different*, still-valid
+        // control B as the child's trigger must take effect — the
+        // invalidation only ever disqualified the specific stale value
+        // (A), not every value this node could ever carry again.
+        let control_a = node(20);
+        let control_b = node(30);
+        let mut stack = OverlayStack::new();
+        stack.push(OverlayEntry {
+            node: node(1),
+            rect: rect(0.0, 0.0, 80.0, 40.0),
+            owned: vec![control_a],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: None,
+        });
+        stack.push(OverlayEntry {
+            node: node(2),
+            rect: rect(0.0, 0.0, 80.0, 40.0),
+            owned: vec![],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: Some(control_a),
+        });
+        stack.remove(node(1));
+
+        stack.push(OverlayEntry {
+            node: node(2),
+            rect: rect(0.0, 0.0, 90.0, 40.0),
+            owned: vec![],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: Some(control_b),
+        });
+
+        assert_eq!(
+            stack.top().map(|entry| entry.trigger),
+            Some(Some(control_b)),
+            "B was never invalidated — only the stale A must be rejected"
+        );
+
+        // A still must not come back on a *later* refresh, even after
+        // B was accepted — A is still the dangling value, regardless of
+        // what the entry carried in between.
+        stack.push(OverlayEntry {
+            node: node(2),
+            rect: rect(0.0, 0.0, 90.0, 40.0),
+            owned: vec![],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: Some(control_a),
+        });
+        assert_eq!(
+            stack.top().map(|entry| entry.trigger),
+            Some(None),
+            "A is still the dangling value this node's own invalidation named"
+        );
+    }
+
+    #[test]
+    fn an_invalidation_record_does_not_outlive_its_own_entrys_removal_or_pop() {
+        // Review (#271, this round): a node whose trigger was
+        // invalidated, then popped/removed for good and never pushed
+        // again, must not leave its own record sitting in
+        // `invalidated_triggers` forever — the review's own "distinct
+        // generational node IDs can accumulate in a long-lived stack."
+        // Checked directly against the field itself (this test module
+        // is a child of the one that defines it, so it's visible here)
+        // rather than only inferred from `push`'s own later behavior,
+        // since the "brand new life" branch already clears it on its
+        // own — a test that only pushed again would pass whether or
+        // not `remove`/`pop` themselves ever did.
+        let control_a = node(20);
+        let control_b = node(30);
+        let mut stack = OverlayStack::new();
+        stack.push(OverlayEntry {
+            node: node(1),
+            rect: rect(0.0, 0.0, 80.0, 40.0),
+            owned: vec![control_a, control_b],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: None,
+        });
+        stack.push(OverlayEntry {
+            node: node(2),
+            rect: rect(0.0, 0.0, 80.0, 40.0),
+            owned: vec![],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: Some(control_a),
+        });
+        stack.push(OverlayEntry {
+            node: node(3),
+            rect: rect(0.0, 0.0, 80.0, 40.0),
+            owned: vec![],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: Some(control_b),
+        });
+        stack.remove(node(1));
+        assert_eq!(
+            stack.invalidated_triggers.len(),
+            2,
+            "both node(2) and node(3) had their own trigger invalidated"
+        );
+
+        stack.remove(node(2));
+        assert_eq!(
+            stack.invalidated_triggers.len(),
+            1,
+            "node(2) is gone for good — its own record must expire with it"
+        );
+
+        assert_eq!(stack.pop().map(|entry| entry.node), Some(node(3)));
+        assert_eq!(
+            stack.invalidated_triggers.len(),
+            0,
+            "node(3) is gone for good too, this time via pop — its own \
+             record must expire the same way"
         );
     }
 
