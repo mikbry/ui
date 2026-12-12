@@ -30,7 +30,6 @@ use mikui_core::components::Component;
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen::JsCast;
 
 /// High-level web app entry point.
 pub struct Mikui {
@@ -112,45 +111,6 @@ impl Mikui {
         // one point in this whole pipeline where `getComputedStyle`
         // can finally resolve every author rule correctly.
         crate::render::recheck_tabs_panel_focusability_after_mount(&wrapper);
-
-        // #581 review round 12: a later, in-place change to an
-        // *already active* panel's only focusable control (a window
-        // resize crossing a responsive breakpoint, a host class
-        // toggle) is invisible to both the one-shot call above (runs
-        // once, right here) and `apply_tabs_selection`'s own reconcile
-        // (runs only on an actual selection *change*) — neither one
-        // ever revisits a panel that stays selected the whole time. An
-        // earlier draft of this fix hooked each trigger's own
-        // `onkeydown` for a forward `"Tab"` press landing on it, but
-        // that only ever sees Tab moving *off* a trigger — a Shift+Tab
-        // pressed on something *below* the active panel (one of its
-        // own descendants, or a doubly-nested `Tabs`'s own trigger)
-        // never targets the trigger at all, so that handler never ran.
-        // One capture-phase `keydown` listener on `document` instead
-        // sees every Tab press anywhere on the page, in either
-        // direction, strictly before the browser's own default focus
-        // navigation — same ordering guarantee, not scoped to one
-        // element. Reconciling every panel on every such press (this
-        // function's own full sweep, not just whichever one the press
-        // happens to be near) is simplest and correct: a stale decision
-        // can exist on any panel, not only the one nearest the key
-        // press. `wrapper.is_connected()` guards against a listener an
-        // already-torn-down `Mikui` (or an earlier test run in the same
-        // browser page) left behind reconciling a detached tree.
-        let wrapper_for_tab_listener = wrapper.clone();
-        let on_tab_keydown = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
-            if event.key() == "Tab" && wrapper_for_tab_listener.is_connected() {
-                crate::render::recheck_tabs_panel_focusability_after_mount(
-                    &wrapper_for_tab_listener,
-                );
-            }
-        }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
-        let _ = document.add_event_listener_with_callback_and_bool(
-            "keydown",
-            on_tab_keydown.as_ref().unchecked_ref(),
-            true,
-        );
-        on_tab_keydown.forget();
 
         Ok(())
     }

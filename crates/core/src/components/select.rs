@@ -13,19 +13,9 @@ use crate::headless::Select as HeadlessSelect;
 /// — not `Tabs`' "`View` wrapper plus one panel per tab" shape, since an
 /// option here is only ever a label, never arbitrary caller content.
 ///
-/// ## The #619/#271 overlay-contract coordination point
-///
-/// There is active, not-yet-merged work (#271/#619, PR #651) building a
-/// shared overlay/dismissal contract for popover/dropdown/select/
-/// combobox in `crates/core/src/overlay.rs` and its `overlay_binding`
-/// files. Per this issue's own standing scope rules, this component
-/// deliberately does **not** touch any of that: each backend's own
-/// open-list rendering (see `bridge::builtins::SelectRenderer`'s doc on
-/// `mikui-wgpu`, `render_select`'s on `mikui-web`) is a minimal,
-/// self-contained "expand in place" treatment with a documented z-order
-/// limitation, not a real floating popover layered above sibling
-/// content. Swapping this for a real popover once #619 lands is that
-/// issue's own follow-up, not this one's.
+/// The runtime uses the shared headless Select for disclosure, navigation
+/// and value commitment. Native DOM rendering uses a browser select.
+/// Wgpu and WebGPU canvas render the option list in the layout flow.
 pub struct Select {
     options: Vec<String>,
     selected: usize,

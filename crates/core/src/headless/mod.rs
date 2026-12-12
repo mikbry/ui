@@ -1,5 +1,7 @@
 pub mod button;
 pub mod checkbox;
+pub mod combobox;
+pub mod dropdown;
 pub mod menu_list;
 pub mod radio_group;
 pub mod segmented_select;
@@ -14,6 +16,8 @@ pub mod traits;
 
 pub use button::*;
 pub use checkbox::*;
+pub use combobox::*;
+pub use dropdown::*;
 pub use menu_list::*;
 pub use radio_group::*;
 pub use segmented_select::*;

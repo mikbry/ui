@@ -261,15 +261,16 @@ mod tests {
     /// the exact function `main` calls) must carry `shadcn-parity`'s own
     /// canonical `canvas_root()` fixture (Card, then the Button row, then
     /// the Input row, then the ScrollArea, then the #580 Badge/Toggle/
-    /// Slider/Toggle-Group rows, in that order) inside
-    /// `showcase_root()`'s `ScrollArea` wrapper, not a separate,
-    /// independently maintained component list — the whole point of this
-    /// crate's switch away from `showcase-common::create_showcase_ui` (see
-    /// this file's own module doc). Lowers into a backend-free
-    /// `mikui_core::components::Mikui` tree, same pattern
-    /// `examples/showcase-common`'s and `examples/shadcn-parity`'s own
-    /// tests already use, so this runs under the default `--workspace`
-    /// test leg with no GPU/display server required.
+    /// Slider/Toggle-Group rows, the #271 menu triggers, and the #581 rows,
+    /// in that order) inside `showcase_root()`'s `ScrollArea` wrapper, not a
+    /// separate, independently maintained component list — the whole
+    /// point of this crate's switch away from
+    /// `showcase-common::create_showcase_ui` (see this file's own module
+    /// doc). Lowers into a backend-free `mikui_core::components::Mikui`
+    /// tree, same pattern `examples/showcase-common`'s and
+    /// `examples/shadcn-parity`'s own tests already use, so this runs
+    /// under the default `--workspace` test leg with no GPU/display
+    /// server required.
     #[test]
     fn renders_shadcn_paritys_canonical_fixture_in_order() {
         let app = CoreMikui::new().child(showcase_root());
@@ -283,10 +284,8 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            15,
-            "canvas_root's own card + button row + input row + scroll area \
-             + #580's badge/toggle/slider/toggle-group rows + #581's \
-             checkbox/radio-group/separator/label/textarea/tabs/select rows"
+            16,
+            "canvas_root includes the #580, #271, and #581 rows"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -357,17 +356,34 @@ mod tests {
         assert_custom_row(6, 2, "slider", "slider");
         assert_custom_row(7, 2, "segmented_select", "toggle-group");
 
+        // #271: decorative-only Dropdown/Select/Combobox trigger visuals —
+        // see `shadcn_parity::menu_triggers`'s own doc comment for why
+        // these are three plain Buttons, not a live composed menu.
+        let menu_triggers = app.tree().get(wrapper.children[8]).unwrap();
+        assert_eq!(
+            menu_triggers.children.len(),
+            3,
+            "dropdown/select/combobox trigger buttons"
+        );
+        for &id in &menu_triggers.children {
+            let node = app.tree().get(id).unwrap();
+            assert!(
+                matches!(node.kind, NodeKind::Button(_)),
+                "every menu_triggers child must be a Button"
+            );
+        }
+
         // #581: Checkbox/RadioGroup/Separator/Textarea each lower through
         // `NodeKind::Custom` the same way; `Label` does not (see
         // `mikui_core::components::Label`'s own doc) — it reuses
         // `NodeKind::Text` with `TextVariant::Label` instead, so it gets
         // its own assertion below rather than going through
         // `assert_custom_row`.
-        assert_custom_row(8, 4, "checkbox", "checkbox");
-        assert_custom_row(9, 2, "radio_group", "radio-group");
-        assert_custom_row(10, 1, "separator", "separator");
+        assert_custom_row(9, 4, "checkbox", "checkbox");
+        assert_custom_row(10, 2, "radio_group", "radio-group");
+        assert_custom_row(11, 1, "separator", "separator");
 
-        let label_row = app.tree().get(wrapper.children[11]).unwrap();
+        let label_row = app.tree().get(wrapper.children[12]).unwrap();
         assert_eq!(label_row.children.len(), 2, "label row length");
         for &id in &label_row.children {
             let node = app.tree().get(id).unwrap();
@@ -381,7 +397,7 @@ mod tests {
             );
         }
 
-        assert_custom_row(12, 3, "textarea", "textarea");
+        assert_custom_row(13, 3, "textarea", "textarea");
 
         // #581: `Tabs` lowers to a `View` wrapper (containing a Custom
         // "tabs" bar as its first child, then one panel `View` per tab)
@@ -390,7 +406,7 @@ mod tests {
         // row above, this one can't go through `assert_custom_row`;
         // each of its own two children is itself a wrapper `View` whose
         // first child is the real "tabs" bar.
-        let tabs_row = app.tree().get(wrapper.children[13]).unwrap();
+        let tabs_row = app.tree().get(wrapper.children[14]).unwrap();
         assert_eq!(tabs_row.children.len(), 2, "tabs row length");
         for &id in &tabs_row.children {
             let tabs_wrapper = app.tree().get(id).unwrap();
@@ -405,6 +421,6 @@ mod tests {
             assert_eq!(type_name, "tabs");
         }
 
-        assert_custom_row(14, 2, "select", "select");
+        assert_custom_row(15, 2, "select", "select");
     }
 }

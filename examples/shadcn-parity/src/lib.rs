@@ -10,6 +10,10 @@
 //! assert node kinds/variants/disabled flags without a wasm runtime, while
 //! `start()` feeds the identical shape into `mikui_web::Mikui` to produce the
 //! actual DOM `shadcn.html`'s hand-written markup is compared against.
+//!
+//! `menu_triggers()` (#271) is the one exception to "every row here is a
+//! live, pixel-compared `NodeKind`" — see its own doc comment for why
+//! `Dropdown`/`Select`/`Combobox` are decorative-only here.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 use mikui_core::prelude::*;
 
@@ -671,9 +675,7 @@ pub fn tabs(harness: bool) -> View {
 /// Select row (#581): one default-selected trigger, and a disabled
 /// trigger — the pinned `select.tsx`'s `role="combobox"` trigger,
 /// matching `mikui_core::components::Select`'s own single `Custom` leaf
-/// shape. Neither trigger is ever shown open in this static fixture —
-/// see that component's own doc for the #271/#619 coordination note on
-/// why opening it is an in-flow expansion, not a floating popover.
+/// shape. The fixture shows both triggers closed.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn selects(harness: bool) -> View {
     // `mt-6` = `mikui.css`'s `.parity-select-row { margin-top: 1.5rem }`.
@@ -683,7 +685,7 @@ pub fn selects(harness: bool) -> View {
             harness,
         ))
         .child(
-            Select::new()
+            SelectComponent::new()
                 .option("Light")
                 .option("Dark")
                 .option("System")
@@ -691,7 +693,7 @@ pub fn selects(harness: bool) -> View {
                 .class(harness_class("parity-select", harness)),
         )
         .child(
-            Select::new()
+            SelectComponent::new()
                 .option("Light")
                 .option("Dark")
                 .option("System")
@@ -699,6 +701,17 @@ pub fn selects(harness: bool) -> View {
                 .disabled(true)
                 .class(harness_class("parity-select-disabled", harness)),
         )
+}
+
+/// Closed trigger visuals for the composed menus from #271. The interactive
+/// overlay examples live in the host-embedded wgpu showcase.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn menu_triggers(harness: bool) -> View {
+    View::new()
+        .class(harness_class("flex flex-wrap gap-3 mt-6", harness))
+        .child(Button::new("Dropdown").variant(ButtonVariant::Outline))
+        .child(Button::new("Select an option").variant(ButtonVariant::Outline))
+        .child(Button::new("Search options").variant(ButtonVariant::Outline))
 }
 
 /// #483: the DOM pane (`mikui.html`/`shadcn.html`) gets its uniform page
@@ -768,9 +781,10 @@ pub fn canvas_root(harness: bool) -> View {
         .child(toggles(harness))
         .child(sliders(harness))
         .child(toggle_groups(harness))
-        // #581: same "appended after every pre-existing row" rule as the
-        // #580 batch above — every rect a pre-#581 test already pins
-        // stays exactly where it was.
+        // #271: appended last, after #580's rows too, for the same reason
+        // — every pre-existing row's rect stays exactly where it was.
+        .child(menu_triggers(harness))
+        // Append #581's rows after the existing #580 and #271 rows.
         .child(checkboxes(harness))
         .child(radio_groups(harness))
         .child(separators(harness))
@@ -788,8 +802,8 @@ pub fn canvas_root(harness: bool) -> View {
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
     use super::{
-        badges, buttons, card, checkboxes, inputs, labels, radio_groups, scroll_area, selects,
-        separators, sliders, tabs, textareas, toggle_groups, toggles,
+        badges, buttons, card, checkboxes, inputs, labels, menu_triggers, radio_groups,
+        scroll_area, selects, separators, sliders, tabs, textareas, toggle_groups, toggles,
     };
     use wasm_bindgen::prelude::*;
 
@@ -806,6 +820,11 @@ mod web {
         //
         // #580: the four new rows are appended last, same order as
         // `canvas_root()` above, so both panes stay in lockstep.
+        //
+        // #271: `menu_triggers(true)` carries no `parity-*` markers of its
+        // own (see its own doc comment) — included here anyway, after
+        // #580's rows too, so `Dropdown`/`Select`/`Combobox` are at least
+        // visually present in this pane too, not just the canvas one.
         mikui_web::Mikui::new()?
             .child(card(true))
             .child(buttons(true))
@@ -815,6 +834,7 @@ mod web {
             .child(toggles(true))
             .child(sliders(true))
             .child(toggle_groups(true))
+            .child(menu_triggers(true))
             .child(checkboxes(true))
             .child(radio_groups(true))
             .child(separators(true))
@@ -908,12 +928,15 @@ mod canvas_demo {
     /// bug, but Abel didn't match shadcn/ui's own sans-serif typeface
     /// shape — a tracked divergence (#381). Lato is
     /// a non-condensed, general-purpose sans that's a much closer shape
-    /// match, and — unlike the issue's suggested Inter/Geist, whose `i`,
-    /// `j`, and `·` are composite `glyf` glyphs — decodes entirely through
-    /// `mikui-text`'s narrow, composite-glyph-rejecting SFNT decoder (see
+    /// match (the deciding factor over Inter/Geist either way — see
     /// `fixtures/lato/PROVENANCE.md`'s "Why Lato, not Inter/Geist" and
-    /// `sfnt_lato.rs`). See README.md's "Layout + fonts (#374, #381)"
-    /// section.
+    /// `sfnt_lato.rs`). An earlier version of this comment claimed Lato
+    /// decoded entirely through `mikui-text`'s SFNT decoder unlike
+    /// Inter/Geist's composite `i`/`j`/`·`; #660 found that false —
+    /// Lato's own `:`/`;`/most accented letters/`…` are *also*
+    /// composite `glyf` glyphs, and silently degraded to the
+    /// bitmap-fallback lane until #660 added composite-glyph decoding.
+    /// See README.md's "Layout + fonts (#374, #381)" section.
     const LATO_TTF: &[u8] =
         include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
     /// Bold weight of the same family (#434): registered as its own
@@ -1850,7 +1873,7 @@ mod tests {
     }
 
     #[test]
-    fn fixture_has_one_card_and_six_buttons() {
+    fn fixture_has_one_card_and_nine_buttons() {
         let app = fixture();
         let mut cards = 0;
         let mut button_count = 0;
@@ -1862,7 +1885,10 @@ mod tests {
             }
         }
         assert_eq!(cards, 1, "exactly one Card node");
-        assert_eq!(button_count, 6, "card footer (2) + button row (4)");
+        assert_eq!(
+            button_count, 9,
+            "card footer (2) + button row (4) + menu_triggers (3)"
+        );
     }
 
     #[test]
@@ -2277,16 +2303,17 @@ mod tests {
                  rebuild_and_render`'s grow-the-canvas fix (#374 review \
                  round 5) has nothing to prove itself against"
             );
-            // #580: the ScrollArea stopped being this fixture's bottommost
-            // top-level sibling once the Badge/Toggle/Slider/Toggle-Group
-            // rows were appended after it (`canvas_root()`'s own doc
-            // comment) — the correct natural content height is now
-            // whichever top-level row's own box reaches furthest down,
-            // plus `canvas_root()`'s own #483 `p-6` bottom padding (24px),
-            // not the ScrollArea's bottom edge specifically. A natural
-            // height noticeably taller than this is exactly the symptom of
-            // accidentally counting the ScrollArea's own unclamped
-            // children instead of stopping at its clipped box.
+            // #580/#271: the ScrollArea stopped being this fixture's
+            // bottommost top-level sibling once the Badge/Toggle/Slider/
+            // Toggle-Group rows and then the `menu_triggers` row were
+            // appended after it (`canvas_root()`'s own doc comment) — the
+            // correct natural content height is now whichever top-level
+            // row's own box reaches furthest down, plus `canvas_root()`'s
+            // own #483 `p-6` bottom padding (24px), not the ScrollArea's
+            // bottom edge specifically. A natural height noticeably taller
+            // than this is exactly the symptom of accidentally counting
+            // the ScrollArea's own unclamped children instead of stopping
+            // at its clipped box.
             const PAGE_MARGIN_PX: f32 = 24.0;
             let canvas_root_wrapper = app
                 .tree()
@@ -2871,7 +2898,7 @@ mod tests {
             DomMatch(f32),
             KnownGap(f32),
         }
-        let expectations: [(&str, RowParity); 15] = [
+        let expectations: [(&str, RowParity); 16] = [
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
@@ -2883,6 +2910,11 @@ mod tests {
             ("toggle-row", RowParity::KnownGap(24.0)),
             ("slider-row", RowParity::KnownGap(64.0)),
             ("toggle-group-row", RowParity::DomMatch(36.0)),
+            // #271: `menu_triggers` carries no `parity-*` markers and has
+            // no `shadcn.html` counterpart of its own to claim parity
+            // against — walker's own current value only, same convention
+            // as `toggle-row`/`slider-row` above.
+            ("menu-triggers", RowParity::KnownGap(36.0)),
             // #581 added seven new rows total (checkbox/radio-group/
             // separator/label/textarea/tabs/select). Six of those seven
             // (every one except separator, which gets its own `DomMatch`
@@ -2945,10 +2977,11 @@ mod tests {
         // `mt-6` (24px) margin on top, brought the total to 966 + 521
         // (401 own heights + 5*24 margins) = 1487. Tabs/Select (128 + 36
         // own heights, + 2*24 margins = 212) bring the total to 1487 +
-        // 212 = 1699.
+        // 212 = 1699. The #271 menu-triggers row adds 36px plus its
+        // 24px top margin, bringing the merged total to 1759.
         let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 1699.0).abs() < 0.5,
+            (natural_height - 1759.0).abs() < 0.5,
             "natural content height must reflect every pinned row height \
              above plus its own mt-6 margin, plus the #483 p-6 top/bottom \
              page margin — got {natural_height}"

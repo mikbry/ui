@@ -324,7 +324,7 @@ fn select_lowers_into_runtime_as_a_custom_select_node() {
     // components::select::select` write-back the `onchange` handler
     // calls do not.
     let core = mikui_core::components::Mikui::new().child(
-        Select::new()
+        SelectComponent::new()
             .option("Light")
             .option("Dark")
             .option("System")
@@ -356,7 +356,7 @@ fn select_write_back_is_host_runnable_without_a_browser() {
     // `radio_group_lowers_into_runtime_as_a_custom_radio_group_node`
     // above exercises for `radio_group::select`.
     let mut core =
-        mikui_core::components::Mikui::new().child(Select::new().option("A").option("B"));
+        mikui_core::components::Mikui::new().child(SelectComponent::new().option("A").option("B"));
     let root = core.tree().get(core.tree().root()).unwrap();
     let id = root.children[0];
 

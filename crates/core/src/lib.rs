@@ -28,6 +28,13 @@
 //!   — a backend-agnostic state-transition value type + pure per-tick
 //!   driver (#425), re-exported from `mikui-runtime` the same way
 //!   [`style::StyleClass`] is.
+//! - **Overlay contract** ([`overlay::OverlayStack`], [`overlay::place_anchored`])
+//!   — the shared layering, dismissal, and anchored-placement primitives
+//!   every overlay-style surface (dialog, popover, dropdown, select,
+//!   combobox) builds on, instead of each reinventing its own (#271). Its
+//!   own small [`geometry::Rect`]/[`geometry::Point`]/[`geometry::Size`]
+//!   mirror `mikui-layout`'s, for the same reason: no renderer-crate
+//!   dependency here.
 //!
 //! ## What does *not* belong here
 //!
@@ -46,10 +53,13 @@ pub mod animation;
 pub mod components;
 pub mod error;
 pub mod event;
+pub mod geometry;
 pub mod headless;
 pub mod image;
 pub mod input;
 pub mod layout;
+pub mod menu_conformance;
+pub mod overlay;
 pub mod platform;
 pub mod state;
 pub mod style;
@@ -59,9 +69,9 @@ pub mod prelude {
     // Components (high-level cross-platform components)
     pub use crate::components::{
         Badge, BadgeSize, BadgeVariant, Button, Card, Checkbox, Component, Image, ImageFit,
-        ImageSource, Label, MenuList, Mikui, RadioGroup, ScrollArea, SegmentedSelect, Select,
-        Separator, SeparatorOrientation, Slider, Tabs, Text, TextField, Textarea, TextureHandle,
-        Toggle, View,
+        ImageSource, Label, MenuList, Mikui, RadioGroup, ScrollArea, SegmentedSelect,
+        Select as SelectComponent, Separator, SeparatorOrientation, Slider, Tabs, Text, TextField,
+        Textarea, TextureHandle, Toggle, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half
@@ -71,14 +81,26 @@ pub mod prelude {
     // Headless components (logic-only, no rendering)
     pub use crate::headless::{
         Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant,
-        Checkbox as HeadlessCheckbox, CheckboxBuilder, Focusable, KeyboardInteractable,
-        MenuList as HeadlessMenuList, MenuListBuilder, MenuListItem,
-        RadioGroup as HeadlessRadioGroup, RadioGroupBuilder,
-        SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder,
+        Checkbox as HeadlessCheckbox, CheckboxBuilder, Combobox, ComboboxBuilder, Dropdown,
+        DropdownBuilder, Focusable, KeyboardInteractable, MenuList as HeadlessMenuList,
+        MenuListBuilder, MenuListItem, RadioGroup as HeadlessRadioGroup, RadioGroupBuilder,
+        SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder, Select,
         Select as HeadlessSelect, SelectBuilder, Slider as HeadlessSlider, SliderBuilder,
         Tabs as HeadlessTabs, TabsBuilder, Text as HeadlessText, TextAlign, TextBuilder,
         TextEditState, TextVariant, TextWeight, TextareaEditState, Toggle as HeadlessToggle,
         ToggleBuilder,
+    };
+
+    // Overlay contract (#271) — shared layering/dismissal + anchored
+    // placement. See the `overlay` module doc.
+    pub use crate::overlay::{
+        place_anchored, Anchor, DismissOn, OverlayEntry, OverlayStack, PopoverState, Side,
+    };
+
+    // Cross-backend composed-menu conformance script (#271) — see the
+    // `menu_conformance` module doc.
+    pub use crate::menu_conformance::{
+        run_menu_conformance, MenuFocus, MenuHarness, MenuObservation,
     };
 
     // Error handling
@@ -94,6 +116,7 @@ pub mod prelude {
 
     // Other modules
     pub use crate::event::*;
+    pub use crate::geometry::*;
     pub use crate::input::*;
     pub use crate::layout::*;
     pub use crate::state::*;

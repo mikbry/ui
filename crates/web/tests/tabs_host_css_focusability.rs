@@ -331,19 +331,7 @@ fn an_initially_active_panels_hidden_view_revealed_by_host_css_does_not_get_a_re
 #[wasm_bindgen_test]
 fn an_already_active_panels_control_hidden_after_mount_without_switching_tabs_still_gets_tabindex_zero(
 ) {
-    // #581 review round 12, finding 1: "DOM Tabs can skip the active
-    // panel after a responsive layout change... The focusability check
-    // runs at mount and when a tab is selected, so it never sees the
-    // change on the already-active panel." Neither
-    // `recheck_tabs_panel_focusability_after_mount` (runs once, at
-    // mount) nor `apply_tabs_selection`'s own reconcile (runs only on
-    // an actual selection *change*) ever revisits a panel that stays
-    // selected throughout -- a window resize crossing a responsive
-    // breakpoint, simulated here by injecting a late host rule without
-    // ever switching tabs, is exactly that case. Round 12's fix adds a
-    // `"Tab"` keydown arm on the trigger itself, which reconciles its
-    // own (the active one's) panel right before the browser's real Tab
-    // navigation actually happens.
+    // Change the host CSS after mount while panel A stays selected.
     let doc = document();
     let root = fresh_root(&doc);
 
@@ -381,7 +369,10 @@ fn an_already_active_panels_control_hidden_after_mount_without_switching_tabs_st
     // The responsive breakpoint change itself, well after `run()`, with
     // panel A staying selected throughout -- no trigger click, no
     // `apply_tabs_selection` call at all.
-    let style = inject_host_css(&doc, ".host-after-mount { display: none; }");
+    let style = inject_host_css(
+        &doc,
+        "@media (min-width: 0px) { .host-after-mount { display: none; } }",
+    );
 
     let trigger_a = root
         .query_selector("[role=\"tablist\"] > button:nth-child(1)")
@@ -391,6 +382,8 @@ fn an_already_active_panels_control_hidden_after_mount_without_switching_tabs_st
         .expect("trigger is a button");
     let tab_key = web_sys::KeyboardEventInit::new();
     tab_key.set_key("Tab");
+    // A non-bubbling event reaches the document through capture.
+    tab_key.set_bubbles(false);
     let event = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &tab_key)
         .expect("build Tab KeyboardEvent");
     trigger_a
@@ -398,11 +391,13 @@ fn an_already_active_panels_control_hidden_after_mount_without_switching_tabs_st
         .expect("dispatch Tab keydown");
 
     assert_eq!(
+        trigger_a.get_attribute("aria-selected").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
         panel_a.get_attribute("tabindex").as_deref(),
         Some("0"),
-        "the active trigger's own `Tab` keydown must reconcile its still-selected \
-         panel's tabindex before the browser actually moves focus away, since \
-         nothing else ever revisits an already-active panel"
+        "the document's Tab listener must give the still-selected panel a Tab stop"
     );
 
     root.remove();
@@ -506,19 +501,7 @@ fn a_disabled_element_with_an_explicit_tabindex_does_not_count_as_a_real_tab_sto
 
 #[wasm_bindgen_test]
 fn shift_tab_from_below_an_already_active_panel_still_reconciles_its_stale_tabindex() {
-    // #581 review round 12 adversarial self-review: an earlier draft
-    // of finding 1's fix hooked each trigger's own `onkeydown` for a
-    // forward `"Tab"` press landing *on* it -- but that only ever sees
-    // Tab moving *off* a trigger. A Shift+Tab pressed on something
-    // *below* the active panel (one of its own descendants, or further
-    // down the page entirely) never targets the trigger at all, so
-    // that handler would never run. The real fix is a single, capture-
-    // phase `keydown` listener on `document` (installed once, by
-    // `Mikui::run()`), which sees every Tab press on the whole page in
-    // either direction -- this test dispatches the keydown from a
-    // trailing element *after* the mounted app entirely, nowhere near
-    // any trigger, to prove the fix isn't scoped to the triggers at
-    // all.
+    // Shift+Tab can enter the panel from a control outside the app.
     let doc = document();
     let root = fresh_root(&doc);
 

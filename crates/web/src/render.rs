@@ -169,15 +169,8 @@ impl Default for WebRendererRegistry {
 /// can only ever see the bundled `.hidden` class convention, never a
 /// host's own CSS rule, no matter how carefully it's written.
 ///
-/// #581 review round 12: that same caller must also install its own
-/// capture-phase `keydown` listener on `document`, calling
-/// [`recheck_tabs_panel_focusability_after_mount`] again on every
-/// `"Tab"` press, the same way [`crate::high_level::Mikui::run`]'s own
-/// doc comment on its own listener explains — a one-shot call right
-/// after attaching only ever sees the page's state *at that moment*; a
-/// later, in-place change to an already-active panel (a responsive
-/// breakpoint, a host class toggle), with no selection change in
-/// between, is otherwise never revisited by anything.
+/// The renderer installs capture-phase Tab reconciliation on the document
+/// so later host CSS changes are reflected before sequential focus moves.
 pub fn render_tree(
     tree: &AppTree,
     document: &Document,
@@ -210,6 +203,16 @@ pub fn render_tree(
         let style = merge_style(wrapper.get_attribute("style").as_deref(), css);
         wrapper.set_attribute("style", &style)?;
         ensure_transformable_box(document, &wrapper, &root.transform)?;
+    }
+    if wrapper.query_selector(TABS_PANEL_SELECTOR)?.is_some() {
+        TABS_KEYDOWN.with(|listener| {
+            // The browser de-duplicates the same callback on this document.
+            document.add_event_listener_with_callback_and_bool(
+                "keydown",
+                listener.as_ref().unchecked_ref(),
+                true,
+            )
+        })?;
     }
     Ok(wrapper)
 }
@@ -1838,6 +1841,29 @@ fn tabs_panel_id(
     format!("mikui-tabs-{mount_id}-{node_index}-{node_generation}-panel-{tab_index}")
 }
 
+const TABS_PANEL_SELECTOR: &str = "[data-mikui-tabpanel]";
+
+thread_local! {
+    static TABS_KEYDOWN: Closure<dyn FnMut(web_sys::KeyboardEvent)> =
+        Closure::new(|event: web_sys::KeyboardEvent| {
+            if event.key() != "Tab" {
+                return;
+            }
+            // Query the live document on both Tab and Shift+Tab. The listener
+            // holds no references to mounted trees or to removed panels.
+            let Some(document) = event.current_target().and_then(|target| target.dyn_into::<Document>().ok()) else {
+                return;
+            };
+            let (Some(window), Ok(panels)) = (
+                document.default_view(),
+                document.query_selector_all(TABS_PANEL_SELECTOR),
+            ) else {
+                return;
+            };
+            reconcile_tabpanels(&window, &panels);
+        });
+}
+
 /// Applies `role="tabpanel"` + `id` + `aria-labelledby` to every panel
 /// sibling of a `"tabs"` bar just mounted inside `wrapper` (#581 review
 /// round 6: "DOM Tabs expose `tab`/`tablist` roles, but their panels are
@@ -1876,6 +1902,7 @@ fn wire_tabs_panel_aria(wrapper: &Element) {
             continue;
         };
         let _ = panel.set_attribute("role", "tabpanel");
+        let _ = panel.set_attribute("data-mikui-tabpanel", "");
         let _ = panel.set_attribute("id", &panel_id);
         if let Some(trigger_id) = trigger.get_attribute("id") {
             let _ = panel.set_attribute("aria-labelledby", &trigger_id);
@@ -1930,27 +1957,9 @@ fn wire_tabs_panel_aria(wrapper: &Element) {
 /// this round's own two named findings, just triggered by an
 /// intentionally non-interactive control instead of CSS.
 ///
-/// Round 12 review: the bare `[tabindex]` arm now *also* excludes
-/// `[disabled]`, the same way every other arm already does — a
-/// disabled, selected `Tabs` trigger carries both `disabled` (round 7's
-/// own `render_tabs` sets it on every trigger whenever the whole bar is
-/// `disabled`, with no exception for the active one) and `tabindex="0"`
-/// (round 7's roving-`tabindex` convention gives the active trigger
-/// `"0"` unconditionally, disabled or not — so arrow-key reactivation
-/// still lands on the right element if the bar is ever re-enabled).
-/// `disabled` always wins in a real browser — a disabled `<button>`
-/// never receives focus, Tab or otherwise, no matter what its own
-/// `tabindex` says — but the bare `[tabindex]` arm didn't check that,
-/// so a panel whose only other content was exactly this (a disabled,
-/// selected nested `Tabs`'s active trigger) was wrongly read as
-/// "already has a real Tab stop," the same false-reachable-candidate
-/// class `button:not([disabled])` was already fixed for in round 11.
-const FOCUSABLE_CANDIDATE_SELECTOR: &str = "a[href]:not([tabindex=\"-1\"]), \
-     button:not([disabled]):not([tabindex=\"-1\"]), \
-     input:not([disabled]):not([tabindex=\"-1\"]), \
-     select:not([disabled]):not([tabindex=\"-1\"]), \
-     textarea:not([disabled]):not([tabindex=\"-1\"]), \
-     [tabindex]:not([tabindex=\"-1\"]):not([disabled])";
+/// The disabled check also applies to controls with an explicit tabindex,
+/// such as the active trigger of a disabled nested Tabs.
+const FOCUSABLE_CANDIDATE_SELECTOR: &str = r#":is(a[href], button, input, select, textarea, [tabindex]):not(:disabled):not([tabindex="-1"])"#;
 
 /// Whether `panel` contains at least one element a plain Tab keystroke
 /// can actually land on — used by [`wire_tabs_panel_aria`] (#581 review
@@ -2112,24 +2121,12 @@ pub fn recheck_tabs_panel_focusability_after_mount(wrapper: &Element) {
     let Ok(panels) = wrapper.query_selector_all("[role=\"tabpanel\"]") else {
         return;
     };
-    // Reverse document order (#581 review round 12 adversarial self-
-    // review): a nested `Tabs`'s own panel is always *later* in
-    // document order than its enclosing outer panel (a descendant
-    // comes after its ancestor in a pre-order `querySelectorAll`
-    // walk), but an outer panel's own reachability can depend on
-    // whatever tabindex a nested panel ends up with (see
-    // `reconcile_tabpanel_tabindex`'s own doc on the fallback
-    // promotion this reads). Forward order would decide the outer
-    // panel first, against the nested one's *pre-mount* detached-pass
-    // tabindex, then settle the nested one — correct often enough (an
-    // already-reachable nested panel stays reachable), but never
-    // *wrong* in the "Tab skips real content" direction either way:
-    // the worst a stale read here can do is leave a redundant extra
-    // Tab stop on the outer panel it would have otherwise skipped
-    // demoting, never remove one a real control still needs. Reverse
-    // order settles every nested panel using fully-live state before
-    // any enclosing panel's own decision ever reads it, removing that
-    // redundancy too.
+    reconcile_tabpanels(&window, &panels);
+}
+
+fn reconcile_tabpanels(window: &web_sys::Window, panels: &web_sys::NodeList) {
+    // Settle nested panels first so an enclosing panel sees their current
+    // fallback tab stops.
     for i in (0..panels.length()).rev() {
         let Some(panel) = panels
             .item(i)
@@ -2137,7 +2134,7 @@ pub fn recheck_tabs_panel_focusability_after_mount(wrapper: &Element) {
         else {
             continue;
         };
-        reconcile_tabpanel_tabindex(&window, &panel);
+        reconcile_tabpanel_tabindex(window, &panel);
     }
 }
 
@@ -2157,7 +2154,9 @@ fn reconcile_tabpanel_tabindex(window: &web_sys::Window, panel: &Element) {
     } else {
         "0"
     };
-    let _ = panel.set_attribute("tabindex", tabindex);
+    if panel.get_attribute("tabindex").as_deref() != Some(tabindex) {
+        let _ = panel.set_attribute("tabindex", tabindex);
+    }
 }
 
 /// Post-mount counterpart to [`panel_has_focusable_content`] (#581
@@ -2378,11 +2377,7 @@ fn apply_tabs_selection(
 /// `onchange` uses, not the open/highlight/confirm dance `mikui-wgpu`/
 /// `mikui-console`'s keyboard paths replay.
 ///
-/// #581/#619 coordination: this is a plain in-flow `<select>`, not a
-/// custom-rendered popover — there is no z-order/overlay concern for
-/// this backend at all (the UA's own native dropdown already paints
-/// above everything), so nothing here touches the `crates/core/src/
-/// overlay.rs` contract #271/#619 (PR #651) is building.
+/// The browser handles the popup's placement and dismissal.
 fn render_select(
     node: &mikui_runtime::Node,
     id: NodeId,
