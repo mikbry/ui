@@ -311,6 +311,16 @@ impl Mikui {
         }
     }
 
+    /// Run the console backend with retained rows, preserving selection identity.
+    ///
+    /// Unchanged frames emit no terminal bytes. Tree updates still rebuild
+    /// layout. Callbacks must not write to stdout during this session.
+    #[cfg(feature = "console")]
+    pub fn run_retained(self) -> Result<(), MikuiError> {
+        self.inner.run_retained()?;
+        Ok(())
+    }
+
     /// Pair a Slug-registered [`CompositeTextSystem`] with the [`FontId`]
     /// component text should route through the Slug lane against (#311) —
     /// forwards to the wgpu backend's own `Mikui::with_slug_font`.

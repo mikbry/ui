@@ -17,6 +17,7 @@ use crossterm::{
 };
 use std::io::{self, stdout, Write};
 
+pub(crate) mod frame;
 mod retained;
 pub use retained::RetainedPresenter;
 
@@ -41,14 +42,16 @@ impl ConsoleRenderer {
 
     pub fn enter_alt_screen(&self) -> io::Result<()> {
         enable_raw_mode()?;
-        execute!(stdout(), Hide, Clear(ClearType::All))?;
-        Ok(())
+        let result = execute!(stdout(), Hide, Clear(ClearType::All));
+        if result.is_err() {
+            // Entry can fail after raw mode has already been enabled.
+            let _ = self.leave_alt_screen();
+        }
+        result
     }
 
     pub fn leave_alt_screen(&self) -> io::Result<()> {
-        execute!(stdout(), Show, Clear(ClearType::All), ResetColor)?;
-        disable_raw_mode()?;
-        Ok(())
+        restore_terminal(&mut stdout(), disable_raw_mode)
     }
 
     pub fn clear_all(&self) -> io::Result<()> {
@@ -70,7 +73,7 @@ impl ConsoleRenderer {
         content: D,
     ) -> io::Result<()> {
         execute!(stdout(), MoveTo(col, row))?;
-        print!("{}", content);
+        write!(stdout(), "{}", content)?;
         Ok(())
     }
 
@@ -105,9 +108,92 @@ impl ConsoleRenderer {
     }
 }
 
+// Attempt every restoration step, even if stdout is broken. In particular,
+// restoring cooked input must never depend on successfully writing output.
+// Keep the first error, matching the public methods' existing error priority.
+fn restore_terminal(
+    output: &mut impl Write,
+    disable_raw: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let cursor = execute!(output, Show);
+    let clear = execute!(output, Clear(ClearType::All));
+    let style = execute!(output, ResetColor);
+    let raw = disable_raw();
+    cursor.and(clear).and(style).and(raw)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Default)]
+    struct FailingOutput {
+        writes: usize,
+        flushes: usize,
+        fail_flush: Option<usize>,
+        fail_write: bool,
+    }
+
+    impl Write for FailingOutput {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.writes += 1;
+            if self.fail_write {
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, "write"))
+            } else {
+                Ok(bytes.len())
+            }
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            let index = self.flushes;
+            self.flushes += 1;
+            if self.fail_flush == Some(index) {
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, "flush"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn restoration_attempts_every_command_and_raw_mode_after_output_errors() {
+        for fail_flush in 0..3 {
+            let mut output = FailingOutput {
+                fail_flush: Some(fail_flush),
+                ..Default::default()
+            };
+            let mut restored = false;
+            let error = restore_terminal(&mut output, || {
+                restored = true;
+                Err(io::Error::other("raw"))
+            })
+            .unwrap_err();
+            assert!(restored);
+            assert_eq!(output.flushes, 3);
+            assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+            assert_eq!(error.to_string(), "flush");
+        }
+
+        let mut output = FailingOutput {
+            fail_write: true,
+            ..Default::default()
+        };
+        let mut restored = false;
+        let error = restore_terminal(&mut output, || {
+            restored = true;
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(restored);
+        assert_eq!(output.writes, 3, "all commands must attempt a write");
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    #[test]
+    fn restoration_returns_raw_mode_error_when_output_succeeds() {
+        let error = restore_terminal(&mut Vec::new(), || Err(io::Error::other("raw"))).unwrap_err();
+        assert_eq!(error.to_string(), "raw");
+    }
 
     #[test]
     fn renderer_constructs_without_io() {
