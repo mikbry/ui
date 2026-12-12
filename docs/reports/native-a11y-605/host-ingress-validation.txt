@@ -1,0 +1,216 @@
+#605 bounded WGPU native host validation
+Base: 3d950ea0a467499f84b28b7d9e8dbd2faf44e10d
+Final source hashes are in host-ingress-evidence.json.
+Two build jobs, locked/offline resolution, no debug info or incremental compilation.
+One shared Cargo target directory; no build output or private/public refs removed.
+75/76 final workspace checks pass; sole failure is existing optional GPU strict Clippy.
+16/16 focused checks pass; 30 PNGs from the actual same-layout Metal scene.
+Physical AT acceptance remains open. No AX/TCC permissions changed.
+
+Full final matrix
+fmt: PASS; exit=0; seconds=1.71
+  cargo fmt --all --check
+workspace-test: PASS; exit=0; seconds=27.63
+  cargo test --offline --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py --all-targets --locked
+workspace-doc-test: PASS; exit=0; seconds=2.81
+  cargo test --offline --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py --doc --locked
+workspace-build: PASS; exit=0; seconds=0.23
+  cargo build --offline --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py --all-targets --locked
+workspace-release: PASS; exit=0; seconds=0.26
+  cargo build --offline --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py --release --locked
+workspace-clippy: PASS; exit=0; seconds=0.4
+  cargo clippy --offline --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py --all-targets --locked -- -D warnings
+workspace-rustdoc: PASS; exit=0; seconds=1.1
+  cargo doc --offline --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py --no-deps --locked
+console-showcase-test: PASS; exit=0; seconds=0.13
+  cargo test --offline -p console-showcase --locked --all-targets
+console-showcase-build: PASS; exit=0; seconds=0.11
+  cargo build --offline -p console-showcase --locked --all-targets
+console-showcase-build-release: PASS; exit=0; seconds=0.11
+  cargo build --offline -p console-showcase --locked --release
+console-showcase-clippy: PASS; exit=0; seconds=0.18
+  cargo clippy --offline -p console-showcase --locked --all-targets -- -D warnings
+web-showcase-test: PASS; exit=0; seconds=0.16
+  cargo test --offline -p web-showcase --locked --all-targets
+web-showcase-build: PASS; exit=0; seconds=0.11
+  cargo build --offline -p web-showcase --locked --all-targets
+web-showcase-build-release: PASS; exit=0; seconds=0.11
+  cargo build --offline -p web-showcase --locked --release
+web-showcase-clippy: PASS; exit=0; seconds=0.18
+  cargo clippy --offline -p web-showcase --locked --all-targets -- -D warnings
+native-showcase-test: PASS; exit=0; seconds=0.18
+  cargo test --offline -p native-showcase --locked --all-targets
+native-showcase-build: PASS; exit=0; seconds=0.13
+  cargo build --offline -p native-showcase --locked --all-targets
+native-showcase-build-release: PASS; exit=0; seconds=0.15
+  cargo build --offline -p native-showcase --locked --release
+native-showcase-clippy: PASS; exit=0; seconds=0.21
+  cargo clippy --offline -p native-showcase --locked --all-targets -- -D warnings
+mikui-py-test: PASS; exit=0; seconds=0.18
+  cargo test --offline -p mikui-py --locked --all-targets
+mikui-py-build: PASS; exit=0; seconds=0.13
+  cargo build --offline -p mikui-py --locked --all-targets
+mikui-py-build-release: PASS; exit=0; seconds=0.13
+  cargo build --offline -p mikui-py --locked --release
+mikui-py-clippy: PASS; exit=0; seconds=0.2
+  cargo clippy --offline -p mikui-py --locked --all-targets -- -D warnings
+wgpu-no-default-test: PASS; exit=0; seconds=25.95
+  cargo test --offline -p mikui-wgpu --no-default-features --locked
+wgpu-no-default-clippy: PASS; exit=0; seconds=0.71
+  cargo clippy --offline -p mikui-wgpu --no-default-features --all-targets --locked -- -D warnings
+native-no-slug-test: PASS; exit=0; seconds=0.2
+  cargo test --offline -p native-showcase --no-default-features --features wgpu --locked
+native-no-slug-clippy: PASS; exit=0; seconds=0.19
+  cargo clippy --offline -p native-showcase --no-default-features --features wgpu --all-targets --locked -- -D warnings
+mikui-core-all-test: PASS; exit=0; seconds=0.55
+  cargo test --offline -p mikui-core --all-features --locked
+mikui-core-all-clippy: PASS; exit=0; seconds=0.16
+  cargo clippy --offline -p mikui-core --all-features --all-targets --locked -- -D warnings
+mikui-runtime-all-test: PASS; exit=0; seconds=0.26
+  cargo test --offline -p mikui-runtime --all-features --locked
+mikui-runtime-all-clippy: PASS; exit=0; seconds=0.15
+  cargo clippy --offline -p mikui-runtime --all-features --all-targets --locked -- -D warnings
+mikui-text-all-test: PASS; exit=0; seconds=2.58
+  cargo test --offline -p mikui-text --all-features --locked
+mikui-text-all-clippy: PASS; exit=0; seconds=0.15
+  cargo clippy --offline -p mikui-text --all-features --all-targets --locked -- -D warnings
+mikui-web-all-test: PASS; exit=0; seconds=0.36
+  cargo test --offline -p mikui-web --all-features --locked
+mikui-web-all-clippy: PASS; exit=0; seconds=0.23
+  cargo clippy --offline -p mikui-web --all-features --all-targets --locked -- -D warnings
+mikui-console-all-test: PASS; exit=0; seconds=0.52
+  cargo test --offline -p mikui-console --all-features --locked
+mikui-console-all-clippy: PASS; exit=0; seconds=0.17
+  cargo clippy --offline -p mikui-console --all-features --all-targets --locked -- -D warnings
+mikui-vector2d-all-test: PASS; exit=0; seconds=0.22
+  cargo test --offline -p mikui-vector2d --all-features --locked
+mikui-vector2d-all-clippy: PASS; exit=0; seconds=0.15
+  cargo clippy --offline -p mikui-vector2d --all-features --all-targets --locked -- -D warnings
+mikui-vector2d-wgpu-all-test: PASS; exit=0; seconds=0.2
+  cargo test --offline -p mikui-vector2d-wgpu --all-features --locked
+mikui-vector2d-wgpu-all-clippy: PASS; exit=0; seconds=0.17
+  cargo clippy --offline -p mikui-vector2d-wgpu --all-features --all-targets --locked -- -D warnings
+atoms-on-wgpu-bitmap-test: PASS; exit=0; seconds=0.22
+  cargo test --offline -p atoms-on-wgpu --no-default-features --locked
+atoms-on-wgpu-bitmap-clippy: PASS; exit=0; seconds=0.19
+  cargo clippy --offline -p atoms-on-wgpu --no-default-features --all-targets --locked -- -D warnings
+text-bitmap-test: PASS; exit=0; seconds=0.13
+  cargo test --offline -p text --no-default-features --locked
+text-bitmap-clippy: PASS; exit=0; seconds=0.15
+  cargo clippy --offline -p text --no-default-features --all-targets --locked -- -D warnings
+vector-showcase-bitmap-test: PASS; exit=0; seconds=0.17
+  cargo test --offline -p vector-showcase --no-default-features --locked
+vector-showcase-bitmap-clippy: PASS; exit=0; seconds=0.19
+  cargo clippy --offline -p vector-showcase --no-default-features --all-targets --locked -- -D warnings
+host-embed-wgpu-bitmap-test: PASS; exit=0; seconds=0.21
+  cargo test --offline -p host-embed-wgpu --no-default-features --locked
+host-embed-wgpu-bitmap-clippy: PASS; exit=0; seconds=0.18
+  cargo clippy --offline -p host-embed-wgpu --no-default-features --all-targets --locked -- -D warnings
+atoms-on-wgpu-slug-test: PASS; exit=0; seconds=0.22
+  cargo test --offline -p atoms-on-wgpu --features slug --locked
+atoms-on-wgpu-slug-clippy: PASS; exit=0; seconds=0.19
+  cargo clippy --offline -p atoms-on-wgpu --features slug --all-targets --locked -- -D warnings
+text-slug-test: PASS; exit=0; seconds=0.17
+  cargo test --offline -p text --features slug --locked
+text-slug-clippy: PASS; exit=0; seconds=0.18
+  cargo clippy --offline -p text --features slug --all-targets --locked -- -D warnings
+vector-showcase-slug-test: PASS; exit=0; seconds=0.18
+  cargo test --offline -p vector-showcase --features slug --locked
+vector-showcase-slug-clippy: PASS; exit=0; seconds=0.19
+  cargo clippy --offline -p vector-showcase --features slug --all-targets --locked -- -D warnings
+mikui-c-console-test: PASS; exit=0; seconds=0.21
+  cargo test --offline -p mikui-c --no-default-features --features console --locked
+mikui-c-console-clippy: PASS; exit=0; seconds=0.19
+  cargo clippy --offline -p mikui-c --no-default-features --features console --all-targets --locked -- -D warnings
+mikui-c-web-test: PASS; exit=0; seconds=0.21
+  cargo test --offline -p mikui-c --no-default-features --features web --locked
+mikui-c-web-clippy: PASS; exit=0; seconds=0.2
+  cargo clippy --offline -p mikui-c --no-default-features --features web --all-targets --locked -- -D warnings
+mikui-web-test: PASS; exit=0; seconds=0.37
+  cargo test --offline -p mikui --no-default-features --features web --locked
+mikui-web-clippy: PASS; exit=0; seconds=0.26
+  cargo clippy --offline -p mikui --no-default-features --features web --all-targets --locked -- -D warnings
+mikui-console-test: PASS; exit=0; seconds=0.81
+  cargo test --offline -p mikui --no-default-features --features console --locked
+mikui-console-clippy: PASS; exit=0; seconds=0.78
+  cargo clippy --offline -p mikui --no-default-features --features console --all-targets --locked -- -D warnings
+mikui-wgpu-test: PASS; exit=0; seconds=0.66
+  cargo test --offline -p mikui --no-default-features --features wgpu --locked
+mikui-wgpu-clippy: PASS; exit=0; seconds=0.21
+  cargo clippy --offline -p mikui --no-default-features --features wgpu --all-targets --locked -- -D warnings
+mikui-wgpu-slug-test: PASS; exit=0; seconds=0.49
+  cargo test --offline -p mikui --no-default-features --features wgpu,slug --locked
+mikui-wgpu-slug-clippy: PASS; exit=0; seconds=0.81
+  cargo clippy --offline -p mikui --no-default-features --features wgpu,slug --all-targets --locked -- -D warnings
+mikui-None-test: PASS; exit=0; seconds=0.35
+  cargo test --offline -p mikui --no-default-features --locked
+mikui-None-clippy: PASS; exit=0; seconds=0.16
+  cargo clippy --offline -p mikui --no-default-features --all-targets --locked -- -D warnings
+wgpu-all-compile: PASS; exit=0; seconds=0.18
+  cargo test --offline -p mikui-wgpu --all-features --no-run --locked
+wgpu-all-clippy: FAIL (pre-existing optional GPU diagnostics); exit=101; seconds=3.25
+  cargo clippy --offline -p mikui-wgpu --all-features --all-targets --locked -- -D warnings
+python-parity: PASS; exit=0; seconds=0.28
+  cargo test --offline -p mikui-py --no-default-features --features parity-test,console --locked
+workspace-final-test: PASS; exit=0; seconds=27.3
+  cargo test --offline --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py --all-targets --locked
+workspace-final-build: PASS; exit=0; seconds=0.23
+  cargo build --offline --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py --all-targets --locked
+final-fmt: PASS; exit=0; seconds=1.71
+  cargo fmt --all --check
+final-diff: PASS; exit=0; seconds=0.01
+  git diff --check
+
+Focused native/Metal proof
+host: PASS; exit=0; seconds=0.01
+  sw_vers
+rust: PASS; exit=0; seconds=0.01
+  rustc -Vv
+rosetta: PASS; exit=0; seconds=0.01
+  /usr/bin/arch -x86_64 /usr/sbin/sysctl -in sysctl.proc_translated
+x86_64-rust: PASS; exit=0; seconds=0.03
+  $(rustup which --toolchain stable rustc) -Vv
+sdk: PASS; exit=0; seconds=0.98
+  python3 crates/a11y/tests/appkit_node/audit.py --out <checkout>/target/605-host/focused/abi
+callback-abi: PASS; exit=0; seconds=0.02
+  python3 -c 'import json, sys
+abi = json.load(open(sys.argv[1]))["methods"]
+for arch, prefix in [("aarch64", "B"), ("x86_64", "c")]:
+    methods = {method["name"]: method for method in abi[arch]}
+    for name in ["Press", "Focused"]:
+        assert methods[name]["encoding"] == prefix + "16@0:8", methods[name]
+    assert methods["SetFocused"]["encoding"] == "v20@0:8" + prefix + "16", methods["SetFocused"]
+    assert methods["Allowed"]["encoding"] == prefix + "24@0:8:16", methods["Allowed"]
+print("Focus getter/setter, Press and selector-allowed exact callback encodings passed for both Darwin ABIs")
+' <checkout>/target/605-host/focused/abi/abi.json
+arm64-debug: PASS; exit=0; seconds=2.05
+  cargo test --offline --locked -p mikui-wgpu --features offscreen --test macos_a11y_host --test walker_snapshot
+arm64-release: PASS; exit=0; seconds=1.87
+  cargo test --offline --locked -p mikui-wgpu --features offscreen --test macos_a11y_host --test walker_snapshot --release
+arm64-clippy: PASS; exit=0; seconds=0.23
+  cargo clippy --offline --locked -p mikui-wgpu --all-targets -- -D warnings
+x86_64-debug: PASS; exit=0; seconds=26.83
+  cargo test --offline --locked -p mikui-wgpu --target x86_64-apple-darwin --features offscreen --test macos_a11y_host --test walker_snapshot
+x86_64-release: PASS; exit=0; seconds=59.87
+  cargo test --offline --locked -p mikui-wgpu --target x86_64-apple-darwin --features offscreen --test macos_a11y_host --test walker_snapshot --release
+x86_64-clippy: PASS; exit=0; seconds=12.0
+  cargo clippy --offline --locked -p mikui-wgpu --target x86_64-apple-darwin --all-targets -- -D warnings
+bitmap: PASS; exit=0; seconds=1.46
+  cargo test --offline --locked -p mikui-wgpu --no-default-features --features offscreen --test macos_a11y_host --test walker_snapshot
+bitmap-clippy: PASS; exit=0; seconds=0.2
+  cargo clippy --offline --locked -p mikui-wgpu --no-default-features --all-targets -- -D warnings
+fmt: PASS; exit=0; seconds=1.76
+  cargo fmt --all --check
+diff: PASS; exit=0; seconds=0.02
+  git diff --check
+
+Workspace test summaries: 3356 passed, zero failed, five existing ignored.
+Workspace doctests: 11 passed, zero failed, eight existing ignored.
+Native owner/custom-harness sessions also execute and are not libtest counts.
+Optional GPU test suite: compiled, not executed (requires Vulkan/Lavapipe).
+Unchanged failing render files: crates/wgpu/src/render/capture.rs, crates/wgpu/src/render/embedded.rs, crates/wgpu/src/render/image.rs, crates/wgpu/src/render/mod.rs, crates/wgpu/src/render/offscreen.rs, crates/wgpu/src/render/sfnt_slug_gpu.rs, crates/wgpu/src/render/shadow.rs, crates/wgpu/src/render/slug_gpu.rs, crates/wgpu/src/render/slug_reference_parity.rs
+Scope check: git diff --exit-code HEAD -- crates/wgpu/src/render passes.
+Full logs, command environments and PNGs: target/605-host/{workspace,focused}/
+Earlier setup attempts remain locally in workspace-first/ and focused-first/.
+No production dependency, objc2 binding, #676 probe, #597 Dropdown or #204 font policy change.
+No commit, push or public state write.

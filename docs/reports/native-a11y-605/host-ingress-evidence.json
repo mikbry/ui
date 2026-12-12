@@ -1,0 +1,494 @@
+{
+  "base_revision": "3d950ea0a467499f84b28b7d9e8dbd2faf44e10d",
+  "host": "ProductName:\t\tmacOS\nProductVersion:\t\t15.7.3\nBuildVersion:\t\t24G419",
+  "native_rust": "rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: aarch64-apple-darwin\nrelease: 1.100.1\nLLVM version: 23.1.7",
+  "intel_rust": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: aarch64-apple-darwin\nrelease: 1.100.1\nLLVM version: 23.1.5",
+  "rosetta_proc_translated": "1",
+  "sdk_version": "26.2",
+  "headers_sha256": {
+    "usr/include/objc/runtime.h": "e34d98bb24db821fde2a06653daa66b72cbeaa8baa55a38c34a6fbdba1adef8c",
+    "usr/include/objc/message.h": "5c4fab7d5b0bc58e44a8767c0ec697f18ac45883ee552630949507a897635adc",
+    "usr/include/objc/objc.h": "24d244af818046702546269afbedbe2992ea9b6d8f6ad43e7b0750e53d3bfe2b",
+    "usr/include/objc/NSObject.h": "1b64bbe77a3840e3795222d160889d30052eb0a087d860d99e274a561b784e14",
+    "System/Library/Frameworks/AppKit.framework/Headers/NSAccessibilityElement.h": "a56446b7b18eb36f99b222f6a469d8f91abc9da192fd141912453ce561b5b093",
+    "System/Library/Frameworks/AppKit.framework/Headers/NSAccessibilityProtocols.h": "670f13a595760ab59aebca9447c35e87709f094ac702a928edc66beab28e00b6",
+    "System/Library/Frameworks/AppKit.framework/Headers/NSAccessibility.h": "03a754431b25b24a2a732a3c9bba3856ddccdbaa5523c0912bd7b5da3b63ef50",
+    "System/Library/Frameworks/AppKit.framework/Headers/NSAccessibilityConstants.h": "bef307f721603f6b8a83f87a493c848f55b51d949a11e16a004e79184e84849b",
+    "System/Library/Frameworks/AppKit.framework/Headers/NSWindow.h": "50c5682f672e4056ab154c22e67ff87a88d5d75dbb821fad0cff39b1f000677f",
+    "System/Library/Frameworks/AppKit.framework/Headers/NSView.h": "83fc9b98554e147593c5d3540eb935e04138a3c2928423ee8a2c685e9511a8db"
+  },
+  "callback_abi": {
+    "aarch64": {
+      "Focused": {
+        "encoding": "B16@0:8",
+        "entry": "objc_msgSend"
+      },
+      "SetFocused": {
+        "encoding": "v20@0:8B16",
+        "entry": "objc_msgSend"
+      },
+      "Press": {
+        "encoding": "B16@0:8",
+        "entry": "objc_msgSend"
+      },
+      "Allowed": {
+        "encoding": "B24@0:8:16",
+        "entry": "objc_msgSend"
+      }
+    },
+    "x86_64": {
+      "Focused": {
+        "encoding": "c16@0:8",
+        "entry": "objc_msgSend"
+      },
+      "SetFocused": {
+        "encoding": "v20@0:8c16",
+        "entry": "objc_msgSend"
+      },
+      "Press": {
+        "encoding": "c16@0:8",
+        "entry": "objc_msgSend"
+      },
+      "Allowed": {
+        "encoding": "c24@0:8:16",
+        "entry": "objc_msgSend"
+      }
+    }
+  },
+  "sources_sha256": {
+    "crates/wgpu/src/walker.rs": "95a44561d81a576f39ede16726b5447fd7abad266487b9d73de42a0c457a807f",
+    "crates/wgpu/tests/macos_a11y_host.rs": "1bd8458c551725a10f5eb9dca58d8da4885599badda086d8cc1c74e959d1ec13",
+    "crates/wgpu/tests/a11y_host/proof.rs": "ee4dc11ca80a2ee75edb7dc6726ac4e294a1aba9d6eea13f50d90a8186dcbea5",
+    "crates/wgpu/tests/walker_snapshot.rs": "39e96994ee653b4f7fd850cee950dd1cb4d82d5447944c2fca7256a7bfecd545",
+    "crates/a11y/tests/appkit_node/ffi.rs": "9f8c3ee139eacd20ccf8755dff3d65b2c3ffe2dc07037974b5c2901c8d9fc4f9",
+    "Cargo.lock": "f8407580090ff725816d8d682c580dbd94ccbf735c37747065b6e815fbe1dfa1",
+    "crates/wgpu/Cargo.toml": "3b378bd2a84ab9669f355f367e642533d4cc4d3c4ed9a63a1b3b6134bdf99e8a",
+    "docs/reports/native-a11y-605/host-validate.py": "6f475c901c9ed1d851ea6bdfd759950744b77179082ec2e606e95fdf8d73cfd4"
+  },
+  "pixels_sha256": {
+    "pixels/arm64-debug/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/arm64-debug/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/arm64-debug/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/arm64-debug/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/arm64-debug/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/arm64-debug/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/arm64-release/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/arm64-release/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/arm64-release/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/arm64-release/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/arm64-release/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/arm64-release/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/bitmap/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/bitmap/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/bitmap/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/bitmap/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/bitmap/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/bitmap/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/x86_64-debug/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/x86_64-debug/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/x86_64-debug/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/x86_64-debug/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/x86_64-debug/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/x86_64-debug/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/x86_64-release/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/x86_64-release/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/x86_64-release/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/x86_64-release/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/x86_64-release/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/x86_64-release/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f"
+  },
+  "native_runtime": {
+    "arm64-debug": "macos_a11y_host: Metal \"Apple M4 Max\", session=1, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=1, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=1 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed\nmacos_a11y_host: Metal \"Apple M4 Max\", session=2, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=2, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=2 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed\nmacos_a11y_host: Metal \"Apple M4 Max\", session=3, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=3, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=3 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed",
+    "arm64-release": "macos_a11y_host: Metal \"Apple M4 Max\", session=1, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=1, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=1 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed\nmacos_a11y_host: Metal \"Apple M4 Max\", session=2, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=2, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=2 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed\nmacos_a11y_host: Metal \"Apple M4 Max\", session=3, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=3, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=3 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed",
+    "x86_64-debug": "macos_a11y_host: Metal \"Apple M4 Max\", session=1, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=1, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=1 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed\nmacos_a11y_host: Metal \"Apple M4 Max\", session=2, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=2, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=2 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed\nmacos_a11y_host: Metal \"Apple M4 Max\", session=3, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=3, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=3 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed",
+    "x86_64-release": "macos_a11y_host: Metal \"Apple M4 Max\", session=1, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=1, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=1 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed\nmacos_a11y_host: Metal \"Apple M4 Max\", session=2, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=2, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=2 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed\nmacos_a11y_host: Metal \"Apple M4 Max\", session=3, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=3, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=3 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed",
+    "bitmap": "macos_a11y_host: Metal \"Apple M4 Max\", session=1, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=1, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=1 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed\nmacos_a11y_host: Metal \"Apple M4 Max\", session=2, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=2, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=2 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed\nmacos_a11y_host: Metal \"Apple M4 Max\", session=3, phase=initial, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: Metal \"Apple M4 Max\", session=3, phase=focused, same-layout bounds=Rect { origin: Point { x: 0.0, y: 16.0 }, size: Size { width: 124.80001, height: 36.0 } }, RGBA readback verified\nmacos_a11y_host: session=3 same-walk bounds/focus, native Focus/Press, generation ack, worker ingress, stale/disabled/removed/close and reentrancy passed"
+  },
+  "focused_checks": [
+    {
+      "label": "host",
+      "exit": 0
+    },
+    {
+      "label": "rust",
+      "exit": 0
+    },
+    {
+      "label": "rosetta",
+      "exit": 0
+    },
+    {
+      "label": "x86_64-rust",
+      "exit": 0
+    },
+    {
+      "label": "sdk",
+      "exit": 0
+    },
+    {
+      "label": "callback-abi",
+      "exit": 0
+    },
+    {
+      "label": "arm64-debug",
+      "exit": 0
+    },
+    {
+      "label": "arm64-release",
+      "exit": 0
+    },
+    {
+      "label": "arm64-clippy",
+      "exit": 0
+    },
+    {
+      "label": "x86_64-debug",
+      "exit": 0
+    },
+    {
+      "label": "x86_64-release",
+      "exit": 0
+    },
+    {
+      "label": "x86_64-clippy",
+      "exit": 0
+    },
+    {
+      "label": "bitmap",
+      "exit": 0
+    },
+    {
+      "label": "bitmap-clippy",
+      "exit": 0
+    },
+    {
+      "label": "fmt",
+      "exit": 0
+    },
+    {
+      "label": "diff",
+      "exit": 0
+    }
+  ],
+  "workspace_checks": [
+    {
+      "label": "fmt",
+      "exit": 0
+    },
+    {
+      "label": "workspace-test",
+      "exit": 0
+    },
+    {
+      "label": "workspace-doc-test",
+      "exit": 0
+    },
+    {
+      "label": "workspace-build",
+      "exit": 0
+    },
+    {
+      "label": "workspace-release",
+      "exit": 0
+    },
+    {
+      "label": "workspace-clippy",
+      "exit": 0
+    },
+    {
+      "label": "workspace-rustdoc",
+      "exit": 0
+    },
+    {
+      "label": "console-showcase-test",
+      "exit": 0
+    },
+    {
+      "label": "console-showcase-build",
+      "exit": 0
+    },
+    {
+      "label": "console-showcase-build-release",
+      "exit": 0
+    },
+    {
+      "label": "console-showcase-clippy",
+      "exit": 0
+    },
+    {
+      "label": "web-showcase-test",
+      "exit": 0
+    },
+    {
+      "label": "web-showcase-build",
+      "exit": 0
+    },
+    {
+      "label": "web-showcase-build-release",
+      "exit": 0
+    },
+    {
+      "label": "web-showcase-clippy",
+      "exit": 0
+    },
+    {
+      "label": "native-showcase-test",
+      "exit": 0
+    },
+    {
+      "label": "native-showcase-build",
+      "exit": 0
+    },
+    {
+      "label": "native-showcase-build-release",
+      "exit": 0
+    },
+    {
+      "label": "native-showcase-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-py-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-py-build",
+      "exit": 0
+    },
+    {
+      "label": "mikui-py-build-release",
+      "exit": 0
+    },
+    {
+      "label": "mikui-py-clippy",
+      "exit": 0
+    },
+    {
+      "label": "wgpu-no-default-test",
+      "exit": 0
+    },
+    {
+      "label": "wgpu-no-default-clippy",
+      "exit": 0
+    },
+    {
+      "label": "native-no-slug-test",
+      "exit": 0
+    },
+    {
+      "label": "native-no-slug-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-core-all-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-core-all-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-runtime-all-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-runtime-all-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-text-all-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-text-all-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-web-all-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-web-all-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-console-all-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-console-all-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-vector2d-all-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-vector2d-all-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-vector2d-wgpu-all-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-vector2d-wgpu-all-clippy",
+      "exit": 0
+    },
+    {
+      "label": "atoms-on-wgpu-bitmap-test",
+      "exit": 0
+    },
+    {
+      "label": "atoms-on-wgpu-bitmap-clippy",
+      "exit": 0
+    },
+    {
+      "label": "text-bitmap-test",
+      "exit": 0
+    },
+    {
+      "label": "text-bitmap-clippy",
+      "exit": 0
+    },
+    {
+      "label": "vector-showcase-bitmap-test",
+      "exit": 0
+    },
+    {
+      "label": "vector-showcase-bitmap-clippy",
+      "exit": 0
+    },
+    {
+      "label": "host-embed-wgpu-bitmap-test",
+      "exit": 0
+    },
+    {
+      "label": "host-embed-wgpu-bitmap-clippy",
+      "exit": 0
+    },
+    {
+      "label": "atoms-on-wgpu-slug-test",
+      "exit": 0
+    },
+    {
+      "label": "atoms-on-wgpu-slug-clippy",
+      "exit": 0
+    },
+    {
+      "label": "text-slug-test",
+      "exit": 0
+    },
+    {
+      "label": "text-slug-clippy",
+      "exit": 0
+    },
+    {
+      "label": "vector-showcase-slug-test",
+      "exit": 0
+    },
+    {
+      "label": "vector-showcase-slug-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-c-console-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-c-console-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-c-web-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-c-web-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-web-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-web-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-console-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-console-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-wgpu-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-wgpu-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-wgpu-slug-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-wgpu-slug-clippy",
+      "exit": 0
+    },
+    {
+      "label": "mikui-None-test",
+      "exit": 0
+    },
+    {
+      "label": "mikui-None-clippy",
+      "exit": 0
+    },
+    {
+      "label": "wgpu-all-compile",
+      "exit": 0
+    },
+    {
+      "label": "wgpu-all-clippy",
+      "exit": 101
+    },
+    {
+      "label": "python-parity",
+      "exit": 0
+    },
+    {
+      "label": "workspace-final-test",
+      "exit": 0
+    },
+    {
+      "label": "workspace-final-build",
+      "exit": 0
+    },
+    {
+      "label": "final-fmt",
+      "exit": 0
+    },
+    {
+      "label": "final-diff",
+      "exit": 0
+    }
+  ],
+  "optional_gpu_clippy": {
+    "status": "pre-existing failure retained; no suppression",
+    "unchanged_render_files": [
+      "crates/wgpu/src/render/capture.rs",
+      "crates/wgpu/src/render/embedded.rs",
+      "crates/wgpu/src/render/image.rs",
+      "crates/wgpu/src/render/mod.rs",
+      "crates/wgpu/src/render/offscreen.rs",
+      "crates/wgpu/src/render/sfnt_slug_gpu.rs",
+      "crates/wgpu/src/render/shadow.rs",
+      "crates/wgpu/src/render/slug_gpu.rs",
+      "crates/wgpu/src/render/slug_reference_parity.rs"
+    ]
+  },
+  "physical_at_acceptance": "open; no physical AT or AX permission changes"
+}
