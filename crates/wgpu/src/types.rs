@@ -136,6 +136,55 @@ pub struct Backdrop {
     pub tint: Color,
 }
 
+/// Open an offscreen-layer-compositing scope (#533): everything pushed after
+/// this, up to the matching [`Primitive::PopLayer`], paints into a
+/// transparent scratch layer instead of the live target; at the matching
+/// `PopLayer` that whole already-rendered layer composites over the real
+/// backdrop in one step — exactly what CSS `opacity: 0.5` does to an
+/// element's own (opaque) subtree, and the structural fix issue #533's own
+/// "Corrected model" section proposes for a disabled widget's bake, instead
+/// of patching each layer's dimming formula against a CPU-predicted
+/// backdrop one at a time.
+///
+/// A marker, not a container (mirrors [`Primitive::PushClip`]/
+/// [`Primitive::PopClip`]'s own shape) — the primitives between the two
+/// markers are ordinary `Quad`/`Text`/`VectorPath`/etc. primitives at their
+/// real, *enabled*-looking colors, so they classify, Slug-expand, and
+/// tessellate through every existing path unchanged; only the render
+/// pipeline's own pass target is redirected for that span. The standalone
+/// renderer supports layers in its linear pipeline. The encoded-UNORM
+/// embedded pipeline blends the premultiplied layer over the live target.
+///
+/// **Flat and backdrop-free, by contract** (#533 review round 3): a
+/// `PushLayer`/`PopLayer` span must never contain another `PushLayer`
+/// (no nesting), and must never contain a [`Primitive::Backdrop`] or
+/// [`Primitive::BackdropWithShadow`]. Both
+/// of `render::Renderer::render`'s own composite passes (the real backdrop
+/// blur, and this layer's own) need to simultaneously *sample* and
+/// *write* `self.intermediate_view`, so neither can run while the other's
+/// own pass is still open, and the dispatch loop that splits `lane_draws`
+/// at every such boundary assumes exactly one, un-nested span at a time.
+/// Every caller in this crate (`walker::render_button` is the only one
+/// today) only ever wraps one flat, backdrop-free `Quad`/`Text` pair, so
+/// this is never a real limitation for an actual disabled widget's own
+/// chrome — but `Scene::push_layer`/`pop_layer` are public API, so
+/// `Renderer::render` validates this contract up front
+/// (`validate_layer_primitives`) and returns `MikuiError::rendering`
+/// instead of reaching the dispatch loop's own `unreachable!` panics on a
+/// scene that violates it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DisabledLayerMarker {
+    /// The layer's own bounding rect, logical-pixel scene space like every
+    /// other geometry value here (ADR 0006 §"Viewport units contract") —
+    /// what [`Primitive::PopLayer`]'s composite draw is scissored to
+    /// (intersected with whatever clip scope is already active, same rule
+    /// [`Primitive::PushClip`] follows). Must contain every primitive pushed
+    /// between the two markers; a primitive painting outside it is clipped
+    /// away by the composite step even though it drew into the scratch
+    /// layer fine.
+    pub rect: Rect,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stroke {
     pub color: Color,
@@ -322,6 +371,14 @@ pub enum Primitive {
     PushTransform(NodeTransform),
     /// End the most recently opened [`Primitive::PushTransform`] scope.
     PopTransform,
+    /// Open an offscreen-layer-compositing scope (#533). See
+    /// [`DisabledLayerMarker`]'s own doc for the full contract.
+    PushLayer(DisabledLayerMarker),
+    /// Close the most recently opened [`Primitive::PushLayer`] scope,
+    /// compositing everything painted since over the real backdrop at
+    /// shadcn's `disabled:opacity-50` group opacity. See
+    /// [`DisabledLayerMarker`]'s own doc.
+    PopLayer,
 }
 
 /// The local (not yet composed with an ancestor's) rotation/scale/opacity a
@@ -1134,6 +1191,19 @@ impl Rect {
             Size::new((x1 - x0).max(0.0), (y1 - y0).max(0.0)),
         )
     }
+
+    /// The smallest rect containing both `self` and `other` — [`Self::intersect`]'s
+    /// counterpart (#533 review round 9). Used to grow a disabled widget's
+    /// own offscreen-layer bounds to cover everything it actually paints,
+    /// not just its own layout rect — see `walker::render_button`'s own
+    /// `push_layer` call site.
+    pub fn union(self, other: Rect) -> Rect {
+        let x0 = self.origin.x.min(other.origin.x);
+        let y0 = self.origin.y.min(other.origin.y);
+        let x1 = self.width_end().max(other.width_end());
+        let y1 = self.height_end().max(other.height_end());
+        Rect::new(Point::new(x0, y0), Size::new(x1 - x0, y1 - y0))
+    }
 }
 
 impl Insets {
@@ -1288,6 +1358,17 @@ impl Scene {
     /// Close the most recently opened [`Scene::push_transform`] scope.
     pub fn pop_transform(&mut self) {
         self.push(Primitive::PopTransform);
+    }
+
+    /// Open an offscreen-layer-compositing scope (#533): see
+    /// [`Primitive::PushLayer`]/[`DisabledLayerMarker`].
+    pub fn push_layer(&mut self, rect: Rect) {
+        self.push(Primitive::PushLayer(DisabledLayerMarker { rect }));
+    }
+
+    /// Close the most recently opened [`Scene::push_layer`] scope.
+    pub fn pop_layer(&mut self) {
+        self.push(Primitive::PopLayer);
     }
 
     pub fn shadow(&mut self, shadow: Shadow) {

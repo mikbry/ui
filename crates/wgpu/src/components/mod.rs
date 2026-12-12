@@ -70,6 +70,7 @@
 mod badge;
 mod button;
 mod card;
+mod checkbox;
 mod chip_group;
 mod collection;
 mod counter_chip;
@@ -86,9 +87,11 @@ mod overlay_binding;
 mod panel;
 mod popover;
 mod progress_bar;
+mod radio_group;
 mod scroll_area;
 mod scrollbar;
 mod segmented_select;
+mod select;
 // `pub(crate)`, not private: `walker.rs`'s own test for the real `Card`
 // node's elevation shadow (#481) needs `shadow::layer_count_for` to compute
 // the expected path count, and `walker` is a sibling of `components`, not a
@@ -98,6 +101,7 @@ mod slider;
 mod swatch;
 mod text;
 mod text_field;
+mod textarea;
 mod toast;
 mod toggle;
 mod tooltip;
@@ -112,6 +116,16 @@ pub(crate) use button::DISABLED_ALPHA_FACTOR;
 // helper `components::button::button_with` applies (#506), instead of a
 // second, independently-drifting copy of the correction.
 pub(crate) use button::disabled_dim;
+// Crate-private: `walker::render_button` resolves its border through this
+// instead of a bare `disabled_dim` call (#533) — see that function's own
+// doc for why the border needs its own, non-`slug`/`slug`-forked path.
+pub(crate) use button::disabled_stroke_color;
+pub(crate) use button::StrokeDrawShape;
+// Crate-private: `walker::render_button` (#533 review round 2) reuses this
+// exact nominal alpha — shadcn's own `disabled:opacity-50` — for the
+// `SrgbDirect`-blend-space group-opacity trick (see that function's own
+// doc), instead of a second, independently-drifting `0.5` literal.
+pub(crate) use button::DISABLED_CSS_ALPHA_FACTOR;
 // Crate-private: `walker::render_card`/`render_view` need this to keep
 // `WgpuRenderCtx::current_background` (#506 review round 5) opaque at
 // every ancestor transition — a Card's own fill is itself translucent in
@@ -130,6 +144,7 @@ pub use button::BlendSpace;
 pub(crate) use button::FOCUS_RING_HALO_ALPHA;
 pub(crate) use button::{emit_focus_ring, emit_inset_focus_ring};
 pub use card::card;
+pub use checkbox::{checkbox, CheckboxRegions};
 pub use chip_group::chip_group;
 pub use collection::{
     collection_card, collection_grid, CollectionCard, CollectionCardState, CollectionGridLayout,
@@ -145,11 +160,19 @@ pub use overlay_binding::{OverlayBinding, RouteDismissal};
 pub use panel::{glass_panel, glass_panel_with_exterior_halo, panel, titled_panel};
 pub use popover::{popover, popover_rect};
 pub use progress_bar::progress_bar;
+pub use radio_group::{
+    radio_group, DEFAULT_ROW_HEIGHT_PX as RADIO_GROUP_ROW_HEIGHT_PX,
+    DEFAULT_WIDTH_PX as RADIO_GROUP_WIDTH_PX,
+};
 pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions, ScrollAreaViewport};
 pub use scrollbar::scrollbar;
 pub use segmented_select::{
     segmented_select, DEFAULT_HEIGHT_PX as SEGMENTED_SELECT_HEIGHT_PX,
     SEGMENT_WIDTH_PX as SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+};
+pub use select::{
+    select, DEFAULT_OPTION_ROW_HEIGHT_PX as SELECT_OPTION_ROW_HEIGHT_PX,
+    DEFAULT_TRIGGER_HEIGHT_PX as SELECT_TRIGGER_HEIGHT_PX, DEFAULT_WIDTH_PX as SELECT_WIDTH_PX,
 };
 pub use slider::{
     fraction_at as slider_fraction_at, slider, slider_with_label, SliderRegions,
@@ -158,8 +181,14 @@ pub use slider::{
 };
 pub use swatch::swatch;
 pub use text::{heading, label, text};
+pub(crate) use text_field::glyph_offsets;
 pub use text_field::{
     caret_for_x, text_field, text_field_editable, word_click_byte_at_x, word_range_at,
+};
+pub(crate) use textarea::line_and_column as textarea_line_and_column;
+pub use textarea::{
+    byte_offset_for_line_and_column, scroll_offset_x as textarea_scroll_offset_x,
+    scroll_offset_y as textarea_scroll_offset_y, textarea, DEFAULT_WIDTH_PX as TEXTAREA_WIDTH_PX,
 };
 pub use toast::{toast_history, toast_stack};
 pub(crate) use toggle::measure_label_width;
