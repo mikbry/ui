@@ -7,13 +7,13 @@
 //! observes them.
 
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEvent, KeyEventKind},
+    event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     style::{Color, StyledContent, Stylize},
 };
 use mikui_core::components::command::CommandKey;
 use mikui_core::components::{Component, InputOtpKey};
 use mikui_core::headless::TextEditState;
-use mikui_runtime::{ButtonVariant, ColorRole};
+use mikui_runtime::{ButtonVariant, ColorRole, NodeId, NodeKind, TextFieldProps};
 
 use crate::app::ConsoleApp;
 use crate::components::{
@@ -70,10 +70,6 @@ pub struct Mikui {
     /// (#449) — the pre-#449 append/remove-at-the-end-only restriction
     /// (#312's own acceptance criteria allowed it for console specifically,
     /// pending `TextEditState`'s promotion out of `mikui-wgpu`) is gone.
-    /// Shift-extended selection stays out of scope here: this loop has no
-    /// modifier-aware key source yet (`crossterm::event::KeyEvent::
-    /// modifiers` is read nowhere in this crate), so only a plain
-    /// (non-extending) caret is wired.
     ///
     /// A struct field rather than a local in `run()` (#337 round 3) so
     /// `handle_resize` can clear it from outside the loop body too — see
@@ -270,19 +266,7 @@ impl Mikui {
                 {
                     self.apply_textarea_editing_key(code);
                 }
-                Event::Key(KeyEvent { code, .. }) if self.editing => match code {
-                    KeyCode::Enter | KeyCode::Esc => self.stop_editing(),
-                    KeyCode::Backspace => self.edit_selected_text_field(|state| state.backspace()),
-                    KeyCode::Delete => self.edit_selected_text_field(|state| state.delete()),
-                    KeyCode::Left => self.edit_selected_text_field(|state| state.move_left(false)),
-                    KeyCode::Right => {
-                        self.edit_selected_text_field(|state| state.move_right(false))
-                    }
-                    KeyCode::Home => self.edit_selected_text_field(|state| state.move_home(false)),
-                    KeyCode::End => self.edit_selected_text_field(|state| state.move_end(false)),
-                    KeyCode::Char(c) => self.edit_selected_text_field(|state| state.insert_char(c)),
-                    _ => {}
-                },
+                Event::Key(key) if self.editing => self.apply_text_field_editing_key(key),
                 Event::Key(KeyEvent { code, .. }) => match code {
                     // #580/#598: on a `Slider`/`SegmentedSelect` row,
                     // Left/Right adjust the control's own value instead
@@ -675,9 +659,27 @@ impl Mikui {
         self.build_layout();
     }
 
+    fn apply_text_field_editing_key(&mut self, key: KeyEvent) {
+        let extend = key.modifiers.contains(KeyModifiers::SHIFT);
+        match key.code {
+            KeyCode::Enter | KeyCode::Esc => self.editing = false,
+            KeyCode::Backspace => self.edit_selected_text_field(TextEditState::backspace),
+            KeyCode::Delete => self.edit_selected_text_field(TextEditState::delete),
+            KeyCode::Left => self.edit_selected_text_field(|state| state.move_left(extend)),
+            KeyCode::Right => self.edit_selected_text_field(|state| state.move_right(extend)),
+            KeyCode::Home => self.edit_selected_text_field(|state| state.move_home(extend)),
+            KeyCode::End => self.edit_selected_text_field(|state| state.move_end(extend)),
+            KeyCode::Char('a') if key.modifiers == KeyModifiers::CONTROL => {
+                self.edit_selected_text_field(TextEditState::select_all);
+            }
+            KeyCode::Char(c) => self.edit_selected_text_field(|state| state.insert_char(c)),
+            _ => {}
+        }
+    }
+
     /// Apply `edit` to the currently-selected `TextField`'s live
     /// caret/text state — a `TextEditState` built fresh from the node's
-    /// current `value`/`caret` via `TextEditState::from_parts`, the same
+    /// current value, caret and anchor via `TextEditState::from_parts`, the same
     /// transient-state pattern `mikui-wgpu`/`mikui-web` already drive
     /// their own text-field key handling through (#449) — then write the
     /// result back into the tree via
@@ -692,11 +694,11 @@ impl Mikui {
         else {
             return;
         };
-        if field.disabled {
-            return;
-        }
         let node = field.node;
-        let mut state = TextEditState::from_parts(field.value.clone(), field.caret, None);
+        let Some(field) = self.text_field_props(node).filter(|field| !field.disabled) else {
+            return;
+        };
+        let mut state = TextEditState::from_parts(&field.value, field.caret, field.anchor);
         edit(&mut state);
         self.core.tree_mut().set_text_field_value(
             node,
@@ -986,6 +988,13 @@ impl Mikui {
         self.build_layout();
     }
 
+    fn text_field_props(&self, node: NodeId) -> Option<&TextFieldProps> {
+        match &self.core.tree().get(node)?.kind {
+            NodeKind::TextField(field) => Some(field),
+            _ => None,
+        }
+    }
+
     /// Apply `edit` to the currently-selected `Textarea`'s live edit
     /// state (#581) — the textarea counterpart of
     /// `edit_selected_text_field`, but simpler: it hands the whole
@@ -1223,6 +1232,7 @@ impl Mikui {
                 Line::Heading(_)
                 | Line::Body(_)
                 | Line::Muted(_)
+                | Line::Colored { .. }
                 | Line::CardTop
                 | Line::CardBottom
                 | Line::Image { .. }
@@ -1360,14 +1370,26 @@ impl Mikui {
                     if let Some(Selectable::TextField(field)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
                         let is_editing = is_selected && editing;
-                        renderer.print_styled(
-                            4,
-                            current_row,
-                            dim_if(
-                                text_field_styled_content(field, is_selected, is_editing),
-                                field.dimmed,
-                            ),
-                        )?;
+                        if let Some([before, selected, after]) = text_field_selection_content(
+                            field,
+                            self.text_field_props(field.node),
+                            is_editing,
+                        ) {
+                            renderer.print_styled(
+                                4,
+                                current_row,
+                                format_args!("{before}{selected}{after}"),
+                            )?;
+                        } else {
+                            renderer.print_styled(
+                                4,
+                                current_row,
+                                dim_if(
+                                    text_field_styled_content(field, is_selected, is_editing),
+                                    field.dimmed,
+                                ),
+                            )?;
+                        }
                         current_row += 1;
                     }
                 }
@@ -1731,6 +1753,12 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         Line::Heading(text) => Some(text.clone().white().bold()),
         Line::Body(text) => Some(text.clone().white()),
         Line::Muted(text) => Some(text.clone().dark_grey()),
+        Line::Colored {
+            line,
+            background,
+            foreground,
+        } => simple_line_styled_content(line)
+            .map(|styled| apply_color_roles(styled, *background, *foreground)),
         Line::CardTop => Some(card_border_row(true).dark_grey()),
         Line::CardBottom => Some(card_border_row(false).dark_grey()),
         // Documented stub (#196): no sixel/kitty-graphics support here, so
@@ -1922,65 +1950,38 @@ fn card_border_row(top: bool) -> String {
 
 /// Decide the styled text for one `Button` row.
 ///
-/// Pulled out of `render()` so the `hover:` state-variant branch (#269) is
-/// unit-testable without a real terminal. When `button`'s class string
-/// carried a `hover:` color override and the row is currently selected —
-/// the console's keyboard-focus equivalent of mouse hover — that override
-/// wins; otherwise styling falls back to the existing variant-based look,
-/// unchanged from before #269.
+/// Style the button's base colors and state overrides per channel. Console
+/// selection supplies the hover state, with disabled taking precedence.
 fn button_styled_content(
     button: &crate::components::ConsoleButton,
     is_selected: bool,
 ) -> StyledContent<String> {
     let text = format!("[ {} ]", button.label);
+    let background = button.style.background;
+    let foreground = button.style.foreground;
 
-    // #245: a disabled button dims to a flat grey, the console's own
-    // native "visually distinct, regardless of variant" primitive —
-    // mirroring `mikui-wgpu`'s alpha dim and `mikui-web`'s
-    // `disabled:opacity-50`. `hover:`/variant styling never applies to a
-    // disabled row, but the keyboard cursor still needs a visible cue
-    // while parked on it (underline) — a selected disabled row must not
-    // render pixel-identical to an unselected one, same reasoning as
-    // `MenuListItem`'s leading `"> "` marker.
-    //
-    // #294: a `disabled:*` class override wins over the flat grey, the
-    // same precedence `hover_colors()` gets below — `mikui-console`'s first
-    // real consumer of `ResolvedStyle::disabled_colors()`. The underline
-    // selection cue still applies on top; only the fill/text color
-    // changes. Deliberately `disabled_styled`, not `hover_styled` (review
-    // round 3): `hover_styled` always bolds its text, which is correct
-    // for hover emphasis but reads as bright/emphasized for a disabled
-    // row — directly against this function's own "a disabled button dims
-    // ... regardless of variant" policy a few lines up. A role an author
-    // didn't override on one channel still gets that channel's plain
-    // disabled look (the flat grey foreground, no background), same as
-    // the no-override path right below.
     if button.disabled {
-        if let Some((bg, fg)) = button.style.disabled_colors() {
-            if bg.is_some() || fg.is_some() {
-                return if is_selected {
-                    disabled_styled(text, bg, fg).underlined()
-                } else {
-                    disabled_styled(text, bg, fg)
-                };
-            }
-        }
+        let (bg, fg) = button.style.disabled_colors().unwrap_or_default();
+        let foreground = fg.or(foreground);
+        let styled = apply_color_roles(text.dark_grey(), bg.or(background), foreground);
+        // An authored foreground replaces the fallback dark-grey disabled cue.
+        let styled = dim_if(styled, foreground.is_some());
         return if is_selected {
-            text.dark_grey().underlined()
+            styled.underlined()
         } else {
-            text.dark_grey()
+            styled
         };
     }
 
     if is_selected {
         if let Some((bg, fg)) = button.style.hover_colors() {
             if bg.is_some() || fg.is_some() {
-                return hover_styled(text, bg, fg);
+                return apply_color_roles(text.bold(), bg.or(background), fg.or(foreground));
             }
         }
     }
 
-    match (is_selected, button.variant) {
+    let styled = match (is_selected, button.variant) {
         (true, ButtonVariant::Primary) => text.white().on_blue().bold(),
         (true, ButtonVariant::Secondary) => text.black().on_grey().bold(),
         (true, ButtonVariant::Destructive) => text.white().on_red().bold(),
@@ -1997,7 +1998,8 @@ fn button_styled_content(
         // to the Primary style until their own arm lands.
         (true, _) => text.white().on_blue().bold(),
         (false, _) => text.white().on_blue(),
-    }
+    };
+    apply_color_roles(styled, background, foreground)
 }
 
 /// Decide the styled text for one `Badge` row (#580).
@@ -2321,7 +2323,6 @@ fn text_field_styled_content(
     is_selected: bool,
     is_editing: bool,
 ) -> StyledContent<String> {
-    const CURSOR: &str = "\u{2588}";
     let invalid_marker = if field.invalid { "*" } else { "" };
     let shown = if !is_editing {
         let shown = if field.value.is_empty() {
@@ -2331,11 +2332,11 @@ fn text_field_styled_content(
         };
         shown.to_string()
     } else if field.value.is_empty() {
-        format!("{CURSOR}{}", field.placeholder)
+        format!("{TEXT_FIELD_CURSOR}{}", field.placeholder)
     } else {
         let caret = field.caret.min(field.value.len());
         let (before, after) = field.value.split_at(caret);
-        format!("{before}{CURSOR}{after}")
+        format!("{before}{TEXT_FIELD_CURSOR}{after}")
     };
     let text = format!("[{shown}]{invalid_marker}");
 
@@ -2364,6 +2365,40 @@ fn text_field_styled_content(
     } else {
         text.white()
     }
+}
+
+const TEXT_FIELD_CURSOR: &str = "█";
+
+fn text_field_selection_content(
+    field: &crate::components::ConsoleTextField,
+    props: Option<&TextFieldProps>,
+    is_editing: bool,
+) -> Option<[StyledContent<String>; 3]> {
+    let props = props?;
+    let anchor = props.anchor?;
+    let caret = props.caret;
+    if !is_editing || props.disabled || anchor == caret {
+        return None;
+    }
+    let start = anchor.min(caret);
+    let end = anchor.max(caret);
+    let selected = props.value.get(start..end)?;
+    let left_cursor = if caret == start {
+        TEXT_FIELD_CURSOR
+    } else {
+        ""
+    };
+    let right_cursor = if caret == end { TEXT_FIELD_CURSOR } else { "" };
+    let invalid_marker = if field.invalid { "*" } else { "" };
+    let style = |text: String| dim_if(text.black().on_white().bold(), field.dimmed);
+    Some([
+        style(format!("[{}{left_cursor}", &props.value[..start])),
+        style(selected.to_owned()).reverse(),
+        style(format!(
+            "{right_cursor}{}]{invalid_marker}",
+            &props.value[end..]
+        )),
+    ])
 }
 
 /// 0-based (line_index, column) of `byte_offset` within `value`, scanning
@@ -2691,15 +2726,11 @@ fn disclosure_trigger_styled_content(
     }
 }
 
-/// Apply a `hover:` state-variant's `(background, foreground)` `ColorRole`
-/// override to `text`. `None` roles fall back to the terminal default for
-/// that channel (no explicit color set).
-fn hover_styled(
-    text: String,
+fn apply_color_roles(
+    mut styled: StyledContent<String>,
     bg: Option<ColorRole>,
     fg: Option<ColorRole>,
 ) -> StyledContent<String> {
-    let mut styled = text.bold();
     if let Some(role) = fg {
         styled = styled.with(color_role_to_crossterm(role));
     }
@@ -2709,36 +2740,7 @@ fn hover_styled(
     styled
 }
 
-/// Apply a `disabled:` state-variant's `(background, foreground)`
-/// `ColorRole` override to `text` for a disabled row (#294). Unlike
-/// [`hover_styled`], never bolds — a disabled control must keep reading
-/// as visually dimmed/inert, not emphasized, regardless of whether its
-/// class string authored a specific color for either channel. A channel
-/// the override leaves `None` keeps the plain disabled look: `dark_grey`
-/// for the foreground (matching the no-override path's own
-/// `text.dark_grey()`), no background at all for the background (same
-/// "no `.on(...)` call" default that path has too) — so a role an author
-/// set on only one channel doesn't silently gain the other channel's
-/// idle/variant color back.
-fn disabled_styled(
-    text: String,
-    bg: Option<ColorRole>,
-    fg: Option<ColorRole>,
-) -> StyledContent<String> {
-    let mut styled = match fg {
-        Some(role) => text.with(color_role_to_crossterm(role)),
-        None => text.dark_grey(),
-    };
-    if let Some(role) = bg {
-        styled = styled.on(color_role_to_crossterm(role));
-    }
-    styled
-}
-
-/// Map a themed [`ColorRole`] to a concrete terminal color. `mikui-console`
-/// has no theme system (see the module doc), so this is a small fixed
-/// palette rather than a lookup into one — good enough to make a `hover:`
-/// override visually distinct from the row's non-hovered state.
+/// Map semantic colors to the console's fixed terminal palette.
 fn color_role_to_crossterm(role: ColorRole) -> Color {
     match role {
         ColorRole::Card => Color::Grey,
@@ -2746,7 +2748,7 @@ fn color_role_to_crossterm(role: ColorRole) -> Color {
         ColorRole::MutedForeground => Color::DarkGrey,
         // #352: `hover:bg-accent`/`hover:text-accent-foreground` (the
         // GitHub button's Ghost/Link hover feedback). Must not both fall
-        // back to the shared `_ => Color::White` arm below — `hover_styled`
+        // back to the shared `_ => Color::White` arm below — the renderer
         // applies `bg`/`fg` from the same role-to-color map, so a shared
         // fallback would paint white-on-white and erase the selected
         // button's label.
@@ -2964,6 +2966,108 @@ mod tests {
         assert_eq!(seed, 1, "the seed must land on \"Continue\", not row 0");
     }
 
+    #[test]
+    fn base_color_roles_apply_to_flattened_text_and_card_rows() {
+        use mikui_core::components::Card;
+
+        let mut app = Mikui::new().unwrap().child(
+            Card::new()
+                .class("bg-card text-card-foreground")
+                .child(Text::new("card"))
+                .child(
+                    View::new()
+                        .class("bg-accent text-accent-foreground")
+                        .child(Text::new("accent"))
+                        .child(Text::new("muted").class("text-muted-foreground"))
+                        .child(Text::new("normal").class("text-foreground")),
+                ),
+        );
+        app.build_layout();
+        let rows: Vec<_> = app
+            .layout
+            .iter()
+            .filter_map(simple_line_styled_content)
+            .collect();
+        let colors: Vec<_> = rows
+            .iter()
+            .map(|r| (r.style().background_color, r.style().foreground_color))
+            .collect();
+        assert_eq!(
+            colors,
+            [
+                (Some(Color::Grey), Some(Color::White)),
+                (Some(Color::Grey), Some(Color::White)),
+                (Some(Color::Blue), Some(Color::White)),
+                (Some(Color::Blue), Some(Color::DarkGrey)),
+                (Some(Color::Blue), Some(Color::White)),
+                (Some(Color::Grey), Some(Color::White)),
+            ]
+        );
+    }
+
+    #[test]
+    fn button_state_colors_override_only_the_authored_channel() {
+        let classes = "bg-card text-muted-foreground hover:bg-accent disabled:text-foreground";
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(CoreButton::new("Enabled").class(classes))
+            .child(CoreButton::new("Disabled").class(classes).disabled(true));
+        app.build_layout();
+        let [Selectable::Button(enabled), Selectable::Button(disabled)] = &app.selectables[..]
+        else {
+            panic!("expected two button rows");
+        };
+        for (button, selected, background, foreground) in [
+            (enabled, false, Color::Grey, Color::DarkGrey),
+            (enabled, true, Color::Blue, Color::DarkGrey),
+            (disabled, true, Color::Grey, Color::White),
+        ] {
+            let styled = button_styled_content(button, selected);
+            assert_eq!(styled.style().background_color, Some(background));
+            assert_eq!(styled.style().foreground_color, Some(foreground));
+        }
+    }
+
+    #[test]
+    fn disabled_primary_with_base_colors_has_an_independent_dim_attribute() {
+        use crossterm::style::Attribute;
+
+        let button = || {
+            CoreButton::new("Save")
+                .variant(ButtonVariant::Primary)
+                .class("bg-card text-foreground")
+        };
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(button())
+            .child(button().disabled(true));
+        app.build_layout();
+        let [Selectable::Button(enabled), Selectable::Button(disabled)] = &app.selectables[..]
+        else {
+            panic!("expected two button rows");
+        };
+        let enabled = button_styled_content(enabled, false);
+        assert_eq!(enabled.style().background_color, Some(Color::Grey));
+        assert_eq!(enabled.style().foreground_color, Some(Color::White));
+        assert!(!enabled.style().attributes.has(Attribute::Dim));
+        for selected in [false, true] {
+            let disabled = button_styled_content(disabled, selected);
+            assert_eq!(
+                disabled.style().background_color,
+                enabled.style().background_color
+            );
+            assert_eq!(
+                disabled.style().foreground_color,
+                enabled.style().foreground_color
+            );
+            assert!(disabled.style().attributes.has(Attribute::Dim));
+            assert_eq!(
+                disabled.style().attributes.has(Attribute::Underlined),
+                selected
+            );
+        }
+    }
+
     /// #269 acceptance criterion: at least one state variant (`hover:`) is
     /// parsed and applied conditionally in at least one backend. Here,
     /// "applied conditionally" means the override only wins while the
@@ -3042,6 +3146,8 @@ mod tests {
     /// selection state, and never applies a `hover:` override.
     #[test]
     fn disabled_button_renders_dimmed_regardless_of_variant_or_selection() {
+        use crossterm::style::Attribute;
+
         let mut app = Mikui::new().expect("init mikui-console");
         app = app.child(
             CoreButton::new("Save")
@@ -3060,6 +3166,7 @@ mod tests {
             let styled = button_styled_content(button, selected);
             assert_eq!(styled.style().background_color, None);
             assert_eq!(styled.style().foreground_color, Some(Color::DarkGrey));
+            assert!(!styled.style().attributes.has(Attribute::Dim));
         }
 
         // The keyboard cursor must still be visible while parked on a
@@ -3156,7 +3263,7 @@ mod tests {
                 Some(color_role_to_crossterm(ColorRole::MutedForeground)),
             );
             // Review round 3: a disabled override must still *read* as
-            // disabled — `hover_styled` (the hover: path's own helper)
+            // disabled — the hover: path
             // unconditionally bolds, which is correct for hover emphasis
             // but would make a disabled row look bright/emphasized
             // instead of dimmed, directly against this function's own
@@ -3209,6 +3316,47 @@ mod tests {
     }
 
     // ---- #312: TextField typed-input edit mode ----
+
+    #[test]
+    fn text_field_shift_selection_round_trips_and_replaces_unicode() {
+        use crossterm::style::Attribute;
+
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(mikui_core::components::TextField::new("aé界"));
+        app.build_layout();
+
+        app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        let Selectable::TextField(field) = &app.selectables[0] else {
+            panic!("expected a TextField selectable")
+        };
+        let props = app.text_field_props(field.node);
+        assert_eq!((field.caret, props.unwrap().anchor), (1, Some(6)));
+        let [before, selection, after] = text_field_selection_content(field, props, true).unwrap();
+        assert_eq!(before.content(), "[a█");
+        assert_eq!(selection.content(), "é界");
+        assert!(selection.style().attributes.has(Attribute::Reverse));
+        assert!(!after.style().attributes.has(Attribute::Reverse));
+        assert_eq!(after.content(), "]");
+        assert!(text_field_selection_content(field, props, false).is_none());
+
+        app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Char('X'), KeyModifiers::SHIFT));
+        let Selectable::TextField(field) = &app.selectables[0] else {
+            panic!("expected a TextField selectable")
+        };
+        let props = app.text_field_props(field.node).unwrap();
+        assert_eq!((&*field.value, field.caret, props.anchor), ("aX", 2, None));
+
+        app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        app.apply_text_field_editing_key(KeyEvent::new(KeyCode::End, KeyModifiers::SHIFT));
+        app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        let Selectable::TextField(field) = &app.selectables[0] else {
+            panic!("expected a TextField selectable")
+        };
+        let props = app.text_field_props(field.node).unwrap();
+        assert_eq!((&*field.value, field.caret, props.anchor), ("", 0, None));
+    }
 
     #[test]
     fn edit_selected_text_field_appends_and_backspaces_through_the_tree() {

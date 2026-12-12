@@ -72,9 +72,7 @@ use super::label;
 pub const MIN_TOUCH_TARGET_PX: f32 = 44.0;
 
 /// Alpha multiplier applied to a disabled button's fill/stroke/label so it
-/// reads as visually distinct regardless of variant (#186). A widget-level
-/// geometry/look constant, not a themed color — same category as
-/// `DotSize::diameter` per the theme module's token-sourcing rule.
+/// reads as visually distinct regardless of variant (#186).
 ///
 /// No longer used by `Button`'s own disabled dimming (#506: see
 /// [`disabled_dim`]/[`DISABLED_CSS_ALPHA_FACTOR`]) — this nominal alpha fed
@@ -835,6 +833,40 @@ mod tests {
             Primitive::VectorPath(v) if v.stroke.is_some() => Some(v.stroke_color),
             _ => None,
         })
+    }
+
+    #[test]
+    fn small_button_paints_its_overridden_label_metrics() {
+        let mut scene = Scene::new(Size::new(200.0, 80.0));
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(100.0, 34.0));
+        let mut theme = WgpuTheme::default();
+        theme.tokens.spacing.button_label_sm = Some(crate::theme::FontMetrics {
+            font_size_px: 17.0,
+            line_height_px: 23.0,
+        });
+        for size in [ButtonSize::Sm, ButtonSize::Default] {
+            button(
+                &mut scene,
+                rect,
+                "OK",
+                ButtonVariant::Default,
+                size,
+                ButtonState::Idle,
+                false,
+                false,
+                &theme,
+                false,
+            );
+        }
+        let labels: Vec<_> = scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Text(text) => Some((text.style.font_size_px, text.rect.size.height)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels, [(17.0, 23.0), (14.0, 20.0)]);
     }
 
     #[test]

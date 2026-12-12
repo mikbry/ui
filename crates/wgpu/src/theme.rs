@@ -478,15 +478,8 @@ pub struct WgpuTheme {
 /// the shadcn CSS variable palette (`--primary`, `--muted`, `--ring`, …) in
 /// struct form — no utility-string parsing, no runtime theming layer yet.
 ///
-/// Every color or spacing value a `WgpuTheme` resolver method
-/// (`button_style`, `badge_style`, `panel_style`, …) hands a widget comes
-/// from one of this struct's fields — never an inline literal — so a host
-/// can swap the active palette by constructing a different `ThemeTokens`
-/// and handing it to [`WgpuTheme`] (see issue #205). The only values a
-/// resolver may still reach for outside `self.tokens` are
-/// [`Color::TRANSPARENT`] (the "no paint" sentinel, not a themed value)
-/// and widget-intrinsic size-ladder numbers (e.g. [`DotSize::diameter`])
-/// that are a function of the size enum, not the palette.
+/// The shared spacing scale also carries widget-specific button, badge,
+/// slider, and dot metrics.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThemeTokens {
     pub primary: Color,
@@ -776,6 +769,20 @@ pub struct SpacingTokens {
     /// its final width (#287) — previously `walker.rs`-local
     /// `BUTTON_PADDING_X_PX`.
     pub button_padding_x: f32,
+    /// Label metrics for the default button size.
+    pub button_label: FontMetrics,
+    /// Optional per-size label metrics. Omitted sizes use `button_label`.
+    pub button_label_sm: Option<FontMetrics>,
+    pub button_label_lg: Option<FontMetrics>,
+    pub button_label_icon: Option<FontMetrics>,
+    pub badge: BadgeSizeTokens,
+    pub badge_sm: BadgeSizeTokens,
+    pub slider_thumb_diameter: f32,
+    pub slider_hit_padding: f32,
+    pub slider_value_label: FontMetrics,
+    pub slider_value_label_gap: f32,
+    pub dot_sm_diameter: f32,
+    pub dot_md_diameter: f32,
     /// Fixed text-input height (#433), mirroring shadcn `Input`'s `h-9`
     /// (36px) the same way [`Self::button_height`] mirrors a button's own
     /// fixed height — previously `walker::WgpuLeafMeasure::measure_text_field`
@@ -784,6 +791,30 @@ pub struct SpacingTokens {
     /// shadcn's fixed box.
     pub input_height: f32,
 }
+
+/// Font dimensions in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FontMetrics {
+    pub font_size_px: f32,
+    pub line_height_px: f32,
+}
+
+/// Content insets and label metrics for a badge size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BadgeSizeTokens {
+    pub padding: Insets,
+    pub label: FontMetrics,
+}
+
+const TEXT_SM: FontMetrics = FontMetrics {
+    font_size_px: 14.0,
+    line_height_px: 20.0,
+};
+
+const BODY_TEXT: FontMetrics = FontMetrics {
+    font_size_px: 13.0,
+    line_height_px: 18.0,
+};
 
 /// Two-state marker for interactive widgets. `Active` means "currently
 /// selected / pressed / toggled on" (shadcn calls this `data-state=open` on
@@ -876,6 +907,8 @@ pub struct ButtonStyle {
     pub corner_radius: f32,
     pub stroke_width: f32,
     pub label_style: TextStyle,
+    /// Horizontal padding per side for intrinsic measurement.
+    pub padding_x: f32,
     /// Color of the outer ring drawn when the button has keyboard/gamepad
     /// focus (#186). Same token across every variant — shadcn's `ring` is a
     /// single accent color regardless of button look, so a focused Outline
@@ -1236,10 +1269,18 @@ pub enum DotSize {
 }
 
 impl DotSize {
+    /// Diameter in the shipped themes. Use [`WgpuTheme::dot_style`] for
+    /// the diameter in a customized theme.
     pub fn diameter(self) -> f32 {
-        match self {
-            DotSize::Sm => 6.0,
-            DotSize::Md => 8.0,
+        spacing_tokens().dot_diameter(self)
+    }
+}
+
+impl SpacingTokens {
+    fn dot_diameter(&self, size: DotSize) -> f32 {
+        match size {
+            DotSize::Sm => self.dot_sm_diameter,
+            DotSize::Md => self.dot_md_diameter,
         }
     }
 }
@@ -1284,7 +1325,7 @@ pub struct ToastStyle {
 /// [`WgpuTheme::dark`] — unlike every color token, shadcn's spacing scale
 /// (corner radii, hairline width, panel padding) does not vary between
 /// light and dark mode.
-fn spacing_tokens() -> SpacingTokens {
+const fn spacing_tokens() -> SpacingTokens {
     SpacingTokens {
         stroke_width_hairline: 1.0,
         radius_tight: 4.0,
@@ -1299,6 +1340,27 @@ fn spacing_tokens() -> SpacingTokens {
         blur_radius_glass: 24.0,
         button_height: 36.0,
         button_padding_x: 16.0,
+        button_label: TEXT_SM,
+        button_label_sm: None,
+        button_label_lg: None,
+        button_label_icon: None,
+        badge: BadgeSizeTokens {
+            padding: Insets::symmetric(8.0, 2.0),
+            label: BODY_TEXT,
+        },
+        badge_sm: BadgeSizeTokens {
+            padding: Insets::symmetric(6.0, 1.0),
+            label: FontMetrics {
+                font_size_px: 10.0,
+                line_height_px: 12.0,
+            },
+        },
+        slider_thumb_diameter: 14.0,
+        slider_hit_padding: 8.0,
+        slider_value_label: BODY_TEXT,
+        slider_value_label_gap: 4.0,
+        dot_sm_diameter: 6.0,
+        dot_md_diameter: 8.0,
         input_height: 36.0,
     }
 }
@@ -1637,8 +1699,8 @@ impl WgpuTheme {
     pub fn body_style(&self) -> TextStyle {
         TextStyle {
             font: FontFaceId(0),
-            font_size_px: 13.0,
-            line_height_px: 18.0,
+            font_size_px: BODY_TEXT.font_size_px,
+            line_height_px: BODY_TEXT.line_height_px,
             color: self.tokens.body_foreground.with_alpha(0.92),
             align: TextAlign::Start,
             weight: FontWeight::Regular,
@@ -1864,15 +1926,21 @@ impl WgpuTheme {
             filled_fill: self.tokens.primary.with_alpha(0.88),
             thumb_fill: self.tokens.primary_ring,
             thumb_stroke: self.tokens.surface,
-            thumb_diameter: 14.0,
-            hit_padding: 8.0,
+            thumb_diameter: self.tokens.spacing.slider_thumb_diameter,
+            hit_padding: self.tokens.spacing.slider_hit_padding,
             value_label_style: TextStyle {
+                font_size_px: self.tokens.spacing.slider_value_label.font_size_px,
+                line_height_px: self.tokens.spacing.slider_value_label.line_height_px,
                 align: TextAlign::Center,
                 color: self.tokens.surface_foreground,
                 ..self.body_style()
             },
-            value_label_gap: 4.0,
+            value_label_gap: self.tokens.spacing.slider_value_label_gap,
         }
+    }
+
+    pub(crate) fn slider_height(&self) -> f32 {
+        crate::components::SLIDER_TRACK_HEIGHT_PX + self.tokens.spacing.slider_hit_padding * 2.0
     }
 
     /// Default toggle-switch look. Off = recessed sunken track, matching an
@@ -2062,8 +2130,8 @@ impl WgpuTheme {
             // shadcn's `--text-sm`/`--text-sm--line-height`: 0.875rem
             // (14px) with a `calc(1.25 / 0.875)` unitless line-height.
             TextStyle {
-                font_size_px: 14.0,
-                line_height_px: 20.0,
+                font_size_px: TEXT_SM.font_size_px,
+                line_height_px: TEXT_SM.line_height_px,
                 ..self.body_style()
             }
         }
@@ -2421,15 +2489,8 @@ impl WgpuTheme {
     /// are combined cva-style: the variant picks the color palette, the size
     /// picks corner radius / stroke width / label text style.
     ///
-    /// `label_size`'s font comes from `Self::input_text_style` (#506,
-    /// crate-private — not an intra-doc link here since it's less visible
-    /// than this public method), not the generic [`Self::body_style`] (a
-    /// flat 13px pre-#506): shadcn
-    /// renders every Button label at the same `text-sm` (14px/20px) size as
-    /// `Input`'s desktop resolution, not body copy's smaller size, and
-    /// `WgpuLeafMeasure::measure_button` (`text_font_size_px`'s
-    /// `TextVariant::Label` branch) already measured against 14px — the
-    /// pre-#506 13px paint size disagreed with that reserved width.
+    /// All shipped sizes use the same 14px/20px label typography as
+    /// desktop inputs. Each size can override those metrics.
     pub fn button_style(&self, variant: ButtonVariant, size: ButtonSize) -> ButtonStyle {
         self.button_style_for_blend_space(variant, size, BlendSpace::Linear, self.tokens.card_fill)
     }
@@ -2485,38 +2546,23 @@ impl WgpuTheme {
         blend_space: BlendSpace,
         backdrop: Color,
     ) -> ButtonStyle {
-        let hairline = self.tokens.spacing.stroke_width_hairline;
-        let (corner_radius, stroke_width, label_size) = match size {
-            ButtonSize::Default => (
-                self.tokens.spacing.radius_card,
-                hairline,
-                self.input_text_style(),
-            ),
-            ButtonSize::Sm => (
-                self.tokens.spacing.radius_compact,
-                hairline,
-                self.input_text_style(),
-            ),
-            ButtonSize::Lg => (
-                self.tokens.spacing.radius_relaxed,
-                hairline,
-                self.input_text_style(),
-            ),
-            ButtonSize::Icon => (
-                self.tokens.spacing.radius_tight,
-                hairline,
-                self.input_text_style(),
-            ),
+        let spacing = &self.tokens.spacing;
+        let stroke_width = spacing.stroke_width_hairline;
+        let (corner_radius, label) = match size {
+            ButtonSize::Default => (spacing.radius_card, None),
+            ButtonSize::Sm => (spacing.radius_compact, spacing.button_label_sm),
+            ButtonSize::Lg => (spacing.radius_relaxed, spacing.button_label_lg),
+            ButtonSize::Icon => (spacing.radius_tight, spacing.button_label_icon),
         };
-        // #434: shadcn renders every Button label at `font-weight: 500`
-        // unconditionally (`.btn.parity-btn` in `examples/shadcn-parity/
-        // mikui.css`), not via a class the author attaches per-button — so
-        // this always overrides `label_size`'s own (regular) weight,
-        // regardless of variant/size.
+        let label = label.unwrap_or(spacing.button_label);
+        let padding_x = spacing.button_padding_x;
+        // #434: every button label uses shadcn's medium weight.
         let label_style = TextStyle {
+            font_size_px: label.font_size_px,
+            line_height_px: label.line_height_px,
             align: TextAlign::Center,
             weight: FontWeight::Medium,
-            ..label_size
+            ..self.body_style()
         };
 
         match variant {
@@ -2541,6 +2587,7 @@ impl WgpuTheme {
                 corner_radius,
                 stroke_width,
                 label_style,
+                padding_x,
                 focus_ring_color: self.tokens.primary_ring,
                 disabled_backdrop: self.tokens.card_fill,
             },
@@ -2562,6 +2609,7 @@ impl WgpuTheme {
                 corner_radius,
                 stroke_width,
                 label_style,
+                padding_x,
                 focus_ring_color: self.tokens.primary_ring,
                 disabled_backdrop: self.tokens.card_fill,
             },
@@ -2676,6 +2724,7 @@ impl WgpuTheme {
                     corner_radius: corner_radius.max(self.tokens.spacing.radius_relaxed),
                     stroke_width,
                     label_style,
+                    padding_x,
                     focus_ring_color: self.tokens.primary_ring,
                     disabled_backdrop: self.tokens.card_fill,
                 }
@@ -2717,6 +2766,7 @@ impl WgpuTheme {
                 corner_radius: corner_radius.max(self.tokens.spacing.radius_compact),
                 stroke_width,
                 label_style,
+                padding_x,
                 focus_ring_color: self.tokens.primary_ring,
                 disabled_backdrop: self.tokens.card_fill,
             },
@@ -2744,6 +2794,7 @@ impl WgpuTheme {
                 corner_radius,
                 stroke_width,
                 label_style,
+                padding_x,
                 focus_ring_color: self.tokens.primary_ring,
                 disabled_backdrop: self.tokens.card_fill,
             },
@@ -2757,6 +2808,7 @@ impl WgpuTheme {
                 corner_radius: 0.0,
                 stroke_width: 0.0,
                 label_style,
+                padding_x,
                 focus_ring_color: self.tokens.primary_ring,
                 disabled_backdrop: self.tokens.card_fill,
             },
@@ -2774,26 +2826,18 @@ impl WgpuTheme {
     /// `"badge"` arm and `BadgeRenderer::render`, neither of which paints
     /// anything colour-dependent at this step).
     pub(crate) fn badge_label_metrics(&self, size: BadgeSize) -> (f32, Insets, TextStyle) {
-        match size {
-            BadgeSize::Default => (
-                self.tokens.spacing.radius_compact,
-                Insets::symmetric(8.0, 2.0),
-                TextStyle {
-                    align: TextAlign::Center,
-                    ..self.body_style()
-                },
-            ),
-            BadgeSize::Sm => (
-                self.tokens.spacing.radius_tight,
-                Insets::symmetric(6.0, 1.0),
-                TextStyle {
-                    font_size_px: 10.0,
-                    line_height_px: 12.0,
-                    align: TextAlign::Center,
-                    ..self.body_style()
-                },
-            ),
-        }
+        let spacing = &self.tokens.spacing;
+        let (radius, metrics) = match size {
+            BadgeSize::Default => (spacing.radius_compact, spacing.badge),
+            BadgeSize::Sm => (spacing.radius_tight, spacing.badge_sm),
+        };
+        let label_style = TextStyle {
+            font_size_px: metrics.label.font_size_px,
+            line_height_px: metrics.label.line_height_px,
+            align: TextAlign::Center,
+            ..self.body_style()
+        };
+        (radius, metrics.padding, label_style)
     }
 
     /// Resolve `(variant, size)` to a concrete [`BadgeStyle`]. Mirrors the
@@ -2896,7 +2940,7 @@ impl WgpuTheme {
         DotStyle {
             fill,
             halo: fill.multiply_alpha(0.35),
-            diameter: size.diameter(),
+            diameter: self.tokens.spacing.dot_diameter(size),
         }
     }
 
@@ -3946,8 +3990,7 @@ mod tests {
         }
     }
 
-    /// A second, fully distinct token set — every color and every spacing
-    /// value differs from [`WgpuTheme::default`]. Lives only in this test
+    /// An alternative palette and spacing scale. Lives only in this test
     /// module: issue #205 asks for the swap *mechanism*, not a second
     /// built-in palette, so this "neon" set is never exposed as public API.
     fn alt_theme() -> WgpuTheme {
@@ -3966,6 +4009,7 @@ mod tests {
             button_height: 40.0,
             button_padding_x: 20.0,
             input_height: 48.0,
+            ..spacing_tokens()
         };
         let tokens = ThemeTokens {
             primary: Color::rgba(0.10, 0.50, 0.90, 1.0),
