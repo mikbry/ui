@@ -43,7 +43,9 @@ use crate::pointer::{left_button_state, PointerCursor, PointerState};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render::{RenderOutcome, Renderer};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::walker::{walk_app_tree_cached, HitTestEntry, NodeLayout, WalkCache, WalkOptions};
+use crate::walker::{
+    walk_app_tree_cached_with_capabilities, HitTestEntry, NodeLayout, WalkCache, WalkOptions,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_core::headless::{Button as HeadlessButton, KeyboardInteractable};
 #[cfg(not(target_arch = "wasm32"))]
@@ -1519,34 +1521,16 @@ impl WgpuApp {
                 // `WalkOptions::blend_space`'s own doc for why this is
                 // unconditional here, unlike `root_backdrop` above.
                 blend_space: BlendSpace::Linear,
-                // #533 review round 5: this `self.scene`/`self.hit_tests`
-                // rebuild is shared by *every* `WgpuApp` mode, not just the
-                // real windowed `Renderer` — a host-embedding caller reads
-                // the same `self.scene()` via `update_frame()` and feeds it
-                // to `EmbeddedRenderer` instead, and so does a
-                // `capture_scene_rgba` caller that builds its scene through
-                // this same `WgpuApp` rather than walking independently.
-                // Hardcoding `true` here baked enabled-colors-in-layer-
-                // markers into the scene regardless of which renderer would
-                // actually consume it, and `EmbeddedRenderer` silently
-                // ignores those markers (see `WalkOptions::
-                // supports_disabled_layers`'s own doc) — painting a
-                // disabled button at full strength in every host-embedded
-                // app. `self.state.is_some()` is this exact function's own
-                // established test for "is there a real windowed
-                // `Renderer` behind this scene" (`caret_visible`/
-                // `root_backdrop` above already key off it for the same
-                // reason), so it generalizes correctly to both cases this
-                // scene might otherwise be fed to.
-                supports_disabled_layers: self.state.is_some(),
             };
             let (output, scroll_areas) = {
                 let core_ref = core.borrow();
-                let (out, _stats) = match walk_app_tree_cached(
+                // Only a live windowed Renderer can composite layer markers.
+                let (out, _stats) = match walk_app_tree_cached_with_capabilities(
                     core_ref.tree(),
                     registry,
                     &options,
                     &mut self.walk_cache,
+                    self.state.is_some(),
                 ) {
                     Ok(pair) => pair,
                     Err(err) => {

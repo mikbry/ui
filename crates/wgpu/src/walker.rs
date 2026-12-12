@@ -461,40 +461,6 @@ pub struct WalkOptions<'a> {
     /// regardless of this field (#506 review round 10; see
     /// `components::disabled_dim`'s own doc).
     pub blend_space: BlendSpace,
-    /// Whether this walk's render pipeline can act on a
-    /// `Primitive::PushLayer`/`PopLayer` span (#533): render a disabled
-    /// node's own chrome at its real *enabled* colors into an offscreen
-    /// layer, then composite that whole layer over its real backdrop at
-    /// group opacity, rather than baking a dimmed color into each
-    /// primitive directly.
-    ///
-    /// Unlike [`Self::blend_space`], this is **not** determined by which
-    /// `BlendSpace` a renderer happens to use — `BlendSpace::Linear` alone
-    /// doesn't say which renderer is consuming this scene (an
-    /// `EmbeddedColorSpace::Linear` host also resolves to `BlendSpace::
-    /// Linear`, despite being an [`crate::render::embedded::EmbeddedRenderer`]
-    /// with none of this capability). It is `true` only while a real,
-    /// live windowed [`crate::render::Renderer`] (the only render pipeline
-    /// with the offscreen-texture machinery
-    /// `render::disabled_layer::DisabledLayerCompositor` needs) is what
-    /// will actually consume the scene this walk produces — not merely
-    /// whichever caller happens to run the walk (#533 review round 5:
-    /// `WgpuApp`'s own scene/hit-test rebuild is shared by *every* mode —
-    /// windowed, host-embedding via `update_frame`/`scene()`, and anything
-    /// that captures through it — so hardcoding this to the windowed
-    /// case unconditionally baked enabled-colors-in-layer-markers into
-    /// scenes a host-embedding caller would go on to hand to
-    /// `EmbeddedRenderer`, which silently ignores those markers, painting
-    /// a disabled button at full strength). Every other caller — the
-    /// embedded/web `CanvasApp`, the headless `capture_scene_rgba` path,
-    /// and anything else built on `EmbeddedRenderer` — leaves this
-    /// `false` and keeps emitting pre-dimmed colors the way
-    /// `components::disabled_dim`/`disabled_stroke_color` already compute
-    /// them (#533's browser-path fix), since `EmbeddedRenderer` has no
-    /// offscreen-texture/frame-sampling capability to run the layer
-    /// compositor against (see that module's own "What it does not (yet)
-    /// support" doc).
-    pub supports_disabled_layers: bool,
 }
 
 /// Output of one [`walk_app_tree`] pass: the freshly built scene, the
@@ -587,9 +553,8 @@ struct CacheKey {
     /// it after `WalkOptions::blend_space` changes would replay colors
     /// baked for the wrong renderer.
     blend_space: BlendSpace,
-    /// #533 review round 3: a cache entry built with
-    /// `WalkOptions::supports_disabled_layers == true` bakes a disabled
-    /// button's *enabled*-look colors wrapped in `PushLayer`/`PopLayer`
+    /// #533 review round 3: a cache entry built with disabled-layer support
+    /// bakes a disabled button's *enabled*-look colors wrapped in `PushLayer`/`PopLayer`
     /// markers, on the assumption the renderer that walks this subtree
     /// knows how to composite them. Reusing that entry for a caller with
     /// the capability now `false` (or vice versa) replays markers the
@@ -1248,7 +1213,8 @@ pub fn walk_app_tree(
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
 ) -> Result<WalkOutput, MikuiError> {
-    walk_app_tree_inner(tree, registry, options, None).map(|(output, _stats)| output)
+    walk_app_tree_inner(tree, registry, options, None, false)
+        .map(|(output, _stats)| output)
 }
 
 /// Incremental sibling of [`walk_app_tree`] (#229): same output, but a
@@ -1275,7 +1241,19 @@ pub fn walk_app_tree_cached(
     options: &WalkOptions<'_>,
     cache: &mut WalkCache,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
-    walk_app_tree_inner(tree, registry, options, Some(cache))
+    walk_app_tree_cached_with_capabilities(tree, registry, options, cache, false)
+}
+
+/// A live native renderer supports disabled-layer markers. The public walk
+/// entry points emit pre-dimmed primitives for use with any renderer.
+pub(crate) fn walk_app_tree_cached_with_capabilities(
+    tree: &AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    cache: &mut WalkCache,
+    supports_disabled_layers: bool,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_inner(tree, registry, options, Some(cache), supports_disabled_layers)
 }
 
 /// Apply each live `ScrollArea`'s scroll offset (#328) to its descendants'
@@ -1497,6 +1475,7 @@ fn walk_app_tree_inner(
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
     mut cache: Option<&mut WalkCache>,
+    supports_disabled_layers: bool,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
     if let Some(cache) = cache.as_deref_mut() {
         cache.invalidate_if_stale(tree.epoch(), options.viewport, options.theme);
@@ -1564,7 +1543,7 @@ fn walk_app_tree_inner(
             caret_visible: options.caret_visible,
             focus_ring_fade_delta: options.focus_ring_fade_delta,
             blend_space: options.blend_space,
-            supports_disabled_layers: options.supports_disabled_layers,
+            supports_disabled_layers,
         };
 
         if let Some(root) = tree.get(tree.root()) {
@@ -3242,8 +3221,8 @@ pub(crate) struct ButtonColorInput<'a> {
 /// `base_fill`/`base_stroke`/`base_label` (#533) — this same button's
 /// *enabled*-look fill/stroke/label, with no disabled dimming and (unlike
 /// `fill`/`stroke_color`/`label_color` in the disabled branch) no
-/// backdrop-compositing baked in either. A caller with
-/// [`WalkOptions::supports_disabled_layers`] uses these, not
+/// backdrop-compositing baked in either. The native disabled-layer path
+/// uses these in place of
 /// `fill`/`stroke_color`/`label_color`, to paint a disabled button's own
 /// `Primitive::PushLayer`/`PopLayer` span: the real render pipeline's own
 /// cross-draw GPU blend composites that paint over the transparent scratch
@@ -3430,8 +3409,7 @@ fn render_button(
             },
         );
 
-    // #533: a disabled button whose render pipeline can act on it
-    // (`WalkOptions::supports_disabled_layers`) paints its *enabled*-look
+    // #533: a disabled button on a pipeline with layer support paints its *enabled*-look
     // chrome into an offscreen layer instead of baking a dimmed color
     // directly into the Quad/Text below — the structural fix issue #533's
     // own "Corrected model" section proposes, over continuing to patch
@@ -4313,7 +4291,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -4551,7 +4528,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -4820,7 +4796,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -4899,7 +4874,6 @@ mod tests {
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: BlendSpace::Linear,
-                supports_disabled_layers: false,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
             let texts = text_primitives(&out.scene);
@@ -5007,7 +4981,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -5112,7 +5085,6 @@ mod tests {
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: BlendSpace::Linear,
-                supports_disabled_layers: false,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
             let texts = text_primitives(&out.scene);
@@ -5294,7 +5266,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let bitmap_out =
             walk_app_tree(core.tree(), &registry, &bitmap_options).expect("walk (bitmap)");
@@ -5315,7 +5286,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let slug_out = walk_app_tree(core.tree(), &registry, &slug_options).expect("walk (slug)");
         let slug_width = text_primitives(&slug_out.scene)[0].rect.size.width;
@@ -5710,7 +5680,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -6195,7 +6164,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let hovered_out =
             walk_app_tree(core.tree(), &registry, &hovered_options).expect("walk hovered");
@@ -6268,7 +6236,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let hovered_out =
             walk_app_tree(core.tree(), &registry, &hovered_options).expect("walk hovered");
@@ -7472,7 +7439,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -8992,7 +8958,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let (out_0, _) =
             walk_app_tree_cached(core.tree(), &registry, &options_0, &mut cache).expect("walk 0");
@@ -9014,7 +8979,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let (out_5, _) =
             walk_app_tree_cached(core.tree(), &registry, &options_5, &mut cache).expect("walk 5");
@@ -9078,7 +9042,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
 
         let has_on_fill = |out: &WalkOutput| {
@@ -9132,7 +9095,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
 
         let highlight_x = |out: &WalkOutput| {
@@ -9190,7 +9152,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
 
         let thumb_x = |out: &WalkOutput, style: &WgpuTheme| {
@@ -9227,7 +9188,7 @@ mod tests {
     }
 
     /// #533 review round 3: `CacheKey` must key on
-    /// `WalkOptions::supports_disabled_layers`, the same way it already
+    /// disabled-layer support, the same way it already
     /// keys on `blend_space` (#506 review round 10) — a cache entry built
     /// with the capability on bakes a disabled button's *enabled*-look
     /// colors wrapped in `PushLayer`/`PopLayer` markers; reusing that entry
@@ -9266,12 +9227,16 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: true,
         };
 
-        let (out_layered, _) =
-            walk_app_tree_cached(disabled.tree(), &registry, &base_options, &mut cache)
-                .expect("walk with capability on");
+        let (out_layered, _) = walk_app_tree_cached_with_capabilities(
+            disabled.tree(),
+            &registry,
+            &base_options,
+            &mut cache,
+            true,
+        )
+        .expect("walk with capability on");
         assert!(
             out_layered
                 .scene
@@ -9281,12 +9246,8 @@ mod tests {
             "sanity: the first walk must actually cache a layered entry"
         );
 
-        let options_unlayered = WalkOptions {
-            supports_disabled_layers: false,
-            ..base_options
-        };
         let (out_cached, _) =
-            walk_app_tree_cached(disabled.tree(), &registry, &options_unlayered, &mut cache)
+            walk_app_tree_cached(disabled.tree(), &registry, &base_options, &mut cache)
                 .expect("walk with capability off, same cache");
 
         assert!(
@@ -9300,7 +9261,7 @@ mod tests {
             out_cached.scene.primitives
         );
 
-        let out_fresh = walk_app_tree(disabled.tree(), &registry, &options_unlayered)
+        let out_fresh = walk_app_tree(disabled.tree(), &registry, &base_options)
             .expect("fresh uncached walk with capability off");
         let quad_fill = |out: &WalkOutput| {
             out.scene
@@ -9616,7 +9577,6 @@ mod tests {
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: BlendSpace::Linear,
-                supports_disabled_layers: false,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
             out.scene
@@ -9848,7 +9808,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let quads = out
@@ -9994,7 +9953,6 @@ mod tests {
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: BlendSpace::Linear,
-                supports_disabled_layers: false,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
             out.scene
@@ -10064,7 +10022,6 @@ mod tests {
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: BlendSpace::Linear,
-                supports_disabled_layers: false,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
             out.scene
@@ -10125,7 +10082,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let (visible_out, _) =
             walk_app_tree_cached(core.tree(), &registry, &visible_options, &mut cache)
@@ -10191,7 +10147,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let (idle_out, _) =
             walk_app_tree_cached(core.tree(), &registry, &idle_delta_options, &mut cache)
@@ -10274,7 +10229,6 @@ mod tests {
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: BlendSpace::Linear,
-                supports_disabled_layers: false,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
             out.scene
@@ -10352,8 +10306,8 @@ mod tests {
         );
     }
 
-    /// #533: a disabled button whose `WalkOptions::supports_disabled_layers`
-    /// is `true` pushes a `PushLayer`/`PopLayer` span around its chrome,
+    /// #533: a disabled button walked with disabled-layer support pushes a
+    /// `PushLayer`/`PopLayer` span around its chrome,
     /// painted at the *enabled*-look (undimmed) colors, instead of baking
     /// a dimmed color into the Quad/Text directly — the structural fix
     /// this issue's own "Corrected model" section proposes. The hit-test
@@ -10399,9 +10353,9 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: true,
         };
-        let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
+        let (out, _) =
+            walk_app_tree_inner(disabled.tree(), &registry, &options, None, true).expect("walk");
 
         let primitives = &out.scene.primitives;
         let push_at = primitives
@@ -10500,9 +10454,9 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: true,
         };
-        let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
+        let (out, _) =
+            walk_app_tree_inner(disabled.tree(), &registry, &options, None, true).expect("walk");
 
         let primitives = &out.scene.primitives;
         let push_at = primitives
@@ -10603,7 +10557,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
 
@@ -10711,7 +10664,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
 
@@ -10804,7 +10756,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
 
@@ -10889,7 +10840,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let hovered_out =
             walk_app_tree(core.tree(), &registry, &hovered_options).expect("walk hovered");
@@ -10964,7 +10914,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let hovered_fill = out
@@ -11026,7 +10975,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk hovered");
         let hovered_fill = find_fill(&out);
@@ -11078,7 +11026,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed");
         let fill = out
@@ -11135,7 +11082,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed-not-hovered");
         let fill = out
@@ -11195,7 +11141,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let armed_fill = out
@@ -11256,7 +11201,6 @@ mod tests {
             focused_node: Some(button_id),
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -11341,7 +11285,6 @@ mod tests {
             focused_node: Some(button_id),
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let focused_quads = out
@@ -11410,7 +11353,6 @@ mod tests {
             focused_node: Some(scroll_id),
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -11524,7 +11466,6 @@ mod tests {
             focused_node: Some(scroll_id),
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let scroll_rect = focused
@@ -11642,7 +11583,6 @@ mod tests {
             focused_node: Some(inner_id),
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -11734,7 +11674,6 @@ mod tests {
             focused_node: Some(scroll_id),
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let quads = out
@@ -11804,7 +11743,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk hovered");
         let theme = WgpuTheme::default();
@@ -11863,7 +11801,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed");
         let theme = WgpuTheme::default();
@@ -11919,7 +11856,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed+hovered");
         let theme = WgpuTheme::default();
@@ -11980,7 +11916,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed+hovered");
         let theme = WgpuTheme::default();
@@ -12032,7 +11967,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed+hovered");
         let theme = WgpuTheme::default();
@@ -12399,7 +12333,6 @@ mod tests {
             focused_node: None,
             root_backdrop: Some(real_backdrop),
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let core = CoreMikui::new().child(
             Button::new("Cancel")
@@ -12658,7 +12591,6 @@ mod tests {
             focused_node: None,
             root_backdrop: Some(black),
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let core = CoreMikui::new().child(
             Card::new().child(
@@ -13008,7 +12940,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -13182,7 +13113,6 @@ mod tests {
                     focused_node: None,
                     root_backdrop: None,
                     blend_space: BlendSpace::Linear,
-                    supports_disabled_layers: false,
                 };
                 let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -13348,7 +13278,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
 
         let mut tree_without_badge = AppTree::new();
@@ -13447,7 +13376,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
 
         let mut tree = AppTree::new();
@@ -13507,7 +13435,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
 
         let mut baseline_tree = AppTree::new();
@@ -13579,7 +13506,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         }
     }
 
@@ -13896,7 +13822,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
 
         let (out, stats) =

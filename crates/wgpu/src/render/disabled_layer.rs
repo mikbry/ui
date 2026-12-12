@@ -2929,7 +2929,7 @@ fn fs_solid_color() -> @location(0) vec4<f32> {{
             use crate::render::layer_scissor;
             use crate::theme::WgpuTheme;
             use crate::types::{Primitive, Scene, Size};
-            use crate::walker::{walk_app_tree, WalkOptions};
+            use crate::walker::{walk_app_tree_cached_with_capabilities, WalkCache, WalkOptions};
             use mikui_core::components::{Button, Mikui as CoreMikui};
             use mikui_runtime::ButtonVariant;
             use mikui_text::BitmapTextSystem;
@@ -2964,9 +2964,15 @@ fn fs_solid_color() -> @location(0) vec4<f32> {{
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: BlendSpace::Linear,
-                supports_disabled_layers: true,
             };
-            let out = walk_app_tree(disabled.tree(), &registry, &options).expect("walk");
+            let (out, _) = walk_app_tree_cached_with_capabilities(
+                disabled.tree(),
+                &registry,
+                &options,
+                &mut WalkCache::new(),
+                true,
+            )
+            .expect("walk");
             let primitives = out.scene.primitives.clone();
 
             let push_at = primitives

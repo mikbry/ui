@@ -157,12 +157,12 @@ pub struct Backdrop {
 /// that module's own "What it does not (yet) support" doc), so it treats
 /// both markers as a no-op and draws the primitives between them directly,
 /// at their enabled look, with no dimming applied — callers must not push
-/// this pair for a scene an `EmbeddedRenderer`-backed host will draw; see
-/// `crate::walker::WalkOptions::supports_disabled_layers`.
+/// this pair for a scene an `EmbeddedRenderer`-backed host will draw.
 ///
 /// **Flat and backdrop-free, by contract** (#533 review round 3): a
 /// `PushLayer`/`PopLayer` span must never contain another `PushLayer`
-/// (no nesting), and must never contain a [`Primitive::Backdrop`] — both
+/// (no nesting), and must never contain a [`Primitive::Backdrop`] or
+/// [`Primitive::BackdropWithShadow`]. Both
 /// of `render::Renderer::render`'s own composite passes (the real backdrop
 /// blur, and this layer's own) need to simultaneously *sample* and
 /// *write* `self.intermediate_view`, so neither can run while the other's

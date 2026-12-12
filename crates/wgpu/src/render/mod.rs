@@ -530,23 +530,16 @@ enum LaneDraw {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl LaneDraw {
-    /// The clip (#336) this draw was recorded under. `Backdrop` is
-    /// never passed to `draw_pass_segment` — callers split `lane_draws` at
-    /// every `Backdrop` boundary and drive its own composite directly with
-    /// its own clip instead — so this panics if it's ever asked.
-    fn clip(&self) -> ActiveClip {
+    /// The clip for a draw that can be encoded in an ordinary render pass.
+    /// The outer dispatch handles backdrop and layer boundaries.
+    fn draw_clip(&self) -> Option<ActiveClip> {
         match self {
             LaneDraw::Triangles { clip, .. }
             | LaneDraw::Image { clip, .. }
-            | LaneDraw::Shadow { clip, .. } => *clip,
+            | LaneDraw::Shadow { clip, .. } => Some(*clip),
             #[cfg(feature = "slug")]
-            LaneDraw::Slug(_, clip, _) => *clip,
-            LaneDraw::Backdrop { .. } => {
-                unreachable!("callers split `lane_draws` at every Backdrop boundary")
-            }
-            LaneDraw::PushLayer(_, _) | LaneDraw::PopLayer => {
-                unreachable!("callers split `lane_draws` at every PushLayer/PopLayer boundary")
-            }
+            LaneDraw::Slug(_, clip, _) => Some(*clip),
+            LaneDraw::Backdrop { .. } | LaneDraw::PushLayer(_, _) | LaneDraw::PopLayer => None,
         }
     }
 }
@@ -578,8 +571,8 @@ mod backdrop;
 /// reasoning as [`backdrop`]'s own doc above: [`embedded::EmbeddedRenderer`]
 /// has no offscreen-texture/frame-sampling capability to run this with (see
 /// that module's own "What it does not (yet) support" doc) — a scene
-/// built for it must never push these markers; see
-/// `crate::walker::WalkOptions::supports_disabled_layers`.
+/// built for it must never push these markers. The public walker entry
+/// points emit pre-dimmed primitives for use with either renderer.
 #[cfg(not(target_arch = "wasm32"))]
 mod disabled_layer;
 
@@ -2182,12 +2175,17 @@ fn draw_pass_segment(
         multiview_mask: None,
     });
     for draw in draws {
+        let Some(clip) = draw.draw_clip() else {
+            // Scene validation and lane splitting keep boundaries out of these
+            // segments. If one slips through, skip it before setting a scissor.
+            continue;
+        };
         // #336: every draw sets its own scissor rect explicitly, even back
         // to the full target for an unclipped one — `set_scissor_rect`
         // state persists across draws *within* this one pass, so a clipped
         // draw's scissor would otherwise leak onto the next, unrelated one.
         let Some((x, y, width, height)) =
-            resolved_scissor(draw.clip(), target_width, target_height)
+            resolved_scissor(clip, target_width, target_height)
         else {
             // The clip narrowed to nothing (#336) — skip this draw rather
             // than asking `wgpu` for a zero-size scissor rect.
@@ -2210,12 +2208,7 @@ fn draw_pass_segment(
             LaneDraw::Slug(prepared, _, mask_bind_group) => {
                 slug_adapter.draw_clipped(&mut pass, prepared, mask_bind_group);
             }
-            LaneDraw::Backdrop { .. } => {
-                unreachable!("callers split `lane_draws` at every Backdrop boundary")
-            }
-            LaneDraw::PushLayer(_, _) | LaneDraw::PopLayer => {
-                unreachable!("callers split `lane_draws` at every PushLayer/PopLayer boundary")
-            }
+            LaneDraw::Backdrop { .. } | LaneDraw::PushLayer(_, _) | LaneDraw::PopLayer => {}
             LaneDraw::Image {
                 buffer,
                 bind_group,
@@ -2657,21 +2650,10 @@ fn transform_layer_rect(rect: Rect, transform: Option<&crate::types::ActiveTrans
     }
 }
 
-/// Enforces [`crate::types::DisabledLayerMarker`]'s own documented
-/// contract — flat, backdrop-free `PushLayer`/`PopLayer` spans — before
-/// [`Renderer::render`] does any GPU work (#533 review round 3).
-///
-/// `Scene::push_layer`/`pop_layer` are public API: nothing stops a caller
-/// from pushing `PushLayer`, `PushLayer`, a `Quad`, `PopLayer`, `PopLayer`
-/// (nesting one layer span inside another), or drawing a
-/// [`crate::types::Primitive::Backdrop`] inside an open span. Either one
-/// used to reach `render`'s own dispatch loop undetected and panic via
-/// `unreachable!` once the mis-scoped `PushLayer`/`PopLayer`/`Backdrop`
-/// primitive got passed into `draw_pass_segment` (which only ever expects
-/// ordinary `Triangles`/`Image`/`Shadow`/`Slug` draws) — the loop itself
-/// has no way to recover from a scene shaped like that, so this validates
-/// up front and returns a descriptive [`MikuiError::rendering`] instead,
-/// before the real surface frame is even acquired.
+/// Enforces flat, balanced, backdrop-free layer spans as documented by
+/// [`crate::types::DisabledLayerMarker`]. Both backdrop variants require
+/// their own composite pass and cannot be drawn into the layer's scratch
+/// target. [`Renderer::render`] validates before acquiring a surface frame.
 #[cfg(not(target_arch = "wasm32"))]
 fn validate_layer_primitives(primitives: &[crate::types::Primitive]) -> Result<(), MikuiError> {
     use crate::types::Primitive;
@@ -2696,10 +2678,10 @@ fn validate_layer_primitives(primitives: &[crate::types::Primitive]) -> Result<(
                     )));
                 }
             }
-            Primitive::Backdrop(_) => {
+            Primitive::Backdrop(_) | Primitive::BackdropWithShadow { .. } => {
                 if let Some(outer) = open_at {
                     return Err(MikuiError::rendering(format!(
-                        "scene primitive {index}: Backdrop drawn inside an open \
+                        "scene primitive {index}: backdrop effect drawn inside an open \
                          PushLayer span (primitive {outer}) — PushLayer/PopLayer \
                          spans must be backdrop-free"
                     )));
@@ -3227,8 +3209,8 @@ fn clamp_resize(width: u32, height: u32) -> Option<(u32, u32)> {
 /// multisampled attachment then *resolve* into a 1x one just for this one
 /// compositor, while every other lane keeps using the adapter's real
 /// multisampled attachment directly) and would complicate round 5's
-/// `WalkOptions::supports_disabled_layers` contract (whether a layer marker
-/// gets emitted at all must not also depend on *how* this one compositor
+/// disabled-layer capability (whether a layer marker gets emitted at
+/// all must not also depend on *how* this one compositor
 /// happens to be degrading under MSAA). An adapter lacking this capability
 /// (GLES below 3.2, or Vulkan without `sampleRateShading`) loses MSAA
 /// renderer-wide instead — a visible but honest trade: no silent per-widget
@@ -4504,6 +4486,14 @@ mod tests {
     }
 
     #[test]
+    fn pass_segments_skip_lane_boundaries() {
+        let rect = Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(10.0, 10.0));
+        assert!(test_backdrop_lane(None).draw_clip().is_none());
+        assert!(LaneDraw::PushLayer(rect, None).draw_clip().is_none());
+        assert!(LaneDraw::PopLayer.draw_clip().is_none());
+    }
+
+    #[test]
     fn cull_offscreen_layers_and_backdrops_removes_a_push_layer_span_whose_scissor_is_empty() {
         // #533 review round 6, Finding 2: a widget entirely outside the
         // target (e.g. scrolled off-screen) must be dropped — markers and
@@ -4905,32 +4895,45 @@ mod tests {
         );
     }
 
-    /// The review's other repro: a `Backdrop` drawn inside an open layer
-    /// span must also be rejected up front, not reach
-    /// `draw_pass_segment`'s own `Backdrop` arm (which panics the same
-    /// way for the same structural reason).
     #[test]
-    fn validate_layer_primitives_rejects_a_backdrop_inside_a_layer_span() {
+    fn validate_layer_primitives_rejects_both_backdrop_variants_inside_a_layer_span() {
+        use crate::types::{DisabledLayerMarker, Primitive, Shadow};
+
         let rect = Rect::new(
             crate::Point::new(0.0, 0.0),
             crate::types::Size::new(10.0, 10.0),
         );
-        let primitives = vec![
-            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker { rect }),
-            crate::types::Primitive::Backdrop(crate::types::Backdrop {
-                rect,
-                corner_radii: crate::CornerRadii::all(0.0),
-                blur_radius: 10.0,
-                tint: crate::Color::rgba(0.0, 0.0, 0.0, 0.0),
-            }),
-            crate::types::Primitive::PopLayer,
-        ];
-        let err = validate_layer_primitives(&primitives)
-            .expect_err("a Backdrop inside a layer span must be rejected, not accepted");
-        assert!(
-            err.to_string().contains("backdrop-free") || err.to_string().contains("Backdrop"),
-            "error must describe the backdrop-inside-layer violation — got {err}"
-        );
+        let backdrop = Backdrop {
+            rect,
+            corner_radii: CornerRadii::all(0.0),
+            blur_radius: 10.0,
+            tint: crate::Color::rgba(0.0, 0.0, 0.0, 0.0),
+        };
+        let shadow = Shadow {
+            rect,
+            blur_radius: 4.0,
+            spread: 0.0,
+            color: crate::Color::rgba(0.0, 0.0, 0.0, 0.5),
+            corner_radii: backdrop.corner_radii,
+            offset_x: 0.0,
+            offset_y: 1.0,
+        };
+        for primitive in [
+            Primitive::Backdrop(backdrop),
+            Primitive::BackdropWithShadow { backdrop, shadow },
+        ] {
+            assert!(validate_layer_primitives(std::slice::from_ref(&primitive)).is_ok());
+            let err = validate_layer_primitives(&[
+                Primitive::PushLayer(DisabledLayerMarker { rect }),
+                primitive,
+                Primitive::PopLayer,
+            ])
+            .expect_err("backdrop effects inside a layer span must be rejected");
+            assert!(
+                err.to_string().contains("backdrop-free"),
+                "error must describe the backdrop-inside-layer violation — got {err}"
+            );
+        }
     }
 
     /// An unmatched `PushLayer` (scene ends before its own `PopLayer`) must

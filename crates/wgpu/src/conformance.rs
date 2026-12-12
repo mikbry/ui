@@ -110,16 +110,14 @@
 //! ## A second known, structural limitation: the native offscreen layer (#533)
 //!
 //! A disabled `Button` on `WgpuApp`'s own real windowed
-//! [`crate::render::Renderer`] (`WalkOptions::supports_disabled_layers ==
-//! true`) paints its chrome into an offscreen layer, then
+//! [`crate::render::Renderer`] paints its chrome into an offscreen layer, then
 //! `render::disabled_layer::DisabledLayerCompositor` composites
 //! that whole layer over whatever the real target *already holds* — a
 //! fresh snapshot of actually-rendered pixels, taken at composite time, not
 //! `WgpuRenderCtx::current_background`. This builder, with no GPU pass to
 //! run, has no such snapshot to read — `resolve_button_colors` still
 //! returns a dimmed-color prediction computed from `current_background`
-//! unconditionally (the formula a `supports_disabled_layers == false`
-//! caller, e.g. the embedded/web path, actually paints), which both this
+//! unconditionally (the formula the embedded/web path actually paints), which both this
 //! builder and the real native compositor's group-opacity step can
 //! disagree with whenever `current_background` is itself wrong — e.g. the
 //! two issue #533 review comments' finding that `render_card`'s

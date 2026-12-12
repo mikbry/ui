@@ -995,9 +995,8 @@ impl EmbeddedRenderer {
                     // *between* a `PushLayer`/`PopLayer` pair are ordinary
                     // `Quad`/`Text`/etc. primitives with their own lanes, so
                     // they still draw normally here, at their real enabled
-                    // look, with no dimming applied. Callers must not push
-                    // this pair for a scene this renderer draws — see
-                    // `crate::walker::WalkOptions::supports_disabled_layers`.
+                    // look, with no dimming applied. The public walker entry
+                    // points emit pre-dimmed primitives for this renderer.
                     if let Some(open) = pending_triangles.take() {
                         lane_draws.extend(make_triangles(
                             open,
@@ -2863,7 +2862,6 @@ mod tests {
                 focused_node: None,
                 root_backdrop: Some(white),
                 blend_space: BlendSpace::SrgbDirect,
-                supports_disabled_layers: false,
             };
             let button_scene = |disabled| {
                 let app = CoreMikui::new().child(

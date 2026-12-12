@@ -239,12 +239,8 @@ impl OffscreenRenderer {
         &self.view
     }
 
-    /// The backing texture itself (#533) — needed alongside [`Self::view`]
-    /// by anything that must address it as a `copy_texture_to_texture`
-    /// source, e.g. [`crate::render::disabled_layer::DisabledLayerCompositor::composite`]'s
-    /// own GPU acceptance tests; `TextureView` alone can't address as a
-    /// copy source. Already carries `COPY_SRC` (see this struct's own
-    /// texture descriptor), so no change was needed there.
+    /// The backing texture with `COPY_SRC` usage for
+    /// `wgpu::CommandEncoder::copy_texture_to_texture` and other copies.
     pub fn texture(&self) -> &wgpu::Texture {
         &self.texture
     }

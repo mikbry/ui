@@ -170,8 +170,7 @@ pub struct WgpuRenderCtx<'a> {
     /// blend in to match what this frame's real render pipeline actually
     /// does.
     pub blend_space: crate::components::BlendSpace,
-    /// Mirrors [`crate::walker::WalkOptions::supports_disabled_layers`]
-    /// (#533) — whether `render_button` may push a
+    /// Whether `render_button` may push a
     /// `Primitive::PushLayer`/`PopLayer` span for a disabled node's own
     /// chrome instead of emitting pre-dimmed colors directly. `true` only
     /// when this frame's real render pipeline can act on those markers

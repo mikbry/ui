@@ -1444,7 +1444,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
 
@@ -1533,7 +1532,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
-            supports_disabled_layers: false,
         };
 
         let find_colors = |space: BlendSpace| -> (u8, u8) {
@@ -1654,7 +1652,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
 
@@ -2065,7 +2062,6 @@ mod tests {
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: mikui_wgpu::BlendSpace::SrgbDirect,
-                supports_disabled_layers: false,
             };
             let output = walk_app_tree(app.tree(), &registry, &options).expect("walk (walk_at)");
             (app, output)
@@ -2507,7 +2503,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
-            supports_disabled_layers: false,
         };
         let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
 
@@ -2710,7 +2705,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: mikui_wgpu::BlendSpace::SrgbDirect,
-            supports_disabled_layers: false,
         };
         let output = walk_app_tree(app.tree(), &registry, &options).expect("walk (#525 diag)");
 
@@ -2845,7 +2839,6 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
-            supports_disabled_layers: false,
         };
         let output = walk_app_tree(app.tree(), &registry, &options).expect("walk");
 
