@@ -26,6 +26,7 @@ members = [
     "examples/web-recipe-smoke", # Standalone public web recipe browser smoke
     "examples/dropdown-dom",    # Isolated real DOM Dropdown recipe (#597)
     "examples/carousel-dom",    # Isolated real DOM Carousel recipe (#583)
+    "examples/date-picker-dom", # Isolated owned DOM Date Picker recipe (#583)
     "examples/calendar-dom",    # Isolated owned DOM Calendar recipe (#583)
     "examples/calendar-native", # Isolated registered WGPU Calendar recipe (#583)
     "examples/carousel-native", # Isolated manual WGPU Carousel recipe (#583)

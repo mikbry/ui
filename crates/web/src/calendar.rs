@@ -14,6 +14,7 @@ struct Projection {
     previous: HtmlElement,
     next: HtmlElement,
     days: Vec<HtmlElement>,
+    on_select: Option<Rc<dyn Fn(CalendarDate)>>,
 }
 impl Projection {
     fn sync(&mut self) -> Result<(), JsValue> {
@@ -156,6 +157,7 @@ impl WebCalendar {
             previous,
             next,
             days,
+            on_select: None,
         }));
         projection.borrow_mut().sync()?;
         let mut owner = Self {
@@ -217,9 +219,21 @@ impl WebCalendar {
             if let Some(p) = weak.upgrade() {
                 // focus() can synchronously re-enter through focusin/out.
                 if let Ok(mut p) = p.try_borrow_mut() {
+                    let selected = if name == "click" {
+                        p.target_index(&event)
+                            .and_then(|i| p.model.cells()[i])
+                            .filter(|date| !p.model.is_date_disabled(*date))
+                    } else {
+                        None
+                    };
                     action(&mut p, &event);
                     if let Err(error) = p.sync() {
                         web_sys::console::error_1(&error);
+                    }
+                    let callback = p.on_select.clone();
+                    drop(p);
+                    if let (Some(date), Some(callback)) = (selected, callback) {
+                        callback(date);
                     }
                 }
             }
@@ -227,6 +241,30 @@ impl WebCalendar {
         target.add_event_listener_with_callback(name, callback.as_ref().unchecked_ref())?;
         self.listeners.push((target, name, callback));
         Ok(())
+    }
+    // Composition hooks for owned Date Picker. Calendar retains its one model,
+    // stable table/buttons and input routing. Notify only after releasing the
+    // projection borrow, since dismissal can synchronously restore focus.
+    pub(crate) fn on_select(&mut self, callback: impl Fn(CalendarDate) + 'static) {
+        self.projection.borrow_mut().on_select = Some(Rc::new(callback));
+    }
+    pub(crate) fn update<R>(&self, action: impl FnOnce(&mut Calendar) -> R) -> Result<R, JsValue> {
+        let mut p = self.projection.borrow_mut();
+        let result = action(&mut p.model);
+        p.sync()?;
+        Ok(result)
+    }
+    pub(crate) fn focus_active(&self) -> Result<(), JsValue> {
+        let p = self.projection.borrow();
+        let index = p
+            .model
+            .cells()
+            .iter()
+            .position(|date| *date == Some(p.model.state().active))
+            .unwrap();
+        let target = p.days[index].clone();
+        drop(p);
+        target.focus()
     }
     pub fn element(&self) -> HtmlElement {
         self.projection.borrow().root.clone()
