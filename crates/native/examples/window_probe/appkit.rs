@@ -25,9 +25,9 @@ fn objc_bool(value: bool) -> Bool {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Point {
-    x: f64,
-    y: f64,
+pub(super) struct Point {
+    pub(super) x: f64,
+    pub(super) y: f64,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -130,7 +130,7 @@ impl Drop for Pool<'_> {
         unsafe { objc_autoreleasePoolPop(self.0) }
     }
 }
-struct Window<'a> {
+pub(super) struct Window<'a> {
     object: Id,
     _main: PhantomData<&'a MainThread>,
 }
@@ -182,8 +182,61 @@ impl<'a> Window<'a> {
             }
         }
     }
-    fn number(&self) -> isize {
+    pub(super) fn number(&self) -> isize {
         unsafe { send0(self.object, c"windowNumber") }
+    }
+
+    // Convert window-base points through the actual content view before
+    // applying the router's top-left logical coordinate convention.
+    pub(super) fn logical_position(&self, position: Point) -> (f64, f64) {
+        unsafe {
+            let view: Id = send0(self.object, c"contentView");
+            let call: unsafe extern "C" fn(Id, Sel, Point, Id) -> Point =
+                std::mem::transmute(objc_msgSend as *const ());
+            let point = call(
+                view,
+                sel_registerName(c"convertPoint:fromView:".as_ptr()),
+                position,
+                ptr::null_mut(),
+            );
+            let bounds = rect(view, c"bounds");
+            let flipped = send0::<Bool>(view, c"isFlipped") != objc_bool(false);
+            (
+                point.x - bounds.origin.x,
+                if flipped {
+                    point.y - bounds.origin.y
+                } else {
+                    bounds.origin.y + bounds.size.height - point.y
+                },
+            )
+        }
+    }
+
+    pub(super) fn scale(&self) -> f64 {
+        self.metrics().scale
+    }
+
+    // These construct autoreleased NSEvents and copy them through the same
+    // decoder as the interactive probe. They never post or dispatch input.
+    pub(super) fn key_input(
+        &self,
+        code: u16,
+        kind: usize,
+        repeat: bool,
+        modifiers: usize,
+        window: isize,
+    ) -> Option<Input> {
+        unsafe { key_input(self, code, kind, repeat, modifiers, window) }
+    }
+
+    pub(super) fn pointer_input(
+        &self,
+        position: Point,
+        kind: usize,
+        modifiers: usize,
+        window: isize,
+    ) -> Option<Input> {
+        unsafe { pointer_input(self, position, kind, modifiers, window) }
     }
 }
 impl Drop for Window<'_> {
@@ -203,10 +256,9 @@ struct Metrics {
     scale: f64,
 }
 
-// Native key codes and window-base points only. No key-to-text conversion,
-// IME/session ownership, routing, or stable portable input API is claimed.
-#[derive(Debug, PartialEq)]
-enum Input {
+// Owned snapshots only: no native pointer, key-to-text conversion or session.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Input {
     Key {
         code: u16,
         down: bool,
@@ -216,6 +268,13 @@ enum Input {
     Pointer {
         position: Point,
         down: bool,
+        modifiers: usize,
+    },
+    Motion {
+        position: Point,
+        modifiers: usize,
+    },
+    Modifiers {
         modifiers: usize,
     },
 }
@@ -236,13 +295,28 @@ unsafe fn snapshot(event: Id, window: isize) -> Option<Input> {
             down: kind == 1,
             modifiers: send0(event, c"modifierFlags"),
         }),
+        5 | 6 => Some(Input::Motion {
+            position: send0(event, c"locationInWindow"),
+            modifiers: send0(event, c"modifierFlags"),
+        }),
+        12 => Some(Input::Modifiers {
+            modifiers: send0(event, c"modifierFlags"),
+        }),
         _ => None,
     }
 }
 
 // Deterministic native-object checks: exercise the exact ingress decoder,
 // including repeat/up, modifiers, foreign-window rejection and point ABI.
-unsafe fn check_input(window: &Window<'_>) {
+unsafe fn key_input(
+    window: &Window<'_>,
+    code: u16,
+    kind: usize,
+    repeat: bool,
+    modifiers: usize,
+    event_window: isize,
+) -> Option<Input> {
+    assert!(matches!(kind, 10..=12));
     let string: Id = send1(class(c"NSString"), c"stringWithUTF8String:", c"a".as_ptr());
     assert!(!string.is_null());
     let key: unsafe extern "C" fn(
@@ -259,25 +333,24 @@ unsafe fn check_input(window: &Window<'_>) {
         Bool,
         u16,
     ) -> Id = std::mem::transmute(objc_msgSend as *const ());
-    for (kind, repeat) in [(10, false), (10, true), (11, false)] {
-        let event = key(
+    let event = key(
             class(c"NSEvent"),
             sel_registerName(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:".as_ptr()),
-            kind, Point::default(), 1 << 20, 0.0, window.number(), ptr::null_mut(),
-            string, string, objc_bool(repeat), 0,
+            kind, Point::default(), modifiers, 0.0, event_window, ptr::null_mut(),
+            string, string, objc_bool(repeat), code,
         );
-        assert!(!event.is_null());
-        assert_eq!(
-            snapshot(event, window.number()),
-            Some(Input::Key {
-                code: 0,
-                down: kind == 10,
-                repeat,
-                modifiers: 1 << 20,
-            })
-        );
-        assert_eq!(snapshot(event, window.number() + 1), None);
-    }
+    assert!(!event.is_null());
+    snapshot(event, window.number())
+}
+
+unsafe fn pointer_input(
+    window: &Window<'_>,
+    position: Point,
+    kind: usize,
+    modifiers: usize,
+    event_window: isize,
+) -> Option<Input> {
+    assert!(matches!(kind, 1 | 2 | 5 | 6));
     let mouse: unsafe extern "C" fn(
         Id,
         Sel,
@@ -291,16 +364,35 @@ unsafe fn check_input(window: &Window<'_>) {
         isize,
         f32,
     ) -> Id = std::mem::transmute(objc_msgSend as *const ());
+    let event = mouse(
+        class(c"NSEvent"),
+        sel_registerName(c"mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:".as_ptr()),
+        kind, position, modifiers, 0.0, event_window, ptr::null_mut(), 1, 1, 0.5,
+    );
+    assert!(!event.is_null());
+    snapshot(event, window.number())
+}
+
+unsafe fn check_input(window: &Window<'_>) {
+    for (kind, repeat) in [(10, false), (10, true), (11, false)] {
+        assert_eq!(
+            window.key_input(0, kind, repeat, 1 << 20, window.number()),
+            Some(Input::Key {
+                code: 0,
+                down: kind == 10,
+                repeat,
+                modifiers: 1 << 20,
+            })
+        );
+        assert_eq!(
+            window.key_input(0, kind, repeat, 1 << 20, window.number() + 1),
+            None
+        );
+    }
     for kind in [1, 2] {
         let position = Point { x: 12.5, y: 31.25 };
-        let event = mouse(
-            class(c"NSEvent"),
-            sel_registerName(c"mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:".as_ptr()),
-            kind, position, 1 << 17, 0.0, window.number(), ptr::null_mut(), 1, 1, 0.5,
-        );
-        assert!(!event.is_null());
         assert_eq!(
-            snapshot(event, window.number()),
+            window.pointer_input(position, kind, 1 << 17, window.number()),
             Some(Input::Pointer {
                 position,
                 down: kind == 1,
@@ -308,10 +400,19 @@ unsafe fn check_input(window: &Window<'_>) {
             })
         );
     }
+    assert_eq!(
+        window.logical_position(Point { x: 12.5, y: 31.25 }),
+        (12.5, window.metrics().bounds.size.height - 31.25)
+    );
+    assert!(window.scale() > 0.0);
     assert_eq!(snapshot(ptr::null_mut(), window.number()), None);
 }
 
 pub(super) fn run(interactive: bool) {
+    run_with_input(interactive, |_| {});
+}
+
+pub(super) fn run_with_input(interactive: bool, mut check: impl FnMut(&Window<'_>)) {
     let main = MainThread::acquire();
     let _pool = Pool::new(&main);
     unsafe {
@@ -351,6 +452,7 @@ pub(super) fn run(interactive: bool) {
                 println!("window_probe metrics: {metrics:?}");
             }
             check_input(&window);
+            check(&window);
         }
         if interactive {
             let window = Window::new(&main);

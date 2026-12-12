@@ -1,0 +1,19 @@
+SDK 26.2: 22 selected signatures per architecture.
+New/reused input getters checked against handwritten call signatures:
+aarch64 ViewPoint: (Point, Id) -> Point via objc_msgSend
+aarch64 ViewFlipped: () -> bool via objc_msgSend
+aarch64 EventModifiers: () -> usize via objc_msgSend
+aarch64 EventRepeat: () -> bool via objc_msgSend
+aarch64 EventType: () -> usize via objc_msgSend
+aarch64 EventWindow: () -> isize via objc_msgSend
+x86_64 ViewPoint: (Point, Id) -> Point via objc_msgSend
+x86_64 ViewFlipped: () -> i8 via objc_msgSend
+x86_64 EventModifiers: () -> usize via objc_msgSend
+x86_64 EventRepeat: () -> i8 via objc_msgSend
+x86_64 EventType: () -> usize via objc_msgSend
+x86_64 EventWindow: () -> isize via objc_msgSend
+Original 16 selectors independently checked by tests/check_sdk.py on both targets.
+Rectangle returns retain arm64 ordinary / x86_64 explicit stret dispatch.
+Repeated generated metadata/bindings are byte-identical; aliases compile with warnings denied on both targets.
+Handwritten shared window module also compiles independently with std only on both targets.
+Generated aliases are audit artifacts only; runtime FFI remains handwritten.

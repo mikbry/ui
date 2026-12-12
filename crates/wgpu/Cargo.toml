@@ -145,3 +145,9 @@ path = "tests/macos_embedded_titlebar.rs"
 name = "macos_vibrancy"
 harness = false
 path = "tests/macos_vibrancy.rs"
+
+# Owned hidden-window input/router proof; AppKit must run on process main.
+[[test]]
+name = "macos_appkit_input_probe"
+harness = false
+path = "tests/macos_appkit_input_probe.rs"
