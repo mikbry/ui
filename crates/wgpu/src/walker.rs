@@ -305,7 +305,8 @@ pub struct WalkOptions<'a> {
     /// `slug_font_id_bold` field-for-field.
     pub slug_font_id_medium: Option<FontId>,
     /// Blink-timer phase (#351) for the currently-[`AppTree::focused_text_field`]
-    /// — `render_text_field` paints a caret only while this is `true`.
+    /// — `render_text_field` paints a caret while this is `true` or
+    /// reduced motion is enabled.
     /// Unrelated to `focused` itself: a field's input chrome stays steady
     /// (fill/stroke/placeholder) regardless of blink phase, only the caret
     /// bar it draws through [`crate::components::text_field_editable`]
@@ -325,8 +326,8 @@ pub struct WalkOptions<'a> {
     /// no interpolation. `1.0` is the correct default for every caller
     /// that has no fade timer of its own (every test,
     /// `examples/atoms-on-wgpu`, headless `walk_app_tree` callers) — it
-    /// reproduces the pre-#457 instant-snap-to-focused behavior rather
-    /// than freezing a field permanently mid-fade.
+    /// reproduces the pre-#457 instant-snap-to-focused behavior.
+    /// Reduced motion also paints the fully focused state.
     pub focus_ring_fade_delta: f32,
     /// Live scroll offset per `ScrollArea` node (#328) — see
     /// [`WgpuRenderCtx::scroll_offsets`]'s doc comment. The common case
@@ -4439,6 +4440,12 @@ fn render_text_field(
 ) {
     let theme = ctx.theme;
     let focused = !field.disabled && tree.focused_text_field() == Some(node.id);
+    let reduced_motion = mikui_runtime::reduced_motion();
+    let focus_ring_fade_delta = if reduced_motion {
+        1.0
+    } else {
+        ctx.focus_ring_fade_delta
+    };
     let style = resolve_text_field_style(
         theme,
         TextFieldStyleInput {
@@ -4449,17 +4456,19 @@ fn render_text_field(
             viewport_width: ctx.viewport_width,
             blend_space: ctx.blend_space,
             backdrop: ctx.current_background,
-            focus_ring_fade_delta: ctx.focus_ring_fade_delta,
+            focus_ring_fade_delta,
         },
     );
 
     let committed;
     let (state, show_caret) = if let Some(preedit) = preedit.filter(|_| focused) {
+        // Composition visibility says whether the IME supplies a caret.
         (preedit.state, preedit.show_caret)
     } else {
         committed =
             crate::text_edit::TextEditState::from_parts(&field.value, field.caret, field.anchor);
-        (&committed, focused && ctx.caret_visible)
+        // Committed text keeps its caret steady under reduced motion.
+        (&committed, focused && (reduced_motion || ctx.caret_visible))
     };
     let text_rect = crate::components::text_field_editable(
         ctx.scene,
@@ -4486,7 +4495,7 @@ fn render_text_field(
     // replacing it outright — `destructive`'s default `0.92` would
     // otherwise be silently discarded, the same convention `render_button`
     // already uses for its own ring via `FOCUS_RING_HALO_ALPHA`. Further
-    // scaled by `ctx.focus_ring_fade_delta` so the halo fades in alongside
+    // scaled by `focus_ring_fade_delta` so the halo fades in alongside
     // the border-color switch (#457) rather than snapping in a step the
     // border itself doesn't.
     if focused {
@@ -4504,7 +4513,7 @@ fn render_text_field(
             style.corner_radius,
             ring_color
                 .multiply_alpha(ring_alpha)
-                .multiply_alpha(ctx.focus_ring_fade_delta),
+                .multiply_alpha(focus_ring_fade_delta),
         );
     }
 
@@ -10349,6 +10358,91 @@ mod tests {
             "the second (capability-off) cached walk must match a fresh \
              uncached walk under the same options, not a stale layered one"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn text_field_preedit_caret_and_reduced_motion_after_preedit() {
+        // The preference is process-wide; isolate it from parallel blink tests.
+        const CHILD: &str = "MIKUI_TEST_PREEDIT_REDUCED_MOTION";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "walker::tests::text_field_preedit_caret_and_reduced_motion_after_preedit",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+
+        let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
+        let field = core.tree().get(core.tree().root()).unwrap().children[0];
+        core.tree_mut().focus_text_field(field);
+        let mut preedit = crate::text_edit::TextEditState::from_parts("hi", 2, None);
+        preedit.set_composing("に", Some(3));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let mut cache = WalkCache::new();
+        let mut paint = |composition: Option<bool>, caret_visible| {
+            let options = WalkOptions {
+                viewport: Size::new(320.0, 200.0),
+                theme: WgpuTheme::default(),
+                text_system: &text_system,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &HashMap::new(),
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
+            };
+            walk_app_tree_cached_with_preedit(
+                core.tree(),
+                &registry,
+                &options,
+                &mut cache,
+                false,
+                composition.map(|show_caret| PreeditPaint {
+                    node: field,
+                    state: &preedit,
+                    show_caret,
+                }),
+            )
+            .unwrap()
+            .0
+            .scene
+            .primitives
+        };
+        let quads = |primitives: &[Primitive]| {
+            primitives
+                .iter()
+                .filter(|p| matches!(p, Primitive::Quad(_)))
+                .count()
+        };
+        for reduced_motion in [false, true] {
+            mikui_runtime::set_reduced_motion(reduced_motion);
+            let hidden = paint(Some(false), false);
+            let visible = paint(Some(true), false);
+            assert_eq!(quads(&visible), quads(&hidden) + 1);
+            assert_eq!(paint(Some(false), true), hidden);
+            assert_eq!(paint(Some(true), true), visible);
+
+            // End preedit while still focused, reusing the same walk cache.
+            let committed_off = paint(None, false);
+            let committed_on = paint(None, true);
+            assert_eq!(
+                quads(&committed_off),
+                quads(&committed_on) - usize::from(!reduced_motion),
+            );
+        }
     }
 
     /// #312: `NodeKind::TextField` paints the same input chrome + value
