@@ -324,7 +324,7 @@ impl SfntFace {
                 glyf,
             }
         } else {
-            OutlineSource::Cff(cff::CffSource::parse(&bytes, index, units_per_em)?)
+            OutlineSource::Cff(cff::CffSource::parse(&bytes, index)?)
         };
         let family_name = find(b"name").and_then(|name| Self::read_family_name(&bytes, name).ok());
         let (weight_class, italic) = find(b"OS/2")

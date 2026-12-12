@@ -6,12 +6,13 @@ use skrifa::charmap::MappingIndex;
 use skrifa::raw::ps::cff::charset::CustomCharset;
 use skrifa::raw::ps::cff::dict::{self, Entry};
 use skrifa::raw::ps::cff::fd_select::FdSelect;
-use skrifa::raw::ps::cff::v1::{Cff, Index};
+use skrifa::raw::ps::cff::index::Index;
+use skrifa::raw::ps::cff::v1::Cff;
 use skrifa::raw::ps::cff::CffFontRef;
 use skrifa::raw::ps::cs::{CommandSink, NopFilterSink};
 use skrifa::raw::ps::transform::Transform;
 use skrifa::raw::types::{Fixed, GlyphId, Tag};
-use skrifa::raw::FontRead;
+use skrifa::raw::{FontData, FontRead};
 use skrifa::FontRef;
 
 use super::{bounds_of, SfntError};
@@ -21,20 +22,16 @@ use crate::outline::{GlyphOutline, OutlineCommand};
 pub(super) struct CffSource {
     index: u32,
     mapping: MappingIndex,
+    glyph_count: u32,
     fd_select: Result<(), SfntError>,
 }
 
 impl CffSource {
-    pub(super) fn parse(data: &[u8], index: u32, units_per_em: u16) -> Result<Self, SfntError> {
+    pub(super) fn parse(data: &[u8], index: u32) -> Result<Self, SfntError> {
         let font =
             FontRef::from_index(data, index).map_err(|_| SfntError::Malformed("CFF face"))?;
-        let cff = Self::outlines(&font, units_per_em)?;
-        // Keep FDSelect errors on the outline path, like charstring errors.
-        let fd_select = if cff.is_cid() {
-            validate_cid_fd_select(&cff)
-        } else {
-            Ok(())
-        };
+        let cff = Cff::read(cff_data(&font)?).map_err(|_| MALFORMED_CFF_TABLE)?;
+        let (glyph_count, fd_select) = inspect_cff(&cff)?;
         let mapping = MappingIndex::new(&font);
         if !mapping.charmap(&font).has_map() {
             return Err(SfntError::UnsupportedCmap);
@@ -42,16 +39,9 @@ impl CffSource {
         Ok(Self {
             index,
             mapping,
+            glyph_count,
             fd_select,
         })
-    }
-
-    fn outlines<'a>(font: &FontRef<'a>, units_per_em: u16) -> Result<CffFontRef<'a>, SfntError> {
-        let data = font
-            .table_data(Tag::new(b"CFF "))
-            .ok_or(SfntError::Malformed("CFF table"))?;
-        CffFontRef::new_cff(data.as_bytes(), 0, Some(i32::from(units_per_em)))
-            .map_err(|_| SfntError::Malformed("CFF table"))
     }
 
     pub(super) fn glyph_index(&self, data: &[u8], ch: char) -> Option<u16> {
@@ -65,14 +55,19 @@ impl CffSource {
         units_per_em: u16,
         glyph_id: u16,
     ) -> Result<GlyphOutline, SfntError> {
-        let font =
-            FontRef::from_index(data, self.index).map_err(|_| SfntError::Malformed("CFF face"))?;
-        let cff = Self::outlines(&font, units_per_em)?;
-        let glyph_id = GlyphId::new(u32::from(glyph_id));
-        if glyph_id.to_u32() >= cff.num_glyphs() {
+        if u32::from(glyph_id) >= self.glyph_count {
             return Err(SfntError::Malformed("CFF glyph"));
         }
+        // The source and this lookup share the same immutable font bytes.
+        // The constructor reads FDSelect from the CFF suffix, so only call it
+        // after checking the result of the section-bounded validation.
         self.fd_select.clone()?;
+        let font =
+            FontRef::from_index(data, self.index).map_err(|_| SfntError::Malformed("CFF face"))?;
+        let data = cff_data(&font)?.as_bytes();
+        let cff = CffFontRef::new_cff(data, 0, Some(i32::from(units_per_em)))
+            .map_err(|_| MALFORMED_CFF_TABLE)?;
+        let glyph_id = GlyphId::new(u32::from(glyph_id));
         let subfont_index = cff.subfont_index(glyph_id).ok_or(MALFORMED_FD_SELECT)?;
         let subfont = cff
             .subfont(subfont_index, &[])
@@ -96,29 +91,72 @@ impl CffSource {
     }
 }
 
+const MALFORMED_CFF_TABLE: SfntError = SfntError::Malformed("CFF table");
 const MALFORMED_FD_SELECT: SfntError = SfntError::Malformed("CFF FDSelect");
 
-fn validate_cid_fd_select(cff: &CffFontRef<'_>) -> Result<(), SfntError> {
-    // Skrifa falls back to subfont 0 if its FDSelect parser rejects the table.
-    // Its parser receives the whole CFF suffix, so bound FDSelect before reading it.
-    let data = cff.data();
-    let cff_table = Cff::read(data.into()).map_err(|_| MALFORMED_FD_SELECT)?;
-    let top_dicts = cff_table.top_dicts();
-    let top_dict = top_dicts.get(0).map_err(|_| MALFORMED_FD_SELECT)?;
+fn cff_data<'a>(font: &FontRef<'a>) -> Result<FontData<'a>, SfntError> {
+    font.table_data(Tag::new(b"CFF "))
+        .ok_or(MALFORMED_CFF_TABLE)
+}
+
+fn inspect_cff(cff: &Cff<'_>) -> Result<(u32, Result<(), SfntError>), SfntError> {
+    let data = cff.offset_data();
+    let top_dict = cff.top_dicts().get(0).map_err(|_| MALFORMED_CFF_TABLE)?;
     let (mut selector, mut charstrings, mut fd_array, mut charset, mut private) =
         (None, None, None, None, None);
+    let mut has_ros = false;
+    let mut conflicting_selectors = false;
+    let read_index = |offset| Index::new(data.split_off(offset)?.as_bytes(), false).ok();
+    // Match the outline reader's eager table checks without reading FDSelect.
     for entry in dict::entries(top_dict, None).flatten() {
         match entry {
-            Entry::FdSelectOffset(offset) => selector = Some(offset),
-            Entry::CharstringsOffset(offset) => charstrings = Some(offset),
-            Entry::FdArrayOffset(offset) => fd_array = Some(offset),
+            Entry::Ros { .. } => has_ros = true,
+            Entry::FdSelectOffset(offset) => {
+                conflicting_selectors |= selector.replace(offset).is_some_and(|old| old != offset);
+            }
+            Entry::CharstringsOffset(offset) => {
+                charstrings = read_index(offset).map(|index| (offset, index));
+            }
+            Entry::FdArrayOffset(offset) => {
+                fd_array = read_index(offset).map(|index| (offset, index));
+            }
             Entry::Charset(offset) => charset = Some(offset),
-            Entry::PrivateDictRange(range) => private = Some(range),
+            Entry::PrivateDictRange(range) => {
+                data.as_bytes()
+                    .get(range.clone())
+                    .ok_or(MALFORMED_CFF_TABLE)?;
+                private = Some(range);
+            }
             _ => {}
         }
     }
+    let charstrings = charstrings.ok_or(MALFORMED_CFF_TABLE)?;
+    if has_ros && fd_array.is_none() {
+        return Err(MALFORMED_CFF_TABLE);
+    }
 
-    let start = selector.ok_or(MALFORMED_FD_SELECT)?;
+    // Keep FDSelect errors on the outline path. The dependency reads each
+    // offset it encounters, even if a later entry replaces it or there is
+    // no FDArray. Require an unambiguous selector for CID fonts only.
+    let fd_select = match (selector, fd_array) {
+        (None, None) => Ok(()),
+        (Some(start), Some(fd_array)) if !conflicting_selectors => {
+            validate_cid_fd_select(cff, start, &charstrings, &fd_array, charset, private)
+        }
+        _ => Err(MALFORMED_FD_SELECT),
+    };
+    Ok((charstrings.1.count(), fd_select))
+}
+
+fn validate_cid_fd_select(
+    cff: &Cff<'_>,
+    start: usize,
+    (charstrings_start, charstrings): &(usize, Index<'_>),
+    (fd_array_start, font_dicts): &(usize, Index<'_>),
+    charset: Option<usize>,
+    private: Option<Range<usize>>,
+) -> Result<(), SfntError> {
+    let data = cff.offset_data().as_bytes();
     let mut end = data.len();
     // Structures can be stored in different orders. Reject a selector that
     // starts inside one, and stop at the nearest structure after it.
@@ -133,27 +171,26 @@ fn validate_cid_fd_select(cff: &CffFontRef<'_>) -> Result<(), SfntError> {
         Ok(())
     };
 
-    let mut prefix_end = cff_table.header().trailing_data_byte_range().start;
+    let mut prefix_end = cff.header().trailing_data_byte_range().start;
     for index in [
-        cff_table.names(),
-        top_dicts,
-        cff_table.strings(),
-        cff_table.global_subrs(),
+        cff.names(),
+        cff.top_dicts(),
+        cff.strings(),
+        cff.global_subrs(),
     ] {
-        prefix_end = index_extent(data, prefix_end, &index)?.end;
+        prefix_end = index_extent(data, prefix_end, &index.into())?.end;
     }
     bound(0..prefix_end)?;
 
-    let (charstrings, _) = cff_index(data, charstrings.ok_or(MALFORMED_FD_SELECT)?)?;
-    let (fd_array, font_dicts) = cff_index(data, fd_array.ok_or(MALFORMED_FD_SELECT)?)?;
-    bound(charstrings)?;
-    bound(fd_array)?;
+    bound(index_extent(data, *charstrings_start, charstrings)?)?;
+    bound(index_extent(data, *fd_array_start, font_dicts)?)?;
+    let glyph_count = charstrings.count();
     if let Some(offset) = charset.filter(|&offset| offset > 2) {
-        bound(charset_extent(data, offset, cff.num_glyphs())?)?;
+        bound(charset_extent(data, offset, glyph_count)?)?;
     }
     for id in 0..font_dicts.count() {
         let font_dict = font_dicts
-            .get(usize::from(id))
+            .get(id as usize)
             .map_err(|_| MALFORMED_FD_SELECT)?;
         if let Some(range) = dict::entries(font_dict, None)
             .flatten()
@@ -177,7 +214,9 @@ fn validate_cid_fd_select(cff: &CffFontRef<'_>) -> Result<(), SfntError> {
                     .start
                     .checked_add(relative)
                     .ok_or(MALFORMED_FD_SELECT)?;
-                bound(cff_index(data, offset)?.0)?;
+                let suffix = data.get(offset..).ok_or(MALFORMED_FD_SELECT)?;
+                let subrs = Index::new(suffix, false).map_err(|_| MALFORMED_FD_SELECT)?;
+                bound(index_extent(data, offset, &subrs)?)?;
             }
         }
     }
@@ -186,20 +225,16 @@ fn validate_cid_fd_select(cff: &CffFontRef<'_>) -> Result<(), SfntError> {
     }
 
     let selector = data.get(start..end).ok_or(MALFORMED_FD_SELECT)?;
-    validate_fd_select(selector, cff.num_glyphs(), cff.num_subfonts())
-}
-
-fn cff_index(data: &[u8], start: usize) -> Result<(Range<usize>, Index<'_>), SfntError> {
-    let suffix = data.get(start..).ok_or(MALFORMED_FD_SELECT)?;
-    let index = Index::read(suffix.into()).map_err(|_| MALFORMED_FD_SELECT)?;
-    Ok((index_extent(data, start, &index)?, index))
+    validate_fd_select(selector, glyph_count, font_dicts.count())
 }
 
 fn index_extent(data: &[u8], start: usize, index: &Index<'_>) -> Result<Range<usize>, SfntError> {
-    if let Some(last) = usize::from(index.count()).checked_sub(1) {
+    let size = if let Some(last) = (index.count() as usize).checked_sub(1) {
         index.get(last).map_err(|_| MALFORMED_FD_SELECT)?;
-    }
-    let size = index.size_in_bytes().map_err(|_| MALFORMED_FD_SELECT)?;
+        index.size_in_bytes().map_err(|_| MALFORMED_FD_SELECT)?
+    } else {
+        2 // An empty CFF1 INDEX stores only the count.
+    };
     let end = start.checked_add(size).ok_or(MALFORMED_FD_SELECT)?;
     data.get(start..end).ok_or(MALFORMED_FD_SELECT)?;
     Ok(start..end)
@@ -240,13 +275,13 @@ fn charset_range_size(
     Ok(size)
 }
 
-fn validate_fd_select(data: &[u8], glyph_count: u32, subfont_count: u16) -> Result<(), SfntError> {
+fn validate_fd_select(data: &[u8], glyph_count: u32, subfont_count: u32) -> Result<(), SfntError> {
     let fd_select = FdSelect::read(data.into()).map_err(|_| MALFORMED_FD_SELECT)?;
     let valid = match fd_select {
         FdSelect::Format0(table) => table
             .fds()
             .get(..glyph_count as usize)
-            .is_some_and(|fds| fds.iter().all(|&fd| u16::from(fd) < subfont_count)),
+            .is_some_and(|fds| fds.iter().all(|&fd| u32::from(fd) < subfont_count)),
         FdSelect::Format3(table) => {
             let ranges = table.ranges();
             // Each range ends where the next begins, or at the sentinel.
@@ -256,7 +291,7 @@ fn validate_fd_select(data: &[u8], glyph_count: u32, subfont_count: u16) -> Resu
                     .windows(2)
                     .all(|pair| pair[0].first() < pair[1].first())
                 && ranges.iter().all(|range| {
-                    u32::from(range.first()) < glyph_count && u16::from(range.fd()) < subfont_count
+                    u32::from(range.first()) < glyph_count && u32::from(range.fd()) < subfont_count
                 })
         }
         FdSelect::Format4(_) => false, // Format 4 is defined for CFF2.
@@ -355,7 +390,70 @@ impl CommandSink for QuadraticPen {
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_fd_select, MALFORMED_FD_SELECT};
+    use super::*;
+
+    #[test]
+    fn fd_select_is_bounded_before_it_is_read() {
+        // A two-glyph CID font with one font dict and a three-byte selector.
+        // All offsets fit the single-byte DICT operand encoding (offset + 139).
+        let mut data = [
+            1, 0, 4, 4, // Header
+            0, 0, // Name INDEX
+            0, 1, 1, 1, 9, // Top DICT INDEX header
+            165, 17, // CharStrings at byte 26
+            173, 12, 36, // FDArray at byte 34
+            162, 12, 37, // FDSelect at byte 23
+            0, 0, 0, 0, // String and Global Subr INDEXes
+            0, 0, 0, // FDSelect
+            0, 2, 1, 1, 2, 3, 14, 14, // CharStrings INDEX
+            0, 1, 1, 1, 1, // FDArray INDEX
+        ];
+        let inspect = |data: &[u8]| inspect_cff(&Cff::read(data.into()).unwrap());
+        assert_eq!(inspect(&data), Ok((2, Ok(()))));
+
+        let mut duplicate = data.to_vec();
+        duplicate.splice(16..16, [165, 12, 37]);
+        for index in [10, 11, 13, 19] {
+            duplicate[index] += 3;
+        }
+        assert_eq!(inspect(&duplicate), Ok((2, Ok(()))));
+        duplicate[16] -= 1; // The earlier selector now points into Global Subrs.
+        assert_eq!(inspect(&duplicate), Ok((2, Err(MALFORMED_FD_SELECT))));
+
+        for offset in [22, 24, 26, 34, 39] {
+            data[16] = offset + 139;
+            // At 24 a suffix read could use the high byte of the CharStrings
+            // count as the second selector. At 26 and 34 the format byte
+            // itself would come from the next INDEX.
+            assert_eq!(
+                inspect(&data),
+                Ok((2, Err(MALFORMED_FD_SELECT))),
+                "offset {offset}"
+            );
+        }
+        data[14] = 37; // A second FDSelect in place of FDArray.
+        data[16] = 162;
+        assert_eq!(inspect(&data), Ok((2, Err(MALFORMED_FD_SELECT))));
+        data[11] = 39 + 139;
+        assert_eq!(inspect(&data), Err(MALFORMED_CFF_TABLE));
+    }
+
+    #[test]
+    fn fd_select_error_precedes_outline_construction() {
+        let mut data =
+            include_bytes!("../../tests/fixtures/cff/MikuiCIDFixture-Regular.otf").to_vec();
+        data[0x0d15] = 1; // Unsupported FDSelect format.
+        let source = CffSource::parse(&data, 0).unwrap();
+        assert!(source.glyph_index(&data, '𠀋').is_some());
+
+        // Give lookup bytes that cannot construct a face. Its cached CFF
+        // diagnostics must come from the preflight, before any reconstruction.
+        assert_eq!(source.glyph_outline(&[], 1000, 0), Err(MALFORMED_FD_SELECT));
+        assert_eq!(
+            source.glyph_outline(&[], 1000, u16::MAX),
+            Err(SfntError::Malformed("CFF glyph"))
+        );
+    }
 
     #[test]
     fn fd_select_rejects_unsupported_format() {
