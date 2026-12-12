@@ -1588,6 +1588,57 @@ pub fn table_column_widths(
     resolve_table_column_widths(tree, measure, viewport_width, &plan, budget)
 }
 
+/// Resolves the `Table` at `table_id`'s own outer box width — the step
+/// [`table_column_widths`]'s own doc says its caller must already have
+/// done before calling it, and the step `mkui-console`'s round-8 fix
+/// (#274 review round 9) skipped, passing its ambient terminal budget
+/// straight through as if it were already this value. A `w-20` table on
+/// an 80-column terminal negotiated its columns against the full 80
+/// columns instead of 20, because nothing upstream of
+/// `table_column_widths` ever consulted the table's own `w-*` class.
+///
+/// `offered` is however much outer space an ancestor is offering this
+/// table, the same number a real flex container would shrink/grow a
+/// child's basis against — `Some` when the caller knows one (every
+/// width-aware caller does), `None` for a caller with no notion of
+/// outer space at all (`mkui-console`'s legacy, width-unaware
+/// [`crate` consumer calling through `walk_tree`], degrading to this
+/// table's own intrinsic/shrink-to-fit width instead). Unlike
+/// [`table_column_widths`]'s own `force_width: true` contract, `Some`
+/// here still honors the table's own explicit `w-*` class — clamped to
+/// `offered` so a wider-than-available explicit width still degrades
+/// sensibly rather than overflowing whatever physical budget `offered`
+/// represents (issue #274's AC #3).
+///
+/// Returns `0.0` if `table_id` doesn't name a live `Table` node.
+pub fn table_outer_width(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    table_id: NodeId,
+    offered: Option<f32>,
+) -> f32 {
+    let Some(node) = tree.get(table_id) else {
+        return 0.0;
+    };
+    if !matches!(node.kind, NodeKind::Table(_)) {
+        return 0.0;
+    }
+    match offered {
+        None => table_natural_width(tree, measure, viewport_width, node),
+        Some(offered) => {
+            let style = &node.resolved;
+            let mut width = explicit_width_px(style)
+                .map(|w| w.min(offered))
+                .unwrap_or_else(|| offered.max(0.0));
+            if let Some(max) = max_width_px(style) {
+                width = width.min(max);
+            }
+            width
+        }
+    }
+}
+
 /// The column widths [`layout_table`] would settle on, given `budget`
 /// pixels to distribute (already the table's own content width *minus*
 /// `plan`'s aggregated section/row padding — the caller's job, since

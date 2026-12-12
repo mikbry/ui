@@ -1219,6 +1219,22 @@ fn push_table_lines(
         rows: Vec<Vec<String>>,
     }
 
+    // #274 review round 9: `walk_tree`'s legacy, width-unaware callers
+    // degrade `term_width` to `usize::MAX` (see this module's doc on
+    // `walk_tree` itself) — a real sentinel for "no terminal width is
+    // known," not a real pixel budget. Using it as one anyway (as this
+    // function used to) handed F1's grow distribution an effectively
+    // infinite budget for any `flex-1` cell to fill; converting that
+    // back to columns and summing two or more of them overflowed `usize`
+    // and panicked. `viewport_width_px` only ever needs to be *some*
+    // finite, plausible value here — it drives breakpoint (`hidden md:*`)
+    // and viewport-relative width-class resolution below, not a real
+    // render budget — so an unknown terminal width falls back to a
+    // conservative assumed one (80 columns, this crate's own
+    // documentation's and tests' usual example terminal) instead of
+    // `term_width` itself.
+    const FALLBACK_TERM_WIDTH_COLUMNS: f32 = 80.0;
+    let has_known_width = term_width != usize::MAX;
     // #274 review round 8: `mikui_layout::table_column_widths` (below)
     // only ever negotiates *visible* columns — a `hidden`/responsive
     // `sm:hidden`/`md:table-cell` section/row/cell, resolved against
@@ -1237,7 +1253,11 @@ fn push_table_lines(
     // everything else in this function uses) is usually well below a
     // typical `sm`/`md` breakpoint's own pixel threshold — an 80-column
     // terminal is 640px here, narrower than most.
-    let viewport_width_px = term_width as f32 * crate::measure::COLUMN_PX;
+    let viewport_width_px = if has_known_width {
+        term_width as f32 * crate::measure::COLUMN_PX
+    } else {
+        FALLBACK_TERM_WIDTH_COLUMNS * crate::measure::COLUMN_PX
+    };
     let is_visible = |id: NodeId| {
         tree.get(id)
             .is_some_and(|n| !n.resolved.at_viewport(viewport_width_px).hidden)
@@ -1309,12 +1329,34 @@ fn push_table_lines(
     // separator's own space.
     let available_columns = term_width.saturating_sub(total_sep_width);
     let available_px = available_columns as f32 * crate::measure::COLUMN_PX;
+    // #274 review round 9: `table_column_widths` expects `available_width`
+    // to already be this table's own *resolved* outer box width — the
+    // same way an ancestor flex container would have decided it for any
+    // other child, honoring the table's own `w-*`/`max-w-*` class first.
+    // This function used to hand it `available_px` (the terminal's own
+    // ambient budget after reserving separator space) directly, which is
+    // only correct for a `Table` with no explicit width class of its own;
+    // a `w-20` table on an 80-column terminal negotiated its columns
+    // against the full 80 columns instead of 20. `table_outer_width`
+    // resolves the table's own box width first — against `available_px`
+    // when a real terminal width is known, or this table's own intrinsic
+    // (shrink-to-fit) width when it isn't (`walk_tree`'s degraded path;
+    // see this function's own `has_known_width`/`FALLBACK_TERM_WIDTH_
+    // COLUMNS` doc above) — so a `flex-1` cell there grows to fill its
+    // own content-sized box, never an unconstrained one.
+    let box_width = mikui_layout::table_outer_width(
+        tree,
+        &crate::measure::ConsoleMeasure,
+        viewport_width_px,
+        table_id,
+        has_known_width.then_some(available_px),
+    );
     let plan_widths = mikui_layout::table_column_widths(
         tree,
         &crate::measure::ConsoleMeasure,
         viewport_width_px,
         table_id,
-        available_px,
+        box_width,
     );
     // #274 review round 8 adversarial follow-up: an earlier version of
     // this fix took the max of F1's own result against `cell_display_
@@ -2895,6 +2937,144 @@ mod tests {
             "a Table must still render through the four-argument entry \
              point, layout={layout:?}"
         );
+    }
+
+    #[test]
+    fn walk_tree_renders_two_flex_1_cells_without_overflowing_given_no_term_width() {
+        // #274 review round 9: `walk_tree`'s legacy, width-unaware path
+        // degrades `term_width` to `usize::MAX` and used to hand that
+        // straight through to F1 as the table's own available width —
+        // two `flex-1` cells then each grew to fill roughly half of an
+        // effectively infinite budget, and converting those astronomical
+        // pixel widths back to terminal columns and summing them
+        // overflowed a `usize` and panicked (confirmed by the review via
+        // a real reproduction). `push_table_lines` must instead size the
+        // table intrinsically when no real terminal width is known, so a
+        // `flex-1` cell grows only to fill its own table's content-sized
+        // box, never an unconstrained one — this must not panic, and
+        // every rendered column must stay a small, content-plausible
+        // width.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let app = Mikui::new().child(
+            Table::new().row(
+                CoreTableRow::new()
+                    .cell(TableCell::new().class("flex-1").child(Text::new("A")))
+                    .cell(TableCell::new().class("flex-1").child(Text::new("B"))),
+            ),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        let row = layout
+            .iter()
+            .find_map(|line| match line {
+                Line::TableRow(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .expect("the table must emit exactly one body row");
+        // Exact, not just "small" — each `flex-1` cell's single-char
+        // content ("A"/"B") is its own basis under intrinsic sizing (no
+        // free space to grow into, per `table_outer_width`'s `None`
+        // branch), so the row is exactly "A │ B": one column each side
+        // of the column separator, no padding to spare.
+        assert_eq!(
+            row, "A │ B",
+            "two flex-1 cells with no known terminal width must resolve \
+             to their own intrinsic content width, got: {row:?}"
+        );
+    }
+    // DEBUG_PROBE_1
+
+    #[test]
+    fn an_explicit_w_20_table_negotiates_its_columns_against_20_columns_not_the_terminal() {
+        // #274 review round 9: `push_table_lines` used to pass the
+        // terminal's own ambient budget to `mikui_layout::
+        // table_column_widths` as if it were already the table's own
+        // resolved box width, ignoring any `w-*`/`max-w-*` class on the
+        // `Table` node itself — a `w-20` table (160px = 20 columns at
+        // this crate's 8px/column scale) on an 80-column terminal
+        // negotiated its columns against the full 80 columns instead of
+        // its own 20, rendering a much wider row than the class asked
+        // for. `table_outer_width` must resolve the table's own box
+        // width (honoring `w-20`, clamped to whatever the terminal
+        // actually offers) before columns are negotiated inside it.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let app = Mikui::new().child(
+            Table::new().class("w-20").row(
+                CoreTableRow::new()
+                    .cell(TableCell::new().class("flex-1").child(Text::new("A")))
+                    .cell(TableCell::new().class("flex-1").child(Text::new("B"))),
+            ),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            80,
+        );
+
+        let row = layout
+            .iter()
+            .find_map(|line| match line {
+                Line::TableRow(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .expect("the table must emit exactly one body row");
+        // Exact, not just "fits in 20" — `w-20` (160px at this crate's
+        // 8px/column scale) negotiated down against this table's own
+        // padding/separator accounting settles on 13 rendered columns
+        // for two even `flex-1` cells (not 20, and nowhere near the
+        // terminal's 80); asserting the real string locks that
+        // accounting in instead of re-deriving it by eye.
+        assert_eq!(
+            row, "A     │ B    ",
+            "a w-20 table on an 80-column terminal must negotiate its \
+             columns against its own 20 columns, not the terminal's 80, \
+             got: {row:?}"
+        );
+        assert_eq!(display_width(row), 13);
+
+        // A too-wide explicit width (wider than the terminal itself)
+        // must still clamp to the terminal (AC #3), the same way an
+        // unconstrained column would.
+        let too_wide_app = Mikui::new().child(
+            Table::new().class("w-200").row(
+                CoreTableRow::new()
+                    .cell(TableCell::new().class("flex-1").child(Text::new("A")))
+                    .cell(TableCell::new().class("flex-1").child(Text::new("B"))),
+            ),
+        );
+        let mut too_wide_layout = Vec::new();
+        let mut too_wide_selectables = Vec::new();
+        walk_tree_with_width(
+            too_wide_app.tree(),
+            &mut too_wide_layout,
+            &mut too_wide_selectables,
+            ScrollWindow::default(),
+            80,
+        );
+        for line in &too_wide_layout {
+            if let Line::TableRow(s) = line {
+                assert!(
+                    display_width(s) <= 80,
+                    "a w-200 table on an 80-column terminal must still \
+                     clamp to 80 columns, got {s:?}"
+                );
+            }
+        }
     }
 
     #[test]

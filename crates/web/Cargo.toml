@@ -18,6 +18,10 @@ web-sys = { workspace = true, features = [
     "Document",
     "Element",
     "HtmlElement",
+    # `Element::children()`'s return type (#274 review round 9's
+    # `apply_table_plan`, which zips a Table's own section/row/cell DOM
+    # children against the tree positionally).
+    "HtmlCollection",
     "HtmlInputElement",
     "HtmlButtonElement",
     "HtmlDivElement",

@@ -206,8 +206,14 @@ const UNCONSTRAINED_HEIGHT_PX: f32 = 10_000.0;
 
 /// The pure half of #274 review round 8's Web column-sizing fix — no
 /// `web_sys`, so it compiles and is testable on a plain native target,
-/// not just `wasm32`. `render.rs`'s `NodeKind::Table` branch is the only
-/// caller; it supplies `viewport_width` from `window().inner_width()`.
+/// not just `wasm32`. `render.rs`'s `apply_table_plan` is the only
+/// caller (from both a `Table`'s initial mount and its own
+/// `ResizeObserver`); as of #274 review round 9 it supplies
+/// `viewport_width` from the table's own real parent element's
+/// `client_width`, falling back to `window().inner_width()` only when no
+/// parent exists yet (the very first, pre-attachment call) — see that
+/// function's own doc for why `window().inner_width()` alone, this
+/// function's round-8 source, isn't enough on its own.
 ///
 /// Mirrors `mikui-wgpu`'s own entry point exactly: runs the *whole* tree
 /// through `compute_layout` (picking up every ancestor's padding and

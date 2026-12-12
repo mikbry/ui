@@ -286,92 +286,52 @@ fn render_node(
                 format!("table {}", node.class.raw())
             };
             el.set_class_name(&class);
-            // #274 review round 8: "Route column width distribution for
-            // ALL backends through the shared layout engine (F1)... where
-            // the browser's native table algorithm is used on Web, make
-            // the DOM use the same computed widths (explicit col
-            // widths)". `crate::measure::table_column_pixel_widths` is the
-            // same `mikui_layout::table_column_widths` entry point
-            // `mikui-wgpu` gets from `compute_layout` directly and
-            // `mikui-console`'s `push_table_lines` calls explicitly — see
-            // that function's own doc for the design (viewport width,
-            // the table's own settled rect, `WebMeasure`'s heuristic).
-            //
-            // A `<colgroup>` of explicit-pixel `<col>`s, plus
-            // `table-layout: fixed` (set on `.table` by `styles.css`'s
-            // own recipe), is what turns these widths into the *same*
-            // widths the browser's own table-layout algorithm would
-            // otherwise compute independently — without it, `table-
-            // layout: auto`'s own algorithm treats a `<col>` width as a
-            // mere minimum and keeps negotiating from real content,
-            // exactly the "Web leaves widths to the browser's native
-            // table algorithm" finding this round exists to close.
-            //
-            // Must be inserted *before* any `TableSection` child — a
-            // `<colgroup>` is only a valid direct child of `<table>` in
-            // the position before `<thead>`/`<tbody>`/`<tfoot>`, and the
-            // browser silently drops it anywhere else.
-            //
-            // Known limitation, recorded rather than fixed this round:
-            // `table_column_pixel_widths` excludes a column whose cell
-            // resolves `hidden` at `viewport_width` (same `visible_
-            // children` rule every other F1 computation uses), but
-            // `render_node` has no `hidden` handling anywhere in this
-            // crate yet (not a `Table`-specific gap — it's crate-wide)
-            // and always emits every cell regardless. For a `hidden
-            // md:table-cell`-style *responsive* column this is actually
-            // desired (F1 and the browser's own future `@media` query
-            // agree on which breakpoint hides it), but an unconditional
-            // `hidden` cell (no breakpoint) would make the `<colgroup>`
-            // one column short of the row's real `<td>` count, shifting
-            // every later column's width one to the left. Fixing this
-            // for real means teaching `render_node` to skip a `hidden`
-            // node generally — out of this round's scope (#274 is a
-            // column-sizing fix, not a general visibility feature for
-            // this backend) and, as far as this round's own test fixtures
-            // and the showcase examples go, not exercised by any
-            // unconditionally-hidden `TableCell` today.
-            // No resize re-render exists on this path today (confirmed:
-            // nothing under `crates/web/src` calls `render_tree` more
-            // than once per mount, or wires a `resize`/`ResizeObserver`
-            // callback into it — that machinery exists only for the
-            // separate, opt-in `webgpu` `<canvas>` path in `canvas.rs`,
-            // which never calls `render_tree` at all). `render_tree` is
-            // called once, at mount, so these widths — and the real
-            // `window().inner_width()` they're computed from — are
-            // necessarily a one-time snapshot: a later window resize
-            // leaves this table's `<colgroup>` exactly where it was,
-            // which can leave it too narrow or too wide for the new
-            // viewport. Pixels (not percentages) nonetheless, per the
-            // review's own wording ("explicit col widths") — a
-            // percentage-based `<colgroup>` would resize gracefully, but
-            // would no longer be the *same* widths F1 actually computed,
-            // which is what the acceptance criterion asks every backend
-            // to agree on.
-            let viewport_width = crate::utils::window()
-                .inner_width()
-                .ok()
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .unwrap_or(FALLBACK_VIEWPORT_WIDTH_PX);
-            let widths = crate::measure::table_column_pixel_widths(tree, viewport_width, id);
-            if !widths.is_empty() {
-                let colgroup = document.create_element("colgroup")?;
-                for width in &widths {
-                    let col = document.create_element("col")?;
-                    col.dyn_ref::<web_sys::HtmlElement>()
-                        .ok_or_else(|| JsValue::from_str("col is not an HtmlElement"))?
-                        .style()
-                        .set_property("width", &format!("{width}px"))?;
-                    colgroup.append_child(&col)?;
-                }
-                el.append_child(&colgroup)?;
-            }
+            // `apply_table_plan` (below) needs the section/row/cell DOM
+            // elements to already exist — it zips the tree's own
+            // section/row/cell `NodeId`s against `el`'s live DOM children
+            // positionally, so those children must be appended first.
             for child_id in &node.children {
                 let child = render_node(tree, *child_id, document, registry, owner)?;
                 el.append_child(&child)?;
             }
+            // #274 review round 8: "Route column width distribution for
+            // ALL backends through the shared layout engine (F1)... where
+            // the browser's native table algorithm is used on Web, make
+            // the DOM use the same computed widths (explicit col
+            // widths)". #274 review round 9 found three further gaps in
+            // this round-8 fix, all closed by `apply_table_plan`: (1)
+            // `styles.css`'s `.table` rule leaves the table's own width at
+            // `100%`, so CSS2.2's fixed-table-layout algorithm (§17.5.2.1,
+            // <https://www.w3.org/TR/CSS22/tables.html#fixed-table-layout>)
+            // redistributes whatever space is left over (the table's own
+            // used width minus the `<colgroup>`'s widths) proportionally
+            // across every column — silently overriding these very widths
+            // whenever the table's box is wider than their sum (reproduced:
+            // a 400px container with 40px/80px columns kept redistributing
+            // to larger, proportional ones). `apply_table_plan` pins the
+            // table's own inline `width` to the exact sum of its columns,
+            // leaving nothing for that algorithm to redistribute. (2) a
+            // `hidden`/responsive `TableSection`/`TableRow`/`TableCell`
+            // (round 8 recorded this as a known, not-yet-exercised
+            // limitation, now a real finding) is still emitted into the
+            // DOM — `table_column_pixel_widths` excludes it from the
+            // column plan the same way every other F1 computation's
+            // `visible_children` does, which used to leave the `<colgroup>`
+            // one column short of the row's real `<td>` count, shifting
+            // every later column's width one to the left. `apply_table_
+            // plan` sets `display: none` on exactly the section/row/cell
+            // elements F1 itself excludes — a `display: none` element
+            // contributes no column to the browser's own table-layout
+            // algorithm either, so the two can't desync. (3) none of this
+            // re-ran when the table's own available width changed
+            // (`render_tree` is only ever called once, at mount, and even
+            // that one call had no notion of this table's real container
+            // at all — see `apply_table_plan`'s own doc for the adversarial
+            // follow-up that found and fixed that). [`observe_table_resize`]
+            // installs the correction mechanism: see its own doc for why
+            // it watches this table's *parent*, not the table itself.
+            apply_table_plan(tree, id, &el, document)?;
+            observe_table_resize(owner, id, &el, document);
             el
         }
         NodeKind::TableSection(s) => {
@@ -521,6 +481,250 @@ fn render_node(
         ensure_transformable_box(document, &element, &node.transform)?;
     }
     Ok(element)
+}
+
+/// `window().inner_width()`, with the same fallback [`FALLBACK_VIEWPORT_
+/// WIDTH_PX`]'s own doc explains — the one place this is computed, so a
+/// `Table`'s initial render and its later `resize`-triggered [`apply_
+/// table_plan`] call can't drift onto two different notions of "the
+/// viewport."
+fn viewport_width_px() -> f32 {
+    crate::utils::window()
+        .inner_width()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .map(|v| v as f32)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(FALLBACK_VIEWPORT_WIDTH_PX)
+}
+
+/// `el`'s direct child elements, in document order — a thin adapter over
+/// `web_sys::HtmlCollection`'s index-based access, used by [`apply_table_
+/// plan`] to zip a `Table`'s own section/row/cell DOM structure against
+/// the `AppTree` nodes that produced it.
+fn element_children(el: &Element) -> Vec<Element> {
+    let collection = el.children();
+    (0..collection.length())
+        .filter_map(|i| collection.item(i))
+        .collect()
+}
+
+/// Toggles `display: none` on `el` without disturbing any other inline
+/// style it may carry (same "append/reconcile, never replace wholesale"
+/// posture as [`merge_style`]'s own callers) — [`apply_table_plan`]'s own
+/// visibility half.
+fn set_hidden_display(el: &Element, hidden: bool) -> Result<(), JsValue> {
+    let style = el
+        .dyn_ref::<web_sys::HtmlElement>()
+        .ok_or_else(|| JsValue::from_str("table descendant is not an HtmlElement"))?
+        .style();
+    if hidden {
+        style.set_property("display", "none")
+    } else {
+        style.remove_property("display").map(|_| ())
+    }
+}
+
+/// Recomputes and reapplies `table_id`'s F1 column plan against the
+/// *current* `tree` and `table_el`'s current real available width (its
+/// parent's `client_width`, falling back to [`viewport_width_px`] only
+/// before this table has a parent at all — see the "available width"
+/// local variable's own doc, below, for why) — see the `NodeKind::Table`
+/// arm's own doc comment (above, in [`render_node`]) for why this exists
+/// and what each of its three jobs fixes (#274 review round 9). Called
+/// once, right after `table_el`'s section/row/cell children are all
+/// appended, and again from [`observe_table_resize`]'s `ResizeObserver`.
+///
+/// `table_el` must already have every section/row/cell child appended —
+/// this zips the tree's own structure against `table_el`'s live DOM
+/// children *positionally* (`element_children`), not by any `NodeId`-to-
+/// `Element` lookup, which only works because `render_node`'s own
+/// recursive construction makes the two exactly isomorphic: one DOM
+/// element per section/row/cell node, in the same order, always emitted
+/// regardless of visibility (visibility is expressed as `display: none`
+/// here, never by omitting the element) — so that correspondence survives
+/// every later call of this same function unchanged.
+fn apply_table_plan(
+    tree: &AppTree,
+    table_id: NodeId,
+    table_el: &Element,
+    document: &Document,
+) -> Result<(), JsValue> {
+    let Some(table_node) = tree.get(table_id) else {
+        return Ok(());
+    };
+    // #274 review round 9 adversarial follow-up: this round's own fix
+    // first used `window().inner_width()` here, the same as round 8's own
+    // mount-time snapshot — but that is the *browser window's* width, not
+    // this table's own real container's, and pinning the table's inline
+    // `width` to F1's column-width sum (below) turns that mismatch into a
+    // real overflow the moment a `Table` is mounted anywhere narrower
+    // than the full window (confirmed: a 400px container with two
+    // `flex-1` cells rendered the `<table>` at ~750px, not 400px) —
+    // before this round, `.table`'s own `width: 100%` happened to mask
+    // exactly this gap by letting the browser clamp the table back down
+    // to its real container regardless of what the (wrong) `<colgroup>`
+    // asked for. `table_el`'s own parent is `None` at the first call
+    // (made before this table is attached to the document at all — see
+    // the `NodeKind::Table` arm above) and has a real, attached
+    // `client_width` by the time the `ResizeObserver` installed there
+    // first fires, which is what actually corrects this: the mount-time
+    // call below still has to guess (there's no parent yet to measure),
+    // but the observer's own first notification — delivered as soon as
+    // this table is actually laid out — re-runs this with the table's
+    // real container width. Used for breakpoint (`hidden`/`md:*`)
+    // resolution too, not just sizing — a `Table` embedded in a narrow
+    // container resolving a `md:` class against the *browser window's*
+    // width instead of its own real available space would be the exact
+    // same class of bug, just for visibility instead of pixels.
+    let viewport_width = table_el
+        .parent_element()
+        .map(|parent| parent.client_width() as f32)
+        .filter(|width| *width > 0.0)
+        .unwrap_or_else(viewport_width_px);
+
+    let section_els: Vec<Element> = element_children(table_el)
+        .into_iter()
+        .filter(|el| el.tag_name().to_lowercase() != "colgroup")
+        .collect();
+    for (&section_id, section_el) in table_node.children.iter().zip(section_els.iter()) {
+        let Some(section_node) = tree.get(section_id) else {
+            continue;
+        };
+        set_hidden_display(
+            section_el,
+            section_node.resolved.at_viewport(viewport_width).hidden,
+        )?;
+        let row_els = element_children(section_el);
+        for (&row_id, row_el) in section_node.children.iter().zip(row_els.iter()) {
+            let Some(row_node) = tree.get(row_id) else {
+                continue;
+            };
+            set_hidden_display(row_el, row_node.resolved.at_viewport(viewport_width).hidden)?;
+            let cell_els = element_children(row_el);
+            for (&cell_id, cell_el) in row_node.children.iter().zip(cell_els.iter()) {
+                let Some(cell_node) = tree.get(cell_id) else {
+                    continue;
+                };
+                set_hidden_display(
+                    cell_el,
+                    cell_node.resolved.at_viewport(viewport_width).hidden,
+                )?;
+            }
+        }
+    }
+
+    // Rebuilt wholesale rather than having each `<col>`'s own width
+    // updated in place — the column *count* itself can change between
+    // calls (a responsive cell crossing its breakpoint changes how many
+    // columns `table_column_pixel_widths` reports), which an in-place
+    // update of a fixed-size `<col>` list can't express.
+    if let Some(existing) = table_el.query_selector(":scope > colgroup").ok().flatten() {
+        table_el.remove_child(&existing)?;
+    }
+    let widths = crate::measure::table_column_pixel_widths(tree, viewport_width, table_id);
+    let table_html_el = table_el
+        .dyn_ref::<web_sys::HtmlElement>()
+        .ok_or_else(|| JsValue::from_str("table element is not an HtmlElement"))?;
+    if widths.is_empty() {
+        table_html_el.style().remove_property("width").map(|_| ())?;
+    } else {
+        let colgroup = document.create_element("colgroup")?;
+        for width in &widths {
+            let col = document.create_element("col")?;
+            col.dyn_ref::<web_sys::HtmlElement>()
+                .ok_or_else(|| JsValue::from_str("col is not an HtmlElement"))?
+                .style()
+                .set_property("width", &format!("{width}px"))?;
+            colgroup.append_child(&col)?;
+        }
+        // Must be inserted *before* any `TableSection` child — a
+        // `<colgroup>` is only a valid direct child of `<table>` in the
+        // position before `<thead>`/`<tbody>`/`<tfoot>`, and the browser
+        // silently drops it anywhere else.
+        table_el.insert_before(&colgroup, table_el.first_child().as_ref())?;
+        // #274 review round 9: CSS2.2's fixed-table-layout algorithm
+        // (§17.5.2.1) redistributes any leftover width — the table's own
+        // used width (left at `.table`'s `width: 100%` otherwise) minus
+        // the sum of its columns' widths — proportionally across every
+        // column, silently overriding the very widths the `<colgroup>`
+        // above just set whenever the table's box is wider than their
+        // sum. Pinning the table's own width to that exact sum leaves
+        // nothing left over to redistribute.
+        let total_width: f32 = widths.iter().sum();
+        table_html_el
+            .style()
+            .set_property("width", &format!("{total_width}px"))?;
+    }
+    Ok(())
+}
+
+/// Installs the `ResizeObserver` that keeps `table_el`'s [`apply_table_
+/// plan`] correct as its available space changes (#274 review round 9).
+///
+/// Deliberately observes `table_el`'s *parent*, not `table_el` itself —
+/// `apply_table_plan` pins `table_el`'s own inline `width` to F1's exact
+/// column-width sum, so once that pin is in place the table's own box no
+/// longer passively tracks its container's size the way `.table`'s
+/// `width: 100%` would have; a later widening of the real container
+/// would never resize `table_el` itself, so an observer watching `table_
+/// el` would never fire again. The parent is what actually determines
+/// "how much space is on offer," which is exactly the quantity `apply_
+/// table_plan`'s own `client_width` read needs to stay current.
+///
+/// `table_el` has no parent yet the first time this runs — it is called
+/// from inside [`render_node`], before this table has been attached to
+/// the document at all (see the `NodeKind::Table` arm above) — so this
+/// starts by observing `table_el` itself instead, purely to detect *that*
+/// attachment (a detached-to-attached transition is itself a resize, of
+/// the only element available to watch at that point). Once that first
+/// notification fires, this table has a real parent, so the callback
+/// re-installs this same function — disconnecting nothing (same `leak
+/// for the page's life` posture as every other listener in this module,
+/// see `render_button`'s own "Listener ownership" doc) — which this time
+/// takes the "has a parent" branch and starts observing the real one.
+/// From then on, the parent's own later resizes (a sidebar opening, the
+/// window resizing, …) keep re-applying the plan — not a plain `resize`
+/// listener, which only ever reacts to the *window* changing size and
+/// would miss a container that shrinks for any other reason.
+///
+/// The observer's own callback setting a new `width` on `table_el` is
+/// not a resize of whatever this function is observing (the *parent*,
+/// not `table_el`) once upgraded, so this does not re-trigger itself in
+/// a loop the way observing `table_el` directly would have.
+fn observe_table_resize(
+    owner: &Rc<RefCell<AppTree>>,
+    table_id: NodeId,
+    table_el: &Element,
+    document: &Document,
+) {
+    let owner = Rc::clone(owner);
+    let table_el_for_closure = table_el.clone();
+    let document = document.clone();
+    let on_resize = Closure::wrap(Box::new(
+        move |_entries: js_sys::Array, _observer: web_sys::ResizeObserver| {
+            let tree = owner.borrow();
+            let _ = apply_table_plan(&tree, table_id, &table_el_for_closure, &document);
+            if table_el_for_closure.parent_element().is_some() {
+                observe_table_resize(&owner, table_id, &table_el_for_closure, &document);
+            }
+        },
+    )
+        as Box<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>);
+    let target: Element = table_el
+        .parent_element()
+        .unwrap_or_else(|| table_el.clone());
+    match web_sys::ResizeObserver::new(on_resize.as_ref().unchecked_ref()) {
+        Ok(observer) => observer.observe(&target),
+        // Mirrors `canvas.rs`'s own `ResizeObserver::new` call (#277): a
+        // browser old enough to lack it still gets this table's
+        // mount-time plan, just never a later correction/re-application
+        // — degrading, not failing to render at all.
+        Err(err) => web_sys::console::warn_1(
+            &format!("mikui-web: ResizeObserver unavailable for Table: {err:?}").into(),
+        ),
+    }
+    on_resize.forget();
 }
 
 /// Set the ARIA attributes [`mikui_a11y::aria_attributes_for_semantics`]
