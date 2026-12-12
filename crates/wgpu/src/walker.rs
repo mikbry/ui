@@ -4603,25 +4603,12 @@ mod tests {
         }
     }
 
-    /// #439 review round 2: the round 1 fix above gave `flex.rs`'s layout
-    /// pass (`WIDTH_RECOVERY_EPSILON_PX`) and `render_text`'s own
-    /// `content_rect` (then `TEXT_CONTENT_RECT_RECOVERY_EPSILON_PX`) *each*
-    /// their own independent slack, re-deriving the effective width at
-    /// render time instead of reusing what layout had already settled on.
-    /// The two compounded: with "Manage profile" + `px-6 border-b` in a
-    /// 154px-wide viewport (this exact repro), layout measured against
-    /// ~106.05px and reserved 2 lines, but render's independently-widened
-    /// content rect measured against ~106.10px — just enough for this real
-    /// font's metrics to fit the same content on 1 line — leaving an
-    /// unexplained blank line before the `border-b` hairline. The fix
-    /// removed the render-side epsilon entirely: `content_rect` now
-    /// recovers its width by subtracting padding back out of `rect` with
-    /// no further slack, which is guaranteed to agree with what layout
-    /// used (see `render_text`'s own comment above). This drives the real
-    /// `WgpuLeafMeasure`/`CompositeTextSystem` path (not a mock measurer)
-    /// and independently re-lays-out the same content against the
-    /// rendered `Text` primitive's own width, mirroring exactly what
-    /// `tessellate_text` does, to confirm the two line counts agree.
+    /// #439 review round 2: adding width recovery slack again at render
+    /// time let "Manage profile" fit on one line after layout had reserved
+    /// two, leaving a blank line before the `border-b` hairline. The
+    /// renderer now uses the width recorded by layout. Position the
+    /// fixture at Lato's current wrap threshold so an extra dose of slack
+    /// would still reproduce the discrepancy after kerning changes.
     #[test]
     fn a_text_leafs_layout_and_render_time_line_counts_must_agree_with_a_real_font() {
         use mikui_text::CompositeTextSystem;
@@ -4633,11 +4620,34 @@ mod tests {
             .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
             .expect("Lato registers");
 
-        let core = CoreMikui::new().child(CoreText::new("Manage profile").class("px-6 border-b"));
+        const CONTENT: &str = "Manage profile";
+        const CLASS: &str = "px-6 border-b";
+        let core = CoreMikui::new().child(CoreText::new(CONTENT).class(CLASS));
         let registry = WgpuRendererRegistry::with_defaults();
+        let theme = WgpuTheme::default();
+        let style = mikui_runtime::style::StyleClass::from_str(CLASS)
+            .parse()
+            .expect("fixture class parses");
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: Some(font_id),
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 0.0, // Only used to measure text fields.
+        };
+        let natural_width = measure
+            .measure_text(CONTENT, TextVariant::Body, &style, None)
+            .size
+            .width;
+        let (pad_x, _) = mikui_layout::leaf_padding_px(&style);
+        // After layout adds its slack, the content width is half an epsilon
+        // below the one-line threshold. A second epsilon would fit the text.
+        let viewport_width =
+            natural_width + 2.0 * pad_x - 1.5 * mikui_layout::WIDTH_RECOVERY_EPSILON_PX;
         let options = WalkOptions {
-            viewport: Size::new(154.0, 600.0),
-            theme: WgpuTheme::default(),
+            viewport: Size::new(viewport_width, 600.0),
+            theme,
             text_system: &text_system,
             slug_font_id: Some(font_id),
             slug_font_id_bold: None,
