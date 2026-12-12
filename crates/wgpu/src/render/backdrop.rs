@@ -70,6 +70,10 @@ use crate::types::{Affine2, Backdrop, CornerRadii, Point, Rect, Size};
 /// `backdrop.wgsl`'s `TAPS` constant exactly (`2*TAPS+1` taps per axis).
 const TAPS: f32 = 4.0;
 
+#[cfg(all(test, feature = "gpu-tests"))]
+#[path = "host_glass_probe.rs"]
+mod host_glass_probe;
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct BlurParams {
@@ -129,6 +133,9 @@ pub struct BackdropCompositeTarget<'a> {
 /// Real backdrop-blur GPU resources (#187). See the module docs.
 #[derive(Debug)]
 pub struct BackdropBlur {
+    // Test-only pass timestamps: no production API or dispatch change.
+    #[cfg(all(test, feature = "gpu-tests"))]
+    timing_queries: Option<wgpu::QuerySet>,
     format: wgpu::TextureFormat,
     blur_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
@@ -290,6 +297,8 @@ impl BackdropBlur {
         let scratch_view = create_scratch_view(device, format, width, height);
 
         Self {
+            #[cfg(all(test, feature = "gpu-tests"))]
+            timing_queries: None,
             format,
             blur_pipeline,
             composite_pipeline,
@@ -415,7 +424,16 @@ impl BackdropBlur {
                     },
                 })],
                 depth_stencil_attachment: None,
+                #[cfg(not(all(test, feature = "gpu-tests")))]
                 timestamp_writes: None,
+                #[cfg(all(test, feature = "gpu-tests"))]
+                timestamp_writes: self.timing_queries.as_ref().map(|query_set| {
+                    wgpu::RenderPassTimestampWrites {
+                        query_set,
+                        beginning_of_pass_write_index: Some(0),
+                        end_of_pass_write_index: None,
+                    }
+                }),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -489,7 +507,16 @@ impl BackdropBlur {
                     },
                 })],
                 depth_stencil_attachment: None,
+                #[cfg(not(all(test, feature = "gpu-tests")))]
                 timestamp_writes: None,
+                #[cfg(all(test, feature = "gpu-tests"))]
+                timestamp_writes: self.timing_queries.as_ref().map(|query_set| {
+                    wgpu::RenderPassTimestampWrites {
+                        query_set,
+                        beginning_of_pass_write_index: None,
+                        end_of_pass_write_index: Some(1),
+                    }
+                }),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
