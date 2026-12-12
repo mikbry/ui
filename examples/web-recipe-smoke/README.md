@@ -1,5 +1,57 @@
 # Public web recipe browser smoke
 
+## Phone viewport prerequisite probe (#180)
+
+Audit: `.github/workflows/ci.yml` runs `wasm32` compilation,
+`wasm32-browser-tests` in Chrome, and `shadcn-parity-browser` checks. The
+parity capture and computed-style scripts use 1280px and 500px desktop
+windows; `capture.mjs` explicitly defers CDP mobile metrics because Chrome
+clamps ordinary window widths. `crates/web/webdriver.json` sets sandbox
+flags only. Container-width checks and mocked `innerWidth` tests do not
+establish a phone viewport or touch dispatch. There was no
+`setDeviceMetricsOverride`, `setTouchEmulationEnabled`, or
+`dispatchTouchEvent` runner in these fixtures when this probe was added.
+
+The independent `mobile.html` uses the existing Rust recipe unchanged.
+It adds a viewport meta tag and consumer-owned layout/target sizing.
+It deliberately tests the DOM backend first, without changing shared
+widgets, existing parity fixtures, dependencies, or any CI lane.
+
+```sh
+wasm-pack build examples/web-recipe-smoke --target web --dev --no-opt --out-dir ../../target/mobile-probe-pkg --locked
+node examples/web-recipe-smoke/check-mobile.mjs
+```
+
+Use Node 22+ and Chrome/Chromium (`CHROME_BIN` overrides the executable).
+The runner serves only the fixture and its WASM package over loopback.
+CDP sets mobile metrics at 320×568/DPR 2, 390×844/DPR 3, and
+844×390/DPR 3 **before navigation**. These are explicit generic viewport
+profiles, not named-device or mobile OS simulations. Each starts in a fresh
+browser profile. Assertions verify actual CSS/visual viewport dimensions,
+DPR, initial scale, touch capability, coarse pointer, no horizontal overflow,
+visible ≥44 CSS-pixel controls, and an exposed enabled hit region ≥44px wide.
+Browser-dispatched touch taps must leave the disabled callback silent and
+invoke the existing Rust enabled callback exactly once, with trusted touch,
+pointer and click events. A missing-viewport-meta negative control must
+produce the wrong CSS viewport width. Reports include browser version,
+measured metrics, rectangles and events; screenshots and JSON go under
+`target/mobile-probe/`. A failing assertion exits nonzero.
+
+Any passing run supplies Chromium desktop emulation evidence only. It does **not** close
+#180: physical iPhone Safari/WebGPU and mid-range Android Chrome runs,
+the representative menu → interaction → end flow, canvas touch/drag/stick
+input, and platform virtual keyboard usability remain unverified. Target
+sizing here proves this consumer recipe, not all default widget sizes.
+Landscape is a fresh load, not a live rotation test. Existing WebGPU CI
+coverage remains separate from this DOM prerequisite.
+
+Local validation (2026-12-12): all three emulated phone profiles passed in
+Chrome, including trusted touch delivery through the Rust callback. The
+missing-viewport negative control detected the incorrect CSS viewport.
+JavaScript syntax, Rust formatting, WASM compilation and binding generation
+also passed.
+
+
 ## Isolated Aspect Ratio case (#583)
 
 `aspect-ratio.html` mounts the shared `AspectRatio` through the public web
