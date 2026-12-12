@@ -1,0 +1,1011 @@
+{
+  "base": "9f032a71bf7042758ca07d72f9c2d1cc42524a9d",
+  "date": "2026-12-13",
+  "host": {
+    "os": "macOS 15.7.3 (24G419)",
+    "sdk": "26.2",
+    "gpu": "Apple M4 Max / Metal",
+    "rust": "1.100.1",
+    "window_backing_scale_observed": 1.0,
+    "native_view_capture_pixels": [
+      320,
+      192
+    ]
+  },
+  "settings": {
+    "locked": true,
+    "offline": true,
+    "jobs": 2,
+    "debug_info": 0,
+    "incremental": false,
+    "sequential_scoped_cache": true
+  },
+  "focused": [
+    {
+      "label": "host",
+      "exit": 0,
+      "seconds": 0.01
+    },
+    {
+      "label": "rust",
+      "exit": 0,
+      "seconds": 0.01
+    },
+    {
+      "label": "rosetta",
+      "exit": 0,
+      "seconds": 0.01
+    },
+    {
+      "label": "x86_64-rust",
+      "exit": 0,
+      "seconds": 0.01
+    },
+    {
+      "label": "sdk",
+      "exit": 0,
+      "seconds": 1.19
+    },
+    {
+      "label": "callback-abi",
+      "exit": 0,
+      "seconds": 0.02
+    },
+    {
+      "label": "arm64-debug",
+      "exit": 0,
+      "seconds": 7.48
+    },
+    {
+      "label": "arm64-release",
+      "exit": 0,
+      "seconds": 6.86
+    },
+    {
+      "label": "arm64-clippy",
+      "exit": 0,
+      "seconds": 0.35
+    },
+    {
+      "label": "x86_64-debug",
+      "exit": 0,
+      "seconds": 9.46
+    },
+    {
+      "label": "x86_64-release",
+      "exit": 0,
+      "seconds": 7.85
+    },
+    {
+      "label": "x86_64-clippy",
+      "exit": 0,
+      "seconds": 0.49
+    },
+    {
+      "label": "bitmap",
+      "exit": 0,
+      "seconds": 4.59
+    },
+    {
+      "label": "bitmap-clippy",
+      "exit": 0,
+      "seconds": 0.2
+    },
+    {
+      "label": "fmt",
+      "exit": 0,
+      "seconds": 1.79
+    },
+    {
+      "label": "diff",
+      "exit": 0,
+      "seconds": 0.02
+    }
+  ],
+  "workspace": [
+    {
+      "label": "fmt",
+      "exit": 0,
+      "seconds": 1.83
+    },
+    {
+      "label": "workspace-test",
+      "exit": 0,
+      "seconds": 110.01
+    },
+    {
+      "label": "workspace-doc-test",
+      "exit": 0,
+      "seconds": 3.88
+    },
+    {
+      "label": "workspace-build",
+      "exit": 0,
+      "seconds": 5.46
+    },
+    {
+      "label": "workspace-release",
+      "exit": 0,
+      "seconds": 64.84
+    },
+    {
+      "label": "workspace-clippy",
+      "exit": 0,
+      "seconds": 20.13,
+      "initial_exit": 101,
+      "rerun": "post/workspace-clippy-rerun.log"
+    },
+    {
+      "label": "workspace-rustdoc",
+      "exit": 0,
+      "seconds": 6.42
+    },
+    {
+      "label": "console-showcase-test",
+      "exit": 0,
+      "seconds": 6.4
+    },
+    {
+      "label": "console-showcase-build",
+      "exit": 0,
+      "seconds": 0.27
+    },
+    {
+      "label": "console-showcase-build-release",
+      "exit": 0,
+      "seconds": 15.73
+    },
+    {
+      "label": "console-showcase-clippy",
+      "exit": 0,
+      "seconds": 3.53
+    },
+    {
+      "label": "web-showcase-test",
+      "exit": 0,
+      "seconds": 4.09
+    },
+    {
+      "label": "web-showcase-build",
+      "exit": 0,
+      "seconds": 0.26
+    },
+    {
+      "label": "web-showcase-build-release",
+      "exit": 0,
+      "seconds": 6.07
+    },
+    {
+      "label": "web-showcase-clippy",
+      "exit": 0,
+      "seconds": 3.43
+    },
+    {
+      "label": "native-showcase-test",
+      "exit": 0,
+      "seconds": 10.14
+    },
+    {
+      "label": "native-showcase-build",
+      "exit": 0,
+      "seconds": 0.55
+    },
+    {
+      "label": "native-showcase-build-release",
+      "exit": 0,
+      "seconds": 20.05
+    },
+    {
+      "label": "native-showcase-clippy",
+      "exit": 0,
+      "seconds": 6.49
+    },
+    {
+      "label": "mikui-py-test",
+      "exit": 0,
+      "seconds": 12.54
+    },
+    {
+      "label": "mikui-py-build",
+      "exit": 0,
+      "seconds": 0.22
+    },
+    {
+      "label": "mikui-py-build-release",
+      "exit": 0,
+      "seconds": 21.67
+    },
+    {
+      "label": "mikui-py-clippy",
+      "exit": 0,
+      "seconds": 4.69
+    },
+    {
+      "label": "wgpu-no-default-test",
+      "exit": 0,
+      "seconds": 35.57
+    },
+    {
+      "label": "wgpu-no-default-clippy",
+      "exit": 0,
+      "seconds": 0.66
+    },
+    {
+      "label": "native-no-slug-test",
+      "exit": 0,
+      "seconds": 2.47
+    },
+    {
+      "label": "native-no-slug-clippy",
+      "exit": 0,
+      "seconds": 1.21
+    },
+    {
+      "label": "mikui-core-all-test",
+      "exit": 0,
+      "seconds": 4.18
+    },
+    {
+      "label": "mikui-core-all-clippy",
+      "exit": 0,
+      "seconds": 1.5
+    },
+    {
+      "label": "mikui-runtime-all-test",
+      "exit": 0,
+      "seconds": 4.08
+    },
+    {
+      "label": "mikui-runtime-all-clippy",
+      "exit": 0,
+      "seconds": 0.9
+    },
+    {
+      "label": "mikui-text-all-test",
+      "exit": 0,
+      "seconds": 6.9
+    },
+    {
+      "label": "mikui-text-all-clippy",
+      "exit": 0,
+      "seconds": 0.75
+    },
+    {
+      "label": "mikui-web-all-test",
+      "exit": 0,
+      "seconds": 11.33
+    },
+    {
+      "label": "mikui-web-all-clippy",
+      "exit": 0,
+      "seconds": 1.42
+    },
+    {
+      "label": "mikui-console-all-test",
+      "exit": 0,
+      "seconds": 4.96
+    },
+    {
+      "label": "mikui-console-all-clippy",
+      "exit": 0,
+      "seconds": 0.79
+    },
+    {
+      "label": "mikui-vector2d-all-test",
+      "exit": 0,
+      "seconds": 1.82
+    },
+    {
+      "label": "mikui-vector2d-all-clippy",
+      "exit": 0,
+      "seconds": 0.39
+    },
+    {
+      "label": "mikui-vector2d-wgpu-all-test",
+      "exit": 0,
+      "seconds": 1.09
+    },
+    {
+      "label": "mikui-vector2d-wgpu-all-clippy",
+      "exit": 0,
+      "seconds": 0.57
+    },
+    {
+      "label": "atoms-on-wgpu-bitmap-test",
+      "exit": 0,
+      "seconds": 1.46
+    },
+    {
+      "label": "atoms-on-wgpu-bitmap-clippy",
+      "exit": 0,
+      "seconds": 0.44
+    },
+    {
+      "label": "text-bitmap-test",
+      "exit": 0,
+      "seconds": 0.39
+    },
+    {
+      "label": "text-bitmap-clippy",
+      "exit": 0,
+      "seconds": 0.2
+    },
+    {
+      "label": "vector-showcase-bitmap-test",
+      "exit": 0,
+      "seconds": 0.6
+    },
+    {
+      "label": "vector-showcase-bitmap-clippy",
+      "exit": 0,
+      "seconds": 0.28
+    },
+    {
+      "label": "host-embed-wgpu-bitmap-test",
+      "exit": 0,
+      "seconds": 1.36
+    },
+    {
+      "label": "host-embed-wgpu-bitmap-clippy",
+      "exit": 0,
+      "seconds": 0.48
+    },
+    {
+      "label": "atoms-on-wgpu-slug-test",
+      "exit": 0,
+      "seconds": 2.58
+    },
+    {
+      "label": "atoms-on-wgpu-slug-clippy",
+      "exit": 0,
+      "seconds": 1.17
+    },
+    {
+      "label": "text-slug-test",
+      "exit": 0,
+      "seconds": 0.53
+    },
+    {
+      "label": "text-slug-clippy",
+      "exit": 0,
+      "seconds": 0.24
+    },
+    {
+      "label": "vector-showcase-slug-test",
+      "exit": 0,
+      "seconds": 0.76
+    },
+    {
+      "label": "vector-showcase-slug-clippy",
+      "exit": 0,
+      "seconds": 0.28
+    },
+    {
+      "label": "mikui-c-console-test",
+      "exit": 0,
+      "seconds": 5.39
+    },
+    {
+      "label": "mikui-c-console-clippy",
+      "exit": 0,
+      "seconds": 3.66
+    },
+    {
+      "label": "mikui-c-web-test",
+      "exit": 0,
+      "seconds": 1.93
+    },
+    {
+      "label": "mikui-c-web-clippy",
+      "exit": 0,
+      "seconds": 1.15
+    },
+    {
+      "label": "mikui-web-test",
+      "exit": 0,
+      "seconds": 2.23
+    },
+    {
+      "label": "mikui-web-clippy",
+      "exit": 0,
+      "seconds": 0.71
+    },
+    {
+      "label": "mikui-console-test",
+      "exit": 0,
+      "seconds": 1.74
+    },
+    {
+      "label": "mikui-console-clippy",
+      "exit": 0,
+      "seconds": 0.3
+    },
+    {
+      "label": "mikui-wgpu-test",
+      "exit": 0,
+      "seconds": 2.16
+    },
+    {
+      "label": "mikui-wgpu-clippy",
+      "exit": 0,
+      "seconds": 0.48
+    },
+    {
+      "label": "mikui-wgpu-slug-test",
+      "exit": 0,
+      "seconds": 1.76
+    },
+    {
+      "label": "mikui-wgpu-slug-clippy",
+      "exit": 0,
+      "seconds": 0.37
+    },
+    {
+      "label": "mikui-None-test",
+      "exit": 0,
+      "seconds": 1.3
+    },
+    {
+      "label": "mikui-None-clippy",
+      "exit": 0,
+      "seconds": 0.27
+    },
+    {
+      "label": "wgpu-all-compile",
+      "exit": 0,
+      "seconds": 8.87
+    },
+    {
+      "label": "wgpu-all-clippy",
+      "exit": 101,
+      "seconds": 3.65
+    },
+    {
+      "label": "python-parity",
+      "exit": 0,
+      "seconds": 3.71
+    },
+    {
+      "label": "workspace-final-test",
+      "exit": 0,
+      "seconds": 31.34
+    },
+    {
+      "label": "workspace-final-build",
+      "exit": 0,
+      "seconds": 0.47
+    },
+    {
+      "label": "final-fmt",
+      "exit": 0,
+      "seconds": 1.89
+    },
+    {
+      "label": "final-diff",
+      "exit": 0,
+      "seconds": 0.02
+    }
+  ],
+  "summed_libtest_results": {
+    "workspace-test": {
+      "passed": 3396,
+      "failed": 0,
+      "ignored": 5
+    },
+    "workspace-final-test": {
+      "passed": 3396,
+      "failed": 0,
+      "ignored": 5
+    },
+    "workspace-doc-test": {
+      "passed": 11,
+      "failed": 0,
+      "ignored": 8
+    }
+  },
+  "gpu_clippy_baseline": {
+    "equal": true,
+    "command": "cargo clippy --offline --locked -p mikui-wgpu --all-features --all-targets --message-format=json -- -D warnings",
+    "diagnostics": [
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact_mut` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/app_contrast_tests.rs",
+            "line": 185
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact_mut` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/app_plain_font_tests.rs",
+            "line": 341
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact_mut` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/capture.rs",
+            "line": 375
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact_mut` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/capture.rs",
+            "line": 375
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/app_contrast_tests.rs",
+            "line": 273
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/app_contrast_tests.rs",
+            "line": 274
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/app_plain_font_tests.rs",
+            "line": 397
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/app_plain_font_tests.rs",
+            "line": 398
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/app_plain_font_tests.rs",
+            "line": 423
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/embedded.rs",
+            "line": 1732
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/embedded.rs",
+            "line": 3547
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/embedded.rs",
+            "line": 3548
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/embedded.rs",
+            "line": 3549
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/embedded.rs",
+            "line": 3550
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/offscreen.rs",
+            "line": 504
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/offscreen.rs",
+            "line": 532
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/offscreen.rs",
+            "line": 642
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/offscreen.rs",
+            "line": 669
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/sfnt_slug_gpu.rs",
+            "line": 242
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/sfnt_slug_gpu.rs",
+            "line": 246
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/slug_gpu.rs",
+            "line": 324
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/slug_gpu.rs",
+            "line": 325
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+            "line": 208
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+            "line": 209
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+            "line": 241
+          }
+        ]
+      },
+      {
+        "code": "clippy::chunks_exact_to_as_chunks",
+        "message": "using `chunks_exact` with a constant chunk size",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+            "line": 245
+          }
+        ]
+      },
+      {
+        "code": "dead_code",
+        "message": "function `build_image_pipeline` is never used",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/image.rs",
+            "line": 211
+          }
+        ]
+      },
+      {
+        "code": "dead_code",
+        "message": "function `build_shadow_pipeline` is never used",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/shadow.rs",
+            "line": 286
+          }
+        ]
+      },
+      {
+        "code": "dead_code",
+        "message": "function `build_ui_pipeline` is never used",
+        "spans": [
+          {
+            "file": "crates/wgpu/src/render/mod.rs",
+            "line": 3454
+          }
+        ]
+      }
+    ]
+  },
+  "additional_checks": [
+    {
+      "label": "workspace-clippy-rerun",
+      "exit": 0,
+      "seconds": 1.07
+    },
+    {
+      "label": "intel-repeat-1",
+      "exit": 0,
+      "seconds": 7.01
+    },
+    {
+      "label": "intel-repeat-2",
+      "exit": 0,
+      "seconds": 7.02
+    },
+    {
+      "label": "intel-repeat-3",
+      "exit": 0,
+      "seconds": 7.12
+    },
+    {
+      "label": "scope",
+      "exit": 0,
+      "seconds": 0.01
+    },
+    {
+      "label": "final-fmt",
+      "exit": 0,
+      "seconds": 1.92
+    },
+    {
+      "label": "final-diff",
+      "exit": 0,
+      "seconds": 0.02
+    }
+  ],
+  "exploratory_rosetta_sigsegv": {
+    "reproduced_in_final_checks": false,
+    "cause": "not established",
+    "log_sha256": "fdc69cafc89a58cb1d0dbf5694420a12f911d242855bd2be3b40ce080d8df968"
+  },
+  "sources_sha256": {
+    "crates/wgpu/src/walker.rs": "81071b0ecbd979f8e4f18b2bc7ffd00aae1221f057437d56415dd049fc0e159b",
+    "crates/wgpu/tests/macos_a11y_host.rs": "1bd8458c551725a10f5eb9dca58d8da4885599badda086d8cc1c74e959d1ec13",
+    "crates/wgpu/tests/a11y_host/proof.rs": "faf88011c23ee1367c2ba2d4e67f4b1bb62fcd102024fbd03eb412ce5ebe810e",
+    "crates/wgpu/tests/walker_snapshot.rs": "39e96994ee653b4f7fd850cee950dd1cb4d82d5447944c2fca7256a7bfecd545",
+    "crates/wgpu/tests/walker_frames.rs": "a1b96cff3efd67e9cfcc22825549f00df1fcea980b2efd91b13de37b073a0085",
+    "crates/wgpu/src/walker/frames.rs": "82faea7a1866d154972bcce7f4bee2c491de958c963993a6dcb1a1a7d38d4814",
+    "crates/wgpu/tests/a11y_host/geometry.rs": "e65c37206eefe1e1cf2643bc125e8861a3d6f6a78c8e32b6d30d7ec745ef25e6",
+    "crates/wgpu/tests/a11y_host/frames.rs": "d49170bee0cdd315a5820a411fe49ae4dfe9282ce240c3be60c8f2b24b7594bc",
+    "crates/a11y/tests/appkit_node/ffi.rs": "994d92523edf9a30c3a0bc5518b625e2a486333834dacc2df425542113ed08b2",
+    "crates/a11y/tests/appkit_node/proof.rs": "98c3cbb06668bde71a41a1377270e013315bea0a86ff7e124dd6c748015d99ea",
+    "crates/a11y/tests/appkit_node/audit.py": "f19aab545e1b4736e15a43fb02f68f7314b9c424835becc7bd7db56f7aa2edc6",
+    "docs/reports/native-a11y-605/host-validate.py": "1a0d52f4dd8a27f454780bf5c510b92249c3b2cd5914616ab3b11da5e96c8b09",
+    "Cargo.lock": "8113dc0c6a2ac941edacf3fb7749569e53f874de8763ce979e346c4326ce77b0"
+  },
+  "pixels_sha256": {
+    "focused-final/pixels/arm64-debug/frame-flipped-false-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/arm64-debug/frame-flipped-false-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/arm64-debug/frame-flipped-false-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/arm64-debug/frame-flipped-false-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/arm64-debug/frame-flipped-false-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/arm64-debug/frame-flipped-false-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/arm64-debug/frame-flipped-true-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/arm64-debug/frame-flipped-true-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/arm64-debug/frame-flipped-true-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/arm64-debug/frame-flipped-true-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/arm64-debug/frame-flipped-true-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/arm64-debug/frame-flipped-true-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/arm64-debug/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/arm64-debug/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "focused-final/pixels/arm64-debug/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/arm64-debug/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "focused-final/pixels/arm64-debug/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/arm64-debug/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "focused-final/pixels/arm64-release/frame-flipped-false-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/arm64-release/frame-flipped-false-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/arm64-release/frame-flipped-false-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/arm64-release/frame-flipped-false-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/arm64-release/frame-flipped-false-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/arm64-release/frame-flipped-false-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/arm64-release/frame-flipped-true-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/arm64-release/frame-flipped-true-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/arm64-release/frame-flipped-true-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/arm64-release/frame-flipped-true-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/arm64-release/frame-flipped-true-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/arm64-release/frame-flipped-true-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/arm64-release/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/arm64-release/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "focused-final/pixels/arm64-release/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/arm64-release/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "focused-final/pixels/arm64-release/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/arm64-release/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "focused-final/pixels/bitmap/frame-flipped-false-ui-1-pixels-320x192.png": "5462c22a24d256c147f4dee6c73cec8173357cb1316402c8b4a736842ee90d8f",
+    "focused-final/pixels/bitmap/frame-flipped-false-ui-1-pixels-400x240.png": "c0022f6b2a862f8f359a9878a3ece91c23c04dd6723690a9c465b4e321998d26",
+    "focused-final/pixels/bitmap/frame-flipped-false-ui-1-pixels-800x480.png": "996d25629069a0291adfef82b2a025a6283770d1269790b9795f810d15947a85",
+    "focused-final/pixels/bitmap/frame-flipped-false-ui-2-pixels-320x192.png": "5462c22a24d256c147f4dee6c73cec8173357cb1316402c8b4a736842ee90d8f",
+    "focused-final/pixels/bitmap/frame-flipped-false-ui-2-pixels-400x240.png": "c0022f6b2a862f8f359a9878a3ece91c23c04dd6723690a9c465b4e321998d26",
+    "focused-final/pixels/bitmap/frame-flipped-false-ui-2-pixels-800x480.png": "996d25629069a0291adfef82b2a025a6283770d1269790b9795f810d15947a85",
+    "focused-final/pixels/bitmap/frame-flipped-true-ui-1-pixels-320x192.png": "5462c22a24d256c147f4dee6c73cec8173357cb1316402c8b4a736842ee90d8f",
+    "focused-final/pixels/bitmap/frame-flipped-true-ui-1-pixels-400x240.png": "c0022f6b2a862f8f359a9878a3ece91c23c04dd6723690a9c465b4e321998d26",
+    "focused-final/pixels/bitmap/frame-flipped-true-ui-1-pixels-800x480.png": "996d25629069a0291adfef82b2a025a6283770d1269790b9795f810d15947a85",
+    "focused-final/pixels/bitmap/frame-flipped-true-ui-2-pixels-320x192.png": "5462c22a24d256c147f4dee6c73cec8173357cb1316402c8b4a736842ee90d8f",
+    "focused-final/pixels/bitmap/frame-flipped-true-ui-2-pixels-400x240.png": "c0022f6b2a862f8f359a9878a3ece91c23c04dd6723690a9c465b4e321998d26",
+    "focused-final/pixels/bitmap/frame-flipped-true-ui-2-pixels-800x480.png": "996d25629069a0291adfef82b2a025a6283770d1269790b9795f810d15947a85",
+    "focused-final/pixels/bitmap/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/bitmap/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "focused-final/pixels/bitmap/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/bitmap/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "focused-final/pixels/bitmap/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/bitmap/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "focused-final/pixels/x86_64-debug/frame-flipped-false-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/x86_64-debug/frame-flipped-false-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/x86_64-debug/frame-flipped-false-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/x86_64-debug/frame-flipped-false-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/x86_64-debug/frame-flipped-false-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/x86_64-debug/frame-flipped-false-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/x86_64-debug/frame-flipped-true-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/x86_64-debug/frame-flipped-true-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/x86_64-debug/frame-flipped-true-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/x86_64-debug/frame-flipped-true-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/x86_64-debug/frame-flipped-true-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/x86_64-debug/frame-flipped-true-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/x86_64-debug/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/x86_64-debug/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "focused-final/pixels/x86_64-debug/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/x86_64-debug/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "focused-final/pixels/x86_64-debug/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/x86_64-debug/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "focused-final/pixels/x86_64-release/frame-flipped-false-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/x86_64-release/frame-flipped-false-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/x86_64-release/frame-flipped-false-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/x86_64-release/frame-flipped-false-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/x86_64-release/frame-flipped-false-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/x86_64-release/frame-flipped-false-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/x86_64-release/frame-flipped-true-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/x86_64-release/frame-flipped-true-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/x86_64-release/frame-flipped-true-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/x86_64-release/frame-flipped-true-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "focused-final/pixels/x86_64-release/frame-flipped-true-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "focused-final/pixels/x86_64-release/frame-flipped-true-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "focused-final/pixels/x86_64-release/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/x86_64-release/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "focused-final/pixels/x86_64-release/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/x86_64-release/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "focused-final/pixels/x86_64-release/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "focused-final/pixels/x86_64-release/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "post/intel-repeat-1-pixels/frame-flipped-false-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "post/intel-repeat-1-pixels/frame-flipped-false-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "post/intel-repeat-1-pixels/frame-flipped-false-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "post/intel-repeat-1-pixels/frame-flipped-false-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "post/intel-repeat-1-pixels/frame-flipped-false-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "post/intel-repeat-1-pixels/frame-flipped-false-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "post/intel-repeat-1-pixels/frame-flipped-true-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "post/intel-repeat-1-pixels/frame-flipped-true-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "post/intel-repeat-1-pixels/frame-flipped-true-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "post/intel-repeat-1-pixels/frame-flipped-true-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "post/intel-repeat-1-pixels/frame-flipped-true-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "post/intel-repeat-1-pixels/frame-flipped-true-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "post/intel-repeat-1-pixels/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "post/intel-repeat-1-pixels/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "post/intel-repeat-1-pixels/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "post/intel-repeat-1-pixels/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "post/intel-repeat-1-pixels/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "post/intel-repeat-1-pixels/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "post/intel-repeat-2-pixels/frame-flipped-false-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "post/intel-repeat-2-pixels/frame-flipped-false-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "post/intel-repeat-2-pixels/frame-flipped-false-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "post/intel-repeat-2-pixels/frame-flipped-false-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "post/intel-repeat-2-pixels/frame-flipped-false-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "post/intel-repeat-2-pixels/frame-flipped-false-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "post/intel-repeat-2-pixels/frame-flipped-true-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "post/intel-repeat-2-pixels/frame-flipped-true-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "post/intel-repeat-2-pixels/frame-flipped-true-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "post/intel-repeat-2-pixels/frame-flipped-true-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "post/intel-repeat-2-pixels/frame-flipped-true-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "post/intel-repeat-2-pixels/frame-flipped-true-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "post/intel-repeat-2-pixels/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "post/intel-repeat-2-pixels/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "post/intel-repeat-2-pixels/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "post/intel-repeat-2-pixels/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "post/intel-repeat-2-pixels/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "post/intel-repeat-2-pixels/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "post/intel-repeat-3-pixels/frame-flipped-false-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "post/intel-repeat-3-pixels/frame-flipped-false-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "post/intel-repeat-3-pixels/frame-flipped-false-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "post/intel-repeat-3-pixels/frame-flipped-false-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "post/intel-repeat-3-pixels/frame-flipped-false-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "post/intel-repeat-3-pixels/frame-flipped-false-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "post/intel-repeat-3-pixels/frame-flipped-true-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "post/intel-repeat-3-pixels/frame-flipped-true-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "post/intel-repeat-3-pixels/frame-flipped-true-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "post/intel-repeat-3-pixels/frame-flipped-true-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "post/intel-repeat-3-pixels/frame-flipped-true-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "post/intel-repeat-3-pixels/frame-flipped-true-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "post/intel-repeat-3-pixels/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "post/intel-repeat-3-pixels/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "post/intel-repeat-3-pixels/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "post/intel-repeat-3-pixels/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "post/intel-repeat-3-pixels/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "post/intel-repeat-3-pixels/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f"
+  },
+  "scope": {
+    "production_adapter": false,
+    "physical_at": false,
+    "physical_intel": false,
+    "commit_push_public_writes": false
+  }
+}

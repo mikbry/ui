@@ -1,5 +1,17 @@
 # Native accessibility evidence and adapter scope (#605)
 
+## Bounded macOS frame projection after #791
+
+The [same-layout frame projection and native geometry proof](../reports/native-a11y-605/frame-projection.md)
+extends the owned-element/host-ingress fixture with frozen render-space frames,
+scroll viewport clipping, bounded zero-rotation scale composition, actual
+NSView-to-window-to-screen conversion and explicit UI/backing-scale ownership.
+Typed unsupported/absent geometry retires native attachment. The native probe
+retains owner/tree/session/generation fencing and rejects stale geometry after
+window movement, resize, detachment or owner-only publication. It adds no
+production adapter and makes no physical AT claim. The earlier reports below
+retain their historical scope; #676 text input and #250 blur are unchanged.
+
 ## Bounded WGPU host ingress after #782
 
 The [native host focus/Press proof](../reports/native-a11y-605/host-ingress.md)

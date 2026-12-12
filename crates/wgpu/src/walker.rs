@@ -142,6 +142,8 @@ use crate::types::{
     NodeTransform, Point, Primitive, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
+pub mod frames;
+
 // Isolated #253 diagnostic; no production cache policy is changed by the probe.
 #[cfg(test)]
 mod cache_probe;
@@ -1778,6 +1780,8 @@ pub fn walk_app_tree(
 pub struct WalkSnapshot {
     pub layout: mikui_layout::LayoutResult,
     pub focused_node: Option<NodeId>,
+    /// Frozen, bounded render-space geometry from this same layout and walk.
+    pub frames: frames::FrameSnapshot,
 }
 
 /// Opt-in snapshot sibling of [`walk_app_tree`]. Moves out the existing
@@ -2540,6 +2544,12 @@ fn walk_app_tree_inner_with_snapshot(
 
     if let Some(snapshot) = snapshot {
         *snapshot = Some(WalkSnapshot {
+            frames: frames::FrameSnapshot::capture(
+                tree,
+                &layout_result,
+                &scroll_viewports,
+                options.viewport,
+            ),
             layout: layout_result,
             focused_node: options.focused_node,
         });

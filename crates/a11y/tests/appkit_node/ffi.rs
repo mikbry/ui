@@ -96,20 +96,37 @@ pub unsafe fn super_dealloc(object: Id) {
     call(&mut context, sel_registerName(c"dealloc".as_ptr()));
 }
 pub unsafe fn frame(object: Id) -> Rect {
+    rect0(object, c"accessibilityFrame")
+}
+pub unsafe fn rect0(object: Id, selector: &CStr) -> Rect {
     #[cfg(target_arch = "aarch64")]
     {
-        send0(object, c"accessibilityFrame")
+        send0(object, selector)
     }
     #[cfg(target_arch = "x86_64")]
     {
         let mut result = Rect::default();
         let call: unsafe extern "C" fn(*mut Rect, Id, Sel) =
             std::mem::transmute(objc_msgSend_stret as *const ());
-        call(
-            &mut result,
-            object,
-            sel_registerName(c"accessibilityFrame".as_ptr()),
-        );
+        call(&mut result, object, sel_registerName(selector.as_ptr()));
+        result
+    }
+}
+/// Fixed NSView `convertRect:toView:` signature, including Intel sret.
+pub unsafe fn view_rect(view: Id, value: Rect) -> Rect {
+    let selector = sel_registerName(c"convertRect:toView:".as_ptr());
+    #[cfg(target_arch = "aarch64")]
+    {
+        let call: unsafe extern "C" fn(Id, Sel, Rect, Id) -> Rect =
+            std::mem::transmute(objc_msgSend as *const ());
+        call(view, selector, value, std::ptr::null_mut())
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut result = Rect::default();
+        let call: unsafe extern "C" fn(*mut Rect, Id, Sel, Rect, Id) =
+            std::mem::transmute(objc_msgSend_stret as *const ());
+        call(&mut result, view, selector, value, std::ptr::null_mut());
         result
     }
 }
