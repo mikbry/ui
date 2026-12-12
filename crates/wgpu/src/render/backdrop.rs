@@ -73,7 +73,7 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use crate::tessellation::{clamp_corner_radii, rounded_rect_boundary, CORNER_ARC_SEGMENTS};
-use crate::types::{Backdrop, CornerRadii, Point, Rect, Size};
+use crate::types::{Affine2, Backdrop, CornerRadii, Point, Rect, Size};
 
 /// Half-width of the discrete Gaussian kernel on each axis — must match
 /// `backdrop.wgsl`'s `TAPS` constant exactly (`2*TAPS+1` taps per axis).
@@ -327,6 +327,7 @@ impl BackdropBlur {
     /// Blur whatever `target.source` already holds behind `backdrop.rect`
     /// and composite `backdrop.tint` over the blurred result into
     /// `target.draw_target`, clipped to `backdrop.corner_radii`.
+    /// `transform` maps the coverage geometry in logical scene coordinates.
     /// `device_pixel_ratio` is the frame's physical-pixels-per-logical-pixel
     /// ratio (ADR 0006 §"Viewport units contract") — `backdrop.blur_radius`
     /// is authored in logical px like every other geometry value in the
@@ -366,6 +367,7 @@ impl BackdropBlur {
         encoder: &mut wgpu::CommandEncoder,
         target: BackdropCompositeTarget<'_>,
         backdrop: &Backdrop,
+        transform: Option<Affine2>,
         device_pixel_ratio: f32,
         scissor: (u32, u32, u32, u32),
         clip_mask_bind_group: &wgpu::BindGroup,
@@ -440,6 +442,7 @@ impl BackdropBlur {
         // above is the only one a degenerate rect still pays.
         let vertices = composite_vertices(
             backdrop,
+            transform,
             device_pixel_ratio,
             self.width as f32,
             self.height as f32,
@@ -543,13 +546,12 @@ fn create_scratch_view(
 /// `backdrop.rect`/`corner_radii` are authored in **logical** px (ADR 0006
 /// §"Viewport units contract"), like every other geometry value in the
 /// scene, while `width`/`height` are the target's **physical**-pixel size —
-/// so the rect and radii are scaled by `device_pixel_ratio` here, before
-/// building the boundary, exactly as `tessellate_quad`'s caller scales a
-/// `Stroke` width (this function is the one geometry path in the backdrop
-/// pipeline that previously skipped that scaling, which left the panel
-/// undersized and mispositioned at any ratio other than 1x).
+/// so the rect and radii are scaled by `device_pixel_ratio` before building
+/// the boundary. The affine maps each point of that boundary and its fan
+/// center before projection and screen-space UV calculation.
 fn composite_vertices(
     backdrop: &Backdrop,
+    transform: Option<Affine2>,
     device_pixel_ratio: f32,
     width: f32,
     height: f32,
@@ -582,9 +584,20 @@ fn composite_vertices(
         rect.origin.x + rect.size.width * 0.5,
         rect.origin.y + rect.size.height * 0.5,
     );
-    let to_vertex = |p: Point| CompositeVertex {
-        position: [(p.x / width) * 2.0 - 1.0, 1.0 - (p.y / height) * 2.0, 0.0],
-        uv: [p.x / width, p.y / height],
+    // The points are already in physical pixels, so convert the affine's
+    // logical translation to physical pixels as well.
+    let transform = transform.map(|affine| Affine2 {
+        tx: affine.tx * dpr,
+        ty: affine.ty * dpr,
+        ..affine
+    });
+    let to_vertex = |point: Point| {
+        let p = transform.map_or(point, |affine| affine.apply(point));
+        let uv = [p.x / width, p.y / height];
+        CompositeVertex {
+            position: [uv[0] * 2.0 - 1.0, 1.0 - uv[1] * 2.0, 0.0],
+            uv,
+        }
     };
     let n = boundary.len();
     let mut vertices = Vec::with_capacity(n * 3);
@@ -625,7 +638,7 @@ mod tests {
             blur_radius: 24.0,
             tint: crate::types::Color::rgba(0.0, 0.0, 0.0, 0.4),
         };
-        assert!(composite_vertices(&backdrop, 1.0, 400.0, 300.0).is_empty());
+        assert!(composite_vertices(&backdrop, None, 1.0, 400.0, 300.0).is_empty());
     }
 
     #[test]
@@ -639,7 +652,7 @@ mod tests {
             blur_radius: 24.0,
             tint: crate::types::Color::rgba(0.0, 0.0, 0.0, 0.4),
         };
-        let vertices = composite_vertices(&backdrop, 1.0, 400.0, 300.0);
+        let vertices = composite_vertices(&backdrop, None, 1.0, 400.0, 300.0);
         assert!(!vertices.is_empty());
         for v in &vertices {
             assert!((-1.0..=1.0).contains(&v.position[0]));
@@ -678,8 +691,8 @@ mod tests {
             blur_radius: 24.0,
             tint: crate::types::Color::rgba(0.0, 0.0, 0.0, 0.4),
         };
-        let at_1x = composite_vertices(&backdrop, 1.0, 400.0, 300.0);
-        let at_2x = composite_vertices(&backdrop, 2.0, 800.0, 600.0);
+        let at_1x = composite_vertices(&backdrop, None, 1.0, 400.0, 300.0);
+        let at_2x = composite_vertices(&backdrop, None, 2.0, 800.0, 600.0);
         assert_eq!(at_1x.len(), at_2x.len());
         assert!(!at_1x.is_empty());
         for (a, b) in at_1x.iter().zip(at_2x.iter()) {
@@ -699,6 +712,35 @@ mod tests {
                     b.uv
                 );
             }
+        }
+    }
+
+    #[test]
+    fn transformed_composite_vertices_keep_screen_space_uvs_at_2x_dpr() {
+        let backdrop = Backdrop {
+            rect: Rect::new(Point::new(20.0, 30.0), Size::new(100.0, 60.0)),
+            corner_radii: CornerRadii::all(12.0),
+            blur_radius: 24.0,
+            tint: crate::types::Color::TRANSPARENT,
+        };
+        let transform = Affine2 {
+            tx: 80.0,
+            ty: 15.0,
+            ..Affine2::around_pivot(Point::new(0.0, 0.0), std::f32::consts::FRAC_PI_4, 2.0)
+        };
+        let local = composite_vertices(&backdrop, None, 1.0, 400.0, 300.0);
+        let transformed = composite_vertices(&backdrop, Some(transform), 2.0, 800.0, 600.0);
+        assert_eq!(local.len(), transformed.len());
+        assert!(!local.is_empty());
+        for (local, transformed) in local.iter().zip(&transformed) {
+            let x = local.uv[0] * 400.0;
+            let y = local.uv[1] * 300.0;
+            let u = (std::f32::consts::SQRT_2 * (x - y) + 80.0) * 2.0 / 800.0;
+            let v = (std::f32::consts::SQRT_2 * (x + y) + 15.0) * 2.0 / 600.0;
+            assert!((transformed.uv[0] - u).abs() < 1e-5);
+            assert!((transformed.uv[1] - v).abs() < 1e-5);
+            assert!((transformed.position[0] - (2.0 * u - 1.0)).abs() < 1e-5);
+            assert!((transformed.position[1] - (1.0 - 2.0 * v)).abs() < 1e-5);
         }
     }
 
@@ -761,7 +803,7 @@ mod tests {
             use crate::components::{glass_panel, glass_panel_with_exterior_halo};
             use crate::render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
             use crate::theme::{GlassMode, GlassStyle, WgpuTheme};
-            use crate::types::{Primitive, Quad, Scene};
+            use crate::types::{ActiveTransform, NodeTransform, Primitive, Quad, Scene};
             use mikui_text::BitmapTextSystem;
 
             let size = 128;
@@ -772,27 +814,32 @@ mod tests {
             let mut ui = EmbeddedRenderer::new(device, host.format(), EmbeddedColorSpace::Linear);
             let text = BitmapTextSystem::new();
             let theme = WgpuTheme::dark();
-            let mut style = theme.glass_panel_style();
+            let halo_style = theme.glass_panel_style();
+            let mut style = halo_style;
             let viewport = Size::new(size as f32, size as f32);
             let panel_rect = Rect::new(Point::new(40.0, 40.0), Size::new(48.0, 48.0));
             let [r, g, b, a] = theme.tokens.surface.to_linear_rgba().map(f64::from);
             type DrawPanel = fn(&mut Scene, Rect, GlassStyle, GlassMode) -> Rect;
-            let render = |ui: &mut EmbeddedRenderer, style, draw_panel: DrawPanel| {
+            let render = |ui: &mut EmbeddedRenderer,
+                          style,
+                          draw_panel: DrawPanel,
+                          stripe_x,
+                          transform: Option<NodeTransform>| {
                 host.clear(wgpu::Color { r, g, b, a });
                 let mut scene = Scene::new(viewport);
-                // A stripe behind the actual panel makes a missing blur
-                // observable even if both shadow conditions look identical.
-                scene.quad(Quad {
-                    rect: Rect::new(Point::new(48.0, 20.0), Size::new(6.0, 72.0)),
-                    fill: Color::rgba(0.35, 0.35, 0.35, 1.0),
-                    corner_radii: CornerRadii::all(0.0),
-                    stroke: None,
-                });
                 draw_panel(&mut scene, panel_rect, style, GlassMode::Blur);
                 let mut encoder = device.create_command_encoder(&Default::default());
-                let mut draw = |encoder: &mut wgpu::CommandEncoder, primitive: &Primitive| {
+                let mut draw = |encoder: &mut wgpu::CommandEncoder,
+                                primitive: &Primitive,
+                                transform: Option<NodeTransform>| {
                     let mut segment = Scene::new(viewport);
+                    if let Some(transform) = transform {
+                        segment.push_transform(transform);
+                    }
                     segment.push(primitive.clone());
+                    if transform.is_some() {
+                        segment.pop_transform();
+                    }
                     ui.render_into(
                         device,
                         host.queue(),
@@ -803,12 +850,26 @@ mod tests {
                         &text,
                     );
                 };
+                // Keep the stripe fixed in screen space behind the glass.
+                draw(
+                    &mut encoder,
+                    &Primitive::Quad(Quad {
+                        rect: Rect::new(Point::new(stripe_x, 20.0), Size::new(6.0, 72.0)),
+                        fill: Color::rgba(0.35, 0.35, 0.35, 1.0),
+                        corner_radii: CornerRadii::all(0.0),
+                        stroke: None,
+                    }),
+                    None,
+                );
                 for primitive in &scene.primitives {
-                    let backdrop = match primitive {
-                        Primitive::Backdrop(backdrop)
-                        | Primitive::BackdropWithShadow { backdrop, .. } => backdrop,
+                    let (backdrop, coverage_transform) = match primitive {
+                        Primitive::Backdrop(backdrop) => (backdrop, None),
+                        Primitive::BackdropWithShadow { backdrop, .. } => (
+                            backdrop,
+                            transform.map(|t| ActiveTransform::IDENTITY.compose_local(t).affine),
+                        ),
                         _ => {
-                            draw(&mut encoder, primitive);
+                            draw(&mut encoder, primitive, transform);
                             continue;
                         }
                     };
@@ -821,6 +882,7 @@ mod tests {
                             resolve_target: None,
                         },
                         backdrop,
+                        coverage_transform,
                         1.0,
                         (0, 0, size, size),
                         &clip_mask,
@@ -828,7 +890,7 @@ mod tests {
                             if matches!(primitive, Primitive::BackdropWithShadow { .. }) {
                                 // Embedded rendering draws the shadow from
                                 // the same primitive and skips its blur.
-                                draw(encoder, primitive);
+                                draw(encoder, primitive, transform);
                             }
                         },
                     );
@@ -837,10 +899,10 @@ mod tests {
                 host.read_rgba().unwrap()
             };
 
-            let with_halo = render(&mut ui, style, glass_panel_with_exterior_halo);
-            let with_custom_shadow = render(&mut ui, style, glass_panel);
+            let with_halo = render(&mut ui, style, glass_panel_with_exterior_halo, 48.0, None);
+            let with_custom_shadow = render(&mut ui, style, glass_panel, 48.0, None);
             style.shadow.color = Color::TRANSPARENT;
-            let without_halo = render(&mut ui, style, glass_panel_with_exterior_halo);
+            let without_halo = render(&mut ui, style, glass_panel_with_exterior_halo, 48.0, None);
             let pixel = |frame: &[u8], x, y| pixel_at(frame, size, x, y);
             assert!(
                 pixel(&without_halo, 56, 64)[0] > pixel(&without_halo, 70, 64)[0],
@@ -860,6 +922,35 @@ mod tests {
             assert!(
                 pixel(&with_custom_shadow, 70, 64)[0] > pixel(&without_halo, 70, 64)[0],
                 "the ordinary glass panel should sample its white shadow"
+            );
+
+            let scale = Some(NodeTransform {
+                pivot: Point::new(64.0, 64.0),
+                rotation: 0.0,
+                scale: 2.0,
+                opacity: 1.0,
+            });
+            let scaled_halo_style = GlassStyle {
+                tint: Color::TRANSPARENT,
+                ..halo_style
+            };
+            style.tint = Color::TRANSPARENT;
+            let draw_panel = glass_panel_with_exterior_halo;
+            let unscaled = render(&mut ui, style, draw_panel, 94.0, None);
+            let scaled_without_halo = render(&mut ui, style, draw_panel, 94.0, scale);
+            let scaled_with_halo = render(&mut ui, scaled_halo_style, draw_panel, 94.0, scale);
+            assert!(
+                pixel(&scaled_without_halo, 100, 64)[0] > pixel(&unscaled, 100, 64)[0],
+                "scaled coverage should blur the stripe into (100, 64)"
+            );
+            assert_eq!(
+                pixel(&scaled_with_halo, 100, 64),
+                pixel(&scaled_without_halo, 100, 64),
+                "the blur should cover the halo at (100, 64)"
+            );
+            assert!(
+                pixel(&scaled_with_halo, 64, 113)[0] > pixel(&scaled_without_halo, 64, 113)[0],
+                "the halo should be visible outside the scaled panel"
             );
         }
 
@@ -900,6 +991,7 @@ mod tests {
                         resolve_target: None,
                     },
                     &backdrop,
+                    None,
                     1.0,
                     (0, 0, size, size),
                     &clip_mask_bind_group,
@@ -935,6 +1027,7 @@ mod tests {
                         resolve_target: None,
                     },
                     &backdrop,
+                    None,
                     1.0,
                     (0, 0, size, size),
                     &clip_mask_bind_group,
@@ -1063,6 +1156,7 @@ mod tests {
                         resolve_target: None,
                     },
                     &backdrop,
+                    None,
                     1.0,
                     (0, 0, size, size),
                     &clip_mask_bind_group,
@@ -1144,6 +1238,7 @@ mod tests {
                     resolve_target: None,
                 },
                 &backdrop,
+                None,
                 1.0,
                 (0, 0, size, size),
                 &clip_mask_bind_group,
@@ -1278,6 +1373,7 @@ mod tests {
                     resolve_target: Some(&intermediate_view),
                 },
                 &backdrop,
+                None,
                 1.0,
                 (0, 0, size, size),
                 &clip_mask_bind_group,

@@ -84,10 +84,10 @@ use shadow::{
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tessellation::tessellate_primitives_with_scale;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::types::Backdrop;
 use crate::types::QuadAA;
 use crate::types::Rect;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::types::{Affine2, Backdrop};
 use crate::CornerRadii;
 use crate::GuiTriangle;
 #[cfg(not(target_arch = "wasm32"))]
@@ -478,7 +478,13 @@ enum LaneDraw {
         /// `draw_pass_segment` time alongside `clip`'s own scissor.
         mask_bind_group: wgpu::BindGroup,
     },
-    Backdrop(Backdrop, ActiveClip, ClipMask, Option<Box<LaneDraw>>),
+    Backdrop {
+        backdrop: Backdrop,
+        clip: ActiveClip,
+        mask: ClipMask,
+        shadow: Option<Box<LaneDraw>>,
+        transform: Option<Affine2>,
+    },
     #[cfg(feature = "slug")]
     Slug(PreparedSlug, ActiveClip, wgpu::BindGroup),
     /// One `Image` primitive's draw resources (#196): a 6-vertex quad plus
@@ -521,7 +527,7 @@ impl LaneDraw {
             | LaneDraw::Shadow { clip, .. } => *clip,
             #[cfg(feature = "slug")]
             LaneDraw::Slug(_, clip, _) => *clip,
-            LaneDraw::Backdrop(_, _, _, _) => {
+            LaneDraw::Backdrop { .. } => {
                 unreachable!("callers split `lane_draws` at every Backdrop boundary")
             }
         }
@@ -1572,16 +1578,17 @@ impl Renderer {
                     }
                     let clip = clip_stack.last().copied();
                     let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                    let active_transform = transform_stack.last();
                     for primitive in &primitives[range] {
-                        let (backdrop, shadow) = match primitive {
-                            crate::types::Primitive::Backdrop(backdrop) => (backdrop, None),
+                        let (backdrop, shadow, transform) = match primitive {
+                            crate::types::Primitive::Backdrop(backdrop) => (backdrop, None, None),
                             crate::types::Primitive::BackdropWithShadow { backdrop, shadow } => {
                                 let vertices = shadow_vertices(
                                     shadow,
                                     scene.viewport.width,
                                     scene.viewport.height,
                                     device_pixel_ratio.min(device_pixel_ratio_y),
-                                    transform_stack.last(),
+                                    active_transform,
                                 );
                                 let draw =
                                     shadow_vertex_buffer(&self.device, &vertices).map(|buffer| {
@@ -1596,11 +1603,17 @@ impl Renderer {
                                             ),
                                         })
                                     });
-                                (backdrop, draw)
+                                (backdrop, draw, active_transform.map(|t| t.affine))
                             }
                             _ => unreachable!("only backdrop primitives use the backdrop lane"),
                         };
-                        lane_draws.push(LaneDraw::Backdrop(*backdrop, clip, mask.clone(), shadow));
+                        lane_draws.push(LaneDraw::Backdrop {
+                            backdrop: *backdrop,
+                            clip,
+                            mask: mask.clone(),
+                            shadow,
+                            transform,
+                        });
                     }
                 }
                 RenderCommand::Image(_) => {
@@ -1734,7 +1747,14 @@ impl Renderer {
                 );
             };
             for (i, draw) in lane_draws.iter().enumerate() {
-                let LaneDraw::Backdrop(backdrop, clip, mask, shadow) = draw else {
+                let LaneDraw::Backdrop {
+                    backdrop,
+                    clip,
+                    mask,
+                    shadow,
+                    transform,
+                } = draw
+                else {
                     continue;
                 };
                 draw_segment(&mut encoder, &lane_draws[segment_start..i]);
@@ -1764,6 +1784,7 @@ impl Renderer {
                             resolve_target,
                         },
                         backdrop,
+                        *transform,
                         device_pixel_ratio,
                         scissor,
                         &self.clip_mask_bind_group(mask, device_pixel_ratio, device_pixel_ratio_y),
@@ -1915,7 +1936,7 @@ fn draw_pass_segment(
             LaneDraw::Slug(prepared, _, mask_bind_group) => {
                 slug_adapter.draw_clipped(&mut pass, prepared, mask_bind_group);
             }
-            LaneDraw::Backdrop(_, _, _, _) => {
+            LaneDraw::Backdrop { .. } => {
                 unreachable!("callers split `lane_draws` at every Backdrop boundary")
             }
             LaneDraw::Image {
