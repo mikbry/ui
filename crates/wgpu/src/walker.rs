@@ -55,26 +55,11 @@
 //! `mikui_layout` drives. A tree that wants an outer margin asks for one with
 //! a class, the same way it asks for any other spacing.
 //!
-//! `Custom` nodes are measured as ordinary flex leaves via
-//! [`WgpuLeafMeasure::measure_custom`]/[`WgpuLeafMeasure::is_overlay`] (the
-//! `badge`/`dot`/`tooltip` atoms in `bridge.rs::builtins` mirror their own
-//! prop defaults there), so they now participate in real flex
-//! gap/justify/align instead of the old fixed vertical stacking. One gap
-//! this leaves: `mikui_layout` always treats `Custom` as a leaf, so a
-//! renderer returning [`crate::bridge::WgpuRenderOutcome::RecurseChildren`]
-//! gets children with no entry in the `LayoutResult` at all — `walk_node`
-//! falls back to a zero-size rect at the renderer's own cursor position
-//! rather than panicking. No registered renderer (`BadgeRenderer` /
-//! `DotRenderer` / `TooltipRenderer`) returns `RecurseChildren` today, so
-//! this is a documented, currently-unexercised limitation, not a live bug;
-//! giving `mikui-layout` a real "lay out this Custom node's children" path is
-//! its own follow-up. The same gap applies to [`WgpuRenderCtx::
-//! current_background`] (#506 review round 6): a future custom renderer
-//! that paints its own opaque fill before recursing must set that field
-//! itself (it's `pub`, mutable through `ctx`) for a disabled descendant
-//! `Button` to dim correctly — `render_card`/`render_view`, the only
-//! built-in container chrome, already do this; nothing else in
-//! `NodeKind` paints a fill ahead of its own children.
+//! Custom nodes use the existing leaf sizing and overlay rules unless their
+//! renderer opts into flex layout via [`crate::WgpuRenderable::container_insets`].
+//! A renderer that returns [`WgpuRenderOutcome::RecurseChildren`] then walks
+//! descendants using their precomputed layout. A renderer that paints its own
+//! fill can set [`WgpuRenderCtx::current_background`] for its descendants.
 //!
 //! Falsifiable check: `grep -n "mikui_layout" crates/wgpu/src/walker.rs`
 //! returns a real call site in `walk_app_tree_inner` as of #287.
@@ -266,9 +251,7 @@ pub struct HitTestEntry {
 /// management) can introspect the laid-out geometry without re-running
 /// the walker.
 ///
-/// `Custom`-node renderers may push their own [`NodeLayout`] entries
-/// through [`WalkOutput::layouts`] in a future sprint; v0.6.0 records
-/// only the built-in nodes.
+/// The walker also records the border box of custom containers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NodeLayout {
     pub node: NodeId,
@@ -1153,6 +1136,82 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
     }
 }
 
+// Keep the public WgpuLeafMeasure usable with its existing struct literals.
+struct RegisteredLayoutMeasure<'a> {
+    leaf: WgpuLeafMeasure<'a>,
+    registry: &'a WgpuRendererRegistry,
+}
+
+impl LeafMeasure for RegisteredLayoutMeasure<'_> {
+    fn measure_text(
+        &self,
+        content: &str,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.leaf
+            .measure_text(content, variant, style, max_width_px)
+    }
+
+    fn measure_button(
+        &self,
+        label: &str,
+        variant: ButtonVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.leaf
+            .measure_button(label, variant, style, max_width_px)
+    }
+
+    fn measure_text_field(
+        &self,
+        value: &str,
+        placeholder: &str,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.leaf
+            .measure_text_field(value, placeholder, style, max_width_px)
+    }
+
+    fn measure_custom(
+        &self,
+        type_name: &str,
+        props: &serde_json::Value,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.leaf
+            .measure_custom(type_name, props, style, max_width_px)
+    }
+
+    fn is_overlay(&self, type_name: &str, props: &serde_json::Value) -> bool {
+        self.leaf.is_overlay(type_name, props)
+    }
+
+    fn scroll_area_inset(&self) -> f32 {
+        self.leaf.scroll_area_inset()
+    }
+
+    fn custom_container_insets(&self, node: &mikui_runtime::Node) -> Option<mikui_layout::Insets> {
+        let NodeKind::Custom { type_name, props } = &node.kind else {
+            return None;
+        };
+        let insets = self
+            .registry
+            .renderer_for(type_name)?
+            .container_insets(node, props)?;
+        Some(mikui_layout::Insets {
+            left: insets.left,
+            top: insets.top,
+            right: insets.right,
+            bottom: insets.bottom,
+        })
+    }
+}
+
 /// Whether a `Custom` node type floats over the flow entirely rather than
 /// participating in it — see [`WgpuLeafMeasure::is_overlay`]'s docs.
 /// `Tooltip` floats unconditionally — there is no non-overlay tooltip.
@@ -1479,7 +1538,10 @@ fn walk_app_tree_inner(
     let mut layout_result = mikui_layout::compute_layout(
         tree,
         mikui_layout::Size::new(options.viewport.width, options.viewport.height),
-        &measure,
+        &RegisteredLayoutMeasure {
+            leaf: measure,
+            registry,
+        },
     );
     let (clamped_scroll_offsets, scroll_content_lens, scroll_viewports) = apply_scroll_offsets(
         tree,
@@ -1615,12 +1677,8 @@ fn walk_children(
             continue;
         }
         let rect = node_rect(layout, node.id);
-        // `rect` is `None` only for an overlay `Custom` node (dropped from
-        // `mikui_layout`'s flow entirely) or the documented RecurseChildren
-        // gap — see the module docs. Either way, fall back to this
-        // container's content edge / the running flow position so a
-        // custom renderer that reads `ctx.content_x`/`ctx.cursor_y` still
-        // gets a sane default.
+        // Overlays and descendants recursed into without a container layout
+        // use the parent content edge and running flow position.
         ctx.content_x = rect.map(|r| r.origin.x).unwrap_or(container_content_x);
         ctx.cursor_y = rect.map(|r| r.origin.y).unwrap_or(flow_cursor_y);
         // #580/#598 review follow-up: the same `rect`'s own `size`, for a
@@ -1756,9 +1814,8 @@ fn walk_node_or_cached(
 /// [`mikui_runtime::Transform::is_identity`] — an untransformed node (the
 /// overwhelming majority of any real tree) pushes neither marker, so this
 /// costs nothing beyond the identity check itself. The pivot is `node`'s own
-/// laid-out rect center (or the same `fallback_rect` the dispatch below
-/// falls back to, for the documented `RecurseChildren` gap where no rect
-/// was computed at all) — see [`mikui_runtime::Transform`]'s own doc for why
+/// laid-out rect center (or the flow position when the node has no rect)
+/// — see [`mikui_runtime::Transform`]'s own doc for why
 /// there is no separate pivot field. Bracketing the *whole* dispatch (not
 /// just this node's own chrome) means a container's children, pushed by its
 /// own recursive `walk_children` call inside [`walk_node_dispatch`], land
@@ -1808,10 +1865,8 @@ fn walk_node_dispatch(
     cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
 ) -> Result<(), MikuiError> {
-    // A built-in leaf/container with no computed rect only happens through
-    // the documented RecurseChildren gap (see the module docs) — fall back
-    // to a zero-size rect at the renderer's current position rather than
-    // panicking.
+    // Keep the flow-position fallback for legacy renderers that recurse
+    // without declaring container layout.
     let fallback_rect = || Rect::new(Point::new(ctx.content_x, ctx.cursor_y), Size::new(0.0, 0.0));
     match &node.kind {
         NodeKind::Root => {
@@ -1850,6 +1905,30 @@ fn walk_node_dispatch(
             stats,
         )?,
         NodeKind::ScrollArea(_) => render_scroll_area(
+            tree,
+            node,
+            ctx,
+            layout,
+            rect.unwrap_or_else(fallback_rect),
+            layouts,
+            cache,
+            stats,
+        )?,
+        // #274: `Table`/`TableSection`/`TableCell` are plain flex
+        // containers with no chrome of their own (same as `View`) — the
+        // table's only visual cue beyond its children is the per-row
+        // border rule `render_table_row` paints.
+        NodeKind::Table(_) | NodeKind::TableSection(_) | NodeKind::TableCell(_) => render_view(
+            tree,
+            node,
+            ctx,
+            layout,
+            rect.unwrap_or_else(fallback_rect),
+            layouts,
+            cache,
+            stats,
+        )?,
+        NodeKind::TableRow(_) => render_table_row(
             tree,
             node,
             ctx,
@@ -1899,20 +1978,39 @@ fn walk_node_dispatch(
             // (#229 — see the module docs): poison this subtree for caching
             // purposes regardless of what it does with its children below.
             stats.saw_custom = true;
+            let content_origin = layout.custom_content_origin(node.id);
+            let inherited_colors =
+                content_origin.map(|_| (ctx.current_foreground, ctx.current_background));
+            if let Some(rect) = rect.filter(|_| content_origin.is_some()) {
+                layouts.push(NodeLayout {
+                    node: node.id,
+                    rect,
+                });
+            }
             let outcome = ctx
                 .registry
                 .render_custom_node(type_name, node, props, ctx)?;
             if matches!(outcome, WgpuRenderOutcome::RecurseChildren) {
+                let content_x = if let Some(origin) = content_origin {
+                    ctx.cursor_y = origin.y;
+                    origin.x
+                } else {
+                    ctx.content_x
+                };
                 walk_children(
                     tree,
                     &node.children,
                     ctx,
                     layout,
-                    ctx.content_x,
+                    content_x,
                     layouts,
                     cache,
                     stats,
                 )?;
+            }
+            if let Some((foreground, background)) = inherited_colors {
+                ctx.current_foreground = foreground;
+                ctx.current_background = background;
             }
         }
     }
@@ -2126,6 +2224,94 @@ pub(crate) fn resolve_card_colors(
         |role| color_role_foreground(role, theme),
     );
     (CardStyle { fill, ..style }, foreground)
+}
+
+/// Renders [`mikui_runtime::NodeKind::TableRow`] (#274): the shadcn-
+/// equivalent `<tr>` — a flex-row container (`crates/layout/src/flex.rs`'s
+/// `direction()` treats this `NodeKind` as row-direction intrinsically, no
+/// `flex` class needed on the node itself) that always paints a themed
+/// bottom border rule, `mikui-wgpu`'s own native cue for row separation. Unlike
+/// `Card`/`ScrollArea`, `Table` "had no prior `mikui-wgpu`-local existence
+/// at all" (see [`mikui_runtime::NodeKind::Table`]'s doc comment) — there
+/// is no pre-existing `components::table` chrome function to call into, so
+/// this pushes a single hairline [`Quad`] directly, the same primitive
+/// [`render_view`]'s own `bg-card` escape hatch already pushes for a
+/// background fill.
+///
+/// Real shadcn/CSS drops the border on `tbody tr:last-child`/`tfoot`'s
+/// last row; this backend paints every row's border uniformly regardless
+/// of position — ADR 0015 point 6's "some backend-native visual cue, not
+/// pixel parity" bar doesn't ask for the extra last-row bookkeeping a
+/// section-aware exception would cost, and a uniform grid of rules reads
+/// at least as clearly as a table.
+#[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
+fn render_table_row(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    ctx: &mut WgpuRenderCtx<'_>,
+    layout: &mikui_layout::LayoutResult,
+    rect: Rect,
+    layouts: &mut Vec<NodeLayout>,
+    cache: Option<&mut WalkCache>,
+    stats: &mut WalkStats,
+) -> Result<(), MikuiError> {
+    let style = &node.resolved;
+
+    // Same `bg-*` background-fill escape hatch `render_view` has — a row
+    // marked e.g. `bg-muted` (shadcn's `data-[state=selected]:bg-muted`
+    // equivalent, applied statically rather than from live selection
+    // state, which is out of this issue's scope) paints its own fill.
+    if let Some(role) = style.background {
+        let fill = color_role_fill(role, ctx.theme);
+        ctx.scene.primitives.push(Primitive::Quad(Quad {
+            rect,
+            fill,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        }));
+    }
+
+    let saved_foreground = ctx.current_foreground;
+    if let Some(role) = style.foreground {
+        ctx.current_foreground = color_role_foreground(role, ctx.theme);
+    }
+    let saved_background = ctx.current_background;
+    if let Some(role) = style.background {
+        let fill = color_role_fill(role, ctx.theme);
+        ctx.current_background = composite_over(fill, ctx.current_background, ctx.blend_space);
+    }
+
+    walk_children(
+        tree,
+        &node.children,
+        ctx,
+        layout,
+        rect.origin.x,
+        layouts,
+        cache,
+        stats,
+    )?;
+
+    ctx.current_foreground = saved_foreground;
+    ctx.current_background = saved_background;
+
+    let hairline = ctx.theme.tokens.spacing.stroke_width_hairline;
+    ctx.scene.primitives.push(Primitive::Quad(Quad {
+        rect: Rect::new(
+            Point::new(rect.origin.x, rect.origin.y + rect.size.height - hairline),
+            Size::new(rect.size.width, hairline),
+        ),
+        fill: ctx.theme.card().stroke,
+        corner_radii: CornerRadii::all(0.0),
+        stroke: None,
+    }));
+
+    layouts.push(NodeLayout {
+        node: node.id,
+        rect,
+    });
+
+    Ok(())
 }
 
 /// Renders [`mikui_runtime::NodeKind::Card`] (#270): `mikui-wgpu` as a
@@ -2956,8 +3142,7 @@ fn render_text(
     // against, threaded straight through `LayoutResult::text_content_width_px`
     // — no arithmetic on either end, so it can't disagree with what layout
     // decided. The `rect.size.width`-based fallback below only matters for
-    // the documented `RecurseChildren` gap (`fallback_rect`, above), where
-    // there is no recorded layout entry for this node at all.
+    // a legacy renderer recursing without declaring container layout.
     let (pad_x, pad_y) = mikui_layout::leaf_padding_px(style);
     let inner_width = measured_content_width.unwrap_or_else(|| {
         (rect.size.width - pad_x * 2.0 + mikui_layout::WIDTH_RECOVERY_EPSILON_PX).max(0.0)
@@ -4610,25 +4795,12 @@ mod tests {
         }
     }
 
-    /// #439 review round 2: the round 1 fix above gave `flex.rs`'s layout
-    /// pass (`WIDTH_RECOVERY_EPSILON_PX`) and `render_text`'s own
-    /// `content_rect` (then `TEXT_CONTENT_RECT_RECOVERY_EPSILON_PX`) *each*
-    /// their own independent slack, re-deriving the effective width at
-    /// render time instead of reusing what layout had already settled on.
-    /// The two compounded: with "Manage profile" + `px-6 border-b` in a
-    /// 154px-wide viewport (this exact repro), layout measured against
-    /// ~106.05px and reserved 2 lines, but render's independently-widened
-    /// content rect measured against ~106.10px — just enough for this real
-    /// font's metrics to fit the same content on 1 line — leaving an
-    /// unexplained blank line before the `border-b` hairline. The fix
-    /// removed the render-side epsilon entirely: `content_rect` now
-    /// recovers its width by subtracting padding back out of `rect` with
-    /// no further slack, which is guaranteed to agree with what layout
-    /// used (see `render_text`'s own comment above). This drives the real
-    /// `WgpuLeafMeasure`/`CompositeTextSystem` path (not a mock measurer)
-    /// and independently re-lays-out the same content against the
-    /// rendered `Text` primitive's own width, mirroring exactly what
-    /// `tessellate_text` does, to confirm the two line counts agree.
+    /// #439 review round 2: adding width recovery slack again at render
+    /// time let "Manage profile" fit on one line after layout had reserved
+    /// two, leaving a blank line before the `border-b` hairline. The
+    /// renderer now uses the width recorded by layout. Position the
+    /// fixture at Lato's current wrap threshold so an extra dose of slack
+    /// would still reproduce the discrepancy after kerning changes.
     #[test]
     fn a_text_leafs_layout_and_render_time_line_counts_must_agree_with_a_real_font() {
         use mikui_text::CompositeTextSystem;
@@ -4640,11 +4812,34 @@ mod tests {
             .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
             .expect("Lato registers");
 
-        let core = CoreMikui::new().child(CoreText::new("Manage profile").class("px-6 border-b"));
+        const CONTENT: &str = "Manage profile";
+        const CLASS: &str = "px-6 border-b";
+        let core = CoreMikui::new().child(CoreText::new(CONTENT).class(CLASS));
         let registry = WgpuRendererRegistry::with_defaults();
+        let theme = WgpuTheme::default();
+        let style = mikui_runtime::style::StyleClass::from_str(CLASS)
+            .parse()
+            .expect("fixture class parses");
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: Some(font_id),
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 0.0, // Only used to measure text fields.
+        };
+        let natural_width = measure
+            .measure_text(CONTENT, TextVariant::Body, &style, None)
+            .size
+            .width;
+        let (pad_x, _) = mikui_layout::leaf_padding_px(&style);
+        // After layout adds its slack, the content width is half an epsilon
+        // below the one-line threshold. A second epsilon would fit the text.
+        let viewport_width =
+            natural_width + 2.0 * pad_x - 1.5 * mikui_layout::WIDTH_RECOVERY_EPSILON_PX;
         let options = WalkOptions {
-            viewport: Size::new(154.0, 600.0),
-            theme: WgpuTheme::default(),
+            viewport: Size::new(viewport_width, 600.0),
+            theme,
             text_system: &text_system,
             slug_font_id: Some(font_id),
             slug_font_id_bold: None,
@@ -13299,5 +13494,119 @@ mod tests {
             "no node needed a real re-walk — only the root's own, cache-exempt bracket \
              changed"
         );
+    }
+
+    #[test]
+    fn table_columns_stay_aligned_across_rows_when_cells_share_a_width_class() {
+        // #274 review round 2 (fixture discipline) / round 3
+        // (`mikui_layout::flex::layout_table` now negotiates every
+        // column's width once, across every row, before any row is laid
+        // out — see `Table`'s own doc comment). This pins both halves:
+        // the matching cell in every row still needs the same width
+        // class (`w-40`/`w-24` here), and once it has one, every row's
+        // matching column must land at the exact same x.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let core = CoreMikui::new().child(
+            Table::new()
+                .header(
+                    CoreTableRow::new()
+                        .cell(TableCell::header_text("Name").class("w-40"))
+                        .cell(TableCell::header_text("Status").class("w-24")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Ada").class("w-40"))
+                        .cell(TableCell::text("Active").class("w-24")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Alexandria Hopkins").class("w-40"))
+                        .cell(TableCell::text("Invited").class("w-24")),
+                ),
+        );
+        let out = walk(&core);
+        let texts = text_primitives(&out.scene);
+
+        let x_of = |content: &str| -> f32 {
+            texts
+                .iter()
+                .find(|t| t.content == content)
+                .unwrap_or_else(|| panic!("no text primitive with content {content:?}"))
+                .rect
+                .origin
+                .x
+        };
+
+        let name_col_x = x_of("Name");
+        let status_col_x = x_of("Status");
+        for (name, status) in [("Ada", "Active"), ("Alexandria Hopkins", "Invited")] {
+            assert!(
+                (x_of(name) - name_col_x).abs() < 0.01,
+                "{name:?}'s column must align with the header's \"Name\" column"
+            );
+            assert!(
+                (x_of(status) - status_col_x).abs() < 0.01,
+                "{status:?}'s column must align with the header's \"Status\" column"
+            );
+        }
+        assert!(
+            status_col_x > name_col_x,
+            "the Status column must sit to the right of the Name column"
+        );
+    }
+
+    #[test]
+    fn table_columns_stay_aligned_across_rows_even_when_the_table_must_shrink() {
+        // #274 review round 3 (P1): the round-2 test above only exercised
+        // an *ample*-space viewport, where every row's `w-*` cells never
+        // have to shrink below their own basis — the review's own
+        // reproduction showed alignment breaking specifically once a
+        // narrow viewport forces a shrink (matching `w-24` cells landed
+        // at x=50 in one row and x=80 in another). Same fixture, narrow
+        // enough (120px) that `w-40`+`w-24` (224px of content) must
+        // shrink, with rows whose content width differs ("Ada" vs.
+        // "Alexandria Hopkins") so a per-row shrink floor would diverge.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let core = CoreMikui::new().child(
+            Table::new()
+                .header(
+                    CoreTableRow::new()
+                        .cell(TableCell::header_text("Name").class("w-40"))
+                        .cell(TableCell::header_text("Status").class("w-24")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Ada").class("w-40"))
+                        .cell(TableCell::text("Active").class("w-24")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Alexandria Hopkins").class("w-40"))
+                        .cell(TableCell::text("Invited").class("w-24")),
+                ),
+        );
+        let out = walk_with_viewport(&core, Size::new(120.0, 600.0));
+        let texts = text_primitives(&out.scene);
+
+        let x_of = |content: &str| -> f32 {
+            texts
+                .iter()
+                .find(|t| t.content == content)
+                .unwrap_or_else(|| panic!("no text primitive with content {content:?}"))
+                .rect
+                .origin
+                .x
+        };
+
+        let status_col_x = x_of("Status");
+        for status in ["Active", "Invited"] {
+            assert!(
+                (x_of(status) - status_col_x).abs() < 0.01,
+                "{status:?}'s column must stay aligned with the header's \"Status\" column even while the table shrinks, got {} vs {status_col_x}",
+                x_of(status)
+            );
+        }
     }
 }

@@ -22,14 +22,14 @@
 //! `progress_bar` + score `counter_chip` + a "LIVE" `badge`/status `dot`,
 //! plus a toast/banner `toast_stack` firing on a timer — and, behind
 //! `Escape`, a pause overlay (`glass_panel` chrome, a keyboard-navigable
-//! `MenuList`, a `toggle`/`slider_with_label`/`segmented_select` settings
+//! `MenuList`, a `toggle`/labeled `slider`/`segmented_select` settings
 //! row, a `tooltip`, and a `titled_dialog` quit confirmation stacked on
 //! top). #230 profiles CPU/GPU frame cost and memory against this scene,
 //! not the two-quad placeholder #175 shipped it with; this issue only
 //! assembles the scene, it does not measure anything itself.
 //!
 //! `cargo run -p host-embed-wgpu --release` opens the window: HUD text
-//! renders through the real Abel TTF face via the Slug lane (#259's
+//! renders through the Lato Medium TTF face via the Slug lane (#259's
 //! anti-aliased-text fix — this crate's default-on `slug` feature, see its
 //! `Cargo.toml`). `cargo run -p host-embed-wgpu --release
 //! --no-default-features` instead keeps every component on
@@ -37,6 +37,9 @@
 //! scaled up — same as the pre-#259 standalone `BitmapTextSystem`).
 //! `HEADLESS=1 cargo run -p host-embed-wgpu` exits before opening a window,
 //! the same CI-smoke convention `native-window`/`native-showcase` use.
+//! `cargo run -p host-embed-wgpu --release --features game` enables host-side
+//! controller input. Press Start to open or close the pause menu and use
+//! D-pad Up/Down to move focus. Focusing Quit shows its tooltip.
 //!
 //! ## Manual profiling
 //!
@@ -49,9 +52,8 @@
 //!   `host-embed-wgpu.exe`.
 //!
 //! Press `Escape` to open the pause overlay (exercising the glass panel +
-//! menu + settings + tooltip + dialog lanes together) and `Escape`/`Enter`
-//! to navigate it — the richer, GPU-heavier frame #230 wants captured
-//! alongside the base HUD's steady per-frame cost.
+//! menu + settings + dialog lanes) and use the arrow keys to navigate.
+//! Focus or hover the Quit row to include the tooltip in the capture.
 //!
 //! ## Reading the profiling output (#263)
 //!
@@ -166,7 +168,7 @@
 mod mat4;
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
@@ -179,13 +181,13 @@ use winit::{
 };
 
 use mikui_core::headless::{Combobox, Dropdown, KeyboardInteractable, MenuList, Select};
+use mikui_core::input::Key;
 use mikui_core::overlay::{place_anchored, Anchor, OverlayBinding, OverlayStack, Side};
 use mikui_runtime::NodeId;
 use mikui_text::CompositeTextSystem;
 use mikui_wgpu::components::{
     badge, counter_chip, dot, glass_panel, label, menu_rows, progress_bar, segmented_select,
-    slider_with_label, titled_dialog, toast_stack, toggle, tooltip, tooltip_rect, MenuRow,
-    TOOLTIP_GAP_PX,
+    slider, titled_dialog, toast_stack, toggle, tooltip, tooltip_rect, MenuRow, TOOLTIP_GAP_PX,
 };
 use mikui_wgpu::{
     BadgeSize, BadgeVariant, Color, CornerRadii, DotAnimation, DotSize, DotVariant,
@@ -193,11 +195,12 @@ use mikui_wgpu::{
     Size, TextVariant, ToastStack, ToastVariant, TooltipPlacement, TooltipState, WgpuTheme,
 };
 
-/// Abel (Google Fonts, SIL Open Font License 1.1) — embedded for this example
-/// only, never the library (#259). Only referenced under `slug`; an
-/// off-feature build never decodes it.
+/// Lato Medium (SIL Open Font License 1.1), embedded in this example's
+/// `slug` builds. See `fonts/lato/PROVENANCE.md`.
 #[cfg(feature = "slug")]
-const ABEL_TTF: &[u8] = include_bytes!("../../../crates/text/tests/fixtures/abel/Abel-Regular.ttf");
+const LATO_MEDIUM_TTF: &[u8] =
+    include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Medium.ttf");
+const COMPOSED_MENU_HINT: &str = "C: composed menu demo (Dropdown/Select/Combobox) — Tab cycles";
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -1400,10 +1403,29 @@ impl HudState {
             mute: false,
             volume: 0.65,
             quality: 1,
-            tooltip: TooltipState::new(),
+            tooltip: TooltipState::with_delays(TOOLTIP_SHOW_DELAY, TOOLTIP_HIDE_DELAY),
             toasts: ToastStack::new(),
             composed: ComposedDemo::new(),
         }
+    }
+
+    /// The host maps keyboard arrows and controller directions to the same keys.
+    fn navigate_pause_menu(&mut self, key: Key) {
+        if let Some(key) = key.as_str() {
+            self.menu.handle_key_down(key);
+        }
+    }
+
+    fn update_pause_tooltip(&mut self, elapsed: Duration, active: bool, hovered: bool) {
+        self.tooltip.advance(elapsed);
+        self.tooltip.set_disabled(!active);
+        if hovered {
+            self.tooltip.pointer_enter();
+        } else {
+            self.tooltip.pointer_leave();
+        }
+        self.tooltip
+            .set_focused(active && self.menu.is_selected(QUIT_ROW));
     }
 }
 
@@ -1503,12 +1525,12 @@ fn draw_base_hud(
     if !hud.composed.is_open() {
         let hint_rect = Rect::new(
             Point::new(24.0, (viewport.height - 32.0).max(0.0)),
-            Size::new(320.0, 20.0),
+            Size::new((viewport.width - 48.0).max(0.0), 20.0),
         );
         label(
             scene,
             hint_rect,
-            "C: composed menu demo (Dropdown/Select/Combobox) — Tab cycles",
+            COMPOSED_MENU_HINT,
             theme.text_style(TextVariant::Muted),
         );
     }
@@ -1609,23 +1631,27 @@ fn to_core_rect(rect: Rect) -> mikui_core::geometry::Rect {
     mikui_core::geometry::Rect::new(to_core_point(rect.origin), to_core_size(rect.size))
 }
 
-/// The pause menu's rows: a highlight behind [`MenuList::is_selected`]'s
-/// current row, then each item's label — [`MenuList`] itself carries no
-/// wgpu rendering (#255 only assembles existing batch-15 render
-/// components; `MenuList` isn't one), so this is the thin per-row paint
-/// loop a host wires up itself.
-fn render_menu(scene: &mut Scene, rect: Rect, menu: &MenuList, theme: &WgpuTheme) {
+fn pause_menu_row_rect(rect: Rect, index: usize) -> Rect {
     const ROW_HEIGHT: f32 = 36.0;
     const ROW_GAP: f32 = 8.0;
+    Rect::new(
+        Point::new(
+            rect.origin.x,
+            rect.origin.y + index as f32 * (ROW_HEIGHT + ROW_GAP),
+        ),
+        Size::new(rect.size.width, ROW_HEIGHT),
+    )
+}
 
+const QUIT_ROW: usize = 1;
+const QUIT_TOOLTIP: &str = "Exit to desktop.";
+const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(400);
+const TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(120);
+
+/// Paints the pause menu with a highlight on its current selection.
+fn render_menu(scene: &mut Scene, rect: Rect, menu: &MenuList, theme: &WgpuTheme) {
     for (index, item) in menu.items().iter().enumerate() {
-        let row_rect = Rect::new(
-            Point::new(
-                rect.origin.x,
-                rect.origin.y + index as f32 * (ROW_HEIGHT + ROW_GAP),
-            ),
-            Size::new(rect.size.width, ROW_HEIGHT),
-        );
+        let row_rect = pause_menu_row_rect(rect, index);
         if menu.is_selected(index) {
             scene.quad(Quad {
                 rect: row_rect,
@@ -1650,8 +1676,7 @@ fn render_menu(scene: &mut Scene, rect: Rect, menu: &MenuList, theme: &WgpuTheme
 }
 
 /// The settings column: an audio status `dot` + mute `toggle`, a volume
-/// `slider_with_label`, and a quality `segmented_select` + `badge` — plus a
-/// keyboard-focus-driven `tooltip` anchored above the quality control.
+/// labeled `slider`, and a quality `segmented_select` + `badge`.
 fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTheme) {
     let mut y = rect.origin.y;
 
@@ -1696,13 +1721,23 @@ fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTh
         Point::new(rect.origin.x, y),
         Size::new(rect.size.width, 8.0),
     );
-    let volume_label = format!("{:.0}%", hud.volume * 100.0);
-    slider_with_label(
+    let slider_style = theme.slider();
+    let thumb = slider(scene, slider_rect, hud.volume, &slider_style).thumb_rect;
+    let value_style = slider_style.value_label_style;
+    // Reserve room for the widest value (100%) and center it on the thumb.
+    let value_width = 48.0;
+    let value_rect = Rect::new(
+        Point::new(
+            thumb.origin.x + (thumb.size.width - value_width) * 0.5,
+            thumb.origin.y - value_style.line_height_px - slider_style.value_label_gap,
+        ),
+        Size::new(value_width, value_style.line_height_px),
+    );
+    label(
         scene,
-        slider_rect,
-        hud.volume,
-        Some(&volume_label),
-        &theme.slider(),
+        value_rect,
+        format!("{:.0}%", hud.volume * 100.0),
+        value_style,
     );
     y += 36.0 + 16.0;
 
@@ -1743,22 +1778,27 @@ fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTh
         BadgeSize::Sm,
         theme,
     );
+}
 
-    // Tooltip last, per its own doc comment, so the bubble always draws
-    // over everything else this frame — visible on keyboard *focus*
-    // (`TooltipState::set_focused`, driven by the overlay being open),
-    // not hover; this host has no pointer at all.
-    if hud.tooltip.is_visible() {
-        let bubble_size = Size::new(220.0, 36.0);
-        let bubble_rect = tooltip_rect(
-            select_rect,
-            bubble_size,
-            TooltipPlacement::Top,
-            TOOLTIP_GAP_PX,
-            scene.viewport,
-        );
-        tooltip(scene, bubble_rect, "Lower quality reduces GPU load.", theme);
-    }
+fn pause_panel_rect(viewport: Size) -> Rect {
+    Rect::new(
+        Point::new(
+            (viewport.width - 560.0).max(0.0) * 0.5,
+            (viewport.height - 420.0).max(0.0) * 0.5,
+        ),
+        Size::new(
+            560.0_f32.min(viewport.width),
+            420.0_f32.min(viewport.height),
+        ),
+    )
+}
+
+fn pause_menu_rect(content: Rect, title_height: f32) -> Rect {
+    let advance = title_height + 12.0;
+    Rect::new(
+        Point::new(content.origin.x, content.origin.y + advance),
+        Size::new(160.0, (content.size.height - advance).max(0.0)),
+    )
 }
 
 /// The pause/settings overlay's outer chrome (a `glass_panel`) plus its
@@ -1772,19 +1812,9 @@ fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTh
 /// outline with no visible chrome at all. `Solid` is the documented
 /// fallback for exactly this case — "no blur cost," by construction.
 fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: &WgpuTheme) {
-    let panel_rect = Rect::new(
-        Point::new(
-            (viewport.width - 560.0).max(0.0) * 0.5,
-            (viewport.height - 420.0).max(0.0) * 0.5,
-        ),
-        Size::new(
-            560.0_f32.min(viewport.width),
-            420.0_f32.min(viewport.height),
-        ),
-    );
     let content = glass_panel(
         scene,
-        panel_rect,
+        pause_panel_rect(viewport),
         theme.glass_panel_style(),
         GlassMode::Solid,
     );
@@ -1799,29 +1829,29 @@ fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: 
         "Paused",
         title_style,
     );
-    let body = Rect::new(
-        Point::new(
-            content.origin.x,
-            content.origin.y + title_style.line_height_px + 12.0,
-        ),
-        Size::new(
-            content.size.width,
-            (content.size.height - title_style.line_height_px - 12.0).max(0.0),
-        ),
-    );
-    const MENU_WIDTH: f32 = 160.0;
+    let menu_rect = pause_menu_rect(content, title_style.line_height_px);
     const COLUMN_GAP: f32 = 24.0;
-    let menu_rect = Rect::new(body.origin, Size::new(MENU_WIDTH, body.size.height));
     let settings_rect = Rect::new(
-        Point::new(body.origin.x + MENU_WIDTH + COLUMN_GAP, body.origin.y),
+        Point::new(menu_rect.width_end() + COLUMN_GAP, menu_rect.origin.y),
         Size::new(
-            (body.size.width - MENU_WIDTH - COLUMN_GAP).max(0.0),
-            body.size.height,
+            (content.size.width - menu_rect.size.width - COLUMN_GAP).max(0.0),
+            menu_rect.size.height,
         ),
     );
 
     render_menu(scene, menu_rect, &hud.menu, theme);
     render_settings(scene, settings_rect, hud, theme);
+
+    if hud.overlay == OverlayState::Open && hud.tooltip.is_visible() {
+        let bubble_rect = tooltip_rect(
+            pause_menu_row_rect(menu_rect, QUIT_ROW),
+            Size::new(140.0, 36.0),
+            TooltipPlacement::Top,
+            TOOLTIP_GAP_PX,
+            viewport,
+        );
+        tooltip(scene, bubble_rect, QUIT_TOOLTIP, theme);
+    }
 
     if hud.overlay == OverlayState::QuitConfirm {
         let confirm_rect = Rect::new(
@@ -1870,16 +1900,17 @@ struct HostApp {
     hud: HudState,
     // Real anti-aliased TTF text via the Slug lane (#259), gated on this
     // crate's own `slug` feature (default ON — see its `Cargo.toml`): a
-    // composite registry seeded with the built-in bitmap face plus the Abel
-    // SFNT face decoded from `ABEL_TTF`, routed through
-    // `EmbeddedRenderer::set_slug_font` in `resumed` below. Built with
-    // `--no-default-features`, Abel is never registered at all and every
-    // component stays on `CompositeTextSystem`'s own built-in bitmap face —
-    // byte-identical to the pre-#259 standalone `BitmapTextSystem` path.
+    // composite registry seeded with the built-in bitmap face plus Lato
+    // Medium, selected by `EmbeddedRenderer::set_slug_font` in `resumed`.
+    // With `--no-default-features`, HUD components use the built-in bitmap face.
     text_system: CompositeTextSystem,
     #[cfg(feature = "slug")]
-    abel_font_id: mikui_text::FontId,
+    hud_font_id: mikui_text::FontId,
     start: Instant,
+    tooltip_updated_at: Instant,
+    window_focused: bool,
+    #[cfg(feature = "game")]
+    gamepad: Option<gilrs::Gilrs>,
     last_toast_at: f32,
     toast_cycle: usize,
     /// Latest `CursorMoved` position, in logical window coordinates —
@@ -1896,12 +1927,9 @@ impl HostApp {
         #[cfg_attr(not(feature = "slug"), allow(unused_mut))]
         let mut text_system = CompositeTextSystem::new();
         #[cfg(feature = "slug")]
-        let abel_font_id = text_system
-            .register_sfnt_face(
-                std::sync::Arc::from(ABEL_TTF.to_vec().into_boxed_slice()),
-                0,
-            )
-            .expect("Abel registers");
+        let hud_font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO_MEDIUM_TTF), 0)
+            .expect("Lato Medium registers");
         Self {
             window: None,
             gpu: None,
@@ -1910,8 +1938,12 @@ impl HostApp {
             hud: HudState::new(),
             text_system,
             #[cfg(feature = "slug")]
-            abel_font_id,
+            hud_font_id,
             start: Instant::now(),
+            tooltip_updated_at: Instant::now(),
+            window_focused: true,
+            #[cfg(feature = "game")]
+            gamepad: None,
             // Negative, not zero: the first `RedrawRequested` (elapsed ≈ 0)
             // must already satisfy `elapsed - last_toast_at >=
             // TOAST_INTERVAL_SECS`, so the first toast fires promptly
@@ -1977,37 +2009,90 @@ impl HostApp {
     /// `OverlayStack`'s own dismissal check directly rather than through
     /// a router.
     fn on_focus_lost(&mut self) {
+        self.window_focused = false;
+        self.cursor_pos = None;
         self.hud.composed.dismiss_on_focus_lost();
     }
 
-    /// Host-owned keyboard routing (ADR 0012: the host, not mikui, owns
-    /// input here) — no backend maps winit's `Key`/`PhysicalKey` into
-    /// [`mikui_core::input::Key`] yet, so this talks to [`MenuList`] through
-    /// the same literal key-string vocabulary its own tests use
-    /// (`"ArrowUp"`/`"ArrowDown"`), rather than inventing that mapping
-    /// layer for a single example (out of this issue's scope — "only
-    /// assembling what batch 15 already shipped").
+    fn update_tooltip(&mut self, now: Instant) {
+        let elapsed = now.duration_since(self.tooltip_updated_at);
+        self.tooltip_updated_at = now;
+        let active = self.window_focused
+            && self.hud.overlay == OverlayState::Open
+            && !self.hud.composed.is_open();
+        let hovered = active
+            && self.cursor_pos.is_some_and(|point| {
+                let content =
+                    pause_panel_rect(self.viewport).inset(self.theme.glass_panel_style().padding);
+                let menu = pause_menu_rect(content, self.theme.title_style().line_height_px);
+                mikui_wgpu::rect_contains(pause_menu_row_rect(menu, QUIT_ROW), point)
+            });
+        self.hud.update_pause_tooltip(elapsed, active, hovered);
+    }
+
+    /// Routes keyboard and controller navigation to the active overlay (ADR 0012).
+    fn handle_navigation(&mut self, key: Key) {
+        if self.hud.composed.is_open() {
+            self.hud.composed.handle_key(key);
+            return;
+        }
+        match (self.hud.overlay, key) {
+            (OverlayState::Closed, Key::Escape) => {
+                self.hud.menu = build_pause_menu();
+                self.hud.overlay = OverlayState::Open;
+            }
+            (OverlayState::Open, Key::Escape) => self.hud.overlay = OverlayState::Closed,
+            (OverlayState::Open, key @ (Key::Up | Key::Down)) => self.hud.navigate_pause_menu(key),
+            (OverlayState::QuitConfirm, Key::Escape) => self.hud.overlay = OverlayState::Open,
+            _ => {}
+        }
+    }
+
+    #[cfg(feature = "game")]
+    fn handle_gamepad_button(&mut self, button: gilrs::Button, now: Instant) {
+        if !self.window_focused {
+            return;
+        }
+        let key = match button {
+            gilrs::Button::Start => Key::Escape,
+            gilrs::Button::DPadUp => Key::Up,
+            gilrs::Button::DPadDown => Key::Down,
+            _ => return,
+        };
+        self.handle_navigation(key);
+        self.update_tooltip(now);
+    }
+
+    /// Host-owned keyboard routing (ADR 0012).
     fn handle_key(&mut self, event: &KeyEvent, event_loop: &ActiveEventLoop) {
+        if self.hud.composed.is_open() && event.physical_key == PhysicalKey::Code(KeyCode::Tab) {
+            self.hud.composed.cycle();
+            self.sync_composed_rect();
+            return;
+        }
+        let navigation = match &event.logical_key {
+            WinitKey::Named(NamedKey::Escape) => Some(Key::Escape),
+            WinitKey::Named(NamedKey::ArrowUp) => Some(Key::Up),
+            WinitKey::Named(NamedKey::ArrowDown) => Some(Key::Down),
+            _ => None,
+        };
+        if let Some(key) = navigation {
+            self.handle_navigation(key);
+            return;
+        }
+
         // The composed-menu demo (#271) takes priority over the pause
         // menu while it's open — same "only the topmost thing is live"
         // rule `OverlayBinding::handle_key` itself enforces one layer
         // down, just applied here to this file's own two independent
         // overlays instead of two stacked `OverlayEntry`s.
         if self.hud.composed.is_open() {
-            if event.physical_key == PhysicalKey::Code(KeyCode::Tab) {
-                self.hud.composed.cycle();
-                self.sync_composed_rect();
-                return;
-            }
-            // Beyond nav/confirm/dismiss, also forward typed characters and
+            // Alongside navigation and confirmation, forward typed characters and
             // Backspace — `Combobox`'s own `handle_key_down` appends/trims
             // its query on these (see its doc comment); `Dropdown`/
             // `Select` just pass them on to their shared `MenuList`,
             // which already ignores anything that isn't a key it knows.
             let key = match &event.logical_key {
-                WinitKey::Named(NamedKey::Escape) => mikui_core::input::Key::Escape,
-                WinitKey::Named(NamedKey::ArrowUp) => mikui_core::input::Key::Up,
-                WinitKey::Named(NamedKey::ArrowDown) => mikui_core::input::Key::Down,
                 WinitKey::Named(NamedKey::Enter) => mikui_core::input::Key::Enter,
                 WinitKey::Named(NamedKey::Backspace) => mikui_core::input::Key::Backspace,
                 // `Key::Char(' ')` would also reach Dropdown/Select's own
@@ -2026,18 +2111,12 @@ impl HostApp {
         }
         match self.hud.overlay {
             OverlayState::Closed => {
-                if matches!(&event.logical_key, WinitKey::Named(NamedKey::Escape)) {
-                    self.hud.menu = build_pause_menu();
-                    self.hud.overlay = OverlayState::Open;
-                } else if event.physical_key == PhysicalKey::Code(KeyCode::KeyC) {
+                if event.physical_key == PhysicalKey::Code(KeyCode::KeyC) {
                     self.hud.composed.open();
                     self.sync_composed_rect();
                 }
             }
             OverlayState::Open => match &event.logical_key {
-                WinitKey::Named(NamedKey::Escape) => self.hud.overlay = OverlayState::Closed,
-                WinitKey::Named(NamedKey::ArrowUp) => self.hud.menu.handle_key_down("ArrowUp"),
-                WinitKey::Named(NamedKey::ArrowDown) => self.hud.menu.handle_key_down("ArrowDown"),
                 WinitKey::Named(NamedKey::Enter) => {
                     let selected = self
                         .hud
@@ -2056,11 +2135,11 @@ impl HostApp {
                     }
                 }
             },
-            OverlayState::QuitConfirm => match &event.logical_key {
-                WinitKey::Named(NamedKey::Enter) => event_loop.exit(),
-                WinitKey::Named(NamedKey::Escape) => self.hud.overlay = OverlayState::Open,
-                _ => {}
-            },
+            OverlayState::QuitConfirm => {
+                if matches!(&event.logical_key, WinitKey::Named(NamedKey::Enter)) {
+                    event_loop.exit();
+                }
+            }
         }
     }
 }
@@ -2084,10 +2163,8 @@ impl ApplicationHandler for HostApp {
         };
         #[cfg_attr(not(feature = "slug"), allow(unused_mut))]
         let mut gpu = pollster::block_on(Gpu::new(window.clone()));
-        // Route HUD component text through the real Abel Slug face instead
-        // of `EmbeddedRenderer`'s default bitmap-only lane (#259).
         #[cfg(feature = "slug")]
-        gpu.embedded.set_slug_font(Some(self.abel_font_id));
+        gpu.embedded.set_slug_font(Some(self.hud_font_id));
         // #261 manual visual check: `MIKUI_SLUG_HINTING=light` opts the HUD
         // text into grid-fit glyph outlines, for an A/B screenshot against
         // the unset (`HintingMode::None`, byte-identical pre-#261) default —
@@ -2149,12 +2226,14 @@ impl ApplicationHandler for HostApp {
                     position.y as f32 / scale,
                 ));
             }
+            WindowEvent::CursorLeft { .. } => self.cursor_pos = None,
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
             } => self.on_primary_press(),
             WindowEvent::Focused(false) => self.on_focus_lost(),
+            WindowEvent::Focused(true) => self.window_focused = true,
             WindowEvent::RedrawRequested => {
                 let elapsed = self.start.elapsed().as_secs_f32();
                 // #263: `cpu_update_ms` times only the pure-CPU scene-build
@@ -2167,9 +2246,7 @@ impl ApplicationHandler for HostApp {
                     &mut self.toast_cycle,
                     elapsed,
                 );
-                self.hud
-                    .tooltip
-                    .set_focused(self.hud.overlay == OverlayState::Open);
+                self.update_tooltip(update_start);
                 let scene = build_hud_scene(self.viewport, elapsed, &self.hud, &self.theme);
                 let cpu_update_ms = update_start.elapsed().as_secs_f64() * 1000.0;
                 if let Some(gpu) = self.gpu.as_mut() {
@@ -2180,8 +2257,20 @@ impl ApplicationHandler for HostApp {
                 if let Some(window) = self.window.as_ref() {
                     window.request_redraw();
                 }
+                return;
             }
             _ => {}
+        }
+        self.update_tooltip(Instant::now());
+    }
+
+    #[cfg(feature = "game")]
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        // The host's continuous redraws already wake the event loop.
+        while let Some(event) = self.gamepad.as_mut().and_then(gilrs::Gilrs::next_event) {
+            if let gilrs::EventType::ButtonPressed(button, _) = event.event {
+                self.handle_gamepad_button(button, Instant::now());
+            }
         }
     }
 }
@@ -2204,6 +2293,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let event_loop = EventLoop::new()?;
     let mut app = HostApp::new();
+    #[cfg(feature = "game")]
+    match gilrs::Gilrs::new() {
+        Ok(gamepad) => app.gamepad = Some(gamepad),
+        Err(error) => eprintln!("gamepad support unavailable ({error})"),
+    }
     event_loop.run_app(&mut app)?;
     Ok(())
 }
@@ -2623,6 +2717,84 @@ mod tests {
     }
 
     #[test]
+    fn pause_tooltip_follows_navigation_focus_and_window_blur() {
+        let mut app = HostApp::new();
+        app.hud.overlay = OverlayState::Open;
+        let now = app.tooltip_updated_at;
+        app.update_tooltip(now);
+        assert!(!app.hud.tooltip.is_visible());
+
+        app.handle_navigation(Key::Down);
+        app.update_tooltip(now);
+        let scene = build_hud_scene(app.viewport, 0.0, &app.hud, &app.theme);
+        assert!(has_text(&scene, QUIT_TOOLTIP));
+
+        app.handle_navigation(Key::Up);
+        app.update_tooltip(now);
+        assert!(!app.hud.tooltip.is_visible());
+
+        app.handle_navigation(Key::Down);
+        app.update_tooltip(now);
+        assert!(app.hud.tooltip.is_visible());
+        app.on_focus_lost();
+        app.update_tooltip(now);
+        assert!(!app.hud.tooltip.is_visible());
+    }
+
+    #[cfg(feature = "game")]
+    #[test]
+    fn gamepad_navigation_shows_and_hides_the_quit_tooltip() {
+        use gilrs::Button;
+
+        let mut app = HostApp::new();
+        let now = app.tooltip_updated_at;
+        app.handle_gamepad_button(Button::DPadDown, now);
+        assert_eq!(app.hud.overlay, OverlayState::Closed);
+        app.handle_gamepad_button(Button::Start, now);
+        assert_eq!(app.hud.overlay, OverlayState::Open);
+        assert!(!app.hud.tooltip.is_visible());
+
+        app.handle_gamepad_button(Button::DPadDown, now);
+        assert!(app.hud.menu.is_selected(QUIT_ROW));
+        let scene = build_hud_scene(app.viewport, 0.0, &app.hud, &app.theme);
+        assert!(has_text(&scene, QUIT_TOOLTIP));
+
+        app.handle_gamepad_button(Button::DPadUp, now);
+        assert!(!app.hud.menu.is_selected(QUIT_ROW));
+        assert!(!app.hud.tooltip.is_visible());
+
+        app.on_focus_lost();
+        app.handle_gamepad_button(Button::DPadDown, now);
+        assert!(!app.hud.menu.is_selected(QUIT_ROW));
+        assert!(!app.hud.tooltip.is_visible());
+    }
+
+    #[test]
+    fn pause_tooltip_hover_uses_the_quit_row_and_cancels_on_pointer_exit() {
+        let mut app = HostApp::new();
+        app.hud.overlay = OverlayState::Open;
+        let now = app.tooltip_updated_at;
+        let content = pause_panel_rect(app.viewport).inset(app.theme.glass_panel_style().padding);
+        let menu = pause_menu_rect(content, app.theme.title_style().line_height_px);
+        let row = pause_menu_row_rect(menu, QUIT_ROW);
+        let inside = Point::new(row.origin.x + 1.0, row.origin.y + 1.0);
+
+        app.on_cursor_moved(inside);
+        app.update_tooltip(now);
+        assert!(app.hud.tooltip.is_hovered());
+        assert!(!app.hud.tooltip.is_visible());
+        app.on_cursor_moved(menu.origin);
+        app.update_tooltip(now + TOOLTIP_SHOW_DELAY / 2);
+        app.update_tooltip(now + TOOLTIP_SHOW_DELAY);
+        assert!(!app.hud.tooltip.is_visible());
+
+        app.on_cursor_moved(inside);
+        app.update_tooltip(now + TOOLTIP_SHOW_DELAY);
+        app.update_tooltip(now + TOOLTIP_SHOW_DELAY * 2);
+        assert!(app.hud.tooltip.is_visible());
+    }
+
+    #[test]
     fn host_app_primary_press_resyncs_the_rect_first_so_a_combobox_query_cant_leave_it_stale() {
         // #271 PR review follow-up: `composed_menu_rect`'s height (hence,
         // anchored `Side::Top`, its `origin.y`) depends on
@@ -2871,27 +3043,17 @@ mod tests {
         assert_eq!(viewport.height, 720.0);
     }
 
-    // #259: a CPU-only proof that the HUD's own text actually reaches the
-    // Slug lane once Abel is registered — the real-window visual check
-    // acceptance bullet 1 asks for is deferred to #230 (see the PR body); this
-    // is the evidence this PR ships in its place. Exercises exactly the same
-    // `expand_slug_text` seam `EmbeddedRenderer::render_into` drives at
-    // runtime (`resumed`'s `set_slug_font` call above), just without a GPU.
+    // Verify the registered HUD face using the same Slug expansion that
+    // `EmbeddedRenderer::render_into` uses at runtime.
     #[cfg(feature = "slug")]
     #[test]
-    fn hud_text_routes_through_the_slug_lane_once_abel_is_registered() {
+    fn hud_text_routes_through_the_slug_lane_with_lato_medium() {
+        use mikui_text::{LayoutSpec, TextSystem};
         use mikui_vector2d::{SlugBlobCache, SlugConfig};
         use mikui_wgpu::slug_text::expand_slug_text;
 
-        let mut text_system = CompositeTextSystem::new();
-        let abel_font_id = text_system
-            .register_sfnt_face(
-                std::sync::Arc::from(ABEL_TTF.to_vec().into_boxed_slice()),
-                0,
-            )
-            .expect("Abel registers");
+        let app = HostApp::new();
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-        let theme = WgpuTheme::default();
 
         for overlay in [
             OverlayState::Closed,
@@ -2900,16 +3062,14 @@ mod tests {
         ] {
             let mut hud = HudState::new();
             hud.overlay = overlay;
+            hud.volume = 1.0;
             let mut last_toast_at = -TOAST_INTERVAL_SECS;
             let mut cycle = 0usize;
             maybe_fire_toast(&mut hud.toasts, &mut last_toast_at, &mut cycle, 0.0);
-            // Mirrors `resumed`'s own `RedrawRequested` handler exactly
-            // (`set_focused(overlay == Open)`) — the tooltip is focus-driven,
-            // not drawn unconditionally, so a test that skips this never
-            // exercises `components::tooltip`'s text at all.
-            hud.tooltip.set_focused(overlay == OverlayState::Open);
+            hud.navigate_pause_menu(Key::Down);
+            hud.update_pause_tooltip(Duration::ZERO, overlay == OverlayState::Open, false);
 
-            let scene = build_hud_scene(viewport(), 0.0, &hud, &theme);
+            let scene = build_hud_scene(viewport(), 0.0, &hud, &app.theme);
             let text_count = scene
                 .primitives
                 .iter()
@@ -2942,19 +3102,45 @@ mod tests {
             }
             if overlay == OverlayState::Open {
                 assert!(
-                    has_text(&scene, "Lower quality reduces GPU load."),
+                    has_text(&scene, QUIT_TOOLTIP),
                     "{overlay:?}'s scene must contain the focus-driven tooltip text"
                 );
+                for content in [COMPOSED_MENU_HINT, "100%"] {
+                    let text = scene
+                        .primitives
+                        .iter()
+                        .find_map(|primitive| match primitive {
+                            Primitive::Text(text) if text.content == content => Some(text),
+                            _ => None,
+                        })
+                        .expect("the HUD must contain the label");
+                    let spec = LayoutSpec {
+                        font_id: app.hud_font_id,
+                        font_size_px: text.style.font_size_px,
+                        line_height_px: text.style.line_height_px,
+                        max_lines: Some(1),
+                        ..LayoutSpec::default()
+                    };
+                    let runs = app
+                        .text_system
+                        .layout(content, &spec, Some(text.rect.size.width));
+                    let mut glyphs = runs.iter().flat_map(|run| &run.glyphs);
+                    assert!(
+                        glyphs.clone().count() == content.chars().count()
+                            && glyphs.all(|glyph| glyph.fallback_char.is_none()),
+                        "{content:?} must fit without an ellipsis"
+                    );
+                }
             }
 
             let expanded = expand_slug_text(
                 &scene.primitives,
-                Some(abel_font_id),
+                Some(app.hud_font_id),
                 None,
                 None,
                 mikui_text::HintingMode::None,
                 1.0,
-                &text_system,
+                &app.text_system,
                 &mut cache,
             );
             let slug_glyphs = expanded
@@ -2963,8 +3149,7 @@ mod tests {
                 .count();
             assert!(
                 slug_glyphs > 0,
-                "{overlay:?}'s HUD scene must route at least one glyph through the Slug \
-                 lane once Abel is registered"
+                "{overlay:?}'s HUD scene must route at least one glyph through the Slug lane"
             );
 
             // Every tight-rect label ("LIVE"/quality badges, "Audio (M)", the
