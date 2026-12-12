@@ -2175,70 +2175,46 @@ fn panel_has_focusable_content_after_mount(window: &web_sys::Window, panel: &Ele
     })
 }
 
-/// Post-mount counterpart to [`candidate_is_reachable`] (#581 review
-/// round 11) — walks the identical ancestor chain, checking each step's
-/// real, resolved `display` instead of just the `hidden` attribute, so
-/// a host's own CSS rule (any class name at all, not just the bundled
-/// `"hidden"` convention) is caught too.
-///
-/// Also rejects a `candidate` whose own resolved `visibility` is
-/// `hidden`/`collapse` (adversarial self-review of the same finding,
-/// same class of gap as `display: none`: a host CSS rule the attribute
-/// check can never see). Checked just once, on `candidate` itself, not
-/// walked up the ancestor chain like `display` — unlike `display`,
-/// `visibility` *is* an inherited property, so an ancestor's
-/// `visibility: hidden` already shows up in `candidate`'s own computed
-/// value (post-inheritance) unless some element in between explicitly
-/// overrides it back to `visible`, which is exactly the outcome a
-/// real browser's own tab order gives it either way.
+/// Check the candidate's computed visibility so descendants can override
+/// inherited visibility. An ancestor's `content-visibility: hidden` skips
+/// its contents while the ancestor itself can still receive focus.
 fn candidate_is_reachable_after_mount(
     window: &web_sys::Window,
     candidate: &Element,
     boundary: &Element,
 ) -> bool {
-    if element_has_hidden_visibility(window, candidate) {
-        return false;
-    }
     let mut current = candidate.clone();
     loop {
-        if current.is_same_node(Some(boundary.as_ref())) {
-            return true;
+        let is_boundary = current.is_same_node(Some(boundary.as_ref()));
+        if let Ok(Some(style)) = window.get_computed_style(&current) {
+            let display = style.get_property_value("display").ok();
+            // Measure the panel's contents even when the inactive panel has display: none.
+            if !is_boundary && display.as_deref() == Some("none") {
+                return false;
+            }
+            if current.is_same_node(Some(candidate.as_ref())) {
+                if matches!(
+                    style.get_property_value("visibility").as_deref(),
+                    Ok("hidden" | "collapse")
+                ) {
+                    return false;
+                }
+            } else if display.as_deref() != Some("contents")
+                && style
+                    .get_property_value("content-visibility")
+                    .is_ok_and(|value| value == "hidden")
+            {
+                return false;
+            }
         }
-        if element_computes_display_none(window, &current) {
-            return false;
+        if is_boundary {
+            return true;
         }
         let Some(parent) = current.parent_element() else {
             return true;
         };
         current = parent;
     }
-}
-
-/// Whether `el`'s *resolved* `display` is `"none"` — only reliable once
-/// `el` is actually attached to the live document (#581 review round
-/// 11's own "needs to account for visibility after mount"); see
-/// [`recheck_tabs_panel_focusability_after_mount`]'s own doc for why
-/// nothing in this file calls this before that point.
-fn element_computes_display_none(window: &web_sys::Window, el: &Element) -> bool {
-    window
-        .get_computed_style(el)
-        .ok()
-        .flatten()
-        .and_then(|style| style.get_property_value("display").ok())
-        .is_some_and(|display| display == "none")
-}
-
-/// Whether `el`'s *resolved* `visibility` is `"hidden"` or `"collapse"`
-/// — see [`candidate_is_reachable_after_mount`]'s own doc for why this
-/// is checked once on the candidate itself rather than walked up an
-/// ancestor chain like [`element_computes_display_none`].
-fn element_has_hidden_visibility(window: &web_sys::Window, el: &Element) -> bool {
-    window
-        .get_computed_style(el)
-        .ok()
-        .flatten()
-        .and_then(|style| style.get_property_value("visibility").ok())
-        .is_some_and(|visibility| visibility == "hidden" || visibility == "collapse")
 }
 
 /// What a `Tabs` trigger's `onclick`/`onkeydown` handler asks

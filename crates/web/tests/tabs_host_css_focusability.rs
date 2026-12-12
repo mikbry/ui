@@ -405,6 +405,74 @@ fn an_already_active_panels_control_hidden_after_mount_without_switching_tabs_st
 }
 
 #[wasm_bindgen_test]
+fn content_visibility_hidden_on_a_wrapper_restores_the_panel_tab_stop_in_both_directions() {
+    let doc = document();
+    let root = fresh_root(&doc);
+    mikui_web::Mikui::new()
+        .expect("Mikui::new")
+        .child(
+            Tabs::new()
+                .tab(
+                    "A",
+                    View::new().child(Text::new("visible text")).child(
+                        View::new()
+                            .class("host-skip-tab-content")
+                            .child(Button::new("more").on_press(|| {})),
+                    ),
+                )
+                .tab("B", View::new().child(Text::new("b"))),
+        )
+        .run()
+        .expect("run");
+
+    let panel = root
+        .query_selector("[role='tabpanel']:not([hidden])")
+        .expect("query panel")
+        .expect("active panel");
+    let trigger = root
+        .query_selector("[role='tab'][aria-selected='true']")
+        .expect("query trigger")
+        .expect("active trigger");
+    let trailing = doc
+        .create_element("button")
+        .expect("create trailing button");
+    doc.body()
+        .expect("document body")
+        .append_child(&trailing)
+        .expect("append trailing button");
+
+    // The browser harness can dispatch keydowns to the capture listener.
+    // Sequential focus traversal requires trusted keyboard input.
+    for (source, shift) in [(&trigger, false), (&trailing, true)] {
+        let key = web_sys::KeyboardEventInit::new();
+        key.set_key("Tab");
+        key.set_shift_key(shift);
+        key.set_bubbles(true);
+        let event = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &key)
+            .expect("build Tab keydown");
+
+        assert_eq!(panel.get_attribute("tabindex").as_deref(), Some("-1"));
+        let style = inject_host_css(
+            &doc,
+            ".host-skip-tab-content { content-visibility: hidden; }",
+        );
+        source.dispatch_event(&event).expect("dispatch Tab keydown");
+        assert_eq!(
+            panel.get_attribute("tabindex").as_deref(),
+            Some("0"),
+            "the active panel needs a tab stop with its only button skipped (Shift={shift})"
+        );
+
+        style.remove();
+        source.dispatch_event(&event).expect("dispatch Tab keydown");
+        assert_eq!(panel.get_attribute("tabindex").as_deref(), Some("-1"));
+    }
+
+    trailing.remove();
+    root.remove();
+}
+
+#[wasm_bindgen_test]
 fn a_disabled_element_with_an_explicit_tabindex_does_not_count_as_a_real_tab_stop() {
     // #581 review round 12, finding 2: the bare `[tabindex]` arm of
     // `FOCUSABLE_CANDIDATE_SELECTOR` matched any element with a
