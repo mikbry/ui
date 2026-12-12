@@ -10816,10 +10816,16 @@ mod tests {
                 .iter()
                 .filter_map(|p| match p {
                     Primitive::Quad(q) if q.fill == style.highlight_fill => Some(q.rect.origin.x),
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path)
+                        if path.fill_color == Some(style.highlight_fill) =>
+                    {
+                        Some(path.origin_px[0])
+                    }
                     _ => None,
                 })
                 .next()
-                .expect("highlight quad present")
+                .expect("highlight chrome present")
         };
 
         let (out_0, _) =
