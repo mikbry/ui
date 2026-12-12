@@ -125,6 +125,20 @@ impl EmbeddedBackdropTarget<'_> {
 }
 
 impl EmbeddedRenderer {
+    #[cfg(all(test, feature = "gpu-tests"))]
+    pub(in crate::render) fn study_region_draws(&self) -> u32 {
+        self.backdrop
+            .as_ref()
+            .map_or(0, |blur| blur.study_region_draws.get())
+    }
+
+    #[cfg(all(test, feature = "gpu-tests"))]
+    pub(in crate::render) fn study_blur_transient_bytes(&self) -> u64 {
+        self.backdrop
+            .as_ref()
+            .map_or(0, |blur| blur.study_transient_bytes.get())
+    }
+
     /// Record UI and blurred glass against an explicit host snapshot.
     ///
     /// The host finishes writing/resolving `target.source` before this call,
@@ -177,6 +191,21 @@ impl EmbeddedRenderer {
                     &self.clip_mask_bind_group_layout,
                 ));
             }
+        }
+        #[cfg(all(test, feature = "gpu-tests"))]
+        if let Some(blur) = &mut self.backdrop {
+            let sx = size.0 as f32 / scene.viewport.width;
+            let sy = size.1 as f32 / scene.viewport.height;
+            // Deliberately bounded experimental envelope, not a shipping policy.
+            blur.study_host_region = self.study_host_regions
+                && target.source.format() == target.destination.format()
+                && (1920..=3841).contains(&size.0)
+                && (1080..=2161).contains(&size.1)
+                && sx == sy
+                && [1.0, 4.0].contains(&sx);
+            blur.study_region_draws.set(0);
+            blur.study_transient_bytes.set(0);
+            blur.study_host_timing = self.study_host_timing.clone();
         }
         let source = target.source.create_view(&Default::default());
         let destination = target.destination.create_view(&Default::default());
