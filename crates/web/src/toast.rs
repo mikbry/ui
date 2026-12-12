@@ -1,0 +1,94 @@
+//! Explicit, mount-owned accessible announcements for the core Toast contract.
+//!
+//! Mount before pushing notifications, then call [`ToastAnnouncer::sync`] after
+//! host transitions. Keep one announcer per stack/mount. Existing unread active
+//! entries are announced on the first connected sync; history is never replayed.
+//! This is an announcement adapter, not an interactive Toast row projection.
+
+use std::{cell::RefCell, rc::Rc};
+
+use mikui_core::headless::toast::{ToastId, ToastStack, ToastVariant};
+use wasm_bindgen::JsValue;
+use web_sys::Element;
+
+/// A polite, additions-only live log, separate from visible rows and history.
+///
+/// The caller owns the stack, transitions, expiry timers, and sync cadence.
+/// No timer, listener, callback, focus movement, or motion is installed here.
+/// Dropping this value removes its log without touching the parent or stack.
+/// A new mount starts a new announcement lifetime. Disconnected syncs are
+/// deferred until connected; they do not consume pending active IDs.
+pub struct ToastAnnouncer {
+    stack: Rc<RefCell<ToastStack>>,
+    log: Element,
+    entries: Vec<(ToastId, Element)>,
+}
+
+impl ToastAnnouncer {
+    /// Append an initially empty live region. Call `sync` after mounting so
+    /// assistive technology can observe additions to an established region.
+    pub fn new(parent: &Element, stack: Rc<RefCell<ToastStack>>) -> Result<Self, JsValue> {
+        let document = parent
+            .owner_document()
+            .ok_or_else(|| JsValue::from_str("Toast announcer requires a document"))?;
+        let log = document.create_element("div")?;
+        log.set_attribute("role", "log")?;
+        log.set_attribute("aria-label", "Notifications")?;
+        log.set_attribute("aria-live", "polite")?;
+        log.set_attribute("aria-relevant", "additions")?;
+        log.set_attribute("aria-atomic", "false")?;
+        // Visually hidden, but retained in the accessibility tree. No motion
+        // means reduced motion never alters host deadlines or announcement order.
+        log.set_attribute("style", "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0;animation:none;transition:none")?;
+        parent.append_child(&log)?;
+        Ok(Self {
+            stack,
+            log,
+            entries: Vec::new(),
+        })
+    }
+
+    /// Announce newly observed unread active IDs in push order. Read/minimise
+    /// changes and repeated syncs never rewrite an existing entry. Removed IDs
+    /// are pruned silently, bounding retained DOM to the active stack size.
+    pub fn sync(&mut self) -> Result<(), JsValue> {
+        if !self.log.is_connected() {
+            return Ok(());
+        }
+        let stack = self.stack.borrow();
+        self.entries.retain(|(id, entry)| {
+            if stack.active().iter().any(|toast| toast.id == *id) {
+                true
+            } else {
+                entry.remove();
+                false
+            }
+        });
+        let document = self.log.owner_document().unwrap();
+        for toast in stack.active() {
+            if self.entries.iter().any(|(id, _)| *id == toast.id) {
+                continue;
+            }
+            let entry = document.create_element("div")?;
+            if !toast.read {
+                let severity = match toast.variant {
+                    ToastVariant::Success => "Success",
+                    ToastVariant::Warning => "Warning",
+                    ToastVariant::Destructive => "Error",
+                    _ => "Information",
+                };
+                entry.set_text_content(Some(&format!("{severity}: {}", toast.message)));
+                self.log.append_child(&entry)?;
+            }
+            // Remember read IDs too, without adding them to the live region.
+            self.entries.push((toast.id, entry));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for ToastAnnouncer {
+    fn drop(&mut self) {
+        self.log.remove();
+    }
+}
