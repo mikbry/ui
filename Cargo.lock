@@ -1552,6 +1552,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "carousel-dom"
+version = "0.10.0"
+dependencies = [
+ "mikui-core",
+ "mikui-web",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "cast"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
