@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const target = resolve(root, 'target/sheet-dom-browser');
+const parity = process.argv.includes('--parity');
 await mkdir(target, { recursive: true });
 await readFile(resolve(root, 'target/sheet-dom-pkg/sheet_dom_bg.wasm'));
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
@@ -19,6 +20,10 @@ const server = createServer(async (request, response) => {
       '/': ['examples/sheet-dom/index.html', 'text/html'],
       '/pkg/sheet_dom.js': ['target/sheet-dom-pkg/sheet_dom.js', 'text/javascript'],
       '/pkg/sheet_dom_bg.wasm': ['target/sheet-dom-pkg/sheet_dom_bg.wasm', 'application/wasm'],
+      '/reference': ['examples/sheet-dom/reference/index.html', 'text/html'],
+      '/reference.js': ['target/sheet-reference/reference.js', 'text/javascript'],
+      '/reference.css': ['target/sheet-reference/reference.css', 'text/css'],
+      '/tokens.css': ['target/sheet-reference/tokens.css', 'text/css'],
     };
     if (!files[path]) return response.writeHead(404).end();
     const [file, type] = files[path];
@@ -41,7 +46,7 @@ async function run() {
     ws.send(JSON.stringify({ id, method, params }));
   });
   const evaluate = async expression => {
-    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true });
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise:true });
     assert(!exceptionDetails, JSON.stringify(exceptionDetails));
     return result.value;
   };
@@ -79,6 +84,11 @@ async function run() {
     const browser = await send('Browser.getVersion');
     await send('Page.enable');
     await send('Runtime.enable');
+    if (parity) {
+      const { measureSheet } = await import('./measure-parity.mjs');
+      await measureSheet({ send, evaluate, browser, browserErrors, origin, root });
+      return;
+    }
     await send('Page.navigate', { url: origin });
     const deadlineReady = Date.now() + 30000;
     while (!await evaluate('!!window.recipe') && Date.now() < deadlineReady) await delay(50);
