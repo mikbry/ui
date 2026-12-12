@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sheet: edge-aligned Dialog</title>
+<style>
+body { font:16px system-ui; margin:24px; }
+button,input { padding:8px; margin:4px; }
+:focus-visible { outline:3px solid #1559c0; outline-offset:2px; }
+dialog h2 { margin-top:16px; }
+</style>
+<h1>Sheet settings</h1><p>Open any edge. Tab stays in the Sheet. Escape, Close or an outside press dismisses it.</p>
+<button id="before">Before</button>
+<button id="open-right">Right</button><button id="open-left">Left</button>
+<button id="open-top">Top</button><button id="open-bottom">Bottom</button>
+<button id="open-disabled" disabled>Disabled</button><button id="after">After</button>
+<p id="status">No background actions</p>
+<script type="module">
+import init, * as recipe from './pkg/sheet_dom.js';
+await init(); window.recipe=recipe;
+window.hostActions=0;
+document.querySelector('#before').addEventListener('click',()=>window.hostActions++);
+</script></html>

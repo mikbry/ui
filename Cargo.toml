@@ -26,6 +26,7 @@ members = [
     "examples/web-recipe-smoke", # Standalone public web recipe browser smoke
     "examples/carousel-dom",    # Isolated real DOM Carousel recipe (#583)
     "examples/carousel-native", # Isolated manual WGPU Carousel recipe (#583)
+    "examples/sheet-dom",       # Isolated owned DOM Sheet recipe (#583)
     "examples/shadcn-parity",  # mikui-web vs. pinned shadcn/ui side-by-side parity fixture (#278)
     "examples/destructive-token-audit", # Isolated #452 DOM/WebGPU/native fill measurements
     "examples/native-window",  # Native winit + wgpu window
