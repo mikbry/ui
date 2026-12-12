@@ -1277,7 +1277,10 @@ fn walk_children(
                     // remain responsible for constraints on every backend.
                     // Use 8x16 logical-pixel terminal cells: two columns per
                     // row make a visually square frame, subject to rounding.
-                    let width = if stats.term_width == 0 {
+                    // `walk_tree` uses usize::MAX for unknown width, not
+                    // an allocation budget. Use the same finite 80-column
+                    // assumption as tables (and the zero-width path).
+                    let width = if matches!(stats.term_width, 0 | usize::MAX) {
                         80
                     } else {
                         stats.term_width
