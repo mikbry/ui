@@ -249,6 +249,14 @@ pub enum PathPaint {
     Fill(PlacedVectorPath),
     Stroke(PlacedStroke),
     Gradient(PlacedGradientPath),
+    /// Blend an inset border over its enclosing fill, then apply opacity.
+    BorderedFill {
+        fill: PlacedVectorPath,
+        /// Filled border annulus in the fill's local coordinate space.
+        border: VectorPath,
+        border_color: [f32; 4],
+        opacity: f32,
+    },
 }
 
 /// Band counts for encoding arbitrary paths/strokes. Glyphs carry a caller-tuned
@@ -292,7 +300,7 @@ fn pack_path_paints(paints: &[PathPaint], dpr: f32) -> geometry::Batch {
             .filter_map(geometry::PathPlacement::from_paint),
     );
     geometry::Batch::pack(
-        placed.iter().map(|(glyph, paint)| (glyph, *paint)),
+        placed.iter().map(|(glyph, paint)| (glyph, paint.as_ref())),
         dpr,
         None,
     )
@@ -352,7 +360,8 @@ pub(crate) struct GpuGlyph {
     fill_rule: u32,
     gradient_base: u32,
     paint_in_indices: u32,
-    _pad: [u32; 2],
+    border_glyph: u32,
+    opacity: f32,
 }
 
 /// Map a [`FillRule`] to the `u32` code `slug.wgsl`'s `Glyph.fill_rule` and
@@ -385,7 +394,6 @@ impl GpuGlyph {
         placed: &PlacedSlugGlyph,
         device_pixel_ratio: f32,
         start: geometry::GeometrySize,
-        gradient_base: u32,
     ) -> Self {
         let blob = placed.blob.as_ref();
         let scale = placed.scale_px_per_unit.max(f32::EPSILON);
@@ -497,9 +505,10 @@ impl GpuGlyph {
             vband_count: blob.vertical_bands.len() as u32,
             vindex_base: (start.indices + blob.horizontal_curve_indices.len()) as u32,
             fill_rule: fill_rule_code(blob.fill_rule),
-            gradient_base,
+            gradient_base: 0,
             paint_in_indices: 0,
-            _pad: [0; 2],
+            border_glyph: 0,
+            opacity: 1.0,
         }
     }
 }
@@ -764,7 +773,7 @@ impl SlugAdapter {
             device,
             queue,
             device_pixel_ratio,
-            placed.iter().map(|(glyph, gradient)| (glyph, *gradient)),
+            placed.iter().map(|(glyph, paint)| (glyph, paint.as_ref())),
         );
         self.prepare_batch(device, viewport_px, batch)
     }
@@ -818,7 +827,7 @@ impl SlugAdapter {
             device,
             queue,
             device_pixel_ratio,
-            placed.iter().map(|(glyph, gradient)| (glyph, *gradient)),
+            placed.iter().map(|(glyph, paint)| (glyph, paint.as_ref())),
         );
         self.prepare_batch(device, viewport_px, batch)
     }
@@ -838,6 +847,7 @@ impl SlugAdapter {
         let geometry::UploadedBatch {
             geometry,
             mut glyphs,
+            instance_count,
             paint,
             uploaded_bytes,
             arena,
@@ -852,8 +862,8 @@ impl SlugAdapter {
             usage: wgpu::BufferUsages::UNIFORM,
         });
 
-        let instance_count = glyphs.len() as u32;
-        // The frame storage binding holds glyphs followed by paint words.
+        // The frame storage binding holds drawn glyphs, their coverage-only
+        // borders, then paint words.
         let glyph_buffer = if paint.is_empty() {
             storage_buffer(device, "Slug Instances and Paint", &glyphs)
         } else {

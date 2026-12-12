@@ -2934,22 +2934,25 @@ fn scene_slug_glyphs(
 #[cfg(feature = "slug")]
 pub(crate) const MIN_VISIBLE_SCALE_PX_PER_UNIT: f32 = 1e-4;
 
-/// Collect the [`crate::types::PlacedVectorPath`]s carried by a primitive
-/// slice, in order (#139). This is the scene-level seam between the renderer
-/// and `Primitive::VectorPath` — parallel to [`scene_slug_glyphs`] above.
-/// Pure collection: unlike `scene_slug_glyphs` (whose `PlacedSlugGlyph::color`
-/// is already a raw `[f32; 4]` with no further type to lower), color
-/// linearization and the local-[`Stroke`](crate::types::Stroke)-to-adapter
-/// lowering happen downstream in [`vector_path_paints`], since this
-/// function's return type is the scene primitive's own `Color`-typed struct
-/// (keeping it a true round-trip: primitive slice → collected paths, with no
-/// transformation, mirroring Sprint 7's `scene_slug_glyphs` test shape).
 #[cfg(feature = "slug")]
-fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<crate::types::PlacedVectorPath> {
+type VectorPathDraw<'a> = (
+    &'a crate::types::PlacedVectorPath,
+    Option<(&'a mikui_vector2d_wgpu::VectorPath, crate::types::Color)>,
+);
+
+/// Collect vector path draws in scene order, retaining the shared placement
+/// and unmodified colors for lowering in [`vector_path_paints`].
+#[cfg(feature = "slug")]
+fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<VectorPathDraw<'_>> {
     primitives
         .iter()
         .filter_map(|p| match p {
-            crate::Primitive::VectorPath(placed) => Some(placed.clone()),
+            crate::Primitive::VectorPath(placed) => Some((placed, None)),
+            crate::Primitive::VectorPathWithBorder {
+                fill,
+                border,
+                border_color,
+            } => Some((fill, Some((border.as_ref(), *border_color)))),
             _ => None,
         })
         .collect()
@@ -2978,12 +2981,13 @@ fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<crate::types::Plac
 ///
 /// `transform` (#267 review follow-up) is the active transform in effect for
 /// this primitive range — `None` for an untransformed caller, equivalent to
-/// [`crate::types::ActiveTransform::IDENTITY`]. Opacity is a plain CPU-side
-/// alpha multiply on both the fill and stroke paint's color here. The node's
-/// similarity transform applies to placement after the authored path transform.
+/// [`crate::types::ActiveTransform::IDENTITY`]. Ordinary paths scale each
+/// paint's alpha here. A bordered fill carries opacity to the shader for
+/// application after compositing the two paints. The node's similarity
+/// transform applies to placement after the authored path transform.
 #[cfg(feature = "slug")]
 fn vector_path_paints(
-    paths: &[crate::types::PlacedVectorPath],
+    paths: &[VectorPathDraw<'_>],
     transform: Option<&crate::types::ActiveTransform>,
 ) -> (Vec<PathPaint>, f32) {
     let transform = transform
@@ -2995,7 +2999,7 @@ fn vector_path_paints(
     let node_scale = transform.affine.a.hypot(transform.affine.b);
     let node_rotation = transform.affine.b.atan2(transform.affine.a);
     let mut paints = Vec::with_capacity(paths.len() * 2);
-    for placed in paths {
+    for &(placed, border) in paths {
         let scale_px_per_unit = placed.scale_px_per_unit * node_scale;
         // #267 review follow-up: `set_scale(node, 0.0)` must make the
         // path's fill/stroke actually disappear — same "skip outright,
@@ -3013,14 +3017,23 @@ fn vector_path_paints(
         ));
         let origin_px = [origin.x, origin.y];
         if let Some(fill_color) = placed.fill_color {
-            let mut color = fill_color.to_linear_rgba();
-            color[3] *= opacity;
-            paints.push(PathPaint::Fill(AdapterPlacedVectorPath {
+            let mut fill = AdapterPlacedVectorPath {
                 path: (*placed.path).clone(),
                 origin_px,
                 scale_px_per_unit,
-                color,
-            }));
+                color: fill_color.to_linear_rgba(),
+            };
+            if let Some((border, color)) = border {
+                paints.push(PathPaint::BorderedFill {
+                    fill,
+                    border: border.clone(),
+                    border_color: color.to_linear_rgba(),
+                    opacity,
+                });
+                continue;
+            }
+            fill.color[3] *= opacity;
+            paints.push(PathPaint::Fill(fill));
         }
         if let Some(stroke) = &placed.stroke {
             let mut color = placed.stroke_color.to_linear_rgba();
@@ -4016,7 +4029,7 @@ mod tests {
             quad,
             crate::Primitive::VectorPath(p1.clone()),
         ];
-        assert_eq!(scene_vector_paths(&prims), vec![p0, p1]);
+        assert_eq!(scene_vector_paths(&prims), vec![(&p0, None), (&p1, None)]);
     }
 
     #[cfg(feature = "slug")]
@@ -4041,7 +4054,7 @@ mod tests {
         };
         let fill_only = test_vector_path(1.0);
 
-        let (paints, _) = vector_path_paints(&[fill_and_stroke, fill_only], None);
+        let (paints, _) = vector_path_paints(&[(&fill_and_stroke, None), (&fill_only, None)], None);
         assert_eq!(
             paints.len(),
             3,
@@ -4086,7 +4099,7 @@ mod tests {
             stroke: None,
             ..test_vector_path(1.0)
         };
-        assert!(vector_path_paints(&[nothing], None).0.is_empty());
+        assert!(vector_path_paints(&[(&nothing, None)], None).0.is_empty());
     }
 
     #[cfg(feature = "slug")]
@@ -4108,9 +4121,8 @@ mod tests {
             affine: crate::types::Affine2::IDENTITY,
             opacity: 0.5,
         };
-        let (full, _) = vector_path_paints(std::slice::from_ref(&fill_and_stroke), None);
-        let (half, _) =
-            vector_path_paints(std::slice::from_ref(&fill_and_stroke), Some(&half_opacity));
+        let (full, _) = vector_path_paints(&[(&fill_and_stroke, None)], None);
+        let (half, _) = vector_path_paints(&[(&fill_and_stroke, None)], Some(&half_opacity));
         let PathPaint::Fill(full_fill) = &full[0] else {
             unreachable!()
         };
@@ -4184,7 +4196,7 @@ mod tests {
             opacity: 1.0,
         };
 
-        let (paints, rotation) = vector_path_paints(std::slice::from_ref(&placed), Some(&node));
+        let (paints, rotation) = vector_path_paints(&[(&placed, None)], Some(&node));
         let PathPaint::Fill(fill) = &paints[0] else {
             unreachable!("fixture has a fill_color")
         };
@@ -4239,7 +4251,7 @@ mod tests {
             ),
             opacity: 1.0,
         };
-        let (paints, _) = vector_path_paints(std::slice::from_ref(&placed), Some(&collapsed));
+        let (paints, _) = vector_path_paints(&[(&placed, None)], Some(&collapsed));
         assert!(paints.is_empty());
     }
 

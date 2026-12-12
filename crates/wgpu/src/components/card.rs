@@ -168,7 +168,7 @@ static ROUNDED_RECT_CACHE: OnceLock<RoundedRectCache> = OnceLock::new();
 const ROUNDED_RECT_CACHE_CAP: usize = 64;
 
 #[cfg(feature = "slug")]
-fn rounded_rect_path(width: f32, height: f32, radius: f32) -> Arc<VectorPath> {
+pub(super) fn rounded_rect_path(width: f32, height: f32, radius: f32) -> Arc<VectorPath> {
     let key = (width.to_bits(), height.to_bits(), radius.to_bits());
     let cache = ROUNDED_RECT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut cache = cache.lock().expect("rounded-rect cache poisoned");
@@ -193,7 +193,7 @@ type RoundedRectBorderCache = Mutex<HashMap<(u32, u32, u32, u32), Arc<VectorPath
 static ROUNDED_RECT_BORDER_CACHE: OnceLock<RoundedRectBorderCache> = OnceLock::new();
 
 #[cfg(feature = "slug")]
-fn rounded_rect_border_path(
+pub(super) fn rounded_rect_border_path(
     width: f32,
     height: f32,
     radius: f32,

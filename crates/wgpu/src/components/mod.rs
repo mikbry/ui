@@ -88,6 +88,7 @@ mod panel;
 mod popover;
 mod progress_bar;
 mod radio_group;
+mod rounded_chrome;
 mod scroll_area;
 mod scrollbar;
 mod segmented_select;

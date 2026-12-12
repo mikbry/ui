@@ -112,7 +112,7 @@ impl GeometryCache {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         dpr: f32,
-        placements: impl Clone + Iterator<Item = (&'a PlacedSlugGlyph, Option<MappedGradient<'a>>)>,
+        placements: impl Clone + Iterator<Item = (&'a PlacedSlugGlyph, Option<&'a GlyphPaint<'a>>)>,
     ) -> Option<UploadedBatch> {
         // Pack only missing streams against the current arena. Repack from
         // zero on overflow so all offsets belong to the same generation,
@@ -194,6 +194,7 @@ impl GeometryCache {
         Some(UploadedBatch {
             geometry,
             glyphs: batch.glyphs,
+            instance_count: batch.instance_count,
             paint: batch.paint,
             uploaded_bytes,
             arena,
@@ -204,6 +205,7 @@ impl GeometryCache {
 pub(super) struct UploadedBatch {
     pub geometry: [wgpu::Buffer; 3],
     pub glyphs: Vec<GpuGlyph>,
+    pub instance_count: u32,
     pub paint: Vec<u32>,
     pub uploaded_bytes: u64,
     pub arena: Option<ArenaAllocation>,
@@ -370,41 +372,83 @@ impl Streams {
 pub(super) struct Batch {
     pub streams: Streams,
     pub glyphs: Vec<GpuGlyph>,
+    instance_count: u32,
     pub paint: Vec<u32>,
     entries: HashMap<usize, Entry>,
 }
 
 impl Batch {
     pub fn pack<'a>(
-        placements: impl Iterator<Item = (&'a PlacedSlugGlyph, Option<MappedGradient<'a>>)>,
+        placements: impl Iterator<Item = (&'a PlacedSlugGlyph, Option<&'a GlyphPaint<'a>>)>,
         dpr: f32,
         arena: Option<&Arena>,
     ) -> Self {
         let mut batch = Self::default();
+        let mut borders = Vec::new();
         let start = arena.map_or(GeometrySize::default(), |arena| arena.used);
         for (glyph, paint) in placements {
             if glyph.blob.curves.is_empty() {
                 continue;
             }
-            let id = Arc::as_ptr(&glyph.blob) as usize;
-            let entry = arena
-                .and_then(|arena| arena.entries.get(&id))
-                .unwrap_or_else(|| {
-                    batch.entries.entry(id).or_insert_with(|| {
-                        let start = start + batch.streams.size();
-                        batch.streams.append(&glyph.blob);
-                        Entry {
-                            start,
-                            _identity: Arc::downgrade(&glyph.blob),
-                        }
-                    })
-                });
-            let gradient_base = paint.map_or(0, |gradient| gradient.pack(&mut batch.paint));
-            batch
-                .glyphs
-                .push(GpuGlyph::new(glyph, dpr, entry.start, gradient_base));
+            let glyph_start = batch.geometry_start(&glyph.blob, arena, start);
+            let mut instance = GpuGlyph::new(glyph, dpr, glyph_start);
+            match paint {
+                Some(GlyphPaint::Gradient(gradient)) => {
+                    instance.gradient_base = gradient.pack(&mut batch.paint);
+                }
+                Some(GlyphPaint::Border {
+                    blob,
+                    color,
+                    opacity,
+                }) => {
+                    let border_start = batch.geometry_start(blob, arena, start);
+                    let border = PlacedSlugGlyph {
+                        blob: Arc::clone(blob),
+                        color: *color,
+                        ..glyph.clone()
+                    };
+                    borders.push(GpuGlyph::new(&border, dpr, border_start));
+                    // Keep zero for glyphs without a border. Resolve the
+                    // index into the shared buffer once the draw count is known.
+                    instance.border_glyph = borders.len() as u32;
+                    instance.opacity = *opacity;
+                }
+                None => {}
+            }
+            batch.glyphs.push(instance);
+        }
+        batch.instance_count = batch.glyphs.len() as u32;
+        if !borders.is_empty() {
+            for glyph in &mut batch.glyphs {
+                if glyph.border_glyph != 0 {
+                    glyph.border_glyph += batch.instance_count - 1;
+                }
+            }
+            batch.glyphs.extend(borders);
         }
         batch
+    }
+
+    fn geometry_start(
+        &mut self,
+        blob: &Arc<SlugGlyph>,
+        arena: Option<&Arena>,
+        start: GeometrySize,
+    ) -> GeometrySize {
+        let id = Arc::as_ptr(blob) as usize;
+        arena
+            .and_then(|arena| arena.entries.get(&id))
+            .unwrap_or_else(|| {
+                self.entries.entry(id).or_insert_with(|| {
+                    let start = start + self.streams.size();
+                    self.streams.append(blob);
+                    Entry {
+                        start,
+                        _identity: Arc::downgrade(blob),
+                    }
+                })
+            })
+            .start
     }
 }
 
@@ -457,36 +501,45 @@ pub(super) struct PathCache {
     evictions: u64,
 }
 
+pub(super) enum GlyphPaint<'a> {
+    Gradient(MappedGradient<'a>),
+    Border {
+        blob: Arc<SlugGlyph>,
+        color: [f32; 4],
+        opacity: f32,
+    },
+}
+
 impl PathCache {
     pub fn place<'a>(
         &mut self,
         paths: impl IntoIterator<Item = PathPlacement<'a>>,
-    ) -> Vec<(PlacedSlugGlyph, Option<MappedGradient<'a>>)> {
+    ) -> Vec<(PlacedSlugGlyph, Option<GlyphPaint<'a>>)> {
         let mut misses = HashMap::new();
+        let mut encode = |path: &VectorPath, stroke: Option<&Stroke>| {
+            let Ok(key) = VectorPathKey::from_path(path) else {
+                // Preserve the stroke expander's handling of invalid contours.
+                return encode_path(path, stroke);
+            };
+            let key = PathKey {
+                path: key,
+                stroke: stroke.map(StrokeKey::from),
+            };
+            if let Some(blob) = self.blobs.get(&key) {
+                Some(Arc::clone(blob))
+            } else {
+                // A per-batch map also shares oversize and failed encodes.
+                misses
+                    .entry(key)
+                    .or_insert_with(|| encode_path(path, stroke))
+                    .clone()
+            }
+        };
         let placed = paths
             .into_iter()
             .filter_map(|path| {
-                let blob = match VectorPathKey::from_path(path.path) {
-                    Ok(key) => {
-                        let key = PathKey {
-                            path: key,
-                            stroke: path.stroke.map(StrokeKey::from),
-                        };
-                        if let Some(blob) = self.blobs.get(&key) {
-                            Arc::clone(blob)
-                        } else {
-                            // A per-batch map also shares oversize and failed encodes.
-                            misses
-                                .entry(key)
-                                .or_insert_with(|| encode_path(path.path, path.stroke))
-                                .clone()?
-                        }
-                    }
-                    // Preserve the stroke expander's handling of invalid contours.
-                    Err(_) => encode_path(path.path, path.stroke)?,
-                };
                 let glyph = PlacedSlugGlyph {
-                    blob,
+                    blob: encode(path.path, path.stroke)?,
                     origin_px: path.origin_px,
                     scale_px_per_unit: path.scale,
                     color: path.color,
@@ -495,7 +548,15 @@ impl PathCache {
                     snap_baseline: false,
                     rotation: path.rotation,
                 };
-                Some((glyph, path.gradient))
+                let paint = match path.border {
+                    Some((border, color, opacity)) => Some(GlyphPaint::Border {
+                        blob: encode(border, None)?,
+                        color,
+                        opacity,
+                    }),
+                    None => path.gradient.map(GlyphPaint::Gradient),
+                };
+                Some((glyph, paint))
             })
             .collect();
 
@@ -530,6 +591,7 @@ pub(super) struct PathPlacement<'a> {
     pub rotation: f32,
     color: [f32; 4],
     gradient: Option<MappedGradient<'a>>,
+    border: Option<(&'a VectorPath, [f32; 4], f32)>,
 }
 
 impl<'a> PathPlacement<'a> {
@@ -545,6 +607,16 @@ impl<'a> PathPlacement<'a> {
                 rotation: 0.0,
                 color: [0.0; 4],
                 gradient: Some(gradient.map_gradient()?),
+                border: None,
+            },
+            PathPaint::BorderedFill {
+                fill,
+                border,
+                border_color,
+                opacity,
+            } => Self {
+                border: Some((border, *border_color, *opacity)),
+                ..Self::from(fill)
             },
         })
     }
@@ -560,6 +632,7 @@ impl<'a> From<&'a PlacedVectorPath> for PathPlacement<'a> {
             rotation: 0.0,
             color: fill.color,
             gradient: None,
+            border: None,
         }
     }
 }
@@ -574,6 +647,7 @@ impl<'a> From<&'a PlacedStroke> for PathPlacement<'a> {
             rotation: 0.0,
             color: stroke.color,
             gradient: None,
+            border: None,
         }
     }
 }

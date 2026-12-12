@@ -17,6 +17,8 @@ use crate::types::{
     CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
+use super::rounded_chrome::emit_rounded_chrome;
+
 /// Default track width `bridge::builtins::SliderRenderer` and
 /// `walker::measure_custom`'s `"slider"` arm both fall back to when the
 /// node carries no explicit `width` prop — an arbitrary but shared
@@ -57,25 +59,31 @@ pub fn slider(
 ) -> SliderRegions {
     let fraction = fraction.clamp(0.0, 1.0);
 
-    scene.quad(Quad {
-        rect: track_rect,
-        fill: style.track_fill,
-        corner_radii: CornerRadii::all(style.track_corner_radius),
-        stroke: Some(Stroke {
-            color: style.track_stroke,
-            width: style.track_stroke_width,
-        }),
-    });
+    emit_rounded_chrome(
+        scene,
+        Quad {
+            rect: track_rect,
+            fill: style.track_fill,
+            corner_radii: CornerRadii::all(style.track_corner_radius),
+            stroke: Some(Stroke {
+                color: style.track_stroke,
+                width: style.track_stroke_width,
+            }),
+        },
+    );
     let filled_rect = Rect::new(
         track_rect.origin,
         Size::new(track_rect.size.width * fraction, track_rect.size.height),
     );
-    scene.quad(Quad {
-        rect: filled_rect,
-        fill: style.filled_fill,
-        corner_radii: CornerRadii::all(style.track_corner_radius),
-        stroke: None,
-    });
+    emit_rounded_chrome(
+        scene,
+        Quad {
+            rect: filled_rect,
+            fill: style.filled_fill,
+            corner_radii: CornerRadii::all(style.track_corner_radius),
+            stroke: None,
+        },
+    );
     let thumb_center_x = track_rect.origin.x + track_rect.size.width * fraction;
     let thumb_rect = Rect::new(
         Point::new(
@@ -84,15 +92,18 @@ pub fn slider(
         ),
         Size::new(style.thumb_diameter, style.thumb_diameter),
     );
-    scene.quad(Quad {
-        rect: thumb_rect,
-        fill: style.thumb_fill,
-        corner_radii: CornerRadii::all(style.thumb_diameter * 0.5),
-        stroke: Some(Stroke {
-            color: style.thumb_stroke,
-            width: 1.0,
-        }),
-    });
+    emit_rounded_chrome(
+        scene,
+        Quad {
+            rect: thumb_rect,
+            fill: style.thumb_fill,
+            corner_radii: CornerRadii::all(style.thumb_diameter * 0.5),
+            stroke: Some(Stroke {
+                color: style.thumb_stroke,
+                width: 1.0,
+            }),
+        },
+    );
 
     let hit_rect = Rect::new(
         Point::new(track_rect.origin.x, track_rect.origin.y - style.hit_padding),

@@ -177,7 +177,7 @@ pub fn classify_primitive(primitive: &Primitive) -> RenderLane {
         #[cfg(feature = "slug")]
         Primitive::SlugGlyph(_) => RenderLane::SlugGlyphs,
         #[cfg(feature = "slug")]
-        Primitive::VectorPath(_) => RenderLane::VectorPath,
+        Primitive::VectorPath(_) | Primitive::VectorPathWithBorder { .. } => RenderLane::VectorPath,
         // Tessellated UI geometry — listed explicitly (not a wildcard) so a
         // future `Primitive` variant that forgets a match arm here fails to
         // compile instead of silently tessellating as a triangle (the #119
