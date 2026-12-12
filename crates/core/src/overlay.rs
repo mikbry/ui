@@ -307,7 +307,25 @@ impl OverlayStack {
                 .filter(|node| !entry.owned.contains(node))
                 .copied()
                 .collect();
+            // Review, this round: once this entry's own `trigger` is
+            // invalidated — right below, when a *parent* entry's
+            // removal drops the control it named, say — a later
+            // refresh of this same still-open entry must not resurrect
+            // it. `OverlayBinding::open` always re-pushes with its own
+            // constant `self.trigger`, oblivious to that invalidation
+            // (it has no way to learn of it), so blindly overwriting
+            // `existing.trigger` with whatever the fresh `entry` carries
+            // silently undid it — a submenu's own parent closing,
+            // clearing the submenu's trigger, then the submenu itself
+            // refreshing resurrected the parent's now-vanished control
+            // as its own refocus destination right back.
+            let trigger = if existing.trigger.is_none() {
+                None
+            } else {
+                entry.trigger
+            };
             *existing = entry;
+            existing.trigger = trigger;
             if !dropped.is_empty() {
                 for other in &mut self.entries {
                     if other

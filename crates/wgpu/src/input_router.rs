@@ -517,11 +517,25 @@ impl InputRouter {
         // `trap_focus` itself held a real position that the refresh
         // just invalidated; leave an already-`None` `trap_focus` (and
         // whatever `boundary_crossed` legitimately is) alone otherwise.
+        //
+        // Review, this round: "still valid" has to mean the same thing
+        // here as it does for Tab traversal itself — `top_owned()`
+        // alone is too narrow once a persistent, non-modal entry sits
+        // above a modal dialog: Tab delegates into the dialog
+        // (`notify_focus_moved`'s `landed_inside` leg, same
+        // `nearest_modal_owned`), so `trap_focus` can legitimately name
+        // one of the *dialog's* own controls while this entry is
+        // topmost. Refreshing this entry — its own rect or controls
+        // changing, nothing to do with the dialog beneath it — used to
+        // check only this entry's own `owned` set, see the dialog
+        // control as "gone", and reset Tab even though the dialog
+        // (and the position inside it) never changed at all.
         if was_already_topmost {
             if self.trap_focus.is_some()
-                && !self
-                    .trap_focus
-                    .is_some_and(|focus| self.modal_stack.top_owned().contains(&focus))
+                && !self.trap_focus.is_some_and(|focus| {
+                    self.modal_stack.top_owned().contains(&focus)
+                        || self.modal_stack.nearest_modal_owned().contains(&focus)
+                })
             {
                 self.trap_focus = None;
                 self.boundary_crossed = false;
@@ -891,7 +905,18 @@ impl InputRouter {
             // dialog button B dismisses a popover opened from button A,
             // restores A as the Tab position, and the very next Tab
             // revisits B — focus the host already told this router about.
-            if node.is_some_and(|n| self.modal_stack.top_owned().contains(&n)) {
+            //
+            // Adversarial self-review, a later round: `top_owned()`
+            // alone is the same too-narrow scope `push_overlay_entry`'s
+            // own refresh check had — the surviving top entry can be a
+            // persistent, non-modal one with Tab delegated into a
+            // modal beneath it (`nearest_modal_owned()`), so `node`
+            // landing on *that* modal's own control is just as real a
+            // destination as one the surviving top entry owns outright.
+            if node.is_some_and(|n| {
+                self.modal_stack.top_owned().contains(&n)
+                    || self.modal_stack.nearest_modal_owned().contains(&n)
+            }) {
                 self.trap_focus = node;
                 self.boundary_crossed = false;
             }
@@ -3243,6 +3268,43 @@ mod tests {
         );
     }
 
+    #[test]
+    fn notify_focus_moved_dismissing_a_popover_updates_trap_focus_through_a_persistent_overlays_delegation(
+    ) {
+        // Adversarial self-review, a later round: `trap_focus`'s own
+        // update right after a dismissal checked only the surviving
+        // top entry's `owned` set — the same too-narrow scope
+        // `push_overlay_entry`'s refresh check had. A persistent
+        // (`DismissOn::none()`) overlay sits on top of a modal dialog;
+        // a popover opens from it and dismisses on its own focus loss.
+        // The reported destination lands on the *dialog's* own
+        // control, delegated to through the persistent overlay — just
+        // as real a Tab position as one the surviving top entry owns
+        // outright.
+        let btn = NodeId::from_raw(10, 0);
+        let dialog = NodeId::from_raw(1, 0);
+        let overlay = NodeId::from_raw(2, 0);
+        let popover = NodeId::from_raw(3, 0);
+        let mut router = InputRouter::new();
+        router.push_modal(dialog, dialog_panel_rect(), vec![btn]);
+        router.push_overlay(overlay, popover_rect(), vec![], DismissOn::none());
+        router.push_overlay_with_trigger(
+            popover,
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            NodeId::from_raw(99, 0),
+        );
+
+        assert_eq!(router.notify_focus_moved(Some(btn)), Some(popover));
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(btn),
+            "the surviving persistent overlay delegates Tab into the \
+             dialog beneath it — the destination lands there"
+        );
+    }
+
     // ---- focus-loss dismissal must actually be wired to a real focus
     // event, not just reachable via `notify_focus_moved` with no
     // production caller. ----
@@ -4079,6 +4141,43 @@ mod tests {
             !ordinary_key.routed.is_consumed(),
             "the crossed boundary must survive the refresh — the host's \
              own gameplay input must not be recaptured"
+        );
+    }
+
+    #[test]
+    fn push_overlay_entry_refreshing_a_persistent_overlay_above_a_dialog_preserves_a_delegated_tab_position(
+    ) {
+        // Review, this round: a persistent (`DismissOn::none()`)
+        // overlay sits on top of a modal dialog — Tab delegates into
+        // the dialog's own controls regardless
+        // (`notify_focus_moved`'s `nearest_modal_owned` leg).
+        // Refreshing the persistent overlay while it stays topmost
+        // used to check only its *own* `owned` set for "is `trap_focus`
+        // still valid", narrower than the scope Tab traversal itself
+        // uses, and reset Tab even though the dialog control it's
+        // delegated to never changed.
+        let btn = NodeId::from_raw(10, 0);
+        let dialog = NodeId::from_raw(1, 0);
+        let overlay = NodeId::from_raw(2, 0);
+        let mut router = InputRouter::new();
+        router.push_modal(dialog, dialog_panel_rect(), vec![btn]);
+        router.push_overlay(overlay, popover_rect(), vec![], DismissOn::none());
+
+        assert_eq!(router.notify_focus_moved(Some(btn)), None);
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(btn),
+            "Tab delegates into the covered dialog"
+        );
+
+        // The overlay refreshes while still open and still topmost.
+        router.push_overlay(overlay, popover_rect(), vec![], DismissOn::none());
+
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(btn),
+            "the dialog's own control never changed — the delegated Tab \
+             position must survive the overlay's own refresh"
         );
     }
 

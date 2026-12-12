@@ -761,6 +761,38 @@ mod tests {
     }
 
     #[test]
+    fn open_refreshing_a_still_open_entry_does_not_resurrect_a_trigger_invalidated_by_a_parents_closure(
+    ) {
+        // Review, this round: sibling of the test above, but the
+        // submenu *refreshes* (its own rect/controls changing, nothing
+        // to do with its now-invalidated trigger) instead of closing
+        // right away. `OverlayBinding::open` always re-pushes with its
+        // own constant `self.trigger`, oblivious to the invalidation
+        // `remove_overlay_with_trigger` already applied — before this
+        // round, that refresh replaced the stack entry wholesale,
+        // silently resurrecting the exact control the parent's closure
+        // had just cleared.
+        let item = NodeId::from_raw(20, 0);
+        let mut router = InputRouter::new();
+        let parent = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(99, 0));
+        let child = OverlayBinding::new(NodeId::from_raw(2, 0), item);
+        parent.open(&mut router, rect(), vec![item]);
+        child.open(&mut router, rect(), vec![]);
+
+        assert_eq!(parent.sync_after_close(&mut router), None);
+
+        // The submenu refreshes while still open.
+        child.open(&mut router, rect(), vec![]);
+
+        assert_eq!(
+            child.sync_after_close(&mut router),
+            None,
+            "the parent's own item is still gone — refreshing the \
+             submenu must not resurrect it as a refocus destination"
+        );
+    }
+
+    #[test]
     fn confirm_key_returns_none_while_the_menu_stays_open() {
         let mut router = InputRouter::new();
         let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
