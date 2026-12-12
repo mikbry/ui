@@ -405,7 +405,7 @@ fn an_already_active_panels_control_hidden_after_mount_without_switching_tabs_st
 }
 
 #[wasm_bindgen_test]
-fn content_visibility_hidden_on_a_wrapper_restores_the_panel_tab_stop_in_both_directions() {
+fn content_visibility_hidden_respects_the_wrapper_display_in_both_tab_directions() {
     let doc = document();
     let root = fresh_root(&doc);
     mikui_web::Mikui::new()
@@ -429,6 +429,10 @@ fn content_visibility_hidden_on_a_wrapper_restores_the_panel_tab_stop_in_both_di
         .query_selector("[role='tabpanel']:not([hidden])")
         .expect("query panel")
         .expect("active panel");
+    let wrapper = panel
+        .query_selector(".host-skip-tab-content")
+        .expect("query wrapper")
+        .expect("button wrapper");
     let trigger = root
         .query_selector("[role='tab'][aria-selected='true']")
         .expect("query trigger")
@@ -462,6 +466,20 @@ fn content_visibility_hidden_on_a_wrapper_restores_the_panel_tab_stop_in_both_di
             Some("0"),
             "the active panel needs a tab stop with its only button skipped (Shift={shift})"
         );
+
+        wrapper
+            .set_attribute("style", "display: inline")
+            .expect("make wrapper inline");
+        source.dispatch_event(&event).expect("dispatch Tab keydown");
+        assert_eq!(
+            panel.get_attribute("tabindex").as_deref(),
+            Some("-1"),
+            "the inline wrapper's button is reachable (Shift={shift})"
+        );
+
+        wrapper.remove_attribute("style").expect("restore wrapper");
+        source.dispatch_event(&event).expect("dispatch Tab keydown");
+        assert_eq!(panel.get_attribute("tabindex").as_deref(), Some("0"));
 
         style.remove();
         source.dispatch_event(&event).expect("dispatch Tab keydown");

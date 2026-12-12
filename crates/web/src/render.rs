@@ -2176,8 +2176,9 @@ fn panel_has_focusable_content_after_mount(window: &web_sys::Window, panel: &Ele
 }
 
 /// Check the candidate's computed visibility so descendants can override
-/// inherited visibility. An ancestor's `content-visibility: hidden` skips
-/// its contents while the ancestor itself can still receive focus.
+/// inherited visibility. When `content-visibility: hidden` applies to an
+/// ancestor's box, it skips the contents while the ancestor can still receive focus.
+/// Boxless and non-atomic inline wrappers cannot skip their contents.
 fn candidate_is_reachable_after_mount(
     window: &web_sys::Window,
     candidate: &Element,
@@ -2199,7 +2200,7 @@ fn candidate_is_reachable_after_mount(
                 ) {
                     return false;
                 }
-            } else if display.as_deref() != Some("contents")
+            } else if !matches!(display.as_deref(), Some("contents" | "inline"))
                 && style
                     .get_property_value("content-visibility")
                     .is_ok_and(|value| value == "hidden")
