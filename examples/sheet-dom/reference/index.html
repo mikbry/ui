@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pinned shadcn Sheet reference</title>
+<link rel="stylesheet" href="/reference.css">
+<link rel="stylesheet" href="/tokens.css">
+<style>
+/* Ordinary fixture content follows sheet-dom's host CSS. The recipe's Close
+   button retains its actual upstream classes, position and focus ring. */
+body { font:16px system-ui; margin:24px; background:var(--background); color:var(--foreground); }
+#root > h1 { font-size:2em; font-weight:bold; margin-block:.67em; }
+#root > p { margin-block:1em; }
+#root button, .fixture-content button, .fixture-content input { padding:8px; margin:4px; }
+.fixture-content input, .fixture-content button, #root button { border:2px solid ButtonBorder; background:ButtonFace; color:ButtonText; }
+.fixture-content input { background:Field; color:FieldText; }
+#root button:focus-visible, .fixture-content :focus-visible { outline:3px solid #1559c0; outline-offset:2px; }
+.fixture-content p { margin-block:1em; }
+.fixture-content h2 { margin-top:16px; }
+</style>
+<div id="root"></div><script type="module" src="/reference.js"></script></html>
