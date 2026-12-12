@@ -188,6 +188,79 @@ does not preempt their focus, text, or scroll-state ownership.
 
 ## Validation and remaining gates
 
+### Projection conformance prerequisite (2026-12-12, after #699/#707)
+
+The isolated next step is executable conformance coverage of the existing
+production `compute_accessibility_tree`, in
+[`crates/a11y/src/lib.rs`](../../crates/a11y/src/lib.rs). It implements no
+native attachment or new adapter API and adds no dependencies. The tests
+use real `AppTree` mutations and `compute_layout`; only leaf measurement
+is a deterministic fixture, with an explicit overlay exclusion callback.
+
+- `successive_projections_preserve_generations_and_rebuild_removed_children`
+  covers multiple roots, subtree removal, reuse of both removed arena slots
+  with new generations, source preorder despite lower reused indices,
+  reciprocal parent/child links, metadata/action eligibility updates on a
+  surviving ID, owned earlier snapshots, empty output and repopulation.
+  Removed IDs must fail lookup even while their indices are occupied again.
+- `successive_projections_reconcile_layout_omission_and_restore_canonical_ids`
+  repeatedly crosses the responsive hiding breakpoint. Hidden descendants
+  disappear together, restoration retains complete IDs, focus eligibility
+  is renumbered, and layout-excluded overlays and their descendants remain
+  absent. This pins today's overlay gap; it does not make open overlays
+  accessible.
+- `projection_consumes_supplied_translated_bounds_without_relayout`
+  translates supplied layout rectangles and verifies the projection retains
+  those exact bounds while preserving IDs, graph and semantics. It proves
+  consumption of a supplied snapshot, not delivery of the walker's actual
+  snapshot, native coordinates, clipping, transforms or DPI conversion.
+
+Run all nineteen accessibility tests with `cargo test --locked -p mikui-a11y`.
+Each new test can also run individually using its `tests::`-qualified name
+and `-- --exact`; verify that the output reports one executed test.
+These tests establish the canonical projection prerequisite only. They
+do not apply AccessKit updates to a consumer or validate platform lifecycle
+and action routing. #605 remains open, and the shell/walker integration
+still waits for the #690 focus/collection ownership contract. This step
+changes no #676 native windowing paths, App/WGPU picker or focus machinery.
+
+Live VoiceOver scope is **required and not performed** for this step.
+Once an adapter is attached, record the macOS and assistive-technology
+versions, hardware/backend and named screen/control inventory, then observe
+reading order, names/roles/states, navigation and executable activation,
+current focus and fallback after removal, resize/scroll and existing UI scale,
+and window close/reopen with stale request rejection and clean teardown.
+Check text input, open overlays and virtualized collections separately as
+their semantics become available. Pure projection tests and native builds
+provide no evidence of VoiceOver announcements or successful OS attachment.
+
+Conformance validation passed on macOS 15.7.3 arm64 with stable Rust 1.100.1:
+
+- `cargo fmt --all --check`.
+- Workspace tests (including doctests), build, strict all-target Clippy and
+  strict rustdoc with `--no-deps`. Aggregate commands use `--workspace
+  --exclude console-showcase --exclude web-showcase --exclude native-showcase
+  --exclude mikui-py`, matching the package-aware macOS scope.
+- Separate tests, builds and strict all-target Clippy for `console-showcase`,
+  `web-showcase`, `native-showcase` and default-feature `mikui-py`.
+- Separate `mikui-wgpu --no-default-features` tests and strict all-target
+  Clippy, and all nineteen `mikui-a11y` tests. Each new conformance test also
+  passed individually with `--exact`, reporting one executed test.
+
+All Cargo compilation commands used `--offline --locked`; Clippy used
+`--all-targets -- -D warnings`, and rustdoc used `RUSTDOCFLAGS="-D warnings"`.
+Cargo emitted existing unused-dependency manifest warnings; no manifest or
+lockfile was changed. The sandbox blocked the default Xcode SDK lookup,
+including an escalated retry. Validation succeeded using the equipped host's
+stable toolchain with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`,
+`SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk`, writable
+temporary/target directories and a Git excludes override.
+Existing ignored tests remain ignored. Native execution does not run
+wasm-only browser tests; no browser, optional GPU suite, interpreter-embedded
+Python suite, other platform/architecture or MSRV execution is claimed.
+
+### Adapter promotion gates
+
 This audit checked source, dependency metadata, licenses and cached advisory
 data. Compilation and screen-reader testing are pending for the adapter.
 
