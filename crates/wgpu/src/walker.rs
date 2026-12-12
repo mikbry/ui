@@ -146,6 +146,8 @@ use crate::types::{
 #[cfg(test)]
 mod cache_probe;
 #[cfg(test)]
+mod copy_cache_probe;
+#[cfg(test)]
 mod custom_cache_probe;
 
 /// Every active `ScrollArea` ancestor's own rounded clip shape (#511
@@ -626,6 +628,8 @@ pub struct WalkCache {
     last_highlighted_node: Option<NodeId>,
     #[cfg(test)]
     custom_probe: Option<custom_cache_probe::Probe>,
+    #[cfg(test)]
+    copy_probe: Option<copy_cache_probe::Tape>,
 }
 
 impl WalkCache {
@@ -2382,6 +2386,10 @@ fn walk_app_tree_inner(
             highlighted_node,
         );
         cache.prune_removed(tree);
+        #[cfg(test)]
+        if let Some(tape) = &mut cache.copy_probe {
+            tape.retain(cache.entries.keys().copied().collect());
+        }
         Some(cache)
     });
     let (clamped_scroll_offsets, scroll_content_lens, scroll_viewports) = apply_scroll_offsets(
@@ -2609,6 +2617,10 @@ fn walk_node_or_cached(
             if let Some(probe) = &mut cache.custom_probe {
                 probe.eligible_hits += u32::from(probe.roots.contains(&node.id));
             }
+            #[cfg(test)]
+            if let Some(tape) = &mut cache.copy_probe {
+                tape.hit(node.id, key);
+            }
             ctx.scene
                 .primitives
                 .extend(entry.primitives.iter().cloned());
@@ -2646,6 +2658,10 @@ fn walk_node_or_cached(
         // the tree entirely, so `subtree_revision` cannot prove it's safe
         // to reuse. Drop any stale entry rather than leave it around.
         cache.entries.remove(&node.id);
+        #[cfg(test)]
+        if let Some(tape) = &mut cache.copy_probe {
+            tape.remove(node.id);
+        }
     } else {
         cache.entries.insert(
             node.id,
@@ -2656,6 +2672,10 @@ fn walk_node_or_cached(
                 layouts: layouts[layouts_start..].to_vec(),
             },
         );
+        #[cfg(test)]
+        if let Some(tape) = &mut cache.copy_probe {
+            tape.capture(node.id, &cache.entries[&node.id]);
+        }
     }
     Ok(())
 }
