@@ -596,16 +596,10 @@ fn lerp_point(a: Point, b: Point, t: f32) -> Point {
     Point::new(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y))
 }
 
-/// Pre-#481 fallback for direct callers of the public `tessellate_*` API
-/// surface (#481 round 10 review) — restored verbatim from main, including
-/// its `corner_radii`-blind flat-rect shape (#488 stays open for this path;
-/// `render::shadow`'s analytic pipeline, used by every ordered-render-path
-/// caller, already fixed it there). #507: translated by `offset_x`/
-/// `offset_y` before expanding, same as `render::shadow::shadow_vertices`'s
-/// own quad placement — this flat-rect lane has no SDF to re-center, so the
-/// offset is applied directly to the rect it expands instead.
+/// Approximate the analytic shadow's linear falloff with nested rounded fills.
 fn tessellate_shadow(triangles: &mut Vec<GuiTriangle>, shadow: Shadow) {
-    let spread = shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.35;
+    const BLUR_LAYERS: usize = 8;
+
     let rect = Rect::new(
         Point::new(
             shadow.rect.origin.x + shadow.offset_x,
@@ -613,11 +607,55 @@ fn tessellate_shadow(triangles: &mut Vec<GuiTriangle>, shadow: Shadow) {
         ),
         shadow.rect.size,
     );
-    push_rect(
-        triangles,
-        rect.expand(spread),
-        shadow.color.multiply_alpha(0.6),
-    );
+    let radii = clamp_corner_radii(rect, shadow.corner_radii);
+    let color = shadow.color.multiply_alpha(0.6);
+    let blur_extent = shadow.blur_radius.max(0.0) * 0.7;
+    let mut push_layer = |distance: f32, color: Color| {
+        let expanded = rect.expand(distance);
+        if expanded.size.width <= 0.0 || expanded.size.height <= 0.0 || color.a <= 0.0 {
+            return;
+        }
+        let grow = |radius: f32| (radius + distance).max(0.0);
+        let expanded_radii = CornerRadii {
+            top_left: grow(radii.top_left),
+            top_right: grow(radii.top_right),
+            bottom_right: grow(radii.bottom_right),
+            bottom_left: grow(radii.bottom_left),
+        };
+        if blur_extent == 0.0
+            && (corner_radii_are_zero(radii) || corner_radii_are_zero(expanded_radii))
+        {
+            push_rect(triangles, expanded, color);
+        } else {
+            push_rounded_rect_fill(
+                triangles,
+                expanded,
+                expanded_radii,
+                color,
+                QUAD_AA_FEATHER_PX,
+            );
+        }
+    };
+
+    if blur_extent == 0.0 {
+        push_layer(shadow.spread, color);
+        return;
+    }
+
+    // Place contours halfway between equally spaced coverage levels. Solve
+    // source-over for each layer so the overlapping fills reach the target
+    // alpha, including the original shadow alpha at the center.
+    let mut accumulated_alpha = 0.0;
+    for layer in (0..BLUR_LAYERS).rev() {
+        let fraction = (layer as f32 + 0.5) / BLUR_LAYERS as f32;
+        let target_alpha = color.a * (1.0 - layer as f32 / BLUR_LAYERS as f32);
+        let layer_alpha = (target_alpha - accumulated_alpha) / (1.0 - accumulated_alpha);
+        push_layer(
+            shadow.spread + blur_extent * fraction,
+            color.with_alpha(layer_alpha),
+        );
+        accumulated_alpha = target_alpha;
+    }
 }
 
 fn tessellate_quad(triangles: &mut Vec<GuiTriangle>, quad: Quad, feather_px: f32) {
@@ -1280,58 +1318,99 @@ mod tests {
         assert!(tessellate_scene(&scene).is_empty());
     }
 
-    /// #481 round 10 review: a direct caller of the public `tessellate_*`
-    /// API surface (`tessellate_scene`/`WgpuRenderer::tessellate` — ADR
-    /// 0006's documented low-level escape hatch, never routed through
-    /// `RenderCommand` dispatch) must still get real shadow geometry, not
-    /// the silent zero-triangle no-op round 8's rewrite left behind for
-    /// this one path. Pins main's exact pre-#481 shape (one expanded flat
-    /// rect, `effective_alpha = color.a * 0.6`) — not the newer analytic
-    /// blur, which only the ordered `render::shadow` GPU pipeline gets.
     #[test]
-    fn shadow_primitive_tessellates_to_real_geometry_via_public_api() {
+    fn shadow_with_zero_blur_keeps_one_fill_with_authored_corners() {
         let mut scene = Scene::new(Size::new(240.0, 80.0));
         let rect = Rect::new(Point::new(20.0, 20.0), Size::new(100.0, 40.0));
-        scene.shadow(Shadow {
+        let shadow = Shadow {
             rect,
-            blur_radius: 10.0,
-            spread: 2.0,
-            color: Color::rgba(0.0, 0.0, 0.0, 1.0),
-            corner_radii: CornerRadii::all(8.0),
-            offset_x: 0.0,
-            offset_y: 0.0,
-        });
+            blur_radius: 0.0,
+            spread: 3.0,
+            color: Color::rgba(0.2, 0.3, 0.4, 0.5),
+            corner_radii: CornerRadii {
+                top_left: 8.0,
+                top_right: 4.0,
+                bottom_right: 30.0,
+                bottom_left: 0.0,
+            },
+            offset_x: -5.0,
+            offset_y: 7.0,
+        };
+        scene.shadow(shadow);
+        let expanded = Rect::new(Point::new(12.0, 24.0), Size::new(106.0, 46.0));
 
         let triangles = tessellate_scene(&scene);
-        assert_eq!(
-            triangles.len(),
-            2,
-            "one Shadow primitive must tessellate to one expanded rect (two \
-             triangles), matching main's pre-#481 tessellate_shadow — got \
-             {triangles:?}"
-        );
-
-        let expand_amount = 2.0_f32 + 10.0 * 0.35; // spread + blur_radius * 0.35
-        let expanded = rect.expand(expand_amount);
-        let min_x = triangles
-            .iter()
-            .flat_map(|t| t.points)
-            .map(|p| p.x)
-            .fold(f32::INFINITY, f32::min);
-        let max_x = triangles
-            .iter()
-            .flat_map(|t| t.points)
-            .map(|p| p.x)
-            .fold(f32::NEG_INFINITY, f32::max);
-        assert_eq!(min_x, expanded.origin.x);
-        assert_eq!(max_x, expanded.origin.x + expanded.size.width);
-
-        for triangle in &triangles {
+        assert_eq!(triangles.len(), 2);
+        for triangle in triangles {
+            assert_eq!(triangle.color, shadow.color.with_alpha(0.3));
             assert_eq!(
-                triangle.color.a, 0.6,
-                "effective_alpha must stay color.a * 0.6, main's own \
-                 pre-existing blur-opacity fudge"
+                triangle.aa,
+                QuadAA::Fill {
+                    rect: expanded,
+                    radii: CornerRadii {
+                        top_left: 11.0,
+                        top_right: 7.0,
+                        bottom_right: 23.0,
+                        bottom_left: 3.0,
+                    },
+                }
             );
+        }
+
+        let mut triangles = Vec::new();
+        tessellate_shadow(
+            &mut triangles,
+            Shadow {
+                corner_radii: CornerRadii::all(0.0),
+                ..shadow
+            },
+        );
+        let mut expected = Vec::new();
+        push_rect(&mut expected, expanded, shadow.color.with_alpha(0.3));
+        assert_eq!(triangles, expected);
+    }
+
+    #[test]
+    fn shadow_blur_composites_to_a_monotone_linear_falloff() {
+        let mut scene = Scene::new(Size::new(240.0, 180.0));
+        scene.shadow(Shadow {
+            rect: Rect::new(Point::new(60.0, 70.0), Size::new(100.0, 60.0)),
+            blur_radius: 80.0,
+            spread: -3.0,
+            color: Color::rgba(0.2, 0.3, 0.4, 0.8),
+            corner_radii: CornerRadii::all(8.0),
+            offset_x: 5.0,
+            offset_y: -7.0,
+        });
+        let triangles = tessellate_scene(&scene);
+        let layers = triangles.chunks_exact(2);
+        assert_eq!(layers.len(), 8);
+        assert!(layers.remainder().is_empty());
+
+        // The shifted, inset top edge is y=66. Sample outward along its
+        // midpoint in 7px steps, halfway between successive layer edges.
+        // At these positions each fill has either full or zero AA coverage.
+        let mut previous_alpha = 1.0;
+        for step in 0..=8 {
+            let y = 66.0 - 7.0 * step as f32;
+            let mut alpha = 0.0;
+            for layer in layers.clone() {
+                let QuadAA::Fill { rect, radii } = layer[0].aa else {
+                    panic!("blur layer must use rounded fill coverage");
+                };
+                assert_eq!(layer[0].aa, layer[1].aa);
+                assert_eq!(layer[0].color, layer[1].color);
+                assert_eq!(rect.center(), Point::new(115.0, 93.0));
+                assert_eq!(radii, CornerRadii::all(8.0 + 63.0 - rect.origin.y));
+                if y >= rect.origin.y && y < rect.height_end() {
+                    let layer_alpha = layer[0].color.a;
+                    alpha += (1.0 - alpha) * layer_alpha;
+                }
+            }
+            let expected = 0.48 * (1.0 - step as f32 / 8.0);
+            assert!((alpha - expected).abs() < 1e-6, "step {step}: {alpha}");
+            assert!(alpha < previous_alpha);
+            previous_alpha = alpha;
         }
     }
 
