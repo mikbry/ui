@@ -14,6 +14,11 @@ Measured 2026-12-12 on macOS 15.7.3 / Apple M4 Max. wgpu 30.0.1,
 Rust 1.100.1, wasm-bindgen 0.2.130, Node 22.14.0. The dependency lock adds
 only the isolated fixture package, with no dependency version changes.
 
+The [hardware follow-up](hardware-canvas.md) records independent-host
+Apple Metal hardware results, the separate blocked agent attempts, and
+additional adapter acceptance and transparent present controls. The measurements below remain the original
+17-case SwiftShader evidence.
+
 ## Fixture and trace boundary
 
 [`examples/precision-canvas`](../../../examples/precision-canvas/src/lib.rs)
