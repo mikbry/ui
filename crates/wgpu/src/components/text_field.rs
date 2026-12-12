@@ -416,7 +416,8 @@ pub fn text_field_editable(
     // earlier round's approach, needed only to keep that round's own
     // `CLIP_MARGIN` arithmetic numerically exact) would both double-snap
     // and throw away the sub-pixel selection boundary entirely.
-    let highlight_rect = state.selection().map(|(start, end)| {
+    let selection = state.composing_selection().or_else(|| state.selection());
+    let highlight_rect = selection.map(|(start, end)| {
         let x0 = x_for(start);
         let x1 = x_for(end);
         Rect::new(
