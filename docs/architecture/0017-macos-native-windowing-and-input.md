@@ -7,6 +7,13 @@ against `d5da9e856d7926b431a5cba06283151e72e11e69`. No implementation or
 backend switch is approved by this record. #676 remains open; prototype,
 physical-console verification, and Wayland proof are pending.
 
+Bounded prototype progress is tracked separately: the standalone surface,
+native lifecycle/input and [NSTextInputClient proof](../reports/appkit-text-676/README.md)
+provide local evidence without approving a production backend. The text
+proof uses handwritten FFI and immutable native receivers per session;
+physical keyboard/IME and Retina acceptance remain open. It is independent
+of accessibility projection and the existing winit adapter.
+
 ## Context
 
 Mikui needs explicit application/window ownership, host-loop embedding,

@@ -1,5 +1,86 @@
 # AppKit surface attachment and resize probe (#676)
 
+## Bounded NSTextInputClient proof
+
+`--text-smoke` exercises the private text client without creating a WGPU
+instance, device or surface. It still uses a real AppKit window/application
+session. Ordinary Cargo tests run only the portable text model tests.
+
+```sh
+cargo run --locked -p appkit-surface-probe --no-default-features -- --text-smoke
+cargo run --locked -p appkit-surface-probe --no-default-features --target x86_64-apple-darwin -- --text-smoke
+python3 examples/appkit-surface-probe/tools/validate_text_input.py
+python3 examples/appkit-surface-probe/tools/validate_text_input.py --mode matrix
+```
+
+The default `surface` feature preserves the existing WGPU fixture. Building
+with `--no-default-features` gives the text proof a standard-library-only
+normal/build dependency tree, with neither winit nor `objc2`. The default
+surface feature still uses WGPU's existing Metal dependencies.
+
+The proof uses a registered `NSView<NSTextInputClient>` subclass, with one
+immutable receiver and explicitly owned `NSTextInputContext` per focus
+session. Each receiver carries its original attachment/owner/generation.
+Attachment identities are allocated monotonically and survive editor disposal
+without reuse. A destroyed editor's queued token cannot enter a fresh editor.
+Old receivers cannot borrow the identity of a newly focused field. Model
+updates carry an additional revision and return typed stale-session or
+stale-revision errors. A queued native callback targets its original view;
+it is never relabelled with current focus. Same-session document/selection
+and caret updates preserve session identity. Native selectors are applied
+immediately on the main thread; AppKit supplies no document revision in
+those selectors. This does not establish provenance for an arbitrary
+asynchronously computed replacement range within one session.
+
+Three native lifetimes cover marked/selected ranges, emoji/CJK replacement,
+plain and attributed insertion, commit-only insertion, empty preedit,
+idempotent unmark, finish-commit, cancellation, A → none → B → A, direct
+B → A cancellation, stale callbacks and host snapshot updates, Command
+suppression, and teardown during composition. `resignFirstResponder`
+cancels/revokes before native discard/deactivation can reenter. Explicit
+finish/cancel commands end a session; a host must create another receiver
+before accepting more input. No full editing/navigation command set is
+implemented. `keyDown:` uses native interpretation, without separately
+inserting raw characters; the scripted key check covers Command suppression.
+
+The bounded model stores visible UTF-8 text and a precomposition snapshot
+for cancellation. NSRange is checked UTF-16, with `NSNotFound = NSIntegerMax`.
+Out-of-bounds, overflowing and split-surrogate ranges are rejected before
+mutation. Unicode scalar boundaries, CJK, combining marks, ZWJ emoji,
+embedded NUL and malformed NSString UTF-16 are checked. This does not supply
+grapheme layout. A 64 KiB document bound and bounded owned event/rejection
+queues keep this fixture finite. Events retain their session/revision and
+snapshot; no application callback runs while the model is borrowed.
+
+Candidate geometry covers one supplied caret in a flipped view. It converts
+view → window → screen **points** using AppKit, then checks the inverse
+conversion and point/index query after native move/resize. It never multiplies
+screen points by backing scale. Other glyph boxes and general nearest-character
+hit testing are unsupported and return an empty rectangle/`NSNotFound`.
+
+The view's private ivar borrows a stable boxed receiver. The lease owns that
+box, view and context, borrows the host/main-thread capability, and cannot
+cross threads. The SDK states that the context does not retain its client.
+Teardown revokes the token, cancels composition, discards/deactivates and
+releases the context, clears the ivar, then removes/releases the view before
+freeing Rust state. An intentionally retained retired view safely returns
+defaults after its lease ends; weak-reference checks verify Rust state release.
+All 17 callbacks contain Rust panics and report a failure flag checked by the
+fixture. The installed SDK audit verifies 43 exact signatures, all installed
+callback encodings, range layout, runtime entry points and the arm64/Intel
+BOOL and rectangle-return differences. The validator also compiles/runs the
+same handwritten native modules with the standard library alone.
+
+These are synthetic selector/responder checks against real native objects,
+independent of #605 accessibility projection and production winit integration.
+Actual physical keyboard/IME input, human candidate appearance, painted
+marked-text styling, automatic window-deactivation notifications, Retina,
+physical Intel and older macOS remain acceptance work. There is no backend
+switch or claim of a complete text editor. See the
+[text proof record](../../docs/reports/appkit-text-676/README.md).
+
+## Surface and resize mode
+
 This standalone executable extends #747's real first frame in the same
 thin-FFI surface fixture. A native host owns an AppKit window and its
 content view. A scoped child is attached without replacing that content
@@ -88,8 +169,8 @@ NSSize argument), `setAutoresizingMask:` (void, NSUInteger), `frame`
 `bool` on arm64 and `i8` on Intel; NSInteger/NSUInteger are `isize`/`usize`,
 CGFloat is `f64`. NSRect returns use `objc_msgSend_stret` on x86_64; NSSize
 arguments and the 16-byte CGSize return (`drawableSize`) use ordinary
-message dispatch. No custom native callbacks or Rust unwinds across
-callback boundaries are introduced.
+message dispatch. Surface mode adds no custom callbacks. The separate text
+mode's callbacks and ABI audit are described above.
 
 This is bounded standalone resize/reconfiguration evidence, with no
 wake/idle scheduler, arbitrary external host-loop, input/text or production

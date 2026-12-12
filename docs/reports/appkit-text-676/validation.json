@@ -1,0 +1,2451 @@
+{
+  "base_revision": "a391275526d870b25987c242bf17c94fba0471fd",
+  "recorded_at_utc": "2026-12-12T23:08:22.715008+00:00",
+  "resource_limits": {
+    "cargo_jobs": 2,
+    "incremental": false,
+    "dev_debug": 0,
+    "test_debug": 0,
+    "release_debug": 0,
+    "locked": true,
+    "offline": true,
+    "scoped_toolchain_caches": true
+  },
+  "toolchains": {
+    "native_proof": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: aarch64-apple-darwin\nrelease: 1.100.1\nLLVM version: 23.1.5",
+    "workspace": "rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)",
+    "minimum_rust": "1.87.0"
+  },
+  "source_sha256": {
+    "examples/appkit-surface-probe/Cargo.toml": "076f65f98507c9df3733081f049f57bee24f16053652a483ea7a95ffb9e9773c",
+    "examples/appkit-surface-probe/src/appkit/text_input/proof.rs": "b7b9637709e614d9841df3a747323db474b2fa75d5ba03b926afee69030ffee3",
+    "examples/appkit-surface-probe/src/appkit/text_input.rs": "efbb25be3fcd6e398539fcc2df9bd1e80e11167a7bfbc0544de812d831cd6770",
+    "examples/appkit-surface-probe/src/appkit.rs": "7e954fbe2786235e54fa7e56f3b543cb0510c46a358d9c57f82c6a07d03767bc",
+    "examples/appkit-surface-probe/src/main.rs": "6fdc7e76f0e49e5125cd55e26533b96161a03c4c2e3b5031c4393a599e2aabfb",
+    "examples/appkit-surface-probe/src/text.rs": "4efd8b4ab31779ad14f789246ba971c430eda89ca59edd7175b220eea5af2ea6",
+    "examples/appkit-surface-probe/tools/audit_text_input.py": "6185c163c7c164eff9cdb816ea5b3900a5ffdb7c247ea198ee364468b13996f3",
+    "examples/appkit-surface-probe/tools/validate_text_input.py": "9d1827e261ab14d5e670ca70eb509d9fbb5d47a7566b35d363463c04a8a33ff0",
+    "examples/appkit-surface-probe/tools/text_runtime_audit.m": "fbfe5056be47448a7a41ddd455470c84ed0ded66d3453eb33959b0e24662df56"
+  },
+  "normal_build_dependency_trees_text_only": {
+    "aarch64": "appkit-surface-probe v0.10.0 (<workspace>/examples/appkit-surface-probe)",
+    "x86_64": "appkit-surface-probe v0.10.0 (<workspace>/examples/appkit-surface-probe)"
+  },
+  "rosetta_proc_translated": 1,
+  "counts": {
+    "phases": 144,
+    "passed": 143,
+    "failed": 1
+  },
+  "expected_existing_failure": {
+    "phase": "wgpu-all-clippy",
+    "exit": 101,
+    "comparison": "baseline-comparison.json"
+  },
+  "results": {
+    "workspace_and_separated_suites": [
+      {
+        "label": "fmt",
+        "command": [
+          "cargo",
+          "fmt",
+          "--all",
+          "--check"
+        ],
+        "exit": 0,
+        "seconds": 2.54
+      },
+      {
+        "label": "workspace-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 123.61
+      },
+      {
+        "label": "workspace-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 7.26
+      },
+      {
+        "label": "workspace-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 23.89
+      },
+      {
+        "label": "workspace-release",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--release",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 28.41
+      },
+      {
+        "label": "workspace-doctest",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--doc",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 4.72
+      },
+      {
+        "label": "workspace-rustdoc",
+        "command": [
+          "cargo",
+          "doc",
+          "--offline",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--no-deps",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 12.44
+      },
+      {
+        "label": "console-showcase-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "console-showcase",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 8.78
+      },
+      {
+        "label": "console-showcase-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "console-showcase",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.42
+      },
+      {
+        "label": "console-showcase-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "console-showcase",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 4.72
+      },
+      {
+        "label": "console-showcase-release",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "console-showcase",
+          "--release",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 8.17
+      },
+      {
+        "label": "web-showcase-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "web-showcase",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 4.18
+      },
+      {
+        "label": "web-showcase-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "web-showcase",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.26
+      },
+      {
+        "label": "web-showcase-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "web-showcase",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 3.45
+      },
+      {
+        "label": "web-showcase-release",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "web-showcase",
+          "--release",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 3.19
+      },
+      {
+        "label": "native-showcase-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "native-showcase",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 20.98
+      },
+      {
+        "label": "native-showcase-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "native-showcase",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.81
+      },
+      {
+        "label": "native-showcase-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "native-showcase",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 9.47
+      },
+      {
+        "label": "native-showcase-release",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "native-showcase",
+          "--release",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 13.86
+      },
+      {
+        "label": "mikui-py-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-py",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 10.5
+      },
+      {
+        "label": "mikui-py-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui-py",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.21
+      },
+      {
+        "label": "mikui-py-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui-py",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 3.9
+      },
+      {
+        "label": "mikui-py-release",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui-py",
+          "--release",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 10.22
+      },
+      {
+        "label": "mikui-core-features-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-core",
+          "--all-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 3.07
+      },
+      {
+        "label": "mikui-core-features-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui-core",
+          "--all-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.19
+      },
+      {
+        "label": "mikui-core-features-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui-core",
+          "--all-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 1.56
+      },
+      {
+        "label": "mikui-runtime-features-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-runtime",
+          "--all-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 3.66
+      },
+      {
+        "label": "mikui-runtime-features-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui-runtime",
+          "--all-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.14
+      },
+      {
+        "label": "mikui-runtime-features-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui-runtime",
+          "--all-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.9
+      },
+      {
+        "label": "mikui-text-features-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-text",
+          "--all-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 8.73
+      },
+      {
+        "label": "mikui-text-features-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui-text",
+          "--all-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.15
+      },
+      {
+        "label": "mikui-text-features-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui-text",
+          "--all-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.79
+      },
+      {
+        "label": "mikui-web-features-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-web",
+          "--all-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 20.06
+      },
+      {
+        "label": "mikui-web-features-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui-web",
+          "--all-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.27
+      },
+      {
+        "label": "mikui-web-features-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui-web",
+          "--all-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 5.33
+      },
+      {
+        "label": "mikui-console-features-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-console",
+          "--all-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 5.44
+      },
+      {
+        "label": "mikui-console-features-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui-console",
+          "--all-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.93
+      },
+      {
+        "label": "mikui-console-features-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui-console",
+          "--all-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 1.02
+      },
+      {
+        "label": "mikui-vector2d-features-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-vector2d",
+          "--all-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 1.94
+      },
+      {
+        "label": "mikui-vector2d-features-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui-vector2d",
+          "--all-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.13
+      },
+      {
+        "label": "mikui-vector2d-features-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui-vector2d",
+          "--all-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.48
+      },
+      {
+        "label": "mikui-vector2d-wgpu-features-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-vector2d-wgpu",
+          "--all-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 1.48
+      },
+      {
+        "label": "mikui-vector2d-wgpu-features-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui-vector2d-wgpu",
+          "--all-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.21
+      },
+      {
+        "label": "mikui-vector2d-wgpu-features-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui-vector2d-wgpu",
+          "--all-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.64
+      },
+      {
+        "label": "atoms-on-wgpu-bitmap-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "atoms-on-wgpu",
+          "--no-default-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 4.12
+      },
+      {
+        "label": "atoms-on-wgpu-bitmap-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "atoms-on-wgpu",
+          "--no-default-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 1.67
+      },
+      {
+        "label": "atoms-on-wgpu-bitmap-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "atoms-on-wgpu",
+          "--no-default-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 1.58
+      },
+      {
+        "label": "text-bitmap-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "text",
+          "--no-default-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.38
+      },
+      {
+        "label": "text-bitmap-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "text",
+          "--no-default-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.37
+      },
+      {
+        "label": "text-bitmap-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "text",
+          "--no-default-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.24
+      },
+      {
+        "label": "vector-showcase-bitmap-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "vector-showcase",
+          "--no-default-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.76
+      },
+      {
+        "label": "vector-showcase-bitmap-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "vector-showcase",
+          "--no-default-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.83
+      },
+      {
+        "label": "vector-showcase-bitmap-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "vector-showcase",
+          "--no-default-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.42
+      },
+      {
+        "label": "host-embed-wgpu-bitmap-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "host-embed-wgpu",
+          "--no-default-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 1.7
+      },
+      {
+        "label": "host-embed-wgpu-bitmap-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "host-embed-wgpu",
+          "--no-default-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.89
+      },
+      {
+        "label": "host-embed-wgpu-bitmap-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "host-embed-wgpu",
+          "--no-default-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.58
+      },
+      {
+        "label": "mikui-wgpu-bitmap-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 36.52
+      },
+      {
+        "label": "mikui-wgpu-bitmap-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 1.9
+      },
+      {
+        "label": "mikui-wgpu-bitmap-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 3.61
+      },
+      {
+        "label": "native-bitmap-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "native-showcase",
+          "--no-default-features",
+          "--features",
+          "wgpu",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 3.61
+      },
+      {
+        "label": "native-bitmap-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "native-showcase",
+          "--no-default-features",
+          "--features",
+          "wgpu",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.67
+      },
+      {
+        "label": "native-bitmap-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "native-showcase",
+          "--no-default-features",
+          "--features",
+          "wgpu",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 1.51
+      },
+      {
+        "label": "atoms-on-wgpu-slug-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "atoms-on-wgpu",
+          "--features",
+          "slug",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 2.71
+      },
+      {
+        "label": "atoms-on-wgpu-slug-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "atoms-on-wgpu",
+          "--features",
+          "slug",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.69
+      },
+      {
+        "label": "atoms-on-wgpu-slug-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "atoms-on-wgpu",
+          "--features",
+          "slug",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 1.21
+      },
+      {
+        "label": "text-slug-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "text",
+          "--features",
+          "slug",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.56
+      },
+      {
+        "label": "text-slug-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "text",
+          "--features",
+          "slug",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.55
+      },
+      {
+        "label": "text-slug-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "text",
+          "--features",
+          "slug",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.31
+      },
+      {
+        "label": "vector-showcase-slug-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "vector-showcase",
+          "--features",
+          "slug",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.67
+      },
+      {
+        "label": "vector-showcase-slug-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "vector-showcase",
+          "--features",
+          "slug",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.62
+      },
+      {
+        "label": "vector-showcase-slug-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "vector-showcase",
+          "--features",
+          "slug",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.32
+      },
+      {
+        "label": "mikui-c-console-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 6.07
+      },
+      {
+        "label": "mikui-c-console-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.22
+      },
+      {
+        "label": "mikui-c-console-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 3.56
+      },
+      {
+        "label": "mikui-c-web-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 2.08
+      },
+      {
+        "label": "mikui-c-web-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.18
+      },
+      {
+        "label": "mikui-c-web-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 1.13
+      },
+      {
+        "label": "mikui-web-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 2.06
+      },
+      {
+        "label": "mikui-web-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.15
+      },
+      {
+        "label": "mikui-web-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.92
+      },
+      {
+        "label": "mikui-console-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.95
+      },
+      {
+        "label": "mikui-console-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.16
+      },
+      {
+        "label": "mikui-console-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.32
+      },
+      {
+        "label": "mikui-wgpu-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 1.32
+      },
+      {
+        "label": "mikui-wgpu-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.14
+      },
+      {
+        "label": "mikui-wgpu-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.36
+      },
+      {
+        "label": "mikui-wgpu-slug-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu,slug",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 1.31
+      },
+      {
+        "label": "mikui-wgpu-slug-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu,slug",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.14
+      },
+      {
+        "label": "mikui-wgpu-slug-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu,slug",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.34
+      },
+      {
+        "label": "mikui-None-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.83
+      },
+      {
+        "label": "mikui-None-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.13
+      },
+      {
+        "label": "mikui-None-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.3
+      },
+      {
+        "label": "wgpu-all-compile",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-wgpu",
+          "--all-features",
+          "--no-run",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 7.34
+      },
+      {
+        "label": "wgpu-all-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "mikui-wgpu",
+          "--all-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 101,
+        "seconds": 3.35
+      },
+      {
+        "label": "python-parity",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-py",
+          "--no-default-features",
+          "--features",
+          "parity-test,console",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 3.82
+      },
+      {
+        "label": "diff",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit": 0,
+        "seconds": 0.02
+      }
+    ],
+    "final_workspace": [
+      {
+        "label": "workspace-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 30.84
+      },
+      {
+        "label": "workspace-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.82
+      },
+      {
+        "label": "workspace-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.61
+      },
+      {
+        "label": "workspace-release",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--release",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 1.36
+      },
+      {
+        "label": "workspace-doctest",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--doc",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 3.69
+      },
+      {
+        "label": "workspace-rustdoc",
+        "command": [
+          "cargo",
+          "doc",
+          "--offline",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--no-deps",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.65
+      }
+    ],
+    "final_text_feature": [
+      {
+        "label": "appkit-text-only-test",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--no-default-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.91
+      },
+      {
+        "label": "appkit-text-only-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--no-default-features",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.33
+      },
+      {
+        "label": "appkit-text-only-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--no-default-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.26
+      }
+    ],
+    "final_native_proof": [
+      {
+        "label": "host",
+        "command": [
+          "sw_vers"
+        ],
+        "exit": 0,
+        "seconds": 0.01
+      },
+      {
+        "label": "rust",
+        "command": [
+          "rustc",
+          "-Vv"
+        ],
+        "exit": 0,
+        "seconds": 0.02
+      },
+      {
+        "label": "sdk",
+        "command": [
+          "python3",
+          "<workspace>/examples/appkit-surface-probe/tools/audit_text_input.py",
+          "--out",
+          "<workspace>/target/676-text/proof-final/abi"
+        ],
+        "exit": 0,
+        "seconds": 1.38
+      },
+      {
+        "label": "sdk-repeat",
+        "command": [
+          "python3",
+          "<workspace>/examples/appkit-surface-probe/tools/audit_text_input.py",
+          "--out",
+          "<workspace>/target/676-text/proof-final/abi-repeat"
+        ],
+        "exit": 0,
+        "seconds": 1.07
+      },
+      {
+        "label": "sdk-identical",
+        "command": [
+          "diff",
+          "-ru",
+          "<workspace>/target/676-text/proof-final/abi",
+          "<workspace>/target/676-text/proof-final/abi-repeat"
+        ],
+        "exit": 0,
+        "seconds": 0.0
+      },
+      {
+        "label": "rosetta",
+        "command": [
+          "/usr/bin/arch",
+          "-x86_64",
+          "/usr/sbin/sysctl",
+          "-in",
+          "sysctl.proc_translated"
+        ],
+        "exit": 0,
+        "seconds": 0.05
+      },
+      {
+        "label": "aarch64-aliases",
+        "command": [
+          "rustc",
+          "--edition",
+          "2021",
+          "--crate-type",
+          "lib",
+          "--emit",
+          "metadata",
+          "-D",
+          "warnings",
+          "--target",
+          "aarch64-apple-darwin",
+          "<workspace>/target/676-text/proof-final/abi/bindings.rs",
+          "-o",
+          "<workspace>/target/676-text/proof-final/aarch64.rmeta"
+        ],
+        "exit": 0,
+        "seconds": 0.05
+      },
+      {
+        "label": "aarch64-model",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "aarch64-apple-darwin",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 1.06
+      },
+      {
+        "label": "aarch64-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "aarch64-apple-darwin",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.49
+      },
+      {
+        "label": "aarch64-standalone-run",
+        "command": [
+          "cargo",
+          "run",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "aarch64-apple-darwin",
+          "--locked",
+          "--",
+          "--text-smoke"
+        ],
+        "exit": 0,
+        "seconds": 0.99
+      },
+      {
+        "label": "aarch64-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "aarch64-apple-darwin",
+          "--locked",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.41
+      },
+      {
+        "label": "aarch64-native-std",
+        "command": [
+          "rustc",
+          "--edition",
+          "2021",
+          "-D",
+          "warnings",
+          "-C",
+          "debuginfo=0",
+          "-C",
+          "linker=/Library/Developer/CommandLineTools/usr/bin/clang",
+          "--target",
+          "aarch64-apple-darwin",
+          "<workspace>/target/676-text/proof-final/native_only.rs",
+          "-o",
+          "<workspace>/target/676-text/proof-final/aarch64-native"
+        ],
+        "exit": 0,
+        "seconds": 0.24
+      },
+      {
+        "label": "aarch64-native-run",
+        "command": [
+          "<workspace>/target/676-text/proof-final/aarch64-native"
+        ],
+        "exit": 0,
+        "seconds": 0.82
+      },
+      {
+        "label": "aarch64-dependencies",
+        "command": [
+          "cargo",
+          "tree",
+          "--offline",
+          "-p",
+          "mikui-native",
+          "--target",
+          "aarch64-apple-darwin",
+          "--locked",
+          "-e",
+          "normal,build"
+        ],
+        "exit": 0,
+        "seconds": 0.13
+      },
+      {
+        "label": "aarch64-native-lifecycle",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-native",
+          "--target",
+          "aarch64-apple-darwin",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 1.07
+      },
+      {
+        "label": "aarch64-text-only-model",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "aarch64-apple-darwin",
+          "--locked",
+          "--no-default-features"
+        ],
+        "exit": 0,
+        "seconds": 1.05
+      },
+      {
+        "label": "aarch64-text-only-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "aarch64-apple-darwin",
+          "--locked",
+          "--no-default-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.26
+      },
+      {
+        "label": "aarch64-text-only-run",
+        "command": [
+          "cargo",
+          "run",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "aarch64-apple-darwin",
+          "--locked",
+          "--no-default-features",
+          "--",
+          "--text-smoke"
+        ],
+        "exit": 0,
+        "seconds": 1.43
+      },
+      {
+        "label": "aarch64-text-only-dependencies",
+        "command": [
+          "cargo",
+          "tree",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "aarch64-apple-darwin",
+          "--locked",
+          "--no-default-features",
+          "-e",
+          "normal,build"
+        ],
+        "exit": 0,
+        "seconds": 0.08
+      },
+      {
+        "label": "x86_64-aliases",
+        "command": [
+          "rustc",
+          "--edition",
+          "2021",
+          "--crate-type",
+          "lib",
+          "--emit",
+          "metadata",
+          "-D",
+          "warnings",
+          "--target",
+          "x86_64-apple-darwin",
+          "<workspace>/target/676-text/proof-final/abi/bindings.rs",
+          "-o",
+          "<workspace>/target/676-text/proof-final/x86_64.rmeta"
+        ],
+        "exit": 0,
+        "seconds": 0.08
+      },
+      {
+        "label": "x86_64-model",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "x86_64-apple-darwin",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 1.42
+      },
+      {
+        "label": "x86_64-build",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "x86_64-apple-darwin",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 0.51
+      },
+      {
+        "label": "x86_64-standalone-run",
+        "command": [
+          "cargo",
+          "run",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "x86_64-apple-darwin",
+          "--locked",
+          "--",
+          "--text-smoke"
+        ],
+        "exit": 0,
+        "seconds": 1.5
+      },
+      {
+        "label": "x86_64-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "x86_64-apple-darwin",
+          "--locked",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.44
+      },
+      {
+        "label": "x86_64-native-std",
+        "command": [
+          "rustc",
+          "--edition",
+          "2021",
+          "-D",
+          "warnings",
+          "-C",
+          "debuginfo=0",
+          "-C",
+          "linker=/Library/Developer/CommandLineTools/usr/bin/clang",
+          "--target",
+          "x86_64-apple-darwin",
+          "<workspace>/target/676-text/proof-final/native_only.rs",
+          "-o",
+          "<workspace>/target/676-text/proof-final/x86_64-native"
+        ],
+        "exit": 0,
+        "seconds": 0.27
+      },
+      {
+        "label": "x86_64-native-run",
+        "command": [
+          "<workspace>/target/676-text/proof-final/x86_64-native"
+        ],
+        "exit": 0,
+        "seconds": 0.74
+      },
+      {
+        "label": "x86_64-dependencies",
+        "command": [
+          "cargo",
+          "tree",
+          "--offline",
+          "-p",
+          "mikui-native",
+          "--target",
+          "x86_64-apple-darwin",
+          "--locked",
+          "-e",
+          "normal,build"
+        ],
+        "exit": 0,
+        "seconds": 0.14
+      },
+      {
+        "label": "x86_64-native-lifecycle",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "mikui-native",
+          "--target",
+          "x86_64-apple-darwin",
+          "--all-targets",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 1.41
+      },
+      {
+        "label": "x86_64-text-only-model",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "x86_64-apple-darwin",
+          "--locked",
+          "--no-default-features"
+        ],
+        "exit": 0,
+        "seconds": 0.63
+      },
+      {
+        "label": "x86_64-text-only-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "x86_64-apple-darwin",
+          "--locked",
+          "--no-default-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 0.27
+      },
+      {
+        "label": "x86_64-text-only-run",
+        "command": [
+          "cargo",
+          "run",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "x86_64-apple-darwin",
+          "--locked",
+          "--no-default-features",
+          "--",
+          "--text-smoke"
+        ],
+        "exit": 0,
+        "seconds": 1.07
+      },
+      {
+        "label": "x86_64-text-only-dependencies",
+        "command": [
+          "cargo",
+          "tree",
+          "--offline",
+          "-p",
+          "appkit-surface-probe",
+          "--target",
+          "x86_64-apple-darwin",
+          "--locked",
+          "--no-default-features",
+          "-e",
+          "normal,build"
+        ],
+        "exit": 0,
+        "seconds": 0.08
+      },
+      {
+        "label": "wasm32-unknown-unknown-entry",
+        "command": [
+          "rustc",
+          "--edition",
+          "2021",
+          "--emit",
+          "metadata",
+          "-D",
+          "warnings",
+          "--target",
+          "wasm32-unknown-unknown",
+          "examples/appkit-surface-probe/src/main.rs",
+          "-o",
+          "<workspace>/target/676-text/proof-final/wasm32-unknown-unknown.rmeta"
+        ],
+        "exit": 0,
+        "seconds": 0.13
+      },
+      {
+        "label": "x86_64-unknown-linux-gnu-entry",
+        "command": [
+          "rustc",
+          "--edition",
+          "2021",
+          "--emit",
+          "metadata",
+          "-D",
+          "warnings",
+          "--target",
+          "x86_64-unknown-linux-gnu",
+          "examples/appkit-surface-probe/src/main.rs",
+          "-o",
+          "<workspace>/target/676-text/proof-final/x86_64-unknown-linux-gnu.rmeta"
+        ],
+        "exit": 0,
+        "seconds": 0.14
+      }
+    ],
+    "minimum_rust": [
+      {
+        "label": "msrv-model-compile",
+        "command": [
+          "rustup",
+          "run",
+          "1.87.0",
+          "rustc",
+          "--edition",
+          "2021",
+          "--test",
+          "-D",
+          "warnings",
+          "-C",
+          "debuginfo=0",
+          "-C",
+          "linker=/Library/Developer/CommandLineTools/usr/bin/clang",
+          "examples/appkit-surface-probe/src/text.rs",
+          "-o",
+          "<workspace>/target/676-text/msrv-model"
+        ],
+        "exit": 0,
+        "seconds": 0.49
+      },
+      {
+        "label": "msrv-model-run",
+        "command": [
+          "<workspace>/target/676-text/msrv-model"
+        ],
+        "exit": 0,
+        "seconds": 0.16
+      },
+      {
+        "label": "msrv-native-metadata",
+        "command": [
+          "rustup",
+          "run",
+          "1.87.0",
+          "rustc",
+          "--edition",
+          "2021",
+          "--emit",
+          "metadata",
+          "-D",
+          "warnings",
+          "<workspace>/target/676-text/proof-final/native_only.rs",
+          "-o",
+          "<workspace>/target/676-text/msrv-native.rmeta"
+        ],
+        "exit": 0,
+        "seconds": 0.11
+      }
+    ],
+    "final_static": [
+      {
+        "label": "final-fmt",
+        "command": [
+          "cargo",
+          "fmt",
+          "--all",
+          "--check"
+        ],
+        "exit": 0
+      },
+      {
+        "label": "final-diff",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit": 0
+      }
+    ]
+  },
+  "limits": [
+    "Synthetic selector/responder proof; no physical keyboard or actual IME acceptance",
+    "Both measured screens are scale 1; Retina/cross-display acceptance unavailable",
+    "No human candidate appearance or marked-text paint acceptance",
+    "Rosetta is translated execution, not physical Intel",
+    "No production backend, accessibility projection or winit integration",
+    "Window-deactivation notifications, full edit commands, glyph hit testing and Wayland remain open"
+  ],
+  "publication": {
+    "committed": false,
+    "pushed": false,
+    "remote_mutations": false
+  }
+}

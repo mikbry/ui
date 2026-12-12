@@ -1,9 +1,14 @@
 //! Private main-thread host and scoped child lease. Public SDK signatures;
 //! no GPU dependency or production window/input API.
 
+#[path = "appkit/text_input.rs"]
+pub(super) mod text_input;
+
 use std::ffi::{c_char, c_void, CStr};
 use std::marker::PhantomData;
-use std::ptr::{self, NonNull};
+use std::ptr;
+#[cfg(feature = "surface")]
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -39,6 +44,7 @@ extern "C" {
     static NSDefaultRunLoopMode: Id;
 }
 #[link(name = "QuartzCore", kind = "framework")]
+#[cfg(feature = "surface")]
 extern "C" {}
 #[link(name = "objc")]
 extern "C" {
@@ -83,6 +89,7 @@ unsafe fn rect(object: Id, name: &CStr) -> Rect {
         result
     }
 }
+#[cfg(feature = "surface")]
 unsafe fn backing_rect(view: Id, value: Rect) -> Rect {
     let selector = sel_registerName(c"convertRectToBacking:".as_ptr());
     #[cfg(target_arch = "aarch64")]
@@ -233,6 +240,7 @@ impl<'a> Host<'a> {
         assert!(size.height.is_finite() && size.height >= 97.0 && size.height <= 557.0);
         unsafe { send1::<_, ()>(self.window, c"setContentSize:", size) }
     }
+    #[cfg(feature = "surface")]
     pub fn content_size(&self) -> Size {
         unsafe { rect(send0(self.window, c"contentView"), c"bounds").size }
     }
@@ -274,18 +282,21 @@ impl Drop for Host<'_> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg(feature = "surface")]
 pub(super) struct Metrics {
     pub logical: Size,
     pub backing: Size,
     pub scale: f64,
     pub in_live_resize: bool,
 }
+#[cfg(feature = "surface")]
 pub(super) struct Child<'host, 'main> {
     view: Id,
     host: &'host Host<'main>,
     attached_state: HostState,
     layer: Id,
 }
+#[cfg(feature = "surface")]
 impl<'host, 'main> Child<'host, 'main> {
     pub fn attach(host: &'host Host<'main>) -> Self {
         unsafe {
@@ -377,6 +388,7 @@ impl<'host, 'main> Child<'host, 'main> {
         }
     }
 }
+#[cfg(feature = "surface")]
 impl Drop for Child<'_, '_> {
     fn drop(&mut self) {
         unsafe {
