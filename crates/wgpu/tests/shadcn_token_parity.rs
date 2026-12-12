@@ -25,7 +25,8 @@ use mikui_core::headless::ButtonVariant as CoreButtonVariant;
 use mikui_core::prelude::BadgeVariant as CoreBadgeVariant;
 use mikui_runtime::style::ResolvedStyle;
 use mikui_text::{
-    bitmap_scale, BitmapTextSystem, GLYPH_ADVANCE_PX, GLYPH_CELL_HEIGHT_PX, GLYPH_CELL_WIDTH_PX,
+    BitmapTextSystem, FontId, FontQuery, GlyphCacheKey, GlyphImage, LayoutRun, LayoutSpec,
+    TextError, TextSystem,
 };
 use mikui_wgpu::theme::{BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, WgpuTheme};
 use mikui_wgpu::types::{Point, Primitive, Quad, Rect, Text};
@@ -34,7 +35,9 @@ use mikui_wgpu::{
     tessellate_primitives, walk_app_tree, BlendSpace, Size, WalkOptions, WgpuRendererRegistry,
 };
 use serde_json::Value;
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 const REPORT: &str = include_str!("../../../examples/shadcn-parity/oracle/web-report.json");
 
@@ -68,9 +71,7 @@ fn effective_radius(radius: f32, shorter_side: f32) -> f32 {
 }
 
 thread_local! {
-    /// Viewport width (px) the painted/resolved rows run at; set by
-    /// `measure()` per captured width so every `MAPPING` row is checked at
-    /// both widths, not just desktop.
+    /// Viewport width (px) used by the painted and resolved rows during measurement.
     static VIEWPORT_W: std::cell::Cell<f32> = const { std::cell::Cell::new(1280.0) };
 }
 
@@ -174,8 +175,7 @@ fn paint_badge(t: &WgpuTheme, variant: BadgeVariant) -> (Quad, Text) {
     (quad, text)
 }
 
-/// A label past `measure_button`'s minimum-width floor whose first and last
-/// glyphs reach the outer edges of their bitmap cells.
+/// A label past `measure_button`'s minimum-width floor.
 const LONG_LABEL: &str = "A deliberately long button title";
 
 /// The fill `Quad` and label `Text` the real renderer paints for a button.
@@ -257,31 +257,76 @@ fn label_ink_bounds(text: &Text) -> Rect {
     Rect::new(min, Size::new(max.x - min.x, max.y - min.y))
 }
 
-/// Convert ink to the CSS-comparable extent from the first pen position to
-/// the end of the last advance. The horizontal fixtures use a single line
-/// whose first and last glyphs touch the respective bitmap cell edges.
-fn label_line_extent(text: &Text) -> (f32, f32) {
-    let ink = label_ink_bounds(text);
-    let trailing_advance =
-        (GLYPH_ADVANCE_PX - GLYPH_CELL_WIDTH_PX) * bitmap_scale(text.style.font_size_px);
-    (ink.origin.x, ink.width_end() + trailing_advance)
+/// Captures the line height and positioned runs the tessellator uses for a label.
+#[derive(Default)]
+struct RecordingBitmapTextSystem {
+    bitmap: BitmapTextSystem,
+    layout: Mutex<Option<(f32, Vec<LayoutRun>)>>,
+}
+
+impl TextSystem for RecordingBitmapTextSystem {
+    fn resolve_font(&self, query: &FontQuery) -> Option<FontId> {
+        self.bitmap.resolve_font(query)
+    }
+
+    fn register_font_bytes(&self, bytes: Arc<[u8]>, index: u32) -> Result<FontId, TextError> {
+        self.bitmap.register_font_bytes(bytes, index)
+    }
+
+    fn layout(&self, text: &str, spec: &LayoutSpec, max_width_px: Option<f32>) -> Vec<LayoutRun> {
+        let runs = self.bitmap.layout(text, spec, max_width_px);
+        *self.layout.lock().unwrap() = Some((spec.line_height_px, runs.clone()));
+        runs
+    }
+
+    fn rasterize(&self, key: GlyphCacheKey) -> Result<GlyphImage, TextError> {
+        self.bitmap.rasterize(key)
+    }
+
+    fn families(&self) -> Vec<String> {
+        self.bitmap.families()
+    }
+}
+
+/// CSS-comparable single-line bounds in scene coordinates.
+fn label_line_box(text: &Text) -> Rect {
+    let system = RecordingBitmapTextSystem::default();
+    tessellate_primitives(&[Primitive::Text(text.clone())], &system, 1.0);
+    let (line_height, runs) = system
+        .layout
+        .into_inner()
+        .unwrap()
+        .expect("tessellator lays out the label");
+    let [run] = runs.as_slice() else {
+        panic!(
+            "expected one line for {:?}, got {}",
+            text.content,
+            runs.len()
+        );
+    };
+    let first = run.glyphs.first().expect("label has glyphs");
+    let last = run.glyphs.last().expect("label has glyphs");
+    let left = text.rect.origin.x + run.origin_x_px + first.x_px;
+    let width = last.x_px + last.x_advance_px - first.x_px;
+    let half_leading = (line_height - run.line_ascent_px - run.line_descent_px).max(0.0) / 2.0;
+    let top = text.rect.origin.y + run.line_y_baseline_px - run.line_ascent_px - half_leading;
+    Rect::new(Point::new(left, top), Size::new(width, line_height))
 }
 
 /// Left and right insets from a painted box to its label's line box.
-fn label_insets(quad: Rect, extent: (f32, f32)) -> (f32, f32) {
-    (extent.0 - quad.origin.x, quad.width_end() - extent.1)
+fn label_insets(quad: Rect, line: Rect) -> (f32, f32) {
+    (
+        line.origin.x - quad.origin.x,
+        quad.width_end() - line.width_end(),
+    )
 }
 
-/// Recover the line box from its painted position and nominal half-leading.
-/// The vertical fixtures use a single line with ink in the top and bottom
-/// rows of the bitmap cell.
+/// Top and bottom insets from a painted box to its label's line box.
 fn label_box_insets(quad: Rect, text: &Text) -> (f32, f32) {
-    let ink = label_ink_bounds(text);
-    let cell_height = GLYPH_CELL_HEIGHT_PX * bitmap_scale(text.style.font_size_px);
-    let half_leading = (text.style.line_height_px - cell_height) * 0.5;
+    let line = label_line_box(text);
     (
-        ink.origin.y - half_leading - quad.origin.y,
-        quad.height_end() - (ink.height_end() + half_leading),
+        line.origin.y - quad.origin.y,
+        quad.height_end() - line.height_end(),
     )
 }
 
@@ -289,7 +334,7 @@ fn label_box_insets(quad: Rect, text: &Text) -> (f32, f32) {
 /// label so the minimum-width floor never masks the padding.
 fn button_insets(t: &WgpuTheme, variant: CoreButtonVariant) -> (f32, f32) {
     let (q, text) = paint_button_with(t, variant, LONG_LABEL);
-    label_insets(q.rect, label_line_extent(&text))
+    label_insets(q.rect, label_line_box(&text))
 }
 
 /// (top, bottom) vertical insets of a painted button's label box.
@@ -312,7 +357,7 @@ fn painted_effective_radius(q: &Quad) -> f32 {
 /// (left, right) line box insets of the default badge's label.
 fn badge_insets(t: &WgpuTheme) -> (f32, f32) {
     let (q, x) = paint_badge(t, BadgeVariant::Default);
-    label_insets(q.rect, label_line_extent(&x))
+    label_insets(q.rect, label_line_box(&x))
 }
 
 /// (top, bottom) line box insets of the default badge's label.
@@ -613,10 +658,6 @@ struct VpRow {
     theme: fn(&WgpuTheme, f32) -> f32,
 }
 
-/// Viewport widths `compare-computed-styles.mjs` captures, with their combo
-/// names in `shadcn_raw`.
-const VIEWPORTS: &[(f32, &str)] = &[(1280.0, "desktop"), (500.0, "narrow")];
-
 const VP_MAPPING: &[VpRow] = &[
     VpRow {
         id: "input-default.vp-font-size",
@@ -636,7 +677,7 @@ const VP_MAPPING: &[VpRow] = &[
 #[derive(Debug, Clone, PartialEq)]
 struct Measured {
     scheme: &'static str,
-    id: &'static str,
+    id: Cow<'static, str>,
     theme_px: f32,
     shadcn_px: f32,
 }
@@ -652,14 +693,11 @@ fn close(a: f32, b: f32) -> bool {
     (a - b).abs() <= EPS.max(a.abs().max(b.abs()) * 1e-6)
 }
 
-/// The gap pinned for a measured row id: an exact id (e.g. a width-specific
-/// `x@narrow` entry) wins; otherwise the desktop id's gap also covers its
-/// `@narrow` twin, so a deviation that is the same at both widths is pinned
-/// once — but a narrow row whose values differ must be pinned explicitly.
+/// A viewport-specific gap takes precedence over the shared gap for a row.
 fn gap_for<'a>(gaps: &'a [Gap], id: &str) -> Option<&'a Gap> {
     gaps.iter().find(|g| g.id == id).or_else(|| {
-        id.strip_suffix("@narrow")
-            .and_then(|d| gaps.iter().find(|g| g.id == d))
+        id.split_once('@')
+            .and_then(|(base, _)| gaps.iter().find(|g| g.id == base))
     })
 }
 
@@ -670,7 +708,7 @@ fn problems(measured: &[Measured], gaps: &[Gap]) -> Vec<String> {
     let mut out = Vec::new();
     for m in measured {
         let mismatch = !close(m.theme_px, m.shadcn_px);
-        match gap_for(gaps, m.id) {
+        match gap_for(gaps, &m.id) {
             None if mismatch => out.push(format!(
                 "{}:{} theme={} shadcn={} (no known gap)",
                 m.scheme, m.id, m.theme_px, m.shadcn_px
@@ -689,7 +727,9 @@ fn problems(measured: &[Measured], gaps: &[Gap]) -> Vec<String> {
     }
     for g in gaps {
         for scheme in ["light", "dark"] {
-            if !measured.iter().any(|m| m.id == g.id && m.scheme == scheme) {
+            if !measured.iter().any(|m| {
+                m.scheme == scheme && gap_for(gaps, &m.id).is_some_and(|matched| matched.id == g.id)
+            }) {
                 out.push(format!("{scheme}:{} known gap has no mapping row", g.id));
             }
         }
@@ -737,23 +777,70 @@ fn shadcn_px(props: &Value, prop: &str, ctx: &str) -> f32 {
     }
 }
 
-/// Every (theme, row) measurement at the desktop viewport.
+fn capture_viewports(report: &Value) -> Vec<(&str, f32)> {
+    let viewports = report["oracle"]["viewports"]
+        .as_array()
+        .filter(|viewports| !viewports.is_empty())
+        .expect("oracle.viewports must be a nonempty array");
+    viewports
+        .iter()
+        .map(|viewport| {
+            let name = viewport["name"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .expect("capture viewport needs a name");
+            let width = viewport["width"]
+                .as_u64()
+                .and_then(|width| u32::try_from(width).ok())
+                .filter(|&width| width > 0)
+                .unwrap_or_else(|| panic!("capture viewport {name} needs a positive pixel width"));
+            (name, width as f32)
+        })
+        .collect()
+}
+
+fn measurement_id(row_id: &'static str, viewport: &str) -> Cow<'static, str> {
+    if viewport == "desktop" {
+        Cow::Borrowed(row_id)
+    } else {
+        Cow::Owned(format!("{row_id}@{viewport}"))
+    }
+}
+
 fn measure() -> Vec<Measured> {
-    struct Reset;
+    let report: Value = serde_json::from_str(REPORT).expect("web-report.json parses");
+    measure_report(&report)
+}
+
+/// Every (theme, row) measurement at each viewport declared by the capture.
+fn measure_report(report: &Value) -> Vec<Measured> {
+    struct Reset(f32);
     impl Drop for Reset {
         fn drop(&mut self) {
-            VIEWPORT_W.with(|c| c.set(1280.0));
+            VIEWPORT_W.with(|c| c.set(self.0));
         }
     }
-    let _reset = Reset;
-    let report: Value = serde_json::from_str(REPORT).expect("web-report.json parses");
-    let raw = &report["shadcn_raw"];
+    let _reset = Reset(vp());
+    let viewports = capture_viewports(report);
+    let raw = report["shadcn_raw"]
+        .as_object()
+        .expect("shadcn_raw must be an object");
+    let mut checked = HashSet::new();
     let mut out = Vec::new();
     for (scheme, theme) in [("light", WgpuTheme::light()), ("dark", WgpuTheme::dark())] {
-        for &(width, name) in VIEWPORTS {
+        for &(name, width) in &viewports {
             VIEWPORT_W.with(|c| c.set(width));
-            let combo = &raw[format!("{scheme}-{name}-button")];
-            let input_combo = &raw[format!("{scheme}-{name}-input")];
+            let mut capture = |focus| {
+                let key = format!("{scheme}-{name}-{focus}");
+                let entry = raw
+                    .get(&key)
+                    .and_then(Value::as_object)
+                    .unwrap_or_else(|| panic!("missing shadcn_raw capture: {key}"));
+                assert!(checked.insert(key), "duplicate capture viewport: {name}");
+                entry
+            };
+            let combo = capture("button");
+            let input_combo = capture("input");
             for row in MAPPING {
                 let props = combo
                     .get(row.target)
@@ -764,15 +851,9 @@ fn measure() -> Vec<Measured> {
                             row.target
                         )
                     });
-                // Narrow ids get a stable `@narrow` suffix (leaked: test-only).
-                let id: &'static str = if name == "desktop" {
-                    row.id
-                } else {
-                    Box::leak(format!("{}@{name}", row.id).into_boxed_str())
-                };
                 out.push(Measured {
                     scheme,
-                    id,
+                    id: measurement_id(row.id, name),
                     theme_px: (row.theme)(&theme),
                     shadcn_px: shadcn_px(
                         props,
@@ -781,11 +862,6 @@ fn measure() -> Vec<Measured> {
                     ),
                 });
             }
-        }
-    }
-    for (scheme, theme) in [("light", WgpuTheme::light()), ("dark", WgpuTheme::dark())] {
-        for &(width, name) in VIEWPORTS {
-            let input_combo = &raw[format!("{scheme}-{name}-input")];
             for row in VP_MAPPING {
                 let props = input_combo.get(row.target).unwrap_or_else(|| {
                     panic!(
@@ -793,15 +869,9 @@ fn measure() -> Vec<Measured> {
                         row.target
                     )
                 });
-                // Narrow ids get a stable `@narrow` suffix (leaked: test-only).
-                let id: &'static str = if name == "desktop" {
-                    row.id
-                } else {
-                    Box::leak(format!("{}@{name}", row.id).into_boxed_str())
-                };
                 out.push(Measured {
                     scheme,
-                    id,
+                    id: measurement_id(row.id, name),
                     theme_px: (row.theme)(&theme, width),
                     shadcn_px: shadcn_px(
                         props,
@@ -811,6 +881,9 @@ fn measure() -> Vec<Measured> {
                 });
             }
         }
+    }
+    for key in raw.keys() {
+        assert!(checked.contains(key), "orphan shadcn_raw capture: {key}");
     }
     out
 }
@@ -833,7 +906,7 @@ fn mapping_ids_are_unique() {
 fn m(scheme: &'static str, id: &'static str, theme_px: f32, shadcn_px: f32) -> Measured {
     Measured {
         scheme,
-        id,
+        id: Cow::Borrowed(id),
         theme_px,
         shadcn_px,
     }
@@ -952,8 +1025,8 @@ fn button_label_placement_follows_the_renderer_layout() {
     let t = WgpuTheme::light();
     let (q, text) = paint_button_with(&t, CoreButtonVariant::Primary, LONG_LABEL);
     assert_eq!(text.style.align, TextAlign::Center, "render_button centers");
-    let ext = label_line_extent(&text);
-    let (l, r) = label_insets(q.rect, ext);
+    let line = label_line_box(&text);
+    let (l, r) = label_insets(q.rect, line);
     // Bitmap lane centers by glyph-cell width, so sides may differ by a
     // sub-pixel sliver — but a centered label never differs by more.
     assert!((l - r).abs() < 1.0 && l > 0.0, "{l} vs {r}");
@@ -962,14 +1035,22 @@ fn button_label_placement_follows_the_renderer_layout() {
     start.style.align = TextAlign::Start;
     let mut end = text.clone();
     end.style.align = TextAlign::End;
-    let (s0, s1) = label_line_extent(&start);
-    let (e0, e1) = label_line_extent(&end);
-    assert!(close(s0, text.rect.origin.x), "Start hugs the left edge");
-    assert!(ext.0 > s0 && e0 > ext.0, "Start < Center < End");
-    assert!((e1 - (text.rect.origin.x + text.rect.size.width)).abs() < 1.0);
-    assert!(s1 < ext.1 && ext.1 < e1 + 0.01);
+    let start_line = label_line_box(&start);
+    let end_line = label_line_box(&end);
+    assert!(
+        close(start_line.origin.x, text.rect.origin.x),
+        "Start hugs the left edge"
+    );
+    assert!(
+        line.origin.x > start_line.origin.x && end_line.origin.x > line.origin.x,
+        "Start < Center < End"
+    );
+    assert!((end_line.width_end() - text.rect.width_end()).abs() < 1.0);
+    assert!(
+        start_line.width_end() < line.width_end() && line.width_end() < end_line.width_end() + 0.01
+    );
     // A start-aligned label would put (nearly) all free width on the right.
-    let (sl, sr) = label_insets(q.rect, (s0, s1));
+    let (sl, sr) = label_insets(q.rect, start_line);
     assert!(sl < 0.01 && sr > 1.5 * l, "{sl} / {sr}");
 
     // Vertical: the label's line box is centered in the button.
@@ -983,14 +1064,19 @@ fn button_label_placement_follows_the_renderer_layout() {
     let (mt, mb) = label_box_insets(q.rect, &moved);
     assert!((mt - top - 3.0).abs() < 0.01 && (bottom - mb - 3.0).abs() < 0.01);
 
-    // Label-independent past the floor.
+    // Periods leave blank cells at both horizontal edges and above the ink.
     let (q2, t2) = paint_button_with(
         &t,
         CoreButtonVariant::Primary,
-        "Another much longer label here",
+        "................................",
     );
-    let (l2, r2) = label_insets(q2.rect, label_line_extent(&t2));
-    assert!((l - l2).abs() < 1.0 && (r - r2).abs() < 1.0);
+    let (l2, r2) = label_insets(q2.rect, label_line_box(&t2));
+    assert!(close(l, l2) && close(r, r2), "{l}, {r} vs {l2}, {r2}");
+    let (top2, bottom2) = label_box_insets(q2.rect, &t2);
+    assert!(
+        close(top, top2) && close(bottom, bottom2),
+        "{top2} vs {bottom2}"
+    );
     // A +4px widening reads as a 2px larger inset and is flagged.
     let p = problems(&[m("light", "button-default.inset-x", l + 2.0, l)], &[]);
     assert_eq!(p.len(), 1, "{p:?}");
@@ -1077,20 +1163,31 @@ fn asymmetric_padding_moves_the_expected_insets() {
 }
 
 // Regression: every MAPPING row (not just selected Input properties) is
-// measured at every captured width, in both themes, so a refreshed 500px
-// capture that changes e.g. the Input radius or the Card border width can't
-// slip past a desktop-only table.
+// measured at every declared width, in both themes, including a new viewport.
 #[test]
 fn every_mapping_row_is_measured_at_every_captured_width() {
-    let ms = measure();
-    for row in MAPPING {
+    let mut report: Value = serde_json::from_str(REPORT).unwrap();
+    report["oracle"]["viewports"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({ "name": "compact", "width": 400 }));
+    for scheme in ["light", "dark"] {
+        for focus in ["button", "input"] {
+            let capture = report["shadcn_raw"][format!("{scheme}-narrow-{focus}")].clone();
+            report["shadcn_raw"][format!("{scheme}-compact-{focus}")] = capture;
+        }
+    }
+
+    let ms = measure_report(&report);
+    let viewports = capture_viewports(&report);
+    for row_id in MAPPING
+        .iter()
+        .map(|r| r.id)
+        .chain(VP_MAPPING.iter().map(|r| r.id))
+    {
         for scheme in ["light", "dark"] {
-            for &(_, name) in VIEWPORTS {
-                let id = if name == "desktop" {
-                    row.id.to_string()
-                } else {
-                    format!("{}@{name}", row.id)
-                };
+            for &(name, _) in &viewports {
+                let id = measurement_id(row_id, name);
                 assert!(
                     ms.iter().any(|m| m.scheme == scheme && m.id == id),
                     "{scheme}:{id} not measured"
@@ -1098,6 +1195,8 @@ fn every_mapping_row_is_measured_at_every_captured_width() {
             }
         }
     }
+    assert!(problems(&ms, KNOWN_GAPS).is_empty());
+
     // A narrow-only deviation needs its own pinned entry: a desktop gap only
     // covers the narrow twin when the values are identical.
     let g = [Gap {
@@ -1117,6 +1216,15 @@ fn every_mapping_row_is_measured_at_every_captured_width() {
     let p = problems(&narrow, &g);
     assert_eq!(p.len(), 1, "{p:?}");
     assert!(p[0].starts_with("light:r@narrow gap changed"), "{p:?}");
+}
+
+#[test]
+#[should_panic(expected = "orphan shadcn_raw capture: light-undeclared-button")]
+fn orphan_capture_is_rejected() {
+    let mut report: Value = serde_json::from_str(REPORT).unwrap();
+    report["shadcn_raw"]["light-undeclared-button"] =
+        report["shadcn_raw"]["light-desktop-button"].clone();
+    measure_report(&report);
 }
 
 // Regression: `width.min(height)` used to swallow a NaN width (f32::min
@@ -1202,8 +1310,16 @@ fn constrained_label_tessellates_at_the_expected_position() {
     // Its last dot leaves one blank pixel at the right edge of its cell.
     assert!(close(ink.origin.x - text.rect.origin.x, 1.9), "{ink:?}");
     assert!(close(ink.width_end() - text.rect.origin.x, 87.1), "{ink:?}");
-    let (top, bottom) = label_box_insets(text.rect, &text);
-    assert!(close(top, 0.0) && close(bottom, 0.0), "{top} vs {bottom}");
+    // The full 7px ink height is centered in the single-line rect.
+    let vertical_margin = (text.rect.size.height - 7.0) / 2.0;
+    assert!(
+        close(ink.origin.y - text.rect.origin.y, vertical_margin),
+        "{ink:?}"
+    );
+    assert!(
+        close(text.rect.height_end() - ink.height_end(), vertical_margin),
+        "{ink:?}"
+    );
 
     let one_line_bottom = text.rect.height_end();
     let mut tall = text;
