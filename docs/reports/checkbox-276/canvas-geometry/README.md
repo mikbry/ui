@@ -1,5 +1,9 @@
 # Canvas Checkbox: isolated 16px fixture candidate
 
+The latest [merge-source reconciliation](merge-provenance.md) diagnoses
+job 150818208739 and rebuilds the candidate against fixed main `71fdcd67`,
+including #777. Earlier captures below retain their original provenance.
+
 For the exact #776 Linux midline failure, reproduction, separated required
 CI checks and fresh source-bound evidence, see the
 [Linux follow-up](linux-midline.md). The historical geometry and visual

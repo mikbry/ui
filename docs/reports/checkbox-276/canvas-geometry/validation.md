@@ -1,5 +1,9 @@
 # Canvas Checkbox validation
 
+The subsequent main reconciliation and complete rerun are recorded in
+[merge-validation.json](merge-validation.json); see
+[merge provenance](merge-provenance.md) for the exact checkout diagnosis.
+
 The fresh exact-#776 fix round reruns the locked 44-command matrix through
 the existing shared gate. Its source hashes, log hashes and browser
 results are recorded separately in [midline-validation.json](midline-validation.json).

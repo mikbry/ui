@@ -1260,7 +1260,7 @@ jobs:
       # successful rendering/input probes. The live step reports unavailable
       # canvas evidence explicitly and still gates DOM pixels + trusted input.
       # Independently decode the retained real Chrome geometry screenshots,
-      # check exact sources, and reject blank/wrong-size/displaced controls.
+      # check captured identities, and reject blank/wrong-size/displaced controls.
       # Dev CI Wasm is not claimed to be the captured release Wasm.
       - name: Retained Checkbox screenshot geometry and negative controls
         run: node examples/shadcn-parity/verify-checkbox-canvas.mjs --retained

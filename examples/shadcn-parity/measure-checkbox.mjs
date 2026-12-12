@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { port, withPage, evaluate, closeServer } from './measure-input-text.mjs';
 import { measurePaint, assertBoxGeometry, geometryNegativeControls } from './checkbox-pixels.mjs';
+import { buildSources } from './checkbox-sources.mjs';
 
 const out = resolve(process.env.CHECKBOX_OUT ?? 'docs/reports/checkbox-276/production');
 const candidate = process.env.CHECKBOX_CSS ? await readFile(process.env.CHECKBOX_CSS, 'utf8') : null;
@@ -27,6 +28,7 @@ const report = {
   canvasVisualParity: 'not-established',
   lowContrastMidlines: [],
   generatedAt: new Date().toISOString(),
+  buildSourceSha256: await buildSources(),
   sourceSha256: Object.fromEntries(await Promise.all([
     'crates/web/styles.css', 'crates/web/tests/reduced_motion.rs',
     'crates/wgpu/src/components/checkbox.rs', 'crates/wgpu/src/bridge.rs',
@@ -38,6 +40,8 @@ const report = {
     'examples/shadcn-parity/reference/checkbox-entry.tsx',
     'examples/shadcn-parity/measure-checkbox.mjs', 'examples/shadcn-parity/checkbox-pixels.mjs',
     'examples/shadcn-parity/checkbox-png.mjs', 'examples/shadcn-parity/verify-checkbox-canvas.mjs',
+    'examples/shadcn-parity/checkbox-sources.mjs',
+    'docs/reports/checkbox-276/canvas-geometry/source-reconciliation.json',
     'examples/shadcn-parity/measure-input-text.mjs',
     'examples/shadcn-parity/verify-checkbox-readiness.mjs',
     'examples/shadcn-parity/dist/checkbox-reference.js', 'examples/shadcn-parity/dist/shadcn.css',
@@ -287,6 +291,7 @@ try {
   const proofs = report.records.filter(r => r.pane === 'webgpu').flatMap(r => r.samples.slice(0, 4).map(s => s.geometryProof));
   report.canvasGeometryGate = proofs.length === 8 && proofs.every(p => p.status === 'pass') ? 'pass' : 'unavailable';
   if (report.geometryRequired) assert.equal(report.canvasGeometryGate, 'pass', 'required independent canvas geometry evidence');
+  assert.deepEqual(await buildSources(), report.buildSourceSha256, 'Rust build sources stable throughout capture');
   report.status = 'complete'; await save(); console.log(JSON.stringify(report.comparisons, null, 2));
 } catch (error) { report.failure = error.message.split('\n')[0]; await save(); throw error; }
 finally { closeServer(); }

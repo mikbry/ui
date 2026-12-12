@@ -1,5 +1,9 @@
 # Linux Checkbox midline follow-up for #776
 
+For the subsequent retained-source failure on GitHub's #777 merge checkout,
+see [merge provenance](merge-provenance.md). That round retains these
+historical captures and adds a fresh source-bound candidate.
+
 Base source: `ff86594170d487c2819acaf0a3983fdf8555eeea`. These are
 uncommitted follow-up changes; each fresh measurement records the exact
 source SHA-256 values, browser version, flags, adapter probe, and bundle hashes.
