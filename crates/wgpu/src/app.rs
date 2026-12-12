@@ -317,53 +317,93 @@ pub struct WgpuApp {
     /// the real `set_ime_allowed(true)` call the new window still needs.
     #[cfg(not(target_arch = "wasm32"))]
     ime_allowed: bool,
-    /// Set whenever this app proactively cancels a composition itself —
-    /// a same-field click mid-composition
+    /// Set (really: extended) whenever this app proactively cancels a
+    /// composition itself — a same-field click mid-composition
     /// ([`WgpuApp::cancel_ime_composition_and_reset_native_session`]),
     /// or a stranded composition left behind by a focus change
     /// ([`WgpuApp::resolve_ime_on_focus_change`], #317 review round 4,
-    /// P2) — right after forcing the OS to drop that session. While
-    /// set, [`WgpuApp::apply_focused_text_field_ime`] drops any
-    /// `Ime::Preedit`/`Ime::Commit` outright instead of applying it, so
-    /// a session the OS hadn't fully torn down yet by the time this app
-    /// moved on can't still deliver one more event from it — a
-    /// `Preedit` that would start an unwanted new composition wherever
-    /// the caret is now, or a `Commit` that would insert stale text
-    /// there. On a focus change specifically, "wherever the caret is
-    /// now" is a *different field* than the one that was actually
-    /// composing, which is the sharper version of the same bug: a stale
-    /// commit from the old field's cancelled session would otherwise
-    /// land in the newly-focused one instead.
+    /// P2) — right after forcing the OS to drop that session. While the
+    /// deadline is in the future, [`WgpuApp::apply_focused_text_field_ime`]
+    /// drops any `Ime::Preedit`/`Ime::Commit` outright instead of
+    /// applying it, so a session the OS hadn't fully torn down yet by
+    /// the time this app moved on can't still deliver one more event
+    /// from it — a `Preedit` that would start an unwanted new
+    /// composition wherever the caret is now, or a `Commit` that would
+    /// insert stale text there. On a focus change specifically,
+    /// "wherever the caret is now" is a *different field* than the one
+    /// that was actually composing, which is the sharper version of the
+    /// same bug: a stale commit from the old field's cancelled session
+    /// would otherwise land in the newly-focused one instead.
     ///
-    /// Cleared by [`WgpuApp::apply_focused_text_field_ime`] itself, from
-    /// the event stream — *never* by a real `Ime::Enabled`/
-    /// `Ime::Disabled` (#317 review round 6, P2; rounds 3–5 all assumed
-    /// those were the OS's own acknowledgement of the reset this flag
-    /// accompanies — read the pinned winit 0.30.13 source for the first
-    /// time this round, that premise turned out to be false). On
-    /// Wayland, `Window::set_ime_allowed` pushes its own `Ime::Enabled`/
-    /// `Ime::Disabled` into winit's event queue *synchronously*, the
-    /// moment this app calls it — not as an echo of anything the real
-    /// compositor sent back — and winit drains that local queue before
-    /// ever delivering the compositor's own, separately-arriving stale
-    /// `Preedit`/`Commit` from the session just cancelled. Clearing on
-    /// `Enabled`/`Disabled`, as every earlier round did, therefore
-    /// cleared the guard *before* the one stale event it exists to
-    /// catch could ever arrive — the backstop was defeated by its own
-    /// reset, every time. Instead: an empty `Preedit` while set is
-    /// dropped but leaves the guard up (winit always sends one right
-    /// before a `Commit`, stale or not); a non-empty `Preedit` clears it
-    /// (nothing this app's own reset could produce carries real
-    /// composed text, so this can only be a genuinely new composition);
-    /// a `Commit` drops it *and* clears it (the one straggler this
-    /// guard exists to catch, consumed). The residual cost: if the
-    /// user's very first input after a reset is a bare commit with no
-    /// preceding preedit at all (some input methods send plain
-    /// character commits this way), that one keystroke is dropped
-    /// rather than the stale one being let through — bounded, and the
-    /// field never gets stuck requiring it, unlike the alternative.
+    /// **Time-bounded, not event-cleared (#317 review round 7, P2;
+    /// supersedes round 6's design).** Round 6 tried to clear this from
+    /// the event stream itself — an empty `Preedit` dropped but left it
+    /// up, a non-empty `Preedit` cleared it outright (reasoning: nothing
+    /// this app's own reset could produce carries real composed text,
+    /// so a non-empty `Preedit` "can only be" a genuinely new
+    /// composition), a `Commit` dropped it *and* cleared it. That
+    /// content-based rule is false: winit's own Wayland `TextInputEvent::
+    /// Done` handler (pinned 0.30.13 source,
+    /// `platform_impl/linux/wayland/seat/text_input/mod.rs`) can emit a
+    /// *bare*, non-empty `Preedit` — no empty one first, no `Commit` —
+    /// whenever the compositor's pending state at `Done` time was "a
+    /// preedit update, nothing committed yet." Nothing distinguishes
+    /// that shape from a genuinely new composition's first character at
+    /// the event level; it is exactly what a *stale*, already-cancelled
+    /// session's own leftover preedit activity looks like too, if the
+    /// compositor had already queued it before processing this app's
+    /// `disable()`/`commit()` request. Round 6's rule would wrongly
+    /// treat that stale, non-empty `Preedit` as proof of a new
+    /// composition, clear the guard, and let the stale session's
+    /// following `Commit` through unguarded — landing in whatever field
+    /// is now focused. `Done { .. }` discards the only thing that
+    /// actually ties a sequence of text-input events to one session
+    /// (the protocol's own serial), so no event-content rule can ever
+    /// close this reliably; bounding the guard by wall-clock time
+    /// instead, long enough for a compositor/IME round-trip but short
+    /// enough that genuine typing isn't affected, is what round 7
+    /// settled on (see [`WgpuApp::IME_STALE_GUARD_WINDOW`]).
+    ///
+    /// Never released early by *any* event — not `Ime::Enabled`/
+    /// `Ime::Disabled` (round 6 already established those are winit's
+    /// own synchronous local echo of this app's own calls, not a real
+    /// OS acknowledgement — see the pinned source above), not an empty
+    /// `Preedit`, not a non-empty one, not even a `Commit`: every one of
+    /// those is dropped outright while the deadline is still ahead, and
+    /// none of them moves the deadline closer. Only expiry clears it.
+    /// Extending (never shortening) the deadline on every cancellation —
+    /// `max(existing, now + window)`, round 5's "never clear an
+    /// already-pending reset" invariant, preserved here as "never pull
+    /// the deadline backward" — keeps a second cancellation arriving
+    /// before the first one's window closes from narrowing the
+    /// protection instead of widening it.
+    ///
+    /// Two irreducible residuals follow directly from bounding this by
+    /// time instead of by content, both accepted and both exercised by
+    /// a dedicated test: (1) a stale event slower than the window still
+    /// gets through once the deadline passes — unavoidable without a
+    /// session identifier winit doesn't expose; (2) a fresh, legitimate
+    /// `Commit` arriving *inside* the window (the user's very next
+    /// keystroke, landing before a prior cancellation's guard has
+    /// expired) is dropped rather than applied — the same bounded cost
+    /// round 6 already accepted for "a bare commit with no preceding
+    /// preedit," now generalized to the whole window instead of to one
+    /// straggler. This is an API limitation (winit/Wayland expose no
+    /// way to correlate events to a text-input session), not an
+    /// oversight, and is documented rather than chased further.
     #[cfg(not(target_arch = "wasm32"))]
-    ime_drop_stale_until_ack: bool,
+    ime_stale_guard_until: Option<std::time::Instant>,
+    /// How far into the future [`WgpuApp::extend_ime_stale_guard`] pushes
+    /// [`WgpuApp::ime_stale_guard_until`] on each cancellation (#317
+    /// review round 7, P2). Defaults to
+    /// [`WgpuApp::IME_STALE_GUARD_WINDOW`]; a field rather than a bare
+    /// constant solely so tests can widen it past whatever a slow,
+    /// loaded CI runner might actually take between the cancelling call
+    /// and the assertion that a stale event inside the window is still
+    /// dropped — never shortened, and never read anywhere outside
+    /// `extend_ime_stale_guard` itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    ime_stale_guard_window: std::time::Duration,
     /// The focused `TextField` an in-progress `winit::event::Ime`
     /// composition is actually being applied to, plus the exact
     /// [`crate::text_edit::TextEditState`] (composing range included)
@@ -957,7 +997,9 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             ime_allowed: false,
             #[cfg(not(target_arch = "wasm32"))]
-            ime_drop_stale_until_ack: false,
+            ime_stale_guard_until: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            ime_stale_guard_window: Self::IME_STALE_GUARD_WINDOW,
             #[cfg(not(target_arch = "wasm32"))]
             ime_composing: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2858,6 +2900,11 @@ impl WgpuApp {
         // every change, since `render_button` reads `focused_node` the
         // same way it reads those.
         core.borrow_mut().tree_mut().mark_dirty();
+        // #317 review round 7 (P2): resolve IME against the new focus
+        // synchronously, right here — same reasoning `WgpuApp::
+        // handle_text_field_focus_click`'s own call gives, since Tab
+        // moves tree focus exactly the same way a click does.
+        self.resolve_ime_for_current_tree_focus();
         true
     }
 
@@ -3542,6 +3589,14 @@ impl WgpuApp {
             // control) — no fade to animate into idle chrome.
             self.focus_ring_fade_anchor = None;
         }
+        // #317 review round 7 (P2): resolve IME against the new focus
+        // synchronously, right here, rather than waiting for the next
+        // `on_about_to_wait_tick` — see `WgpuApp::
+        // resolve_ime_for_current_tree_focus`'s own doc for the race
+        // that gap otherwise leaves open. A no-op when `changed` is
+        // `false` (nothing to resolve differently) or when focus moved
+        // to/from something other than a `TextField`'s own tracked node.
+        self.resolve_ime_for_current_tree_focus();
         changed
     }
 
@@ -4095,6 +4150,12 @@ impl WgpuApp {
             // #457: no fade to animate into idle chrome on an Escape blur.
             self.focus_ring_fade_anchor = None;
         }
+        // #317 review round 7 (P2): resolve IME against the new (lack
+        // of) focus synchronously, right here — same reasoning
+        // `WgpuApp::handle_text_field_focus_click`'s own call gives,
+        // since Escape clears tree focus exactly the same way clicking
+        // away does.
+        self.resolve_ime_for_current_tree_focus();
         changed
     }
 
@@ -4300,6 +4361,21 @@ impl WgpuApp {
     /// arrives) and for every case with no live composition to act on.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_focused_text_field_ime(&mut self, ime: Ime) -> bool {
+        // #317 review round 7 (P2) adversarial self-review: resolve a
+        // tree-focus change against IME *before* reading `ime_composing`
+        // below, not only from the three click/Tab/Escape handlers —
+        // see `WgpuApp::resolve_ime_for_current_tree_focus`'s own doc
+        // for why every other way focus can change needed this too.
+        self.resolve_ime_for_current_tree_focus();
+        // #317 review round 7 (P2): see `ime_stale_guard_until`'s own
+        // doc for why this is a time window now, not an event-content
+        // rule — every `Preedit`/`Commit` is dropped outright while the
+        // deadline is still ahead, with no event, including this one,
+        // ever moving it closer. `Enabled`/`Disabled` fall through
+        // unaffected; they never carried text to begin with.
+        if self.ime_stale_guard_active() && matches!(ime, Ime::Preedit(_, _) | Ime::Commit(_)) {
+            return false;
+        }
         let stored_node = self.ime_composing.as_ref().map(|(node, _)| *node);
         let Some(core) = self.core.as_ref() else {
             self.ime_composing = None;
@@ -4341,10 +4417,12 @@ impl WgpuApp {
 
         match ime {
             Ime::Enabled => {
-                // #317 review round 6 (P2): no longer clears
-                // `ime_drop_stale_until_ack` — see the field's own doc
-                // for why a real `Ime::Enabled` is not actually an
-                // acknowledgement of anything this app asked for.
+                // #317 review round 6/7 (P2): never touches
+                // `ime_stale_guard_until` — see the field's own doc for
+                // why a real `Ime::Enabled` is not actually an
+                // acknowledgement of anything this app asked for, and
+                // why the guard is bounded by time rather than by any
+                // event (this one included).
                 //
                 // Still clears `ime_native_disabled`, which tracks
                 // something real and distinct: on Wayland, this is also
@@ -4373,8 +4451,8 @@ impl WgpuApp {
                 false
             }
             Ime::Disabled => {
-                // #317 review round 6 (P2): no longer clears
-                // `ime_drop_stale_until_ack` — see the field's own doc.
+                // #317 review round 6/7 (P2): never touches
+                // `ime_stale_guard_until` — see the field's own doc.
                 //
                 // Tracks something real and distinct: a genuine native
                 // IME detachment, set here (and only here — never by
@@ -4417,35 +4495,6 @@ impl WgpuApp {
                 true
             }
             Ime::Preedit(text, cursor_range) => {
-                // #317 review round 6 (P2) — see `ime_drop_stale_until_ack`'s
-                // own doc: a real `Ime::Enabled`/`Ime::Disabled` no
-                // longer clears this guard at all (winit queues both
-                // *locally*, synchronously, the moment this app's own
-                // `sync_ime_allowed` toggles the OS flag — strictly
-                // *before* the compositor's own, separately-arriving
-                // stale events from the session this guard exists to
-                // protect against, which completely defeated the
-                // original "wait for the OS's ack" design: the guard
-                // was already cleared by the time the stale event it
-                // was meant to catch ever showed up). An *empty*
-                // `Preedit` while the guard is set must still be
-                // dropped — winit always sends one immediately before
-                // the matching stale `Commit` (see the empty-`Preedit`
-                // handling just below) — but must *not* clear the
-                // guard itself: the one straggler this guard is
-                // protecting against is the `Commit` that empty
-                // `Preedit` precedes, not this event. A *non-empty*
-                // `Preedit` is different: nothing this app's own reset
-                // could have synthesized ever carries real composed
-                // text, so this can only be a genuinely new composition
-                // starting on whatever's now focused — the guard's job
-                // is done, let it through.
-                if self.ime_drop_stale_until_ack {
-                    if text.is_empty() {
-                        return false;
-                    }
-                    self.ime_drop_stale_until_ack = false;
-                }
                 let Some(mut state) = reused.or_else(fresh_state) else {
                     return false;
                 };
@@ -4502,20 +4551,6 @@ impl WgpuApp {
                 true
             }
             Ime::Commit(text) => {
-                // #317 review round 6 (P2) — see `ime_drop_stale_until_ack`'s
-                // own doc: a `Commit` still in flight from a session this
-                // app already proactively cancelled must not insert
-                // stale text at wherever the caret is now. Unlike an
-                // empty `Preedit` above, dropping this one also clears
-                // the guard — a `Commit` is the one straggler the guard
-                // exists to catch, so once it's been dropped, the
-                // protection has done its job; leaving the guard set
-                // afterward would wrongly keep dropping whatever
-                // genuinely new composition comes next.
-                if self.ime_drop_stale_until_ack {
-                    self.ime_drop_stale_until_ack = false;
-                    return false;
-                }
                 let Some(mut state) = reused.or_else(fresh_state) else {
                     return false;
                 };
@@ -5020,7 +5055,7 @@ impl ApplicationHandler for WgpuApp {
         // the real `set_ime_allowed(true)` call this new window still
         // needs the first time a `TextField` is focused.
         self.ime_allowed = false;
-        self.ime_drop_stale_until_ack = false;
+        self.ime_stale_guard_until = None;
         self.ime_composing = None;
         self.ime_focused_node = None;
         self.ime_cursor_area = None;
@@ -5562,21 +5597,21 @@ impl WgpuApp {
         }
         self.redraw_requested = false;
 
-        let focused_node = self
-            .core
-            .as_ref()
-            .and_then(|core| core.borrow().tree().focused_text_field());
-        // #317 review follow-up: act on the focused *node* changing, not
-        // only on "is something focused" flipping true/false — a plain
-        // click from one focused `TextField` straight into another is
-        // `Some(_)` before and after, so a bool-only check would never
-        // fire at all. See `WgpuApp::resolve_ime_on_focus_change`'s own
-        // doc for why that distinction matters (it's the fix for a real
-        // IME-lands-in-the-wrong-field bug, not belt-and-braces).
-        if focused_node != self.ime_focused_node {
-            self.resolve_ime_on_focus_change(focused_node);
-            self.ime_focused_node = focused_node;
-        }
+        // #317 review round 7 (P2): this used to be the *only* place
+        // detecting a focus change and resolving IME against it — see
+        // `WgpuApp::resolve_ime_for_current_tree_focus`'s own doc for why
+        // that left a window open between a click/Tab moving focus and
+        // this tick actually running, in which a real, in-flight
+        // `Ime::Preedit("")`/`Ime::Commit` pair for the *old* field could
+        // slip through and land in the *new* one instead. Resolving is
+        // now also done synchronously the moment focus changes
+        // (`WgpuApp::handle_text_field_focus_click`/`WgpuApp::
+        // apply_tab_press`/`WgpuApp::blur_focused_text_field`); this call
+        // remains as the catch-all for any other way focus can change —
+        // a scroll-into-view, an FFI `set_focus`, anything this app's own
+        // click/Tab/Escape handlers don't cover — where it's a no-op
+        // whenever one of those synchronous calls already resolved it.
+        let focused_node = self.resolve_ime_for_current_tree_focus();
         if focused_node.is_some() {
             self.update_ime_cursor_area();
         }
@@ -5637,10 +5672,119 @@ impl WgpuApp {
         }
     }
 
+    /// How long [`WgpuApp::ime_stale_guard_until`] stays active past each
+    /// cancellation (#317 review round 7, P2) — long enough to cover a
+    /// real compositor/IME round-trip (the stale event this guard
+    /// exists to catch has to travel compositor → IME → compositor →
+    /// this app), short enough that it is never mistaken for "how long a
+    /// human takes to type the next character." 100ms was chosen as a
+    /// starting point against that round-trip, not against typing speed;
+    /// adjust with evidence, not intuition, if a real compositor turns
+    /// out to need longer.
+    #[cfg(not(target_arch = "wasm32"))]
+    const IME_STALE_GUARD_WINDOW: std::time::Duration = std::time::Duration::from_millis(100);
+
+    /// Whether [`WgpuApp::ime_stale_guard_until`]'s deadline is still
+    /// ahead of now (#317 review round 7, P2) — the single place that
+    /// reads the field, so [`WgpuApp::apply_focused_text_field_ime`]
+    /// never compares the `Instant` itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn ime_stale_guard_active(&self) -> bool {
+        self.ime_stale_guard_until
+            .is_some_and(|deadline| std::time::Instant::now() < deadline)
+    }
+
+    /// Push [`WgpuApp::ime_stale_guard_until`] out to at least
+    /// `now + `[`WgpuApp::ime_stale_guard_window`] (#317 review round 7,
+    /// P2) — `max`, never a plain assignment, so a second cancellation
+    /// arriving before an earlier one's window has closed only ever
+    /// widens the protection, exactly the "never take away a reason to
+    /// keep dropping" invariant [`WgpuApp::resolve_ime_on_focus_change`]'s
+    /// own doc already established in round 5, just expressed on a
+    /// deadline instead of a bool.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn extend_ime_stale_guard(&mut self) {
+        let deadline = std::time::Instant::now() + self.ime_stale_guard_window;
+        self.ime_stale_guard_until = Some(match self.ime_stale_guard_until {
+            Some(existing) => existing.max(deadline),
+            None => deadline,
+        });
+    }
+
+    /// Check whether `AppTree::focused_text_field` has actually changed
+    /// since the last time anything looked (`WgpuApp::ime_focused_node`),
+    /// and if so, resolve IME against it via
+    /// [`WgpuApp::resolve_ime_on_focus_change`] (#317 review round 7,
+    /// P2). Returns the current focused field either way, so a caller
+    /// that also needs it (`WgpuApp::on_about_to_wait_tick`) doesn't have
+    /// to re-query the tree itself.
+    ///
+    /// Called from every place this app's own click/Tab/Escape handling
+    /// can change which `TextField` is focused
+    /// ([`WgpuApp::handle_text_field_focus_click`],
+    /// [`WgpuApp::apply_tab_press`],
+    /// [`WgpuApp::blur_focused_text_field`]) — *synchronously*, before
+    /// returning to the event loop — from `on_about_to_wait_tick` itself
+    /// as a catch-all for any other way focus can change, and —
+    /// adversarial self-review on top of the round-7 report itself —
+    /// from the very top of
+    /// [`WgpuApp::apply_focused_text_field_ime`], before it reads
+    /// `WgpuApp::ime_composing` at all. That last call is what actually
+    /// makes the guarantee unconditional rather than "unconditional for
+    /// the three handlers this app happens to have": tree focus can also
+    /// change through paths none of those three cover at all — an FFI/
+    /// embedder `set_focus`, a focused node silently removed and
+    /// `AppTree::focused_text_field` falling back on its own, a
+    /// `try_rebuild_scene_from_tree` discovering the focused node no
+    /// longer exists — and for every one of those, `on_about_to_wait_tick`
+    /// used to be the *only* resolver, leaving exactly the click/Tab gap
+    /// round 7's P2 reported open for them too. Calling it again here
+    /// is never redundant work in the way calling it from the tick right
+    /// after one of the three handlers is: [`WgpuApp::ime_focused_node`]'s
+    /// own diff-check (unchanged) makes every call a no-op whenever
+    /// nothing has actually changed since the last one, from *any*
+    /// caller, so stacking a fourth call site costs nothing on the
+    /// common path and closes the gap on every uncommon one.
+    ///
+    /// Without any of these calls, a real, perfectly legitimate
+    /// `Ime::Preedit("")` + `Ime::Commit` pair for the field that just
+    /// lost focus (winit sends exactly this pair on *every* commit, not
+    /// only a cancelled one — see `ime_composing`'s own doc) could land
+    /// in the gap between the focus actually changing and whichever
+    /// resolver runs next: the empty `Preedit` resolves through
+    /// `apply_focused_text_field_ime`'s own `reused` snapshot (still
+    /// pinned to the old field via `ime_composing`, unaffected by the
+    /// tree's focus having already moved on) and clears `ime_composing`
+    /// as part of its own cancel-or-make-way handling, but the following
+    /// `Commit` then has nothing left to pin it to the old field with —
+    /// `apply_focused_text_field_ime`'s own "no stored node -> whatever's
+    /// currently focused" fallback picks up the *new* field instead,
+    /// inserting what was meant for the old one there, possibly
+    /// replacing its selection. Resolving before any IME event can read
+    /// `ime_composing` closes that window entirely: by the time any such
+    /// pair is actually matched against a node,
+    /// `resolve_ime_on_focus_change` has already either finalized the
+    /// old field's composition (so `ime_composing` no longer names it at
+    /// all, and the stale-event guard drops the pair outright) or left
+    /// it alone (if focus didn't actually move away from the composing
+    /// field).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn resolve_ime_for_current_tree_focus(&mut self) -> Option<NodeId> {
+        let focused_node = self
+            .core
+            .as_ref()
+            .and_then(|core| core.borrow().tree().focused_text_field());
+        if focused_node != self.ime_focused_node {
+            self.resolve_ime_on_focus_change(focused_node);
+            self.ime_focused_node = focused_node;
+        }
+        focused_node
+    }
+
     /// React to `AppTree::focused_text_field` actually changing to
-    /// `new_focused` (#317 review follow-up), called from
-    /// [`WgpuApp::on_about_to_wait_tick`] only on a real change — never
-    /// every tick.
+    /// `new_focused` (#317 review follow-up) — never called except
+    /// through [`WgpuApp::resolve_ime_for_current_tree_focus`], and only
+    /// when it detects a real change.
     ///
     /// **Finalize a stranded composition.** If [`WgpuApp::ime_composing`]
     /// names a node that isn't `new_focused`, that composition's owner
@@ -5671,22 +5815,22 @@ impl WgpuApp {
     /// off outright, the same as before this method existed.
     #[cfg(not(target_arch = "wasm32"))]
     fn resolve_ime_on_focus_change(&mut self, new_focused: Option<NodeId>) {
-        // #317 review round 5 (P2): OR'd into the flag, never assigned
-        // outright — round 4's version assigned `cancelled_a_composition`
-        // here unconditionally, which could *clear* a reset some earlier,
-        // still-unacknowledged call already put in flight. Concretely: a
-        // same-field click mid-composition cancels and sets the flag via
-        // `cancel_ime_composition_and_reset_native_session`; if focus then
-        // moves to a different field before that reset's one straggler
-        // event (if any) ever drains, this function runs next and finds
-        // nothing of its own to cancel (`ime_composing` is already
-        // `None`) — assigning `false` here would wipe out the
-        // still-pending guard right before the stale session's late
-        // commit arrives, letting it land in the newly-focused field
-        // instead of being dropped. A focus change can only ever *add* a
-        // reason to keep dropping, via its own cancellation below, never
-        // take one away — see `ime_drop_stale_until_ack`'s own doc (#317
-        // review round 6, P2) for what actually clears it now.
+        // #317 review round 5 (P2), updated round 7: only ever *extends*
+        // the guard, never shortens or skips extending it — round 4's
+        // version assigned a flag here unconditionally, which could
+        // *clear* a reset some earlier, still-unacknowledged call
+        // already put in flight. Concretely: a same-field click
+        // mid-composition cancels and extends the guard via
+        // `cancel_ime_composition_and_reset_native_session`; if focus
+        // then moves to a different field before that reset's one
+        // straggler event (if any) ever drains, this function runs next
+        // and finds nothing of its own to cancel (`ime_composing` is
+        // already `None`) — skipping the extend here would leave the
+        // still-pending deadline exactly where it was, which is correct
+        // (round 7's `extend_ime_stale_guard` is itself a no-op below
+        // when nothing was cancelled, via the `cancelled_a_composition`
+        // guard) rather than wiping it out the way an unconditional
+        // assignment once did.
         //
         // Cancels through `WgpuApp::cancel_composing_in_tree` directly,
         // not `apply_focused_text_field_ime(Ime::Disabled)` (#317 review
@@ -5711,7 +5855,9 @@ impl WgpuApp {
                 self.ime_cursor_area = None;
             }
         }
-        self.ime_drop_stale_until_ack |= cancelled_a_composition;
+        if cancelled_a_composition {
+            self.extend_ime_stale_guard();
+        }
     }
 
     /// Cancel this app's own in-progress IME composition *and* force the
@@ -5756,11 +5902,11 @@ impl WgpuApp {
         self.cancel_composing_in_tree();
         self.sync_ime_allowed(false);
         self.sync_ime_allowed(true);
-        // Belt-and-suspenders backstop — see `ime_drop_stale_until_ack`'s
+        // Belt-and-suspenders backstop — see `ime_stale_guard_until`'s
         // own doc — for a stale `Preedit`/`Commit` the OS still manages
         // to deliver from the very session the two calls above just
         // told it to tear down.
-        self.ime_drop_stale_until_ack = true;
+        self.extend_ime_stale_guard();
     }
 
     /// Cancel whatever composition is in progress on the tree right
@@ -12477,17 +12623,19 @@ mod tests {
         assert_eq!(text_field_value_caret_anchor(&app, field).0, "ab");
     }
 
-    /// #317 review round 5 (P2): a same-field click cancels a composition
-    /// and sets `ime_drop_stale_until_ack` via
+    /// #317 review round 5 (P2), updated round 7: a same-field click
+    /// cancels a composition and extends `ime_stale_guard_until` via
     /// [`WgpuApp::cancel_ime_composition_and_reset_native_session`], but
     /// the OS hasn't acknowledged that reset yet when focus then moves to
     /// a *different* field entirely. `resolve_ime_on_focus_change` finds
     /// nothing of its own left to cancel (the click already did) — the
-    /// previous version assigned the flag outright in that case, clearing
-    /// the still-pending guard right before the cancelled session's late
-    /// commit arrived, letting it land in the newly-focused field. Fixed
-    /// by OR-ing a cancellation of this call's own into the flag instead
-    /// of ever clearing it.
+    /// original round-5 version assigned the flag outright in that case,
+    /// clearing the still-pending guard right before the cancelled
+    /// session's late commit arrived, letting it land in the
+    /// newly-focused field. Round 7 generalizes the fix: the deadline is
+    /// only ever extended, never assigned, so a focus change with
+    /// nothing of its own to cancel simply leaves it exactly where it
+    /// was.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_same_field_click_cancel_still_blocks_a_late_commit_after_focus_moves_elsewhere() {
@@ -12496,6 +12644,11 @@ mod tests {
             .child(mikui_core::components::TextField::new("yo"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
+        // Widened past the default `IME_STALE_GUARD_WINDOW` — this test
+        // does real tessellation work (`rebuild_scene_from_tree`) between
+        // extending the guard and asserting it is still active, which a
+        // loaded CI runner could conceivably stretch past 100ms.
+        app.ime_stale_guard_window = std::time::Duration::from_secs(10);
         let root = app.core.as_ref().unwrap().borrow().tree().root();
         let (field_a, field_b) = {
             let core_ref = app.core.as_ref().unwrap().borrow();
@@ -12507,7 +12660,7 @@ mod tests {
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "abn");
 
         // A same-field click cancels the composition right away — before
-        // any tick runs — and sets the stale-event guard.
+        // any tick runs — and extends the stale-event guard.
         app.rebuild_scene_from_tree();
         let field_rect = app
             .hit_tests
@@ -12518,15 +12671,17 @@ mod tests {
         let text_rect = field_rect.inset(app.theme.input(true).padding);
         app.begin_text_field_drag(Some(field_a), text_rect.origin.x);
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
-        assert!(app.ime_drop_stale_until_ack);
+        assert!(app.ime_stale_guard_active());
 
-        // Before the OS ever acknowledges that reset, focus moves to B —
-        // the tick finds nothing of its own to cancel (A's composition
-        // is already gone) and must not clear the still-pending guard.
+        // Before the OS ever acknowledges that reset, focus moves to B
+        // — the click's own synchronous resolve (round 7) finds nothing
+        // of its own to cancel (A's composition is already gone) and
+        // must not clear the still-pending guard; the tick call right
+        // after is a deliberately redundant no-op on top of that.
         app.handle_text_field_focus_click(Some(field_b));
         app.on_about_to_wait_tick();
         assert!(
-            app.ime_drop_stale_until_ack,
+            app.ime_stale_guard_active(),
             "a focus change that cancels nothing of its own must not \
              clear an already-pending reset from an earlier cancellation"
         );
@@ -12541,11 +12696,17 @@ mod tests {
         );
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
 
-        // #317 review round 6 (P2): dropping that one straggler above
-        // already cleared the guard itself — a real `Ime::Enabled`
-        // never did and no longer needs to (see `ime_drop_stale_until_
-        // ack`'s own doc). A subsequent, genuinely new commit for B
-        // goes through immediately.
+        // #317 review round 7 (P2): dropping that straggler above no
+        // longer clears the guard itself — only expiry does now (see
+        // `ime_stale_guard_until`'s own doc) — so a commit arriving
+        // before the window closes is *still* dropped, even one meant
+        // for B legitimately.
+        assert!(!app.apply_focused_text_field_ime(Ime::Commit("z".into())));
+        assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yo");
+
+        // Only once the window actually expires does a fresh commit for
+        // B land normally.
+        expire_ime_stale_guard(&mut app);
         assert!(app.apply_focused_text_field_ime(Ime::Commit("z".into())));
         assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yoz");
     }
@@ -12584,6 +12745,9 @@ mod tests {
             .child(mikui_core::components::TextField::new("ab"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
+        // Widened past the default window — see the sibling test above
+        // for why `rebuild_scene_from_tree`'s real work needs the margin.
+        app.ime_stale_guard_window = std::time::Duration::from_secs(10);
         let field = text_field_node(&app);
         app.handle_text_field_focus_click(Some(field));
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
@@ -12604,7 +12768,7 @@ mod tests {
              detachment and must not be recorded as one"
         );
         assert!(
-            app.ime_drop_stale_until_ack,
+            app.ime_stale_guard_active(),
             "the stale-event guard must still be set after the cancel"
         );
     }
@@ -12616,6 +12780,10 @@ mod tests {
             .child(mikui_core::components::TextField::new("ab"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
+        // Widened past the default window — this test does real
+        // tessellation work (`rebuild_scene_from_tree`) between
+        // extending the guard and its later assertions.
+        app.ime_stale_guard_window = std::time::Duration::from_secs(10);
         let field = text_field_node(&app);
         app.handle_text_field_focus_click(Some(field));
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
@@ -12631,7 +12799,7 @@ mod tests {
         let text_rect = field_rect.inset(app.theme.input(true).padding);
         app.begin_text_field_drag(Some(field), text_rect.origin.x);
         assert_eq!(text_field_value_caret_anchor(&app, field).0, "ab");
-        assert!(app.ime_drop_stale_until_ack);
+        assert!(app.ime_stale_guard_active());
 
         // Winit's own locally-queued echo of the off/on cycle the click
         // above just forced — delivered strictly before anything the
@@ -12658,8 +12826,15 @@ mod tests {
              own Disabled/Enabled pair has already drained"
         );
 
-        // Dropping that one straggler consumed the guard — the next,
-        // genuinely new input lands normally.
+        // #317 review round 7 (P2): dropping that straggler no longer
+        // consumes the guard by itself — only expiry does now. A
+        // commit arriving before the window closes is still dropped.
+        assert!(!app.apply_focused_text_field_ime(Ime::Commit("z".into())));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "ab");
+
+        // Once the window actually expires, the next genuinely new
+        // input lands normally.
+        expire_ime_stale_guard(&mut app);
         assert!(app.apply_focused_text_field_ime(Ime::Commit("z".into())));
         assert_eq!(text_field_value_caret_anchor(&app, field).0, "zab");
     }
@@ -12721,11 +12896,20 @@ mod tests {
         );
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
 
-        // Dropping that one straggler consumed the guard — B's next,
-        // genuinely new input (a fresh, non-empty Preedit) lands right
-        // away, with no further `Ime::Enabled` needed. B's selection
-        // covered the whole value, so composing replaces it entirely,
-        // same as typing over a selection always does.
+        // #317 review round 7 (P2): dropping that straggler no longer
+        // consumes the guard by itself — a fresh `Preedit` for B inside
+        // the window is still dropped too (a stale, non-empty `Preedit`
+        // from A's own cancelled session would look identical at the
+        // event level — see `ime_stale_guard_until`'s own doc for why
+        // there is no reliable content-based way to tell them apart).
+        assert!(!app.apply_focused_text_field_ime(Ime::Preedit("x".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field_b), b_before);
+
+        // Once the window actually expires, B's next, genuinely new
+        // input lands right away, with no further `Ime::Enabled` needed.
+        // B's selection covered the whole value, so composing replaces
+        // it entirely, same as typing over a selection always does.
+        expire_ime_stale_guard(&mut app);
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("x".into(), Some((1, 1)))));
         assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "x");
     }
@@ -13271,6 +13455,25 @@ mod tests {
         (f.value.clone(), f.caret, f.anchor)
     }
 
+    /// #317 review round 7 (P2): force [`WgpuApp::ime_stale_guard_until`]'s
+    /// deadline into the past, the same `checked_sub`-backdating shape
+    /// [`backdate_caret_blink_into_the_off_phase`] already uses for the
+    /// caret-blink anchor — never a `std::thread::sleep` in a test, and
+    /// never a plain `None` either, since this exercises "the deadline
+    /// expired" specifically, not "no guard was ever set."
+    #[cfg(not(target_arch = "wasm32"))]
+    fn expire_ime_stale_guard(app: &mut WgpuApp) {
+        app.ime_stale_guard_until = Some(
+            std::time::Instant::now()
+                .checked_sub(std::time::Duration::from_millis(1))
+                .expect("backdating one millisecond never underflows"),
+        );
+        assert!(
+            !app.ime_stale_guard_active(),
+            "sanity: the backdated deadline must actually have expired"
+        );
+    }
+
     /// #317: the real winit sequence a CJK IME sends for one composed
     /// character — `Preedit("n")`, `Preedit("ni")`, the empty `Preedit`
     /// winit always sends right before a `Commit` (see
@@ -13456,16 +13659,21 @@ mod tests {
         assert!(!app.apply_focused_text_field_ime(Ime::Disabled));
     }
 
-    /// #317 review follow-up: a mouse click away from the composing field
-    /// blurs it (an ordinary `WindowEvent::MouseInput`, never suppressed
-    /// during preedit) *before* the OS gets around to sending the
-    /// `Ime::Disabled` that disallowing IME on the blur triggers. That
-    /// `Disabled` must still cancel the preedit in the field composition
-    /// actually started on, not silently no-op just because
-    /// `focused_text_field()` now names a different field (or none).
+    /// #317 review follow-up originally: a mouse click away from the
+    /// composing field blurs it (an ordinary `WindowEvent::MouseInput`,
+    /// never suppressed during preedit) *before* the OS gets around to
+    /// sending the `Ime::Disabled` that disallowing IME on the blur
+    /// triggers. Review round 7 (P2) moved that resolution to happen
+    /// synchronously, in the click handler itself (`WgpuApp::
+    /// resolve_ime_for_current_tree_focus`'s own doc has the full
+    /// story), so this test's own premise changed: the click itself now
+    /// cancels A's composition immediately, and the following
+    /// `Ime::Disabled` — the OS still sends one eventually — finds
+    /// nothing left to cancel and must be a harmless no-op, not the
+    /// thing that actually does the cancelling anymore.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn ime_disabled_after_a_blur_mid_composition_still_cancels_the_original_field() {
+    fn a_blur_click_mid_composition_cancels_the_original_field_synchronously() {
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("ab"))
             .child(mikui_core::components::TextField::new("yo"));
@@ -13482,8 +13690,9 @@ mod tests {
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "abn");
 
-        // The blur: an ordinary click into the other field, which moves
-        // focus before any `Ime::Disabled` arrives.
+        // The blur: an ordinary click into the other field — must
+        // already cancel A's composition by the time this call
+        // returns, not wait for any `Ime::Disabled` at all.
         app.handle_text_field_focus_click(Some(field_b));
         assert_eq!(
             app.core
@@ -13494,35 +13703,47 @@ mod tests {
                 .focused_text_field(),
             Some(field_b)
         );
-
-        assert!(app.apply_focused_text_field_ime(Ime::Disabled));
-
         assert_eq!(
             text_field_value_caret_anchor(&app, field_a),
             ("ab".to_string(), 2, None),
-            "the stale preedit must be cancelled out of field A, the node \
-             the composition actually started on, not field B merely \
-             because it's now focused"
+            "the stale preedit must already be cancelled out of field A, \
+             the node the composition actually started on, synchronously \
+             with the click — not left for a later Ime::Disabled"
         );
         assert_eq!(
             text_field_value_caret_anchor(&app, field_b).0,
             "yo",
             "field B, never part of this composition, must be untouched"
         );
+
+        // The OS still eventually sends `Ime::Disabled` for the session
+        // this click's own synchronous cancel already tore down — a
+        // harmless no-op, not a second cancellation.
+        assert!(!app.apply_focused_text_field_ime(Ime::Disabled));
+        assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
+        assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yo");
     }
 
-    /// #317 review follow-up — the real bug the test above doesn't catch:
-    /// a `Some(A) -> Some(B)` focus change (a plain click from one
-    /// focused `TextField` straight into another, both ends "a field is
-    /// focused") never flips `WgpuApp::ime_allowed`'s own bool at all, so
-    /// nothing drove `resolve_ime_on_focus_change` before it existed —
-    /// the stranded composition in A was only ever cleaned up if the OS
-    /// *happened* to deliver a real `Ime::Disabled` for it, which this
-    /// exact transition has no reason to produce (IME never actually
-    /// turned off). Exercises the real tick-driven path end to end,
-    /// injecting no `Ime::Disabled` of its own: `on_about_to_wait_tick`
-    /// (the only call site `resolve_ime_on_focus_change` has) must notice
-    /// the focused *node* changed and finalize A's composition itself.
+    /// #317 review follow-up originally — the real bug the test above
+    /// doesn't catch: a `Some(A) -> Some(B)` focus change (a plain
+    /// click from one focused `TextField` straight into another, both
+    /// ends "a field is focused") never flips `WgpuApp::ime_allowed`'s
+    /// own bool at all, so nothing drove `resolve_ime_on_focus_change`
+    /// before it existed — the stranded composition in A was only ever
+    /// cleaned up if the OS *happened* to deliver a real `Ime::Disabled`
+    /// for it, which this exact transition has no reason to produce
+    /// (IME never actually turned off). Rewritten twice since: review
+    /// round 6 (P2) moved the stale-event release rule off `Ime::Enabled`/
+    /// `Ime::Disabled` entirely (both are winit's own synchronous local
+    /// echo, not a real OS ack); review round 7 (P2) moved the click
+    /// handler's own resolve to be synchronous
+    /// (`WgpuApp::resolve_ime_for_current_tree_focus`'s own doc — the
+    /// `on_about_to_wait_tick` call below is kept only to prove it's a
+    /// harmless no-op on top of that now) *and* replaced round 6's
+    /// content-based guard release with a time-bounded one
+    /// (`ime_stale_guard_until`'s own doc), which is why the body below
+    /// now expects B's own fresh composition to be dropped too while
+    /// still inside the window, not let through immediately.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_click_from_one_composing_field_straight_into_another_does_not_leak_preedit_across_fields()
@@ -13557,18 +13778,24 @@ mod tests {
              involved at all"
         );
 
-        // #317 review round 6 (P2): a real `Ime::Enabled`/`Ime::Disabled`
-        // no longer clears `ime_drop_stale_until_ack` at all — see its
-        // own doc for why waiting on either turned out to be pointless
-        // (both are queued, and delivered, strictly *before* the real
-        // compositor's own stale events this guard exists to catch, on
-        // Wayland). A *non-empty* Preedit for B must therefore go
-        // through immediately, with no `Ime::Enabled` in between at
-        // all: nothing this app's own reset could have produced ever
-        // carries real composed text, so this can only be a genuinely
-        // new composition — misrouted to A by a leftover `ime_composing`
-        // entry would be the actual bug here, not landing in B right
-        // away.
+        // #317 review round 7 (P2): the guard is now time-bounded (see
+        // `ime_stale_guard_until`'s own doc) — a non-empty `Preedit`
+        // arriving *inside* the window is no longer treated as proof of
+        // a genuinely new composition (round 6's rule for that was
+        // disproven: a stale, non-empty `Preedit` from the very session
+        // just cancelled can look identical at the event level), so it
+        // is dropped here too, misrouting to neither A nor B.
+        assert!(!app.apply_focused_text_field_ime(Ime::Preedit("x".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yo");
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_a).0,
+            "ab",
+            "A must stay exactly as the earlier cancel left it"
+        );
+
+        // Once the window actually expires, a genuinely new composition
+        // for B goes through normally, targeting B and leaving A alone.
+        expire_ime_stale_guard(&mut app);
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("x".into(), Some((1, 1)))));
         assert_eq!(
             text_field_value_caret_anchor(&app, field_b).0,
@@ -13582,17 +13809,27 @@ mod tests {
         );
     }
 
-    /// #317 review round 4 (P2) — first half of the reported race:
-    /// "Focus cleanup runs in `AboutToWait`, so a commit delivered after
-    /// the focus change but before that callback still edits A." A
-    /// click straight from A into B changes the *tree's* focus
-    /// immediately, but `ime_composing` isn't touched until the next
-    /// `on_about_to_wait_tick` notices and resolves it — so a commit
-    /// the OS delivers for A's still-live composition in that window
-    /// must still land in A (`ime_composing`'s stored node wins over
-    /// whatever's now focused), not B.
+    /// #317 review round 4 (P2) originally — first half of the reported
+    /// race: "Focus cleanup runs in `AboutToWait`, so a commit
+    /// delivered after the focus change but before that callback still
+    /// edits A." That was true back when `WgpuApp::
+    /// handle_text_field_focus_click` left IME resolution to the next
+    /// `on_about_to_wait_tick`. Review round 7 (P2) found the sharper
+    /// bug that gap allowed — a *legitimate* `Ime::Preedit("")` +
+    /// `Ime::Commit` pair for A's own, real composition (winit sends
+    /// exactly this pair on every commit, not only a cancelled one)
+    /// could slip into the same window and land in B instead, since the
+    /// tree's focus had already moved — and fixed it by resolving
+    /// synchronously, in the click handler itself, closing the window
+    /// entirely. This test now proves the *consequence* of that fix: a
+    /// commit arriving after the click is **not** "still in A" anymore
+    /// — it finds A's composition already finalized and is dropped by
+    /// the stale-event guard, rather than landing anywhere at all. The
+    /// residual cost is documented on `ime_stale_guard_until`'s own
+    /// doc — bounded to the window, and B's own content is never put at
+    /// risk, which is what actually matters here.
     #[test]
-    fn a_late_commit_before_the_focus_change_tick_still_lands_in_the_original_field() {
+    fn a_commit_delivered_right_after_a_focus_changing_click_is_dropped_not_misrouted() {
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("ab"))
             .child(mikui_core::components::TextField::new("yo"));
@@ -13608,29 +13845,164 @@ mod tests {
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "abn");
 
-        // The click into B — no `on_about_to_wait_tick` yet, so
-        // `ime_composing` still names A.
+        // The click into B now resolves A's composition synchronously,
+        // right here — not deferred to the next `on_about_to_wait_tick`.
         app.handle_text_field_focus_click(Some(field_b));
-        assert!(app.apply_focused_text_field_ime(Ime::Commit("m".into())));
         assert_eq!(
             text_field_value_caret_anchor(&app, field_a).0,
-            "abm",
-            "a commit delivered before the tick must still land in A"
+            "ab",
+            "A's composition must already be finalized by the time the \
+             click handler returns, not left stranded for the tick"
         );
-        assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yo");
+
+        // The real `Preedit("")` + `Commit` pair winit still delivers
+        // for A's own, legitimate composition — now strictly a stale
+        // tail of an already-resolved session, dropped by the guard.
+        assert!(!app.apply_focused_text_field_ime(Ime::Preedit(String::new(), None)));
+        assert!(!app.apply_focused_text_field_ime(Ime::Commit("m".into())));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_a).0,
+            "ab",
+            "the late commit must not land in A — its composition was \
+             already finalized by the synchronous resolve"
+        );
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_b).0,
+            "yo",
+            "and it must certainly not land in B either"
+        );
     }
 
-    /// #317 review round 4 (P2) — second half of the reported race:
-    /// "After the callback cancels A's composition, a late commit can
-    /// instead fall back to B because the focus-change path clears the
-    /// stale-event guard." Sibling to
-    /// `a_click_from_one_composing_field_straight_into_another_does_not_
-    /// leak_preedit_across_fields` above, which only covered a late
-    /// *Preedit* after the tick; this covers the actually-reported late
-    /// *Commit* — and proves `resolve_ime_on_focus_change` now *sets*
-    /// `ime_drop_stale_until_ack` itself when it cancels a stranded
-    /// composition, rather than unconditionally clearing it (what let
-    /// this bug through in review round 3).
+    /// #317 review round 7 (P2) — the review's own words for why this
+    /// matters: a late commit misrouted to the newly focused field "can
+    /// replace its selection." Same race as the test above, but B has
+    /// an active selection of its own the whole time the stale pair
+    /// from A arrives — proving the fix protects more than just B's
+    /// text, it protects B's selection state too.
+    #[test]
+    fn a_commit_delivered_right_after_a_focus_changing_click_does_not_replace_bs_selection() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"))
+            .child(mikui_core::components::TextField::new("yo"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let root = app.core.as_ref().unwrap().borrow().tree().root();
+        let (field_a, field_b) = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let children = &core_ref.tree().get(root).unwrap().children;
+            (children[0], children[1])
+        };
+        app.handle_text_field_focus_click(Some(field_a));
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+
+        // B already has a selection before the click lands on it — a
+        // separate concern from B's focus itself.
+        {
+            let mut core_ref = app.core.as_ref().unwrap().borrow_mut();
+            core_ref
+                .tree_mut()
+                .set_text_field_value(field_b, "yo", 2, Some(0));
+        }
+
+        app.handle_text_field_focus_click(Some(field_b));
+        let b_before = text_field_value_caret_anchor(&app, field_b);
+        assert_eq!(b_before, ("yo".to_string(), 2, Some(0)));
+
+        // The real `Preedit("")` + `Commit` pair for A's own, legitimate
+        // composition, arriving after the click already resolved it.
+        assert!(!app.apply_focused_text_field_ime(Ime::Preedit(String::new(), None)));
+        assert!(!app.apply_focused_text_field_ime(Ime::Commit("m".into())));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_b),
+            b_before,
+            "A's late commit must not touch B's value, caret, or selection"
+        );
+    }
+
+    /// #317 review round 7 (P2) adversarial self-review: the three
+    /// synchronous call sites
+    /// ([`WgpuApp::handle_text_field_focus_click`],
+    /// [`WgpuApp::apply_tab_press`], [`WgpuApp::blur_focused_text_field`])
+    /// only close the click/Tab/Escape gap report finding 1 describes —
+    /// tree focus can also change through paths none of those three
+    /// cover: an FFI/embedder `set_focus`, programmatic focus changes
+    /// driven from outside this app's own input handling entirely. This
+    /// test moves focus the same way one of those would — directly
+    /// through `AppTree::focus_text_field`, calling neither
+    /// `WgpuApp::handle_text_field_focus_click` nor
+    /// `WgpuApp::on_about_to_wait_tick` — and proves
+    /// `WgpuApp::apply_focused_text_field_ime`'s own call to
+    /// `WgpuApp::resolve_ime_for_current_tree_focus`, right at its top,
+    /// is what makes the fix unconditional rather than tied to this
+    /// app's own three handlers.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_focus_change_with_no_handler_and_no_tick_still_resolves_before_the_next_ime_event() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"))
+            .child(mikui_core::components::TextField::new("yo"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let root = app.core.as_ref().unwrap().borrow().tree().root();
+        let (field_a, field_b) = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let children = &core_ref.tree().get(root).unwrap().children;
+            (children[0], children[1])
+        };
+        app.handle_text_field_focus_click(Some(field_a));
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "abn");
+
+        // Move tree focus directly, the way an FFI `set_focus` would —
+        // neither `handle_text_field_focus_click` nor
+        // `on_about_to_wait_tick` runs in between. B already carries a
+        // selection of its own.
+        {
+            let mut core_ref = app.core.as_ref().unwrap().borrow_mut();
+            core_ref.tree_mut().focus_text_field(field_b);
+            core_ref
+                .tree_mut()
+                .set_text_field_value(field_b, "yo", 2, Some(0));
+        }
+        let b_before = text_field_value_caret_anchor(&app, field_b);
+        assert_eq!(b_before, ("yo".to_string(), 2, Some(0)));
+
+        // The real `Preedit("")` + `Commit` pair for A's own, legitimate
+        // composition — with no handler or tick ever having resolved
+        // the focus change, `apply_focused_text_field_ime`'s own call
+        // must do it instead, right as this first event arrives.
+        assert!(!app.apply_focused_text_field_ime(Ime::Preedit(String::new(), None)));
+        assert!(!app.apply_focused_text_field_ime(Ime::Commit("m".into())));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_a).0,
+            "ab",
+            "A's composition must be finalized once this app notices the \
+             focus change, even with no handler or tick involved"
+        );
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_b),
+            b_before,
+            "and the late commit must not touch B's value, caret, or \
+             selection either"
+        );
+    }
+
+    /// #317 review round 4 (P2) originally — second half of the
+    /// reported race: "After the callback cancels A's composition, a
+    /// late commit can instead fall back to B because the focus-change
+    /// path clears the stale-event guard." Review round 7 (P2) moved
+    /// the cancel from the tick into the click handler itself
+    /// (`WgpuApp::resolve_ime_for_current_tree_focus`'s own doc has the
+    /// full story) — the redundant `on_about_to_wait_tick` call below
+    /// is kept to prove that calling it again afterward, as production
+    /// still does every frame, is a harmless no-op rather than a second,
+    /// conflicting resolution — and proves `resolve_ime_on_focus_change`
+    /// *extends* `ime_stale_guard_until` itself when it cancels a
+    /// stranded composition, rather than unconditionally overwriting it
+    /// (what let this bug through in review round 3). Round 7 also
+    /// replaced the guard's event-content release rule with a
+    /// time-bounded one, which is why a subsequent commit for B below
+    /// is still dropped until the window actually expires.
     #[test]
     fn a_late_commit_after_the_focus_change_tick_lands_on_neither_field() {
         let core = mikui_core::components::Mikui::new()
@@ -13648,8 +14020,9 @@ mod tests {
         assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "abn");
 
-        // The click into B, same as the sibling test — A's composition
-        // is still stranded in `ime_composing` at this point.
+        // The click into B already resolves A's composition
+        // synchronously (round 7); the tick call right after is a
+        // deliberately redundant no-op, not what does the resolving.
         app.handle_text_field_focus_click(Some(field_b));
         app.on_about_to_wait_tick();
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
@@ -13666,11 +14039,16 @@ mod tests {
         );
         assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
 
-        // #317 review round 6 (P2): dropping that one straggler above
-        // already cleared the guard itself — a real `Ime::Enabled`
-        // never did and no longer needs to (see `ime_drop_stale_until_
-        // ack`'s own doc). A subsequent, genuinely new commit for B
-        // goes through immediately.
+        // #317 review round 7 (P2): dropping that straggler no longer
+        // clears the guard by itself — only expiry does now — so a
+        // commit for B arriving before the window closes is still
+        // dropped.
+        assert!(!app.apply_focused_text_field_ime(Ime::Commit("z".into())));
+        assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yo");
+
+        // Once the window actually expires, a subsequent, genuinely new
+        // commit for B goes through normally.
+        expire_ime_stale_guard(&mut app);
         assert!(app.apply_focused_text_field_ime(Ime::Commit("z".into())));
         assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yoz");
     }
@@ -13959,15 +14337,22 @@ mod tests {
     /// `ime_composing` to resolve it against (`apply_focused_text_field_ime`
     /// would otherwise fall back to whatever's currently focused — the
     /// same field, at its new, post-click caret). Also proves the
-    /// `ime_drop_stale_until_ack` guard this relies on doesn't wedge the
-    /// field: once the OS actually acknowledges the reset with a real
-    /// `Ime::Enabled`, a genuinely new commit goes through normally.
+    /// `ime_stale_guard_until` guard this relies on doesn't wedge the
+    /// field forever: once the window actually expires, a genuinely new
+    /// commit goes through normally — not because the OS's own
+    /// `Ime::Enabled` acknowledged anything (round 6 already established
+    /// it never does), and not because dropping the stale commit cleared
+    /// anything either (round 7: only expiry does).
     #[test]
     fn clicking_mid_composition_drops_a_late_commit_from_the_cancelled_session() {
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("ab"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
+        // Widened past the default window — this test does real
+        // tessellation work (`rebuild_scene_from_tree`) between
+        // extending the guard and its later assertions.
+        app.ime_stale_guard_window = std::time::Duration::from_secs(10);
         let field = text_field_node(&app);
         app.handle_text_field_focus_click(Some(field));
 
@@ -13997,22 +14382,171 @@ mod tests {
             "a stale commit from the cancelled session must not reach the field"
         );
 
-        // #317 review round 6 (P2): dropping that one straggler above
-        // already cleared the guard itself (see `ime_drop_stale_until_
-        // ack`'s own doc for why a real `Ime::Enabled`/`Ime::Disabled`
-        // no longer does, or needs to). The off/on cycle `cancel_ime_
-        // composition_and_reset_native_session` forced still eventually
-        // delivers this pair for real — exercised here to prove it's
-        // harmless, not what unblocks the field. A genuinely new commit
-        // afterward goes through normally either way.
+        // #317 review round 7 (P2): dropping that straggler above does
+        // not clear the guard by itself (see `ime_stale_guard_until`'s
+        // own doc — only expiry does now). The off/on cycle
+        // `cancel_ime_composition_and_reset_native_session` forced still
+        // eventually delivers this pair for real — exercised here to
+        // prove it's harmless and does not move the deadline either way
+        // (round 6 already established `Enabled`/`Disabled` never did).
+        // A commit still inside the window stays dropped.
         assert!(!app.apply_focused_text_field_ime(Ime::Disabled));
         assert!(!app.apply_focused_text_field_ime(Ime::Enabled));
+        assert!(!app.apply_focused_text_field_ime(Ime::Commit("y".into())));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "ab");
+
+        // Only once the window actually expires does a genuinely new
+        // commit go through normally.
+        expire_ime_stale_guard(&mut app);
         assert!(app.apply_focused_text_field_ime(Ime::Commit("y".into())));
         assert_eq!(
             text_field_value_caret_anchor(&app, field),
             ("yab".to_string(), 1, None),
-            "a real commit after the OS's own re-enable must not be dropped"
+            "a real commit once the window has expired must not be dropped"
         );
+    }
+
+    /// #317 review round 7 (P2), finding 2, second half: "an in-flight
+    /// nonempty preedit from the cancelled Wayland session clears the
+    /// guard, allowing that session's subsequent commit through."
+    /// Round 6's release rule treated *any* non-empty `Preedit` arriving
+    /// while the guard was set as proof of a genuinely new composition,
+    /// reasoning that nothing this app's own reset could produce ever
+    /// carries real composed text. That reasoning missed a real shape
+    /// winit's own Wayland `TextInputEvent::Done` handler can emit: a
+    /// *bare* non-empty `Preedit`, with no empty one first and no
+    /// `Commit` at all, whenever the compositor's own pending state at
+    /// `Done` time was "a preedit update, nothing committed yet" — which
+    /// is exactly what a leftover, in-flight update from the very
+    /// session just cancelled looks like if the compositor had already
+    /// queued it before processing this app's own disable/commit
+    /// request. Round 6's rule would have cleared the guard here and let
+    /// the stale session's own subsequent `Commit` through, landing in
+    /// B. The time-bounded guard (`ime_stale_guard_until`'s own doc)
+    /// drops the `Preedit` too and leaves the deadline untouched either
+    /// way.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_stale_non_empty_preedit_from_the_cancelled_session_does_not_release_the_guard() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"))
+            .child(mikui_core::components::TextField::new("yo"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let root = app.core.as_ref().unwrap().borrow().tree().root();
+        let (field_a, field_b) = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let children = &core_ref.tree().get(root).unwrap().children;
+            (children[0], children[1])
+        };
+        app.handle_text_field_focus_click(Some(field_a));
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "abn");
+
+        // The click into B already cancels A's composition and extends
+        // the guard synchronously.
+        app.handle_text_field_focus_click(Some(field_b));
+        {
+            let mut core_ref = app.core.as_ref().unwrap().borrow_mut();
+            core_ref
+                .tree_mut()
+                .set_text_field_value(field_b, "yo", 2, Some(0));
+        }
+        let b_before = text_field_value_caret_anchor(&app, field_b);
+        assert_eq!(b_before, ("yo".to_string(), 2, Some(0)));
+        assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
+        assert!(app.ime_stale_guard_active());
+
+        // A's cancelled session's own leftover, non-empty `Preedit` —
+        // no empty one first, no `Commit` either, the exact bare shape
+        // winit emits for "a preedit update, nothing committed yet."
+        // Must not be mistaken for a genuinely new composition on B.
+        assert!(!app.apply_focused_text_field_ime(Ime::Preedit("ni".into(), Some((2, 2)))));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_b),
+            b_before,
+            "the stale, non-empty preedit must not land in B"
+        );
+        assert!(
+            app.ime_composing.is_none(),
+            "a dropped preedit must never establish a composition, or a \
+             following commit would have something to target"
+        );
+
+        // The same stale session's eventual, matching tail — must still
+        // be dropped, not let through just because the preedit above
+        // was non-empty.
+        assert!(!app.apply_focused_text_field_ime(Ime::Preedit(String::new(), None)));
+        assert!(!app.apply_focused_text_field_ime(Ime::Commit("你".into())));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_b),
+            b_before,
+            "the stale session's commit must not land in B either"
+        );
+
+        // Once the window actually expires, a fresh composition for B
+        // works normally.
+        expire_ime_stale_guard(&mut app);
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("x".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "x");
+    }
+
+    /// #317 review round 7 (P2), finding 2, first half: "if cancellation
+    /// produces no trailing event, the first legitimate commit without a
+    /// nonempty preedit is discarded." Pins the residual round 6 already
+    /// accepted for one straggler, now generalized to the whole window:
+    /// a same-field click cancel extends the guard, and some input
+    /// methods commit plain characters as a bare `Commit` with no
+    /// preceding `Preedit` at all — the very next character the user
+    /// types this way, while still inside the window, is dropped rather
+    /// than any stale event being let through. Documented as an API
+    /// limitation (winit/Wayland expose no session identifier to tell
+    /// the two apart), not fixed further.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_bare_commit_with_no_trailing_event_is_dropped_inside_the_window_then_lands_after_it_expires(
+    ) {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::TextField::new(""));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        // Widened past the default window — this test does real
+        // tessellation work (`rebuild_scene_from_tree`) between
+        // extending the guard and its later assertions.
+        app.ime_stale_guard_window = std::time::Duration::from_secs(10);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "n");
+
+        // A same-field click cancels the composition and extends the
+        // guard — no trailing stale event of any kind follows it.
+        app.rebuild_scene_from_tree();
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        app.begin_text_field_drag(Some(field), text_rect.origin.x);
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "");
+        assert!(app.ime_stale_guard_active());
+
+        // The documented residual: a bare `Commit`, with no preceding
+        // `Preedit` at all, inside the window — dropped deliberately,
+        // not inserted.
+        assert!(!app.apply_focused_text_field_ime(Ime::Commit("、".into())));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field).0,
+            "",
+            "a bare commit inside the window is dropped, by design"
+        );
+
+        // Once the window expires, the same shape lands normally.
+        expire_ime_stale_guard(&mut app);
+        assert!(app.apply_focused_text_field_ime(Ime::Commit("、".into())));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "、");
     }
 
     /// #317 review round 2 (P2): `render_text_field` must not keep
