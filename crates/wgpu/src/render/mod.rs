@@ -77,16 +77,19 @@ use disabled_layer::DisabledLayerCompositor;
 #[cfg(not(target_arch = "wasm32"))]
 use image::{build_image_pipeline_clip_masked, image_vertex_buffer, ImageTextures};
 #[cfg(not(target_arch = "wasm32"))]
-use shadow::{build_shadow_pipeline_clip_masked, shadow_vertex_buffer, shadow_vertices_for_range};
+use shadow::{
+    build_shadow_pipeline_clip_masked, shadow_vertex_buffer, shadow_vertices,
+    shadow_vertices_for_range,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tessellation::tessellate_primitives_with_scale;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::types::Backdrop;
 use crate::types::QuadAA;
 use crate::types::Rect;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::types::{Affine2, Backdrop};
 use crate::CornerRadii;
 use crate::GuiTriangle;
 #[cfg(not(target_arch = "wasm32"))]
@@ -477,7 +480,14 @@ enum LaneDraw {
         /// `draw_pass_segment` time alongside `clip`'s own scissor.
         mask_bind_group: wgpu::BindGroup,
     },
-    Backdrop(Backdrop, ActiveClip, ClipMask),
+    Backdrop {
+        backdrop: Backdrop,
+        clip: ActiveClip,
+        mask: ClipMask,
+        shadow: Option<Box<LaneDraw>>,
+        transform: Option<Affine2>,
+        coverage_scale_y: Option<f32>,
+    },
     #[cfg(feature = "slug")]
     Slug(PreparedSlug, ActiveClip, wgpu::BindGroup),
     /// One `Image` primitive's draw resources (#196): a 6-vertex quad plus
@@ -531,7 +541,7 @@ impl LaneDraw {
             | LaneDraw::Shadow { clip, .. } => *clip,
             #[cfg(feature = "slug")]
             LaneDraw::Slug(_, clip, _) => *clip,
-            LaneDraw::Backdrop(_, _, _) => {
+            LaneDraw::Backdrop { .. } => {
                 unreachable!("callers split `lane_draws` at every Backdrop boundary")
             }
             LaneDraw::PushLayer(_, _) | LaneDraw::PopLayer => {
@@ -1635,14 +1645,52 @@ impl Renderer {
                             transform_stack.last().copied(),
                         ));
                     }
+                    let clip = clip_stack.last().copied();
+                    let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                    let active_transform = transform_stack.last();
                     for primitive in &primitives[range] {
-                        if let crate::types::Primitive::Backdrop(backdrop) = primitive {
-                            lane_draws.push(LaneDraw::Backdrop(
-                                *backdrop,
-                                clip_stack.last().copied(),
-                                mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
-                            ));
-                        }
+                        let (backdrop, shadow, transform, coverage_scale_y) = match primitive {
+                            crate::types::Primitive::Backdrop(backdrop) => {
+                                (backdrop, None, None, None)
+                            }
+                            crate::types::Primitive::BackdropWithShadow { backdrop, shadow } => {
+                                let vertices = shadow_vertices(
+                                    shadow,
+                                    scene.viewport.width,
+                                    scene.viewport.height,
+                                    device_pixel_ratio.min(device_pixel_ratio_y),
+                                    active_transform,
+                                );
+                                let draw =
+                                    shadow_vertex_buffer(&self.device, &vertices).map(|buffer| {
+                                        Box::new(LaneDraw::Shadow {
+                                            buffer,
+                                            vertex_count: vertices.len() as u32,
+                                            clip,
+                                            mask_bind_group: self.clip_mask_bind_group(
+                                                &mask,
+                                                device_pixel_ratio,
+                                                device_pixel_ratio_y,
+                                            ),
+                                        })
+                                    });
+                                (
+                                    backdrop,
+                                    draw,
+                                    active_transform.map(|t| t.affine),
+                                    Some(device_pixel_ratio_y),
+                                )
+                            }
+                            _ => unreachable!("only backdrop primitives use the backdrop lane"),
+                        };
+                        lane_draws.push(LaneDraw::Backdrop {
+                            backdrop: *backdrop,
+                            clip,
+                            mask: mask.clone(),
+                            shadow,
+                            transform,
+                            coverage_scale_y,
+                        });
                     }
                 }
                 RenderCommand::Image(_) => {
@@ -1818,81 +1866,68 @@ impl Renderer {
                 msaa_color_view: self.msaa_color_view.as_ref(),
                 clear,
             };
-            // #533 review round 10 (Finding 2): computed once, up front,
-            // against the *pure* `lane_draws` list — see
-            // `msaa_resolve_points_before_backdrops`'s own doc for why
-            // these are the only indices (besides the unconditional final
-            // one before present, below) that need a forced resolve.
-            let msaa_resolve_before_backdrop: std::collections::HashSet<usize> =
-                msaa_resolve_points_before_backdrops(&lane_draws)
-                    .into_iter()
-                    .collect();
-            let mut segment_start = 0usize;
+            let mut segment_start = 0;
             let mut cleared = false;
-            let mut i = 0usize;
+            let mut draw_segment = |encoder: &mut wgpu::CommandEncoder, draws: &[LaneDraw]| {
+                draw_pass_segment(
+                    encoder,
+                    &ui_pass_target,
+                    &mut cleared,
+                    &self.ui_pipeline,
+                    &self.image_pipeline,
+                    &self.shadow_pipeline,
+                    #[cfg(feature = "slug")]
+                    &self.slug_adapter,
+                    draws,
+                    self.config.width,
+                    self.config.height,
+                );
+            };
+            let msaa = self.msaa_color_view.as_ref();
+            let draw_target = msaa.unwrap_or(&self.intermediate_view);
+            let mut i = 0;
             while i < lane_draws.len() {
                 match &lane_draws[i] {
-                    LaneDraw::Backdrop(backdrop, clip, mask) => {
-                        draw_pass_segment(
-                            &mut encoder,
-                            &ui_pass_target,
-                            &mut cleared,
-                            &self.ui_pipeline,
-                            &self.image_pipeline,
-                            &self.shadow_pipeline,
-                            #[cfg(feature = "slug")]
-                            &self.slug_adapter,
-                            &lane_draws[segment_start..i],
-                            self.config.width,
-                            self.config.height,
-                        );
-                        // This `Backdrop`'s own blur shader samples
-                        // `self.intermediate_view` directly as its
-                        // `source` (below) — force it resolved now,
-                        // before that read, since segments stopped
-                        // resolving on their own (#533 review round 10).
-                        if msaa_resolve_before_backdrop.contains(&i) {
-                            if let Some(msaa) = self.msaa_color_view.as_ref() {
-                                force_msaa_resolve(&mut encoder, msaa, &self.intermediate_view);
-                            }
-                        }
-                        // Pass 2 must draw into the same attachment the
-                        // surrounding UI segments composite into — the
-                        // live MSAA color attachment when MSAA is active
-                        // (see `backdrop::BackdropBlur`'s "Compositing back
-                        // into the live MSAA attachment" doc note —
-                        // mikui-wgpu#156). Its own output is *not*
-                        // resolved here (#533 review round 10) — deferred
-                        // to whichever later `force_msaa_resolve` actually
-                        // needs it, same as every other MSAA write this
-                        // frame. #336: a clip that has narrowed to nothing
-                        // (e.g. an inner `ScrollArea` scrolled past an
-                        // outer one's already-active clip) skips the
-                        // whole backdrop draw rather than asking `wgpu`
-                        // for a zero-size scissor rect.
+                    LaneDraw::Backdrop {
+                        backdrop,
+                        clip,
+                        mask,
+                        shadow,
+                        transform,
+                        coverage_scale_y,
+                    } => {
+                        draw_segment(&mut encoder, &lane_draws[segment_start..i]);
                         if let Some(scissor) =
                             resolved_scissor(*clip, self.config.width, self.config.height)
                         {
-                            let draw_target = self
-                                .msaa_color_view
-                                .as_ref()
-                                .map_or(&self.intermediate_view, |msaa| msaa);
+                            // The blur samples the single-sample intermediate before
+                            // its underlay and composite write to the live attachment.
+                            if let Some(msaa) = msaa {
+                                force_msaa_resolve(&mut encoder, msaa, &self.intermediate_view);
+                            }
                             self.backdrop_blur.composite(
                                 &self.device,
                                 &mut encoder,
                                 BackdropCompositeTarget {
                                     source: &self.intermediate_view,
                                     draw_target,
-                                    resolve_target,
+                                    resolve_target: None,
                                 },
                                 backdrop,
+                                *transform,
                                 device_pixel_ratio,
+                                *coverage_scale_y,
                                 scissor,
                                 &self.clip_mask_bind_group(
                                     mask,
                                     device_pixel_ratio,
                                     device_pixel_ratio_y,
                                 ),
+                                |encoder| {
+                                    if let Some(shadow) = shadow.as_deref() {
+                                        draw_segment(encoder, std::slice::from_ref(shadow));
+                                    }
+                                },
                             );
                         }
                         i += 1;
@@ -1901,21 +1936,7 @@ impl Renderer {
                     LaneDraw::PushLayer(rect, clip) => {
                         let rect = *rect;
                         let clip = *clip;
-                        // Flush the main segment up to (not including) this
-                        // marker, same as the `Backdrop` arm above.
-                        draw_pass_segment(
-                            &mut encoder,
-                            &ui_pass_target,
-                            &mut cleared,
-                            &self.ui_pipeline,
-                            &self.image_pipeline,
-                            &self.shadow_pipeline,
-                            #[cfg(feature = "slug")]
-                            &self.slug_adapter,
-                            &lane_draws[segment_start..i],
-                            self.config.width,
-                            self.config.height,
-                        );
+                        draw_segment(&mut encoder, &lane_draws[segment_start..i]);
                         // Find this `PushLayer`'s own matching `PopLayer`
                         // (#533 never nests one layer span inside another,
                         // and never puts a `Backdrop` inside one either —
@@ -1970,12 +1991,7 @@ impl Renderer {
                             self.config.width,
                             self.config.height,
                         );
-                        // Composite that whole layer back over the real
-                        // backdrop — same draw-target/resolve-target choice
-                        // as the `Backdrop` arm above, scissored to the
-                        // layer's own `rect` intersected with whatever
-                        // ancestor clip is active (#336: narrowed to
-                        // nothing skips the draw).
+                        // Composite into the live attachment using a scissored snapshot.
                         if let Some(scissor) = layer_scissor(
                             rect,
                             clip,
@@ -1984,11 +2000,6 @@ impl Renderer {
                             self.config.width,
                             self.config.height,
                         ) {
-                            let (draw_target, resolve_target) = match self.msaa_color_view.as_ref()
-                            {
-                                Some(msaa) => (msaa, Some(&self.intermediate_view)),
-                                None => (&self.intermediate_view, None),
-                            };
                             self.disabled_layer
                                 .ensure_backdrop_snapshot(&self.device, scissor);
                             self.disabled_layer.composite(
@@ -1996,7 +2007,6 @@ impl Renderer {
                                 &mut encoder,
                                 &self.intermediate_texture,
                                 draw_target,
-                                resolve_target,
                                 scissor,
                             );
                         }
@@ -2012,19 +2022,10 @@ impl Renderer {
                     _ => i += 1,
                 }
             }
-            draw_pass_segment(
-                &mut encoder,
-                &ui_pass_target,
-                &mut cleared,
-                &self.ui_pipeline,
-                &self.image_pipeline,
-                &self.shadow_pipeline,
-                #[cfg(feature = "slug")]
-                &self.slug_adapter,
-                &lane_draws[segment_start..],
-                self.config.width,
-                self.config.height,
-            );
+            draw_segment(&mut encoder, &lane_draws[segment_start..]);
+            if let Some(msaa) = msaa {
+                force_msaa_resolve(&mut encoder, msaa, &self.intermediate_view);
+            }
         }
 
         // Present pass: encode the linear intermediate to the surface. A single
@@ -2065,13 +2066,7 @@ impl Renderer {
     }
 }
 
-/// Force a single, explicit resolve of `msaa_view` into `resolve_view` — a
-/// zero-draw pass that exists only to produce an up-to-date single-sample
-/// mirror of the live MSAA attachment, for whichever later step is about to
-/// read `resolve_view`'s own content (#533 review round 10, Finding 2). See
-/// [`Renderer::render`]'s own dispatch loop for why ordinary segment/layer
-/// composite passes no longer resolve on their own, and for the two points
-/// that call this instead.
+/// Resolve the live attachment before a pass samples the single-sample intermediate.
 #[cfg(not(target_arch = "wasm32"))]
 fn force_msaa_resolve(
     encoder: &mut wgpu::CommandEncoder,
@@ -2079,7 +2074,7 @@ fn force_msaa_resolve(
     resolve_view: &wgpu::TextureView,
 ) {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("mikui-wgpu forced MSAA resolve (#533 review round 10)"),
+        label: Some("mikui-wgpu MSAA Resolve"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view: msaa_view,
             depth_slice: None,
@@ -2096,41 +2091,6 @@ fn force_msaa_resolve(
     });
 }
 
-/// Where, in a `lane_draws` list, [`Renderer::render`]'s dispatch loop must
-/// call [`force_msaa_resolve`] *before* running that index's own handler —
-/// #533 review round 10 (Finding 2). Every MSAA-attachment-targeting pass
-/// (every [`draw_pass_segment`] run, every
-/// [`crate::render::disabled_layer::DisabledLayerCompositor::composite`])
-/// stopped resolving on its own: a resolve is real GPU work that scales with
-/// the *whole* attachment regardless of how small the pass's own scissored
-/// content is, so doing it on every one of N disabled buttons (or N ordinary
-/// segments) cost N full-window resolves for content that, in every case but
-/// the very last, nothing read before the next write overwrote it anyway.
-///
-/// Only one kind of step in `lane_draws` itself actually needs a resolved
-/// `intermediate_view` before it runs: a [`LaneDraw::Backdrop`]'s own blur,
-/// whose shader samples `source: &self.intermediate_view` directly, never
-/// the live MSAA attachment (see `backdrop::BackdropBlur::composite`'s own
-/// doc). [`LaneDraw::PushLayer`]'s own composite is *not* one of these —
-/// its MSAA backdrop snapshot is draw-copied straight from the live MSAA
-/// attachment, never from `intermediate_view` (see
-/// `DisabledLayerCompositor::composite`'s own doc) — so a disabled widget's
-/// span never needs a resolve before it runs, only (transitively, like
-/// everything else) before whichever `Backdrop` or the present pass comes
-/// after it. The present pass's own resolve is unconditional and not part
-/// of this list — [`Renderer::render`] always forces exactly one, once,
-/// after the whole dispatch loop, regardless of what this function returns.
-///
-/// Returns the index of every `LaneDraw::Backdrop` in `lane_draws`.
-#[cfg(not(target_arch = "wasm32"))]
-fn msaa_resolve_points_before_backdrops(lane_draws: &[LaneDraw]) -> Vec<usize> {
-    lane_draws
-        .iter()
-        .enumerate()
-        .filter_map(|(i, draw)| matches!(draw, LaneDraw::Backdrop(..)).then_some(i))
-        .collect()
-}
-
 /// Draw one contiguous run of `draws` (never containing a `LaneDraw::Backdrop`
 /// — callers split the full `lane_draws` list at every `Backdrop` boundary
 /// before calling this, see [`Renderer::render`]) inside its own tightly
@@ -2139,10 +2099,8 @@ fn msaa_resolve_points_before_backdrops(lane_draws: &[LaneDraw]) -> Vec<usize> {
 /// every segment after the first one loads instead, so a `Backdrop`'s own
 /// `LoadOp::Load` passes and the triangle segments before/after it all
 /// composite onto one continuously-built frame, exactly as if they were a
-/// single pass. Always opens a pass, even for an empty `draws` slice — the
-/// first segment of a frame whose very first primitive is a `Backdrop` still
-/// needs *something* to apply the initial clear before that `Backdrop`
-/// samples the target.
+/// single pass. The first segment clears even when it is empty, so a
+/// backdrop or layer at the start of the frame sees the cleared target.
 /// The intermediate's view + optional MSAA attachment + the frame's clear
 /// color, bundled so [`draw_pass_segment`] stays under clippy's argument-count
 /// lint.
@@ -2191,16 +2149,8 @@ fn draw_pass_segment(
         wgpu::LoadOp::Clear(target.clear)
     };
     let color_attachment = match target.msaa_color_view {
-        // #533 review round 10 (Finding 2): never resolve here, even
-        // though `target.intermediate_view` is right there — resolving a
-        // whole MSAA attachment on *every* segment, scissored or not,
-        // costs the same full-window work regardless of how little this
-        // particular segment actually drew. `Renderer::render`'s own
-        // dispatch loop forces exactly the resolves anything later
-        // actually reads (`force_msaa_resolve`, called right before a
-        // `Backdrop`'s own blur reads `intermediate_view` as its
-        // `source`, and once more before the present pass samples it) —
-        // see that loop's own doc for the invariant this relies on.
+        // A resolve covers the entire attachment. Defer it to the passes
+        // that sample the intermediate, even when segments split for layers.
         Some(msaa) => wgpu::RenderPassColorAttachment {
             view: msaa,
             depth_slice: None,
@@ -2260,7 +2210,7 @@ fn draw_pass_segment(
             LaneDraw::Slug(prepared, _, mask_bind_group) => {
                 slug_adapter.draw_clipped(&mut pass, prepared, mask_bind_group);
             }
-            LaneDraw::Backdrop(_, _, _) => {
+            LaneDraw::Backdrop { .. } => {
                 unreachable!("callers split `lane_draws` at every Backdrop boundary")
             }
             LaneDraw::PushLayer(_, _) | LaneDraw::PopLayer => {
@@ -2839,7 +2789,7 @@ fn cull_offscreen_layers_and_backdrops(
     let mut i = 0usize;
     while i < lane_draws.len() {
         match &lane_draws[i] {
-            LaneDraw::Backdrop(_, clip, _) => {
+            LaneDraw::Backdrop { clip, .. } => {
                 if resolved_scissor(*clip, target_width, target_height).is_none() {
                     keep[i] = false;
                 }
@@ -4537,12 +4487,19 @@ mod tests {
         );
     }
 
-    fn offscreen_backdrop() -> Backdrop {
-        Backdrop {
-            rect: Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(10.0, 10.0)),
-            corner_radii: CornerRadii::all(0.0),
-            blur_radius: 4.0,
-            tint: crate::Color::rgba(0.0, 0.0, 0.0, 0.0),
+    fn test_backdrop_lane(clip: Option<PhysEdges>) -> LaneDraw {
+        LaneDraw::Backdrop {
+            backdrop: Backdrop {
+                rect: Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(10.0, 10.0)),
+                corner_radii: CornerRadii::all(0.0),
+                blur_radius: 4.0,
+                tint: crate::Color::rgba(0.0, 0.0, 0.0, 0.0),
+            },
+            clip,
+            mask: empty_clip_mask(),
+            shadow: None,
+            transform: None,
+            coverage_scale_y: None,
         }
     }
 
@@ -4558,7 +4515,7 @@ mod tests {
         );
         let lane_draws = vec![
             LaneDraw::PushLayer(offscreen_rect, None),
-            LaneDraw::Backdrop(offscreen_backdrop(), None, empty_clip_mask()),
+            test_backdrop_lane(None),
             LaneDraw::PopLayer,
         ];
         let culled = cull_offscreen_layers_and_backdrops(lane_draws, 1.0, 1.0, 100, 100);
@@ -4573,7 +4530,7 @@ mod tests {
         let onscreen_rect = Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(20.0, 20.0));
         let lane_draws = vec![
             LaneDraw::PushLayer(onscreen_rect, None),
-            LaneDraw::Backdrop(offscreen_backdrop(), None, empty_clip_mask()),
+            test_backdrop_lane(None),
             LaneDraw::PopLayer,
         ];
         let original_len = lane_draws.len();
@@ -4592,11 +4549,7 @@ mod tests {
         // then check a scissor before the expensive composite), so it is
         // culled by the exact same pass rather than left as a separate,
         // unculled special case.
-        let lane_draws = vec![LaneDraw::Backdrop(
-            offscreen_backdrop(),
-            Some(PhysEdges::EMPTY),
-            empty_clip_mask(),
-        )];
+        let lane_draws = vec![test_backdrop_lane(Some(PhysEdges::EMPTY))];
         let culled = cull_offscreen_layers_and_backdrops(lane_draws, 1.0, 1.0, 100, 100);
         assert!(
             culled.is_empty(),
@@ -4612,16 +4565,12 @@ mod tests {
         );
         let onscreen_rect = Rect::new(crate::Point::new(5.0, 5.0), crate::Size::new(10.0, 10.0));
         let lane_draws = vec![
-            LaneDraw::Backdrop(offscreen_backdrop(), None, empty_clip_mask()), // kept (clip None → full target)
-            LaneDraw::PushLayer(offscreen_rect, None),                         // dropped
+            test_backdrop_lane(None),                  // kept (clip None → full target)
+            LaneDraw::PushLayer(offscreen_rect, None), // dropped
             LaneDraw::PopLayer,
             LaneDraw::PushLayer(onscreen_rect, None), // kept
             LaneDraw::PopLayer,
-            LaneDraw::Backdrop(
-                offscreen_backdrop(),
-                Some(PhysEdges::EMPTY),
-                empty_clip_mask(),
-            ), // dropped
+            test_backdrop_lane(Some(PhysEdges::EMPTY)), // dropped
         ];
         let culled = cull_offscreen_layers_and_backdrops(lane_draws, 1.0, 1.0, 100, 100);
         assert_eq!(
@@ -4629,7 +4578,7 @@ mod tests {
             3,
             "exactly the two kept markers + one kept Backdrop"
         );
-        assert!(matches!(culled[0], LaneDraw::Backdrop(_, None, _)));
+        assert!(matches!(culled[0], LaneDraw::Backdrop { clip: None, .. }));
         assert!(matches!(culled[1], LaneDraw::PushLayer(_, None)));
         assert!(matches!(culled[2], LaneDraw::PopLayer));
     }

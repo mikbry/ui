@@ -532,7 +532,7 @@ impl DisabledLayerCompositor {
     /// premultiplied by construction (see `disabled_layer_1x.wgsl`/
     /// `disabled_layer_msaa.wgsl`'s own docs)
     /// — over whatever `draw_target` already holds, writing the result
-    /// back into it (resolving into `resolve_target` under MSAA), scissored
+    /// back into it, scissored
     /// to `scissor`. The caller must have already called
     /// [`Self::ensure_layer_target`] and [`Self::ensure_backdrop_snapshot`]
     /// (with this same `scissor`) — this panics otherwise.
@@ -565,22 +565,15 @@ impl DisabledLayerCompositor {
     /// (kept as one parameter for both paths, mirroring
     /// `BackdropBlur::composite`'s own shape).
     ///
-    /// The caller must not hold an open render pass on `source`'s own view,
-    /// `draw_target`, or `resolve_target` when this is called — mirrors
-    /// [`super::backdrop::BackdropBlur::composite`]'s own contract.
-    /// `(draw_target, resolve_target)` must be the same pair the
-    /// surrounding UI pass segments composite into — the live MSAA color
-    /// attachment (resolving into `source`'s own view) when MSAA is
-    /// active, `source`'s own view directly otherwise — same choice
-    /// `BackdropBlur::composite`'s own callers make.
-    #[allow(clippy::too_many_arguments)] // mirrors BackdropBlur::composite's own escape hatch.
+    /// Call between render passes. Use the same live color attachment as the
+    /// surrounding UI segments. Under MSAA, passes that sample the single-sample
+    /// intermediate resolve it when needed.
     pub(crate) fn composite(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         source: &wgpu::Texture,
         draw_target: &wgpu::TextureView,
-        resolve_target: Option<&wgpu::TextureView>,
         scissor: (u32, u32, u32, u32),
     ) {
         let (x, y, width, height) = scissor;
@@ -763,7 +756,7 @@ impl DisabledLayerCompositor {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: draw_target,
                 depth_slice: None,
-                resolve_target,
+                resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Store,
@@ -1103,7 +1096,6 @@ mod tests {
                 &mut encoder,
                 host.texture(),
                 host.view(),
-                None,
                 (0, 0, size, size),
             );
             host.queue().submit(Some(encoder.finish()));
@@ -1178,7 +1170,6 @@ mod tests {
                     &mut encoder,
                     host.texture(),
                     host.view(),
-                    None,
                     (0, 0, size, size),
                 );
                 host.queue().submit(Some(encoder.finish()));
@@ -1207,7 +1198,6 @@ mod tests {
                     &mut encoder,
                     host.texture(),
                     host.view(),
-                    None,
                     (0, 0, size, size),
                 );
                 host.queue().submit(Some(encoder.finish()));
@@ -1278,7 +1268,6 @@ mod tests {
                 &mut encoder,
                 host.texture(),
                 host.view(),
-                None,
                 (0, 0, size, size),
             );
             host.queue().submit(Some(encoder.finish()));
@@ -1462,7 +1451,6 @@ fn fs_solid_blue() -> @location(0) vec4<f32> {
                 &mut encoder,
                 host.texture(),
                 host.view(),
-                None,
                 (size / 2, 0, size / 2, size),
             );
             host.queue().submit(Some(encoder.finish()));
@@ -1519,6 +1507,17 @@ fn fs_solid_blue() -> @location(0) vec4<f32> {
             format: wgpu::TextureFormat,
             size: u32,
         ) -> [u8; 4] {
+            resolve_and_read_pixels(device, queue, view, format, size, [(size / 2, size / 2)])[0]
+        }
+
+        fn resolve_and_read_pixels<const N: usize>(
+            device: &wgpu::Device,
+            queue: &wgpu::Queue,
+            view: &wgpu::TextureView,
+            format: wgpu::TextureFormat,
+            size: u32,
+            coordinates: [(u32, u32); N],
+        ) -> [[u8; 4]; N] {
             let resolve_texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("disabled_layer MSAA test resolve target"),
                 size: wgpu::Extent3d {
@@ -1538,24 +1537,7 @@ fn fs_solid_blue() -> @location(0) vec4<f32> {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("disabled_layer MSAA test resolve-only encoder"),
             });
-            {
-                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("disabled_layer MSAA test resolve-only pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view,
-                        depth_slice: None,
-                        resolve_target: Some(&resolve_view),
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-            }
+            crate::render::force_msaa_resolve(&mut encoder, view, &resolve_view);
 
             let unpadded_bpr = size * 4;
             let padded_bpr = unpadded_bpr.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
@@ -1603,10 +1585,10 @@ fn fs_solid_blue() -> @location(0) vec4<f32> {
             let data = slice
                 .get_mapped_range()
                 .expect("MSAA test readback buffer must be mapped");
-            let center = (size / 2) as usize;
-            let row_start = center * padded_bpr as usize;
-            let px = row_start + center * 4;
-            [data[px], data[px + 1], data[px + 2], data[px + 3]]
+            coordinates.map(|(x, y)| {
+                let px = (y * padded_bpr + x * 4) as usize;
+                [data[px], data[px + 1], data[px + 2], data[px + 3]]
+            })
         }
 
         /// Builds a backend-position-independent MSAA attachment holding a
@@ -1819,7 +1801,6 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
                 &mut encoder,
                 host.texture(),
                 &draw_view,
-                None,
                 (0, 0, size, size),
             );
             host.queue().submit(Some(encoder.finish()));
@@ -1967,7 +1948,6 @@ fn fs_sample_pattern(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32> 
                 &mut encoder,
                 host.texture(),
                 &draw_view,
-                None,
                 (0, 0, size, size),
             );
             host.queue().submit(Some(encoder.finish()));
@@ -2245,7 +2225,6 @@ fn fs_samples_2_3_only(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32
                 &mut encoder,
                 host.texture(),
                 &draw_view,
-                None,
                 (0, 0, size, size),
             );
             host.queue().submit(Some(encoder.finish()));
@@ -2329,7 +2308,7 @@ fn fs_samples_2_3_only(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32
         /// review's own reported bug, reproduced here against the real
         /// shader rather than only reasoned about by hand.
         #[test]
-        fn composite_resolves_the_correct_dimmed_color_at_a_partially_covered_msaa_edge() {
+        fn adjacent_disabled_layers_keep_correct_msaa_edge_color_until_resolve() {
             let size = 32u32;
             let sample_count = 4u32;
             let host = host(size, size);
@@ -2347,7 +2326,8 @@ fn fs_samples_2_3_only(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32
             let mut compositor =
                 DisabledLayerCompositor::new(host.device(), format, size, size, sample_count);
             compositor.ensure_layer_target(host.device());
-            compositor.ensure_backdrop_snapshot(host.device(), (0, 0, size, size));
+            let half = size / 2;
+            compositor.ensure_backdrop_snapshot(host.device(), (0, 0, half, size));
             // The layer's own geometry genuinely covers only samples 2 and
             // 3 of every pixel — opaque black, same as the partial-coverage
             // test above.
@@ -2396,35 +2376,33 @@ fn fs_samples_2_3_only(@builtin(sample_index) idx: u32) -> @location(0) vec4<f32
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                         label: Some("disabled_layer MSAA edge-color test composite encoder"),
                     });
-            compositor.composite(
-                host.device(),
-                &mut encoder,
-                host.texture(),
-                &draw_view,
-                None,
-                (0, 0, size, size),
-            );
-            host.queue().submit(Some(encoder.finish()));
-
-            // Read back immediately — no later draw overwrites anything,
-            // unlike the sample-preservation test above.
-            let after = resolve_and_read(host.device(), host.queue(), &draw_view, format, size);
-
-            let expected = 185i32;
-            let tolerance = 6i32;
-            for (channel, name) in [(after[0], "R"), (after[1], "G"), (after[2], "B")] {
-                let diff = (channel as i32 - expected).abs();
-                assert!(
-                    diff <= tolerance,
-                    "{name} channel {channel} should land within {tolerance} of the \
-                     round-8 hand-derived value {expected} for a 2-of-4-samples-\
-                     covered opaque black edge over white — got {after:?}. The \
-                     pre-round-8 formula (dimming each sample before the \
-                     hardware's own linear resolve) would instead land near 155, \
-                     clearly outside this tolerance."
+            // Composite adjacent layers into the same live target before
+            // the readback consumer asks for a single resolve.
+            for x in [0, half] {
+                compositor.composite(
+                    host.device(),
+                    &mut encoder,
+                    host.texture(),
+                    &draw_view,
+                    (x, 0, half, size),
                 );
             }
-            assert_eq!(after[3], 255, "the composite's own alpha must be opaque");
+            host.queue().submit(Some(encoder.finish()));
+
+            let pixels = resolve_and_read_pixels(
+                host.device(),
+                host.queue(),
+                &draw_view,
+                format,
+                size,
+                [(half / 2, half), (half + half / 2, half)],
+            );
+            for pixel in pixels {
+                assert!(
+                    pixel[..3].iter().all(|channel| channel.abs_diff(185) <= 6) && pixel[3] == 255,
+                    "expected an opaque dimmed 2-of-4 MSAA edge near 185, got {pixel:?}"
+                );
+            }
         }
 
         /// #533 review round 5 (Finding 3): every scratch texture starts
@@ -2744,7 +2722,6 @@ fn fs_solid_color() -> @location(0) vec4<f32> {{
                 &mut encoder,
                 host.texture(),
                 &draw_view,
-                None,
                 (0, 0, size, size),
             );
             host.queue().submit(Some(encoder.finish()));
@@ -2876,7 +2853,6 @@ fn fs_solid_color() -> @location(0) vec4<f32> {{
                 &mut encoder,
                 host.texture(),
                 &draw_view,
-                None,
                 scissor,
             );
             host.queue().submit(Some(encoder.finish()));
@@ -3089,7 +3065,6 @@ fn fs_solid_color() -> @location(0) vec4<f32> {{
                     &mut encoder,
                     host.texture(),
                     host.view(),
-                    None,
                     scissor,
                 );
                 host.queue().submit(Some(encoder.finish()));

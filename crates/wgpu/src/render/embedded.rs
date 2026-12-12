@@ -892,22 +892,6 @@ impl EmbeddedRenderer {
                         }
                     }
                 }
-                RenderCommand::Backdrop(_) => {
-                    // Real backdrop blur (#187) is still not wired into the
-                    // embedded path (see the module docs) — flush any open
-                    // triangle run (same lane-flush invariant as the arms
-                    // above) and silently skip the backdrop primitive
-                    // itself, the same no-op this renderer has always given
-                    // it.
-                    if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(
-                            open,
-                            clip_stack.last().copied(),
-                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
-                            transform_stack.last().copied(),
-                        ));
-                    }
-                }
                 RenderCommand::Image(_) => {
                     // `Image` (#321) *is* wired into the embedded path,
                     // unlike `Backdrop` just above — same lane-flush
@@ -960,11 +944,9 @@ impl EmbeddedRenderer {
                         });
                     }
                 }
-                RenderCommand::Shadow(_) => {
-                    // Unlike `Image`/`Backdrop` just above, `Shadow` (#481
-                    // round 8) *is* wired into the embedded path — same
-                    // lane-flush invariant as the `SlugGlyphs`/`VectorPath`
-                    // arms above.
+                RenderCommand::Shadow(_) | RenderCommand::Backdrop(_) => {
+                    // Embedded rendering skips blur but still draws a glass
+                    // panel's shadow, in the same order as a plain shadow.
                     if let Some(open) = pending_triangles.take() {
                         lane_draws.extend(make_triangles(
                             open,
@@ -2845,86 +2827,96 @@ mod tests {
             }
         }
 
-        /// #533 review round 10 (Finding 1): the browser/no-layer
-        /// `SrgbDirect` path must dim a disabled Outline button's label
-        /// through the *real* shader hardware blend, the same way its
-        /// border already does — not a CPU-pre-dimmed value baked against
-        /// an assumed backdrop. Reproduces the review's own repro exactly:
-        /// a real backdrop that is pure black with real black label text
-        /// over it ("black text over a black image on a notionally-white
-        /// page") — a fully-covered glyph pixel blended at *any* opacity
-        /// against an identically-colored real backdrop must stay exactly
-        /// that color, regardless of which curve (direct-sRGB or
-        /// linearized) the opacity scaling itself uses internally for
-        /// text; this sidesteps needing to know or assert that curve at
-        /// all, unlike a white-on-black numeric 50%-mix check would. Also
-        /// checks a border pixel in the same scene, so the fix doesn't
-        /// regress the existing round 2/8 border behavior by moving where
-        /// `pop_transform` fires.
         #[test]
-        fn disabled_outline_buttons_label_and_border_both_match_the_real_shader_blend_over_a_nonuniform_backdrop(
-        ) {
-            use crate::components::{disabled_dim, DISABLED_CSS_ALPHA_FACTOR};
-            use crate::types::{FontFaceId, FontWeight, NodeTransform, Text, TextAlign, TextStyle};
-            use crate::{BlendSpace, Color, Stroke};
-
-            let size = 200u32;
-            let backdrop_wgpu = wgpu::Color {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 1.0,
+        fn disabled_outline_label_and_border_blend_over_the_same_live_backdrop() {
+            use crate::walker::{walk_app_tree, WalkOptions};
+            use crate::{
+                BlendSpace, Color, CornerRadii, Point, Primitive, Quad, Rect, Size,
+                WgpuRendererRegistry, WgpuTheme,
             };
+            use mikui_core::components::{Button, Mikui as CoreMikui};
+            use mikui_runtime::ButtonVariant;
+
+            let size = 160;
+            let viewport = Size::new(size as f32, size as f32);
             let black = Color::rgba(0.0, 0.0, 0.0, 1.0);
             let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
-            let transparent = Color::TRANSPARENT;
-
-            let stroke_width = 16.0f32;
-            let rect = crate::Rect::new(
-                crate::Point::new(8.0, 8.0),
-                crate::Size::new(size as f32 - 16.0, size as f32 - 16.0),
-            );
-            // Same convention as the fifty-percent test above: well inside
-            // the ring, nowhere near either AA transition.
-            let border_sample_x = rect.origin.x as u32 + 8;
-            let border_sample_y = size / 2;
-
-            let label_rect = crate::Rect::new(
-                crate::Point::new(rect.origin.x + stroke_width, rect.origin.y + stroke_width),
-                crate::Size::new(
-                    rect.size.width - 2.0 * stroke_width,
-                    rect.size.height - 2.0 * stroke_width,
-                ),
-            );
-            // `mikui_text::bitmap`'s built-in glyph table is a 5x7 grid,
-            // integer-scaled by `font_size_px / 10.0` rounded — 80px gives
-            // an 8x scale, so "I"'s one-bitmap-pixel-wide vertical stem (a
-            // single `1` bit down the middle column, `0b00100` per row) is
-            // a real 8-physical-pixel-wide, 40-tall solid bar: wide enough
-            // to find a 3x3 interior block with real margin from its own
-            // antialiased edges.
-            let base_label_style = TextStyle {
-                font: FontFaceId(0),
-                font_size_px: 80.0,
-                line_height_px: 80.0,
-                color: Color::TRANSPARENT,
-                align: TextAlign::Center,
-                weight: FontWeight::Regular,
+            let stroke_width = 4.0;
+            let text_system = BitmapTextSystem::new();
+            let registry = WgpuRendererRegistry::with_defaults();
+            let mut theme = WgpuTheme::light();
+            theme.tokens.input = white;
+            theme.tokens.surface_foreground = black;
+            theme.tokens.spacing.stroke_width_hairline = stroke_width;
+            let options = WalkOptions {
+                viewport,
+                theme,
+                text_system: &text_system,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &Default::default(),
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+                root_backdrop: Some(white),
+                blend_space: BlendSpace::SrgbDirect,
+                supports_disabled_layers: false,
+            };
+            let button_scene = |disabled| {
+                let app = CoreMikui::new().child(
+                    Button::new("Save")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(|| {})
+                        .disabled(disabled),
+                );
+                walk_app_tree(app.tree(), &registry, &options)
+                    .expect("walk")
+                    .scene
             };
 
-            let render_scene = |scene: &Scene| -> Vec<u8> {
-                let host = host(size, size);
-                host.clear(backdrop_wgpu);
-                let mut embedded = EmbeddedRenderer::new(
-                    host.device(),
-                    host.format(),
-                    EmbeddedColorSpace::EncodedUnorm,
-                );
-                let mut encoder =
-                    host.device()
-                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("disabled-label-over-nonuniform-backdrop #533 test encoder"),
-                        });
+            let mut enabled = button_scene(false);
+            let rect = enabled
+                .primitives
+                .iter()
+                .find_map(|primitive| match primitive {
+                    Primitive::Quad(quad) if quad.stroke.is_some() => Some(quad.rect),
+                    _ => None,
+                })
+                .expect("Outline quad");
+            let mut disabled = button_scene(true);
+            // The host paints black under the button on a white page, outside
+            // the walker's ambient background calculation.
+            let mut backdrop = Scene::new(viewport);
+            backdrop.quad(Quad {
+                rect: Rect::new(
+                    Point::new(0.0, 0.0),
+                    Size::new(viewport.width, rect.origin.y + rect.size.height + 2.0),
+                ),
+                fill: black,
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            });
+
+            // Mark glyph coverage in the enabled reference so black-on-black
+            // cannot pass merely because the renderer dropped the glyph.
+            for primitive in &mut enabled.primitives {
+                if let Primitive::Text(text) = primitive {
+                    text.style.color = white;
+                }
+            }
+
+            let host = host(size, size);
+            let mut embedded = EmbeddedRenderer::new(
+                host.device(),
+                host.format(),
+                EmbeddedColorSpace::EncodedUnorm,
+            );
+            let mut read = |scene: &Scene| {
+                host.clear(wgpu::Color::WHITE);
+                let mut encoder = host.device().create_command_encoder(&Default::default());
                 embedded.render_into(
                     host.device(),
                     host.queue(),
@@ -2932,197 +2924,57 @@ mod tests {
                     host.view(),
                     (size, size),
                     scene,
-                    &BitmapTextSystem::new(),
+                    &text_system,
                 );
                 host.queue().submit(Some(encoder.finish()));
                 host.read_rgba().expect("readback")
             };
+            let background = read(&backdrop);
+            let disabled_on_white = read(&disabled);
+            let black_patch = backdrop.primitives[0].clone();
+            enabled.primitives.insert(0, black_patch.clone());
+            disabled.primitives.insert(0, black_patch);
+            let reference = read(&enabled);
+            let actual = read(&disabled);
 
-            // A *locator* render, label in white — only used to find
-            // which (x, y) is solidly glyph-covered by real geometry;
-            // black-on-black (the actual test colors below) can't be used
-            // for this since every pixel already reads back black either
-            // way. Require a solid 3x3 block, not a single pixel — one
-            // texel that reads back fully-covered in isolation can still
-            // sit right at a hinting/AA boundary that a transformed
-            // re-render (same geometry, different submission) nudges by a
-            // sub-pixel amount; a block that's fully covered on every side
-            // has real margin against that. Restricted to `label_rect`'s
-            // own bounds, not the whole canvas — the Quad's own stroke
-            // ring is *also* pure opaque white in this locator render, so
-            // an unrestricted scan would find a border pixel first
-            // (row-major from the top-left) instead of the glyph.
-            let locator_rgba = render_scene(&{
-                let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
-                scene.push(crate::Primitive::Quad(crate::Quad {
-                    rect,
-                    fill: transparent,
-                    corner_radii: crate::CornerRadii::all(0.0),
-                    stroke: Some(Stroke {
-                        color: white,
-                        width: stroke_width,
-                    }),
-                }));
-                scene.push(crate::Primitive::Text(Text {
-                    rect: label_rect,
-                    content: "I".into(),
-                    style: TextStyle {
-                        color: white,
-                        ..base_label_style.clone()
-                    },
-                }));
-                scene
-            });
-            let label_x0 = label_rect.origin.x as u32;
-            let label_y0 = label_rect.origin.y as u32;
-            let label_x1 = (label_rect.origin.x + label_rect.size.width) as u32;
-            let label_y1 = (label_rect.origin.y + label_rect.size.height) as u32;
-            let is_white = |x: u32, y: u32| pixel_at(&locator_rgba, size, x, y) == [255, 255, 255, 255];
-            let glyph_xy = (label_y0 + 1..label_y1 - 1)
-                .flat_map(|y| (label_x0 + 1..label_x1 - 1).map(move |x| (x, y)))
-                .find(|&(x, y)| {
-                    (x - 1..=x + 1).all(|xx| (y - 1..=y + 1).all(|yy| is_white(xx, yy)))
-                })
-                .expect(
-                    "the locator render must contain at least one solidly-covered \
-                     3x3 glyph block inside label_rect for this test to locate and \
-                     reuse",
-                );
+            let border_x = (rect.origin.x + stroke_width * 0.5) as u32;
+            let border_y = (rect.origin.y + rect.size.height * 0.5) as u32;
+            assert_eq!(
+                pixel_at(&background, size, border_x, border_y),
+                [0, 0, 0, 255]
+            );
+            assert_eq!(pixel_at(&background, size, size - 1, size - 1), [255; 4]);
+            assert_eq!(pixel_at(&reference, size, border_x, border_y), [255; 4]);
+            assert_close(
+                pixel_at(&actual, size, border_x, border_y),
+                [128, 128, 128, 255],
+                4,
+                "disabled Outline border",
+            );
 
-            let backdrop_rgba = {
-                let host = host(size, size);
-                host.clear(backdrop_wgpu);
-                host.read_rgba().expect("backdrop-only readback")
-            };
-            let backdrop_px = pixel_at(&backdrop_rgba, size, border_sample_x, border_sample_y);
-
-            // Enabled (undimmed): the border's own real colors, no
-            // opacity scope at all — the ground truth the border
-            // assertion below is measured against (unaffected by the
-            // review's own black-label/black-backdrop repro).
-            let enabled_border_px = {
-                let enabled_rgba = render_scene(&{
-                    let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
-                    scene.push(crate::Primitive::Quad(crate::Quad {
-                        rect,
-                        fill: transparent,
-                        corner_radii: crate::CornerRadii::all(0.0),
-                        stroke: Some(Stroke {
-                            color: white,
-                            width: stroke_width,
-                        }),
-                    }));
-                    scene
-                });
-                pixel_at(&enabled_rgba, size, border_sample_x, border_sample_y)
-            };
-
-            // The *fixed* shape: both Quad and Text inside the same
-            // opacity scope, both at their real, undimmed colors —
-            // `render_button`'s own `use_shader_group_opacity_for_label`
-            // branch (safe here: the Quad's own fill is fully
-            // transparent, so nothing is painted under the glyph to
-            // double-dim against). Real label color is black, matching
-            // the review's own repro, over the real black backdrop.
-            let fixed_scene = {
-                let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
-                scene.push_transform(NodeTransform {
-                    pivot: rect.origin,
-                    rotation: 0.0,
-                    scale: 1.0,
-                    opacity: DISABLED_CSS_ALPHA_FACTOR,
-                });
-                scene.push(crate::Primitive::Quad(crate::Quad {
-                    rect,
-                    fill: transparent,
-                    corner_radii: crate::CornerRadii::all(0.0),
-                    stroke: Some(Stroke {
-                        color: white,
-                        width: stroke_width,
-                    }),
-                }));
-                scene.push(crate::Primitive::Text(Text {
-                    rect: label_rect,
-                    content: "I".into(),
-                    style: TextStyle {
-                        color: black,
-                        ..base_label_style.clone()
-                    },
-                }));
-                scene.pop_transform();
-                scene
-            };
-            let fixed_rgba = render_scene(&fixed_scene);
-            let fixed_border_px = pixel_at(&fixed_rgba, size, border_sample_x, border_sample_y);
-            let fixed_glyph_px = pixel_at(&fixed_rgba, size, glyph_xy.0, glyph_xy.1);
-
-            for channel in 0..3 {
-                let expected_border = ((backdrop_px[channel] as u16
-                    + enabled_border_px[channel] as u16)
-                    / 2) as u8;
-                assert!(
-                    fixed_border_px[channel].abs_diff(expected_border) <= 4,
-                    "border channel {channel}: fixed render was {}, expected ~{expected_border} \
-                     (50% of the real black backdrop and the real enabled border)",
-                    fixed_border_px[channel]
-                );
-                assert!(
-                    fixed_glyph_px[channel] <= 4,
-                    "glyph channel {channel}: fixed render was {}, expected ~0 — the \
-                     review's own repro: a fully-covered black glyph pixel, blended at \
-                     any opacity against an identically-black real backdrop, must stay \
-                     black, not wherever a CPU formula assumed the backdrop was",
-                    fixed_glyph_px[channel]
-                );
-            }
-
-            // Sanity/sabotage guard: the *old*, unfixed shape painted the
-            // label separately, *outside* the opacity scope, pre-dimmed
-            // against whatever `ctx.current_background` assumed the
-            // backdrop was — simulated here as a *white* assumed page
-            // (the common case the approximation is tuned for), unrelated
-            // to the real backdrop this test actually uses (black). Black
-            // text dimmed against an assumed-white backdrop lands at
-            // ~50% gray — the review's own reported wrong result.
-            let assumed_backdrop = Color::rgba(1.0, 1.0, 1.0, 1.0);
-            let old_label_color =
-                disabled_dim(black, assumed_backdrop, assumed_backdrop, BlendSpace::SrgbDirect);
-            let old_scene = {
-                let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
-                scene.push_transform(NodeTransform {
-                    pivot: rect.origin,
-                    rotation: 0.0,
-                    scale: 1.0,
-                    opacity: DISABLED_CSS_ALPHA_FACTOR,
-                });
-                scene.push(crate::Primitive::Quad(crate::Quad {
-                    rect,
-                    fill: transparent,
-                    corner_radii: crate::CornerRadii::all(0.0),
-                    stroke: Some(Stroke {
-                        color: white,
-                        width: stroke_width,
-                    }),
-                }));
-                scene.pop_transform();
-                scene.push(crate::Primitive::Text(Text {
-                    rect: label_rect,
-                    content: "I".into(),
-                    style: TextStyle {
-                        color: old_label_color,
-                        ..base_label_style
-                    },
-                }));
-                scene
-            };
-            let old_rgba = render_scene(&old_scene);
-            let old_glyph_px = pixel_at(&old_rgba, size, glyph_xy.0, glyph_xy.1);
-            assert!(
-                old_glyph_px[0] >= 100,
-                "sanity: the old CPU-pre-dimmed-against-an-assumed-white-backdrop label \
-                 color must read back as a real gray (not black) over this black real \
-                 backdrop — got {old_glyph_px:?} — or this test would not be exercising \
-                 the review's own reported mismatch"
+            let inner_left = (rect.origin.x + stroke_width + 1.0).ceil() as u32;
+            let inner_right = (rect.origin.x + rect.size.width - stroke_width - 1.0) as u32;
+            let inner_top = (rect.origin.y + stroke_width + 1.0).ceil() as u32;
+            let inner_bottom = (rect.origin.y + rect.size.height - stroke_width - 1.0) as u32;
+            let (glyph_x, glyph_y) = (inner_top..inner_bottom)
+                .flat_map(|y| (inner_left..inner_right).map(move |x| (x, y)))
+                .find(|&(x, y)| pixel_at(&reference, size, x, y) == [255; 4])
+                .expect("a fully covered glyph pixel inside the Outline border");
+            assert_eq!(
+                pixel_at(&background, size, glyph_x, glyph_y),
+                [0, 0, 0, 255]
+            );
+            assert_close(
+                pixel_at(&actual, size, glyph_x, glyph_y),
+                [0, 0, 0, 255],
+                4,
+                "disabled Outline glyph",
+            );
+            assert_close(
+                pixel_at(&disabled_on_white, size, glyph_x, glyph_y),
+                [128, 128, 128, 255],
+                4,
+                "the same disabled glyph over white",
             );
         }
     }

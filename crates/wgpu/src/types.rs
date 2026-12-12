@@ -272,6 +272,12 @@ pub enum Primitive {
     /// `SlugGlyph`/`VectorPath` below) — glass chrome has no vector-pipeline
     /// dependency, just a dedicated GPU pass. See [`Backdrop`].
     Backdrop(Backdrop),
+    /// Sample the backdrop before drawing its own shadow, then composite
+    /// the blur over the shadow.
+    BackdropWithShadow {
+        backdrop: Backdrop,
+        shadow: Shadow,
+    },
     /// A Slug vector glyph (#66), drawn through the `mikui-vector2d-wgpu`
     /// coverage pipeline rather than tessellated to triangles. Present only
     /// under the `slug` feature — the variant *is* the scene-level seam #67's

@@ -26,20 +26,11 @@
 //! `texture_2d` for reading. Pass 2 (vertical blur + tint), however, must
 //! *draw* into whichever attachment the surrounding UI pass segments are
 //! compositing into: with MSAA active that is the live multisample color
-//! attachment, with a `resolve_target` pointing back at the resolved
-//! intermediate, never the resolved intermediate directly. Drawing pass 2
-//! straight into the single-sample intermediate while MSAA is on would make
-//! it invisible one segment later — the next UI segment reopens the
-//! multisample attachment with `LoadOp::Load` (loading samples from
-//! *before* this composite ran) and its own end-of-pass resolve then
-//! overwrites the resolved intermediate with that stale average, erasing
-//! the backdrop. This resolve happens even for an all-empty trailing
-//! segment, so a `Backdrop` as the very last primitive in the scene is hit
-//! on every frame, not just when something is drawn after it. Routing pass
-//! 2 through the same multisample attachment (built at the pipeline's own
-//! `sample_count`, via [`Self::new`]) keeps the attachment the single
-//! source of truth for "what the scene currently looks like," exactly as
-//! it is without MSAA.
+//! attachment. The renderer resolves it before pass 1 reads the scene and
+//! defers the next resolve until another blur or presentation needs it.
+//! Drawing pass 2 directly into the single-sample intermediate under MSAA
+//! would lose the effect at the next resolve because the live samples would
+//! still hold the scene from before the composite.
 //!
 //! ## Why two passes, not three
 //!
@@ -73,7 +64,7 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use crate::tessellation::{clamp_corner_radii, rounded_rect_boundary, CORNER_ARC_SEGMENTS};
-use crate::types::{Backdrop, CornerRadii, Point, Rect, Size};
+use crate::types::{Affine2, Backdrop, CornerRadii, Point, Rect, Size};
 
 /// Half-width of the discrete Gaussian kernel on each axis — must match
 /// `backdrop.wgsl`'s `TAPS` constant exactly (`2*TAPS+1` taps per axis).
@@ -126,10 +117,8 @@ impl CompositeVertex {
 /// - `draw_target`: what pass 2 draws into. With MSAA active this must be
 ///   the live multisample color attachment (built at [`BackdropBlur::new`]'s
 ///   own `sample_count`); with no MSAA it is `source` itself.
-/// - `resolve_target`: `Some(source)` when `draw_target` is the multisample
-///   attachment (so pass 2 keeps the resolved intermediate in sync the same
-///   way every UI pass segment does), `None` when `draw_target` already is
-///   `source`.
+/// - `resolve_target`: optional resolve of the multisample draw target after
+///   pass 2. The window renderer defers this and passes `None`.
 #[derive(Debug, Clone, Copy)]
 pub struct BackdropCompositeTarget<'a> {
     pub source: &'a wgpu::TextureView,
@@ -327,17 +316,18 @@ impl BackdropBlur {
     /// Blur whatever `target.source` already holds behind `backdrop.rect`
     /// and composite `backdrop.tint` over the blurred result into
     /// `target.draw_target`, clipped to `backdrop.corner_radii`.
+    /// `transform` maps the coverage geometry in logical scene coordinates.
     /// `device_pixel_ratio` is the frame's physical-pixels-per-logical-pixel
     /// ratio (ADR 0006 §"Viewport units contract") — `backdrop.blur_radius`
     /// is authored in logical px like every other geometry value in the
     /// scene, so it scales with DPI here, at draw time, the same way a
-    /// `Stroke` or corner radius does.
+    /// `Stroke` or corner radius does. Exterior-halo backdrops supply
+    /// `coverage_scale_y` to project their logical coverage per axis.
     ///
     /// See [`BackdropCompositeTarget`] for what each of its three fields
     /// must be and why; see the module docs' "Compositing back into the
     /// live MSAA attachment" note for why passing the resolved intermediate
-    /// as `draw_target` under MSAA would make this composite vanish one UI
-    /// pass segment later.
+    /// as `draw_target` under MSAA would lose this composite at the next resolve.
     ///
     /// The caller must not hold an open render pass on `target.source` or
     /// `target.draw_target` when this is called — pass 1 samples `source`,
@@ -357,6 +347,8 @@ impl BackdropBlur {
     /// [`crate::render::ClipMask::NONE`] bind group for the unclipped
     /// case makes `fs_composite`'s own mask test a no-op, same as every
     /// other #511 clip-masked pipeline.
+    /// `draw_underlay` can paint the panel's own shadow after sampling the
+    /// scene, so the final composite covers the shadow inside the panel.
     #[allow(clippy::too_many_arguments)] // `scissor` (#336) + `clip_mask_bind_group` (#511) join the existing load-bearing composite inputs; same escape hatch as `draw_pass_segment`.
     pub fn composite(
         &self,
@@ -364,9 +356,12 @@ impl BackdropBlur {
         encoder: &mut wgpu::CommandEncoder,
         target: BackdropCompositeTarget<'_>,
         backdrop: &Backdrop,
+        transform: Option<Affine2>,
         device_pixel_ratio: f32,
+        coverage_scale_y: Option<f32>,
         scissor: (u32, u32, u32, u32),
         clip_mask_bind_group: &wgpu::BindGroup,
+        draw_underlay: impl FnOnce(&mut wgpu::CommandEncoder),
     ) {
         let BackdropCompositeTarget {
             source,
@@ -429,13 +424,17 @@ impl BackdropBlur {
             pass.draw(0..3, 0..1);
         }
 
+        draw_underlay(encoder);
+
         // Pass 2: vertical blur + tint composite, `self.scratch_view` ->
         // `draw_target`, clipped to the rounded-rect polygon. An empty vertex
         // list (a degenerate zero-size rect) draws nothing — pass 1's cost
         // above is the only one a degenerate rect still pays.
         let vertices = composite_vertices(
             backdrop,
+            transform,
             device_pixel_ratio,
+            coverage_scale_y,
             self.width as f32,
             self.height as f32,
         );
@@ -538,14 +537,14 @@ fn create_scratch_view(
 /// `backdrop.rect`/`corner_radii` are authored in **logical** px (ADR 0006
 /// §"Viewport units contract"), like every other geometry value in the
 /// scene, while `width`/`height` are the target's **physical**-pixel size —
-/// so the rect and radii are scaled by `device_pixel_ratio` here, before
-/// building the boundary, exactly as `tessellate_quad`'s caller scales a
-/// `Stroke` width (this function is the one geometry path in the backdrop
-/// pipeline that previously skipped that scaling, which left the panel
-/// undersized and mispositioned at any ratio other than 1x).
+/// legacy backdrops build the boundary in physical pixels using the scalar
+/// ratio. Exterior-halo backdrops build and transform the boundary in logical
+/// pixels, then apply both target ratios to match the halo and clip.
 fn composite_vertices(
     backdrop: &Backdrop,
+    transform: Option<Affine2>,
     device_pixel_ratio: f32,
+    coverage_scale_y: Option<f32>,
     width: f32,
     height: f32,
 ) -> Vec<CompositeVertex> {
@@ -555,18 +554,25 @@ fn composite_vertices(
     let width = width.max(1.0);
     let height = height.max(1.0);
     let dpr = device_pixel_ratio.max(f32::EPSILON);
+    let (boundary_scale, pixel_scale) = match coverage_scale_y {
+        Some(scale_y) => (1.0, [dpr, scale_y.max(f32::EPSILON)]),
+        None => (dpr, [1.0, 1.0]),
+    };
     let rect = Rect::new(
-        Point::new(backdrop.rect.origin.x * dpr, backdrop.rect.origin.y * dpr),
+        Point::new(
+            backdrop.rect.origin.x * boundary_scale,
+            backdrop.rect.origin.y * boundary_scale,
+        ),
         Size::new(
-            backdrop.rect.size.width * dpr,
-            backdrop.rect.size.height * dpr,
+            backdrop.rect.size.width * boundary_scale,
+            backdrop.rect.size.height * boundary_scale,
         ),
     );
     let corner_radii = CornerRadii {
-        top_left: backdrop.corner_radii.top_left * dpr,
-        top_right: backdrop.corner_radii.top_right * dpr,
-        bottom_right: backdrop.corner_radii.bottom_right * dpr,
-        bottom_left: backdrop.corner_radii.bottom_left * dpr,
+        top_left: backdrop.corner_radii.top_left * boundary_scale,
+        top_right: backdrop.corner_radii.top_right * boundary_scale,
+        bottom_right: backdrop.corner_radii.bottom_right * boundary_scale,
+        bottom_left: backdrop.corner_radii.bottom_left * boundary_scale,
     };
     let radii = clamp_corner_radii(rect, corner_radii);
     let boundary = rounded_rect_boundary(rect, radii, CORNER_ARC_SEGMENTS);
@@ -577,9 +583,19 @@ fn composite_vertices(
         rect.origin.x + rect.size.width * 0.5,
         rect.origin.y + rect.size.height * 0.5,
     );
-    let to_vertex = |p: Point| CompositeVertex {
-        position: [(p.x / width) * 2.0 - 1.0, 1.0 - (p.y / height) * 2.0, 0.0],
-        uv: [p.x / width, p.y / height],
+    // Keep the affine translation in the same units as the boundary.
+    let transform = transform.map(|affine| Affine2 {
+        tx: affine.tx * boundary_scale,
+        ty: affine.ty * boundary_scale,
+        ..affine
+    });
+    let to_vertex = |point: Point| {
+        let p = transform.map_or(point, |affine| affine.apply(point));
+        let uv = [p.x * pixel_scale[0] / width, p.y * pixel_scale[1] / height];
+        CompositeVertex {
+            position: [uv[0] * 2.0 - 1.0, 1.0 - uv[1] * 2.0, 0.0],
+            uv,
+        }
     };
     let n = boundary.len();
     let mut vertices = Vec::with_capacity(n * 3);
@@ -620,7 +636,7 @@ mod tests {
             blur_radius: 24.0,
             tint: crate::types::Color::rgba(0.0, 0.0, 0.0, 0.4),
         };
-        assert!(composite_vertices(&backdrop, 1.0, 400.0, 300.0).is_empty());
+        assert!(composite_vertices(&backdrop, None, 1.0, None, 400.0, 300.0).is_empty());
     }
 
     #[test]
@@ -634,7 +650,7 @@ mod tests {
             blur_radius: 24.0,
             tint: crate::types::Color::rgba(0.0, 0.0, 0.0, 0.4),
         };
-        let vertices = composite_vertices(&backdrop, 1.0, 400.0, 300.0);
+        let vertices = composite_vertices(&backdrop, None, 1.0, None, 400.0, 300.0);
         assert!(!vertices.is_empty());
         for v in &vertices {
             assert!((-1.0..=1.0).contains(&v.position[0]));
@@ -673,8 +689,8 @@ mod tests {
             blur_radius: 24.0,
             tint: crate::types::Color::rgba(0.0, 0.0, 0.0, 0.4),
         };
-        let at_1x = composite_vertices(&backdrop, 1.0, 400.0, 300.0);
-        let at_2x = composite_vertices(&backdrop, 2.0, 800.0, 600.0);
+        let at_1x = composite_vertices(&backdrop, None, 1.0, None, 400.0, 300.0);
+        let at_2x = composite_vertices(&backdrop, None, 2.0, None, 800.0, 600.0);
         assert_eq!(at_1x.len(), at_2x.len());
         assert!(!at_1x.is_empty());
         for (a, b) in at_1x.iter().zip(at_2x.iter()) {
@@ -697,6 +713,83 @@ mod tests {
         }
     }
 
+    #[test]
+    fn transformed_composite_vertices_keep_screen_space_uvs_at_2x_dpr() {
+        let backdrop = Backdrop {
+            rect: Rect::new(Point::new(20.0, 30.0), Size::new(100.0, 60.0)),
+            corner_radii: CornerRadii::all(12.0),
+            blur_radius: 24.0,
+            tint: crate::types::Color::TRANSPARENT,
+        };
+        let transform = Affine2 {
+            tx: 80.0,
+            ty: 15.0,
+            ..Affine2::around_pivot(Point::new(0.0, 0.0), std::f32::consts::FRAC_PI_4, 2.0)
+        };
+        let local = composite_vertices(&backdrop, None, 1.0, None, 400.0, 300.0);
+        let transformed = composite_vertices(&backdrop, Some(transform), 2.0, None, 800.0, 600.0);
+        assert_eq!(local.len(), transformed.len());
+        assert!(!local.is_empty());
+        for (local, transformed) in local.iter().zip(&transformed) {
+            let x = local.uv[0] * 400.0;
+            let y = local.uv[1] * 300.0;
+            let u = (std::f32::consts::SQRT_2 * (x - y) + 80.0) * 2.0 / 800.0;
+            let v = (std::f32::consts::SQRT_2 * (x + y) + 15.0) * 2.0 / 600.0;
+            assert!((transformed.uv[0] - u).abs() < 1e-5);
+            assert!((transformed.uv[1] - v).abs() < 1e-5);
+            assert!((transformed.position[0] - (2.0 * u - 1.0)).abs() < 1e-5);
+            assert!((transformed.position[1] - (1.0 - 2.0 * v)).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn exterior_halo_composite_vertices_use_both_target_ratios() {
+        let backdrop = Backdrop {
+            rect: Rect::new(Point::new(35.0, 4800.0), Size::new(180.0, 340.0)),
+            corner_radii: CornerRadii::all(24.0),
+            blur_radius: 24.0,
+            tint: crate::types::Color::TRANSPARENT,
+        };
+        let logical_size = Size::new(390.0, 6000.0);
+        let target = Size::new(532.0, 8192.0);
+        let scale_x = target.width / logical_size.width;
+        let scale_y = target.height / logical_size.height;
+        let transform = Affine2::around_pivot(Point::new(125.0, 4970.0), 0.2, 0.8);
+        let local = composite_vertices(
+            &backdrop,
+            None,
+            1.0,
+            None,
+            logical_size.width,
+            logical_size.height,
+        );
+        assert!(!local.is_empty());
+        for transform in [None, Some(transform)] {
+            let vertices = composite_vertices(
+                &backdrop,
+                transform,
+                scale_x,
+                Some(scale_y),
+                target.width,
+                target.height,
+            );
+            assert_eq!(local.len(), vertices.len());
+            for (local, vertex) in local.iter().zip(&vertices) {
+                let point = Point::new(
+                    local.uv[0] * logical_size.width,
+                    local.uv[1] * logical_size.height,
+                );
+                let point = transform.map_or(point, |affine| affine.apply(point));
+                let u = point.x / logical_size.width;
+                let v = point.y / logical_size.height;
+                assert!((vertex.uv[0] - u).abs() < 1e-6);
+                assert!((vertex.uv[1] - v).abs() < 1e-6);
+                assert!((vertex.position[0] - (2.0 * u - 1.0)).abs() < 1e-6);
+                assert!((vertex.position[1] - (1.0 - 2.0 * v)).abs() < 1e-6);
+            }
+        }
+    }
+
     // ---- GPU acceptance tests (#187): real-content sampling + blur ---------
     //
     // Reuses the #106 surfaceless `OffscreenRenderer` harness exactly as
@@ -713,9 +806,12 @@ mod tests {
         use crate::types::{Color, CornerRadii, Point, Rect, Size};
 
         fn host(width: u32, height: u32) -> OffscreenRenderer {
-            OffscreenRenderer::new(width, height).expect(
-                "offscreen adapter/device must be available on the CI Vulkan/Lavapipe runner",
-            )
+            if cfg!(target_os = "macos") {
+                OffscreenRenderer::with_backends(wgpu::Backends::METAL, width, height)
+            } else {
+                OffscreenRenderer::new(width, height)
+            }
+            .expect("offscreen backdrop tests need an adapter and device")
         }
 
         /// #511: every GPU acceptance test below composites a `Backdrop`
@@ -746,6 +842,163 @@ mod tests {
                 // No tint — isolate the blur/sampling behavior from the mix.
                 tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
             }
+        }
+
+        #[test]
+        fn dark_glass_panel_excludes_its_halo_from_the_blurred_backdrop() {
+            use crate::components::{glass_panel, glass_panel_with_exterior_halo};
+            use crate::render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
+            use crate::theme::{GlassMode, GlassStyle, WgpuTheme};
+            use crate::types::{ActiveTransform, NodeTransform, Primitive, Quad, Scene};
+            use mikui_text::BitmapTextSystem;
+
+            let size = 128;
+            let host = host(size, size);
+            let device = host.device();
+            let (clip_mask_layout, clip_mask) = noop_clip_mask(device);
+            let blur = BackdropBlur::new(device, host.format(), size, size, 1, &clip_mask_layout);
+            let mut ui = EmbeddedRenderer::new(device, host.format(), EmbeddedColorSpace::Linear);
+            let text = BitmapTextSystem::new();
+            let theme = WgpuTheme::dark();
+            let halo_style = theme.glass_panel_style();
+            let mut style = halo_style;
+            let viewport = Size::new(size as f32, size as f32);
+            let panel_rect = Rect::new(Point::new(40.0, 40.0), Size::new(48.0, 48.0));
+            let [r, g, b, a] = theme.tokens.surface.to_linear_rgba().map(f64::from);
+            type DrawPanel = fn(&mut Scene, Rect, GlassStyle, GlassMode) -> Rect;
+            let render = |ui: &mut EmbeddedRenderer,
+                          style,
+                          draw_panel: DrawPanel,
+                          stripe_x,
+                          transform: Option<NodeTransform>| {
+                host.clear(wgpu::Color { r, g, b, a });
+                let mut scene = Scene::new(viewport);
+                draw_panel(&mut scene, panel_rect, style, GlassMode::Blur);
+                let mut encoder = device.create_command_encoder(&Default::default());
+                let mut draw = |encoder: &mut wgpu::CommandEncoder,
+                                primitive: &Primitive,
+                                transform: Option<NodeTransform>| {
+                    let mut segment = Scene::new(viewport);
+                    if let Some(transform) = transform {
+                        segment.push_transform(transform);
+                    }
+                    segment.push(primitive.clone());
+                    if transform.is_some() {
+                        segment.pop_transform();
+                    }
+                    ui.render_into(
+                        device,
+                        host.queue(),
+                        encoder,
+                        host.view(),
+                        (size, size),
+                        &segment,
+                        &text,
+                    );
+                };
+                // Keep the stripe fixed in screen space behind the glass.
+                draw(
+                    &mut encoder,
+                    &Primitive::Quad(Quad {
+                        rect: Rect::new(Point::new(stripe_x, 20.0), Size::new(6.0, 72.0)),
+                        fill: Color::rgba(0.35, 0.35, 0.35, 1.0),
+                        corner_radii: CornerRadii::all(0.0),
+                        stroke: None,
+                    }),
+                    None,
+                );
+                for primitive in &scene.primitives {
+                    let (backdrop, coverage_transform) = match primitive {
+                        Primitive::Backdrop(backdrop) => (backdrop, None),
+                        Primitive::BackdropWithShadow { backdrop, .. } => (
+                            backdrop,
+                            transform.map(|t| ActiveTransform::IDENTITY.compose_local(t).affine),
+                        ),
+                        _ => {
+                            draw(&mut encoder, primitive, transform);
+                            continue;
+                        }
+                    };
+                    blur.composite(
+                        device,
+                        &mut encoder,
+                        BackdropCompositeTarget {
+                            source: host.view(),
+                            draw_target: host.view(),
+                            resolve_target: None,
+                        },
+                        backdrop,
+                        coverage_transform,
+                        1.0,
+                        matches!(primitive, Primitive::BackdropWithShadow { .. }).then_some(1.0),
+                        (0, 0, size, size),
+                        &clip_mask,
+                        |encoder| {
+                            if matches!(primitive, Primitive::BackdropWithShadow { .. }) {
+                                // Embedded rendering draws the shadow from
+                                // the same primitive and skips its blur.
+                                draw(encoder, primitive, transform);
+                            }
+                        },
+                    );
+                }
+                host.queue().submit([encoder.finish()]);
+                host.read_rgba().unwrap()
+            };
+
+            let with_halo = render(&mut ui, style, glass_panel_with_exterior_halo, 48.0, None);
+            let with_custom_shadow = render(&mut ui, style, glass_panel, 48.0, None);
+            style.shadow.color = Color::TRANSPARENT;
+            let without_halo = render(&mut ui, style, glass_panel_with_exterior_halo, 48.0, None);
+            let pixel = |frame: &[u8], x, y| pixel_at(frame, size, x, y);
+            assert!(
+                pixel(&without_halo, 56, 64)[0] > pixel(&without_halo, 70, 64)[0],
+                "the blur should spread the stripe beyond its original bounds"
+            );
+            for (x, y) in [(64, 64), (64, 42), (64, 85), (42, 64), (85, 64), (56, 64)] {
+                assert_eq!(
+                    pixel(&with_halo, x, y),
+                    pixel(&without_halo, x, y),
+                    "the halo must stay out of the glass interior at ({x}, {y})"
+                );
+            }
+            assert!(
+                pixel(&with_halo, 70, 89)[0] >= pixel(&without_halo, 70, 89)[0] + 2,
+                "the halo should lift the surface outside the panel"
+            );
+            assert!(
+                pixel(&with_custom_shadow, 70, 64)[0] > pixel(&without_halo, 70, 64)[0],
+                "the ordinary glass panel should sample its white shadow"
+            );
+
+            let scale = Some(NodeTransform {
+                pivot: Point::new(64.0, 64.0),
+                rotation: 0.0,
+                scale: 2.0,
+                opacity: 1.0,
+            });
+            let scaled_halo_style = GlassStyle {
+                tint: Color::TRANSPARENT,
+                ..halo_style
+            };
+            style.tint = Color::TRANSPARENT;
+            let draw_panel = glass_panel_with_exterior_halo;
+            let unscaled = render(&mut ui, style, draw_panel, 94.0, None);
+            let scaled_without_halo = render(&mut ui, style, draw_panel, 94.0, scale);
+            let scaled_with_halo = render(&mut ui, scaled_halo_style, draw_panel, 94.0, scale);
+            assert!(
+                pixel(&scaled_without_halo, 100, 64)[0] > pixel(&unscaled, 100, 64)[0],
+                "scaled coverage should blur the stripe into (100, 64)"
+            );
+            assert_eq!(
+                pixel(&scaled_with_halo, 100, 64),
+                pixel(&scaled_without_halo, 100, 64),
+                "the blur should cover the halo at (100, 64)"
+            );
+            assert!(
+                pixel(&scaled_with_halo, 64, 113)[0] > pixel(&scaled_without_halo, 64, 113)[0],
+                "the halo should be visible outside the scaled panel"
+            );
         }
 
         #[test]
@@ -785,9 +1038,12 @@ mod tests {
                         resolve_target: None,
                     },
                     &backdrop,
+                    None,
                     1.0,
+                    None,
                     (0, 0, size, size),
                     &clip_mask_bind_group,
+                    |_| {},
                 );
                 host.queue().submit(Some(encoder.finish()));
             }
@@ -819,9 +1075,12 @@ mod tests {
                         resolve_target: None,
                     },
                     &backdrop,
+                    None,
                     1.0,
+                    None,
                     (0, 0, size, size),
                     &clip_mask_bind_group,
+                    |_| {},
                 );
                 host.queue().submit(Some(encoder.finish()));
             }
@@ -946,9 +1205,12 @@ mod tests {
                         resolve_target: None,
                     },
                     &backdrop,
+                    None,
                     1.0,
+                    None,
                     (0, 0, size, size),
                     &clip_mask_bind_group,
+                    |_| {},
                 );
                 host.queue().submit(Some(encoder.finish()));
             }
@@ -1026,9 +1288,12 @@ mod tests {
                     resolve_target: None,
                 },
                 &backdrop,
+                None,
                 1.0,
+                None,
                 (0, 0, size, size),
                 &clip_mask_bind_group,
+                |_| {},
             );
             host.queue().submit(Some(encoder.finish()));
 
@@ -1041,23 +1306,10 @@ mod tests {
             );
         }
 
-        /// Regression for mikui-wgpu#156: a `BackdropCompositeTarget` that
-        /// routes pass 2 into the live MSAA attachment (not the resolved
-        /// intermediate) must survive a later UI pass segment's
-        /// `LoadOp::Load` + resolve — including the all-empty trailing
-        /// segment `Renderer::render` always opens after the last
-        /// `Backdrop`. Before the mikui-wgpu#156 fix, `composite` always drew
-        /// into the resolved single-sample intermediate directly; the next
-        /// segment's multisample attachment never saw the edit, and its own
-        /// end-of-pass resolve stamped the stale pre-backdrop average back
-        /// over it, erasing the backdrop every frame.
-        ///
-        /// Builds its own multisample attachment + resolve target directly
-        /// (rather than reusing `host`'s own single-sample backing texture,
-        /// which has no MSAA attachment of its own) to exercise exactly the
-        /// attachment/resolve pairing `Renderer::render` uses.
+        /// The blur must read the latest resolved scene and leave its result
+        /// in the live samples for the next consumer to resolve.
         #[test]
-        fn composite_into_the_live_msaa_attachment_survives_a_later_segments_resolve() {
+        fn backdrop_reads_and_survives_deferred_msaa_resolves() {
             let size = 64u32;
             let sample_count = 4;
             let host = host(size, size);
@@ -1110,9 +1362,8 @@ mod tests {
                 ),
                 corner_radii: CornerRadii::all(0.0),
                 blur_radius: 16.0,
-                // An opaque tint guarantees the composite visibly changes
-                // the (otherwise-uniform, nothing-to-blur) clear color.
-                tint: Color::rgba(0.0, 0.0, 1.0, 1.0),
+                // Check both the sampled red scene and the blue tint.
+                tint: Color::rgba(0.0, 0.0, 1.0, 0.5),
             };
             let center = (size / 2) as usize;
 
@@ -1120,16 +1371,14 @@ mod tests {
                 label: Some("backdrop-msaa-regression encoder"),
             });
 
-            // "Segment A": the UI lane clears+resolves solid red into the
-            // intermediate, exactly as `draw_pass_segment` does for the
-            // segment before a `Backdrop`.
+            // The UI segment writes to the live MSAA attachment.
             {
                 encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("segment A"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                         view: &msaa_view,
                         depth_slice: None,
-                        resolve_target: Some(&intermediate_view),
+                        resolve_target: None,
                         ops: wgpu::Operations {
                             load: wgpu::LoadOp::Clear(wgpu::Color {
                                 r: 1.0,
@@ -1147,46 +1396,25 @@ mod tests {
                 });
             }
 
-            // The `Backdrop` itself: routed through the live MSAA
-            // attachment, resolving back into the intermediate — the
-            // mikui-wgpu#156 fix under test.
+            crate::render::force_msaa_resolve(&mut encoder, &msaa_view, &intermediate_view);
             blur.composite(
                 device,
                 &mut encoder,
                 BackdropCompositeTarget {
                     source: &intermediate_view,
                     draw_target: &msaa_view,
-                    resolve_target: Some(&intermediate_view),
+                    resolve_target: None,
                 },
                 &backdrop,
+                None,
                 1.0,
+                None,
                 (0, 0, size, size),
                 &clip_mask_bind_group,
+                |_| {},
             );
 
-            // The always-opened trailing segment after the last `Backdrop`
-            // (`Renderer::render`'s "Always opens a pass, even for an empty
-            // `draws` slice" segment): `LoadOp::Load` on the *same*
-            // multisample texture, no draws, then resolve again.
-            {
-                encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("trailing empty segment B"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &msaa_view,
-                        depth_slice: None,
-                        resolve_target: Some(&intermediate_view),
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-            }
-
+            crate::render::force_msaa_resolve(&mut encoder, &msaa_view, &intermediate_view);
             queue.submit(Some(encoder.finish()));
 
             let bytes_per_row = size * 4;
@@ -1245,13 +1473,12 @@ mod tests {
             drop(data);
             readback.unmap();
 
-            assert_ne!(
-                [pixel[0], pixel[1], pixel[2]],
-                [255, 0, 0],
-                "the backdrop's blue tint over the center pixel must survive the \
-                 trailing empty segment's load+resolve — got pure red back, meaning \
-                 that segment's resolve overwrote the backdrop with stale \
-                 pre-composite MSAA samples (the mikui-wgpu#156 regression)"
+            assert!(
+                pixel[0].abs_diff(128) <= 2
+                    && pixel[1] == 0
+                    && pixel[2].abs_diff(128) <= 2
+                    && pixel[3] == 255,
+                "expected the resolved red scene mixed with blue tint, got {pixel:?}"
             );
         }
     }

@@ -3523,61 +3523,10 @@ fn render_button(
     } else {
         (fill, stroke_color)
     };
-    // #533 review round 10: `label_color` is baked, CPU-side, against
-    // `ctx.current_background`'s own *assumed* flat backdrop — exact only
-    // when the real backdrop actually is that flat color, same as every
-    // other CPU-pre-dimmed path #533 itself exists to move away from.
-    // `use_shader_group_opacity`'s own Quad already avoids this (its real,
-    // undimmed `base_fill`/`base_stroke` blend against whatever the *live*
-    // framebuffer really holds, via the hardware blend `PushTransform`'s
-    // `opacity` scales), so painting the label with the stale CPU formula
-    // right next to it — correct border, wrong label, over anything but a
-    // flat backdrop the same color as `ctx.current_background` (the
-    // review's own repro: black text over a black image) — is exactly
-    // the review's reported mismatch.
-    //
-    // This can only be made exact the *same* way, without an offscreen
-    // layer, when nothing else was drawn under the label before it reaches
-    // this scope — i.e. when the Quad's own `base_fill` is fully
-    // transparent (`base_fill.a <= 0.0`; `Outline`'s own light-theme idle/
-    // active fill, the *only* fill any variant reaching this gate has
-    // today — see `use_shader_group_opacity`'s own doc above, and
-    // `theme.rs`'s `ButtonVariant::Outline` arm). Painting the label
-    // *inside* the same `PushTransform` scope then gets the identical
-    // real-backdrop hardware blend the Quad does, exact over any backdrop.
-    //
-    // A non-transparent fill (`Outline`'s own dark-theme idle/active fill,
-    // `self.tokens.input.a * 0.30` — real, not opaque) stays on the old
-    // `label_color` path: painting the label a second time *inside* the
-    // same scope, after the Quad's own blend already wrote a dimmed fill
-    // color into the framebuffer, would double-dim the label against that
-    // already-dimmed fill instead of the real backdrop — the exact
-    // double-dimming class #533 fixed at the fill/stroke boundary, one
-    // layer up. For a uniform real backdrop the closed-form error that
-    // would introduce is `k * (1 - k) * fill.a * label.a * (fill_color -
-    // backdrop)` (`k` = `DISABLED_CSS_ALPHA_FACTOR`) — a real regression
-    // for the one fill alpha that reaches this branch today, not a strict
-    // improvement, so it is deliberately excluded rather than "fixed" the
-    // same way; `label_color` (`ctx.current_background`'s own pre-existing
-    // approximation, unaffected either way, exact only when the real
-    // backdrop happens to match it) stays for that case.
-    //
-    // Residual, same class, out of this round's scope: on `SrgbDirect`
-    // with *no* visible border at all (`Default`/`Destructive` — the
-    // `use_shader_group_opacity` gate's `base_stroke.a > 0.0` excludes
-    // them), both the fill *and* the label still bake against
-    // `ctx.current_background` (`k = 1`, the full CSS factor, applied to
-    // an *opaque* fill — a 25% error at a uniform real backdrop, worse
-    // than Outline's own excluded dark-fill case above). The scope trick
-    // cannot fix this either — their fill is opaque, so the same
-    // double-dimming exclusion applies to *both* the fill and the label,
-    // not just the label — only a real offscreen layer is exact here.
-    // `crates/web`'s own `EmbeddedRenderer` sets `supports_disabled_layers:
-    // false` because it has no offscreen-texture/frame-sampling capability
-    // to run `DisabledLayerCompositor` against at all (see that renderer's
-    // own "What it does not (yet) support" doc) — a genuine architectural
-    // constraint, not a missing implementation, so this residual stays
-    // disclosed rather than chased further in this PR.
+    // With transparent chrome beneath the glyphs, the label can use the
+    // same opacity scope as the border and blend against the live framebuffer.
+    // A visible fill uses the CPU fallback to avoid blending the glyphs over
+    // an already dimmed fill.
     let use_shader_group_opacity_for_label = use_shader_group_opacity && base_fill.a <= 0.0;
     let text_color = if use_layer || use_shader_group_opacity_for_label {
         base_label
@@ -3640,14 +3589,6 @@ fn render_button(
             width: effective_stroke_width,
         }),
     });
-    // #533 review round 10: when the label also paints inside this same
-    // opacity scope (`use_shader_group_opacity_for_label`, see
-    // `text_color`'s own doc above), `pop_transform` must wait until
-    // *after* the label's own `ctx.scene.text` call below, not fire here
-    // right after the Quad — otherwise the label would paint at full,
-    // undimmed opacity outside the scope entirely while `text_color` is
-    // still the real, undimmed `base_label`, showing a fully bright
-    // label on a disabled button.
     if use_shader_group_opacity && !use_shader_group_opacity_for_label {
         ctx.scene.pop_transform();
     }
