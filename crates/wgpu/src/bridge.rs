@@ -757,7 +757,6 @@ pub mod builtins {
                     viewport_width: ctx.viewport_width,
                     blend_space: ctx.blend_space,
                     backdrop: ctx.current_background,
-                    focus_ring_fade_delta: 1.0,
                 },
             );
             let state = crate::text_edit::TextEditState::from_parts(query, caret, anchor);

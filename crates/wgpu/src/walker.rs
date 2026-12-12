@@ -320,8 +320,8 @@ pub struct WalkOptions<'a> {
     pub caret_visible: bool,
     /// Text-field focus-ring color fade mix factor (#457) for the
     /// currently-[`AppTree::focused_text_field`] — `render_text_field`
-    /// lerps its idle → focused stroke color by this `[0, 1]` value
-    /// (`0.0`: idle chrome, `1.0`: fully focused chrome), mirroring
+    /// scales the halo alpha by this `[0, 1]` value
+    /// (`0.0`: transparent halo, `1.0`: full halo), mirroring
     /// `caret_visible`'s own host-driven-timer shape but for a *oneshot*,
     /// non-boolean animation (`mikui_runtime::animation::focus_ring_fade`)
     /// instead of blink's repeating boolean one. Unrelated to `focused`
@@ -4671,10 +4671,6 @@ pub(crate) struct TextFieldStyleInput<'a> {
     pub viewport_width: f32,
     pub blend_space: BlendSpace,
     pub backdrop: Color,
-    /// Mirrors [`WalkOptions::focus_ring_fade_delta`] — `1.0` (fully
-    /// focused chrome, no lerp) is the correct value for any caller with no
-    /// live fade timer of its own, same as that field's own doc comment.
-    pub focus_ring_fade_delta: f32,
 }
 
 /// Resolves a [`mikui_runtime::NodeKind::TextField`]'s full chrome
@@ -4746,27 +4742,11 @@ pub(crate) fn resolve_text_field_style(
             ),
         )
     };
-    // #457: fade the ring/stroke color from idle to focused chrome over
-    // the shared text-field focus-ring fade — the second, oneshot,
-    // non-boolean consumer of `mikui_runtime::animation`'s #425
-    // primitive — instead of snapping instantly. `input.focus_ring_fade_delta`
-    // is the host's own elapsed-based mix factor: `0.0` right as focus
-    // lands, `1.0` once the fade completes (or for a host with no live
-    // fade timer of its own — see `WgpuApp::rebuild_scene_from_tree`'s
-    // own default). Fade-in only (see the #457 PR description's
-    // scope-decision note): an unfocused field always paints
-    // `idle_style` directly, no interpolation, so losing focus still
-    // snaps instantly, exactly as it did before this field existed. An
-    // invalid field's `idle_style.stroke`/`active_style.stroke` are the
-    // same `destructive` token either way (`WgpuTheme::input_invalid`),
-    // so this lerp is a no-op there — the destructive ring never fades.
+    // #461 / #276: the pinned Input transitions color and box-shadow,
+    // excluding border-color. Its focused border switches immediately;
+    // only the separately painted halo uses the host's 150 ms fade.
     let base_style = if input.focused {
-        InputStyle {
-            stroke: idle_style
-                .stroke
-                .lerp(active_style.stroke, input.focus_ring_fade_delta),
-            ..active_style
-        }
+        active_style
     } else {
         idle_style
     };
@@ -4853,7 +4833,6 @@ fn render_text_field(
             viewport_width: ctx.viewport_width,
             blend_space: ctx.blend_space,
             backdrop: ctx.current_background,
-            focus_ring_fade_delta,
         },
     );
 
@@ -4916,9 +4895,8 @@ fn render_text_field(
     // replacing it outright — `destructive`'s default `0.92` would
     // otherwise be silently discarded, the same convention `render_button`
     // already uses for its own ring via `FOCUS_RING_HALO_ALPHA`. Further
-    // scaled by `focus_ring_fade_delta` so the halo fades in alongside
-    // the border-color switch (#457) rather than snapping in a step the
-    // border itself doesn't.
+    // scaled by `focus_ring_fade_delta` so the halo fades in (#457).
+    // The border switches immediately, matching the pinned Input (#461).
     if focused {
         let (ring_color, ring_alpha) = if field.invalid {
             (
@@ -11342,24 +11320,20 @@ mod tests {
         );
     }
 
-    /// #457: a focused field's ring/stroke color is a lerp between its
-    /// idle and focused chrome, driven by `WalkOptions::focus_ring_fade_delta`
-    /// — `0.0` must paint exactly the idle stroke color (the fade's very
-    /// start), `1.0` exactly the focused one (matching `focused` at `true`
-    /// pre-#457, no behavior change there), and a midpoint strictly
-    /// between the two, not equal to either.
+    /// The reference excludes border-color from its transition properties.
+    /// Focused border paint must therefore be independent of halo progress.
     #[test]
-    fn focus_ring_fade_delta_interpolates_the_stroke_color_between_idle_and_focused() {
+    fn focused_input_border_switches_before_the_halo_fades_in() {
         let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let field = texts_first_node(&core);
         core.tree_mut().focus_text_field(field);
 
-        let stroke_at = |delta: f32| {
+        let stroke_at = |theme: WgpuTheme, delta: f32| {
             let registry = WgpuRendererRegistry::with_defaults();
             let text_system = BitmapTextSystem::new();
             let options = WalkOptions {
                 viewport: Size::new(800.0, 600.0),
-                theme: WgpuTheme::default(),
+                theme,
                 text_system: &text_system,
                 slug_font_id: None,
                 slug_font_id_bold: None,
@@ -11385,18 +11359,13 @@ mod tests {
                 .color
         };
 
-        let theme = WgpuTheme::default();
-        let idle_stroke = theme.input(false).stroke;
-        let focused_stroke = theme.input(true).stroke;
-        assert_eq!(stroke_at(0.0), idle_stroke, "delta 0.0 is the fade's start");
-        assert_eq!(
-            stroke_at(1.0),
-            focused_stroke,
-            "delta 1.0 is the fade's end, same as pre-#457's instant-focused stroke"
-        );
-        let mid_stroke = stroke_at(0.5);
-        assert_ne!(mid_stroke, idle_stroke);
-        assert_ne!(mid_stroke, focused_stroke);
+        for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+            let focused_stroke = theme.input(true).stroke;
+            assert_ne!(theme.input(false).stroke, focused_stroke);
+            for delta in [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0] {
+                assert_eq!(stroke_at(theme, delta), focused_stroke);
+            }
+        }
     }
 
     /// The caret only paints while the node is the tree's
@@ -11787,8 +11756,8 @@ mod tests {
         );
     }
 
-    /// #480: the halo ring fades in alongside the border-color switch
-    /// (#457) rather than snapping to full alpha the instant focus lands
+    /// #480: the halo ring fades in after the border-color switch
+    /// (#461) rather than snapping to full alpha the instant focus lands
     /// — `0.0` must paint it fully transparent (same as not emitting a
     /// ring at all, visually), `1.0` the full `FOCUS_RING_HALO_ALPHA`, and
     /// a midpoint strictly between the two.
@@ -11946,17 +11915,6 @@ mod tests {
         let (idle_out, _) =
             walk_app_tree_cached(core.tree(), &registry, &idle_delta_options, &mut cache)
                 .expect("walk (delta 0.0)");
-        let idle_stroke = idle_out
-            .scene
-            .primitives
-            .iter()
-            .find_map(|p| match p {
-                Primitive::Quad(q) => q.stroke,
-                _ => None,
-            })
-            .expect("focused field must paint a stroked quad")
-            .color;
-
         let focused_delta_options = WalkOptions {
             focus_ring_fade_delta: 1.0,
             ..idle_delta_options
@@ -11964,22 +11922,9 @@ mod tests {
         let (focused_out, _) =
             walk_app_tree_cached(core.tree(), &registry, &focused_delta_options, &mut cache)
                 .expect("walk (delta 1.0)");
-        let focused_stroke = focused_out
-            .scene
-            .primitives
-            .iter()
-            .find_map(|p| match p {
-                Primitive::Quad(q) => q.stroke,
-                _ => None,
-            })
-            .expect("focused field must paint a stroked quad")
-            .color;
-
         assert_ne!(
-            idle_stroke, focused_stroke,
-            "changing focus_ring_fade_delta across two cached walks of the \
-             same unchanged tree must still repaint the new mix color, not \
-             replay the first walk's cached stroke"
+            idle_out.scene.primitives, focused_out.scene.primitives,
+            "changing halo progress must repaint the ring through the cache"
         );
     }
 
