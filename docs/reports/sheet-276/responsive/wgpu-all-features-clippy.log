@@ -1,0 +1,253 @@
+warning: unused workspace dependency `ratatui`
+   --> Cargo.toml:119:1
+    |
+119 | ratatui = "0.28"
+    | ^^^^^^^
+    |
+    = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `ratatui`
+warning: workspace (manifest) generated 1 warning
+    Blocking waiting for file lock on package cache
+    Checking mikui-wgpu v0.10.0 (<workspace>/crates/wgpu)
+error: function `build_ui_pipeline` is never used
+    --> crates/wgpu/src/render/mod.rs:3454:15
+     |
+3454 | pub(crate) fn build_ui_pipeline(
+     |               ^^^^^^^^^^^^^^^^^
+     |
+     = note: `-D dead-code` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[expect(dead_code)]` or `#[allow(dead_code)]`
+
+error: function `build_image_pipeline` is never used
+   --> crates/wgpu/src/render/image.rs:211:15
+    |
+211 | pub(crate) fn build_image_pipeline(
+    |               ^^^^^^^^^^^^^^^^^^^^
+
+error: function `build_shadow_pipeline` is never used
+   --> crates/wgpu/src/render/shadow.rs:286:15
+    |
+286 | pub(crate) fn build_shadow_pipeline(
+    |               ^^^^^^^^^^^^^^^^^^^^^
+
+error: using `chunks_exact_mut` with a constant chunk size
+   --> crates/wgpu/src/render/capture.rs:375:23
+    |
+375 |     for pixel in rgba.chunks_exact_mut(4) {
+    |                       ^^^^^^^^^^^^^^^^^^^ help: consider using `as_chunks_mut` instead: `as_chunks_mut::<4>().0`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+    = note: `-D clippy::chunks-exact-to-as-chunks` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::chunks_exact_to_as_chunks)]`
+
+error: could not compile `mikui-wgpu` (lib) due to 4 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: using `chunks_exact_mut` with a constant chunk size
+   --> crates/wgpu/src/app_plain_font_tests.rs:341:29
+    |
+341 |         for pixel in pixels.chunks_exact_mut(4) {
+    |                             ^^^^^^^^^^^^^^^^^^^ help: consider using `as_chunks_mut` instead: `as_chunks_mut::<4>().0`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+    = note: `-D clippy::chunks-exact-to-as-chunks` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::chunks_exact_to_as_chunks)]`
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/app_plain_font_tests.rs:397:18
+    |
+397 |                 .chunks_exact(4)
+    |                  ^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<4>().0.iter()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/app_plain_font_tests.rs:398:38
+    |
+398 |                 .zip(authored_pixels.chunks_exact(4))
+    |                                      ^^^^^^^^^^^^^^^
+    |
+help: consider using `as_chunks::<4>()` instead
+   --> crates/wgpu/src/app_plain_font_tests.rs:398:38
+    |
+398 |                 .zip(authored_pixels.chunks_exact(4))
+    |                                      ^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/app_plain_font_tests.rs:423:16
+    |
+423 |         before.chunks_exact(4).any(|p| p[..3] != [255; 3]),
+    |                ^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<4>().0.iter()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+    --> crates/wgpu/src/render/embedded.rs:1732:24
+     |
+1732 |                 before.chunks_exact(4).all(|px| px == [255, 0, 0, 255]),
+     |                        ^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<4>().0.iter()`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+    --> crates/wgpu/src/render/embedded.rs:3547:26
+     |
+3547 |                         .chunks_exact(4)
+     |                          ^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<4>().0.iter()`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+    --> crates/wgpu/src/render/embedded.rs:3548:43
+     |
+3548 |                         .zip(enabled_live.chunks_exact(4))
+     |                                           ^^^^^^^^^^^^^^^
+     |
+help: consider using `as_chunks::<4>()` instead
+    --> crates/wgpu/src/render/embedded.rs:3548:43
+     |
+3548 |                         .zip(enabled_live.chunks_exact(4))
+     |                                           ^^^^^^^^^^^^^^^
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+    --> crates/wgpu/src/render/embedded.rs:3549:44
+     |
+3549 |                         .zip(disabled_live.chunks_exact(4))
+     |                                            ^^^^^^^^^^^^^^^
+     |
+help: consider using `as_chunks::<4>()` instead
+    --> crates/wgpu/src/render/embedded.rs:3549:44
+     |
+3549 |                         .zip(disabled_live.chunks_exact(4))
+     |                                            ^^^^^^^^^^^^^^^
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+    --> crates/wgpu/src/render/embedded.rs:3550:37
+     |
+3550 |                         .zip(chrome.chunks_exact(4))
+     |                                     ^^^^^^^^^^^^^^^
+     |
+help: consider using `as_chunks::<4>()` instead
+    --> crates/wgpu/src/render/embedded.rs:3550:37
+     |
+3550 |                         .zip(chrome.chunks_exact(4))
+     |                                     ^^^^^^^^^^^^^^^
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/render/offscreen.rs:504:26
+    |
+504 |         for px in pixels.chunks_exact(4) {
+    |                          ^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<4>().0`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/render/offscreen.rs:532:26
+    |
+532 |         for px in pixels.chunks_exact(4) {
+    |                          ^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<4>().0`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/render/offscreen.rs:642:19
+    |
+642 |             drawn.chunks_exact(4).all(|px| px == [0, 255, 0, 255]),
+    |                   ^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<4>().0.iter()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/render/offscreen.rs:669:26
+    |
+669 |         for px in pixels.chunks_exact(4) {
+    |                          ^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<4>().0`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact_mut` with a constant chunk size
+   --> crates/wgpu/src/render/capture.rs:375:23
+    |
+375 |     for pixel in rgba.chunks_exact_mut(4) {
+    |                       ^^^^^^^^^^^^^^^^^^^ help: consider using `as_chunks_mut` instead: `as_chunks_mut::<4>().0`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/render/slug_gpu.rs:324:7
+    |
+324 |     a.chunks_exact(BYTES_PER_PIXEL as usize)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<{ BYTES_PER_PIXEL as usize }>().0.iter()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/render/slug_gpu.rs:325:16
+    |
+325 |         .zip(b.chunks_exact(BYTES_PER_PIXEL as usize))
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: consider using `as_chunks::<{ BYTES_PER_PIXEL as usize }>()` instead
+   --> crates/wgpu/src/render/slug_gpu.rs:325:16
+    |
+325 |         .zip(b.chunks_exact(BYTES_PER_PIXEL as usize))
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/render/sfnt_slug_gpu.rs:242:18
+    |
+242 |             slug.chunks_exact(4).filter(|pixel| pixel[0] == 255).count() > 100,
+    |                  ^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<4>().0.iter()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/render/sfnt_slug_gpu.rs:246:18
+    |
+246 |             slug.chunks_exact(4)
+    |                  ^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<4>().0.iter()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/render/slug_reference_parity.rs:208:10
+    |
+208 |         .chunks_exact(BYTES_PER_PIXEL as usize)
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<{ BYTES_PER_PIXEL as usize }>().0.iter()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/render/slug_reference_parity.rs:209:16
+    |
+209 |         .zip(b.chunks_exact(BYTES_PER_PIXEL as usize))
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: consider using `as_chunks::<{ BYTES_PER_PIXEL as usize }>()` instead
+   --> crates/wgpu/src/render/slug_reference_parity.rs:209:16
+    |
+209 |         .zip(b.chunks_exact(BYTES_PER_PIXEL as usize))
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/render/slug_reference_parity.rs:241:10
+    |
+241 |         .chunks_exact(BYTES_PER_PIXEL as usize)
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<{ BYTES_PER_PIXEL as usize }>().0.iter()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: using `chunks_exact` with a constant chunk size
+   --> crates/wgpu/src/render/slug_reference_parity.rs:245:10
+    |
+245 |         .chunks_exact(BYTES_PER_PIXEL as usize)
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<{ BYTES_PER_PIXEL as usize }>().0.iter()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+
+error: could not compile `mikui-wgpu` (lib test) due to 22 previous errors

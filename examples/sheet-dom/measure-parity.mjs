@@ -18,10 +18,11 @@ export async function measureSheet({ send, evaluate, browser, browserErrors, ori
     assert(await evaluate(expression), label);
   };
   const key = async (key, shift = false) => {
-    const windowsVirtualKeyCode = {Tab:9, Escape:27, Enter:13}[key];
+    const windowsVirtualKeyCode = {Tab:9, Escape:27, Enter:13, ' ':32}[key];
     for (const type of ['keyDown','keyUp']) await send('Input.dispatchKeyEvent', {
-      type, key, code:key, modifiers:shift ? 8 : 0, windowsVirtualKeyCode,
+      type, key, code:key===' '?'Space':key, modifiers:shift ? 8 : 0, windowsVirtualKeyCode,
       ...(key === 'Enter' && type === 'keyDown' ? {text:'\r'} : {}),
+      ...(key === ' ' && type === 'keyDown' ? {text:' '} : {}),
     });
   };
   const active = () => evaluate(`(() => {
@@ -69,11 +70,15 @@ export async function measureSheet({ send, evaluate, browser, browserErrors, ori
       border:[side==='left'?r.x+r.width-1:r.x,png.height-40],
       focusRing:[c.x+c.width/2,c.y-3]};
     const pixels=Object.fromEntries(Object.entries(points).map(([k,p])=>[k,{x:p[0],y:p[1],rgba:sample(...p)}]));
-    const x=Math.max(0,Math.floor(c.x-8)), y=Math.max(0,Math.floor(c.y-8));
-    const crop=new PNG({width:Math.min(png.width-x,Math.ceil(c.width+16)),height:Math.min(png.height-y,Math.ceil(c.height+16))});
+    // Include the complete 4px focus ring and one extra pixel. A larger crop
+    // also includes the reference's form border at y=38 (host content).
+    const x=Math.max(0,Math.floor(c.x-5)), y=Math.max(0,Math.floor(c.y-5));
+    const crop=new PNG({width:Math.min(png.width-x,Math.ceil(c.width+10)),height:Math.min(png.height-y,Math.ceil(c.height+10))});
     PNG.bitblt(png,crop,x,y,crop.width,crop.height,0,0);
-    await writeFile(resolve(out,name+'-close.png'),PNG.sync.write(crop));
-    return {file:name+'.png',sha256:createHash('sha256').update(bytes).digest('hex'),pixels};
+    const cropBytes=PNG.sync.write(crop);
+    await writeFile(resolve(out,name+'-close.png'),cropBytes);
+    return {file:name+'.png',sha256:createHash('sha256').update(bytes).digest('hex'),pixels,
+      closeCrop:{file:name+'-close.png',sha256:createHash('sha256').update(cropBytes).digest('hex')}};
   };
 
   for (const [width,height] of [[800,600],[360,480]]) for (const theme of ['light','dark']) for (const side of ['right','left']) {
@@ -81,12 +86,12 @@ export async function measureSheet({ send, evaluate, browser, browserErrors, ori
     for (const pane of ['mikui','shadcn']) {
       const reference=pane==='shadcn';
       await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
-      await send('Page.navigate',{url:origin+(reference?'/reference?side='+side:'/?parity='+side)});
+      await send('Page.navigate',{url:origin+(reference?'/reference?side='+side:'/?presentation=responsive&parity='+side)});
       await waitFor(reference?`!!window.sheetReference && !!document.querySelector('#open-${side}')`:'!!window.recipe','pane mounted');
       await evaluate(`(async()=>{
         document.documentElement.classList.toggle('dark',${theme==='dark'});
-        if (!document.querySelector('link[href="/tokens.css"]')) {
-          const link=document.createElement('link');link.rel='stylesheet';link.href='/tokens.css';
+        if (!document.querySelector('link[data-sheet-tokens]')) {
+          const link=document.createElement('link');link.rel='stylesheet';link.href=window.sheetTokensURL || '/tokens.css';link.dataset.sheetTokens='';
           await new Promise((ok,fail)=>{link.onload=ok;link.onerror=fail;document.head.append(link);});
         }
         document.body.style.background='var(--background)';document.body.style.color='var(--foreground)';
@@ -115,21 +120,46 @@ export async function measureSheet({ send, evaluate, browser, browserErrors, ori
       assert(ax.some(n=>n.role?.value==='dialog' && n.name?.value===side+' settings'),'named modal');
       assert(!ax.some(n=>n.role?.value==='button' && n.name?.value==='Before'),'background excluded from AX');
       for(let n=0;await active()!=='Close' && n<3;n++) await key('Tab');
+      await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:side==='left'?width-20:20,y:height-40});
+      await delay(200);
       const focused=await snapshot(panel,close,reference);
       assert(focused.close.active && focused.close.focusVisible,'keyboard-focused Close');
-      const expectedWidth=reference?(width>=640?384:width*.75):320;
+      const expectedWidth=width>=640?Math.min(384,width*.75):width*.75;
       assert.equal(focused.panel.rect.width,expectedWidth,pane+' declared sizing');
       assert.equal(focused.panel.rect.height,height);
       assert.equal(focused.panel.rect.y,0);
       assert.equal(focused.panel.rect.x,side==='left'?0:width-expectedWidth,'physical edge');
       const name=`${pane}-${side}-${theme}-${width}`;
       const screenshot=await capture(name,focused);
+      // The new icon keeps the original native button's Enter/Space behavior.
+      const keyboardClose=[];
+      for (const activation of ['Enter',' ']) {
+        await key(activation);await waitFor('!('+open+')','keyboard Close dismisses');await delay(400);
+        assert.equal(await active(),side==='left'?'Left':'Right','keyboard Close restores opener');
+        keyboardClose.push({key:activation,restored:true});
+        await key('Enter');await waitFor(open,'keyboard Close reopens');await delay(650);
+        for(let n=0;await active()!=='Close' && n<3;n++) await key('Tab');
+      }
+      // Resize the same open instance through the breakpoint/cap, including
+      // fractional CSS widths. Focus and dismissal must use the live geometry.
+      const resized=[];
+      for (const next of [639,640,511,512,240,width]) {
+        await send('Emulation.setDeviceMetricsOverride',{width:next,height,deviceScaleFactor:1,mobile:false});
+        const w=next>=640?Math.min(384,next*.75):next*.75;
+        await waitFor(`Math.abs(document.querySelector('${panel}').getBoundingClientRect().width-${w})<.02`,'live responsive width');
+        const state=await snapshot(panel,close,reference);
+        assert(Math.abs(state.panel.rect.x-(side==='left'?0:next-w))<.02,'resized physical edge');
+        assert(state.close.active && state.close.focusVisible,'resize retains keyboard focus');
+        resized.push({width:next,panel:state.panel.rect,close:state.close.rect});
+      }
       const r=focused.panel.rect;
       await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:r.x+r.width/2,y:height-50});
       await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:r.x+r.width/2,y:height-50,deltaX:0,deltaY:400});
       await delay(300);
       const scrolled=await snapshot(panel,close,reference);
       if(!reference) assert(scrolled.panel.scrollTop>0,'Mikui scrolls within viewport');
+      else assert.equal(scrolled.panel.scrollTop,0,'reference preserves visible overflow');
+      assert.deepEqual(scrolled.documentScroll,{x:0,y:0},'panel wheel does not move document');
       await key('Escape');
       await waitFor('!('+open+')','Escape closes');
       await delay(400);
@@ -138,10 +168,27 @@ export async function measureSheet({ send, evaluate, browser, browserErrors, ori
       // Activate the actual Close control with trusted pointer input.
       await click(close);await waitFor('!('+open+')','Close dismisses');await delay(400);
       assert.equal(await active(),side==='left'?'Left':'Right','Close restores opener');
+      // Preserve and measure the native-dialog vs Radix body-scroll policy.
+      // A tall host is fixture setup; the scroll itself is trusted wheel input.
+      await evaluate(`document.body.style.minHeight='1600px';scrollTo(0,0)`);
+      const bodyBefore=await evaluate('document.body.style.overflow');
+      await key('Enter');await waitFor(open,'tall host reopens');await delay(650);
+      const outsideX=side==='left'?width-20:20;
+      await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:outsideX,y:height-40});
+      await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:outsideX,y:height-40,deltaX:0,deltaY:400});
+      await delay(300);
+      const bodyScroll=await evaluate(`({x:scrollX,y:scrollY,overflow:getComputedStyle(document.body).overflow,inlineOverflow:document.body.style.overflow})`);
+      if (!reference) {
+        assert.equal(bodyScroll.inlineOverflow,bodyBefore,'Mikui preserves host body overflow');
+        assert(bodyScroll.y>0,'Mikui preserves host body scrolling under the scrim');
+      } else assert.equal(bodyScroll.y,0,'Radix locks body scrolling');
+      await key('Escape');await waitFor('!('+open+')','tall host closes');await delay(400);
+      assert.equal(await active(),side==='left'?'Left':'Right','tall host restores opener');
+      assert.equal(await evaluate('document.body.style.overflow'),bodyBefore,'close restores body overflow');
       const events=await evaluate('events');
       assert(events.length && events.every(e=>e.trusted),'all observed input is trusted');
       assert(events.some(e=>e.key==='Tab'&&e.shift) && events.some(e=>e.key==='Escape') && events.some(e=>e.type==='click') && events.some(e=>e.type==='wheel'));
-      pair.panes[pane]={initial,forward,backward,focused,scrolled,screenshot,events,checks:'PASS'};
+      pair.panes[pane]={initial,forward,backward,focused,scrolled,screenshot,keyboardClose,resized,bodyScroll,events,checks:'PASS'};
     }
     assert.deepEqual(pair.panes.mikui.focused.labels,pair.panes.shadcn.focused.labels,'identical content labels');
     const m=pair.panes.mikui, s=pair.panes.shadcn;
@@ -149,6 +196,33 @@ export async function measureSheet({ send, evaluate, browser, browserErrors, ori
     pair.delta={panel:difference(m.focused.panel.rect,s.focused.panel.rect),close:difference(m.focused.close.rect,s.focused.close.rect),
       scrollTop:m.scrolled.panel.scrollTop-s.scrolled.panel.scrollTop,
       pixels:Object.fromEntries(['panel','scrim','border','focusRing'].map(k=>[k,m.screenshot.pixels[k].rgba.map((v,i)=>v-s.screenshot.pixels[k].rgba[i])]))};
+    for (const [part,delta] of Object.entries({panel:pair.delta.panel,close:pair.delta.close})) {
+      assert(Object.values(delta).every(v=>Math.abs(v)<.02),part+' paired geometry matches');
+    }
+    for (const sample of ['panel','scrim','border','focusRing']) {
+      assert(pair.delta.pixels[sample].every(v=>Math.abs(v)<=1),sample+' paired color matches');
+    }
+    const crops=await Promise.all([m,s].map(async pane=>PNG.sync.read(await readFile(resolve(out,pane.screenshot.closeCrop.file)))));
+    assert.equal(crops[0].width,crops[1].width,'Close crop width');
+    assert.equal(crops[0].height,crops[1].height,'Close crop height');
+    let maxCloseChannelDelta=0,changedClosePixels=0,changedOutsideRingCorners=0;
+    for(let i=0;i<crops[0].data.length;i+=4) {
+      let changed=false,pixelDelta=0;
+      for(let channel=0;channel<4;channel++) {
+        const delta=Math.abs(crops[0].data[i+channel]-crops[1].data[i+channel]);
+        maxCloseChannelDelta=Math.max(maxCloseChannelDelta,delta);pixelDelta=Math.max(pixelDelta,delta);changed ||= delta>0;
+      }
+      if(changed) changedClosePixels++;
+      const x=(i/4)%crops[0].width,y=Math.floor(i/4/crops[0].width);
+      const corner=(x<5 || x>=crops[0].width-5) && (y<5 || y>=crops[0].height-5);
+      if(pixelDelta>1 && !corner) changedOutsideRingCorners++;
+    }
+    pair.delta.closeCrop={maxChannelDelta:maxCloseChannelDelta,changedPixels:changedClosePixels,changedOutsideRingCorners};
+    // At 360px the native top-layer vs reference compositor differs at 2–5
+    // antialiased outer-ring corner pixels (maximum measured channel delta 9).
+    // Keep that small allowance separate from glyph/straight-edge paint.
+    assert(maxCloseChannelDelta<=10 && changedClosePixels<=8 && changedOutsideRingCorners===0,
+      'keyboard-focused Close crop matches within bounded ring-corner antialiasing');
     cases.push(pair);
     await writeFile(resolve(out,'report.json'),JSON.stringify({browser,checks:'RUNNING',cases},null,2)+'\n');
     console.log(`PASS ${side} ${theme} ${width}x${height}: width delta ${pair.delta.panel.width}px; scroll delta ${pair.delta.scrollTop}px`);
@@ -156,7 +230,9 @@ export async function measureSheet({ send, evaluate, browser, browserErrors, ori
   assert.deepEqual(browserErrors,[],'no browser exceptions or error logs');
   const sources=JSON.parse(await readFile(resolve(root,'examples/sheet-dom/reference/sources.json'),'utf8'));
   const artifacts={};
-  for(const file of ['target/sheet-dom-pkg/sheet_dom_bg.wasm','target/sheet-reference/reference.js','target/sheet-reference/reference.css','target/sheet-reference/tokens.css']) {
+  for(const file of ['target/sheet-dom-pkg/sheet_dom_bg.wasm','target/sheet-reference/reference.js','target/sheet-reference/reference.css','target/sheet-reference/tokens.css',
+    'examples/sheet-dom/index.html','examples/sheet-dom/src/lib.rs','crates/web/src/sheet.rs',
+    'examples/sheet-dom/check.mjs','examples/sheet-dom/measure-parity.mjs','examples/sheet-dom/inline-resources.mjs']) {
     artifacts[file]=createHash('sha256').update(await readFile(resolve(root,file))).digest('hex');
   }
   await writeFile(resolve(out,'report.json'),JSON.stringify({browser,checks:'PASS',sources,artifacts,cases},null,2)+'\n');

@@ -6,6 +6,26 @@ body { font:16px system-ui; margin:24px; }
 button,input { padding:8px; margin:4px; }
 :focus-visible { outline:3px solid #1559c0; outline-offset:2px; }
 dialog h2 { margin-top:16px; }
+/* Optional horizontal host presentation; WebSheet's public defaults stay fixed. */
+.mikui-sheet.sheet-responsive { border-width:0 !important; }
+.mikui-sheet.sheet-responsive[data-side=right] { border-left-width:1px !important; }
+.mikui-sheet.sheet-responsive[data-side=left] { border-right-width:1px !important; }
+.mikui-sheet.sheet-responsive > [data-sheet-close] {
+  position:absolute; top:16px; right:16px; box-sizing:border-box;
+  display:block; width:16px; height:16px; padding:0; margin:0;
+  appearance:none; border:0; border-radius:2px; background:transparent;
+  color:inherit; opacity:.7;
+}
+.mikui-sheet.sheet-responsive > [data-sheet-close]:hover { opacity:1; }
+.mikui-sheet.sheet-responsive > [data-sheet-close] svg { display:block; }
+.mikui-sheet.sheet-responsive > [data-sheet-close]:focus-visible {
+  outline:2px solid transparent; outline-offset:2px;
+  box-shadow:0 0 0 2px var(--background,white),0 0 0 4px var(--ring,#a1a1a1);
+}
+.sheet-close-label {
+  position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+  overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;
+}
 </style>
 <h1>Sheet settings</h1><p>Open any edge. Tab stays in the Sheet. Escape, Close or an outside press dismisses it.</p>
 <button id="before">Before</button>

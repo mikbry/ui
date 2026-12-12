@@ -409,6 +409,15 @@ impl WebSheet {
     pub fn close(&self) {
         self.projection.borrow_mut().close();
     }
+    /// Update the requested panel thickness using [`Sheet::extent`]'s
+    /// validation and viewport clamping. Hosts can implement responsive
+    /// recipes without changing the fixed 320-unit default or modal policy.
+    /// Open geometry and outside-press bounds are refreshed together.
+    pub fn set_extent(&self, extent: f32) -> Result<(), JsValue> {
+        let mut p = self.projection.borrow_mut();
+        p.model = std::mem::take(&mut p.model).extent(extent);
+        p.layout()
+    }
     pub fn set_trigger_disabled(&self, disabled: bool) {
         let mut p = self.projection.borrow_mut();
         p.model.set_trigger_disabled(disabled);

@@ -1,14 +1,17 @@
 // Dedicated actual Chrome fixture for #583. Node 22+, no npm dependencies.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { basename, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const target = resolve(root, 'target/sheet-dom-browser');
+const responsive = process.argv.includes('--responsive');
+const target = resolve(root, responsive ? 'target/sheet-dom-responsive' : 'target/sheet-dom-browser');
 const parity = process.argv.includes('--parity');
+const inlineResources = process.argv.includes('--inline-resources');
 await mkdir(target, { recursive: true });
 await readFile(resolve(root, 'target/sheet-dom-pkg/sheet_dom_bg.wasm'));
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
@@ -39,12 +42,18 @@ async function run() {
   const browserErrors = [];
   const pending = new Map();
   let nextId = 0;
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
-    const id = ++nextId;
-    const timer = setTimeout(() => { pending.delete(id); reject(Error(`${method} timed out`)); }, 10000);
-    pending.set(id, { resolve, reject, timer });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
+  const send = async (method, params = {}) => {
+    if (inlineResources && method === 'Page.navigate') {
+      const { inlineNavigation } = await import('./inline-resources.mjs');
+      params={...params,url:await inlineNavigation(root,params.url)};
+    }
+    return new Promise((resolve, reject) => {
+      const id = ++nextId;
+      const timer = setTimeout(() => { pending.delete(id); reject(Error(`${method} timed out`)); }, 10000);
+      pending.set(id, { resolve, reject, timer });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  };
   const evaluate = async expression => {
     const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise:true });
     assert(!exceptionDetails, JSON.stringify(exceptionDetails));
@@ -82,6 +91,9 @@ async function run() {
       if (message.error) call.reject(Error(JSON.stringify(message.error))); else call.resolve(message.result);
     });
     const browser = await send('Browser.getVersion');
+    if (isAbsolute(chrome)) browser.binary={name:basename(chrome),sha256:createHash('sha256').update(await readFile(chrome)).digest('hex')};
+    browser.delivery=inlineResources?'inlined fixture resources (data URL)':'loopback HTTP';
+    browser.launchFlags=['--headless=new','--disable-gpu',...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean)];
     await send('Page.enable');
     await send('Runtime.enable');
     if (parity) {
@@ -89,7 +101,7 @@ async function run() {
       await measureSheet({ send, evaluate, browser, browserErrors, origin, root });
       return;
     }
-    await send('Page.navigate', { url: origin });
+    await send('Page.navigate', { url: origin + (responsive ? '/?presentation=responsive' : '') });
     const deadlineReady = Date.now() + 30000;
     while (!await evaluate('!!window.recipe') && Date.now() < deadlineReady) await delay(50);
     assert(await evaluate('!!window.recipe'), 'WASM recipe mounted');
@@ -121,7 +133,7 @@ async function run() {
       assert(await evaluate(`recipe.is_open(${index})`), side+' trigger opens Rust model');
       assert(await active(closeButton(side)), 'initial focus belongs to Close');
       const r=await bounds(dialog(side));
-      const expected={right:{x:480,y:0,w:320,h:600},left:{x:0,y:0,w:320,h:600},top:{x:0,y:0,w:800,h:280},bottom:{x:0,y:320,w:800,h:280}}[side];
+      const expected={right:{x:responsive?416:480,y:0,w:responsive?384:320,h:600},left:{x:0,y:0,w:responsive?384:320,h:600},top:{x:0,y:0,w:800,h:280},bottom:{x:0,y:320,w:800,h:280}}[side];
       for (const key of ['x','y','w','h']) assert(Math.abs(r[key]-expected[key])<1, side+' '+key);
       edges.push({side,...r});
       await key('Tab'); assert(await active('#'+side+'-input'));
@@ -235,7 +247,8 @@ async function run() {
     await send('Emulation.setDeviceMetricsOverride',{width:240,height:180,deviceScaleFactor:1,mobile:false});
     await delay(50); const small=await bounds(dialog('right'));
     const smallViewport=await evaluate('({w:document.documentElement.clientWidth,h:document.documentElement.clientHeight})');
-    assert(small.x===0 && small.y===0 && small.w===smallViewport.w && small.h===smallViewport.h, 'small viewport clamps to layout area excluding root scrollbars');
+    const smallWidth=responsive?smallViewport.w*.75:smallViewport.w;
+    assert(Math.abs(small.x-(smallViewport.w-smallWidth))<.02 && small.y===0 && Math.abs(small.w-smallWidth)<.02 && small.h===smallViewport.h, 'small viewport fits layout area excluding root scrollbars');
     assert(await evaluate(`document.querySelector('dialog[data-side=right]').scrollHeight > 180`), 'overflow stays scrollable');
     await key('Escape');
     await send('Emulation.setDeviceMetricsOverride',{width:800,height:600,deviceScaleFactor:1,mobile:false});
@@ -255,13 +268,19 @@ async function run() {
     assert(!await evaluate(`retained.some(e=>e.open)`), 'retained trigger has no stale listener');
     assert.equal(await evaluate(`document.querySelector('#open-left').getAttribute('aria-controls')`),null,'drop removes owned ARIA reference');
     assert.equal(await evaluate(`document.querySelectorAll('style').length`),1,'owner styles cleaned');
+    await send('Emulation.setDeviceMetricsOverride',{width:360,height:480,deviceScaleFactor:1,mobile:false});
+    await delay(50);
+    assert(!await evaluate(`retained.some(e=>e.open)`), 'resize after drop has no stale owner');
     const inputs=await evaluate('window.inputEvents');
     assert(inputs.some(e=>e.click && e.trusted),'trusted pointer');
     assert(inputs.some(e=>e.key==='Escape' && e.trusted),'trusted Escape');
     assert.deepEqual(browserErrors,[],'no browser exceptions or Rust errors');
     assert(inputs.filter(e=>e.key==='Tab').every(e=>e.trusted), 'every Tab is trusted');
-    await writeFile(resolve(target,'report.json'),JSON.stringify({browser:browser.product,checks:'PASS',edges,nativeOrder,sheetOrder,inputEvents:inputs},null,2));
+    await writeFile(resolve(target,'report.json'),JSON.stringify({browser,presentation:responsive?'responsive':'fixed',checks:'PASS',edges,nativeOrder,sheetOrder,inputEvents:inputs},null,2));
     console.log('PASS: Sheet four edges, named modal AX, trusted keyboard/pointer, focus ownership/wrap/restore, outside press, disabled/absent/removed trigger, resize/scroll, reopen and teardown');
+  } catch (error) {
+    await writeFile(resolve(target,'chrome-error.log'), stderr.replaceAll(root,'<workspace>').replaceAll(process.env.HOME || '\0','<user>'));
+    throw error;
   } finally {
     for (const call of pending.values()) { clearTimeout(call.timer); call.reject(Error('CDP closed')); }
     if (child?.pid && child.exitCode === null && child.signalCode === null) {

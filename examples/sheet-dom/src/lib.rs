@@ -4,10 +4,37 @@ use mikui_web::sheet::WebSheet;
 use std::cell::RefCell;
 use wasm_bindgen::{prelude::*, JsCast};
 thread_local! { static OWNERS: RefCell<Vec<WebSheet>> = const { RefCell::new(Vec::new()) }; }
+thread_local! { static RESIZE: RefCell<Option<Closure<dyn FnMut()>>> = const { RefCell::new(None) }; }
+
+fn responsive_extent(document: &web_sys::Document) -> f32 {
+    let width = document.document_element().unwrap().client_width() as f32;
+    // Pinned horizontal Sheet: w-3/4, sm:max-w-sm (640px / 384px).
+    // Use the layout viewport so a host scrollbar never pushes the panel out.
+    let extent = width * 0.75;
+    if web_sys::window()
+        .unwrap()
+        .inner_width()
+        .unwrap()
+        .as_f64()
+        .unwrap()
+        >= 640.0
+    {
+        extent.min(384.0)
+    } else {
+        extent
+    }
+}
 
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
     let document = web_sys::window().unwrap().document().unwrap();
+    let responsive = web_sys::window()
+        .unwrap()
+        .location()
+        .search()?
+        .trim_start_matches('?')
+        .split('&')
+        .any(|part| part == "presentation=responsive");
     let mut owners = Vec::new();
     for (id, side, extent, trigger_id) in [
         ("right", Side::Right, 320.0, Some("open-right")),
@@ -52,9 +79,33 @@ pub fn start() -> Result<(), JsValue> {
             trigger,
         )?;
         owner.element().set_attribute("data-side", id)?;
+        if responsive && matches!(id, "right" | "left") {
+            owner.set_extent(responsive_extent(&document))?;
+            let dialog = owner.element();
+            dialog.class_list().add_1("sheet-responsive")?;
+            let close = dialog.query_selector("[data-sheet-close]")?.unwrap();
+            // Retain the owned native button, listener, name and DOM order.
+            close.set_inner_html(r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg><span class="sheet-close-label">Close</span>"#);
+        }
         owners.push(owner);
     }
     OWNERS.with(|o| *o.borrow_mut() = owners);
+    if responsive {
+        let resize = Closure::wrap(Box::new(move || {
+            let extent = responsive_extent(&document);
+            OWNERS.with(|o| {
+                for owner in o.borrow().iter().take(2) {
+                    if let Err(error) = owner.set_extent(extent) {
+                        web_sys::console::error_1(&error);
+                    }
+                }
+            });
+        }) as Box<dyn FnMut()>);
+        web_sys::window()
+            .unwrap()
+            .add_event_listener_with_callback("resize", resize.as_ref().unchecked_ref())?;
+        RESIZE.with(|r| *r.borrow_mut() = Some(resize));
+    }
     Ok(())
 }
 #[wasm_bindgen]
@@ -75,5 +126,12 @@ pub fn disable(index: usize, disabled: bool) {
 }
 #[wasm_bindgen]
 pub fn unmount() {
+    RESIZE.with(|r| {
+        if let Some(resize) = r.borrow_mut().take() {
+            let _ = web_sys::window()
+                .unwrap()
+                .remove_event_listener_with_callback("resize", resize.as_ref().unchecked_ref());
+        }
+    });
     OWNERS.with(|o| o.borrow_mut().clear());
 }
