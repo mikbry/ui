@@ -1824,15 +1824,37 @@ fn render_command_query(
 /// clone of the trigger element, not the content one, for the same
 /// "don't hold a long-lived reference across tree rebuilds" reason
 /// every other `sync_*` helper in this file follows.
+/// Toggles `content_element`'s own `"hidden"` class token off/on, in
+/// addition to its inline `display` — review (#672 round 4, same-class
+/// self-review across every `sync_*_visibility` helper in this module):
+/// each of these used to touch only the inline style, leaving the
+/// content element's `class` attribute exactly as `render_node` first
+/// mounted it (`"hidden"` whenever the tree started closed). On a page
+/// whose own CSS defines a `.hidden { display: none }` rule — which
+/// Tailwind content-scanning naturally generates the moment `"hidden"`
+/// appears as a literal anywhere under `crates/web/src/**/*.rs`, as
+/// `examples/web-showcase/tailwind.config.js`'s own safelist already
+/// does — clearing just the inline `display` on open leaves that class
+/// rule in sole control of the element's computed `display`, and it
+/// wins (no inline override left to beat it), so the content never
+/// actually becomes visible again. Keeping the inline `display` too
+/// (not replacing it with the class toggle) keeps every stylesheet-less
+/// test in this crate passing exactly as before.
+fn set_content_display(content_element: &Element, open: bool) {
+    if let Some(html_element) = content_element.dyn_ref::<web_sys::HtmlElement>() {
+        let _ = html_element
+            .style()
+            .set_property("display", if open { "" } else { "none" });
+    }
+    let _ = content_element.class_list().toggle_with_force("hidden", !open);
+}
+
 fn sync_context_menu_visibility(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
     let is_open = mikui_core::components::is_context_menu_open(tree, trigger_id);
     let _ = trigger_element.set_attribute("aria-expanded", if is_open { "true" } else { "false" });
     if let Some(content_element) = trigger_element.next_element_sibling() {
+        set_content_display(&content_element, is_open);
         if let Ok(content_element) = content_element.dyn_into::<web_sys::HtmlElement>() {
-            let _ = content_element
-                .style()
-                .set_property("display", if is_open { "" } else { "none" });
-
             let Some(wrapper_id) = tree.get(trigger_id).and_then(|n| n.parent) else {
                 return;
             };
@@ -2341,11 +2363,7 @@ fn sync_alert_dialog_visibility(tree: &AppTree, trigger_id: NodeId, trigger_elem
     let is_open = mikui_core::components::alert_dialog::is_alert_dialog_open(tree, trigger_id);
     let _ = trigger_element.set_attribute("aria-expanded", if is_open { "true" } else { "false" });
     if let Some(content_element) = trigger_element.next_element_sibling() {
-        if let Ok(content_element) = content_element.dyn_into::<web_sys::HtmlElement>() {
-            let _ = content_element
-                .style()
-                .set_property("display", if is_open { "" } else { "none" });
-        }
+        set_content_display(&content_element, is_open);
     }
 }
 
@@ -2747,11 +2765,7 @@ fn render_alert_dialog_trigger(
 fn sync_hover_card_visibility(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
     let is_open = mikui_core::components::is_hover_card_open(tree, trigger_id);
     if let Some(content_element) = trigger_element.next_element_sibling() {
-        if let Ok(content_element) = content_element.dyn_into::<web_sys::HtmlElement>() {
-            let _ = content_element
-                .style()
-                .set_property("display", if is_open { "" } else { "none" });
-        }
+        set_content_display(&content_element, is_open);
     }
 }
 
@@ -3019,11 +3033,7 @@ fn sync_disclosure_group(tree: &AppTree, trigger_id: NodeId, trigger_element: &E
         let Some(dom_content) = dom_children.item((index + 1) as u32) else {
             continue;
         };
-        if let Ok(dom_content) = dom_content.dyn_into::<web_sys::HtmlElement>() {
-            let _ = dom_content
-                .style()
-                .set_property("display", if open { "" } else { "none" });
-        }
+        set_content_display(&dom_content, open);
     }
 }
 

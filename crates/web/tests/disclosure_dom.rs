@@ -242,3 +242,56 @@ fn two_collapsibles_on_the_same_page_get_distinct_content_ids() {
         "two Collapsibles on the same page must not collide on the same id"
     );
 }
+
+/// Injects a `.hidden { display: none }` rule into `<head>` — exactly
+/// what Tailwind content-scanning generates the moment `"hidden"`
+/// appears as a literal under `crates/web/src/**/*.rs`, as
+/// `examples/web-showcase/tailwind.config.js`'s own safelist already
+/// does. Every other test in this file mounts with no stylesheet at
+/// all, so none of them could ever catch a sync function that cleared
+/// only the inline `display` and left the stale `"hidden"` class behind
+/// — see `set_content_display`'s own doc.
+fn inject_hidden_display_none_rule(document: &web_sys::Document) -> web_sys::Element {
+    let style = document.create_element("style").expect("create style");
+    style.set_text_content(Some(".hidden { display: none; }"));
+    document
+        .head()
+        .expect("document head")
+        .append_child(&style)
+        .expect("append style");
+    style
+}
+
+#[wasm_bindgen_test]
+fn opening_still_shows_the_content_even_when_a_hidden_class_rule_is_loaded() {
+    let style = inject_hidden_display_none_rule(&document());
+    let (wrapper, _tree) = mount(
+        CoreMikui::new().child(
+            Collapsible::new("Section")
+                .open(false)
+                .child(Text::new("content")),
+        ),
+    );
+    let trigger = &disclosure_triggers(&wrapper)[0];
+    let content = trigger.next_element_sibling().expect("content sibling");
+
+    assert_eq!(computed_display(&content), "none", "closed by default");
+
+    dispatch_click(trigger);
+
+    assert_ne!(
+        computed_display(&content),
+        "none",
+        "a real `.hidden {{ display: none }}` rule must not keep the \
+         content hidden after opening — clearing only the inline \
+         `display` and leaving the stale `hidden` class on the element \
+         would leave this rule in sole control, and it would win"
+    );
+    assert!(
+        !content.class_list().contains("hidden"),
+        "the hidden class token itself must be removed on open, not \
+         just overridden inline"
+    );
+
+    style.remove();
+}

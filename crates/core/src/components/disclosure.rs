@@ -124,27 +124,43 @@ pub(crate) fn next_open(current: &[bool], multiple: bool, index: usize) -> Vec<b
     (0..current.len()).map(|i| headless.is_open(i)).collect()
 }
 
+/// The layout-axis-only subset of `class` — `flex`/`flex-col`/`flex-row`/
+/// `flex-wrap`/`gap-*`/`space-x-*`/`space-y-*`/`items-*` and their
+/// `sm:`/`md:` variants — deliberately never padding, margin, background
+/// or `hidden` itself. Used by [`push_disclosure_trigger`] to carry
+/// `wrapper_id`'s own gap/direction onto its content `View`: before round
+/// 4, every content child lowered directly as the wrapper's own flex
+/// child, so a wrapper-level `gap-*`/`flex-col` applied uniformly across
+/// `[trigger, child_1, child_2, …]`; now that the content `View` sits one
+/// level deeper, it needs the *same* tokens on itself to reproduce that
+/// exact spacing between its own children — never the author's whole
+/// class, which would also duplicate padding/margin/background onto a
+/// second box.
+fn layout_axis_tokens(class: &str) -> String {
+    class
+        .split_whitespace()
+        .filter(|token| {
+            let bare = token
+                .strip_prefix("sm:")
+                .or_else(|| token.strip_prefix("md:"))
+                .unwrap_or(token);
+            bare == "flex"
+                || bare == "flex-col"
+                || bare == "flex-row"
+                || bare == "flex-wrap"
+                || bare.starts_with("gap-")
+                || bare.starts_with("space-x-")
+                || bare.starts_with("space-y-")
+                || bare.starts_with("items-")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Push one trigger + its (always-present) content `View` under
 /// `wrapper_id` — the one shape [`super::Collapsible`] and each
 /// [`super::AccordionItem`] both lower to. Returns `(trigger_id,
 /// content_id)`.
-///
-/// Known layout limitation: the content `View` pushed here always starts
-/// with an empty/`"hidden"` class of its own — it does *not* inherit
-/// `wrapper_id`'s own gap/direction. Before round 4, every content child
-/// lowered directly as `wrapper_id`'s own flex child, so a wrapper-level
-/// `gap-*`/`flex-col` applied uniformly across `[trigger, child_1,
-/// child_2, …]`. Now that gap only applies once, between the trigger and
-/// this one content `View`; any gap *between* multiple content children
-/// is this `View`'s own (currently unset, so zero) rather than the
-/// wrapper's. Every current caller ([`super::Collapsible::child`]/
-/// [`super::AccordionItem::child`] in `examples/shadcn-parity`) passes
-/// exactly one content child, so this never shows up in practice today —
-/// flagged here rather than fixed, since fixing it means plumbing
-/// layout-only `ResolvedStyle` fields (not the author's whole class
-/// string, which would also duplicate padding/margin/background) from
-/// `wrapper_id` onto this `View`, a change to `AppTree`'s own `push_view`
-/// surface, not a one-line fix.
 pub(crate) fn push_disclosure_trigger(
     tree: &mut AppTree,
     wrapper_id: NodeId,
@@ -163,8 +179,17 @@ pub(crate) fn push_disclosure_trigger(
     });
     let trigger_id = tree.push_custom(wrapper_id, "disclosure_trigger", props, "disclosure-trigger")?;
 
-    let content_class = if open { "" } else { "hidden" };
-    let content_style = StyleClass::from_str(content_class.to_string());
+    let layout_tokens = tree
+        .get(wrapper_id)
+        .map(|n| layout_axis_tokens(n.class.raw()))
+        .unwrap_or_default();
+    let content_class = match (layout_tokens.is_empty(), open) {
+        (true, true) => String::new(),
+        (true, false) => "hidden".to_string(),
+        (false, true) => layout_tokens,
+        (false, false) => format!("{layout_tokens} hidden"),
+    };
+    let content_style = StyleClass::from_str(content_class);
     let _ = content_style.parse()?;
     let content_id = tree.push_view_unchecked(wrapper_id, content_style);
 
@@ -187,6 +212,23 @@ pub fn is_disclosure_open(tree: &AppTree, id: NodeId) -> bool {
 pub fn disclosure_label(label: &str, open: bool) -> String {
     let glyph = if open { "v" } else { ">" };
     format!("{glyph} {label}")
+}
+
+/// Toggles `content_id`'s own `"hidden"` token on/off while preserving
+/// every other token already on its class (review, same-class self-
+/// review: an earlier version of this function overwrote the whole
+/// class with `""`/`"hidden"`, which would silently wipe the
+/// [`layout_axis_tokens`] [`push_disclosure_trigger`] seeds it with on
+/// the very first toggle).
+fn set_disclosure_content_open(tree: &mut AppTree, content_id: NodeId, open: bool) {
+    let Some(current) = tree.get(content_id).map(|n| n.class.raw().to_string()) else {
+        return;
+    };
+    let mut tokens: Vec<&str> = current.split_whitespace().filter(|&t| t != "hidden").collect();
+    if !open {
+        tokens.push("hidden");
+    }
+    let _ = tree.set_class(content_id, &tokens.join(" "));
 }
 
 /// Native/console/canvas/web entry point for every disclosure trigger
@@ -221,7 +263,7 @@ pub fn toggle_disclosure(tree: &mut AppTree, id: NodeId) -> Option<Option<Action
         if next[i] != current[i] {
             write_disclosure_open(tree, sid, next[i]);
             if let Some(content_id) = content_id_of(tree, sid) {
-                let _ = tree.set_class(content_id, if next[i] { "" } else { "hidden" });
+                set_disclosure_content_open(tree, content_id, next[i]);
             }
         }
     }
@@ -361,5 +403,45 @@ mod tests {
             next_open(&[true, false], true, 1),
             vec![true, true]
         );
+    }
+
+    /// Regression for the layout-parity self-review finding: before
+    /// round 4, `.class("flex flex-col gap-2").child(a).child(b)` lowered
+    /// `a`/`b` as the wrapper's own direct flex children, so the
+    /// wrapper's own `gap-2` applied between them. The content `View`
+    /// this round introduces must carry that same `gap`/`flex_column`
+    /// onto itself, and keep carrying it across every open/close toggle
+    /// (`set_disclosure_content_open` must never clobber it the way an
+    /// earlier version of this function, which overwrote the whole class
+    /// with `""`/`"hidden"`, would have).
+    #[test]
+    fn content_view_inherits_the_wrappers_own_gap_and_direction_and_keeps_it_across_toggles() {
+        let mut app = Mikui::new().child(
+            Collapsible::new("Section")
+                .open(true)
+                .class("flex flex-col gap-2")
+                .child(Text::new("a"))
+                .child(Text::new("b")),
+        );
+        let wrapper = wrapper_id(&app);
+        let trigger = trigger_id(&app, wrapper, 0);
+        let content = content_id_of(app.tree(), trigger).unwrap();
+
+        let assert_layout_preserved = |app: &Mikui| {
+            let content_node = app.tree().get(content).unwrap();
+            assert_eq!(content_node.resolved.gap, Some(2));
+            assert!(content_node.resolved.flex_column);
+        };
+        assert_layout_preserved(&app);
+
+        toggle_disclosure(app.tree_mut(), trigger);
+        assert!(!is_disclosure_open(app.tree(), trigger));
+        assert!(app.tree().get(content).unwrap().resolved.hidden);
+        assert_layout_preserved(&app);
+
+        toggle_disclosure(app.tree_mut(), trigger);
+        assert!(is_disclosure_open(app.tree(), trigger));
+        assert!(!app.tree().get(content).unwrap().resolved.hidden);
+        assert_layout_preserved(&app);
     }
 }
