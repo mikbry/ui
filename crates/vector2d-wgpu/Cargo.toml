@@ -10,5 +10,6 @@ description = "Native WGPU adapter for mikui-vector2d Slug glyph blobs: GPU buff
 
 [dependencies]
 mikui-vector2d = { path = "../vector2d" }
+mikui-vector2d-svg = { path = "../vector2d-svg" }
 wgpu = { workspace = true }
 bytemuck = { workspace = true }
