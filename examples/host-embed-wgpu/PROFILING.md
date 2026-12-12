@@ -43,18 +43,20 @@ frames 1–60 for each case.
 | `cpu_render_ms` | Encoder creation, clear, HUD preparation and encoding, encoder finish and render submission. |
 | `gpu_hud_ms` | Direct HUD pass duration, using the two Metal-backed wgpu timestamp writes. Multiply the raw end-minus-begin tick count by the header's period in ns and divide by 1,000,000. The test requires ordered, advancing ticks. |
 | `triangle_vertex_bytes` | Triangle-lane vertex buffer allocations for the frame. The same buffers are initialized with freshly packed vertex payload each frame. |
+| `shadow_vertex_bytes` | Actual analytic shadow vertex buffer sizes, freshly allocated per frame. Includes glass-panel shadows; no blur resources. |
 | `slug_draw_buffer_bytes` | Transient Slug draw buffer allocation. |
 | `slug_geometry_upload_bytes` | Curve, band and index payload written for Slug geometry this frame. |
 | `slug_geometry_resident_bytes` | Allocated capacity of the Slug arenas referenced by the frame. |
 | `slug_cache_allocated_bytes`, `slug_cache_used_bytes` | Active Slug cache allocation and used payload, for comparison with the referenced arenas. |
-| `ui_gpu_mem_bytes` | Sum of triangle-lane buffers, transient Slug draw buffers, and referenced Slug arena capacity. Use the maximum across the cold and warm rows as the measured frame-accounted ceiling. |
+| `ui_gpu_mem_bytes` | Sum of triangle-lane buffers, analytic shadow vertex buffers, transient Slug draw buffers, and referenced Slug arena capacity. Use the maximum across the cold and warm rows as the measured frame-accounted ceiling. |
 
 The GPU readback uses a separate submission after the render submission
 completes. Polling, query resolution and readback occur outside the recorded CPU
 intervals. Each offscreen row pairs same-frame CPU, memory and GPU samples.
 `cpu_acquire_ms=0` represents the absence of a drawable acquisition and
 `host_gpu_mem_bytes` covers the offscreen color target. The UI allocation
-estimate covers the buffers listed above. Device-wide residency, pipeline and
+estimate covers the buffers listed above. Image vertices/textures, clip-mask
+storage buffers, disabled-layer resources, device-wide residency, pipeline and
 driver allocations, and overlapping resources from multiple in-flight frames
 require a separate capture.
 
@@ -106,14 +108,59 @@ cold UI CPU sample and both warm p95s exceeded 1 ms.
 | Pause + tooltip | 570,928 | 92,400 | 19,776 | 458,752 | 95,592 / 0 |
 | Quit confirm | 574,384 | 92,928 | 22,704 | 458,752 | 100,008 / 0 |
 
+These historical totals predate shadow vertex accounting and omit those
+allocations; they must not be treated as complete UI memory ceilings.
 Allocation totals stayed constant within each scene across all three runs.
 The host color target added 8,294,400 bytes outside UI accounting. Fresh
 triangle buffers and transient Slug draw buffers were still present every warm
 frame.
 
+## Shadow accounting follow-up
+
+The triangle counter is incremented only by `make_triangles`. Analytic shadow
+draws instead call `shadow_vertex_buffer`, creating a separate VERTEX buffer
+that was absent from `FrameStats::new`'s sum. A shadow-only scene therefore
+reported zero triangle/Slug bytes despite allocating and drawing geometry.
+The renderer now sums actual `LaneDraw::Shadow` buffer sizes after preparation,
+and the host includes that separate counter in `ui_gpu_mem_bytes`. This does
+not alter draw preparation, backdrop processing, geometry or fonts.
+
+The source-derived payload is 17 `f32` components per `ShadowVertex` (68 bytes),
+six vertices per shadow: 408 bytes per shadow. Two adjacent shadows batch into
+one 816-byte buffer. This is allocation accounting, not device residency or
+an upload/reuse claim. Warm frames still recreate these buffers. The dedicated
+test module checks the CPU payload and, in the GPU lane, compares the real
+buffer helper's `Buffer::size()` with the renderer counter on cold/warm frames,
+checks a drawn pixel, sums two draw buffers separated by a clip boundary,
+and verifies reset on an empty scene. It uses plain
+shadows, independently of the HUD/parity fixtures.
+
+```sh
+cargo test --locked -p mikui-wgpu shadow_vertex_payload -- --nocapture
+cargo test --locked -p mikui-wgpu --features gpu-tests \
+  shadow_vertex_accounting -- --nocapture --test-threads=1
+cargo test --locked -p mikui-wgpu --no-default-features --features gpu-tests \
+  shadow_vertex_accounting -- --nocapture --test-threads=1
+```
+
+The GPU proof selects Metal on macOS and Vulkan elsewhere; missing adapters
+fail the test. Rerun the release HUD command above to obtain corrected totals
+for both complete HUD scenes. No corrected hardware totals are inferred from
+the historical capture.
+
+On 2026-12-12 the focused CPU and Metal tests passed. The two-shadow scene
+reported 816 shadow vertex bytes and zero triangle bytes on both cold and
+warm frames. An empty frame reset the counter. This measures the offscreen
+buffer allocation for the probe, while the historical HUD timing table
+above predates shadow-buffer accounting.
+
+Full workspace tests, build, strict Clippy and rustdoc passed with the
+backend-specific showcases validated separately and the macOS Python
+exclusion used by CI. Representative Windows and windowed tests remain open.
+
 ## Acceptance still pending
 
-The macOS console session was locked. The offscreen fixture exercises the HUD
+The macOS console session for #694's capture was locked. The offscreen fixture exercises the HUD
 render pass on a texture, with a clear pass in place of the host cube. Surface
 acquisition, presentation and compositor behavior require a window capture.
 Representative 8 GB hardware and Windows measurements remain pending.
