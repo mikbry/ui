@@ -15685,12 +15685,17 @@ mod tests {
              not even by the walker's usual fixed inter-sibling gap"
         );
 
-        let badge_quad_pos = overlay_out
+        let badge_chrome_pos = overlay_out
             .scene
             .primitives
             .iter()
-            .position(|p| matches!(p, Primitive::Quad(_)))
-            .expect("badge paints a quad");
+            .position(|p| match p {
+                Primitive::Quad(_) => true,
+                #[cfg(feature = "slug")]
+                Primitive::VectorPath(_) => true,
+                _ => false,
+            })
+            .expect("badge paints chrome");
         let anchor_text_pos = overlay_out
             .scene
             .primitives
@@ -15698,7 +15703,7 @@ mod tests {
             .position(|p| matches!(p, Primitive::Text(t) if t.content == "Anchor"))
             .expect("anchor text");
         assert!(
-            anchor_text_pos < badge_quad_pos,
+            anchor_text_pos < badge_chrome_pos,
             "the badge must paint after (on top of) its anchor in paint order"
         );
         assert!(
