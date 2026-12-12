@@ -1001,6 +1001,16 @@ impl WgpuApp {
         &self.scene
     }
 
+    /// Hit regions from the same retained update as [`Self::scene`].
+    /// Embedding hosts pass these to [`crate::input_router::InputRouter`]
+    /// after [`Self::update_frame`], using viewport-local physical cursor
+    /// coordinates and the combined host DPI × [`Self::ui_scale`].
+    /// This is a borrowed snapshot, replaced on the next successful rebuild.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn hit_test_entries(&self) -> &[HitTestEntry] {
+        &self.hit_tests
+    }
+
     pub fn set_scene(&mut self, scene: Scene) {
         self.scene = scene;
     }
