@@ -92,6 +92,40 @@ fn col_count(table_el: &web_sys::Element) -> usize {
         .count()
 }
 
+/// Overrides `window.innerWidth` to `width`, saving the real descriptor
+/// (once — a second call before [`restore_inner_width`] leaves the
+/// *original* descriptor in place rather than overwriting it with the
+/// mocked one) so breakpoint tests can pin the viewport to an exact,
+/// known value instead of depending on the headless browser's own
+/// (uncontrolled, CI-vs-local-divergent) window size.
+fn mock_inner_width(width: f64) {
+    js_sys::eval(&format!(
+        "window.__mikuiRealInnerWidthDescriptor = window.__mikuiRealInnerWidthDescriptor \
+         || Object.getOwnPropertyDescriptor(window, 'innerWidth') \
+         || Object.getOwnPropertyDescriptor(Window.prototype, 'innerWidth');\n\
+         Object.defineProperty(window, 'innerWidth', {{ configurable: true, value: {width} }});"
+    ))
+    .expect("eval: mock window.innerWidth");
+}
+
+/// Undoes [`mock_inner_width`], restoring the real `window.innerWidth`.
+fn restore_inner_width() {
+    js_sys::eval(
+        "if (window.__mikuiRealInnerWidthDescriptor) {\n\
+             Object.defineProperty(window, 'innerWidth', window.__mikuiRealInnerWidthDescriptor);\n\
+             delete window.__mikuiRealInnerWidthDescriptor;\n\
+         }",
+    )
+    .expect("eval: restore window.innerWidth");
+}
+
+/// Dispatches a real `resize` `Event` on `window` — the trigger
+/// `install_steady_state_observer`'s own `window`-level listener reacts
+/// to (#274 review round 10), independent of the table's `ResizeObserver`.
+fn dispatch_window_resize() {
+    js_sys::eval("window.dispatchEvent(new Event('resize'));").expect("eval: dispatch resize");
+}
+
 fn render(core: CoreMikui) -> web_sys::Element {
     let (tree, _unused_registry) = core.into_parts();
     let tree_rc = Rc::new(RefCell::new(tree));
@@ -532,17 +566,100 @@ fn a_hidden_cell_is_excluded_from_both_f1s_plan_and_the_rendered_column_count() 
 /// cells in a 300px container rendered the `<table>` at roughly 750px
 /// (the window's width, not the container's) before `observe_table_
 /// plan`/`apply_table_plan` were changed to read the table's own real
-/// parent's `client_width` instead. This test asserts that correction
-/// directly, and additionally proves `observe_table_resize`'s `Resize
-/// Observer` reacts to the *container* changing size, not just the
-/// window — a `hidden md:block` cell (hidden below `BREAKPOINT_MD_PX`,
-/// visible at/above it) starts out excluded in a 300px container, then
-/// the container itself (not the window) widens past the breakpoint,
-/// and the column plan must pick up both the new width *and* the newly
-/// visible column without any further event dispatch.
+/// available width instead. This test asserts that correction directly.
+///
+/// #274 review round 10: an earlier version of this test also widened
+/// the *container* past `BREAKPOINT_MD_PX` and asserted a `hidden
+/// md:block` cell became visible — which encoded review round 10's own
+/// finding as the *expected* behavior (breakpoints must follow the real
+/// viewport, never a container). That half moved to [`a_hidden_md_block_
+/// cells_visibility_follows_the_viewport_not_its_container`] below,
+/// which mocks `window.innerWidth` directly instead of depending on a
+/// container's width standing in for it. This test keeps only the
+/// sizing half, with no breakpoint-dependent cell at all.
 #[wasm_bindgen_test]
 async fn a_resize_recomputes_the_column_plan_against_the_real_container() {
     inject_default_css(&document());
+    let core = CoreMikui::new().child(
+        Table::new().row(
+            TableRow::new()
+                .cell(TableCell::new().class("flex-1").child(Text::new("A")))
+                .cell(TableCell::new().class("flex-1").child(Text::new("B"))),
+        ),
+    );
+    let (tree, _unused_registry) = core.into_parts();
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    let container = doc.create_element("div").expect("create_element");
+    let container_style = container
+        .dyn_ref::<web_sys::HtmlElement>()
+        .expect("div is an HtmlElement")
+        .style();
+    container_style
+        .set_property("width", "300px")
+        .expect("set width");
+    container.append_child(&wrapper).expect("append wrapper");
+    doc.body()
+        .expect("document body")
+        .append_child(&container)
+        .expect("append container");
+
+    let table_el = wrapper
+        .query_selector("table")
+        .expect("query_selector")
+        .expect("Table must render a <table>");
+
+    // Let `observe_table_resize`'s first (attachment) notification run —
+    // this is what corrects the mount-time, pre-attachment, `window`-
+    // width-derived guess into one based on the real 300px container.
+    // Polled, not a fixed tick count: a `ResizeObserver` notification's
+    // delivery isn't pinned to any exact number of macrotasks by spec.
+    wait_until(
+        || table_el.get_bounding_client_rect().width() <= 300.0,
+        "two flex-1 columns in a 300px container must not render wider \
+         than their real container",
+    )
+    .await;
+    let narrow_width = table_el.get_bounding_client_rect().width();
+
+    // Widen the *container*, not the window — this is the gap a plain
+    // `window` `resize` listener would have missed.
+    container_style
+        .set_property("width", "900px")
+        .expect("set width");
+
+    wait_until(
+        || table_el.get_bounding_client_rect().width() > narrow_width + 20.0,
+        "the table must actually grow once its real container does",
+    )
+    .await;
+    let wide_width = table_el.get_bounding_client_rect().width();
+    assert!(
+        wide_width > narrow_width + 20.0,
+        "the table must actually grow once its real container does \
+         (narrow: {narrow_width}px, wide: {wide_width}px)"
+    );
+}
+
+/// #274 review round 10: breakpoints are real CSS media queries —
+/// Tailwind's `md:` is `@media (min-width: 768px)` — always resolved
+/// against the real *viewport*, never a local container. An earlier
+/// version of this round's own fix got this backwards: it reused the
+/// table's real container width for breakpoint resolution too, which
+/// hid a `hidden md:block` cell whenever its *container* was narrower
+/// than 768px, even on a real 1024px-wide page. Mocks `window.
+/// innerWidth` directly (via [`mock_inner_width`]) rather than depending
+/// on the headless browser's own real, uncontrolled window size.
+#[wasm_bindgen_test]
+async fn a_hidden_md_block_cells_visibility_follows_the_viewport_not_its_container() {
+    inject_default_css(&document());
+    mock_inner_width(1024.0);
+
     let core = CoreMikui::new().child(
         Table::new().row(
             TableRow::new()
@@ -581,52 +698,157 @@ async fn a_resize_recomputes_the_column_plan_against_the_real_container() {
         .expect("query_selector")
         .expect("Table must render a <table>");
 
-    // Let `observe_table_resize`'s first (attachment) notification run —
-    // this is what corrects the mount-time, pre-attachment, `window`-
-    // width-derived guess into one based on the real 300px container.
-    // Polled, not a fixed tick count: a `ResizeObserver` notification's
-    // delivery isn't pinned to any exact number of macrotasks by spec.
-    // Waits on *both* the column count and the rendered width together —
-    // the column count alone can pass under the uncorrected, window-
-    // derived guess too (if the window itself happens to be narrower
-    // than `BREAKPOINT_MD_PX`), which would return before the width
-    // correction (the actual point of this test) has had a chance to run.
-    wait_until(
-        || col_count(&table_el) == 1 && table_el.get_bounding_client_rect().width() <= 300.0,
-        "below `BREAKPOINT_MD_PX`, the `hidden md:block` cell must still \
-         be excluded, leaving one column, and a single `flex-1` column in \
-         a 300px container must not render wider than its real container",
-    )
-    .await;
-    let narrow_width = table_el.get_bounding_client_rect().width();
-
-    // Widen the *container*, not the window — this is the gap a plain
-    // `window` `resize` listener would have missed.
-    container_style
-        .set_property("width", "900px")
-        .expect("set width");
-
+    // A 1024px mocked viewport must keep the `md:block` cell visible
+    // even though its real container is only 300px wide.
     wait_until(
         || col_count(&table_el) == 2,
-        "at/above `BREAKPOINT_MD_PX` the `md:block` cell must become \
-         visible, adding its column back to the plan",
+        "a 1024px viewport must keep `md:block` visible even inside a \
+         300px container",
     )
     .await;
-    let second_cell = table_el
-        .query_selector("td:nth-of-type(2)")
-        .expect("query_selector")
-        .expect("the md:block cell must now be in the plan")
-        .dyn_into::<web_sys::HtmlElement>()
-        .expect("td is an HtmlElement");
+
+    // Resize only the *container* — visibility must not change, since
+    // the (mocked) viewport width hasn't.
+    container_style
+        .set_property("width", "150px")
+        .expect("set width");
+    for _ in 0..10 {
+        next_tick().await;
+    }
     assert_eq!(
-        second_cell.style().get_property_value("display").unwrap(),
-        "",
-        "the md:block cell must no longer be display:none once visible"
+        col_count(&table_el),
+        2,
+        "resizing only the container must not hide `md:block` — \
+         breakpoints follow the viewport, not the container"
     );
-    let wide_width = table_el.get_bounding_client_rect().width();
+
+    // Mock a narrow viewport and dispatch a real `resize` `Event` —
+    // proving the `window`-level listener alone picks this up, since
+    // the container's own width isn't changing again here.
+    mock_inner_width(500.0);
+    dispatch_window_resize();
+    wait_until(
+        || col_count(&table_el) == 1,
+        "a 500px mocked viewport, announced via a real `resize` event, \
+         must hide `md:block` even though the container's own width \
+         never changed",
+    )
+    .await;
+
+    restore_inner_width();
+}
+
+/// #274 review round 10: an earlier version of `observe_table_resize`
+/// re-installed a brand new `ResizeObserver` from *inside* every single
+/// observer's own callback, unconditionally — so every firing of any
+/// existing observer created one more, which then also fired (at least
+/// once, for its own attachment) and created one more again, without
+/// bound. The resize test above only ever checked that the table
+/// *reached* the expected width, which an unbounded pile of redundant
+/// observers all computing the same correct answer still does — this
+/// test instead counts real `ResizeObserver` construction via a
+/// monkey-patched global constructor, which the fix (an attachment
+/// observer that disconnects itself once, handing off to exactly one
+/// persistent steady-state observer) bounds at exactly 2 regardless of
+/// how many real resizes happen afterward.
+#[wasm_bindgen_test]
+async fn the_resize_observer_handoff_installs_exactly_one_steady_state_observer() {
+    js_sys::eval(
+        "window.__mikuiResizeObserverCount = 0;\n\
+         window.__mikuiOriginalResizeObserver = window.ResizeObserver;\n\
+         window.ResizeObserver = function(callback) {\n\
+             window.__mikuiResizeObserverCount += 1;\n\
+             return new window.__mikuiOriginalResizeObserver(callback);\n\
+         };",
+    )
+    .expect("eval: install counting ResizeObserver shim");
+
+    let core = CoreMikui::new().child(
+        Table::new().row(
+            TableRow::new()
+                .cell(TableCell::new().class("flex-1").child(Text::new("A")))
+                .cell(TableCell::new().class("flex-1").child(Text::new("B"))),
+        ),
+    );
+    let (tree, _unused_registry) = core.into_parts();
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    let container = doc.create_element("div").expect("create_element");
+    let container_style = container
+        .dyn_ref::<web_sys::HtmlElement>()
+        .expect("div is an HtmlElement")
+        .style();
+    container_style
+        .set_property("width", "300px")
+        .expect("set width");
+    container.append_child(&wrapper).expect("append wrapper");
+    doc.body()
+        .expect("document body")
+        .append_child(&container)
+        .expect("append container");
+
+    let table_el = wrapper
+        .query_selector("table")
+        .expect("query_selector")
+        .expect("Table must render a <table>");
+
+    let read_count = || -> f64 {
+        js_sys::eval("window.__mikuiResizeObserverCount")
+            .expect("eval: read count")
+            .as_f64()
+            .expect("count is a number")
+    };
+
+    // Let the attachment observer fire and hand off to the steady-state
+    // one — exactly 2 constructions total once this settles.
+    wait_until(
+        || read_count() >= 2.0,
+        "expected the attachment observer plus exactly one steady-state \
+         observer (2 total) to exist once the table settles after mount",
+    )
+    .await;
+    assert_eq!(
+        read_count(),
+        2.0,
+        "exactly 2 ResizeObservers (attachment + one steady-state) must \
+         exist once the table has settled, before any real resize"
+    );
+
+    // Several real resizes — a per-firing compounding handoff would grow
+    // the count by at least one more construction per resize; the fix
+    // never constructs another observer at all once steady state.
+    for width in ["500px", "300px", "700px", "300px"] {
+        container_style
+            .set_property("width", width)
+            .expect("set width");
+        for _ in 0..5 {
+            next_tick().await;
+        }
+    }
+
+    let final_count = read_count();
+    assert_eq!(
+        final_count, 2.0,
+        "the steady-state observer must never construct another \
+         ResizeObserver on any later resize — got {final_count} \
+         constructions after several resizes, expected the same 2 as \
+         right after mount"
+    );
+    // The single steady-state observer is still correctly updating the
+    // plan, not just quietly present — the container's last width above
+    // was 300px, which a single `flex-1` column must not exceed.
+    let settled_width = table_el.get_bounding_client_rect().width();
     assert!(
-        wide_width > narrow_width + 20.0,
-        "the table must actually grow once its real container does \
-         (narrow: {narrow_width}px, wide: {wide_width}px)"
+        settled_width <= 300.0,
+        "the surviving steady-state observer must still track real \
+         resizes correctly, got {settled_width}px for a 300px container"
     );
+
+    js_sys::eval("window.ResizeObserver = window.__mikuiOriginalResizeObserver;")
+        .expect("eval: restore real ResizeObserver");
 }

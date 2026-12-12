@@ -234,21 +234,50 @@ impl LayoutResult {
 /// against — the root's height is treated as definite (not content-driven)
 /// so a top-level `flex-1` chain (page shell → main content) actually grows
 /// to fill it, matching the canonical showcase tree's intent.
+///
+/// Assumes the root's own *available width* and the real *viewport width*
+/// (what `sm:`/`md:` resolve against, #473) are the same number — true for
+/// every caller except `mikui-web`'s own re-entrant, post-attachment
+/// re-layout (#274 review round 10), which has a real, already-measured
+/// root available width that can differ from the real window's own
+/// `innerWidth`; see [`compute_layout_with_viewport`] for that case.
 pub fn compute_layout(tree: &AppTree, viewport: Size, measure: &dyn LeafMeasure) -> LayoutResult {
+    compute_layout_with_viewport(tree, viewport, viewport.width, measure)
+}
+
+/// Same as [`compute_layout`], except the root's own available width
+/// (`root.width`, narrows as layout descends into children) and the real
+/// viewport width (`viewport_width`, threaded unchanged into every `sm:`/
+/// `md:` breakpoint resolution, #473) are supplied separately instead of
+/// being assumed to be the same number.
+///
+/// #274 review round 10: `mikui-web` needs exactly this split for its
+/// post-attachment re-layout — once a `Table` is attached, the real DOM
+/// already knows its true available width (an already-measured, real
+/// browser box, reflecting every real ancestor's padding/`max-width`
+/// correctly, once), which is **not** the same as the real window's
+/// `innerWidth` whenever anything between the table and the window
+/// narrows it. Feeding that measurement in as `viewport.width` too (as a
+/// single shared `compute_layout` call necessarily would) re-resolves
+/// `sm:`/`md:` against the *narrowed* number instead of the real
+/// viewport, hiding a `hidden md:block` cell whenever its container (not
+/// the window) is under the breakpoint.
+pub fn compute_layout_with_viewport(
+    tree: &AppTree,
+    root: Size,
+    viewport_width: f32,
+    measure: &dyn LeafMeasure,
+) -> LayoutResult {
     let root_id = tree.root();
-    // #473: the real viewport width, threaded unchanged through every
-    // recursive call below (unlike `avail_width`, which narrows as layout
-    // descends) — `sm:`/`md:` are media queries against the actual
-    // viewport, not against whatever width an ancestor box happens to
-    // offer a descendant.
-    let viewport_width = viewport.width.max(0.0);
+    let avail_width = root.width.max(0.0);
+    let viewport_width = viewport_width.max(0.0);
     let computed = layout_subtree(
         tree,
         measure,
         viewport_width,
         root_id,
-        viewport_width,
-        Some(viewport.height.max(0.0)),
+        avail_width,
+        Some(root.height.max(0.0)),
     );
 
     let mut result = LayoutResult::default();

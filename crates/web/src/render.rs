@@ -178,6 +178,10 @@ pub fn render_tree(
     if !wrapper_class.is_empty() {
         wrapper.set_class_name(wrapper_class);
     }
+    // #274 review round 10: lets a `Table` anywhere in this tree, however
+    // deeply nested, find its own way back to this one element via
+    // `closest` — see `mikui_root_available_width_px`'s own doc.
+    wrapper.set_attribute(ROOT_MARKER_ATTR, "")?;
     let root = tree
         .get(tree.root())
         .ok_or_else(|| JsValue::from_str("AppTree root is missing"))?;
@@ -498,6 +502,62 @@ fn viewport_width_px() -> f32 {
         .unwrap_or(FALLBACK_VIEWPORT_WIDTH_PX)
 }
 
+/// The `data-*` attribute [`render_tree`] stamps on the one element it
+/// creates (its own `wrapper`) that owns every node the `AppTree` has —
+/// kept as a `const`, same precedent as [`TRANSFORM_MARKER_ATTR`], so
+/// [`mikui_root_available_width_px`]'s `closest` lookup can never drift
+/// from the attribute `render_tree` actually sets.
+const ROOT_MARKER_ATTR: &str = "data-mikui-root";
+
+/// `table_el`'s whole `AppTree`'s own real, already-rendered available
+/// width — the width `render_tree`'s own `wrapper` element (found by
+/// walking up from `table_el` to the nearest [`ROOT_MARKER_ATTR`]
+/// ancestor, since a `Table` may be nested arbitrarily deep) is actually
+/// given by whatever real host-page layout surrounds it, with `wrapper`'s
+/// own computed horizontal padding subtracted (`client_width` includes
+/// an element's own padding; what the `AppTree`'s root children are
+/// actually offered is `wrapper`'s *content* box).
+///
+/// This is the one thing the `AppTree` genuinely cannot see for itself —
+/// everything *inside* the tree (a `View`'s own `px-8`, `max-w-40`, …) is
+/// already resolved correctly by [`crate::measure::table_column_pixel_
+/// widths_with_root_width`]'s own `compute_layout` walk from the root,
+/// exactly once; feeding in anything measured *inside* that walk (a
+/// `Table`'s own immediate DOM parent, say) would resolve the same
+/// ancestor a second time (#274 review round 10's finding — see [`apply_
+/// table_plan`]'s own doc for the reproduction).
+///
+/// Returns `None` before `wrapper` has been attached to the document at
+/// all (no `closest` match yet) or if `wrapper`'s measured content width
+/// isn't positive — callers fall back to a whole-viewport guess either
+/// way, same as before this table had anything real to measure.
+fn mikui_root_available_width_px(table_el: &Element) -> Option<f32> {
+    let selector = format!("[{ROOT_MARKER_ATTR}]");
+    let root = table_el.closest(&selector).ok().flatten()?;
+    let client_width = root.client_width() as f32;
+    let horizontal_padding = crate::utils::window()
+        .get_computed_style(&root)
+        .ok()
+        .flatten()
+        .map(|style| computed_px(&style, "padding-left") + computed_px(&style, "padding-right"))
+        .unwrap_or(0.0);
+    let available = client_width - horizontal_padding;
+    (available > 0.0).then_some(available)
+}
+
+/// `style.get_property_value(property)`, parsed as a CSS pixel length —
+/// every computed `CssStyleDeclaration` padding/margin value is always
+/// returned already resolved to a `"<number>px"` string, never a
+/// percentage or other unit, so a plain `f32::parse` after stripping the
+/// suffix is exact, not a heuristic.
+fn computed_px(style: &web_sys::CssStyleDeclaration, property: &str) -> f32 {
+    style
+        .get_property_value(property)
+        .ok()
+        .and_then(|v| v.trim_end_matches("px").parse::<f32>().ok())
+        .unwrap_or(0.0)
+}
+
 /// `el`'s direct child elements, in document order — a thin adapter over
 /// `web_sys::HtmlCollection`'s index-based access, used by [`apply_table_
 /// plan`] to zip a `Table`'s own section/row/cell DOM structure against
@@ -553,35 +613,46 @@ fn apply_table_plan(
     let Some(table_node) = tree.get(table_id) else {
         return Ok(());
     };
-    // #274 review round 9 adversarial follow-up: this round's own fix
-    // first used `window().inner_width()` here, the same as round 8's own
-    // mount-time snapshot — but that is the *browser window's* width, not
-    // this table's own real container's, and pinning the table's inline
-    // `width` to F1's column-width sum (below) turns that mismatch into a
-    // real overflow the moment a `Table` is mounted anywhere narrower
-    // than the full window (confirmed: a 400px container with two
-    // `flex-1` cells rendered the `<table>` at ~750px, not 400px) —
-    // before this round, `.table`'s own `width: 100%` happened to mask
-    // exactly this gap by letting the browser clamp the table back down
-    // to its real container regardless of what the (wrong) `<colgroup>`
-    // asked for. `table_el`'s own parent is `None` at the first call
-    // (made before this table is attached to the document at all — see
-    // the `NodeKind::Table` arm above) and has a real, attached
-    // `client_width` by the time the `ResizeObserver` installed there
-    // first fires, which is what actually corrects this: the mount-time
-    // call below still has to guess (there's no parent yet to measure),
-    // but the observer's own first notification — delivered as soon as
-    // this table is actually laid out — re-runs this with the table's
-    // real container width. Used for breakpoint (`hidden`/`md:*`)
-    // resolution too, not just sizing — a `Table` embedded in a narrow
-    // container resolving a `md:` class against the *browser window's*
-    // width instead of its own real available space would be the exact
-    // same class of bug, just for visibility instead of pixels.
-    let viewport_width = table_el
-        .parent_element()
-        .map(|parent| parent.client_width() as f32)
-        .filter(|width| *width > 0.0)
-        .unwrap_or_else(viewport_width_px);
+    // #274 review round 10 found that review round 9's own fix (using
+    // the table's real parent `client_width` here in place of the
+    // browser window's width) was itself wrong, in two ways that share
+    // one root cause: this value's two jobs — breakpoint (`hidden`/
+    // `md:*`) resolution, and the "available width" fed to the
+    // whole-tree `compute_layout` run inside `table_column_pixel_widths`
+    // — need *different* inputs, not one shared one.
+    //
+    // Breakpoints are real CSS media queries (`md:` is Tailwind's own
+    // `@media (min-width: 768px)`), always resolved against the
+    // *viewport*, never a local container — reproduced directly: a
+    // `hidden md:block` cell inside a container narrower than 768px
+    // stayed hidden even on a 1024px-wide page, exactly backwards from
+    // what a real `@media` rule would do. `viewport_width` below is
+    // restored to always being the real window width for this reason.
+    //
+    // Sizing is different: `table_column_pixel_widths` resolves the
+    // table's own box width by walking the *whole tree* from its root
+    // with `compute_layout`, picking up every tree-internal ancestor's
+    // own padding/`w-*`/`max-w-*` class along the way (the only way to
+    // do that before this table is ever attached to the real DOM, when
+    // there is nothing yet to measure). An earlier version of this round
+    // substituted the table's own real DOM *parent*'s `client_width` in
+    // as if it were that *whole tree's* own root budget — wrong whenever
+    // that parent is itself inside the tree (not the tree's own outer
+    // boundary), because a tree-internal ancestor's padding/`max-width`
+    // class would then get applied twice: once by the real DOM producing
+    // that measurement, and again by `compute_layout`'s own walk from
+    // the root (reproduced: two `flex-1` cells inside a `px-8`-padded
+    // 400px outer container and an unpadded inner wrapper settled on
+    // 136px columns, not the correct ~168px — `336 - 64` from applying
+    // `px-8` twice). [`mikui_root_available_width_px`] instead measures
+    // at the whole *tree's* own outer boundary (the `render_tree`
+    // wrapper's real DOM parent, stamped `data-mikui-root` — see that
+    // function's own doc) — the one thing the tree genuinely cannot see
+    // itself — so `compute_layout`'s walk still resolves every
+    // tree-internal ancestor exactly once, same as the pre-attachment
+    // case, just against a real number instead of a guess.
+    let viewport_width = viewport_width_px();
+    let root_width = mikui_root_available_width_px(table_el);
 
     let section_els: Vec<Element> = element_children(table_el)
         .into_iter()
@@ -622,7 +693,15 @@ fn apply_table_plan(
     if let Some(existing) = table_el.query_selector(":scope > colgroup").ok().flatten() {
         table_el.remove_child(&existing)?;
     }
-    let widths = crate::measure::table_column_pixel_widths(tree, viewport_width, table_id);
+    let widths = match root_width {
+        Some(root_width) => crate::measure::table_column_pixel_widths_with_root_width(
+            tree,
+            viewport_width,
+            table_id,
+            root_width,
+        ),
+        None => crate::measure::table_column_pixel_widths(tree, viewport_width, table_id),
+    };
     let table_html_el = table_el
         .dyn_ref::<web_sys::HtmlElement>()
         .ok_or_else(|| JsValue::from_str("table element is not an HtmlElement"))?;
@@ -662,37 +741,100 @@ fn apply_table_plan(
 /// Installs the `ResizeObserver` that keeps `table_el`'s [`apply_table_
 /// plan`] correct as its available space changes (#274 review round 9).
 ///
-/// Deliberately observes `table_el`'s *parent*, not `table_el` itself —
-/// `apply_table_plan` pins `table_el`'s own inline `width` to F1's exact
-/// column-width sum, so once that pin is in place the table's own box no
-/// longer passively tracks its container's size the way `.table`'s
-/// `width: 100%` would have; a later widening of the real container
-/// would never resize `table_el` itself, so an observer watching `table_
-/// el` would never fire again. The parent is what actually determines
-/// "how much space is on offer," which is exactly the quantity `apply_
-/// table_plan`'s own `client_width` read needs to stay current.
+/// Two phases, each its own observer, so a mounted table ever has
+/// exactly *one* live subscription, not one more per resize:
 ///
-/// `table_el` has no parent yet the first time this runs — it is called
-/// from inside [`render_node`], before this table has been attached to
-/// the document at all (see the `NodeKind::Table` arm above) — so this
-/// starts by observing `table_el` itself instead, purely to detect *that*
-/// attachment (a detached-to-attached transition is itself a resize, of
-/// the only element available to watch at that point). Once that first
-/// notification fires, this table has a real parent, so the callback
-/// re-installs this same function — disconnecting nothing (same `leak
-/// for the page's life` posture as every other listener in this module,
-/// see `render_button`'s own "Listener ownership" doc) — which this time
-/// takes the "has a parent" branch and starts observing the real one.
-/// From then on, the parent's own later resizes (a sidebar opening, the
-/// window resizing, …) keep re-applying the plan — not a plain `resize`
-/// listener, which only ever reacts to the *window* changing size and
-/// would miss a container that shrinks for any other reason.
+/// 1. **Attachment detection.** `table_el` has no parent yet the first
+///    time this runs — it is called from inside [`render_node`], before
+///    this table has been attached to the document at all (see the
+///    `NodeKind::Table` arm above) — so [`install_attachment_observer`]
+///    watches `table_el` itself, purely to detect *that* attachment (a
+///    detached-to-attached transition is itself a resize, of the only
+///    element available to watch at that point).
+/// 2. **Steady state.** Once that first notification fires, this table
+///    has a real parent — the attachment observer `disconnect()`s
+///    *itself* (review round 10: an earlier version instead called back
+///    into this function unconditionally, which re-installed a brand
+///    new parent observer on every single firing of *any* existing
+///    observer, compounding without bound) and [`install_steady_state_
+///    observer`] takes over, watching the parent exactly once for the
+///    rest of the table's life.
 ///
-/// The observer's own callback setting a new `width` on `table_el` is
-/// not a resize of whatever this function is observing (the *parent*,
-/// not `table_el`) once upgraded, so this does not re-trigger itself in
-/// a loop the way observing `table_el` directly would have.
+/// The parent, not `table_el` itself, is what the steady-state observer
+/// watches — `apply_table_plan` pins `table_el`'s own inline `width` to
+/// F1's exact column-width sum, so once that pin is in place the table's
+/// own box no longer passively tracks its container's size the way
+/// `.table`'s `width: 100%` would have; a later widening of the real
+/// container would never resize `table_el` itself, so an observer
+/// watching `table_el` post-attachment would never fire again. The
+/// parent is what actually determines "how much space is on offer,"
+/// which is exactly the quantity `apply_table_plan`'s own `client_width`
+/// read needs to stay current — and reacts to *any* cause of the
+/// parent's own size changing (a sidebar opening, …), not just the
+/// window, unlike a plain `resize` listener.
 fn observe_table_resize(
+    owner: &Rc<RefCell<AppTree>>,
+    table_id: NodeId,
+    table_el: &Element,
+    document: &Document,
+) {
+    match table_el.parent_element() {
+        Some(parent) => install_steady_state_observer(owner, table_id, table_el, document, &parent),
+        None => install_attachment_observer(owner, table_id, table_el, document),
+    }
+}
+
+fn install_steady_state_observer(
+    owner: &Rc<RefCell<AppTree>>,
+    table_id: NodeId,
+    table_el: &Element,
+    document: &Document,
+    parent: &Element,
+) {
+    let on_resize = Closure::wrap(Box::new({
+        let owner = Rc::clone(owner);
+        let table_el = table_el.clone();
+        let document = document.clone();
+        move |_entries: js_sys::Array, _observer: web_sys::ResizeObserver| {
+            let tree = owner.borrow();
+            let _ = apply_table_plan(&tree, table_id, &table_el, &document);
+        }
+    })
+        as Box<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>);
+    install_resize_observer(parent, &on_resize);
+    on_resize.forget();
+
+    // #274 review round 10 adversarial follow-up: the `ResizeObserver`
+    // above only fires when `parent`'s own box changes — a real *window*
+    // resize that crosses a `sm:`/`md:` breakpoint without `parent`
+    // itself changing size (an explicitly fixed-width container, say)
+    // would otherwise never be noticed, now that breakpoint resolution
+    // and sizing use two different inputs (see `apply_table_plan`'s own
+    // doc). One listener per table, installed exactly once here — same
+    // "exactly one" bound as the `ResizeObserver` handoff above — via
+    // `add_event_listener_with_callback`, not a `window().set_onresize`
+    // assignment, which a second mounted `Table` would silently clobber
+    // (only one IDL property, last writer wins).
+    let on_window_resize = Closure::wrap(Box::new({
+        let owner = Rc::clone(owner);
+        let table_el = table_el.clone();
+        let document = document.clone();
+        move |_event: web_sys::Event| {
+            let tree = owner.borrow();
+            let _ = apply_table_plan(&tree, table_id, &table_el, &document);
+        }
+    }) as Box<dyn FnMut(web_sys::Event)>);
+    if let Err(err) = crate::utils::window()
+        .add_event_listener_with_callback("resize", on_window_resize.as_ref().unchecked_ref())
+    {
+        web_sys::console::warn_1(
+            &format!("mikui-web: window resize listener unavailable for Table: {err:?}").into(),
+        );
+    }
+    on_window_resize.forget();
+}
+
+fn install_attachment_observer(
     owner: &Rc<RefCell<AppTree>>,
     table_id: NodeId,
     table_el: &Element,
@@ -702,20 +844,37 @@ fn observe_table_resize(
     let table_el_for_closure = table_el.clone();
     let document = document.clone();
     let on_resize = Closure::wrap(Box::new(
-        move |_entries: js_sys::Array, _observer: web_sys::ResizeObserver| {
+        move |_entries: js_sys::Array, observer: web_sys::ResizeObserver| {
             let tree = owner.borrow();
             let _ = apply_table_plan(&tree, table_id, &table_el_for_closure, &document);
-            if table_el_for_closure.parent_element().is_some() {
-                observe_table_resize(&owner, table_id, &table_el_for_closure, &document);
+            // Still detached (shouldn't happen — a `ResizeObserver`
+            // notification implies a real box, which implies
+            // attachment — but left as a no-op retry rather than an
+            // assumption): keep this same observer watching `table_el`
+            // for a later attempt.
+            if let Some(parent) = table_el_for_closure.parent_element() {
+                observer.disconnect();
+                install_steady_state_observer(
+                    &owner,
+                    table_id,
+                    &table_el_for_closure,
+                    &document,
+                    &parent,
+                );
             }
         },
     )
         as Box<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>);
-    let target: Element = table_el
-        .parent_element()
-        .unwrap_or_else(|| table_el.clone());
+    install_resize_observer(table_el, &on_resize);
+    on_resize.forget();
+}
+
+fn install_resize_observer(
+    target: &Element,
+    on_resize: &Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>,
+) {
     match web_sys::ResizeObserver::new(on_resize.as_ref().unchecked_ref()) {
-        Ok(observer) => observer.observe(&target),
+        Ok(observer) => observer.observe(target),
         // Mirrors `canvas.rs`'s own `ResizeObserver::new` call (#277): a
         // browser old enough to lack it still gets this table's
         // mount-time plan, just never a later correction/re-application
@@ -724,7 +883,6 @@ fn observe_table_resize(
             &format!("mikui-web: ResizeObserver unavailable for Table: {err:?}").into(),
         ),
     }
-    on_resize.forget();
 }
 
 /// Set the ARIA attributes [`mikui_a11y::aria_attributes_for_semantics`]

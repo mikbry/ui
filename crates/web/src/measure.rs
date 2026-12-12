@@ -25,7 +25,9 @@
 //! backstop (see its `.table-cell`/`.table-head` recipe) also covers
 //! either way.
 
-use mikui_layout::{compute_layout, table_column_widths, LeafMeasure, Measured, Size};
+use mikui_layout::{
+    compute_layout_with_viewport, table_column_widths, LeafMeasure, Measured, Size,
+};
 use mikui_runtime::style::TextSize;
 use mikui_runtime::{AppTree, ButtonVariant, NodeId, ResolvedStyle, TextVariant};
 
@@ -208,12 +210,13 @@ const UNCONSTRAINED_HEIGHT_PX: f32 = 10_000.0;
 /// `web_sys`, so it compiles and is testable on a plain native target,
 /// not just `wasm32`. `render.rs`'s `apply_table_plan` is the only
 /// caller (from both a `Table`'s initial mount and its own
-/// `ResizeObserver`); as of #274 review round 9 it supplies
-/// `viewport_width` from the table's own real parent element's
-/// `client_width`, falling back to `window().inner_width()` only when no
-/// parent exists yet (the very first, pre-attachment call) — see that
-/// function's own doc for why `window().inner_width()` alone, this
-/// function's round-8 source, isn't enough on its own.
+/// `ResizeObserver`), via [`table_column_pixel_widths_with_root_width`]
+/// below — this function is the pre-attachment special case of that one,
+/// where the whole tree's own root has no real, better-than-`viewport_
+/// width` measurement available yet (see that function's own doc for why
+/// a real post-attachment measurement, once one exists, must be kept
+/// separate from `viewport_width` rather than substituted for it —
+/// review round 10).
 ///
 /// Mirrors `mikui-wgpu`'s own entry point exactly: runs the *whole* tree
 /// through `compute_layout` (picking up every ancestor's padding and
@@ -235,9 +238,45 @@ pub fn table_column_pixel_widths(
     viewport_width: f32,
     table_id: NodeId,
 ) -> Vec<f32> {
-    let layout = compute_layout(
+    table_column_pixel_widths_with_root_width(tree, viewport_width, table_id, viewport_width)
+}
+
+/// [`table_column_pixel_widths`], but with the whole tree's own root
+/// available width (`root_width`) supplied separately from the real
+/// viewport width (`viewport_width`, which `sm:`/`md:` breakpoints
+/// resolve against, #473) — the general form; `table_column_pixel_
+/// widths` is just this function called with `root_width ==
+/// viewport_width`, the only option before a `Table` is attached to the
+/// real DOM (there is nothing else to measure yet).
+///
+/// #274 review round 10: once a `Table` is attached, `render.rs` has a
+/// real, already-correct measurement of the whole AppTree's own root
+/// element's available width (everything the tree itself cannot see —
+/// the host page's own layout around it — already resolved exactly
+/// once, by the real browser). An *earlier* round-10 attempt instead
+/// measured the table's own immediate DOM *parent* and fed that in as
+/// `root_width` directly — wrong whenever that parent is itself inside
+/// the tree (not the tree's own outer boundary): a tree-internal
+/// ancestor's padding/`max-width` class would then get applied twice,
+/// once by the real DOM producing that measurement, and again by this
+/// function's own `compute_layout` walking the tree from its root
+/// (reproduced: a `px-8`-padded outer container plus an unpadded inner
+/// wrapper around a 336px-wide real slot settled on two 136px columns
+/// instead of ~168px, `336 - 64` from reapplying `px-8` a second time).
+/// Measuring at the tree's own outer boundary instead means `compute_
+/// layout`'s walk still resolves every tree-internal ancestor exactly
+/// once, same as the pre-attachment case, just against a real number
+/// instead of a guess.
+pub fn table_column_pixel_widths_with_root_width(
+    tree: &AppTree,
+    viewport_width: f32,
+    table_id: NodeId,
+    root_width: f32,
+) -> Vec<f32> {
+    let layout = compute_layout_with_viewport(
         tree,
-        Size::new(viewport_width, UNCONSTRAINED_HEIGHT_PX),
+        Size::new(root_width, UNCONSTRAINED_HEIGHT_PX),
+        viewport_width,
         &WebMeasure,
     );
     let Some(table_rect) = layout.get(table_id) else {
@@ -256,6 +295,7 @@ pub fn table_column_pixel_widths(
 mod tests {
     use super::*;
     use mikui_core::components::{Mikui, Table, TableCell, TableRow as CoreTableRow, Text};
+    use mikui_layout::compute_layout;
 
     /// #274 review round 8: `table_column_pixel_widths` is the pure half
     /// of Web's column-sizing fix, deliberately kept free of `web_sys`
@@ -350,6 +390,69 @@ mod tests {
             "columns must stay within the ancestor's max-w-40 ceiling \
              (160px), not the full {viewport_width}px viewport — got a \
              total of {total}px: {widths:?}"
+        );
+    }
+
+    /// #274 review round 10: proves `table_column_pixel_widths_with_
+    /// root_width`'s `root_width` and `viewport_width` really are two
+    /// independent inputs, not one value used twice under a different
+    /// name. A naive "measure the real DOM, feed it back in as the
+    /// *whole tree's* own root width" fix would still double-count a
+    /// tree-internal ancestor's `px-8`: `compute_layout` would apply
+    /// `px-8` once more on top of a `root_width` that (if it came from
+    /// a real measurement taken *inside* that padded ancestor) already
+    /// reflects it. This test instead exercises the two parameters
+    /// directly: holding `viewport_width` fixed and varying only
+    /// `root_width` must move the result exactly as `compute_layout`
+    /// itself would for an *unconstrained* table at that root width —
+    /// i.e. `root_width` must reach the table with the `px-8` ancestor's
+    /// own padding subtracted exactly once (by `compute_layout`'s own
+    /// walk), never twice.
+    #[test]
+    fn table_column_pixel_widths_with_root_width_applies_an_ancestors_padding_exactly_once() {
+        use mikui_core::components::View;
+
+        let app = Mikui::new().child(
+            View::new().class("px-8").child(
+                Table::new().row(
+                    CoreTableRow::new()
+                        .cell(TableCell::new().class("flex-1").child(Text::new("A")))
+                        .cell(TableCell::new().class("flex-1").child(Text::new("B"))),
+                ),
+            ),
+        );
+        let (tree, _registry) = app.into_parts();
+        let view_id = tree.get(tree.root()).expect("root must exist").children[0];
+        let table_id = tree.get(view_id).expect("view must exist").children[0];
+
+        // `px-8` = 32px each side (`mikui-layout`'s own Tailwind unit) —
+        // a 400px root leaves the `View` exactly 336px of content width
+        // for the `Table` to negotiate its two `flex-1` columns within.
+        let viewport_width = 1024.0;
+        let root_width = 400.0;
+        let widths =
+            table_column_pixel_widths_with_root_width(&tree, viewport_width, table_id, root_width);
+        let total: f32 = widths.iter().sum();
+
+        assert!(
+            (330.0..=340.0).contains(&total),
+            "a 400px root with a px-8 (32px/side) ancestor must leave the \
+             table ~336px once, not ~272px from applying px-8 twice \
+             (336 - 64) — got {total}px: {widths:?}"
+        );
+
+        // Same tree, same `root_width`, but a *narrower* real viewport —
+        // breakpoint resolution (none of this table's classes are
+        // responsive, so nothing should actually change) must not be
+        // the thing moving `total`; `root_width` alone drives sizing.
+        let widths_narrow_viewport =
+            table_column_pixel_widths_with_root_width(&tree, 500.0, table_id, root_width);
+        let total_narrow_viewport: f32 = widths_narrow_viewport.iter().sum();
+        assert!(
+            (total - total_narrow_viewport).abs() < 1.0,
+            "sizing must track `root_width`, not `viewport_width` — got \
+             {total}px at a 1024px viewport vs {total_narrow_viewport}px \
+             at a 500px viewport, both with the same 400px root_width"
         );
     }
 
