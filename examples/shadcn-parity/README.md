@@ -40,6 +40,11 @@ that path does and doesn't cover yet.
   (default text-selection color) between themes on `mikui.html`, not just
   that the declaration is present. See "`color-scheme` declaration" below.
 
+- `measure-focus-ring.mjs` (#461) — transition-enabled DOM vs WebGPU
+  focus recapture in both themes and motion modes, reusing #534's CDP
+  harness. Uses the opt-in `webgpu.html?focusCapture=1` Input-only scene.
+  See [measured frames, timing brackets and limitations](../../docs/reports/focus-ring-461/README.md).
+
 ## Pinned reference
 
 Component source and design tokens are pinned to a single commit so the
