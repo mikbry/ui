@@ -41,6 +41,7 @@ mod measure;
 pub mod overlay;
 pub mod prelude;
 pub mod renderer;
+pub mod sheet;
 
 pub use app::ConsoleApp;
 pub use components::{ConsoleButton, Line};
