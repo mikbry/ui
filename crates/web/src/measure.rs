@@ -31,6 +31,8 @@ use mikui_layout::{
 use mikui_runtime::style::TextSize;
 use mikui_runtime::{AppTree, ButtonVariant, NodeId, ResolvedStyle, TextVariant};
 
+pub(crate) const DEFAULT_ROOT_FONT_SIZE_PX: f32 = 16.0;
+
 /// Font size (CSS px) this measurer assumes for a given `Text`/`Button`
 /// variant, mirroring (not sharing — `mikui-wgpu`'s own `text_font_size_
 /// px` is `pub(crate)` to that crate) the same class-driven size table
@@ -59,16 +61,26 @@ fn font_size_px(style: &ResolvedStyle) -> f32 {
 const AVG_CHAR_ADVANCE: f32 = 0.62;
 
 fn estimate_width_px(content: &str, font_size_px: f32) -> f32 {
-    // `.chars().count()`, not a grapheme-cluster count (`mikui-console`'s
-    // own `display_width` does that instead) — a combining mark or
-    // multi-codepoint emoji counting as more than one "character" here
-    // only ever makes this estimate wider, never narrower, which is the
-    // safe direction for this measurer (see this module's own doc).
-    content.chars().count() as f32 * font_size_px * AVG_CHAR_ADVANCE
+    let advances: f32 = content
+        .chars()
+        .map(|ch| match ch {
+            // A single wide glyph can fill nearly a full em.
+            'M' | 'W' => 1.0,
+            _ => AVG_CHAR_ADVANCE,
+        })
+        .sum();
+    advances * font_size_px
 }
 
-/// Zero-sized — stateless, same as `mikui-console`'s own `ConsoleMeasure`.
-pub(crate) struct WebMeasure;
+struct WebMeasure {
+    root_font_size: f32,
+}
+
+impl WebMeasure {
+    fn font_size_px(&self, style: &ResolvedStyle) -> f32 {
+        font_size_px(style) * (self.root_font_size / DEFAULT_ROOT_FONT_SIZE_PX)
+    }
+}
 
 impl LeafMeasure for WebMeasure {
     // `max_width_px` is always `None` on every call path `mikui-layout`
@@ -82,7 +94,7 @@ impl LeafMeasure for WebMeasure {
         style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
-        let fs = font_size_px(style);
+        let fs = self.font_size_px(style);
         Measured::new(estimate_width_px(content, fs), fs * 1.2)
     }
 
@@ -98,7 +110,7 @@ impl LeafMeasure for WebMeasure {
         style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
-        let fs = font_size_px(style);
+        let fs = self.font_size_px(style);
         // Real `<button>` chrome (padding, border) that a bare character
         // count can't see — padded a fixed 24px (12 each side), a
         // conservative stand-in for shadcn's own default button padding.
@@ -112,7 +124,7 @@ impl LeafMeasure for WebMeasure {
         style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
-        let fs = font_size_px(style);
+        let fs = self.font_size_px(style);
         let text = if value.is_empty() { placeholder } else { value };
         Measured::new(estimate_width_px(text, fs) + 24.0, fs * 1.2 + 16.0)
     }
@@ -142,7 +154,7 @@ impl LeafMeasure for WebMeasure {
         style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
-        let fs = font_size_px(style);
+        let fs = self.font_size_px(style);
         match type_name {
             // Mirrors `render_badge`'s `<span>` + `label` text.
             "badge" => {
@@ -198,6 +210,11 @@ impl LeafMeasure for WebMeasure {
     // substitution — so the default `LeafMeasure::measure_image` (real
     // `width`, unchanged) already does the right thing; no override
     // needed.
+
+    fn table_cell_padding(&self) -> f32 {
+        // The default .table-cell and .table-head recipes use 0.5rem per side.
+        self.root_font_size * 0.5
+    }
 }
 
 /// A box tall enough that no plausible table ever needs more vertical
@@ -273,18 +290,35 @@ pub fn table_column_pixel_widths_with_root_width(
     table_id: NodeId,
     root_width: f32,
 ) -> Vec<f32> {
+    table_column_pixel_widths_for_document(
+        tree,
+        viewport_width,
+        table_id,
+        root_width,
+        DEFAULT_ROOT_FONT_SIZE_PX,
+    )
+}
+
+pub(crate) fn table_column_pixel_widths_for_document(
+    tree: &AppTree,
+    viewport_width: f32,
+    table_id: NodeId,
+    root_width: f32,
+    root_font_size: f32,
+) -> Vec<f32> {
+    let measure = WebMeasure { root_font_size };
     let layout = compute_layout_with_viewport(
         tree,
         Size::new(root_width, UNCONSTRAINED_HEIGHT_PX),
         viewport_width,
-        &WebMeasure,
+        &measure,
     );
     let Some(table_rect) = layout.get(table_id) else {
         return Vec::new();
     };
     table_column_widths(
         tree,
-        &WebMeasure,
+        &measure,
         viewport_width,
         table_id,
         table_rect.size.width,
@@ -326,7 +360,9 @@ mod tests {
         let layout = compute_layout(
             &tree,
             Size::new(viewport_width, UNCONSTRAINED_HEIGHT_PX),
-            &WebMeasure,
+            &WebMeasure {
+                root_font_size: DEFAULT_ROOT_FONT_SIZE_PX,
+            },
         );
         let table_node = tree.get(table_id).expect("table must exist");
         let section_id = table_node.children[0];

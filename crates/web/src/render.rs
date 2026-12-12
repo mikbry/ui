@@ -185,8 +185,9 @@ pub fn render_tree(
     let root = tree
         .get(tree.root())
         .ok_or_else(|| JsValue::from_str("AppTree root is missing"))?;
+    let mut tables = Vec::new();
     for child_id in &root.children {
-        let element = render_node(tree, *child_id, document, registry, owner)?;
+        let element = render_node(tree, *child_id, document, registry, owner, &mut tables)?;
         wrapper.append_child(&element)?;
     }
     // #267 review follow-up: the root's own `transform` was accepted by
@@ -204,6 +205,9 @@ pub fn render_tree(
         wrapper.set_attribute("style", &style)?;
         ensure_transformable_box(document, &wrapper, &root.transform)?;
     }
+    for (id, table) in tables {
+        observe_table_resize(owner, id, &table, document);
+    }
     Ok(wrapper)
 }
 
@@ -213,6 +217,7 @@ fn render_node(
     document: &Document,
     registry: &WebRendererRegistry,
     owner: &Rc<RefCell<AppTree>>,
+    tables: &mut Vec<(NodeId, Element)>,
 ) -> Result<Element, JsValue> {
     let node = tree
         .get(id)
@@ -225,7 +230,7 @@ fn render_node(
                 el.set_class_name(node.class.raw());
             }
             for child_id in &node.children {
-                let child = render_node(tree, *child_id, document, registry, owner)?;
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
                 el.append_child(&child)?;
             }
             el
@@ -239,7 +244,7 @@ fn render_node(
             // Children of a Text node are unusual but the schema permits
             // them — emit them so the DOM still mirrors the tree.
             for child_id in &node.children {
-                let child = render_node(tree, *child_id, document, registry, owner)?;
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
                 el.append_child(&child)?;
             }
             el
@@ -255,7 +260,7 @@ fn render_node(
             };
             el.set_class_name(&class);
             for child_id in &node.children {
-                let child = render_node(tree, *child_id, document, registry, owner)?;
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
                 el.append_child(&child)?;
             }
             el
@@ -275,7 +280,7 @@ fn render_node(
             };
             el.set_class_name(&class);
             for child_id in &node.children {
-                let child = render_node(tree, *child_id, document, registry, owner)?;
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
                 el.append_child(&child)?;
             }
             el
@@ -295,7 +300,7 @@ fn render_node(
             // section/row/cell `NodeId`s against `el`'s live DOM children
             // positionally, so those children must be appended first.
             for child_id in &node.children {
-                let child = render_node(tree, *child_id, document, registry, owner)?;
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
                 el.append_child(&child)?;
             }
             // #274 review round 8: "Route column width distribution for
@@ -335,7 +340,7 @@ fn render_node(
             // installs the correction mechanism: see its own doc for why
             // it watches this table's *parent*, not the table itself.
             apply_table_plan(tree, id, &el, document)?;
-            observe_table_resize(owner, id, &el, document);
+            tables.push((id, el.clone()));
             el
         }
         NodeKind::TableSection(s) => {
@@ -352,7 +357,7 @@ fn render_node(
                 el.set_class_name(node.class.raw());
             }
             for child_id in &node.children {
-                let child = render_node(tree, *child_id, document, registry, owner)?;
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
                 el.append_child(&child)?;
             }
             el
@@ -366,7 +371,7 @@ fn render_node(
             };
             el.set_class_name(&class);
             for child_id in &node.children {
-                let child = render_node(tree, *child_id, document, registry, owner)?;
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
                 el.append_child(&child)?;
             }
             el
@@ -402,7 +407,7 @@ fn render_node(
                 el.set_attribute("scope", scope)?;
             }
             for child_id in &node.children {
-                let child = render_node(tree, *child_id, document, registry, owner)?;
+                let child = render_node(tree, *child_id, document, registry, owner, tables)?;
                 el.append_child(&child)?;
             }
             el
@@ -693,15 +698,25 @@ fn apply_table_plan(
     if let Some(existing) = table_el.query_selector(":scope > colgroup").ok().flatten() {
         table_el.remove_child(&existing)?;
     }
-    let widths = match root_width {
-        Some(root_width) => crate::measure::table_column_pixel_widths_with_root_width(
-            tree,
-            viewport_width,
-            table_id,
-            root_width,
-        ),
-        None => crate::measure::table_column_pixel_widths(tree, viewport_width, table_id),
-    };
+    let root_font_size = document
+        .document_element()
+        .and_then(|root| {
+            crate::utils::window()
+                .get_computed_style(&root)
+                .ok()
+                .flatten()
+        })
+        .and_then(|style| style.get_property_value("font-size").ok())
+        .and_then(|size| size.trim().strip_suffix("px")?.parse::<f32>().ok())
+        .filter(|size| size.is_finite() && *size >= 0.0)
+        .unwrap_or(crate::measure::DEFAULT_ROOT_FONT_SIZE_PX);
+    let widths = crate::measure::table_column_pixel_widths_for_document(
+        tree,
+        viewport_width,
+        table_id,
+        root_width.unwrap_or(viewport_width),
+        root_font_size,
+    );
     let table_html_el = table_el
         .dyn_ref::<web_sys::HtmlElement>()
         .ok_or_else(|| JsValue::from_str("table element is not an HtmlElement"))?;
@@ -738,150 +753,118 @@ fn apply_table_plan(
     Ok(())
 }
 
-/// Installs the `ResizeObserver` that keeps `table_el`'s [`apply_table_
-/// plan`] correct as its available space changes (#274 review round 9).
-///
-/// Two phases, each its own observer, so a mounted table ever has
-/// exactly *one* live subscription, not one more per resize:
-///
-/// 1. **Attachment detection.** `table_el` has no parent yet the first
-///    time this runs — it is called from inside [`render_node`], before
-///    this table has been attached to the document at all (see the
-///    `NodeKind::Table` arm above) — so [`install_attachment_observer`]
-///    watches `table_el` itself, purely to detect *that* attachment (a
-///    detached-to-attached transition is itself a resize, of the only
-///    element available to watch at that point).
-/// 2. **Steady state.** Once that first notification fires, this table
-///    has a real parent — the attachment observer `disconnect()`s
-///    *itself* (review round 10: an earlier version instead called back
-///    into this function unconditionally, which re-installed a brand
-///    new parent observer on every single firing of *any* existing
-///    observer, compounding without bound) and [`install_steady_state_
-///    observer`] takes over, watching the parent exactly once for the
-///    rest of the table's life.
-///
-/// The parent, not `table_el` itself, is what the steady-state observer
-/// watches — `apply_table_plan` pins `table_el`'s own inline `width` to
-/// F1's exact column-width sum, so once that pin is in place the table's
-/// own box no longer passively tracks its container's size the way
-/// `.table`'s `width: 100%` would have; a later widening of the real
-/// container would never resize `table_el` itself, so an observer
-/// watching `table_el` post-attachment would never fire again. The
-/// parent is what actually determines "how much space is on offer,"
-/// which is exactly the quantity `apply_table_plan`'s own `client_width`
-/// read needs to stay current — and reacts to *any* cause of the
-/// parent's own size changing (a sidebar opening, …), not just the
-/// window, unlike a plain `resize` listener.
+type ResizeObserverCallback = Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>;
+
+struct TableResizeSubscription {
+    table: Element,
+    observer: Option<(web_sys::ResizeObserver, ResizeObserverCallback)>,
+    window_listener: Option<Closure<dyn FnMut(web_sys::Event)>>,
+}
+
+impl Drop for TableResizeSubscription {
+    fn drop(&mut self) {
+        if let Some((observer, _callback)) = &self.observer {
+            observer.disconnect();
+        }
+        if let Some(listener) = &self.window_listener {
+            let _ = crate::utils::window()
+                .remove_event_listener_with_callback("resize", listener.as_ref().unchecked_ref());
+        }
+    }
+}
+
+thread_local! {
+    // The host DOM can outlive a WebRenderer value (including across Mikui::run calls).
+    static TABLE_RESIZE_SUBSCRIPTIONS: RefCell<Vec<TableResizeSubscription>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn dispose_table_resize_subscriptions(root: &Element) {
+    TABLE_RESIZE_SUBSCRIPTIONS.with_borrow_mut(|subscriptions| {
+        subscriptions.retain(|subscription| !root.contains(Some(&subscription.table)));
+    });
+}
+
 fn observe_table_resize(
     owner: &Rc<RefCell<AppTree>>,
     table_id: NodeId,
     table_el: &Element,
     document: &Document,
 ) {
-    match table_el.parent_element() {
-        Some(parent) => install_steady_state_observer(owner, table_id, table_el, document, &parent),
-        None => install_attachment_observer(owner, table_id, table_el, document),
-    }
-}
-
-fn install_steady_state_observer(
-    owner: &Rc<RefCell<AppTree>>,
-    table_id: NodeId,
-    table_el: &Element,
-    document: &Document,
-    parent: &Element,
-) {
-    let on_resize = Closure::wrap(Box::new({
+    let on_resize: ResizeObserverCallback = Closure::new({
         let owner = Rc::clone(owner);
-        let table_el = table_el.clone();
+        let table = table_el.clone();
         let document = document.clone();
-        move |_entries: js_sys::Array, _observer: web_sys::ResizeObserver| {
-            let tree = owner.borrow();
-            let _ = apply_table_plan(&tree, table_id, &table_el, &document);
-        }
-    })
-        as Box<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>);
-    install_resize_observer(parent, &on_resize);
-    on_resize.forget();
+        let mut observed_parent: Option<Element> = None;
+        move |_entries: js_sys::Array, observer: web_sys::ResizeObserver| {
+            if !table.is_connected() {
+                // Raw render_tree callers may remove the wrapper directly.
+                if observed_parent.is_some() {
+                    dispose_table_resize_subscriptions(&table);
+                }
+                return;
+            }
 
-    // #274 review round 10 adversarial follow-up: the `ResizeObserver`
-    // above only fires when `parent`'s own box changes — a real *window*
-    // resize that crosses a `sm:`/`md:` breakpoint without `parent`
-    // itself changing size (an explicitly fixed-width container, say)
-    // would otherwise never be noticed, now that breakpoint resolution
-    // and sizing use two different inputs (see `apply_table_plan`'s own
-    // doc). One listener per table, installed exactly once here — same
-    // "exactly one" bound as the `ResizeObserver` handoff above — via
-    // `add_event_listener_with_callback`, not a `window().set_onresize`
-    // assignment, which a second mounted `Table` would silently clobber
-    // (only one IDL property, last writer wins).
-    let on_window_resize = Closure::wrap(Box::new({
+            // Keep watching the table for attachment and detachment. Its fixed
+            // width can stay constant when the available width changes, so
+            // also observe its parent once it is in the document.
+            let parent = table.parent_element();
+            if parent != observed_parent {
+                if let Some(previous) = &observed_parent {
+                    observer.unobserve(previous);
+                }
+                if let Some(parent) = &parent {
+                    observer.observe(parent);
+                }
+                observed_parent = parent;
+            }
+            let _ = apply_table_plan(&owner.borrow(), table_id, &table, &document);
+        }
+    });
+    let observer = match web_sys::ResizeObserver::new(on_resize.as_ref().unchecked_ref()) {
+        Ok(observer) => {
+            observer.observe(table_el);
+            Some((observer, on_resize))
+        }
+        Err(err) => {
+            web_sys::console::warn_1(
+                &format!("mikui-web: ResizeObserver unavailable for Table: {err:?}").into(),
+            );
+            None
+        }
+    };
+
+    // Viewport breakpoints can change while the table's parent has a fixed width.
+    let on_window_resize = Closure::<dyn FnMut(web_sys::Event)>::new({
         let owner = Rc::clone(owner);
-        let table_el = table_el.clone();
+        let table = table_el.clone();
         let document = document.clone();
         move |_event: web_sys::Event| {
-            let tree = owner.borrow();
-            let _ = apply_table_plan(&tree, table_id, &table_el, &document);
+            if table.is_connected() {
+                let _ = apply_table_plan(&owner.borrow(), table_id, &table, &document);
+            }
         }
-    }) as Box<dyn FnMut(web_sys::Event)>);
-    if let Err(err) = crate::utils::window()
+    });
+    let window_listener = match crate::utils::window()
         .add_event_listener_with_callback("resize", on_window_resize.as_ref().unchecked_ref())
     {
-        web_sys::console::warn_1(
-            &format!("mikui-web: window resize listener unavailable for Table: {err:?}").into(),
-        );
-    }
-    on_window_resize.forget();
-}
+        Ok(()) => Some(on_window_resize),
+        Err(err) => {
+            web_sys::console::warn_1(
+                &format!("mikui-web: window resize listener unavailable for Table: {err:?}").into(),
+            );
+            None
+        }
+    };
 
-fn install_attachment_observer(
-    owner: &Rc<RefCell<AppTree>>,
-    table_id: NodeId,
-    table_el: &Element,
-    document: &Document,
-) {
-    let owner = Rc::clone(owner);
-    let table_el_for_closure = table_el.clone();
-    let document = document.clone();
-    let on_resize = Closure::wrap(Box::new(
-        move |_entries: js_sys::Array, observer: web_sys::ResizeObserver| {
-            let tree = owner.borrow();
-            let _ = apply_table_plan(&tree, table_id, &table_el_for_closure, &document);
-            // Still detached (shouldn't happen — a `ResizeObserver`
-            // notification implies a real box, which implies
-            // attachment — but left as a no-op retry rather than an
-            // assumption): keep this same observer watching `table_el`
-            // for a later attempt.
-            if let Some(parent) = table_el_for_closure.parent_element() {
-                observer.disconnect();
-                install_steady_state_observer(
-                    &owner,
-                    table_id,
-                    &table_el_for_closure,
-                    &document,
-                    &parent,
-                );
-            }
-        },
-    )
-        as Box<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>);
-    install_resize_observer(table_el, &on_resize);
-    on_resize.forget();
-}
-
-fn install_resize_observer(
-    target: &Element,
-    on_resize: &Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>,
-) {
-    match web_sys::ResizeObserver::new(on_resize.as_ref().unchecked_ref()) {
-        Ok(observer) => observer.observe(target),
-        // Mirrors `canvas.rs`'s own `ResizeObserver::new` call (#277): a
-        // browser old enough to lack it still gets this table's
-        // mount-time plan, just never a later correction/re-application
-        // — degrading, not failing to render at all.
-        Err(err) => web_sys::console::warn_1(
-            &format!("mikui-web: ResizeObserver unavailable for Table: {err:?}").into(),
-        ),
+    if observer.is_some() || window_listener.is_some() {
+        TABLE_RESIZE_SUBSCRIPTIONS.with_borrow_mut(|subscriptions| {
+            subscriptions.push(TableResizeSubscription {
+                table: table_el.clone(),
+                observer,
+                window_listener,
+            });
+        });
     }
 }
 

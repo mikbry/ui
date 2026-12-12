@@ -139,4 +139,10 @@ pub trait LeafMeasure {
     fn scroll_area_inset(&self) -> f32 {
         0.0
     }
+
+    /// Default horizontal padding in pixels per side for a table cell
+    /// with no explicit horizontal padding. Used for intrinsic column sizing.
+    fn table_cell_padding(&self) -> f32 {
+        0.0
+    }
 }

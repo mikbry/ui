@@ -738,21 +738,10 @@ async fn a_hidden_md_block_cells_visibility_follows_the_viewport_not_its_contain
     restore_inner_width();
 }
 
-/// #274 review round 10: an earlier version of `observe_table_resize`
-/// re-installed a brand new `ResizeObserver` from *inside* every single
-/// observer's own callback, unconditionally — so every firing of any
-/// existing observer created one more, which then also fired (at least
-/// once, for its own attachment) and created one more again, without
-/// bound. The resize test above only ever checked that the table
-/// *reached* the expected width, which an unbounded pile of redundant
-/// observers all computing the same correct answer still does — this
-/// test instead counts real `ResizeObserver` construction via a
-/// monkey-patched global constructor, which the fix (an attachment
-/// observer that disconnects itself once, handing off to exactly one
-/// persistent steady-state observer) bounds at exactly 2 regardless of
-/// how many real resizes happen afterward.
+/// Keep one observer through attachment and later parent resizes.
 #[wasm_bindgen_test]
-async fn the_resize_observer_handoff_installs_exactly_one_steady_state_observer() {
+async fn table_attachment_and_parent_resizes_reuse_the_same_observer() {
+    inject_default_css(&document());
     js_sys::eval(
         "window.__mikuiResizeObserverCount = 0;\n\
          window.__mikuiOriginalResizeObserver = window.ResizeObserver;\n\
@@ -804,51 +793,201 @@ async fn the_resize_observer_handoff_installs_exactly_one_steady_state_observer(
             .expect("count is a number")
     };
 
-    // Let the attachment observer fire and hand off to the steady-state
-    // one — exactly 2 constructions total once this settles.
-    wait_until(
-        || read_count() >= 2.0,
-        "expected the attachment observer plus exactly one steady-state \
-         observer (2 total) to exist once the table settles after mount",
-    )
-    .await;
-    assert_eq!(
-        read_count(),
-        2.0,
-        "exactly 2 ResizeObservers (attachment + one steady-state) must \
-         exist once the table has settled, before any real resize"
-    );
-
-    // Several real resizes — a per-firing compounding handoff would grow
-    // the count by at least one more construction per resize; the fix
-    // never constructs another observer at all once steady state.
-    for width in ["500px", "300px", "700px", "300px"] {
+    for width in [300.0, 500.0, 300.0, 700.0, 300.0] {
         container_style
-            .set_property("width", width)
+            .set_property("width", &format!("{width}px"))
             .expect("set width");
-        for _ in 0..5 {
-            next_tick().await;
-        }
+        wait_until(
+            || (table_el.get_bounding_client_rect().width() - width).abs() < 1.0,
+            "the observer must update the table after attachment and parent resizes",
+        )
+        .await;
+        assert_eq!(read_count(), 1.0, "table must reuse its original observer");
     }
-
-    let final_count = read_count();
-    assert_eq!(
-        final_count, 2.0,
-        "the steady-state observer must never construct another \
-         ResizeObserver on any later resize — got {final_count} \
-         constructions after several resizes, expected the same 2 as \
-         right after mount"
-    );
-    // The single steady-state observer is still correctly updating the
-    // plan, not just quietly present — the container's last width above
-    // was 300px, which a single `flex-1` column must not exceed.
-    let settled_width = table_el.get_bounding_client_rect().width();
-    assert!(
-        settled_width <= 300.0,
-        "the surviving steady-state observer must still track real \
-         resizes correctly, got {settled_width}px for a 300px container"
-    );
 
     js_sys::eval("window.ResizeObserver = window.__mikuiOriginalResizeObserver;")
         .expect("eval: restore real ResizeObserver");
+}
+
+#[wasm_bindgen_test]
+fn unstyled_table_cells_fit_a_wide_glyph_at_default_and_larger_root_font_sizes() {
+    let doc = document();
+    inject_default_css(&doc);
+    let html = doc.document_element().expect("document element");
+    let style = html.unchecked_ref::<web_sys::HtmlElement>().style();
+    let original_font_size = style
+        .get_property_value("font-size")
+        .expect("inline font size");
+    let original_priority = style.get_property_priority("font-size");
+
+    let host = doc.create_element("div").expect("create host");
+    host.set_id("table-font-test-host");
+    doc.body()
+        .expect("body")
+        .append_child(&host)
+        .expect("mount host");
+    let renderer = mikui_web::renderer::WebRenderer::new("table-font-test-host").expect("renderer");
+    style
+        .set_property("font-size", "16px")
+        .expect("set initial root size");
+
+    let wrapper = render(
+        CoreMikui::new().child(Table::new().row(TableRow::new().cell(TableCell::text("W")))),
+    );
+    renderer
+        .append_child(&wrapper)
+        .expect("mount table in host");
+    let cell = wrapper.query_selector("td").unwrap().expect("table cell");
+    let text = cell.first_element_child().expect("text element");
+    let text_range = doc.create_range().expect("create text range");
+    text_range.select_node_contents(&text).expect("select text");
+
+    let mut measurements = Vec::new();
+    for root_size in [16, 24] {
+        if root_size == 24 {
+            style
+                .set_property("font-size", "24px")
+                .expect("enlarge root font");
+            dispatch_window_resize();
+        }
+        let window = web_sys::window().expect("window");
+        let computed = window
+            .get_computed_style(&cell)
+            .unwrap()
+            .expect("cell style");
+        let px = |name| {
+            computed
+                .get_property_value(name)
+                .unwrap()
+                .strip_suffix("px")
+                .unwrap()
+                .parse::<f64>()
+                .unwrap()
+        };
+        let padding = px("padding-left") + px("padding-right");
+        let content_width = cell.get_bounding_client_rect().width() - padding;
+        let glyph_width = text_range.get_bounding_client_rect().width();
+        measurements.push((root_size, padding, content_width, glyph_width));
+    }
+    renderer.clear();
+    host.remove();
+    style
+        .set_property_with_priority("font-size", &original_font_size, &original_priority)
+        .expect("restore root font size");
+
+    for (root_size, padding, content_width, glyph_width) in measurements {
+        assert_eq!(padding, f64::from(root_size));
+        assert!(
+            glyph_width > 0.0 && glyph_width <= content_width + 0.1,
+            "at a {root_size}px root, the {glyph_width}px glyph must fit the {content_width}px content box"
+        );
+    }
+}
+
+#[wasm_bindgen_test]
+async fn clearing_and_remounting_releases_table_resize_subscriptions_synchronously() {
+    use mikui_web::renderer::WebRenderer;
+
+    let doc = document();
+    let host = doc.create_element("div").expect("create host");
+    host.set_id("table-lifecycle-host");
+    doc.body()
+        .expect("body")
+        .append_child(&host)
+        .expect("mount host");
+
+    // Track the actual listener identities and live observers. Record the
+    // observer targets so the second cycle can verify that the parent is watched.
+    js_sys::eval(
+        r"
+         const key = '__mikuiTableResizeTest';
+         const originalAdd = window.addEventListener;
+         const originalRemove = window.removeEventListener;
+         const OriginalObserver = window.ResizeObserver;
+         const listeners = new Set();
+         const observers = new Map();
+         window.addEventListener = function(type, callback, options) {
+             if (type === 'resize') listeners.add(callback);
+             return originalAdd.call(this, type, callback, options);
+         };
+         window.removeEventListener = function(type, callback, options) {
+             if (type === 'resize') listeners.delete(callback);
+             return originalRemove.call(this, type, callback, options);
+         };
+         window.ResizeObserver = class extends OriginalObserver {
+             observe(target) {
+                 if (!observers.has(this)) observers.set(this, new Set());
+                 observers.get(this).add(target);
+                 super.observe(target);
+             }
+             disconnect() { observers.delete(this); super.disconnect(); }
+         };
+         window[key] = {listeners, observers, restore() {
+             window.addEventListener = originalAdd;
+             window.removeEventListener = originalRemove;
+             window.ResizeObserver = OriginalObserver;
+             delete window[key];
+         }};
+        ",
+    )
+    .expect("instrument resize subscriptions");
+
+    let read = |expression| js_sys::eval(expression).expect("read resize subscription state");
+    for wait_for_parent in [false, true] {
+        let renderer = WebRenderer::new("table-lifecycle-host").expect("renderer");
+        let core =
+            CoreMikui::new().child(Table::new().row(TableRow::new().cell(TableCell::text("A"))));
+        let (tree, _) = core.into_parts();
+        let owner = Rc::new(RefCell::new(tree));
+        let weak_owner = Rc::downgrade(&owner);
+        let wrapper = render_tree(
+            &owner.borrow(),
+            &doc,
+            &WebRendererRegistry::with_defaults(),
+            "",
+            &owner,
+        )
+        .expect("render table");
+        drop(owner);
+        renderer.append_child(&wrapper).expect("append table");
+        drop(renderer);
+
+        if wait_for_parent {
+            wait_until(
+                || read("[...window.__mikuiTableResizeTest.observers.values()].some(targets => targets.size === 2)")
+                    .as_bool() == Some(true),
+                "the observer must start watching the table's parent",
+            )
+            .await;
+        }
+        assert_eq!(
+            read("window.__mikuiTableResizeTest.listeners.size").as_f64(),
+            Some(1.0)
+        );
+        assert_eq!(
+            read("window.__mikuiTableResizeTest.observers.size").as_f64(),
+            Some(1.0)
+        );
+        assert!(weak_owner.upgrade().is_some());
+
+        WebRenderer::new("table-lifecycle-host")
+            .expect("new renderer")
+            .clear();
+        assert_eq!(
+            read("window.__mikuiTableResizeTest.listeners.size").as_f64(),
+            Some(0.0)
+        );
+        assert_eq!(
+            read("window.__mikuiTableResizeTest.observers.size").as_f64(),
+            Some(0.0)
+        );
+        assert!(
+            weak_owner.upgrade().is_none(),
+            "clear must release the AppTree"
+        );
+        assert!(!wrapper.is_connected());
+    }
+
+    host.remove();
+    js_sys::eval("window.__mikuiTableResizeTest.restore();").expect("restore resize APIs");
 }

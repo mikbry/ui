@@ -457,6 +457,13 @@ fn scroll_area_inset_px(node: &Node, measure: &dyn LeafMeasure) -> f32 {
     }
 }
 
+fn intrinsic_padding_x_px(node: &Node, style: &ResolvedStyle, measure: &dyn LeafMeasure) -> f32 {
+    if matches!(node.kind, NodeKind::TableCell(_)) && style.padding_x.or(style.padding).is_none() {
+        return measure.table_cell_padding();
+    }
+    padding_x_px(style) + scroll_area_inset_px(node, measure)
+}
+
 fn margin_top_px(style: &ResolvedStyle) -> f32 {
     style
         .margin_top
@@ -612,7 +619,7 @@ fn natural_width(
             // ScrollArea's intrinsic contribution to a Row parent stays at
             // its children's un-inset width, and the border clips into
             // content final layout correctly left room for.
-            let pad_x = padding_x_px(style) + scroll_area_inset_px(node, measure);
+            let pad_x = intrinsic_padding_x_px(node, style, measure);
             let kids = visible_children(tree, measure, viewport_width, node);
             // #473: direction is the one field here that can carry an
             // `sm:`/`md:` override (`sm:flex-row` etc.) — resolve it
@@ -800,7 +807,7 @@ fn min_content_width(
             // #513 review round 11: same ScrollArea border-inset widening
             // as `natural_width`'s matching arm — a ScrollArea's shrink
             // floor must leave room for its own border too.
-            let pad_x = padding_x_px(style) + scroll_area_inset_px(node, measure);
+            let pad_x = intrinsic_padding_x_px(node, style, measure);
             let kids = visible_children(tree, measure, viewport_width, node);
             // #473: resolve direction against `viewport_width` — see
             // `natural_width`'s matching comment.
