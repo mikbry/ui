@@ -7,7 +7,7 @@
 //! `picker_row`'s label-above layout, and it doesn't draw into exactly the
 //! rect it's given — see its module doc's `INNER_PADDING`/`CHIP_HEIGHT`/
 //! `CHIP_BOTTOM_INSET`). `segmented_select` instead draws one continuous
-//! pill track filling `rect` and slides a single highlight quad behind
+//! pill track filling `rect` and slides a single highlight behind
 //! whichever segment is selected. Issue #190 asks for this distinct visual,
 //! so this is a sibling widget, not a `chip_group` wrapper.
 //!
@@ -55,7 +55,35 @@ pub const DEFAULT_HEIGHT_PX: f32 = 36.0;
 /// Draw a segmented select into `rect` and push one `HitRegion` per option
 /// into `layout`. Returns the emitted per-segment rects (index-aligned with
 /// `labels`) so the caller can wire their own layout / test assertions.
+///
+/// With Slug, supported track/highlight chrome uses the established rounded
+/// VectorPath helper. The bitmap lane and unsupported geometry retain Quads.
 pub fn segmented_select<T>(
+    scene: &mut Scene,
+    layout: &mut PanelLayout<T>,
+    rect: Rect,
+    labels: &[&str],
+    selected: usize,
+    style: &SegmentedStyle,
+    to_target: impl Fn(usize) -> T,
+) -> Vec<Rect> {
+    segmented_track::<T, true>(scene, layout, rect, labels, selected, style, to_target)
+}
+
+// Tabs shares the layout/label pass but is outside this bounded chrome port.
+pub(crate) fn segmented_select_quads<T>(
+    scene: &mut Scene,
+    layout: &mut PanelLayout<T>,
+    rect: Rect,
+    labels: &[&str],
+    selected: usize,
+    style: &SegmentedStyle,
+    to_target: impl Fn(usize) -> T,
+) -> Vec<Rect> {
+    segmented_track::<T, false>(scene, layout, rect, labels, selected, style, to_target)
+}
+
+fn segmented_track<T, const VECTOR_CHROME: bool>(
     scene: &mut Scene,
     layout: &mut PanelLayout<T>,
     rect: Rect,
@@ -68,15 +96,18 @@ pub fn segmented_select<T>(
         return Vec::new();
     }
 
-    scene.quad(Quad {
-        rect,
-        fill: style.track_fill,
-        corner_radii: CornerRadii::all(style.track_corner_radius),
-        stroke: Some(Stroke {
-            color: style.track_stroke,
-            width: style.track_stroke_width,
-        }),
-    });
+    emit_chrome::<VECTOR_CHROME>(
+        scene,
+        Quad {
+            rect,
+            fill: style.track_fill,
+            corner_radii: CornerRadii::all(style.track_corner_radius),
+            stroke: Some(Stroke {
+                color: style.track_stroke,
+                width: style.track_stroke_width,
+            }),
+        },
+    );
 
     let count = labels.len();
     let segment_width = rect.size.width / count as f32;
@@ -93,12 +124,15 @@ pub fn segmented_select<T>(
                 (rect.size.height - inset * 2.0).max(0.0),
             ),
         );
-        scene.quad(Quad {
-            rect: highlight_rect,
-            fill: style.highlight_fill,
-            corner_radii: CornerRadii::all(style.segment_corner_radius),
-            stroke: None,
-        });
+        emit_chrome::<VECTOR_CHROME>(
+            scene,
+            Quad {
+                rect: highlight_rect,
+                fill: style.highlight_fill,
+                corner_radii: CornerRadii::all(style.segment_corner_radius),
+                stroke: None,
+            },
+        );
     }
 
     let label_height = style.label_style.line_height_px;
@@ -138,6 +172,31 @@ pub fn segmented_select<T>(
     }
     rects
 }
+
+// The helper omits unsupported rectangles; retain the legacy Quad instead,
+// including a highlight consumed by its inset. Test each chrome independently.
+fn emit_chrome<const VECTOR_CHROME: bool>(scene: &mut Scene, quad: Quad) {
+    #[cfg(feature = "slug")]
+    let supported = quad.rect.origin.x.is_finite()
+        && quad.rect.origin.y.is_finite()
+        && quad.rect.size.width.is_finite()
+        && quad.rect.size.height.is_finite()
+        && quad.rect.size.width > 0.0
+        && quad.rect.size.height > 0.0
+        && quad.corner_radii.top_left.is_finite()
+        && quad.stroke.is_none_or(|stroke| stroke.width.is_finite());
+    #[cfg(not(feature = "slug"))]
+    let supported = true;
+    if VECTOR_CHROME && supported {
+        super::rounded_chrome::emit_rounded_chrome(scene, quad);
+    } else {
+        scene.quad(quad);
+    }
+}
+
+#[cfg(test)]
+#[path = "segmented_select_chrome_tests.rs"]
+mod chrome_tests;
 
 #[cfg(test)]
 mod tests {
@@ -192,10 +251,14 @@ mod tests {
             .iter()
             .filter_map(|p| match p {
                 Primitive::Quad(q) if q.fill == style.highlight_fill => Some(q.rect.origin.x),
+                #[cfg(feature = "slug")]
+                Primitive::VectorPath(path) if path.fill_color == Some(style.highlight_fill) => {
+                    Some(path.origin_px[0])
+                }
                 _ => None,
             })
             .next()
-            .expect("highlight quad present")
+            .expect("highlight chrome present")
     }
 
     #[test]

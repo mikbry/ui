@@ -2318,7 +2318,7 @@ pub mod builtins {
 
             let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
             let mut scratch_layout: PanelLayout<usize> = PanelLayout::default();
-            crate::components::segmented_select(
+            crate::components::segmented_select_quads(
                 ctx.scene,
                 &mut scratch_layout,
                 rect,
@@ -3739,11 +3739,14 @@ mod tests {
             "default width must cover every option"
         );
         assert!(
-            scene
-                .primitives
-                .iter()
-                .any(|p| matches!(p, crate::types::Primitive::Quad(_))),
-            "segmented_select must paint the track and highlight quads"
+            scene.primitives.iter().any(|p| match p {
+                crate::types::Primitive::Quad(_) => true,
+                #[cfg(feature = "slug")]
+                crate::types::Primitive::VectorPath(_)
+                | crate::types::Primitive::VectorPathWithBorder { .. } => true,
+                _ => false,
+            }),
+            "segmented_select must paint the track and highlight chrome"
         );
         for label in ["EN", "FR", "DE"] {
             assert!(
@@ -3790,6 +3793,66 @@ mod tests {
             "a disabled segmented_select's hit entry must block, not activate"
         );
         assert_eq!(hits[0].action, None);
+    }
+
+    #[test]
+    fn segmented_select_renderer_preserves_disabled_palette_and_current_focus_behavior() {
+        use crate::theme::SegmentedStyle;
+        use crate::types::{CornerRadii, PanelLayout, Point, Rect};
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "segmented_select");
+        let node = tree.get(node_id).unwrap().clone();
+        let text = BitmapTextSystem::new();
+        for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+            for disabled in [false, true] {
+                for focused in [false, true] {
+                    let mut scene = Scene::new(Size::new(64.0, 64.0));
+                    let mut hits = Vec::new();
+                    let mut ctx =
+                        render_ctx(&tree, &registry, &mut scene, &theme, &mut hits, &text);
+                    ctx.focused_node = focused.then_some(node_id);
+                    let props = serde_json::json!({"options":["A","B"],"selected":1,"disabled":disabled,
+                        "x":8.0,"y":8.0,"width":48.0,"height":24.0});
+                    registry
+                        .render_custom_node("segmented_select", &node, &props, &mut ctx)
+                        .unwrap();
+                    assert_eq!(ctx.cursor_y, 32.0);
+                    let base = theme.segmented_select();
+                    let factor = if disabled { 0.45 } else { 1.0 };
+                    let style = SegmentedStyle {
+                        track_fill: base.track_fill.multiply_alpha(factor),
+                        track_stroke: base.track_stroke.multiply_alpha(factor),
+                        highlight_fill: base.highlight_fill.multiply_alpha(factor),
+                        label_idle: base.label_idle.multiply_alpha(factor),
+                        label_active: base.label_active.multiply_alpha(factor),
+                        ..base
+                    };
+                    let mut expected = Scene::new(Size::new(64.0, 64.0));
+                    let rect = Rect::new(Point::new(8.0, 8.0), Size::new(48.0, 24.0));
+                    crate::components::segmented_select(
+                        &mut expected,
+                        &mut PanelLayout::default(),
+                        rect,
+                        &["A", "B"],
+                        1,
+                        &style,
+                        |i| i,
+                    );
+                    // This renderer currently has no additive focus paint. Keep that contract.
+                    assert_eq!(scene.primitives, expected.primitives);
+                    assert_eq!(hits.len(), 1);
+                    assert_eq!(hits[0].rect, rect);
+                    assert_eq!(
+                        hits[0].corner_radii,
+                        CornerRadii::all(base.track_corner_radius)
+                    );
+                    assert_eq!(hits[0].disabled, disabled);
+                    assert_eq!(hits[0].action, None);
+                }
+            }
+        }
     }
 
     // ---- #581: RadioGroup paints a vertical stack of rows and

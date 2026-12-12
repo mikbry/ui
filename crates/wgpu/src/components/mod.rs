@@ -176,6 +176,7 @@ pub use radio_group::{
 };
 pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions, ScrollAreaViewport};
 pub use scrollbar::scrollbar;
+pub(crate) use segmented_select::segmented_select_quads;
 pub use segmented_select::{
     segmented_select, DEFAULT_HEIGHT_PX as SEGMENTED_SELECT_HEIGHT_PX,
     SEGMENT_WIDTH_PX as SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
