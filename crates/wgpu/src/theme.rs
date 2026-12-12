@@ -1609,12 +1609,22 @@ impl WgpuTheme {
     /// re-derived from `tokens.surface`'s own luma, exactly like
     /// [`Self::card_elevated`] does for `card_shadow` (#442) — a literal
     /// black halo is structurally invisible over a near-black `surface`.
-    /// Only `color.a`, `blur_radius`, `spread` and the offsets are taken
-    /// from the token verbatim; see `floating_shadow_color`.
+    /// Only applied to the default black token: a custom (non-black) shadow
+    /// color is preserved verbatim. `blur_radius`, `spread` and the offsets
+    /// always pass through; see `floating_shadow_color`.
     fn floating_shadow(&self) -> ShadowStyle {
-        ShadowStyle {
-            color: floating_shadow_color(self.tokens.surface, self.tokens.shadow.color.a),
-            ..self.tokens.shadow
+        let token = self.tokens.shadow;
+        // A theme that supplied its own shadow hue (any non-black RGB)
+        // keeps it verbatim — only the shipped black default is a
+        // placeholder for "a shadow", re-derived per surface luma.
+        let is_default_black = token.color.r == 0.0 && token.color.g == 0.0 && token.color.b == 0.0;
+        if is_default_black {
+            ShadowStyle {
+                color: floating_shadow_color(self.tokens.surface, token.color.a),
+                ..token
+            }
+        } else {
+            token
         }
     }
 
@@ -3703,6 +3713,25 @@ mod tests {
             .expect("card_elevated always sets a shadow");
         for (shadow, token) in shadows.iter().zip(theme.tokens.card_shadow.iter()) {
             assert_eq!(shadow.color, Color::rgba(0.0, 0.0, 0.0, token.color.a));
+        }
+    }
+
+    /// #463 review: a theme's explicitly supplied shadow hue (RGB changed,
+    /// token otherwise default) must reach panel / glass / toast verbatim on
+    /// both light and dark surfaces, not be flattened to black / white.
+    #[test]
+    fn floating_shadow_preserves_a_custom_token_color() {
+        let custom = Color::rgba(0.2, 0.3, 0.5, 0.38);
+        for mut theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+            theme.tokens.shadow.color = custom;
+            for s in [
+                theme.panel_style().shadow,
+                theme.panel_compact().shadow,
+                theme.glass_panel_style().shadow,
+                theme.toast_style(ToastVariant::Info).shadow,
+            ] {
+                assert_eq!(s, theme.tokens.shadow);
+            }
         }
     }
 
