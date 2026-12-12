@@ -1,0 +1,322 @@
+{
+  "checks": [
+    {
+      "name": "fmt",
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "workspace-test",
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--locked",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "workspace-build",
+      "command": [
+        "cargo",
+        "build",
+        "--workspace",
+        "--locked",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "workspace-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--locked",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "console-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "console-showcase"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "console-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "console-showcase"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "console-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "console-showcase",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "web-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "web-showcase"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "web-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "web-showcase"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "web-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "web-showcase",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "native-showcase-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "native-showcase"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "native-showcase-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "native-showcase"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "native-showcase-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "native-showcase",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "mikui-py-test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-py"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "mikui-py-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "mikui-py"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "mikui-py-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-py",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "wgpu-no-default-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "python-embedded",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-py",
+        "--no-default-features",
+        "--features",
+        "parity-test,console"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "javascript-syntax",
+      "command": [
+        "node",
+        "--check",
+        "examples/shadcn-parity/measure-button-drag.mjs"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "workspace-docs",
+      "command": "RUSTDOCFLAGS=\"-D warnings\" cargo doc --locked --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude mikui-py --no-deps",
+      "exitCode": 0
+    },
+    {
+      "name": "webgpu-native-test",
+      "command": "cargo test --locked -p mikui-web --features webgpu",
+      "exitCode": 0
+    },
+    {
+      "name": "webgpu-native-build",
+      "command": "cargo build --locked -p mikui-web --features webgpu",
+      "exitCode": 0
+    },
+    {
+      "name": "webgpu-native-clippy",
+      "command": "cargo clippy --locked -p mikui-web --features webgpu --all-targets -- -D warnings",
+      "exitCode": 0
+    },
+    {
+      "name": "webgpu-wasm-clippy",
+      "command": "cargo clippy --locked -p mikui-web --features webgpu --target wasm32-unknown-unknown --all-targets -- -D warnings",
+      "exitCode": 0
+    },
+    {
+      "name": "webgpu-wasm-unit",
+      "command": "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked -p mikui-web --features webgpu --target wasm32-unknown-unknown --lib",
+      "exitCode": 0
+    },
+    {
+      "name": "dom-fixture",
+      "command": "wasm-pack build examples/shadcn-parity --target web --dev --no-opt --mode no-install --out-dir pkg",
+      "exitCode": 0
+    },
+    {
+      "name": "canvas-fixture",
+      "command": "wasm-pack build examples/shadcn-parity --target web --dev --no-opt --mode no-install --out-dir pkg-canvas --features webgpu-canvas",
+      "exitCode": 0
+    },
+    {
+      "name": "reference-css",
+      "command": "node \"$TAILWIND_NODE_MODULES/@tailwindcss/cli/dist/index.mjs\" -i examples/shadcn-parity/shadcn-source.css -o examples/shadcn-parity/dist/shadcn.css --minify",
+      "exitCode": 0
+    }
+  ],
+  "environment": {
+    "toolchain": "stable",
+    "host": "macOS equipped shared host",
+    "coordination": "shared gate.lock; sequential validation; CARGO_BUILD_JOBS=3; CARGO_INCREMENTAL=0",
+    "sdk": "Command Line Tools"
+  },
+  "wasmUnitTestsPassed": 145,
+  "browser": {
+    "command": "node examples/shadcn-parity/measure-button-drag.mjs",
+    "status": "complete"
+  },
+  "externalLimitations": [
+    "Process inspection denied, including elevated retry; shared gate used for coordination.",
+    "Native linker emitted recoverable xcrun cache-write warnings; preflight passed.",
+    "Default cached Tailwind install denied, including elevated retry; shared temporary cache CSS build passed.",
+    "Normal Chrome invocation blocked by framework-library access in this editing process. Trusted evidence is the completed equipped shared-host capture, independently verified against current source/Wasm hashes, events, pixels, arming and activation counts."
+  ]
+}

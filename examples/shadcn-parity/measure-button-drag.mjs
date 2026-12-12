@@ -2,15 +2,19 @@
 // Existing fixtures only; real CDP mouse input and compositor PNGs, DPR 1.
 // The reference is vendored pinned shadcn markup/CSS, not a Radix runtime.
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { port, withPage, evaluate, closeServer } from './measure-input-text.mjs';
 
-const out = resolve(process.env.BUTTON_DRAG_OUT ?? 'docs/reports/button-drag-276');
+const out = resolve(process.env.BUTTON_DRAG_OUT ?? 'docs/reports/button-drag-276-fixed');
 const pause = () => new Promise(done => setTimeout(done, 500));
 const report = {
   sourceRevision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+  sourceDirty: execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], { encoding: 'utf8' }).trim().length > 0,
+  canvasAdapterSha256: createHash('sha256').update(await readFile(new URL('../../crates/web/src/canvas.rs', import.meta.url))).digest('hex'),
+  canvasWasmSha256: createHash('sha256').update(await readFile(new URL('./pkg-canvas/shadcn_parity_bg.wasm', import.meta.url))).digest('hex'),
   chrome: null,
   viewport: [1280, 800], dpr: 1, settleMs: 500,
   reference: 'shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 new-york-v4',
@@ -65,7 +69,12 @@ try {
         });
         const center = await evaluate(cdp, `(async () => {
           await document.fonts.ready;
-          window.__drag = { clicks: 0 };
+          window.__drag = { clicks: 0, events: [] };
+          for (const type of ['pointerdown', 'pointermove', 'pointerup', 'click']) {
+            document.addEventListener(type, e => window.__drag.events.push({
+              type, trusted: e.isTrusted, buttons: e.buttons, x: e.clientX, y: e.clientY,
+            }), true);
+          }
           const s = window.__drag;
           if (${pane === 'webgpu'}) {
             s.api = await import('./pkg-canvas/shadcn_parity.js');
@@ -96,8 +105,9 @@ try {
           await pause();
           const observed = await evaluate(cdp, `(() => {
             const s = window.__drag;
-            return s.api ? { armed: s.api.debug_is_armed(), clicks: Number(document.querySelector('#result').dataset.buttonActivations ?? 0) }
-              : { hover: s.el.matches(':hover'), active: s.el.matches(':active'), clicks: s.clicks,
+            const events = s.events.slice();
+            return s.api ? { events, armed: s.api.debug_is_armed(), clicks: Number(document.querySelector('#result').dataset.buttonActivations ?? 0) }
+              : { events, hover: s.el.matches(':hover'), active: s.el.matches(':active'), clicks: s.clicks,
                 background: getComputedStyle(s.el).backgroundColor };
           })()`);
           const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
@@ -109,18 +119,43 @@ try {
         await press('mousePressed'); const held = await capture('held');
         if (pane === 'webgpu') assert.equal(held.armed, true, 'canvas target arms');
         else assert.equal(held.active, true, 'DOM target active');
-        await move([2, 2], 1); await capture('drag-out');
+        await move([2, 2], 1); const outside = await capture('drag-out');
+        if (pane === 'webgpu') assert.equal(outside.armed, true, 'outside paint retains internal arming');
+        else assert.equal(outside.hover, false, 'DOM pointer outside');
+        assert.equal(outside.clicks, 0);
+        await move(center, 1); const reentered = await capture('reentered');
+        if (pane === 'webgpu') assert.equal(reentered.armed, true, 're-entry remains armed');
+        else assert.equal(reentered.hover, true, 'DOM pointer re-entered');
+        assert.equal(reentered.clicks, 0);
+        await press('mouseReleased'); const reentryRelease = await capture('released-in');
+        assert.equal(reentryRelease.clicks, 1, 're-entry release activates exactly once');
+        if (pane === 'webgpu') assert.equal(reentryRelease.armed, false);
+        await press('mousePressed'); await move([2, 2], 1);
+        const outsideAgain = await capture('drag-out-again');
+        if (pane === 'webgpu') assert.equal(outsideAgain.armed, true);
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 2, y: 2, button: 'left', buttons: 0, clickCount: 1 });
         const cancelled = await capture('released-out');
-        assert.equal(cancelled.clicks, 0, 'outside release cancels activation');
+        assert.equal(cancelled.clicks, 1, 'outside release cancels activation');
         if (pane === 'webgpu') assert.equal(cancelled.armed, false, 'canvas disarms');
         await move(center); await press('mousePressed'); await press('mouseReleased');
         await move([2, 2]); const clicked = await capture('clicked-left');
-        assert.equal(clicked.clicks, 1, 'positive control activates exactly once');
+        assert.equal(clicked.clicks, 2, 'positive control activates exactly once');
         const measured = await evaluate(cdp, `(${analyze.toString()})(${JSON.stringify(frames)}, ${JSON.stringify(center)})`, { awaitPromise: true });
         await writeFile(resolve(out, `${label}.png`), Buffer.from(measured.png, 'base64'));
         assert.notDeepEqual(measured.samples[0].rgba, measured.samples[1].rgba, 'hover changes paint');
-        assert.deepEqual(measured.samples[0].rgba, measured.samples[4].rgba, 'cancel restores idle paint');
+        const sample = state => measured.samples.find(s => s.state === state).rgba;
+        for (const state of ['drag-out', 'drag-out-again', 'released-out', 'clicked-left']) {
+          assert.deepEqual(sample(state), sample('idle'), state + ' paints idle');
+        }
+        assert.deepEqual(sample('reentered'), sample('held'), 're-entry restores held paint');
+        assert.deepEqual(sample('held'), sample('hover'), 'held inside keeps hover fill');
+        assert(clicked.events.length > 0 && clicked.events.every(e => e.trusted), 'all gesture events trusted');
+        for (const type of ['pointerdown', 'pointermove', 'pointerup', 'click']) {
+          assert(clicked.events.some(e => e.type === type), 'observed trusted ' + type);
+        }
+        const outsideMove = outside.events.filter(e => e.type === 'pointermove').at(-1);
+        assert(outsideMove?.trusted && outsideMove.buttons === 1
+          && outsideMove.x === 2 && outsideMove.y === 2, 'trusted held move outside');
         return { pane, theme, center, samples: measured.samples };
       });
       report.records.push(record);
@@ -133,6 +168,11 @@ try {
       state: s.state, maxChannelDelta: Math.max(...s.rgba.map((v, c) => Math.abs(v - ref.samples[i].rgba[c]))),
     })) };
   });
+  for (const comparison of report.comparisons) {
+    for (const state of comparison.states.filter(s => s.state.startsWith('drag-out'))) {
+      assert.equal(state.maxChannelDelta, 0, comparison.pane + ' outside fill matches reference');
+    }
+  }
   report.status = 'complete';
   delete report.condition;
   await save();
