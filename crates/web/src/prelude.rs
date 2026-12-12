@@ -5,7 +5,7 @@
 //! [`mikui_core::prelude`] plus the web-side [`Mikui`] entry point and
 //! component wrappers.
 
-pub use crate::app::WebApp;
+pub use crate::app::{FontMode, WebApp};
 pub use crate::components::{WebButton, WebToggle};
 pub use crate::high_level::Mikui;
 pub use crate::live_update::DomMount;
