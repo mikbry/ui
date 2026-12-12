@@ -23,6 +23,22 @@
 //!    document-level listener Escape already uses, and by moving real
 //!    DOM focus onto the highlighted item on open and after every move
 //!    so focus and the highlight never drift apart.
+//! 4. Opening via `ArrowDown`/`Enter` on the trigger immediately
+//!    re-triggered finding 3's own document-level listener on the very
+//!    same keydown, since the trigger's local `onkeydown` never
+//!    stopped the event from bubbling further — for `Enter`, this
+//!    confirmed (and fired the action of) the just-opened menu's first
+//!    item in the same keypress that opened it, before the user ever
+//!    chose anything. Fixed with `event.stop_propagation()` once the
+//!    trigger's own handler has finished opening.
+//! 5. The document-level listener's `ArrowUp`/`ArrowDown`/`Enter` arms
+//!    acted on every keydown document-wide once the menu was open, with
+//!    no check on where the keypress actually came from — pressing
+//!    Enter on a *different*, unrelated focused button while this
+//!    menu happened to still be open ran this menu's own highlighted
+//!    action too. Fixed by scoping those three keys (not `Escape`,
+//!    which is deliberately still document-wide) to keydowns actually
+//!    originating within the trigger or its content.
 //!
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
@@ -31,7 +47,7 @@ use mikui_core::components::{ContextMenu, Mikui as CoreMikui};
 use mikui_runtime::{AppTree, NodeId};
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
@@ -302,4 +318,121 @@ fn opening_focuses_the_first_item_and_arrow_keys_still_navigate_once_tabbed_onto
         &tree.borrow(),
         trigger_id
     ));
+}
+
+/// Review (request-changes, finding 4): the trigger's own local
+/// `onkeydown` opened the menu on `ArrowDown`/`Enter` but never stopped
+/// the same keydown from bubbling to the document-level navigation
+/// listener, which immediately saw the now-open menu and acted on the
+/// very same keypress — confirming (and firing the action of) the
+/// first item in the same keystroke that opened the menu, before the
+/// user ever chose anything.
+#[wasm_bindgen_test]
+fn opening_via_enter_on_the_trigger_does_not_also_confirm_the_first_item() {
+    let selected = Rc::new(Cell::new(None));
+    let selected_in = Rc::clone(&selected);
+    let (trigger, tree) = mount_context_menu(
+        ContextMenu::new("Options")
+            .item("Delete")
+            .item("Rename")
+            .on_select(move |index| selected_in.set(Some(index))),
+    );
+    let trigger_id = trigger_node_id(&tree);
+
+    dispatch_keydown(&trigger, "Enter");
+
+    assert!(
+        mikui_core::components::is_context_menu_open(&tree.borrow(), trigger_id),
+        "Enter on a closed trigger must open the menu"
+    );
+    assert_eq!(
+        selected.get(),
+        None,
+        "opening must not also confirm (and fire the action of) the \
+         first item in the same keypress that opened the menu"
+    );
+}
+
+/// Same finding, `ArrowDown` side: opening must leave the highlight on
+/// the first item, not silently advance it to the second as a side
+/// effect of the same keydown that opened the menu also reaching the
+/// document-level listener's own `ArrowDown` handling.
+#[wasm_bindgen_test]
+fn opening_via_arrow_down_on_the_trigger_does_not_also_advance_the_highlight() {
+    let (trigger, tree) =
+        mount_context_menu(ContextMenu::new("Options").item("Copy").item("Paste"));
+    let trigger_id = trigger_node_id(&tree);
+
+    dispatch_keydown(&trigger, "ArrowDown");
+    assert!(mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+
+    let content = trigger.next_element_sibling().expect("content sibling");
+    let items = content.children();
+    let item = |i: u32| items.item(i).unwrap();
+
+    assert!(
+        item(0).class_list().contains("command-item-highlighted"),
+        "opening must leave the highlight on the first item"
+    );
+    assert!(!item(1).class_list().contains("command-item-highlighted"));
+}
+
+/// Review (request-changes, finding 5): the document-level navigation
+/// listener acted on `Enter`/`ArrowUp`/`ArrowDown` from anywhere on the
+/// page once the menu was open, with no check on where the keydown
+/// actually came from — a real page's own, unrelated focused button
+/// pressing Enter for its own purposes while this menu happened to
+/// still be open would also confirm this menu's highlighted item.
+#[wasm_bindgen_test]
+fn an_unrelated_focused_buttons_enter_does_not_confirm_this_menus_highlighted_item() {
+    let selected = Rc::new(Cell::new(None));
+    let selected_in = Rc::clone(&selected);
+    let (trigger, tree) = mount_context_menu(
+        ContextMenu::new("Options")
+            .item("Delete")
+            .on_select(move |index| selected_in.set(Some(index))),
+    );
+    let trigger_id = trigger_node_id(&tree);
+
+    let open_event = web_sys::MouseEvent::new("contextmenu").expect("MouseEvent::new");
+    trigger
+        .dispatch_event(&open_event)
+        .expect("dispatch_event should succeed");
+    assert!(mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+
+    // An unrelated button elsewhere on the page, nothing to do with
+    // this menu at all.
+    let unrelated = document()
+        .create_element("button")
+        .expect("create_element")
+        .dyn_into::<web_sys::HtmlButtonElement>()
+        .expect("HtmlButtonElement");
+    document()
+        .body()
+        .expect("document body")
+        .append_child(&unrelated)
+        .expect("append unrelated button");
+    unrelated.focus().expect("focus the unrelated button");
+
+    dispatch_keydown(&unrelated, "Enter");
+
+    assert_eq!(
+        selected.get(),
+        None,
+        "an unrelated button's own Enter must not confirm this menu's \
+         highlighted item"
+    );
+    assert!(
+        mikui_core::components::is_context_menu_open(&tree.borrow(), trigger_id),
+        "the menu must still be open — an unrelated Enter must not \
+         close it either"
+    );
+
+    unrelated.remove();
 }

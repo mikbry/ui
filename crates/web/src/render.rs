@@ -1948,6 +1948,45 @@ fn focus_highlighted_context_menu_item(
     }
 }
 
+/// Whether `event`'s own target lies inside `trigger`'s trigger-plus-
+/// content subtree — same containment shape [`is_outside_alert_dialog_
+/// subtree`] checks for Alert Dialog, independently applied here since
+/// that one's own name and doc are specific to Alert Dialog's two
+/// listeners. Review (request-changes): the document-level navigation
+/// listener's `ArrowUp`/`ArrowDown`/`Enter` arms used to act on every
+/// keydown document-wide once the menu was open, with no check on
+/// where the keypress actually came from — pressing Enter on a
+/// *different*, unrelated focused button while this menu happened to
+/// still be open ran this menu's own highlighted action instead of (or
+/// in addition to) that button's own. `Escape` deliberately keeps
+/// closing from anywhere (unchanged, matches this listener's own
+/// original design — see its own doc) since dismissing a menu the user
+/// has lost track of should work regardless of where focus ended up;
+/// only the keys that *act on an item* need to be scoped to the menu's
+/// own elements.
+fn context_menu_keydown_originates_within(
+    trigger: &web_sys::HtmlButtonElement,
+    event: &web_sys::KeyboardEvent,
+) -> bool {
+    let Some(target) = event.target() else {
+        return false;
+    };
+    let Ok(target_node) = target.dyn_into::<web_sys::Node>() else {
+        return false;
+    };
+    let trigger_node: &web_sys::Node = trigger;
+    if trigger_node.is_same_node(Some(&target_node)) {
+        return true;
+    }
+    trigger
+        .next_element_sibling()
+        .map(|content| {
+            let content_node: &web_sys::Node = &content;
+            content_node.contains(Some(&target_node))
+        })
+        .unwrap_or(false)
+}
+
 /// Installs a document-level listener that silently detaches itself —
 /// dropping its own `Closure` and releasing whatever it captured, in
 /// particular the `Rc<RefCell<AppTree>>` every one of these listeners
@@ -2184,6 +2223,17 @@ fn render_context_menu_trigger(
                 );
             }
             event.prevent_default();
+            // Review (request-changes): without this, the very same
+            // keydown that just opened the menu kept bubbling up to
+            // the document-level listener below, which immediately saw
+            // `is_context_menu_open` now `true` and acted on it too —
+            // for `Enter`, confirming the just-highlighted first item
+            // and closing the menu in the same keypress it opened on;
+            // for `ArrowDown`, advancing the highlight to the second
+            // item instead of leaving it on the first. The open
+            // transition this handler just performed is this keydown's
+            // entire effect; nothing else should process it further.
+            event.stop_propagation();
         }) as Box<dyn FnMut(_)>);
         button.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
         onkeydown.forget();
@@ -2253,7 +2303,9 @@ fn render_context_menu_trigger(
                         );
                         let _ = button_for_doc_nav.focus();
                     }
-                    "ArrowUp" | "ArrowDown" => {
+                    "ArrowUp" | "ArrowDown"
+                        if context_menu_keydown_originates_within(&button_for_doc_nav, event) =>
+                    {
                         mikui_core::components::apply_trigger_key(
                             &mut owner_for_doc_nav.borrow_mut(),
                             id,
@@ -2277,7 +2329,9 @@ fn render_context_menu_trigger(
                         }
                         event.prevent_default();
                     }
-                    "Enter" => {
+                    "Enter"
+                        if context_menu_keydown_originates_within(&button_for_doc_nav, event) =>
+                    {
                         let tree = owner_for_doc_nav.borrow();
                         let outcome =
                             mikui_core::components::context_menu::confirm_highlighted(&tree, id);

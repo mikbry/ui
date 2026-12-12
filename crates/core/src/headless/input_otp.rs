@@ -34,9 +34,19 @@ impl InputOtp {
         }
     }
 
+    /// Review (request-changes): used to pass `length` to `String::
+    /// truncate` as a byte offset — `length` is a character (slot)
+    /// count, so any multi-byte initial value (e.g. full-width digits)
+    /// could truncate mid-character and panic on the
+    /// `is_char_boundary` assertion `truncate` makes. Now filters down
+    /// to accepted characters first, the same filter [`Self::paste`]
+    /// already applies, then takes the first `length` of those —
+    /// never truncates by byte offset at all, and never leaves a
+    /// non-digit in `value` for every other method here to have to
+    /// assume isn't there.
     pub fn from_value(value: impl Into<String>, length: usize) -> Self {
-        let mut value: String = value.into();
-        value.truncate(length);
+        let value: String = value.into();
+        let value: String = value.chars().filter(|&c| accepts(c)).take(length).collect();
         Self {
             state: InputOtpState { value, length },
         }
@@ -147,6 +157,29 @@ mod tests {
     #[test]
     fn from_value_truncates_an_overlong_initial_value() {
         let otp = InputOtp::from_value("123456789", 4);
+        assert_eq!(otp.value(), "1234");
+    }
+
+    /// Review (request-changes): `String::truncate(length)` used to
+    /// treat `length` (a character count) as a byte offset — each
+    /// full-width digit below is 3 UTF-8 bytes, so truncating a
+    /// 6-character, 18-byte string at byte offset 4 landed mid-
+    /// character and panicked instead of ever reaching a `from_value`
+    /// caller.
+    #[test]
+    fn from_value_does_not_panic_on_multi_byte_characters_past_the_slot_count() {
+        let otp = InputOtp::from_value("１２３４５６", 4);
+        assert_eq!(otp.value(), "");
+    }
+
+    /// Non-digit (here, non-ASCII-digit) characters must be filtered
+    /// out the same way `paste` already filters them, not merely
+    /// truncated to length — an initial value containing a rejected
+    /// character must not leave it in `value` for `is_complete`/
+    /// `insert`/`backspace` to have to tolerate.
+    #[test]
+    fn from_value_filters_non_digits_the_same_way_paste_does() {
+        let otp = InputOtp::from_value("1a2-3456", 4);
         assert_eq!(otp.value(), "1234");
     }
 }
