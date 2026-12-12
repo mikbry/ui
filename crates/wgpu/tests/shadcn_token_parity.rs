@@ -153,11 +153,14 @@ fn paint_badge(t: &WgpuTheme, variant: BadgeVariant) -> (Quad, Text) {
     (quad, text)
 }
 
-/// The fill `Quad` the real renderer paints for a button of `variant`.
-fn paint_button(t: &WgpuTheme, variant: CoreButtonVariant) -> Quad {
+/// Label long enough to stay clear of `measure_button`'s minimum-width floor.
+const LONG_LABEL: &str = "A deliberately long button label";
+
+/// The fill `Quad` and label `Text` the real renderer paints for a button.
+fn paint_button_with(t: &WgpuTheme, variant: CoreButtonVariant, label: &str) -> (Quad, Text) {
     let text_system = mikui_text::BitmapTextSystem::new();
     let registry = WgpuRendererRegistry::with_defaults();
-    let app = Mikui::new().child(Button::new("Button").variant(variant));
+    let app = Mikui::new().child(Button::new(label).variant(variant));
     let options = WalkOptions {
         viewport: Size::new(1280.0, 800.0),
         theme: *t,
@@ -175,20 +178,85 @@ fn paint_button(t: &WgpuTheme, variant: CoreButtonVariant) -> Quad {
         blend_space: BlendSpace::Linear,
     };
     let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
-    out.scene
+    let quad = out
+        .scene
         .primitives
         .iter()
         .find_map(|p| match p {
             Primitive::Quad(q) => Some(*q),
             _ => None,
         })
-        .expect("button paints a fill quad")
+        .expect("button paints a fill quad");
+    let text = out
+        .scene
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            Primitive::Text(x) => Some(x.clone()),
+            _ => None,
+        })
+        .expect("button paints a label");
+    (quad, text)
+}
+
+fn paint_button(t: &WgpuTheme, variant: CoreButtonVariant) -> Quad {
+    paint_button_with(t, variant, "Button").0
+}
+
+/// Rendered (ink-advance) width of `text`, measured with the same text
+/// system and size/line-height the painted label uses — independent of
+/// `measure_button`.
+fn rendered_label_width(text: &Text) -> f32 {
+    use mikui_text::{
+        FontId, HintingMode, LayoutSpec, TextAlign as TA, TextSystem, VariationSettings,
+    };
+    let text_system = mikui_text::BitmapTextSystem::new();
+    let spec = LayoutSpec {
+        font_id: FontId::BITMAP,
+        font_generation: 0,
+        font_size_px: text.style.font_size_px,
+        line_height_px: text.style.line_height_px.max(text.style.font_size_px),
+        align: TA::Start,
+        max_lines: None,
+        hinting: HintingMode::None,
+        variations: VariationSettings::empty(),
+        synthesis_flags: 0,
+    };
+    text_system
+        .layout(&text.content, &spec, None)
+        .iter()
+        .map(|run| {
+            run.origin_x_px
+                + run
+                    .glyphs
+                    .iter()
+                    .map(|g| g.x_px + g.x_advance_px)
+                    .fold(0.0_f32, f32::max)
+        })
+        .fold(0.0_f32, f32::max)
+}
+
+/// Horizontal inset of a centered button label: half of (laid-out button
+/// width − rendered label width). Uses a long label so the minimum-width
+/// floor never masks the padding.
+fn button_inset_x(t: &WgpuTheme, variant: CoreButtonVariant) -> f32 {
+    let (q, text) = paint_button_with(t, variant, LONG_LABEL);
+    (q.rect.size.width - rendered_label_width(&text)) / 2.0
+}
+
+/// A painted quad's effective corner radius: clamped to half the *shorter*
+/// side, exactly as `tessellation::clamp_corner_radii` does.
+fn painted_effective_radius(q: &Quad) -> f32 {
+    effective_radius(
+        q.corner_radii.top_left,
+        q.rect.size.width.min(q.rect.size.height),
+    )
 }
 
 /// Painted effective corner radius of `variant`'s badge.
 fn badge_radius(t: &WgpuTheme, variant: BadgeVariant) -> f32 {
     let (q, _) = paint_badge(t, variant);
-    effective_radius(q.corner_radii.top_left, q.rect.size.height)
+    painted_effective_radius(&q)
 }
 
 /// Painted height of the default badge.
@@ -203,11 +271,7 @@ const MAPPING: &[Row] = &[
         id: "button-default.radius",
         target: "button-default",
         prop: "borderTopLeftRadius",
-        theme: |t| {
-            paint_button(t, CoreButtonVariant::Primary)
-                .corner_radii
-                .top_left
-        },
+        theme: |t| painted_effective_radius(&paint_button(t, CoreButtonVariant::Primary)),
     },
     Row {
         id: "button-default.height",
@@ -219,7 +283,7 @@ const MAPPING: &[Row] = &[
         id: "button-default.inset-x",
         target: "button-default",
         prop: INSET_X,
-        theme: |t| t.tokens.spacing.button_padding_x,
+        theme: |t| button_inset_x(t, CoreButtonVariant::Primary),
     },
     Row {
         id: "button-outline.inset-x",
@@ -227,7 +291,7 @@ const MAPPING: &[Row] = &[
         prop: INSET_X,
         // Layout reserves `button_padding_x` per side for every variant
         // (walker.rs `measure_button`); the outline border is not extra space.
-        theme: |t| t.tokens.spacing.button_padding_x,
+        theme: |t| button_inset_x(t, CoreButtonVariant::Outline),
     },
     Row {
         id: "button-outline.border-width",
@@ -639,28 +703,51 @@ fn badge_layout_and_paint_agree() {
     assert_eq!(p.len(), 1, "{p:?}");
 }
 
-// Regression: the outline button's 1px border isn't extra layout space — the
-// measured button width is identical for every variant, so the 17px shadcn
-// inset can't be reached by the border alone.
+// Regression: the Button inset rows measure (painted width - rendered label
+// width) / 2 with a label past the minimum-width floor. Any change to
+// `measure_button`'s width (e.g. +4px on every variant) moves this inset, and
+// the inset can't depend on the label text.
 #[test]
-fn button_width_is_variant_independent() {
-    use mikui_layout::LeafMeasure;
-    use mikui_runtime::ButtonVariant as RtButtonVariant;
+fn button_inset_is_derived_from_painted_width_and_label_width() {
     let t = WgpuTheme::light();
-    let text_system = mikui_text::BitmapTextSystem::new();
-    let measure = WgpuLeafMeasure {
-        theme: &t,
-        text_system: &text_system,
-        slug_font_id: None,
-        slug_font_id_bold: None,
-        slug_font_id_medium: None,
-        viewport_width: 1280.0,
+    let (q, text) = paint_button_with(&t, CoreButtonVariant::Primary, LONG_LABEL);
+    let label = rendered_label_width(&text);
+    assert!(label > 0.0);
+    // Past the floor: width is label + 2*inset, not the minimum width.
+    let inset = button_inset_x(&t, CoreButtonVariant::Primary);
+    assert!((q.rect.size.width - (label + 2.0 * inset)).abs() < 0.01);
+    let other = paint_button_with(
+        &t,
+        CoreButtonVariant::Primary,
+        "Another much longer label here",
+    );
+    let inset2 = (other.0.rect.size.width - rendered_label_width(&other.1)) / 2.0;
+    assert!((inset - inset2).abs() < 0.01, "{inset} vs {inset2}");
+    // A +4px widening would read as a 2px larger inset and be flagged.
+    let p = problems(
+        &[m("light", "button-default.inset-x", inset + 2.0, inset)],
+        &[],
+    );
+    assert_eq!(p.len(), 1, "{p:?}");
+}
+
+// Regression: wgpu clamps a corner radius to half the *shorter* side, so a
+// badge narrower than tall must not be credited with the pill's height-only
+// 11px radius.
+#[test]
+fn painted_radius_clamps_to_the_shorter_side() {
+    use mikui_wgpu::types::{CornerRadii, Point as P, Rect as R, Size as S};
+    let narrow = Quad {
+        rect: R::new(P::new(0.0, 0.0), S::new(10.0, 22.0)),
+        fill: WgpuTheme::light().tokens.surface,
+        corner_radii: CornerRadii::all(1000.0),
+        stroke: None,
     };
-    let w = |v| {
-        measure
-            .measure_button("Outline", v, &ResolvedStyle::default(), None)
-            .size
-            .width
+    assert_eq!(painted_effective_radius(&narrow), 5.0);
+    assert!(!close(painted_effective_radius(&narrow), 11.0));
+    let wide = Quad {
+        rect: R::new(P::new(0.0, 0.0), S::new(60.0, 22.0)),
+        ..narrow
     };
-    assert_eq!(w(RtButtonVariant::Primary), w(RtButtonVariant::Outline));
+    assert_eq!(painted_effective_radius(&wide), 11.0);
 }
