@@ -763,12 +763,15 @@ mod canvas_demo {
     /// bug, but Abel didn't match shadcn/ui's own sans-serif typeface
     /// shape — a tracked divergence (#381). Lato is
     /// a non-condensed, general-purpose sans that's a much closer shape
-    /// match, and — unlike the issue's suggested Inter/Geist, whose `i`,
-    /// `j`, and `·` are composite `glyf` glyphs — decodes entirely through
-    /// `mikui-text`'s narrow, composite-glyph-rejecting SFNT decoder (see
+    /// match (the deciding factor over Inter/Geist either way — see
     /// `fixtures/lato/PROVENANCE.md`'s "Why Lato, not Inter/Geist" and
-    /// `sfnt_lato.rs`). See README.md's "Layout + fonts (#374, #381)"
-    /// section.
+    /// `sfnt_lato.rs`). An earlier version of this comment claimed Lato
+    /// decoded entirely through `mikui-text`'s SFNT decoder unlike
+    /// Inter/Geist's composite `i`/`j`/`·`; #660 found that false —
+    /// Lato's own `:`/`;`/most accented letters/`…` are *also*
+    /// composite `glyf` glyphs, and silently degraded to the
+    /// bitmap-fallback lane until #660 added composite-glyph decoding.
+    /// See README.md's "Layout + fonts (#374, #381)" section.
     const LATO_TTF: &[u8] =
         include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
     /// Bold weight of the same family (#434): registered as its own

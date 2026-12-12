@@ -1868,26 +1868,101 @@ mod tests {
     }
 
     /// #504 sixth follow-up review: collapses three former per-case tests
-    /// (a per-glyph SFNT-extraction failure — "í", Lato; a whole run the
-    /// composite router itself classifies `Bitmap` — "中" in "M中", Abel
-    /// has no CJK coverage; and a synthesized ellipsis glyph that *also*
-    /// fails extraction — Lato's '…', truncated) into one sweep. Every one
-    /// of these used to need its own per-glyph-type recoloring logic; the
-    /// structural fix routes all three through the exact same clip
-    /// mechanism as an ordinary Slug glyph, so they now share a single
-    /// invariant: no selected-color pixel outside the real highlight
-    /// quad, no plain-color pixel inside it — asserted with the clip's own
-    /// exact tolerance (float-comparison slack only), not the old
-    /// per-case 0.5px snap-tolerance.
+    /// (a per-glyph SFNT-extraction failure; a whole run the composite
+    /// router itself classifies `Bitmap` — "中" in "M中", Abel has no CJK
+    /// coverage; and a synthesized ellipsis glyph that *also* fails
+    /// extraction) into one sweep. Every one of these used to need its own
+    /// per-glyph-type recoloring logic; the structural fix routes all
+    /// three through the exact same clip mechanism as an ordinary Slug
+    /// glyph, so they now share a single invariant: no selected-color
+    /// pixel outside the real highlight quad, no plain-color pixel inside
+    /// it — asserted with the clip's own exact tolerance (float-comparison
+    /// slack only), not the old per-case 0.5px snap-tolerance.
+    ///
+    /// #660 update: the "í" and "…" fixtures used to get their forced
+    /// extraction failure for free — Lato's real `í`/`…` glyphs were
+    /// composite outlines the SFNT decoder declined outright. Composite-
+    /// glyph decoding (see `SfntFace::glyph_outline`'s own doc) now
+    /// resolves both cleanly, so this test injects the same failure
+    /// `ForceExtractionFailure` below synthesizes deliberately, rather
+    /// than relying on a coincidence of which real glyphs this decoder
+    /// happens not to support yet.
     #[cfg(feature = "slug")]
     #[test]
     fn text_field_editable_bitmap_lane_selection_clips_to_the_real_highlight_quad_per_pixel() {
-        use mikui_text::CompositeTextSystem;
+        use mikui_text::{
+            CompositeTextSystem, FontQuery, GlyphCacheKey, GlyphImage, LayoutGlyph, SfntFace,
+            TextError,
+        };
         use mikui_vector2d::{SlugBlobCache, SlugConfig};
 
         const LATO: &[u8] = include_bytes!("../../../text/tests/fixtures/lato/Lato-Regular.ttf");
         const ABEL: &[u8] = include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf");
         const EPSILON: f32 = 0.01;
+
+        /// Wraps a real [`CompositeTextSystem`], delegating every call
+        /// straight through except `layout`, where it corrupts the
+        /// `glyph_id` of every glyph `should_fail` selects to an id
+        /// outside `u16`'s range — forcing `extract_slug_glyph` to fail
+        /// deterministically for exactly those glyphs. Mirrors
+        /// `slug_text.rs`'s own `ForceEllipsisExtractionFailure`, widened
+        /// to an arbitrary predicate so this test can target a literal
+        /// typed glyph, not only a synthesized ellipsis.
+        struct ForceExtractionFailure<F> {
+            inner: CompositeTextSystem,
+            should_fail: F,
+        }
+
+        impl<F: Fn(&LayoutGlyph) -> bool + Send + Sync + 'static> TextSystem for ForceExtractionFailure<F> {
+            fn resolve_font(&self, query: &FontQuery) -> Option<FontId> {
+                self.inner.resolve_font(query)
+            }
+            fn register_font_bytes(
+                &self,
+                bytes: std::sync::Arc<[u8]>,
+                index: u32,
+            ) -> Result<FontId, TextError> {
+                self.inner.register_font_bytes(bytes, index)
+            }
+            fn layout(
+                &self,
+                text: &str,
+                spec: &LayoutSpec,
+                max_width_px: Option<f32>,
+            ) -> Vec<mikui_text::LayoutRun> {
+                let mut runs = self.inner.layout(text, spec, max_width_px);
+                for run in &mut runs {
+                    for glyph in &mut run.glyphs {
+                        if (self.should_fail)(glyph) {
+                            glyph.glyph_id = u16::MAX as u32 + 1;
+                        }
+                    }
+                }
+                runs
+            }
+            fn rasterize(&self, key: GlyphCacheKey) -> Result<GlyphImage, TextError> {
+                self.inner.rasterize(key)
+            }
+            fn sfnt_face(&self, font_id: FontId) -> Option<&SfntFace> {
+                self.inner.sfnt_face(font_id)
+            }
+            fn families(&self) -> Vec<String> {
+                self.inner.families()
+            }
+        }
+
+        /// Which glyph (if any) a fixture's own `text_system` must force
+        /// to fail extraction, since neither real glyph this test needs —
+        /// Lato's `í`/`…` — naturally fails to decode anymore.
+        enum ForceFailure {
+            None,
+            /// Corrupt the glyph whose `cluster` (byte offset into
+            /// `value`) equals this — the literal typed "í" fixture.
+            Cluster(u32),
+            /// Corrupt every synthesized-ellipsis glyph
+            /// (`fallback_char.is_some()`) — the "…" fixture.
+            SynthesizedEllipsis,
+        }
 
         struct Fixture {
             name: &'static str,
@@ -1895,6 +1970,7 @@ mod tests {
             rect: Rect,
             value: &'static str,
             fallback_content: &'static str,
+            force_failure: ForceFailure,
         }
         let fixtures = [
             Fixture {
@@ -1903,6 +1979,7 @@ mod tests {
                 rect: Rect::new(Point::new(10.0, 10.0), Size::new(150.0, 36.0)),
                 value: "íx",
                 fallback_content: "í",
+                force_failure: ForceFailure::Cluster(0u32),
             },
             Fixture {
                 name: "中 (whole-run bitmap classification)",
@@ -1910,6 +1987,7 @@ mod tests {
                 rect: Rect::new(Point::new(10.0, 10.0), Size::new(150.0, 36.0)),
                 value: "M中",
                 fallback_content: "中",
+                force_failure: ForceFailure::None,
             },
             Fixture {
                 name: "… (synthesized ellipsis, also extraction failure)",
@@ -1917,15 +1995,28 @@ mod tests {
                 rect: Rect::new(Point::new(10.0, 10.0), Size::new(40.0, 36.0)),
                 value: "abcdefghijklmnopqrstuvwxyz",
                 fallback_content: "…",
+                force_failure: ForceFailure::SynthesizedEllipsis,
             },
         ];
 
         let theme = WgpuTheme::default();
         for fx in fixtures {
-            let mut text_system = CompositeTextSystem::new();
-            let font_id = text_system
+            let mut inner = CompositeTextSystem::new();
+            let font_id = inner
                 .register_sfnt_face(std::sync::Arc::from(fx.font.to_vec().into_boxed_slice()), 0)
                 .unwrap_or_else(|_| panic!("{}: fixture font must register", fx.name));
+            let text_system: Box<dyn TextSystem> = match fx.force_failure {
+                ForceFailure::None => Box::new(inner),
+                ForceFailure::Cluster(cluster) => Box::new(ForceExtractionFailure {
+                    inner,
+                    should_fail: move |g: &LayoutGlyph| g.cluster == cluster,
+                }),
+                ForceFailure::SynthesizedEllipsis => Box::new(ForceExtractionFailure {
+                    inner,
+                    should_fail: |g: &LayoutGlyph| g.fallback_char.is_some(),
+                }),
+            };
+            let text_system = text_system.as_ref();
             let style = theme.input_for_viewport(true, 600.0);
             assert_ne!(
                 style.selected_text_color, style.text_color,
@@ -1953,7 +2044,7 @@ mod tests {
                         fx.rect,
                         &state,
                         style,
-                        &text_system,
+                        text_system,
                         font_id,
                         false,
                     );
@@ -2004,7 +2095,7 @@ mod tests {
                         None,
                         HintingMode::None,
                         1.0,
-                        &text_system,
+                        text_system,
                         &mut cache,
                     );
                     if expanded.iter().any(
@@ -2014,7 +2105,7 @@ mod tests {
                     }
 
                     let triangles =
-                        crate::tessellation::tessellate_primitives(&expanded, &text_system, 1.0);
+                        crate::tessellation::tessellate_primitives(&expanded, text_system, 1.0);
                     let x0 = highlight.origin.x;
                     let x1 = highlight.width_end();
                     let y0 = highlight.origin.y;

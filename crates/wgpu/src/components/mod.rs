@@ -138,7 +138,7 @@ pub use info_list::info_list;
 pub use menu::{menu_rows, MenuRow};
 #[cfg(not(target_arch = "wasm32"))]
 pub use overlay_binding::{OverlayBinding, RouteDismissal};
-pub use panel::{glass_panel, panel, titled_panel};
+pub use panel::{glass_panel, glass_panel_with_exterior_halo, panel, titled_panel};
 pub use popover::{popover, popover_rect};
 pub use progress_bar::progress_bar;
 pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions, ScrollAreaViewport};

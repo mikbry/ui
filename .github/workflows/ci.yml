@@ -265,6 +265,33 @@ jobs:
             excludes="$excludes --exclude mikui-py"
           fi
           cargo clippy --workspace $excludes --all-targets --locked -- -D warnings
+      # #347: `gamepad-scroll`'s opt-in `game` feature pulls `gilrs`, which the
+      # default `--workspace` legs above never build. Lint + test that
+      # configuration explicitly. macOS only: `gilrs` on Linux needs
+      # libudev headers the Linux legs don't install, and macOS (IOKit)
+      # compiles it with no extra system packages.
+      - name: Clippy + test gamepad-scroll --features game (#347)
+        if: matrix.os == 'macos-latest'
+        run: |
+          set -euo pipefail
+          cargo clippy -p gamepad-scroll --features game --all-targets --locked -- -D warnings
+          cargo test -p gamepad-scroll --features game --locked
+      # #665: `host-embed-bevy`'s opt-in `bevy` feature pulls the whole Bevy
+      # engine, which the default `--workspace` legs never build (they only
+      # compile its engine-independent `hud` module + tests). Lint, build and
+      # doc that configuration explicitly, on macOS only (Metal, no extra
+      # system packages) — same gating as gamepad-scroll above. Bevy needs a
+      # newer rustc than the workspace MSRV, so the `msrv` job never builds it.
+      - name: Clippy + build + test + doc host-embed-bevy --features bevy (#665)
+        if: matrix.os == 'macos-latest'
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: |
+          set -euo pipefail
+          cargo clippy -p host-embed-bevy --features bevy --all-targets --locked -- -D warnings
+          cargo build -p host-embed-bevy --features bevy --locked
+          cargo test -p host-embed-bevy --features bevy --locked
+          cargo doc -p host-embed-bevy --features bevy --no-deps --locked
       # `mikui-wgpu`'s own crate default now includes `slug` (2026-11-17
       # promotion, see its Cargo.toml) — the `--workspace` build above no
       # longer lints `mikui-wgpu`'s `cfg(not(feature = "slug"))` path at all
@@ -1346,6 +1373,21 @@ jobs:
             ${{ runner.os }}-cargo-msrv-
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
       - run: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked
+      # #347: the opt-in `game` feature (gilrs) is not part of the default
+      # `--workspace` check above; verify it on the MSRV toolchain too. The
+      # lockfile pins `uuid` to 1.26.1 (the newest release that builds on
+      # 1.87; uuid >= 1.27 requires Rust 1.89). It was 1.18.1 until #665:
+      # Bevy's `bevy_asset` requires uuid >= 1.21.0, so 1.26.1 is the pin
+      # that satisfies both.
+      # `gilrs` -> `libudev-sys` needs the system libudev headers + pkg-config
+      # on the Linux runner; only this step builds it, so only this step
+      # installs them (no default leg gains the dependency).
+      - name: Install libudev headers for gilrs (#347)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
+      - name: Check gamepad-scroll --features game on MSRV (#347)
+        run: cargo check -p gamepad-scroll --features game --locked
 
   mikui-py-bindings:
     # The interpreter-LINKED Python binding tests. Two suites live under
