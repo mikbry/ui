@@ -16,6 +16,7 @@ use mikui_core::headless::TextEditState;
 use mikui_runtime::{ButtonVariant, ColorRole, NodeId, NodeKind, TextFieldProps};
 
 use crate::app::ConsoleApp;
+use crate::components::retained_layout::RetainedLayout;
 use crate::components::{
     materialize_windowed_areas, walk_tree_with_width, ConsoleAlertDialogTrigger,
     ConsoleBadgeVariant, ConsoleCheckbox, ConsoleCommandQuery, ConsoleContextMenuTrigger,
@@ -79,6 +80,7 @@ pub struct Mikui {
     /// `handle_resize` can clear it from outside the loop body too — see
     /// that method's own doc for why a resize must end the edit session.
     editing: bool,
+    retained_layout: Option<RetainedLayout>,
 }
 
 impl Mikui {
@@ -92,6 +94,7 @@ impl Mikui {
             scroll_area_count: 0,
             scroll_area_ids: Vec::new(),
             editing: false,
+            retained_layout: None,
         })
     }
 
@@ -109,6 +112,7 @@ impl Mikui {
             scroll_area_count: 0,
             scroll_area_ids: Vec::new(),
             editing: false,
+            retained_layout: None,
         })
     }
 
@@ -125,8 +129,9 @@ impl Mikui {
     /// Run with retained terminal rows. Unchanged frames write no bytes.
     ///
     /// Uses the same input, tree update and identity-preserving layout route
-    /// as [`Self::run`]. Layout is still rebuilt on updates; only output is
-    /// retained. Noninteractive trees keep the one-shot full repaint behavior.
+    /// as [`Self::run`]. Flat root-level text, button, toggle and text-field
+    /// trees reuse unchanged leaf layouts; other trees use full layout.
+    /// Noninteractive trees keep the one-shot full repaint behavior.
     /// The session owns stdout; callbacks that print to it must use `run`
     /// instead, since external writes cannot be detected by the presenter.
     pub fn run_retained(self) -> std::io::Result<()> {
@@ -134,6 +139,7 @@ impl Mikui {
     }
 
     fn run_with_output(mut self, retained: bool) -> std::io::Result<()> {
+        self.retained_layout = retained.then(RetainedLayout::default);
         self.build_layout();
 
         let has_scroll_area = self.has_scroll_area();
@@ -1148,12 +1154,18 @@ impl Mikui {
         let selected_identity = previously_selected.map(Selectable::id);
         let selected_area = previously_selected.and_then(Selectable::scroll_area);
 
-        let (layout, selectables, stats) = build_layout_for_height(
-            self.core.tree_mut(),
-            self.app.scroll_pages(),
-            height,
-            width as usize,
-        );
+        let cached = self
+            .retained_layout
+            .as_mut()
+            .and_then(|cache| cache.build(self.core.tree(), (width, height)));
+        let (layout, selectables, stats) = cached.unwrap_or_else(|| {
+            build_layout_for_height(
+                self.core.tree_mut(),
+                self.app.scroll_pages(),
+                height,
+                width as usize,
+            )
+        });
         let area_ids: Vec<mikui_runtime::NodeId> = stats
             .total_pages_per_area
             .iter()
