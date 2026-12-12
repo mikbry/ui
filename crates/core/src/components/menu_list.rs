@@ -10,7 +10,7 @@ use super::{Component, LowerToTree, LoweringRegistry};
 ///
 /// Unlike [`super::View`]/[`super::Text`]/[`super::Button`], `MenuList`
 /// lowers through the
-/// [`NodeKind::Custom`](mikui_runtime::NodeKind::Custom) extension slot
+/// [`NodeKind::Custom`] extension slot
 /// (`type_name = "menu_list"`) rather than a dedicated `NodeKind` variant —
 /// `NodeKind` is not `#[non_exhaustive]`, so a new built-in variant would
 /// break every backend's exhaustive match (console, web, wgpu, C, Python,
