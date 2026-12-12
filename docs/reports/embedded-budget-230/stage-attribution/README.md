@@ -1,0 +1,192 @@
+# Bounded host HUD stage attribution for #230
+
+This experiment follows [#745](https://github.com/mikbry/ui/pull/745)'s 1080p
+Metal baseline, whose warm UI CPU p95s were 1.538 ms and 1.455 ms against the
+1 ms target. It uses [#266](https://github.com/mikbry/ui/pull/266)'s pass timestamp
+hook and the existing renderer counters. The only Rust addition is the host's
+[test-only profile module](../../../../examples/host-embed-wgpu/src/profile.rs).
+The live host, renderer, gameplay, field-guide #203, and #253 walker caching
+are unchanged. This host builds immediate scenes without an AppTree/WalkCache.
+
+**Local result:** preparation / encode dominates the measured CPU time. In
+this short Slug capture, warm CPU p95 was 0.505 / 0.479 ms before / after the
+mutation, and the 0.367 ms mutation frame caused no Slug geometry upload.
+Bitmap warm CPU p95 was 1.628 / 1.169 ms and its mutation frame was 1.017 ms.
+Both cold CPU samples exceeded 1 ms. The bitmap capture also contained three
+HUD GPU samples above 0.5 ms. This does not reproduce or resolve #745's Slug
+CPU tail miss and does not establish #230 acceptance.
+
+## Platform and bounded sequence
+
+Captured on 2026-12-12 at approximately 20:45 UTC on the same local platform
+as #745: Mac Studio (Mac16,9), Apple M4 Max, 14 CPU cores, 36 GiB unified
+memory; macOS 15.7.3 (24G419), `aarch64-apple-darwin`, Homebrew Rust/Cargo
+1.100.1, wgpu 30.0.1. Both headers report hardware Metal `Apple M4 Max`,
+timestamp period 1 ns, 1920×1080 target and logical scene, single-sampled
+`Bgra8UnormSrgb`. CPU adapters are rejected; real timestamp-query support is
+required. No mocked timing values or software GPU samples are included.
+
+One fresh test process per text lane, Slug followed by bitmap, with no other
+builds/tests during either measured interval. The fixed QuitConfirm scene
+includes the base HUD, active toast, pause menu, confirmation dialog and world
+labels. Scene time stays at zero. Slug uses Lato Medium / default hinting;
+bitmap uses the built-in face, so the lanes are different text geometries,
+not an isolated renderer-algorithm comparison.
+
+| Frames | Phase | Input |
+| --- | --- | --- |
+| 0 | cold | Fresh renderer caches; Cancel selected in the quit dialog |
+| 1–60 | warm_before | Identical viewport and scene primitives to frame 0 |
+| 61 | mutation | Existing host navigation receives one Down: Cancel → Quit |
+| 62–121 | warm_after | Identical viewport and scene primitives to frame 61 |
+
+The test asserts exact primitive equality on every unchanged frame, inequality
+at frame 61, the expected selection, and a persistent QuitConfirm overlay.
+The action only changes selection; it never activates Quit. Host maintenance
+uses the same frozen clock every frame. Initial toast setup, font registration,
+renderer/pipeline construction and target/query allocation precede frame 0.
+Cold means first rendered frame, not whole-process startup or a cold driver.
+
+## Reproduce and inspect
+
+From the repository root, build each lane before capturing it. Keep other
+builds/tests outside the capture interval. These environment settings apply
+to all build, test and Clippy lanes in [validation](validation.md).
+
+```sh
+export CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_RELEASE_DEBUG=0
+cargo test --release --locked -p host-embed-wgpu profile_embedded_hud_stages --no-run
+WGPU_BACKEND=metal cargo test --release --locked -p host-embed-wgpu \
+  profile_embedded_hud_stages -- --ignored --nocapture --test-threads=1
+cargo test --release --locked -p host-embed-wgpu --no-default-features \
+  profile_embedded_hud_stages --no-run
+WGPU_BACKEND=metal cargo test --release --locked -p host-embed-wgpu \
+  --no-default-features profile_embedded_hud_stages -- --ignored --nocapture --test-threads=1
+python3 docs/reports/embedded-budget-230/stage-attribution/summarize.py
+```
+
+[Slug](slug.log) and [bitmap](bitmap.log) retain each header and all 122 frame
+rows verbatim, omitting only Cargo/test-runner boilerplate. Both invocations
+passed (`1 passed; 0 failed`). The standard-library [summarizer](summarize.py)
+also accepts two complete Cargo logs. It checks ordered frames/phases, stage
+sums, finite timings, advancing raw ticks, raw/rounded GPU agreement, byte
+sums and cold-only Slug geometry uploads. [summary.json](summary.json) is its
+reproducible output. Warm p95 uses nearest rank 57 of 60; cold and mutation
+are individual observations, not distributions. Six decimal places retain the
+timer output; they do not imply nanosecond measurement accuracy. A zero host
+update sample is below effective timer resolution.
+
+## CPU stage measurements
+
+| Interval | Boundary |
+| --- | --- |
+| `cpu_update_ms` | Host maintenance, frozen-time tooltip/toast update, cube projection; frame 61 also dispatches Down |
+| `cpu_build_ms` | `build_hud_scene`, including retained world-label placement |
+| `cpu_encode_ms` | Entire `EmbeddedRenderer::render_into_timed`: text expansion, tessellation, packing, buffer/bind-group creation, pass recording and cleanup |
+| `ui_cpu_ms` | Update + build + encode, summed before rounding; compare to the 1 ms target |
+| `slug_prepare_ms` | Existing nested Slug adapter preparation timer; unavailable in bitmap |
+| `cpu_encode_other_ms` | Encode minus nested Slug preparation; an aggregate residual |
+| `cpu_render_ms` | Encoder creation, clear, inclusive UI encode, finish and submission; overlaps encode |
+
+GPU completion waits, subsequent query resolution/map, input comparisons and
+logging occur outside these CPU intervals. The surface-free test has no
+acquisition or presentation. Each frame waits for completion and resolves its
+queries in a later submission, preserving #266's stale-query fix and pairing
+same-frame CPU, bytes and GPU results. Serialization affects scheduling versus
+a live game loop; this is a bounded fixture measurement.
+
+Times below are milliseconds. Warm cells show **median / p95 / max**. The
+individual stage percentiles are not additive.
+
+| Lane | Stage | Cold | Warm before | Mutation | Warm after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Slug | Host update | 0.000500 | 0.000042 / 0.000208 / 0.000500 | 0.000333 | 0.000042 / 0.000125 / 0.000208 |
+| | Scene build | 0.058458 | 0.003020 / 0.006458 / 0.010667 | 0.002500 | 0.002792 / 0.005458 / 0.006041 |
+| | Preparation + encode | 3.511708 | 0.386500 / 0.498125 / 0.552584 | 0.364000 | 0.385270 / 0.472500 / 0.540334 |
+| | Slug preparation (nested) | 2.724751 | 0.194602 / 0.264330 / 0.272213 | 0.187834 | 0.198375 / 0.244455 / 0.278127 |
+| | Encode residual | 0.786957 | 0.193124 / 0.256874 / 0.283666 | 0.176166 | 0.189395 / 0.224748 / 0.262207 |
+| | UI CPU total | 3.570666 | 0.390041 / 0.504542 / 0.563626 | 0.366833 | 0.388041 / 0.478583 / 0.545335 |
+| Bitmap | Host update | 0.000625 | 0.000166 / 0.000458 / 0.000625 | 0.000542 | 0.000042 / 0.000125 / 0.000167 |
+| | Scene build | 0.034667 | 0.004792 / 0.007416 / 0.009666 | 0.002458 | 0.002771 / 0.004208 / 0.005375 |
+| | Preparation + encode | 2.064875 | 1.189729 / 1.620667 / 2.219417 | 1.013958 | 1.063604 / 1.166166 / 1.218500 |
+| | UI CPU total | 2.100167 | 1.193771 / 1.628042 / 2.227042 | 1.016958 | 1.065959 / 1.168833 / 1.222666 |
+
+All 120 warm Slug totals were below 1 ms in this run; bitmap exceeded 1 ms
+in 59/60 before and 56/60 after frames. The controlled selection mutation did
+not create an observed Slug CPU spike or a geometry cache miss. This one
+mutation preserves the glyph set and does not test new text/path churn.
+
+Slug preparation remains positive despite zero warm geometry uploads. It is
+about half the median encode interval here; the remaining aggregate includes
+text expansion and triangle/shadow work as well as pass encoding. Isolated
+tessellation, packing, buffer-creation and pass-only CPU timings are
+**unavailable** with the existing hooks and are marked so in both headers.
+The residual cannot identify their separate contributions or diagnose #745's
+earlier tails. No optimization or retained-scene reuse was added. Further
+geometry reuse remains [#303](https://github.com/mikbry/ui/issues/303)'s scope.
+
+## Actual Metal GPU measurements
+
+Only the HUD pass has timestamp writes. Raw begin/end ticks are retained for
+all 244 frames and strictly advance, including cold/mutation rows. Durations
+use `(end - begin) × period_ns / 1e6`. The clear is outside the HUD interval.
+Cube-pass, whole-frame GPU and compositor rows are **unavailable** in this
+offscreen fixture; they are not reported as zero or inferred from the HUD.
+
+| Lane | Cold ms (raw ticks) | Warm before median / p95 / max ms | Mutation ms (raw ticks) | Warm after median / p95 / max ms |
+| --- | ---: | ---: | ---: | ---: |
+| Slug | 0.319959 (319,959) | 0.117521 / 0.310750 / 0.313417 | 0.115459 (115,459) | 0.118896 / 0.128458 / 0.165792 |
+| Bitmap | 0.516084 (516,084) | 0.283896 / 0.477125 / 0.537708 | 0.283041 (283,041) | 0.284979 / 0.294917 / 0.366625 |
+
+Slug had no measured HUD pass above 0.5 ms. Bitmap exceeded it on the cold
+frame and two warm-before frames. All GPU rows are actual Metal measurements,
+not CPU elapsed time or marker-pass approximations.
+
+## Allocation, payload and memory are different quantities
+
+The existing counters report newly initialized triangle, analytic shadow and
+transient Slug draw buffer sizes on every frame. Triangle/shadow init payloads
+equal these buffer sizes in this fixture: their helpers call
+`create_buffer_init` with the packed vertex contents. `geometry_upload_bytes`
+is the sum of those two payloads and the existing Slug curve/band/index upload
+counter. These are source-accounted initialization/write payload bytes, not
+measured driver transfers or total GPU bus traffic. Slug instance/paint and
+viewport draw buffers are in allocation accounting, outside geometry payload.
+
+| Counter (bytes) | Slug cold | Slug warm before | Slug mutation / warm after | Bitmap every frame |
+| --- | ---: | ---: | ---: | ---: |
+| Triangle buffer allocation / init payload | 91,872 | 91,872 | 91,872 | 3,598,848 |
+| Shadow buffer allocation / init payload | 1,224 | 1,224 | 1,224 | 1,224 |
+| Transient Slug draw allocation | 22,256 | 22,256 | 22,272 | 0 (disabled) |
+| Total transient buffer allocation | 115,352 | 115,352 | 115,368 | 3,600,072 |
+| Slug geometry upload | 100,348 | 0 | 0 | 0 (disabled) |
+| Total geometry init/upload payload | 193,444 | 93,096 | 93,096 | 3,600,072 |
+| Referenced Slug resident arena capacity | 458,752 | 458,752 | 458,752 | 0 (disabled) |
+| Frame-accounted UI memory | 574,104 | 574,104 | 574,120 | 3,600,072 |
+
+The selection change increases transient Slug draw allocation by 16 bytes;
+the actual primitive comparison detects the mutation even where byte totals
+stay constant. Slug cache allocation remains 458,752 bytes, used payload
+100,348 bytes, CPU path storage 21,436 bytes throughout. Cache allocation and
+referenced arena capacity describe the same arenas here; do not add them.
+Arena allocation traffic is unavailable; capacity is not a per-frame
+allocation count. No CPU heap-allocation or driver-allocation trace was taken.
+
+Peak listed UI memory is 574,120 bytes in Slug and 3,600,072 bytes in bitmap,
+below 64,000,000 bytes for these resources on this Mac. The host target adds
+8,294,400 bytes separately. Image/clip-mask/disabled-layer resources, pipeline
+and driver allocations, full device residency and overlapping in-flight
+frames are outside this sum. These are not complete memory-ceiling proofs.
+
+## Scope and source identity
+
+This is local Apple Silicon evidence. Windows, representative 8 GB hardware,
+surface acquisition/presentation, compositor behavior, live interaction and
+visual acceptance remain open. The short Slug run's better p95 is not a
+measured optimization, a sustained-load guarantee, or grounds to close #230.
+The #745 and current fixtures/revisions differ; their timing difference is
+not a controlled regression comparison.
+
+Source before local changes: `ebf7fa6acc1fea1c1aeffb9cee30d3f72e02c5b4`.
+Capture-source hashes and validation outcomes are in [validation](validation.md).
