@@ -59,6 +59,7 @@ pub mod font_id;
 pub mod hinting;
 pub mod outline;
 pub mod sfnt;
+pub mod shaping;
 pub mod system;
 pub mod wrap;
 

@@ -16,6 +16,9 @@ where an accepted shape gets a permanent record.
 
 ## Index
 
+- [Proposal 0002 — Text shaping contract and source-cluster proof](0002-text-shaping.md)
+  — Isolated #302 design and fixture prototype; production integration and
+  script coverage remain pending. Coordinates cluster fallback with #273.
 - [Proposal 0001 — RSX-style proc-macro: JSX-like syntax lowering into AppTree](0001-rsx-proc-macro.md)
   — A `syn`/`quote` proc-macro that lowers JSX-like syntax into the same
   `mikui_runtime::AppTree` the builder API produces. Sprint 7+ candidate;
