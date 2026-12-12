@@ -1,9 +1,9 @@
 //! Narrow retained DOM updates for ordinary [`crate::Mikui::mount`] owners.
 //!
-//! This slice of #296 patches plain leaf Text and permutes mounted siblings
-//! explicitly. It does not subscribe to arbitrary tree mutations or acknowledge the whole tree's
-//! dirty bit. Worker delivery (#272), themes (#204), and custom component
-//! projections (#597) keep their own contracts.
+//! This slice of #296 patches plain leaf Text content/classes and permutes
+//! mounted siblings explicitly. It does not subscribe to arbitrary tree
+//! mutations or acknowledge the whole tree's dirty bit. Worker delivery (#272),
+//! themes (#204), and custom component projections (#597) keep their contracts.
 
 use mikui_runtime::{diff_keyed, AppTree, DiffOp, NodeId, NodeKind};
 use std::cell::{Ref, RefCell};
@@ -101,8 +101,12 @@ pub enum DomUpdateError {
     Busy,
     #[error("stale or missing node: {0:?}")]
     MissingNode(NodeId),
-    #[error("unsupported reorder scope: {0:?}")]
+    #[error("unsupported DOM update scope: {0:?}")]
     UnsupportedScope(NodeId),
+    #[error("class update cannot change renderer-owned hidden visibility")]
+    UnsupportedVisibility,
+    #[error("invalid class: {0}")]
+    InvalidClass(String),
     #[error("keys must uniquely cover every current child")]
     InvalidKeys,
     #[error("DOM binding is detached, replaced, or out of order: {0:?}")]
@@ -212,6 +216,131 @@ impl DomMount {
             element.set_text_content(Some(content));
         }
         Ok(changed)
+    }
+
+    /// Replace the raw CSS class of ordinary plain leaf Text in place.
+    ///
+    /// Uses the normal renderer mapping and runtime style resolution. Empty
+    /// class removes the attribute. Equal values are DOM/revision quiet, but
+    /// still validate bindings. Only ordinary Root/View ancestry is supported;
+    /// rich Text, component-owned contexts and changes to the `hidden` token
+    /// (which also owns a visibility attribute) are rejected before writes.
+    /// Text nodes, selection, listeners, other attributes and siblings survive.
+    /// A failed DOM write leaves runtime state unchanged. Pending dirtiness is
+    /// never acknowledged. Release any `tree()` guard before calling.
+    pub fn set_text_class(&self, id: NodeId, class: &str) -> Result<bool, DomUpdateError> {
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+        let NodeKind::Text(text) = &node.kind else {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        };
+        if !node.children.is_empty() || tree.rich_text(id).is_some() {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        }
+        if crate::render::class_has_token(node.class.raw(), "hidden")
+            != crate::render::class_has_token(class, "hidden")
+        {
+            return Err(DomUpdateError::UnsupportedVisibility);
+        }
+        let element = self
+            .targets
+            .text
+            .get(&id)
+            .ok_or(DomUpdateError::StaleBinding(id))?;
+        // A plain payload has either no child (empty content) or one Text
+        // node. Never accept injected markup/comments as an ordinary leaf.
+        let children = element.child_nodes();
+        if children.length() > 1
+            || children.item(0).is_some_and(|child| {
+                child.node_type() != web_sys::Node::TEXT_NODE
+                    || child.node_value().as_deref() != Some(text.content.as_str())
+            })
+            || (children.length() == 0 && !text.content.is_empty())
+        {
+            return Err(DomUpdateError::StaleBinding(id));
+        }
+        self.check_property_path(&tree, id)?;
+        if node.class.raw() == class {
+            return Ok(false);
+        }
+        // Resolve before touching the DOM; set_class uses the same parser.
+        mikui_runtime::StyleClass::from_str(class)
+            .parse()
+            .map_err(|error| DomUpdateError::InvalidClass(error.to_string()))?;
+        crate::render::apply_plain_class(element, class).map_err(DomUpdateError::Dom)?;
+        tree.set_class(id, class)
+            .map_err(|error| DomUpdateError::InvalidClass(error.to_string()))
+    }
+
+    fn check_property_path(&self, tree: &AppTree, target: NodeId) -> Result<(), DomUpdateError> {
+        let mut current = Some(target);
+        while let Some(id) = current {
+            let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+            if id != target
+                && !matches!(
+                    &node.kind,
+                    NodeKind::Root
+                        | NodeKind::View(mikui_runtime::ViewProps { aspect_ratio: None })
+                )
+            {
+                return Err(DomUpdateError::UnsupportedScope(id));
+            }
+            // Custom siblings can manage a following content View's hidden
+            // state, ARIA and events. Do not patch inside those projections.
+            if node.children.iter().any(|child| {
+                matches!(
+                    tree.get(*child).map(|node| &node.kind),
+                    Some(NodeKind::Custom { .. })
+                )
+            }) {
+                return Err(DomUpdateError::UnsupportedScope(id));
+            }
+            let element = self
+                .targets
+                .nodes
+                .get(&id)
+                .filter(|element| {
+                    self.wrapper.is_connected() && self.wrapper.contains(Some(element))
+                })
+                .ok_or(DomUpdateError::StaleBinding(id))?;
+            if node.parent.is_some_and(|parent| {
+                element.parent_element().as_ref() != self.targets.nodes.get(&parent)
+            }) {
+                return Err(DomUpdateError::StaleBinding(id));
+            }
+            if id != target {
+                self.check_child_bindings(tree, id, element)?;
+            }
+            current = node.parent;
+        }
+        Ok(())
+    }
+
+    fn check_child_bindings(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        element: &Element,
+    ) -> Result<(), DomUpdateError> {
+        let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+        let children = element.child_nodes();
+        if children.length() as usize != node.children.len() {
+            return Err(DomUpdateError::StaleBinding(id));
+        }
+        for (at, child) in node.children.iter().enumerate() {
+            let bound = self
+                .targets
+                .nodes
+                .get(child)
+                .ok_or(DomUpdateError::StaleBinding(*child))?;
+            if children.item(at as u32).as_ref() != Some(bound.as_ref()) {
+                return Err(DomUpdateError::StaleBinding(*child));
+            }
+        }
+        Ok(())
     }
 
     /// Identify the supported same-parent level after checking the entire
@@ -371,19 +500,8 @@ impl DomMount {
         // Check full childNodes, including injected text/comments. Leaf text
         // payload is renderer-owned; containers must match bindings exactly.
         if matches!(node.kind, NodeKind::Root | NodeKind::View(_)) {
-            let children = element.child_nodes();
-            if children.length() as usize != node.children.len() {
-                return Err(DomUpdateError::StaleBinding(id));
-            }
-            for (at, child) in node.children.iter().enumerate() {
-                let bound = self
-                    .targets
-                    .nodes
-                    .get(child)
-                    .ok_or(DomUpdateError::StaleBinding(*child))?;
-                if children.item(at as u32).as_ref() != Some(bound.as_ref()) {
-                    return Err(DomUpdateError::StaleBinding(*child));
-                }
+            self.check_child_bindings(tree, id, element)?;
+            for child in &node.children {
                 self.check_subtree(tree, *child)?;
             }
         }

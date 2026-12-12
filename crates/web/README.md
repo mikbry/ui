@@ -24,6 +24,7 @@ fn mount_status() -> Result<mikui_web::DomMount, wasm_bindgen::JsValue> {
         tree.get(tree.root()).unwrap().children[0]
     };
     mounted.set_text(status, "Ready")?;
+    mounted.set_text_class(status, "text-primary font-bold")?;
     Ok(mounted)
 }
 ```
@@ -33,6 +34,16 @@ recreating siblings or their action handlers. Equal content returns `false`
 without writing the DOM. It rejects stale IDs, other node kinds, rich text,
 Text with children, and detached targets before changing the tree. Drop the
 read guard from `tree()` before calling `set_text`.
+
+`set_text_class` replaces ordinary plain leaf Text's raw CSS class through the
+normal renderer mapping and runtime style resolution. It retains the Element,
+payload Text node, selection, listeners and unrelated siblings. Empty class
+removes the attribute; equal values make no writes. Only ordinary Root/View
+ancestry is supported. Rich text, component-owned contexts, structural DOM
+disturbance and changes to the exact `hidden` token return `DomUpdateError`
+before writes. A failed attribute write leaves the runtime unchanged; restoring
+original bindings or browser methods permits retry. Release `tree()` guards
+before this operation too. See the [class-update contract and browser proof](../../docs/design/2026-12-12-dom-live-text-class.md).
 
 This is a narrow explicit update path, not a general dirty-tree reconciliation
 loop. It leaves pending tree dirtiness intact. Worker ingress/wake (#272),

@@ -301,6 +301,20 @@ fn create_html_element<T: JsCast>(document: &Document, tag: &str) -> Result<T, J
     Ok(element.unchecked_into())
 }
 
+// Ordinary Text forwards raw utility and application classes to CSS.
+// Removing an empty class agrees with a fresh render and is fallible so a
+// retained caller can commit its runtime mutation only after the DOM write.
+pub(crate) fn apply_plain_class(element: &Element, class: &str) -> Result<(), JsValue> {
+    if class.is_empty() {
+        if element.has_attribute("class") {
+            element.remove_attribute("class")?;
+        }
+        Ok(())
+    } else {
+        element.set_attribute("class", class)
+    }
+}
+
 fn render_node(
     tree: &AppTree,
     id: NodeId,
@@ -405,9 +419,7 @@ fn render_node(
                 "p"
             };
             let el = document.create_element(tag)?;
-            if !node.class.raw().is_empty() {
-                el.set_class_name(node.class.raw());
-            }
+            apply_plain_class(&el, node.class.raw())?;
             if let Some(for_id) = &t.for_id {
                 el.set_attribute("for", for_id)?;
             }
@@ -3063,7 +3075,7 @@ fn candidate_is_reachable(candidate: &Element, boundary: &Element) -> bool {
 /// attribute (round 9 review: `render_node`'s own `NodeKind::View`
 /// arm used to compare the whole string, missing a compound class like
 /// `"hidden flex-col"` entirely).
-fn class_has_token(class: &str, token: &str) -> bool {
+pub(crate) fn class_has_token(class: &str, token: &str) -> bool {
     class.split_whitespace().any(|t| t == token)
 }
 
