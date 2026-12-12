@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phone host flight recipe · #180</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; font: 16px system-ui; color: #172033; background: #f3f6fa; }
+  main { max-width: 440px; margin: auto; padding: 16px; background: white; border-radius: 16px; }
+  h1 { font-size: 24px; margin: 0 0 12px; } h2 { font-size: 20px; margin: 0 0 12px; }
+  p { margin: 8px 0 16px; } [hidden] { display: none !important; }
+  #phone-flow button, #phone-flow input { min-width: 44px; min-height: 48px; font-size: 16px; }
+  #phone-flow button { width: 100%; margin-top: 12px; }
+  #phone-flow input { display: block; width: 100%; margin: 8px 0; }
+  #phone-flow input[type=range] { touch-action: none; appearance: none; border-radius: 8px; background: #e2e8f0; }
+  #phone-flow input[type=range]::-webkit-slider-thumb { appearance: none; width: 44px; height: 44px; border-radius: 50%; background: #245bc2; }
+  #phone-flow input[type=range]::-moz-range-thumb { width: 44px; height: 44px; border: 0; border-radius: 50%; background: #245bc2; }
+  canvas { display: block; width: 280px; max-width: 100%; height: 96px; touch-action: none; }
+  #canvas-slot { overflow: hidden; }
+  label { display: block; margin-top: 12px; }
+  footer a { display: inline-flex; align-items: center; min-height: 48px; padding: 8px; }
+  footer { max-width: 440px; margin: 16px auto; font-size: 14px; }
+</style>
+<main id="phone-flow">
+  <h1>Flight planner</h1>
+  <section id="menu">
+    <h2 id="menu-title" tabindex="-1">Ready to fly?</h2>
+    <p>Name your pilot, adjust the power, then save your flight.</p>
+    <div id="start"></div>
+  </section>
+  <section id="interaction" hidden>
+    <h2 id="interaction-title" tabindex="-1">Prepare flight</h2>
+    <label for="pilot">Pilot name</label>
+    <div id="controls"></div>
+    <p id="power-label">Flight power: <output id="power-value">50</output> · drag to adjust</p>
+    <div id="canvas-slot"><canvas id="flight-canvas" aria-label="Flight power" role="group"></canvas></div>
+    <div id="finish"></div><div id="back"></div>
+  </section>
+  <section id="result" hidden>
+    <h2 id="result-title" tabindex="-1">Flight saved</h2>
+    <p id="summary" role="status"></p><div id="again"></div>
+  </section>
+</main>
+<footer>DOM by default. <a href="../webgpu/phone-flow.html?backend=webgpu">Opt in to the WebGPU slider</a> · <a href="../dom/phone-flow.html">DOM</a>.
+  <p>Desktop emulation evidence only; physical phone and virtual keyboard acceptance remain open.</p>
+  <output id="status"></output>
+</footer>
+<script type="module">
+  window.probeEvents = [];
+  for (const type of ['touchstart', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click', 'input']) {
+    document.addEventListener(type, event => window.probeEvents.push({ type, trusted: event.isTrusted,
+      pointerType: event.pointerType, target: event.target.id || event.target.closest('[id]')?.id,
+      screen: document.querySelector('#phone-flow').dataset.screen }), { passive: true });
+  }
+  try {
+    const fixture = await import('./pkg/web_recipe_smoke.js');
+    await fixture.default();
+    window.flowState = () => JSON.parse(fixture.phone_flow_state());
+  } catch (error) {
+    document.documentElement.dataset.smoke = 'fail';
+    document.querySelector('#status').textContent = String(error.stack || error);
+  }
+</script>
+</html>
