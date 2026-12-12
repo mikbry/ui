@@ -140,7 +140,7 @@
 //!   (`u64::checked_sub`) for a stale/out-of-order pair slipping through
 //!   despite the double-buffered resolve above; treat it as a dropped
 //!   sample for that one frame, not a real negative-duration pass.
-//! - `ui_gpu_mem_bytes` — triangle vertex buffers, transient Slug draw
+//! - `ui_gpu_mem_bytes` — triangle and analytic shadow vertex buffers, transient Slug draw
 //!   buffers, and each Slug geometry arena referenced by the frame counted once.
 //!   Resources retained by other in-flight frames can increase peak use.
 //! - `slug_prepare_ms` — CPU time inside the Slug adapter, including
@@ -522,14 +522,16 @@ impl FrameStats {
         host_gpu_mem_bytes: u64,
     ) -> Self {
         let ui_vertex_bytes = embedded.last_frame_ui_vertex_bytes() as u64;
+        let shadow_vertex_bytes = embedded.last_frame_shadow_vertex_bytes();
         #[cfg(feature = "slug")]
         let slug_geometry_resident_bytes = embedded.last_frame_slug_geometry_resident_bytes();
         #[cfg(feature = "slug")]
         let ui_gpu_mem_bytes = ui_vertex_bytes
+            + shadow_vertex_bytes
             + embedded.last_frame_slug_bytes() as u64
             + slug_geometry_resident_bytes;
         #[cfg(not(feature = "slug"))]
-        let ui_gpu_mem_bytes = ui_vertex_bytes;
+        let ui_gpu_mem_bytes = ui_vertex_bytes + shadow_vertex_bytes;
         Self {
             #[cfg(feature = "slug")]
             slug_prepare_ms: embedded.last_frame_slug_prepare_time().as_secs_f64() * 1000.0,
@@ -2661,11 +2663,12 @@ mod tests {
                 assert_eq!(stats.slug_geometry_upload_bytes > 0, frame == 0);
                 let cache = embedded.slug_geometry_cache_stats();
                 println!(
-                    "{} overlay={overlay:?} frame={frame} phase={} gpu_hud_begin_tick={begin_tick} gpu_hud_end_tick={end_tick} ui_cpu_ms={:.3} triangle_vertex_bytes={} slug_draw_buffer_bytes={} slug_cache_allocated_bytes={} slug_cache_used_bytes={} slug_cpu_path_bytes={}",
+                    "{} overlay={overlay:?} frame={frame} phase={} gpu_hud_begin_tick={begin_tick} gpu_hud_end_tick={end_tick} ui_cpu_ms={:.3} triangle_vertex_bytes={} shadow_vertex_bytes={} slug_draw_buffer_bytes={} slug_cache_allocated_bytes={} slug_cache_used_bytes={} slug_cpu_path_bytes={}",
                     format_frame_stats(cpu_update_ms, &stats),
                     if frame == 0 { "cold" } else { "warm" },
                     cpu_update_ms + cpu_ui_ms,
                     embedded.last_frame_ui_vertex_bytes(),
+                    embedded.last_frame_shadow_vertex_bytes(),
                     embedded.last_frame_slug_bytes(),
                     cache.gpu_allocated_bytes,
                     cache.gpu_used_bytes,
