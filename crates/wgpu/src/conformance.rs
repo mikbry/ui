@@ -394,10 +394,6 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
                     viewport_width: ctx.viewport_width,
                     blend_space: ctx.interaction.blend_space,
                     backdrop: saved_background,
-                    // No live fade timer in a headless snapshot — `1.0` is
-                    // the documented correct default (fully focused chrome,
-                    // no lerp); see `TextFieldStyleInput::focus_ring_fade_delta`.
-                    focus_ring_fade_delta: 1.0,
                 },
             );
             let (placeholder_color, _base_placeholder_color) =
