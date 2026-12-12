@@ -74,6 +74,7 @@ mod button;
 mod card;
 mod checkbox;
 mod chip_group;
+mod collection;
 mod counter_chip;
 mod dialog;
 mod dot;
@@ -142,6 +143,9 @@ pub(crate) use button::{emit_focus_ring, emit_inset_focus_ring};
 pub use card::card;
 pub use checkbox::{checkbox, CheckboxRegions};
 pub use chip_group::chip_group;
+pub use collection::{
+    collection_card, collection_grid, CollectionCard, CollectionCardState, CollectionGridLayout,
+};
 pub use counter_chip::{counter_chip, CounterChipRegions};
 pub use dialog::{dialog, titled_dialog};
 pub use dot::dot;
