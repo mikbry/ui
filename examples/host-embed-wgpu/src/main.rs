@@ -2382,11 +2382,15 @@ mod tests {
         );
         host.hud.navigate_pause_menu(Key::Down);
         host.hud.update_pause_tooltip(Duration::ZERO, true, false);
+        let viewport = Size::new(width as f32, height as f32);
+        let elapsed = 0.0;
         let scene = build_hud_scene(
-            Size::new(width as f32, height as f32),
-            0.0,
+            viewport,
+            elapsed,
             &host.hud,
             &host.theme,
+            world_labels::cube_mvp(viewport, elapsed),
+            &mut host.world_anchor_layout,
         );
         let mut embedded = EmbeddedRenderer::new(&device, format, EmbeddedColorSpace::Linear);
         embedded.set_slug_font(Some(host.hud_font_id));
