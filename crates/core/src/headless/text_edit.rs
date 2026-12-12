@@ -75,9 +75,7 @@ pub struct TextEditState {
     /// Byte offset of the selection anchor. `None` means no selection;
     /// collapses to `None` whenever `anchor == caret`.
     anchor: Option<usize>,
-    /// Byte range `[start, end)` of IME preedit text currently inlined into
-    /// `text`, while a composition is in progress.
-    composing: Option<(usize, usize)>,
+    composing: Option<Composition>,
     /// Whether this field currently has keyboard focus — [`Focusable`]'s
     /// backing store (#449). Purely additive: no inherent method below
     /// reads or depends on it, so a caller that builds a fresh
@@ -85,6 +83,14 @@ pub struct TextEditState {
     /// focus itself, same as `mikui-wgpu`/`mikui-web` already do, is
     /// unaffected either way.
     focused: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Composition {
+    /// Byte range of the preedit in the full display text.
+    range: (usize, usize),
+    /// Selected clause within that range, in the same byte coordinates.
+    selection: Option<(usize, usize)>,
 }
 
 impl State for TextEditState {}
@@ -189,7 +195,12 @@ impl TextEditState {
 
     /// Byte range `[start, end)` of the in-progress IME composition, if any.
     pub fn composing(&self) -> Option<(usize, usize)> {
-        self.composing
+        self.composing.as_ref().map(|composing| composing.range)
+    }
+
+    /// Byte range of the selected clause in the current preedit, if any.
+    pub fn composing_selection(&self) -> Option<(usize, usize)> {
+        self.composing.as_ref()?.selection
     }
 
     pub fn is_composing(&self) -> bool {
@@ -355,16 +366,32 @@ impl TextEditState {
     /// caret position *within* `preedit`, in bytes, defaulting to
     /// `preedit.len()` when the host doesn't supply one.
     pub fn set_composing(&mut self, preedit: &str, cursor: Option<usize>) {
-        // `cursor` is a byte offset into the *unstripped* `preedit` the host
-        // handed us, so it must be clamped and remapped against that string
-        // before stripping — remapping against the already-stripped string
-        // would leave it pointing at whatever byte happened to end up at
-        // that offset post-strip, which isn't a char boundary in general
-        // (e.g. `cursor` landing inside a multi-byte char that shifted left
-        // to fill the gap left by a removed `\n`).
-        let cursor = cursor.unwrap_or(preedit.len()).min(preedit.len());
-        let (preedit, cursor) = strip_line_breaks_with_cursor(preedit, cursor);
-        let start = if let Some((start, end)) = self.composing.take() {
+        self.set_composing_with_cursor_range(preedit, cursor.map(|cursor| (cursor, cursor)));
+    }
+
+    /// Update the preedit with both byte offsets of the IME's cursor range.
+    /// The second offset places the caret. A nonempty range selects a clause.
+    pub fn set_composing_with_cursor_range(
+        &mut self,
+        preedit: &str,
+        cursor_range: Option<(usize, usize)>,
+    ) {
+        let (anchor, cursor) = cursor_range.unwrap_or((preedit.len(), preedit.len()));
+        let remap = |offset| {
+            let offset = clamp_to_char_boundary(preedit, offset);
+            let removed = preedit.as_bytes()[..offset]
+                .iter()
+                .filter(|&&byte| matches!(byte, b'\r' | b'\n'))
+                .count();
+            offset - removed
+        };
+        let (anchor, cursor) = (remap(anchor), remap(cursor));
+        let preedit = strip_line_breaks(preedit);
+        let start = if let Some(Composition {
+            range: (start, end),
+            ..
+        }) = self.composing.take()
+        {
             self.text.replace_range(start..end, "");
             start
         } else {
@@ -373,7 +400,11 @@ impl TextEditState {
         };
         self.text.insert_str(start, &preedit);
         let end = start + preedit.len();
-        self.composing = Some((start, end));
+        self.composing = Some(Composition {
+            range: (start, end),
+            selection: (anchor != cursor)
+                .then_some((start + anchor.min(cursor), start + anchor.max(cursor))),
+        });
         self.caret = start + cursor;
         self.normalize();
     }
@@ -383,7 +414,11 @@ impl TextEditState {
     /// at the caret. Clears composing state; the caret lands just after the
     /// committed text.
     pub fn commit_composing(&mut self, commit_text: &str) {
-        if let Some((start, end)) = self.composing.take() {
+        if let Some(Composition {
+            range: (start, end),
+            ..
+        }) = self.composing.take()
+        {
             let commit_text = strip_line_breaks(commit_text);
             self.text.replace_range(start..end, &commit_text);
             self.caret = start + commit_text.len();
@@ -397,7 +432,11 @@ impl TextEditState {
     /// entirely and restoring the caret to where composition started.
     /// No-op if no composition is in progress.
     pub fn cancel_composing(&mut self) {
-        if let Some((start, end)) = self.composing.take() {
+        if let Some(Composition {
+            range: (start, end),
+            ..
+        }) = self.composing.take()
+        {
             self.text.replace_range(start..end, "");
             self.caret = start;
         }
@@ -532,32 +571,6 @@ fn strip_line_breaks(s: &str) -> std::borrow::Cow<'_, str> {
     } else {
         std::borrow::Cow::Borrowed(s)
     }
-}
-
-/// Like [`strip_line_breaks`], but also remaps a byte offset that's valid
-/// in `s` (e.g. an IME preedit cursor) into the stripped string — not just
-/// clamping it to the new, shorter length, but actually subtracting the
-/// bytes removed *before* it, since those bytes no longer exist in the
-/// result. Without this, a cursor that lands after a removed `\r`/`\n` ends
-/// up pointing at whatever byte shifted into that offset post-strip, which
-/// in general isn't even a char boundary (e.g. the middle of a multi-byte
-/// char that shifted left to fill the gap) — a cursor in [`TextEditState`]
-/// must always land on one.
-fn strip_line_breaks_with_cursor(s: &str, cursor: usize) -> (std::borrow::Cow<'_, str>, usize) {
-    if !s.contains(['\r', '\n']) {
-        return (std::borrow::Cow::Borrowed(s), cursor);
-    }
-    let removed_before_cursor: usize = s
-        .char_indices()
-        .take_while(|(byte_idx, _)| *byte_idx < cursor)
-        .filter(|(_, c)| *c == '\r' || *c == '\n')
-        .map(|(_, c)| c.len_utf8())
-        .sum();
-    let stripped = s.chars().filter(|c| *c != '\r' && *c != '\n').collect();
-    (
-        std::borrow::Cow::Owned(stripped),
-        cursor - removed_before_cursor,
-    )
 }
 
 /// The byte offset of the char immediately before `byte_idx` (which must be

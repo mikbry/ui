@@ -56,6 +56,10 @@ use winit::event::ElementState;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
+#[cfg(target_os = "macos")]
+#[path = "macos_ime.rs"]
+mod macos_ime;
+
 #[cfg(not(target_arch = "wasm32"))]
 struct TextFieldPreedit {
     node: NodeId,
@@ -205,6 +209,9 @@ pub struct WgpuApp {
     ui_scale: f32,
     #[cfg(not(target_arch = "wasm32"))]
     ime_target: Option<NodeId>,
+    /// Outer `Some` queues a reset. The inner value is the next focused field.
+    #[cfg(not(target_arch = "wasm32"))]
+    pending_ime_target: Option<Option<NodeId>>,
     #[cfg(not(target_arch = "wasm32"))]
     ime_session_active: bool,
     #[cfg(not(target_arch = "wasm32"))]
@@ -815,6 +822,8 @@ impl WgpuApp {
             ui_scale: 1.0,
             #[cfg(not(target_arch = "wasm32"))]
             ime_target: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_ime_target: None,
             #[cfg(not(target_arch = "wasm32"))]
             ime_session_active: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2709,6 +2718,10 @@ impl WgpuApp {
     /// outside winit itself.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_escape_press(&mut self) -> bool {
+        if self.preedit.is_some() {
+            self.reset_native_text_field_ime(self.ime_target);
+            return true;
+        }
         self.pointer.cancel();
         // #446: Escape is a cancel for an in-progress `TextField`
         // drag-selection too, same as the scrollbar-thumb drag just below.
@@ -4678,12 +4691,12 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn sync_native_text_field_ime(&mut self) {
         let target = self.text_field_ime_target();
+        let requested_target = self.pending_ime_target.unwrap_or(self.ime_target);
         let live_target = target.map(|(node, _)| node).filter(|node| {
             self.state
                 .as_ref()
-                .map_or(self.ime_target == Some(*node), |state| {
-                    // AppKit resets marked text synchronously when IME is disabled.
-                    // XIM/Wayland require a backend-specific handoff across fields.
+                .map_or(requested_target == Some(*node), |state| {
+                    // This handoff uses AppKit's text input context.
                     cfg!(target_os = "macos") && state.window.has_focus()
                 })
         });
@@ -4691,7 +4704,7 @@ impl WgpuApp {
             .preedit
             .as_ref()
             .is_some_and(|preedit| target != Some((preedit.node, preedit.revision)));
-        if stale_preedit || self.ime_target != live_target {
+        if stale_preedit || requested_target != live_target {
             self.reset_native_text_field_ime(live_target);
         }
     }
@@ -4702,19 +4715,44 @@ impl WgpuApp {
         // A new AppKit marked-text session announces itself with Ime::Enabled.
         // Ignore queued text events from the previous session during handoff.
         self.ime_session_active = false;
+        self.pending_ime_target = Some(target);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn flush_native_text_field_ime(&mut self) {
+        // Winit delivers the synthetic clear from inside AppKit's insertText:
+        // callback, before the commit and before Winit updates its IME state.
+        // Touch the native input context only after that callback has unwound.
+        let Some(target) = self.pending_ime_target.take() else {
+            // A clear with no corresponding commit in this turn was a cancel.
+            if self
+                .preedit
+                .as_ref()
+                .is_some_and(|preedit| !preedit.visible)
+            {
+                self.preedit = None;
+            }
+            return;
+        };
         if let Some(state) = &self.state {
             if self.ime_target.is_some() {
                 state.window.set_ime_allowed(false);
+                #[cfg(target_os = "macos")]
+                macos_ime::discard_marked_text(&state.window);
             }
             if target.is_some() {
                 state.window.set_ime_allowed(true);
             }
         }
         self.ime_target = target;
+        self.update_ime_cursor_area();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn update_ime_cursor_area(&self) {
+        if self.pending_ime_target.is_some() {
+            return;
+        }
         // AppKit can ask for the candidate position during the first key
         // event, before winit delivers the enabled notification.
         let Some((state, target)) = self.state.as_ref().zip(self.ime_target) else {
@@ -4738,6 +4776,9 @@ impl WgpuApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_text_field_ime(&mut self, event: Ime) -> bool {
+        if self.pending_ime_target.is_some() {
+            return false;
+        }
         if event == Ime::Disabled {
             self.ime_session_active = false;
             return self.preedit.take().is_some();
@@ -4791,7 +4832,7 @@ impl WgpuApp {
         };
         match event {
             Ime::Preedit(text, cursor) => {
-                edit.set_composing(&text, cursor.map(|(_, end)| end));
+                edit.set_composing_with_cursor_range(&text, cursor);
                 self.preedit = Some(TextFieldPreedit {
                     node,
                     revision,
@@ -5738,13 +5779,7 @@ impl ApplicationHandler for WgpuApp {
                 if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape))
                     && event.state == ElementState::Pressed
                 {
-                    let changed = if self.preedit.as_ref().is_some_and(|preedit| preedit.visible) {
-                        self.reset_native_text_field_ime(self.ime_target);
-                        true
-                    } else {
-                        self.apply_escape_press()
-                    };
-                    if changed {
+                    if self.apply_escape_press() {
                         self.rebuild_scene_from_tree();
                         if let Some(state) = self.state.as_ref() {
                             state.window.request_redraw();
@@ -6001,6 +6036,7 @@ impl WgpuApp {
     /// a tick happened to land while a field is focused.
     #[cfg(not(target_arch = "wasm32"))]
     fn on_about_to_wait_tick(&mut self) -> Option<std::time::Instant> {
+        self.flush_native_text_field_ime();
         self.frame_counter = self.frame_counter.saturating_add(1);
         // #459 review follow-up: drains unconditionally (not folded into
         // the `||` chain below as a lazily-evaluated operand) so a
@@ -13784,7 +13820,47 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn text_field_ime_cancels_and_discards_a_stale_commit_after_a_tree_edit() {
+    fn text_field_ime_paints_the_selected_clause_inside_the_full_underline() {
+        use crate::types::{Primitive, SelectionPass};
+
+        let (mut app, _) = text_field_ime_app();
+        assert!(app.apply_text_field_ime(Ime::Preedit("n\r\n日本g".into(), Some((3, 9)))));
+        let preview = &app.preedit.as_ref().unwrap().state;
+        assert_eq!(preview.text(), "an日本gz");
+        assert_eq!(preview.composing(), Some((1, 9)));
+        assert_eq!(preview.composing_selection(), Some((2, 8)));
+        assert_eq!(preview.caret(), 8);
+        assert_eq!(preview.selection(), None);
+
+        app.rebuild_scene_from_tree();
+        let primitives = &app.scene.primitives;
+        let highlight = primitives
+            .iter()
+            .find_map(|primitive| match primitive {
+                Primitive::PushSelectionPass(rect, SelectionPass::Selected) => Some(*rect),
+                _ => None,
+            })
+            .expect("the selected IME clause has a highlight");
+        assert!(highlight.size.width > 0.0);
+        assert!(primitives.iter().any(|primitive| {
+            matches!(primitive, Primitive::Quad(quad)
+                if quad.rect.size.height == 1.0
+                    && quad.rect.origin.y == highlight.height_end() - 1.0
+                    && quad.rect.origin.x < highlight.origin.x
+                    && quad.rect.width_end() > highlight.width_end())
+        }));
+        assert!(primitives.iter().any(|primitive| {
+            matches!(primitive, Primitive::Quad(quad)
+                if quad.rect.origin.y == highlight.origin.y
+                    && quad.rect.size.height == highlight.size.height
+                    && quad.rect.size.width == 1.0
+                    && (quad.rect.origin.x - highlight.width_end()).abs() < 0.001)
+        }));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn text_field_ime_defers_reset_during_stale_synthetic_clear_and_accepts_next_composition() {
         let (mut app, field) = text_field_ime_app();
         let core = app.core.as_ref().unwrap().clone();
         let original = focused_editable_snapshot(&core);
@@ -13794,20 +13870,54 @@ mod tests {
 
         app.apply_text_field_ime(Ime::Enabled);
         assert!(app.apply_text_field_ime(Ime::Preedit("x".into(), None)));
-        assert!(app.apply_text_field_ime(Ime::Preedit(String::new(), None)));
         core.borrow_mut()
             .tree_mut()
             .set_text_field_value(field, "host", 4, None);
-        assert!(app.apply_text_field_ime(Ime::Commit("stale".into())));
+        // AppKit is still inside insertText: when Winit reports this clear.
+        assert!(app.apply_text_field_ime(Ime::Preedit(String::new(), None)));
+        assert_eq!(app.pending_ime_target, Some(Some(field)));
+        assert!(app.preedit.is_none());
+        app.apply_text_field_ime(Ime::Enabled);
         assert!(!app.apply_text_field_ime(Ime::Commit("stale".into())));
         assert!(
             matches!(focused_editable_snapshot(&core), Some(FocusedEditableSnapshot::TextField { value, .. }) if value == "host")
         );
+        app.on_about_to_wait_tick();
+        assert_eq!(app.pending_ime_target, None);
+        assert_eq!(app.ime_target, Some(field));
+        // Disabling Winit's view during the flush sends this notification.
+        app.apply_text_field_ime(Ime::Disabled);
         app.apply_text_field_ime(Ime::Enabled);
+        assert!(app.apply_text_field_ime(Ime::Preedit("new".into(), Some((3, 3)))));
+        assert!(app.apply_text_field_ime(Ime::Preedit(String::new(), None)));
         assert!(app.apply_text_field_ime(Ime::Commit("✓".into())));
         assert!(
             matches!(focused_editable_snapshot(&core), Some(FocusedEditableSnapshot::TextField { value, .. }) if value == "host✓")
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn text_field_escape_and_focus_handoff_cancel_the_old_composition() {
+        let (mut app, field) = text_field_ime_app();
+        let core = app.core.as_ref().unwrap().clone();
+        let original = focused_editable_snapshot(&core);
+        assert!(app.apply_text_field_ime(Ime::Preedit("x".into(), None)));
+        assert!(app.apply_escape_press());
+        assert_eq!(focused_editable_snapshot(&core), original);
+        assert_eq!(app.pending_ime_target, Some(Some(field)));
+        app.on_about_to_wait_tick();
+        app.apply_text_field_ime(Ime::Enabled);
+        assert!(app.apply_text_field_ime(Ime::Preedit("y".into(), None)));
+
+        assert!(app.handle_text_field_focus_click(None));
+        app.sync_native_text_field_ime();
+        assert_eq!(app.pending_ime_target, Some(None));
+        assert!(!app.apply_text_field_ime(Ime::Commit("old".into())));
+        app.on_about_to_wait_tick();
+        assert_eq!(app.ime_target, None);
+        assert!(app.handle_text_field_focus_click(Some(field)));
+        assert_eq!(focused_editable_snapshot(&core), original);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

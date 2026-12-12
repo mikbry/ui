@@ -12,7 +12,7 @@ use crossterm::{
 };
 use mikui_core::components::Component;
 use mikui_core::headless::TextEditState;
-use mikui_runtime::{ButtonVariant, ColorRole};
+use mikui_runtime::{ButtonVariant, ColorRole, NodeId, NodeKind, TextFieldProps};
 
 use crate::app::ConsoleApp;
 use crate::components::{
@@ -538,11 +538,11 @@ impl Mikui {
         else {
             return;
         };
-        if field.disabled {
-            return;
-        }
         let node = field.node;
-        let mut state = TextEditState::from_parts(field.value.clone(), field.caret, field.anchor);
+        let Some(field) = self.text_field_props(node).filter(|field| !field.disabled) else {
+            return;
+        };
+        let mut state = TextEditState::from_parts(&field.value, field.caret, field.anchor);
         edit(&mut state);
         self.core.tree_mut().set_text_field_value(
             node,
@@ -551,6 +551,13 @@ impl Mikui {
             state.anchor(),
         );
         self.build_layout();
+    }
+
+    fn text_field_props(&self, node: NodeId) -> Option<&TextFieldProps> {
+        match &self.core.tree().get(node)?.kind {
+            NodeKind::TextField(field) => Some(field),
+            _ => None,
+        }
     }
 
     /// Apply `edit` to the currently-selected `Textarea`'s live edit
@@ -885,9 +892,11 @@ impl Mikui {
                     if let Some(Selectable::TextField(field)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
                         let is_editing = is_selected && editing;
-                        if let Some([before, selected, after]) =
-                            text_field_selection_content(field, is_editing)
-                        {
+                        if let Some([before, selected, after]) = text_field_selection_content(
+                            field,
+                            self.text_field_props(field.node),
+                            is_editing,
+                        ) {
                             renderer.print_styled(
                                 4,
                                 current_row,
@@ -1801,16 +1810,18 @@ const TEXT_FIELD_CURSOR: &str = "█";
 
 fn text_field_selection_content(
     field: &crate::components::ConsoleTextField,
+    props: Option<&TextFieldProps>,
     is_editing: bool,
 ) -> Option<[StyledContent<String>; 3]> {
-    let anchor = field.anchor?;
-    let caret = field.caret;
-    if !is_editing || field.disabled || anchor == caret {
+    let props = props?;
+    let anchor = props.anchor?;
+    let caret = props.caret;
+    if !is_editing || props.disabled || anchor == caret {
         return None;
     }
     let start = anchor.min(caret);
     let end = anchor.max(caret);
-    let selected = field.value.get(start..end)?;
+    let selected = props.value.get(start..end)?;
     let left_cursor = if caret == start {
         TEXT_FIELD_CURSOR
     } else {
@@ -1820,11 +1831,11 @@ fn text_field_selection_content(
     let invalid_marker = if field.invalid { "*" } else { "" };
     let style = |text: String| dim_if(text.black().on_white().bold(), field.dimmed);
     Some([
-        style(format!("[{}{left_cursor}", &field.value[..start])),
+        style(format!("[{}{left_cursor}", &props.value[..start])),
         style(selected.to_owned()).reverse(),
         style(format!(
             "{right_cursor}{}]{invalid_marker}",
-            &field.value[end..]
+            &props.value[end..]
         )),
     ])
 }
@@ -2488,20 +2499,22 @@ mod tests {
         let Selectable::TextField(field) = &app.selectables[0] else {
             panic!("expected a TextField selectable")
         };
-        assert_eq!((field.caret, field.anchor), (1, Some(6)));
-        let [before, selection, after] = text_field_selection_content(field, true).unwrap();
+        let props = app.text_field_props(field.node);
+        assert_eq!((field.caret, props.unwrap().anchor), (1, Some(6)));
+        let [before, selection, after] = text_field_selection_content(field, props, true).unwrap();
         assert_eq!(before.content(), "[a█");
         assert_eq!(selection.content(), "é界");
         assert!(selection.style().attributes.has(Attribute::Reverse));
         assert!(!after.style().attributes.has(Attribute::Reverse));
         assert_eq!(after.content(), "]");
-        assert!(text_field_selection_content(field, false).is_none());
+        assert!(text_field_selection_content(field, props, false).is_none());
 
         app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Char('X'), KeyModifiers::SHIFT));
         let Selectable::TextField(field) = &app.selectables[0] else {
             panic!("expected a TextField selectable")
         };
-        assert_eq!((&*field.value, field.caret, field.anchor), ("aX", 2, None));
+        let props = app.text_field_props(field.node).unwrap();
+        assert_eq!((&*field.value, field.caret, props.anchor), ("aX", 2, None));
 
         app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
         app.apply_text_field_editing_key(KeyEvent::new(KeyCode::End, KeyModifiers::SHIFT));
@@ -2509,7 +2522,8 @@ mod tests {
         let Selectable::TextField(field) = &app.selectables[0] else {
             panic!("expected a TextField selectable")
         };
-        assert_eq!((&*field.value, field.caret, field.anchor), ("", 0, None));
+        let props = app.text_field_props(field.node).unwrap();
+        assert_eq!((&*field.value, field.caret, props.anchor), ("", 0, None));
     }
 
     #[test]
@@ -3201,7 +3215,6 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "x".to_string(),
             caret: 1,
-            anchor: None,
             placeholder: String::new(),
             disabled: true,
             invalid: false,
@@ -3221,7 +3234,6 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "x".to_string(),
             caret: 1,
-            anchor: None,
             placeholder: String::new(),
             disabled: false,
             invalid: true,
@@ -3242,7 +3254,6 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: String::new(),
             caret: 0,
-            anchor: None,
             placeholder: "Email".to_string(),
             disabled: false,
             invalid: false,
@@ -3259,7 +3270,6 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "ab".to_string(),
             caret: 2,
-            anchor: None,
             placeholder: String::new(),
             disabled: false,
             invalid: false,
@@ -3280,7 +3290,6 @@ mod tests {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "ac".to_string(),
             caret: 1,
-            anchor: None,
             placeholder: String::new(),
             disabled: false,
             invalid: false,
