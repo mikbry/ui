@@ -1567,6 +1567,158 @@ pub(crate) fn walk_app_tree_windowed_with_capabilities(
     )
 }
 
+pub(crate) fn is_keyboard_focusable(node: &mikui_runtime::Node) -> bool {
+    match &node.kind {
+        NodeKind::Button(button) => !button.disabled && button.on_press.is_some(),
+        NodeKind::TextField(field) => !field.disabled,
+        NodeKind::ScrollArea(_) => !node.children.is_empty(),
+        NodeKind::Custom { type_name, props } => is_keyboard_focusable_custom(type_name, props),
+        _ => false,
+    }
+}
+
+pub(crate) fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> bool {
+    !props
+        .get("disabled")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+        && matches!(
+            type_name,
+            "checkbox" | "radio_group" | "select" | "tabs" | "textarea"
+        )
+}
+
+enum WindowedFocusStop {
+    Mounted(NodeId),
+    Gap(NodeId, std::ops::Range<usize>),
+}
+
+fn stops(
+    tree: &AppTree,
+    id: NodeId,
+    mounted: &std::collections::HashSet<NodeId>,
+    out: &mut Vec<WindowedFocusStop>,
+) {
+    if mounted.contains(&id) {
+        out.push(WindowedFocusStop::Mounted(id));
+    }
+    let Some(node) = tree.get(id) else { return };
+    let spec = tree.windowed_rows(id).filter(|_| mounted.contains(&id));
+    let rows = tree.mounted_windowed_rows(id);
+    if let (Some(_), Some(&(first, _))) = (spec, rows.first()) {
+        out.push(WindowedFocusStop::Gap(id, 0..first));
+    }
+    for &child in &node.children {
+        stops(tree, child, mounted, out);
+    }
+    if let (Some(spec), Some(&(last, _))) = (spec, rows.last()) {
+        out.push(WindowedFocusStop::Gap(id, last + 1..spec.count));
+    }
+}
+
+fn row_has_stop(tree: &AppTree, id: NodeId, width: f32) -> bool {
+    let Some(node) = tree.get(id) else {
+        return false;
+    };
+    if node.resolved.at_viewport(width).hidden
+        || matches!(&node.kind, NodeKind::Custom { type_name, props } if custom_is_overlay(type_name, props))
+    {
+        return false;
+    }
+    is_keyboard_focusable(node)
+        || tree.windowed_rows(id).is_some_and(|spec| spec.count > 0)
+        || node
+            .children
+            .iter()
+            .any(|&child| row_has_stop(tree, child, width))
+}
+
+/// A collection row that precedes the next mounted focus stop.
+#[doc(hidden)]
+pub struct WindowedTabTarget {
+    pub area: NodeId,
+    pub index: usize,
+    pub offset: f32,
+}
+
+impl WindowedTabTarget {
+    /// Resolve the directional focus stop inside the row after layout.
+    pub fn focus(self, tree: &AppTree, order: &[NodeId], reverse: bool) -> Option<NodeId> {
+        let row = tree
+            .mounted_windowed_rows(self.area)
+            .iter()
+            .find_map(|&(index, id)| (index == self.index).then_some(id))?;
+        let mut candidates = order.iter().copied().filter(|&id| {
+            let mut cursor = Some(id);
+            while let Some(node) = cursor {
+                if node == row {
+                    return true;
+                }
+                cursor = tree.get(node).and_then(|node| node.parent);
+            }
+            false
+        });
+        if reverse {
+            candidates.next_back()
+        } else {
+            candidates.next()
+        }
+    }
+}
+
+/// Search the logical gaps between mounted controls in directional Tab order.
+/// Probe one row at a time and leave the visible window intact until a row wins.
+#[doc(hidden)]
+pub fn windowed_tab_target(
+    tree: &mut AppTree,
+    order: &[NodeId],
+    current: Option<NodeId>,
+    viewport_width: f32,
+    reverse: bool,
+    wrap: bool,
+) -> Option<WindowedTabTarget> {
+    if !tree.has_windowed_rows() {
+        return None;
+    }
+    let mut entries = Vec::new();
+    stops(
+        tree,
+        tree.root(),
+        &order.iter().copied().collect(),
+        &mut entries,
+    );
+    if reverse {
+        entries.reverse();
+    }
+    let start = current
+        .and_then(|current| {
+            entries
+                .iter()
+                .position(|stop| matches!(stop, WindowedFocusStop::Mounted(id) if *id == current))
+        })
+        .map_or(0, |position| position + 1);
+    let wrapped = if wrap { &entries[..start] } else { &[] };
+    for stop in entries[start..].iter().chain(wrapped) {
+        let WindowedFocusStop::Gap(area, range) = stop else {
+            break;
+        };
+        if let Some(index) =
+            tree.find_windowed_focus_row(*area, range.clone(), reverse, |tree, row| {
+                row_has_stop(tree, row, viewport_width)
+            })
+        {
+            let spec = tree.windowed_rows(*area)?;
+            let (_, padding) = mikui_layout::leaf_padding_px(&tree.get(*area)?.resolved);
+            return Some(WindowedTabTarget {
+                area: *area,
+                index,
+                offset: spec.row_top(index) as f32 + padding,
+            });
+        }
+    }
+    None
+}
+
 enum WalkTree<'a> {
     Read(&'a AppTree),
     Write(&'a mut AppTree),

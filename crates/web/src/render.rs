@@ -47,8 +47,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Document, Element};
 
 mod windowed;
-pub(crate) use windowed::dispose_windowed_subscriptions;
-pub use windowed::refresh_windowed_collections;
+pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
 
 /// `window().inner_width()` fallback for #274 review round 8's Table
 /// column-width negotiation (see the `NodeKind::Table` branch below) —
@@ -172,7 +171,8 @@ impl Default for WebRendererRegistry {
 }
 
 /// Render the [`AppTree`] under `document`, returning the wrapper element
-/// containing all top-level children of the runtime root.
+/// containing all top-level children of the runtime root. To discard a
+/// detached wrapper, call [`dispose_windowed_collections`] before dropping it.
 ///
 /// #581 review round 11: a caller that attaches the returned `wrapper`
 /// to the live document itself, rather than going through

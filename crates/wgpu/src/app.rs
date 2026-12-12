@@ -680,17 +680,7 @@ const RESIZE_ACTIVE_WINDOW_FRAMES: u32 = 60;
 /// `WgpuApp::handle_text_field_focus_click`'s own doc for that
 /// additional, textarea-specific step.
 #[cfg(not(target_arch = "wasm32"))]
-fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> bool {
-    let disabled = props
-        .get("disabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    !disabled
-        && matches!(
-            type_name,
-            "checkbox" | "radio_group" | "select" | "tabs" | "textarea"
-        )
-}
+use crate::walker::is_keyboard_focusable_custom;
 
 /// Maps [`PointerCursor`] onto the equivalent `winit::window::CursorIcon`
 /// (#445) — the one platform-specific step [`WgpuApp::update_cursor_icon`]
@@ -2629,18 +2619,6 @@ impl WgpuApp {
         let tree = core_ref.tree();
         let walked: HashSet<NodeId> = self.layouts.iter().map(|layout| layout.node).collect();
 
-        fn is_focusable(node: &mikui_runtime::Node) -> bool {
-            match &node.kind {
-                NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
-                NodeKind::TextField(f) => !f.disabled,
-                NodeKind::ScrollArea(_) => !node.children.is_empty(),
-                NodeKind::Custom { type_name, props } => {
-                    is_keyboard_focusable_custom(type_name, props)
-                }
-                _ => false,
-            }
-        }
-
         fn visit(
             tree: &mikui_runtime::AppTree,
             id: NodeId,
@@ -2650,7 +2628,7 @@ impl WgpuApp {
             let Some(node) = tree.get(id) else {
                 return;
             };
-            if walked.contains(&id) && is_focusable(node) {
+            if walked.contains(&id) && crate::walker::is_keyboard_focusable(node) {
                 out.push(id);
             }
             for &child in &node.children {
@@ -2878,30 +2856,54 @@ impl WgpuApp {
         self.key_pressed_button = None;
         let armed_changed = self.update_armed_node();
         let order = self.focus_order();
-        if order.is_empty() {
-            return armed_changed;
-        }
-        let len = order.len();
-        let current = self
-            .focused_node
-            .and_then(|id| order.iter().position(|&candidate| candidate == id));
-        let next = match current {
-            None => {
-                if shift {
-                    len - 1
-                } else {
-                    0
-                }
+        let target = self.core.as_ref().and_then(|core| {
+            crate::windowed_tab_target(
+                core.borrow_mut().tree_mut(),
+                &order,
+                self.focused_node,
+                self.scene.viewport.width,
+                shift,
+                true,
+            )
+        });
+        let new_focus = if let Some(target) = target {
+            self.scroll_offsets.insert(target.area, target.offset);
+            self.rebuild_scene_from_tree();
+            let order = self.focus_order();
+            let Some(id) = self
+                .core
+                .as_ref()
+                .and_then(|core| target.focus(core.borrow().tree(), &order, shift))
+            else {
+                return true;
+            };
+            id
+        } else {
+            if order.is_empty() {
+                return armed_changed;
             }
-            Some(index) => {
-                if shift {
-                    (index + len - 1) % len
-                } else {
-                    (index + 1) % len
+            let len = order.len();
+            let current = self
+                .focused_node
+                .and_then(|id| order.iter().position(|&candidate| candidate == id));
+            let next = match current {
+                None => {
+                    if shift {
+                        len - 1
+                    } else {
+                        0
+                    }
                 }
-            }
+                Some(index) => {
+                    if shift {
+                        (index + len - 1) % len
+                    } else {
+                        (index + 1) % len
+                    }
+                }
+            };
+            order[next]
         };
-        let new_focus = order[next];
         if Some(new_focus) == self.focused_node {
             // #388 review follow-up: this is the single-focusable-entry
             // wrap-around case (Tab lands back on the node that's already
@@ -6983,6 +6985,50 @@ mod tests {
             !order.contains(&empty_id),
             "a ScrollArea with no children is not a Tab stop"
         );
+    }
+
+    #[test]
+    fn issue_275_tab_crosses_windowed_rows_in_both_directions() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea, Text, View};
+        use std::num::NonZeroU32;
+
+        let core = CoreMikui::new()
+            .child(
+                ScrollArea::windowed(80, NonZeroU32::new(32).unwrap(), |index| {
+                    let row = View::new();
+                    match index {
+                        0 | 79 => row.child(Button::new(format!("Row {index}")).on_press(|| {})),
+                        15 => row.child(Button::new("Disabled").disabled(true).on_press(|| {})),
+                        40 => row.child(Button::new("Hidden").class("hidden").on_press(|| {})),
+                        _ => row.child(Text::new("Text only")),
+                    }
+                })
+                .class("h-24"),
+            )
+            .child(Button::new("Sibling").on_press(|| {}));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        let area = order[0];
+        let sibling = order[2];
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(area));
+
+        for (reverse, index) in [(false, 0), (false, 79), (true, 0), (false, 79)] {
+            assert!(app.apply_tab_press(reverse));
+            let core = app.core.as_ref().unwrap().borrow();
+            let tree = core.tree();
+            let rows = tree.mounted_windowed_rows(area);
+            assert!(rows.len() <= 7);
+            let row = rows.iter().find(|&&(key, _)| key == index).unwrap().1;
+            let view = tree.get(row).unwrap().children[0];
+            assert_eq!(app.focused_node, Some(tree.get(view).unwrap().children[0]));
+        }
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(sibling));
+        assert!(app.apply_tab_press(true));
+        assert_ne!(app.focused_node, Some(sibling));
     }
 
     /// #388: Tab moves [`WgpuApp::focused_node`] forward through

@@ -31,6 +31,17 @@ optional cache. DOM hosts using `render_tree` can call
 `refresh_windowed_collections` after changing the logical count with
 `AppTree::set_windowed_count`.
 
+Tab and Shift+Tab traverse controls in row order and reveal the destination
+row when it lies outside the mounted window. For sparse interactive rows,
+pass their indices to `ScrollArea::with_focusable_rows`. If those indices
+change, update them with `AppTree::set_windowed_focusable_rows`. Without
+an index, keyboard traversal checks intervening rows one at a time.
+
+Low-level DOM hosts should call `dispose_windowed_collections(&wrapper)`
+before discarding a detached `render_tree` result. Low-level console hosts
+should call `materialize_windowed_page` with the same `ScrollWindow` they
+pass to `walk_tree` or `walk_tree_with_width`.
+
 ## Fixed-height gap
 
 Variable and measured row heights are outside #275's initial scope.

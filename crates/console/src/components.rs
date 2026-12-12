@@ -883,6 +883,9 @@ impl ScrollStats {
 /// AC #3's "never overflows the terminal" guarantee, since there's no
 /// terminal width here to guarantee it against.
 ///
+/// Lazy collections use their currently mounted rows. Call
+/// [`materialize_windowed_page`] first to render a requested lazy page.
+///
 /// See [`ScrollStats`] for what the return value reports.
 pub fn walk_tree(
     tree: &AppTree,
@@ -897,6 +900,9 @@ pub fn walk_tree(
 /// callers that render a `Table` should use, so `push_table_lines` can
 /// negotiate its columns against the real terminal width (AC #3: "never
 /// overflows the terminal").
+///
+/// Lazy collections use their currently mounted rows. Call
+/// [`materialize_windowed_page`] first to render a requested lazy page.
 ///
 /// See [`ScrollStats`] for what the return value reports.
 pub fn walk_tree_with_width(
@@ -939,6 +945,44 @@ pub fn walk_tree_with_width(
         root.transform.opacity,
     );
     stats
+}
+
+/// Materialize the requested page of each visible top-level lazy collection
+/// before calling [`walk_tree`] or [`walk_tree_with_width`]. Use the same
+/// [`ScrollWindow`] for both calls. A row factory error leaves that
+/// collection's previous rows mounted and is returned to the caller.
+pub fn materialize_windowed_page(
+    tree: &mut AppTree,
+    scroll: &ScrollWindow<'_>,
+) -> Result<(), mikui_runtime::ClassParseError> {
+    if !tree.has_windowed_rows() || scroll.page_lines == usize::MAX {
+        return Ok(());
+    }
+    let stats = walk_tree(
+        tree,
+        &mut Vec::new(),
+        &mut Vec::new(),
+        ScrollWindow {
+            page_lines: usize::MAX,
+            ..ScrollWindow::default()
+        },
+    );
+    materialize_windowed_areas(tree, scroll, &stats)
+}
+
+pub(crate) fn materialize_windowed_areas(
+    tree: &mut AppTree,
+    scroll: &ScrollWindow<'_>,
+    probe: &ScrollStats,
+) -> Result<(), mikui_runtime::ClassParseError> {
+    let mut result = Ok(());
+    for &(area, _) in &probe.total_pages_per_area {
+        if let Some(spec) = tree.windowed_rows(area) {
+            let (range, _, _) = spec.page(scroll.page_for(area), scroll.page_lines);
+            result = result.and(tree.sync_windowed_rows(area, range));
+        }
+    }
+    result
 }
 
 /// `scroll` is `Some` while still outside any `ScrollArea` — a `ScrollArea`
@@ -2157,6 +2201,43 @@ mod tests {
     use mikui_core::headless::TextVariant;
     use std::cell::Cell;
     use std::rc::Rc;
+
+    #[test]
+    fn issue_275_public_walkers_render_a_fresh_requested_page() {
+        for with_width in [false, true] {
+            let mut tree = AppTree::new();
+            let area = tree.push_scroll_area(tree.root(), "").unwrap();
+            tree.install_windowed_rows(
+                area,
+                mikui_runtime::WindowedRows {
+                    count: 100,
+                    row_height: std::num::NonZeroU32::new(24).unwrap(),
+                },
+                |tree, row, index| {
+                    tree.push_text(row, format!("Row {index}"), TextVariant::Body, "")?;
+                    Ok(())
+                },
+            );
+            let pages = [(area, 7)];
+            let scroll = ScrollWindow {
+                page_lines: 3,
+                pages: &pages,
+                ..ScrollWindow::default()
+            };
+            materialize_windowed_page(&mut tree, &scroll).unwrap();
+            let mut lines = Vec::new();
+            let mut selectables = Vec::new();
+            let stats = if with_width {
+                walk_tree_with_width(&tree, &mut lines, &mut selectables, scroll, 80)
+            } else {
+                walk_tree(&tree, &mut lines, &mut selectables, scroll)
+            };
+            assert_eq!(tree.mounted_windowed_rows(area).len(), 3);
+            assert!(lines.contains(&Line::Body("Row 21".into())));
+            assert!(lines.contains(&Line::Body("Row 23".into())));
+            assert_eq!(stats.total_pages_per_area, [(area, 34)]);
+        }
+    }
 
     #[test]
     fn walk_tree_preserves_on_press_action() {

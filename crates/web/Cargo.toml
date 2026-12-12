@@ -60,6 +60,7 @@ web-sys = { workspace = true, features = [
     "PointerEvent",
     "WheelEvent",
     "DomRect",
+    "DomRectList",
     "ResizeObserver",
     "FocusEvent",
     # Real OS clipboard, both for the `webgpu` canvas path's Ctrl/Cmd+C/X/V

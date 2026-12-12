@@ -16,9 +16,9 @@ use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
 use crate::components::{
-    walk_tree_with_width, ConsoleBadgeVariant, ConsoleCheckbox, ConsoleRadioGroup,
-    ConsoleSegmentedSelect, ConsoleSelect, ConsoleSlider, ConsoleTabs, ConsoleToggle, Line,
-    ScrollWindow, Selectable,
+    materialize_windowed_areas, walk_tree_with_width, ConsoleBadgeVariant, ConsoleCheckbox,
+    ConsoleRadioGroup, ConsoleSegmentedSelect, ConsoleSelect, ConsoleSlider, ConsoleTabs,
+    ConsoleToggle, Line, ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -1121,13 +1121,8 @@ fn build_layout_for_height(
         page_lines,
         pages: scroll_pages,
     };
-    for &(area, _) in &probe_stats.total_pages_per_area {
-        if let Some(spec) = tree.windowed_rows(area) {
-            let (range, _, _) = spec.page(scroll.page_for(area), page_lines);
-            if let Err(error) = tree.sync_windowed_rows(area, range) {
-                eprintln!("mikui-console: could not build collection rows: {error}");
-            }
-        }
+    if let Err(error) = materialize_windowed_areas(tree, &scroll, &probe_stats) {
+        eprintln!("mikui-console: could not build collection rows: {error}");
     }
     let stats = walk_tree_with_width(tree, &mut layout, &mut selectables, scroll, table_width);
     (layout, selectables, stats)

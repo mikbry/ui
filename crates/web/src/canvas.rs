@@ -1751,11 +1751,7 @@ impl CanvasApp {
     /// entirely, at which point [`CanvasApp::on_canvas_blur`] clears
     /// `focused_node` once that focus change actually lands.
     fn apply_tab_press(&mut self, shift: bool) -> bool {
-        let order = focus_order(self.core.tree(), &self.layouts);
-        if at_tab_cycle_boundary(&order, self.focused_node, shift) {
-            return false;
-        }
-        let Some(new_focus) = next_tab_focus(&order, self.focused_node, shift) else {
+        let Some(new_focus) = self.tab_target(self.focused_node, shift) else {
             return false;
         };
         if Some(new_focus) == self.focused_node {
@@ -1782,6 +1778,31 @@ impl CanvasApp {
         self.restart_caret_blink_if_newly_focused(focus_changed);
         self.sync_focus_ring_fade_anchor(focus_changed);
         true
+    }
+
+    fn tab_target(&mut self, current: Option<NodeId>, reverse: bool) -> Option<NodeId> {
+        let order = focus_order(self.core.tree(), &self.layouts);
+        let width = self.logical_size.0;
+        if let Some(target) = mikui_wgpu::windowed_tab_target(
+            self.core.tree_mut(),
+            &order,
+            current,
+            width,
+            reverse,
+            false,
+        ) {
+            self.scroll_offsets.insert(target.area, target.offset);
+            self.rebuild_and_render();
+            let order = focus_order(self.core.tree(), &self.layouts);
+            return target.focus(self.core.tree(), &order, reverse);
+        }
+        if current.is_none() {
+            return tab_in_entry(&order, reverse);
+        }
+        if at_tab_cycle_boundary(&order, current, reverse) {
+            return None;
+        }
+        next_tab_focus(&order, current, reverse)
     }
 
     /// Every enclosing `ScrollArea` ancestor of `target`, innermost first,
@@ -2691,10 +2712,9 @@ impl CanvasApp {
         if self.focused_node.is_some() {
             return;
         }
-        let order = focus_order(self.core.tree(), &self.layouts);
         let arrived_from_after = related_target
             .is_some_and(|related| node_follows(self.canvas.unchecked_ref(), &related));
-        let Some(entry) = tab_in_entry(&order, arrived_from_after) else {
+        let Some(entry) = self.tab_target(None, arrived_from_after) else {
             return;
         };
         self.set_focused_node(Some(entry));

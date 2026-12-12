@@ -19,6 +19,7 @@ pub struct ScrollArea {
     class: String,
     children: Vec<Box<dyn Component>>,
     windowed: Option<(WindowedRows, RowBuilder)>,
+    focusable_rows: Option<Vec<usize>>,
 }
 
 impl ScrollArea {
@@ -27,6 +28,7 @@ impl ScrollArea {
             class: String::new(),
             children: Vec::new(),
             windowed: None,
+            focusable_rows: None,
         }
     }
 
@@ -60,6 +62,14 @@ impl ScrollArea {
             )),
             ..Self::new()
         }
+    }
+
+    /// Supply every row index that can contain a keyboard Tab stop.
+    /// Windowed areas use this index to skip text-only rows during keyboard
+    /// traversal. An empty index describes a collection with no row controls.
+    pub fn with_focusable_rows(mut self, indices: impl IntoIterator<Item = usize>) -> Self {
+        self.focusable_rows = Some(indices.into_iter().collect());
+        self
     }
 
     pub fn class_name(&self) -> &str {
@@ -96,6 +106,9 @@ impl LowerToTree for ScrollArea {
             tree.install_windowed_rows(id, spec, move |tree, row, index| {
                 registry.lower_boxed(build(index), tree, row).map(|_| ())
             });
+            if let Some(indices) = self.focusable_rows.take() {
+                tree.set_windowed_focusable_rows(id, indices);
+            }
         }
         for child in children {
             registry.lower_boxed(child, tree, id)?;

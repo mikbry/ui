@@ -51,7 +51,12 @@ thread_local! {
     static SUBSCRIPTIONS: RefCell<Vec<Subscription>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(crate) fn dispose_windowed_subscriptions(root: &Element) {
+/// Release windowed collection observers, listeners, and their tree
+/// references under a wrapper returned by [`render_tree`].
+///
+/// Call this before discarding a detached render or when taking a mounted
+/// wrapper out of service. A disposed wrapper cannot resume windowing.
+pub fn dispose_windowed_collections(root: &Element) {
     SUBSCRIPTIONS.with_borrow_mut(|subscriptions| {
         subscriptions.retain(|subscription| !root.contains(Some(&subscription.area)));
     });
@@ -90,10 +95,22 @@ pub(super) fn observe(
     )?;
     area.append_child(&rail)?;
 
+    let before = document.create_element("span")?;
+    let after = document.create_element("span")?;
+    before.set_attribute("hidden", "")?;
+    after.set_attribute("hidden", "")?;
+    rail.append_child(&before)?;
+    rail.append_child(&after)?;
+    TAB_LISTENER.with(|listener| {
+        document.add_event_listener_with_callback("keydown", listener.as_ref().unchecked_ref())
+    })?;
+
     let update = Rc::new(RefCell::new(Window {
         id,
         area: area.clone(),
         rail,
+        before,
+        after,
         document: document.clone(),
         registry: registry.clone(),
         owner: Rc::clone(owner),
@@ -113,7 +130,7 @@ pub(super) fn observe(
                 was_connected = true;
                 refresh(&update);
             } else if was_connected {
-                dispose_windowed_subscriptions(&area);
+                dispose_windowed_collections(&area);
             }
         }
     });
@@ -132,6 +149,156 @@ pub(super) fn observe(
     Ok(())
 }
 
+thread_local! {
+    static TAB_LISTENER: Closure<dyn FnMut(web_sys::KeyboardEvent)> =
+        Closure::new(|event: web_sys::KeyboardEvent| {
+            if event.key() != "Tab" || event.default_prevented()
+                || event.ctrl_key() || event.alt_key() || event.meta_key() {
+                return;
+            }
+            if let Err(error) = tab(&event) {
+                web_sys::console::error_1(&error);
+            }
+        });
+}
+
+const TAB_CANDIDATES: &str = ":is(a[href], area[href], button, input, select, textarea, iframe, summary, audio[controls], video[controls], [tabindex], [contenteditable]:not([contenteditable=false])):not(:disabled)";
+
+fn tabbable(element: &Element) -> Option<web_sys::HtmlElement> {
+    let html = element.dyn_ref::<web_sys::HtmlElement>()?;
+    let index = html.tab_index();
+    if (index < 0 && (html.has_attribute("tabindex") || !html.is_content_editable()))
+        || html.closest("[inert]").ok()?.is_some()
+        || html.get_client_rects().length() == 0
+    {
+        return None;
+    }
+    let style = crate::utils::window().get_computed_style(html).ok()??;
+    (style.get_property_value("visibility").ok()? == "visible").then(|| html.clone())
+}
+
+fn precedes(first: &Element, second: &Element, reverse: bool) -> bool {
+    let direction = if reverse {
+        web_sys::Node::DOCUMENT_POSITION_PRECEDING
+    } else {
+        web_sys::Node::DOCUMENT_POSITION_FOLLOWING
+    };
+    first.compare_document_position(second) & direction != 0
+}
+
+struct Gap {
+    anchor: Element,
+    window: Rc<RefCell<Window>>,
+    range: std::ops::Range<usize>,
+}
+
+fn tab(event: &web_sys::KeyboardEvent) -> Result<(), JsValue> {
+    let Some(document) = event
+        .current_target()
+        .and_then(|target| target.dyn_into::<Document>().ok())
+    else {
+        return Ok(());
+    };
+    let Some(active) = document.active_element() else {
+        return Ok(());
+    };
+    let reverse = event.shift_key();
+    let active_index = active
+        .dyn_ref::<web_sys::HtmlElement>()
+        .map_or(0, |html| html.tab_index())
+        .max(0);
+    if active_index > 0 && reverse {
+        return Ok(());
+    }
+    let from_edge = active_index > 0
+        || document
+            .body()
+            .is_some_and(|body| body.is_same_node(Some(&active)));
+    let follows_active = |element: &Element| from_edge || precedes(&active, element, reverse);
+    let mut gaps = SUBSCRIPTIONS.with_borrow(|subscriptions| {
+        let mut gaps = Vec::new();
+        for subscription in subscriptions {
+            let Ok(window) = subscription.window.try_borrow() else {
+                continue;
+            };
+            if !window.area.is_connected()
+                || window.area.get_client_rects().length() == 0
+                || window.area.closest("[inert]").ok().flatten().is_some()
+            {
+                continue;
+            }
+            if !window.document.is_same_node(Some(&document)) {
+                continue;
+            }
+            let tree = window.owner.borrow();
+            let Some(spec) = tree.windowed_rows(window.id) else {
+                continue;
+            };
+            let rows = tree.mounted_windowed_rows(window.id);
+            let ranges = match (rows.first(), rows.last()) {
+                (Some(&(first, _)), Some(&(last, _))) => [0..first, last + 1..spec.count],
+                _ => [0..spec.count, 0..0],
+            };
+            for (anchor, range) in [window.before.clone(), window.after.clone()]
+                .into_iter()
+                .zip(ranges)
+            {
+                if !range.is_empty() && follows_active(&anchor) {
+                    gaps.push(Gap {
+                        anchor,
+                        window: Rc::clone(&subscription.window),
+                        range,
+                    });
+                }
+            }
+        }
+        gaps
+    });
+    if gaps.is_empty() {
+        return Ok(());
+    }
+
+    // Off-window rows occupy their natural document order. Leave mounted
+    // controls and the rest of the page to the browser's default action.
+    let candidates = document.query_selector_all(TAB_CANDIDATES)?;
+    let mounted: Vec<_> = (0..candidates.length())
+        .filter_map(|index| candidates.item(index)?.dyn_into::<Element>().ok())
+        .filter_map(|element| tabbable(&element))
+        .collect();
+    if active_index > 0
+        && mounted.iter().any(|candidate| {
+            candidate.tab_index() > active_index
+                || (candidate.tab_index() == active_index && precedes(&active, candidate, false))
+        })
+    {
+        return Ok(());
+    }
+    gaps.sort_by(|a, b| {
+        if precedes(&a.anchor, &b.anchor, reverse) {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Greater
+        }
+    });
+    for gap in gaps {
+        if mounted.iter().any(|candidate| {
+            candidate.tab_index() <= 0
+                && follows_active(candidate)
+                && precedes(candidate, &gap.anchor, reverse)
+                && !candidate.is_same_node(Some(&active))
+        }) {
+            break;
+        }
+        let target = gap.window.borrow_mut().tab_into(gap.range, reverse)?;
+        if let Some(target) = target {
+            target.focus()?;
+            event.prevent_default();
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn refresh(window: &RefCell<Window>) {
     if let Err(error) = window.borrow_mut().update() {
         web_sys::console::error_1(&error);
@@ -142,6 +309,8 @@ struct Window {
     id: NodeId,
     area: Element,
     rail: Element,
+    before: Element,
+    after: Element,
     document: Document,
     registry: WebRendererRegistry,
     owner: Rc<RefCell<AppTree>>,
@@ -149,6 +318,72 @@ struct Window {
 }
 
 impl Window {
+    fn tab_into(
+        &mut self,
+        range: std::ops::Range<usize>,
+        reverse: bool,
+    ) -> Result<Option<web_sys::HtmlElement>, JsValue> {
+        let index = self.owner.borrow_mut().find_windowed_focus_row(
+            self.id,
+            range,
+            reverse,
+            |tree, row| {
+                self.row_has_stop(tree, row).unwrap_or_else(|error| {
+                    web_sys::console::error_1(&error);
+                    false
+                })
+            },
+        );
+        let Some(index) = index else { return Ok(None) };
+        let area: &web_sys::HtmlElement = self.area.unchecked_ref();
+        let spec = self
+            .owner
+            .borrow()
+            .windowed_rows(self.id)
+            .expect("live collection");
+        area.set_scroll_top(spec.row_top(index) as i32);
+        self.update()?;
+        let tree = self.owner.borrow();
+        let row = tree
+            .mounted_windowed_rows(self.id)
+            .iter()
+            .find_map(|&(key, id)| (key == index).then_some(id));
+        if let Some(row) = row.and_then(|id| self.elements.get(&id)) {
+            return row_tab_stop(&row.element, reverse);
+        }
+        Ok(None)
+    }
+
+    fn row_has_stop(&self, tree: &AppTree, id: NodeId) -> Result<bool, JsValue> {
+        let (row, _listeners) = capture_listeners(|| {
+            render_node(
+                tree,
+                id,
+                &self.document,
+                &self.registry,
+                &self.owner,
+                &mut Vec::new(),
+            )
+        });
+        let row = row?;
+        // Resolve host CSS on the probe without changing the scroll extent.
+        let result = (|| {
+            if row.query_selector(TAB_CANDIDATES)?.is_none() {
+                return Ok(false);
+            }
+            row.set_attribute(
+                "style",
+                "position:absolute; inset-inline:0; top:0; overflow:clip",
+            )?;
+            self.rail.insert_before(&row, Some(&self.after))?;
+            recheck_tabs_panel_focusability_after_mount(&row);
+            Ok(row_tab_stop(&row, false)?.is_some())
+        })();
+        dispose_windowed_collections(&row);
+        row.remove();
+        result
+    }
+
     fn update(&mut self) -> Result<(), JsValue> {
         if !self.area.is_connected() {
             return Ok(());
@@ -188,12 +423,12 @@ impl Window {
                 return true;
             }
             dispose_table_resize_subscriptions(&mounted.element);
-            dispose_windowed_subscriptions(&mounted.element);
+            dispose_windowed_collections(&mounted.element);
             mounted.element.remove();
             false
         });
 
-        let mut before: Option<Element> = None;
+        let mut before = self.after.clone();
         let mut tables = Vec::new();
         // Keep surviving DOM nodes in place, including the browser's focus
         // and any live input state. Insert entering nodes in document order.
@@ -218,8 +453,7 @@ impl Window {
                         "position:absolute; inset-inline:0; top:{}px; height:{height}px; overflow:clip",
                         spec.row_top(index)
                     ))?;
-                    self.rail
-                        .insert_before(&row, before.as_ref().map(|el| el.as_ref()))?;
+                    self.rail.insert_before(&row, Some(&before))?;
                     install_tabs_keydown(&self.document, &row)?;
                     recheck_tabs_panel_focusability_after_mount(&row);
                     entry.insert(MountedRow {
@@ -229,11 +463,23 @@ impl Window {
                 }
             };
             // Store an owned handle so the next insertion can borrow the map.
-            before = Some(mounted.element.clone());
+            before = mounted.element.clone();
         }
         for (id, table) in tables {
             observe_table_resize(&self.owner, id, &table, &self.document);
         }
         Ok(())
     }
+}
+
+fn row_tab_stop(row: &Element, reverse: bool) -> Result<Option<web_sys::HtmlElement>, JsValue> {
+    let candidates = row.query_selector_all(TAB_CANDIDATES)?;
+    let mut stops = (0..candidates.length())
+        .filter_map(|index| candidates.item(index)?.dyn_into::<Element>().ok())
+        .filter_map(|element| tabbable(&element));
+    Ok(if reverse {
+        stops.next_back()
+    } else {
+        stops.next()
+    })
 }
