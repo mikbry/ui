@@ -4887,12 +4887,14 @@ impl WgpuApp {
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
         let key_cancelled = self.cancel_pending_activation_key();
         // #672 round 2: a press outside an open `AlertDialog`'s own
-        // trigger-plus-content subtree does nothing at all — checked
+        // trigger-plus-content subtree cannot arm a pointer gesture — checked
         // first, ahead of even the scrollbar-thumb/`Slider` press checks
         // below, since those aren't exempt from the modal either (see
         // `mouse_input_allowed_given_open_alert_dialog`'s own doc).
         if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
-            return false;
+            // Cancelling a held activation key still needs to repaint
+            // the button without its pressed chrome.
+            return key_cancelled;
         }
         // #335: a press on a scrollbar thumb begins a drag instead of
         // the normal press-to-arm click gesture — it must not also arm a
@@ -17849,6 +17851,70 @@ mod tests {
             "focus must still be on Cancel after a swallowed outside click \
              — its release must be just as inert as its press was"
         );
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn outside_click_cancels_alert_dialog_keyboard_press_and_requests_redraw() {
+        use mikui_core::components::{alert_dialog, AlertDialog, Mikui};
+
+        for action_button in [false, true] {
+            let callbacks = Rc::new(Cell::new(0));
+            let on_cancel = Rc::clone(&callbacks);
+            let on_action = Rc::clone(&callbacks);
+            let core = Mikui::new().child(
+                AlertDialog::new("Delete")
+                    .on_cancel(move || on_cancel.set(on_cancel.get() + 1))
+                    .on_action(move || on_action.set(on_action.get() + 1)),
+            );
+            let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+            let trigger = alert_dialog_trigger_node(&app);
+            assert!(app.open_alert_dialog_if_trigger(trigger));
+            app.rebuild_scene_from_tree();
+            let button = {
+                let core = app.core.as_ref().unwrap().borrow();
+                if action_button {
+                    alert_dialog::action_button_id(core.tree(), trigger)
+                } else {
+                    alert_dialog::cancel_button_id(core.tree(), trigger)
+                }
+                .unwrap()
+            };
+            if action_button {
+                assert!(app.apply_tab_press(false));
+            }
+            assert_eq!(app.focused_node, Some(button));
+            app.rebuild_scene_from_tree();
+            let idle = app.scene.primitives.clone();
+            let space = PhysicalKey::Code(KeyCode::Space);
+            assert!(app.handle_activation_key(space, " ", true, false));
+            assert_eq!(app.armed_node, Some(button));
+            app.rebuild_scene_from_tree();
+            assert_ne!(app.scene.primitives, idle, "held Space must paint pressed");
+
+            let outside = crate::types::Point::new(-1000.0, -1000.0);
+            assert!(!app.mouse_input_allowed_given_open_alert_dialog(outside));
+            assert!(
+                app.handle_mouse_press(outside, std::time::Instant::now()),
+                "cancelling the held key must request a rebuild and redraw"
+            );
+            assert!(app.key_pressed_button.is_none());
+            assert_eq!(app.armed_node, None);
+            app.rebuild_scene_from_tree();
+            assert_eq!(app.scene.primitives, idle, "pressed chrome must clear");
+            assert!(!app.handle_mouse_release(outside));
+            assert!(!app.handle_activation_key(space, " ", false, false));
+            assert_eq!(app.focused_node, Some(button));
+            assert_eq!(callbacks.get(), 0);
+            assert!(alert_dialog::is_alert_dialog_open(
+                app.core.as_ref().unwrap().borrow().tree(),
+                trigger
+            ));
+            assert!(
+                !app.handle_mouse_press(outside, std::time::Instant::now()),
+                "an outside press with no pending key remains inert"
+            );
+        }
     }
 
     /// Review (request-changes): pressing Action, dragging outside the
