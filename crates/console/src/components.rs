@@ -6,13 +6,9 @@
 //! control — `Button` or `MenuList` item) that [`crate::high_level::Mikui`]
 //! navigates and renders.
 //!
-//! Styling decisions come from the *typed* [`TextVariant`] /
-//! [`ButtonVariant`] values on each node — never from sniffing raw class
-//! strings. The one exception (#269) is the `hover:` state variant: a
-//! [`ConsoleButton`] carries its node's already-*parsed* `ResolvedStyle`
-//! (never the raw string) purely so `high_level::Mikui::render` can apply a
-//! `hover:` color override while that button is the current keyboard
-//! selection — a terminal's closest equivalent to mouse hover.
+//! Typed [`TextVariant`] and [`ButtonVariant`] values supply row defaults.
+//! The walker uses parsed [`ResolvedStyle`] color roles for explicit base
+//! colors, and buttons also carry their parsed state variants to rendering.
 //!
 //! ## One cursor across every control (#189 round 3)
 //!
@@ -28,7 +24,7 @@
 //! never baked into a `Line` at walk time.
 
 use mikui_runtime::{
-    ActionId, AppTree, ButtonVariant, NodeId, NodeKind, ResolvedStyle, TableSectionKind,
+    ActionId, AppTree, ButtonVariant, ColorRole, NodeId, NodeKind, ResolvedStyle, TableSectionKind,
     TextVariant,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -73,7 +69,7 @@ pub struct ConsoleButton {
     pub disabled: bool,
     /// Review follow-up (#267): this node's own cascaded opacity (composed
     /// with every ancestor's, same as `walk_children`'s own
-    /// `ancestor_opacity`) was below `1.0` at walk time. Unlike `Text`/
+    /// `ancestor_style.opacity`) was below `1.0` at walk time. Unlike `Text`/
     /// `Image`, a `Button` is `Selectable`-indexed and read back by `render`
     /// through the live cursor, not re-flattened fresh every walk purely as
     /// a `Line` — so it can't be wrapped in `Line::Dimmed` the way those two
@@ -530,6 +526,12 @@ pub enum Line {
     Heading(String),
     Body(String),
     Muted(String),
+    /// Explicit semantic colors on a text or card border row.
+    Colored {
+        line: Box<Line>,
+        background: Option<ColorRole>,
+        foreground: Option<ColorRole>,
+    },
     Spacer,
     Button(usize),
     MenuListItem(usize),
@@ -916,7 +918,7 @@ pub fn walk_tree_with_width(
     // console output while wgpu/web both dimmed. Seeding with the root's
     // own opacity instead makes it cascade into every descendant exactly
     // the way any other ancestor's opacity already does (see
-    // `walk_children`'s own doc on `ancestor_opacity`) — rotation/scale
+    // `walk_children`'s own doc on `ancestor_style`) — rotation/scale
     // stay the documented no-ops they always were on this backend (see
     // `Line::Dimmed`'s own doc: "rotation/scale have no representable
     // effect in this backend at all").
@@ -930,9 +932,49 @@ pub fn walk_tree_with_width(
         // see `walk_children`'s own doc on this parameter.
         None,
         &mut stats,
-        root.transform.opacity,
+        RowStyle::default().for_node(root),
     );
     stats
+}
+
+#[derive(Clone, Copy)]
+struct RowStyle {
+    opacity: f32,
+    background: Option<ColorRole>,
+    foreground: Option<ColorRole>,
+}
+
+impl Default for RowStyle {
+    fn default() -> Self {
+        Self {
+            opacity: 1.0,
+            background: None,
+            foreground: None,
+        }
+    }
+}
+
+impl RowStyle {
+    fn for_node(self, node: &mikui_runtime::Node) -> Self {
+        Self {
+            opacity: self.opacity * node.transform.opacity,
+            background: node.resolved.background.or(self.background),
+            foreground: node.resolved.foreground.or(self.foreground),
+        }
+    }
+
+    fn apply(self, line: Line) -> Line {
+        let line = if self.background.is_some() || self.foreground.is_some() {
+            Line::Colored {
+                line: Box::new(line),
+                background: self.background,
+                foreground: self.foreground,
+            }
+        } else {
+            line
+        };
+        dim_if_transparent(line, self.opacity)
+    }
 }
 
 /// `scroll` is `Some` while still outside any `ScrollArea` — a `ScrollArea`
@@ -966,7 +1008,7 @@ fn dim_if_transparent(line: Line, opacity: f32) -> Line {
     }
 }
 
-/// Review follow-up: `ancestor_opacity` is the product of every ancestor's
+/// `ancestor_style.opacity` is the product of every ancestor's
 /// own `node.transform.opacity` already walked through on the way here
 /// (`1.0` at the root, same as an untransformed tree always produced
 /// before #267) — console opacity must cascade the same way wgpu/web
@@ -993,7 +1035,7 @@ fn walk_children(
     // that outer id rather than also resetting.
     area_id: Option<NodeId>,
     stats: &mut ScrollStats,
-    ancestor_opacity: f32,
+    ancestor_style: RowStyle,
 ) {
     for child_id in children {
         let Some(node) = tree.get(*child_id) else {
@@ -1010,7 +1052,8 @@ fn walk_children(
         if tree.is_hidden_at_viewport(*child_id, f32::INFINITY) {
             continue;
         }
-        let opacity = ancestor_opacity * node.transform.opacity;
+        let row_style = ancestor_style.for_node(node);
+        let opacity = row_style.opacity;
         match &node.kind {
             NodeKind::View(_) => {
                 walk_children(
@@ -1021,7 +1064,7 @@ fn walk_children(
                     scroll,
                     area_id,
                     stats,
-                    opacity,
+                    row_style,
                 );
             }
             // #337: paginated into fixed-size windows of flattened lines,
@@ -1047,7 +1090,7 @@ fn walk_children(
                         // above.
                         *child_id,
                         stats,
-                        opacity,
+                        row_style,
                     );
                 }
                 None => {
@@ -1059,7 +1102,7 @@ fn walk_children(
                         None,
                         area_id,
                         stats,
-                        opacity,
+                        row_style,
                     );
                 }
             },
@@ -1069,7 +1112,7 @@ fn walk_children(
                 // children — a faded `Card` used to keep its border at
                 // full brightness while every child inside it correctly
                 // dimmed.
-                layout.push(dim_if_transparent(Line::CardTop, opacity));
+                layout.push(row_style.apply(Line::CardTop));
                 walk_children(
                     tree,
                     &node.children,
@@ -1078,9 +1121,9 @@ fn walk_children(
                     scroll,
                     area_id,
                     stats,
-                    opacity,
+                    row_style,
                 );
-                layout.push(dim_if_transparent(Line::CardBottom, opacity));
+                layout.push(row_style.apply(Line::CardBottom));
             }
             NodeKind::Text(t) => {
                 let content = t.content.clone();
@@ -1097,7 +1140,7 @@ fn walk_children(
                 // that variant's doc comment for the console's binary
                 // (dim-or-not) opacity cue and why rotation/scale have no
                 // equivalent here at all.
-                layout.push(dim_if_transparent(line, opacity));
+                layout.push(row_style.apply(line));
                 layout.push(Line::Spacer);
             }
             NodeKind::Button(b) => {
@@ -1345,7 +1388,7 @@ fn walk_children(
                     scroll,
                     area_id,
                     stats,
-                    opacity,
+                    row_style,
                 );
             }
         }
@@ -1395,7 +1438,7 @@ fn push_scroll_area_lines(
     // produces as belonging to it.
     area_id: mikui_runtime::NodeId,
     stats: &mut ScrollStats,
-    ancestor_opacity: f32,
+    ancestor_style: RowStyle,
 ) {
     let mut content = Vec::new();
     let mut scoped_selectables = Vec::new();
@@ -1407,7 +1450,7 @@ fn push_scroll_area_lines(
         None,
         Some(area_id),
         stats,
-        ancestor_opacity,
+        ancestor_style,
     );
 
     let page_lines = scroll.page_lines.max(1);
@@ -1471,7 +1514,7 @@ fn push_scroll_area_lines(
             total_pages,
             area: area_id,
         },
-        ancestor_opacity,
+        ancestor_style.opacity,
     ));
 }
 

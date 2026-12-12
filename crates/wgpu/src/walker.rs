@@ -853,29 +853,38 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
     fn measure_button(
         &self,
         label: &str,
-        _variant: ButtonVariant,
+        variant: ButtonVariant,
         style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
-        // #434: `render_button` always paints its label at
-        // `WgpuTheme::button_style`'s `FontWeight::Medium` — shadcn's
-        // `font-medium` is unconditional on the widget, not class-driven —
-        // so this measures against that same fixed weight regardless of
-        // `style`'s own `font_semibold`/`font_bold` (which `render_button`
-        // never reads).
+        let button = self
+            .theme
+            .button_style(map_button_variant(variant), ButtonSize::Default);
+        let label_style = button.label_style;
+        // Retain explicit typography classes' effect on intrinsic width.
+        let font_size = if style.text_size.is_some() {
+            text_font_size_px(TextVariant::Label, style)
+        } else {
+            label_style.font_size_px
+        };
+        let line_height = if style.leading_none || style.text_size.is_some() {
+            leading_none_line_height_px(font_size, style)
+        } else {
+            label_style.line_height_px
+        };
         let label_width = self
-            .measure_text_inner(
+            .measure_sized_text(
                 label,
-                TextVariant::Label,
-                style,
+                font_size,
+                line_height,
+                TextAlign::Start,
                 None,
-                crate::types::FontWeight::Medium,
+                label_style.weight,
             )
             .size
             .width;
-        let spacing = &self.theme.tokens.spacing;
-        let width = (label_width + spacing.button_padding_x * 2.0).max(BUTTON_MIN_WIDTH_PX);
-        Measured::new(width, spacing.button_height)
+        let width = (label_width + button.padding_x * 2.0).max(BUTTON_MIN_WIDTH_PX);
+        Measured::new(width, self.theme.tokens.spacing.button_height)
     }
 
     /// A `TextField`'s height is fixed (#433: `theme.tokens.spacing.input_height`,
@@ -998,7 +1007,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                         .and_then(|v| v.as_f64())
                         .map(|v| v as f32)
                 })
-                .unwrap_or(crate::components::SLIDER_HEIGHT_PX);
+                .unwrap_or_else(|| self.theme.slider_height());
             return Measured::new(width, height);
         }
         if type_name == "toggle" {
@@ -13564,6 +13573,69 @@ mod tests {
             blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
+    }
+
+    #[test]
+    fn custom_widget_metrics_reach_retained_layout_and_paint() {
+        use crate::theme::FontMetrics;
+        use mikui_core::components::{Badge, BadgeSize, Slider};
+
+        let core = CoreMikui::new()
+            .child(Button::new("Custom button"))
+            .child(Badge::new("Small badge").size(BadgeSize::Sm))
+            .child(Slider::new());
+        let default = walk(&core);
+        let mut theme = WgpuTheme::default();
+        let spacing = &mut theme.tokens.spacing;
+        spacing.button_height = 44.0;
+        spacing.button_padding_x = 25.0;
+        spacing.button_label = FontMetrics {
+            font_size_px: 19.0,
+            line_height_px: 26.0,
+        };
+        spacing.badge_sm.padding = Insets::symmetric(11.0, 4.0);
+        spacing.badge_sm.label = FontMetrics {
+            font_size_px: 16.0,
+            line_height_px: 20.0,
+        };
+        spacing.slider_thumb_diameter = 22.0;
+        spacing.slider_hit_padding = 13.0;
+        let out = walk_with_theme(&core, theme);
+        theme.tokens.spacing.button_padding_x = 16.0;
+        let default_padding = walk_with_theme(&core, theme);
+
+        let labels = text_primitives(&out.scene);
+        let button = out.layouts[0].rect;
+        assert!(default_padding.layouts[0].rect.size.width > default.layouts[0].rect.size.width);
+        assert_eq!(
+            button.size.width,
+            default_padding.layouts[0].rect.size.width + 18.0
+        );
+        assert_eq!(button.size.height, 44.0);
+        assert_eq!(labels[0].style.font_size_px, 19.0);
+        assert_eq!(labels[0].rect.size.height, 26.0);
+
+        let badge = out.layouts[1].rect;
+        assert!(badge.size.width > default.layouts[1].rect.size.width + 10.0);
+        assert_eq!(badge.size.height, 28.0);
+        assert_eq!(labels[1].rect.origin.x, badge.origin.x + 11.0);
+        assert_eq!(labels[1].style.font_size_px, 16.0);
+        assert_eq!(labels[1].rect.size.height, 20.0);
+
+        let slider = &out.layouts[2];
+        assert_eq!(slider.rect.size.height, 34.0);
+        let hit = out
+            .hit_tests
+            .iter()
+            .find(|h| h.node == slider.node)
+            .unwrap();
+        let track = hit.value_rect.unwrap();
+        assert_eq!(track.size.height, 8.0);
+        assert_eq!(hit.rect.size.height, 34.0);
+        assert_eq!(hit.rect.size.width, track.size.width + 22.0);
+        assert!(quads(&out.scene)
+            .iter()
+            .any(|quad| quad.rect.size == Size::new(22.0, 22.0)));
     }
 
     fn quads(scene: &Scene) -> Vec<&Quad> {

@@ -222,6 +222,27 @@ mod tests {
     }
 
     #[test]
+    fn dot_paints_custom_diameter_in_each_size() {
+        let mut theme = WgpuTheme::default();
+        theme.tokens.spacing.dot_sm_diameter = 12.0;
+        theme.tokens.spacing.dot_md_diameter = 16.0;
+        for (size, diameter) in [(DotSize::Sm, 12.0), (DotSize::Md, 16.0)] {
+            let mut s = scene();
+            dot(
+                &mut s,
+                Point::new(50.0, 50.0),
+                DotVariant::Ok,
+                size,
+                true,
+                DotAnimation::None,
+                &theme,
+            );
+            let sizes: Vec<_> = dot_shapes(&s).iter().map(|(_, size)| *size).collect();
+            assert_eq!(sizes, [diameter * 1.5, diameter]);
+        }
+    }
+
+    #[test]
     fn halo_emits_an_extra_shape_at_one_and_a_half_diameter() {
         let theme = WgpuTheme::default();
         let mut s = scene();
