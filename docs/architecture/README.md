@@ -11,7 +11,7 @@ and the records below.
 - [ADR 0001 — `mkui-core` as the contract crate](0001-mkui-core-as-contract-crate.md)
   — A single, domain-free contract crate that every backend depends on; the
   dependency graph is strictly one-way from bindings down to `mkui-core`.
-- [ADR 0002 — `mkui-text` owns the stack (no external Rust text crates)](0002-mkui-text-own-the-stack.md)
+- [ADR 0002 — mikui owns the text pipeline](0002-mkui-text-own-the-stack.md)
   — Zero external text-stack dependencies; the bitmap prototype today, GPU
   outline rendering in future sprints, all owned in-tree.
 - [ADR 0003 — `mkui-web` registry-based extension](0003-mkui-web-registry-based-extension.md)
@@ -90,6 +90,10 @@ and the records below.
   order. The ARIA mapping ships wired into `mikui-web`'s real DOM
   elements; wgpu/native `AccessKit` (#605, blocked on #56) and console
   adapters are follow-ups (#68).
+
+- [ADR 0017 — macOS-first native windowing and input](0017-macos-native-windowing-and-input.md)
+  — Proposed native AppKit interface, separate renderer dependency boundary,
+  winit upgrade/fork comparison, and migration gates for public #676.
 
 ## ADR format conventions
 

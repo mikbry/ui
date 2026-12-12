@@ -305,7 +305,8 @@ pub struct WalkOptions<'a> {
     /// `slug_font_id_bold` field-for-field.
     pub slug_font_id_medium: Option<FontId>,
     /// Blink-timer phase (#351) for the currently-[`AppTree::focused_text_field`]
-    /// — `render_text_field` paints a caret only while this is `true`.
+    /// — `render_text_field` paints a caret while this is `true` or
+    /// reduced motion is enabled.
     /// Unrelated to `focused` itself: a field's input chrome stays steady
     /// (fill/stroke/placeholder) regardless of blink phase, only the caret
     /// bar it draws through [`crate::components::text_field_editable`]
@@ -325,8 +326,8 @@ pub struct WalkOptions<'a> {
     /// no interpolation. `1.0` is the correct default for every caller
     /// that has no fade timer of its own (every test,
     /// `examples/atoms-on-wgpu`, headless `walk_app_tree` callers) — it
-    /// reproduces the pre-#457 instant-snap-to-focused behavior rather
-    /// than freezing a field permanently mid-fade.
+    /// reproduces the pre-#457 instant-snap-to-focused behavior.
+    /// Reduced motion also paints the fully focused state.
     pub focus_ring_fade_delta: f32,
     /// Live scroll offset per `ScrollArea` node (#328) — see
     /// [`WgpuRenderCtx::scroll_offsets`]'s doc comment. The common case
@@ -3765,17 +3766,13 @@ pub(crate) struct ButtonColorInput<'a> {
 /// truth, not a second copy that could drift from it per the #577 "known
 /// gaps" discipline). `input.disabled`, `input.armed` (#366), and
 /// `input.hovered` (#294) each may pick a `ResolvedStyle`-carried color
-/// override — or, for armed/hover with no override, the style's own
-/// `active_*` tokens — for this node's fill/stroke/label. Precedence,
-/// highest first: disabled; then, while armed and/or hovered, a
-/// class-declared `active:`/`hover:` override resolved **per color
-/// channel** (background, foreground independently) — `active:` (while
-/// armed) wins a channel over `hover:` (while hovered) per #359 review,
-/// matching Tailwind's cascade, and a press always implies hover (#366) so
-/// without per-channel precedence `active:` could never actually apply to a
-/// button that also declares `hover:`; a channel neither declares falls
-/// back to the generic `active_*` token — plain idle only when neither
-/// armed nor hovered at all. See [`mikui_runtime::style`]'s module docs
+/// override for this node's fill or label. Disabled takes precedence.
+/// For enabled buttons, a class-declared `active:` (while armed) wins over
+/// `hover:` (while hovered) independently for background and foreground (#359).
+/// Each channel falls back to the variant's state colors. Hovered Destructive
+/// and Ghost buttons keep their CSS hover colors through a press (#487).
+/// See
+/// [`mikui_runtime::style`]'s module docs
 /// ("Backend wiring of state variants") for how a real render's
 /// `hovered`/`armed` get here in the first place (`WgpuApp`'s real pointer
 /// hover/press tracking, threaded through
@@ -3831,23 +3828,7 @@ pub(crate) fn resolve_button_colors(
     // invariant). `StateStyle` carries no border role, so `stroke_color`
     // is always the dimmed idle stroke, override or not — same as hover's
     // treatment below leaves the border alone.
-    let armed_here = input.armed;
-    let hovered_here = input.hovered;
-    // #359 review: `active:` (while armed) and `hover:` (while hovered)
-    // must resolve *per color channel* (background, foreground
-    // independently), never as two competing all-or-nothing override
-    // blocks. A class like `hover:bg-accent active:text-foreground`
-    // declares `active:` for the foreground channel only — treating
-    // "an `active:` override is present" as all-or-nothing would discard
-    // the unrelated `hover:bg-accent` background the instant the button
-    // is armed, even though `active:` never said anything about
-    // background.
-    let active_pair = armed_here.then(|| input.resolved.active_colors()).flatten();
-    let hover_pair = hovered_here
-        .then(|| input.resolved.hover_colors())
-        .flatten();
-
-    let (fill, stroke_color, label_color, base_fill, base_stroke, base_label) = if input.disabled {
+    if input.disabled {
         let (bg_override, fg_override) = input.resolved.disabled_colors().unwrap_or((None, None));
         // #506 review round 5: `disabled_dim` reproduces CSS group
         // opacity (see its own doc comment), override or not, with no
@@ -3861,7 +3842,8 @@ pub(crate) fn resolve_button_colors(
         let fill_color = bg_override.map_or(style.idle_fill, |role| color_role_fill(role, theme));
         let label = fg_override.map_or(style.idle_label, |role| color_role_foreground(role, theme));
         let visible_fill = composite_over(fill_color, backdrop, input.blend_space);
-        (
+        return (
+            style,
             disabled_dim(fill_color, backdrop, backdrop, input.blend_space),
             // #533: the border's own composite over the fill goes through
             // `disabled_stroke_color`, not a bare `disabled_dim` call — see
@@ -3884,71 +3866,69 @@ pub(crate) fn resolve_button_colors(
             fill_color,
             style.idle_stroke,
             label,
-        )
-    } else if active_pair.is_some() || hover_pair.is_some() {
-        // #359: at least one of `active:`/`hover:` declared a color for
-        // this button in its current state. `active:` (while armed) wins
-        // per channel over `hover:` (while hovered) — matches Tailwind,
-        // where `active:` beats `hover:` when both match, and a press
-        // always implies hover (#366), so without per-channel precedence
-        // `active:` could never actually apply to a button that also
-        // declares `hover:`. A channel neither declares falls back to
-        // `active_fill`/`active_label` when an `active:` override is
-        // present (mirrors #294's own "override wins outright, no
-        // dimming" rule) or to `idle_fill`/`idle_label` when only
-        // `hover:` is in play (#294 / #366 review round 1: the
-        // border/fallback colors stay the plain idle look, not the
-        // built-in pressed look, when the author explicitly customized
-        // the hover color).
-        let (active_bg, active_fg) = active_pair.unwrap_or((None, None));
-        let (hover_bg, hover_fg) = hover_pair.unwrap_or((None, None));
-        let bg_role = active_bg.or(hover_bg);
-        let fg_role = active_fg.or(hover_fg);
-        let (fallback_fill, fallback_stroke, fallback_label) = if active_pair.is_some() {
+        );
+    }
+
+    let armed_here = input.armed;
+    let hovered_here = input.hovered;
+    let active_pair = armed_here.then(|| input.resolved.active_colors()).flatten();
+    let hover_pair = hovered_here
+        .then(|| input.resolved.hover_colors())
+        .flatten();
+
+    // The pinned hover recipes supply a base for both channels, including
+    // while armed. Their CSS alpha replaces the WGPU token alpha.
+    let dark_mix = theme.tokens.input_idle_fill_opacity;
+    // A keyboard-highlighted Command item uses the default hover recipe.
+    let highlighted = input.highlighted && active_pair.is_none() && hover_pair.is_none();
+    let (fallback_fill, stroke_color, fallback_label) = match (hovered_here || highlighted, variant)
+    {
+        (true, ThemeButtonVariant::Destructive) => (
+            // The dark:bg-destructive/60 utility follows the equally
+            // specific hover utility in the compiled CSS.
+            theme
+                .tokens
+                .destructive
+                .with_alpha(0.9)
+                .lerp(theme.tokens.destructive.with_alpha(0.6), dark_mix),
+            style.idle_stroke,
+            style.idle_label,
+        ),
+        (true, ThemeButtonVariant::Ghost) => (
+            theme
+                .tokens
+                .accent
+                .with_alpha(1.0)
+                .lerp(theme.tokens.accent.with_alpha(0.5), dark_mix),
+            style.idle_stroke,
+            theme.tokens.accent_foreground.with_alpha(1.0),
+        ),
+        // For the other variants, an authored hover color uses idle
+        // fallbacks unless an active override also applies (#294, #359).
+        _ if active_pair.is_some()
+            || (hover_pair.is_none() && (hovered_here || armed_here || highlighted)) =>
+        {
             (style.active_fill, style.active_stroke, style.active_label)
-        } else {
-            (style.idle_fill, style.idle_stroke, style.idle_label)
-        };
-        let fill = bg_role.map_or(fallback_fill, |role| color_role_fill(role, theme));
-        let label = fg_role.map_or(fallback_label, |role| color_role_foreground(role, theme));
-        (fill, fallback_stroke, label, fill, fallback_stroke, label)
-    } else if armed_here || hovered_here || input.highlighted {
-        // #366: no class-declared `active:`/`hover:` override applies at
-        // all — paint the variant's own `active_*` tokens for either
-        // state: pressed (`PointerState::armed`, threaded through
-        // `WalkOptions::armed_node`) or merely hovered. So built-in press
-        // feedback and the #366 default-hover feedback share the same
-        // look; every button variant gets real hover/press feedback by
-        // default, matching shadcn's own `hover:bg-primary/90`-style
-        // behavior that applies regardless of author-declared classes.
-        // Command keyboard highlights also use the active colors.
-        (
-            style.active_fill,
-            style.active_stroke,
-            style.active_label,
-            style.active_fill,
-            style.active_stroke,
-            style.active_label,
-        )
-    } else {
-        (
-            style.idle_fill,
-            style.idle_stroke,
-            style.idle_label,
-            style.idle_fill,
-            style.idle_stroke,
-            style.idle_label,
-        )
+        }
+        _ => (style.idle_fill, style.idle_stroke, style.idle_label),
     };
+    let (active_bg, active_fg) = active_pair.unwrap_or((None, None));
+    let (hover_bg, hover_fg) = hover_pair.unwrap_or((None, None));
+    let fill = active_bg
+        .or(hover_bg)
+        .map_or(fallback_fill, |role| color_role_fill(role, theme));
+    let label_color = active_fg
+        .or(hover_fg)
+        .map_or(fallback_label, |role| color_role_foreground(role, theme));
 
     (
         style,
         fill,
         stroke_color,
         label_color,
-        base_fill,
-        base_stroke,
-        base_label,
+        fill,
+        stroke_color,
+        label_color,
     )
 }
 
@@ -4278,10 +4258,24 @@ pub(crate) struct TextFieldStyleInput<'a> {
 /// current frame (#589, promoted from `render_text_field`'s own inline
 /// logic for the same "one source of truth" reason as
 /// [`resolve_button_colors`]).
+///
+/// Returns `(style, base_style)` (#558 vibrancy review round 8, extending
+/// round 6's own audit beyond `Button`): `style` is this function's
+/// original single-`InputStyle` result (dimmed by
+/// [`DISABLED_ALPHA_FACTOR`] when disabled, unchanged otherwise);
+/// `base_style` is the same resolution with disabled-dimming never
+/// applied — equal to `style` whenever `input.disabled` is `false`.
+/// `render_text_field` paints `base_style`'s colors instead of `style`'s
+/// own when it pushes a [`Scene::push_layer`] span, for the same reason
+/// [`resolve_button_colors`]'s own `base_fill`/`base_stroke`/`base_label`
+/// exist: baking the dim into the fill/stroke/text/caret independently
+/// and letting each blend against whatever's already painted compounds
+/// coverage wherever they overlap (a `TextField`'s value text over its
+/// own fill), instead of applying the group's opacity once.
 pub(crate) fn resolve_text_field_style(
     theme: &WgpuTheme,
     input: TextFieldStyleInput<'_>,
-) -> InputStyle {
+) -> (InputStyle, InputStyle) {
     // #437: resolved against the real viewport width this frame is laying
     // out against, not always the desktop (`md:text-sm`) branch — matching
     // whatever width `WgpuLeafMeasure::measure_text_field` reserved this
@@ -4374,15 +4368,16 @@ pub(crate) fn resolve_text_field_style(
         base_style
     };
     if input.disabled {
-        InputStyle {
+        let dimmed = InputStyle {
             fill: base_style.fill.multiply_alpha(DISABLED_ALPHA_FACTOR),
             stroke: base_style.stroke.multiply_alpha(DISABLED_ALPHA_FACTOR),
             text_color: base_style.text_color.multiply_alpha(DISABLED_ALPHA_FACTOR),
             caret_color: base_style.caret_color.multiply_alpha(DISABLED_ALPHA_FACTOR),
             ..base_style
-        }
+        };
+        (dimmed, base_style)
     } else {
-        base_style
+        (base_style, base_style)
     }
 }
 
@@ -4390,14 +4385,20 @@ pub(crate) fn resolve_text_field_style(
 /// `render_text_field`'s own inline logic for the same reason as
 /// [`resolve_text_field_style`]): the theme's `muted_foreground`, dimmed by
 /// [`DISABLED_ALPHA_FACTOR`] while disabled.
-pub(crate) fn resolve_text_field_placeholder_color(theme: &WgpuTheme, disabled: bool) -> Color {
+///
+/// Returns `(color, base_color)` (#558 vibrancy review round 8, same
+/// reason [`resolve_text_field_style`]'s own return grew a second
+/// element): `base_color` is the undimmed `muted_foreground`, equal to
+/// `color` whenever `disabled` is `false`.
+pub(crate) fn resolve_text_field_placeholder_color(
+    theme: &WgpuTheme,
+    disabled: bool,
+) -> (Color, Color) {
+    let base = theme.tokens.muted_foreground;
     if disabled {
-        theme
-            .tokens
-            .muted_foreground
-            .multiply_alpha(DISABLED_ALPHA_FACTOR)
+        (base.multiply_alpha(DISABLED_ALPHA_FACTOR), base)
     } else {
-        theme.tokens.muted_foreground
+        (base, base)
     }
 }
 
@@ -4411,7 +4412,13 @@ fn render_text_field(
 ) {
     let theme = ctx.theme;
     let focused = !field.disabled && tree.focused_text_field() == Some(node.id);
-    let style = resolve_text_field_style(
+    let reduced_motion = mikui_runtime::reduced_motion();
+    let focus_ring_fade_delta = if reduced_motion {
+        1.0
+    } else {
+        ctx.focus_ring_fade_delta
+    };
+    let (style, base_style) = resolve_text_field_style(
         theme,
         TextFieldStyleInput {
             resolved: &node.resolved,
@@ -4421,21 +4428,45 @@ fn render_text_field(
             viewport_width: ctx.viewport_width,
             blend_space: ctx.blend_space,
             backdrop: ctx.current_background,
-            focus_ring_fade_delta: ctx.focus_ring_fade_delta,
+            focus_ring_fade_delta,
         },
     );
+
+    // #558 vibrancy review round 8: same overlap-compounding/backdrop-
+    // double-counting reasoning as `render_button`'s own `use_layer` —
+    // `text_field_editable` paints fill, stroke, value text, and caret as
+    // independent overlapping primitives, so disabling the field by
+    // pre-dimming each one lets them compound against the real
+    // framebuffer instead of applying the group's opacity once. Gated
+    // the same way, including `ctx.current_background.a < 1.0`: unlike
+    // `Button`, this field's own `multiply_alpha`-based dimming has
+    // *never* been backdrop-aware (it predates #506's `disabled_dim`
+    // entirely), so the overlap bug here isn't new or vibrancy-specific —
+    // but fixing it unconditionally would change every disabled
+    // `TextField`'s already-shipped look on an ordinary opaque window,
+    // well beyond this PR's own vibrancy scope. Left as a real, narrower
+    // pre-existing bug, deliberately not fixed outside the vibrancy case
+    // this PR actually touches (see the PR description's own "Review
+    // round 8" section for this decision).
+    let use_layer =
+        field.disabled && ctx.supports_disabled_layers && ctx.current_background.a < 1.0;
+    if use_layer {
+        ctx.scene
+            .push_layer_with_opacity(rect, DISABLED_ALPHA_FACTOR);
+    }
+    let paint_style = if use_layer { base_style } else { style };
 
     let state =
         crate::text_edit::TextEditState::from_parts(&field.value, field.caret, field.anchor);
     // #351: the caret itself additionally blinks on top of `focused` — the
     // chrome (`style`, from `focused` above) stays steady regardless of
     // blink phase, matching a real `<input>` whose border doesn't flicker.
-    let show_caret = focused && ctx.caret_visible;
+    let show_caret = focused && (reduced_motion || ctx.caret_visible);
     let text_rect = crate::components::text_field_editable(
         ctx.scene,
         rect,
         &state,
-        style,
+        paint_style,
         ctx.text_system,
         ctx.slug_font_id.unwrap_or(FontId::BITMAP),
         show_caret,
@@ -4456,7 +4487,7 @@ fn render_text_field(
     // replacing it outright — `destructive`'s default `0.92` would
     // otherwise be silently discarded, the same convention `render_button`
     // already uses for its own ring via `FOCUS_RING_HALO_ALPHA`. Further
-    // scaled by `ctx.focus_ring_fade_delta` so the halo fades in alongside
+    // scaled by `focus_ring_fade_delta` so the halo fades in alongside
     // the border-color switch (#457) rather than snapping in a step the
     // border itself doesn't.
     if focused {
@@ -4474,7 +4505,7 @@ fn render_text_field(
             style.corner_radius,
             ring_color
                 .multiply_alpha(ring_alpha)
-                .multiply_alpha(ctx.focus_ring_fade_delta),
+                .multiply_alpha(focus_ring_fade_delta),
         );
     }
 
@@ -4483,10 +4514,10 @@ fn render_text_field(
     // field is empty, so `text_field_editable`'s own signature/tests stay
     // untouched by this promotion.
     if field.value.is_empty() && !field.placeholder.is_empty() {
-        let muted = resolve_text_field_placeholder_color(theme, field.disabled);
+        let (muted, base_muted) = resolve_text_field_placeholder_color(theme, field.disabled);
         let placeholder_style = TextStyle {
             align: TextAlign::Start,
-            color: muted,
+            color: if use_layer { base_muted } else { muted },
             ..style.text_style
         };
         ctx.scene.text(Text {
@@ -4494,6 +4525,9 @@ fn render_text_field(
             content: field.placeholder.clone(),
             style: placeholder_style,
         });
+    }
+    if use_layer {
+        ctx.scene.pop_layer();
     }
 
     ctx.hits.push(HitTestEntry {
@@ -4820,6 +4854,7 @@ fn map_text_variant(v: TextVariant) -> ThemeTextVariant {
 mod tests {
     use super::*;
     use crate::bridge::WgpuRendererRegistry;
+    use crate::components::DISABLED_CSS_ALPHA_FACTOR;
     use crate::pointer;
     use crate::types::Insets;
     use crate::types::{NodeTransform, Primitive, Size, Text as PrimitiveText};
@@ -13368,6 +13403,315 @@ mod tests {
             "fill {painted_fill:?} must NOT match the `tokens.surface` fallback target \
              ({fallback_target:?}) — `root_backdrop: Some(_)` must actually be used, not \
              silently ignored"
+        );
+    }
+
+    /// #558 vibrancy review round 6/7 regression: a vibrancy window's real
+    /// `root_backdrop` is genuinely transparent (`a: 0.0`, the reviewer's
+    /// own reproduction — `Renderer::clear_color_for_theme`'s result when
+    /// vibrancy is armed), not the always-opaque literal every other test
+    /// in this file (including the one directly above) exercises.
+    ///
+    /// Round 6 fixed `composite_over`'s forced `a: 1.0` output, but
+    /// `disabled_dim`'s own final step still *replaced* the composited
+    /// alpha with the flat `DISABLED_CSS_ALPHA_FACTOR` instead of scaling
+    /// it — round 7's own finding, reproduced here: compositing over a
+    /// `0.0`-alpha backdrop leaves `visible.a` exactly equal to the
+    /// fill's own near-zero *enabled* coverage (nothing behind it to add
+    /// opacity), so replacing that with a flat `0.5` made a disabled
+    /// Outline button's fill alpha jump from near-invisible (enabled) to
+    /// a conspicuous `0.5` — *more* opaque than enabled, not half as
+    /// visible — painting a panel over the live blur. The correct CSS
+    /// result scales the enabled coverage *down* by the group-opacity
+    /// factor instead.
+    #[test]
+    fn disabled_dim_preserves_group_opacity_alpha_over_a_transparent_root_backdrop() {
+        let theme = WgpuTheme::dark();
+        let style = theme.button_style(ThemeButtonVariant::Outline, ButtonSize::Default);
+        assert!(
+            style.idle_fill.a < 0.1,
+            "sanity: Outline's idle fill must be near-transparent enabled, so this test \
+             actually exercises the near-zero-to-dimmed jump the reviewer reported, got {}",
+            style.idle_fill.a
+        );
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: Some(Color::rgba(0.0, 0.0, 0.0, 0.0)),
+            blend_space: BlendSpace::Linear,
+        };
+        let core = CoreMikui::new().child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Outline)
+                .disabled(true),
+        );
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        let painted_fill = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("disabled button must still paint a quad");
+
+        // Exact, not approximate: `backdrop.a == 0.0` cancels the
+        // backdrop's own contribution to `visible`'s own Porter-Duff
+        // "over" entirely, leaving `visible.a == style.idle_fill.a`
+        // exactly (compositing over nothing adds no opacity); scaling
+        // that by `DISABLED_CSS_ALPHA_FACTOR` and compositing over the
+        // same `a == 0.0` backdrop again leaves the final alpha exactly
+        // `style.idle_fill.a * DISABLED_CSS_ALPHA_FACTOR`, not an
+        // approximation of it.
+        let expected = style.idle_fill.a * DISABLED_CSS_ALPHA_FACTOR;
+        let tolerance = 1.0 / 255.0;
+        assert!(
+            (painted_fill.a - expected).abs() < tolerance,
+            "a disabled Outline button's fill, composited against a genuinely transparent \
+             window backdrop, must scale its own enabled coverage ({}) down by the CSS \
+             `opacity: 0.5` group-opacity factor to {expected} — got alpha {} (the pre-fix \
+             bug replaced the enabled coverage with the flat {DISABLED_CSS_ALPHA_FACTOR} \
+             factor instead of scaling it, making a near-invisible disabled fill MORE \
+             opaque than enabled)",
+            style.idle_fill.a,
+            painted_fill.a
+        );
+        assert!(
+            painted_fill.a < style.idle_fill.a,
+            "disabled dimming must make an already near-invisible fill even LESS visible, \
+             never more — got enabled alpha {} and disabled alpha {}",
+            style.idle_fill.a,
+            painted_fill.a
+        );
+    }
+
+    /// #558 vibrancy review round 8: a disabled `Button`'s fill and label
+    /// overlap, so independently dimming each one and letting the GPU's
+    /// normal per-primitive alpha blend run on each compounds coverage
+    /// wherever they overlap (the review's own reproduction: two
+    /// independently-dimmed `0.5`-alpha layers compose to `0.75`
+    /// coverage, not the intended `0.5`) — and, over a translucent
+    /// backdrop, each dimmed primitive also double-counts that backdrop a
+    /// second time. `render_button`'s fix brackets the button's own
+    /// fill/stroke/label in a `Scene::push_layer`/`pop_layer` span and
+    /// paints them at their real, undimmed *enabled* colors inside it —
+    /// this test is the regression guard directly on that wiring: the
+    /// scene must carry the marker pair, opacity must be the real
+    /// `DISABLED_CSS_ALPHA_FACTOR` (not a re-derived guess), and the
+    /// bracketed quad/text colors must be the enabled-look colors, not
+    /// the pre-dimmed ones `disabled_button_paints_dimmed_chrome_and_
+    /// registers_a_blocker` already covers for the opaque/no-layer path.
+    #[test]
+    fn disabled_button_over_a_transparent_backdrop_brackets_its_chrome_in_a_layer_at_enabled_colors(
+    ) {
+        let text_system = BitmapTextSystem::new();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let theme = WgpuTheme::default();
+        let empty_scroll_offsets = HashMap::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &empty_scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            // A genuinely transparent window backdrop (ADR 0006's own
+            // vibrancy case) and a renderer that can act on the marker —
+            // together, exactly `render_button`'s own `use_layer` gate
+            // (#558 vibrancy review round 8).
+            root_backdrop: Some(Color::rgba(0.0, 0.0, 0.0, 0.0)),
+            blend_space: BlendSpace::Linear,
+        };
+        let style = theme.button_style(ThemeButtonVariant::Default, ButtonSize::Default);
+
+        let core = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .disabled(true),
+        );
+        let (out, _) = walk_app_tree_cached_with_capabilities(
+            core.tree(),
+            &registry,
+            &options,
+            &mut WalkCache::default(),
+            true,
+        )
+        .expect("walk");
+
+        let push_index = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushLayer(_)))
+            .expect("a disabled button over a transparent backdrop must push a layer");
+        let pop_index = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopLayer))
+            .expect("every PushLayer must have a matching PopLayer");
+        assert!(
+            push_index < pop_index,
+            "PushLayer must precede its own PopLayer"
+        );
+
+        let Primitive::PushLayer(marker) = &out.scene.primitives[push_index] else {
+            unreachable!("checked above")
+        };
+        assert!(
+            (marker.opacity - DISABLED_CSS_ALPHA_FACTOR).abs() < f32::EPSILON,
+            "the layer's own opacity must be the real DISABLED_CSS_ALPHA_FACTOR \
+             constant, not a re-derived or hardcoded guess — got {}",
+            marker.opacity
+        );
+
+        let bracketed = &out.scene.primitives[push_index..=pop_index];
+        let fill = bracketed
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("the button's own fill quad must be inside the layer bracket");
+        let label = bracketed
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Text(t) => Some(t.style.color),
+                _ => None,
+            })
+            .expect("the button's own label text must be inside the layer bracket");
+        assert_eq!(
+            fill, style.idle_fill,
+            "inside the layer, the fill must be the real, undimmed enabled-look color — \
+             dimming is applied once, at PopLayer's own composite, not baked into this \
+             primitive"
+        );
+        assert_eq!(
+            label, style.idle_label,
+            "inside the layer, the label must be the real, undimmed enabled-look color"
+        );
+    }
+
+    /// #558 vibrancy review round 8: a disabled `TextField`'s value text
+    /// paints over its own fill, the same overlap-compounding shape as
+    /// `Button`'s fill/label — `render_text_field` gets the identical
+    /// `Scene::push_layer`/`pop_layer` treatment, gated the same way
+    /// (`ctx.supports_disabled_layers && backdrop.a < 1.0`), per the
+    /// user's own explicit decision to extend round 8's fix to `TextField`
+    /// too in this PR (see the PR description's own "Review round 8"
+    /// heading). The opacity carried on the marker is `DISABLED_ALPHA_FACTOR`
+    /// — `TextField`'s own long-standing disabled-dim factor (#245/#270),
+    /// distinct from `Button`'s `DISABLED_CSS_ALPHA_FACTOR` — proving the
+    /// marker threads the right one through, not a shared hardcoded value.
+    #[test]
+    fn disabled_text_field_over_a_transparent_backdrop_brackets_its_chrome_in_a_layer_at_enabled_colors(
+    ) {
+        let text_system = BitmapTextSystem::new();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let theme = WgpuTheme::default();
+        let empty_scroll_offsets = HashMap::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &empty_scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: Some(Color::rgba(0.0, 0.0, 0.0, 0.0)),
+            blend_space: BlendSpace::Linear,
+        };
+        let enabled_style = theme.input_for_viewport_and_blend_space(
+            false,
+            800.0,
+            BlendSpace::Linear,
+            Color::rgba(0.0, 0.0, 0.0, 0.0),
+        );
+
+        let core =
+            CoreMikui::new().child(mikui_core::components::TextField::new("hello").disabled(true));
+        let (out, _) = walk_app_tree_cached_with_capabilities(
+            core.tree(),
+            &registry,
+            &options,
+            &mut WalkCache::default(),
+            true,
+        )
+        .expect("walk");
+
+        let push_index = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushLayer(_)))
+            .expect("a disabled text field over a transparent backdrop must push a layer");
+        let pop_index = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopLayer))
+            .expect("every PushLayer must have a matching PopLayer");
+        assert!(push_index < pop_index);
+
+        let Primitive::PushLayer(marker) = &out.scene.primitives[push_index] else {
+            unreachable!("checked above")
+        };
+        assert!(
+            (marker.opacity - DISABLED_ALPHA_FACTOR).abs() < f32::EPSILON,
+            "the layer's own opacity must be TextField's own DISABLED_ALPHA_FACTOR \
+             constant, not Button's DISABLED_CSS_ALPHA_FACTOR or a hardcoded guess — \
+             got {}",
+            marker.opacity
+        );
+
+        let bracketed = &out.scene.primitives[push_index..=pop_index];
+        let fill = bracketed
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("the field's own fill quad must be inside the layer bracket");
+        let value_text = bracketed
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Text(t) if t.content == "hello" => Some(t.style.color),
+                _ => None,
+            })
+            .expect("the field's own value text must be inside the layer bracket");
+        assert_eq!(
+            fill, enabled_style.fill,
+            "inside the layer, the fill must be the real, undimmed enabled-look color"
+        );
+        assert_eq!(
+            value_text, enabled_style.text_color,
+            "inside the layer, the value text must be the real, undimmed enabled-look color"
         );
     }
 

@@ -130,32 +130,49 @@ pub enum BlendSpace {
     SrgbDirect,
 }
 
-/// One channel of `fg` (alpha `fg_a`) blended over one channel of `bg`, in
-/// `space`. The single primitive every blend in this module routes
-/// through — the ambient-backdrop cascade, fill-over-backdrop,
-/// stroke-over-fill, and label-over-fill all pass whichever `space` the
-/// render pipeline painting this frame actually uses; the final
-/// group-opacity lerp (#506 review round 10) always passes
-/// [`BlendSpace::SrgbDirect`] instead, since that step models a
-/// document-level CSS semantic, not a pipeline-specific rendering detail —
-/// see [`disabled_dim`]'s own doc. Routing both through this one primitive
-/// still means no call site re-derives its own blend-space math by hand.
-fn blend_channel(fg_c: f32, fg_a: f32, bg_c: f32, space: BlendSpace) -> f32 {
+/// One channel of `fg` (alpha `fg_a`) blended over one channel of `bg`
+/// (alpha `bg_a`), in `space`, given the pair's already-computed Porter-Duff
+/// "over" result alpha `out_a` (shared by every channel of one
+/// [`composite_over`] call, so it's computed once there, not three times
+/// here). The single primitive every blend in this module routes through —
+/// the ambient-backdrop cascade, fill-over-backdrop, stroke-over-fill, and
+/// label-over-fill all pass whichever `space` the render pipeline painting
+/// this frame actually uses; the final group-opacity lerp (#506 review
+/// round 10) always passes [`BlendSpace::SrgbDirect`] instead, since that
+/// step models a document-level CSS semantic, not a pipeline-specific
+/// rendering detail — see [`disabled_dim`]'s own doc. Routing both through
+/// this one primitive still means no call site re-derives its own
+/// blend-space math by hand.
+///
+/// #558 vibrancy review round 6: generalized from a `bg_a == 1` special
+/// case (`fg_c * fg_a + bg_c * (1.0 - fg_a)`, no `bg_a` term at all) to the
+/// real straight-alpha "over" formula, `(fg_c * fg_a + bg_c * bg_a * (1.0 -
+/// fg_a)) / out_a`, divided out of its own premultiplied form. Substituting
+/// `bg_a = 1.0` (every pre-#558 caller, and every caller today whenever the
+/// window isn't actually transparent) makes `out_a` exactly `1.0` too, and
+/// the formula above reduces algebraically to the old one term-for-term —
+/// this is a strict generalization, not a new conditional branch, so the
+/// opaque path is bit-identical.
+fn blend_channel(fg_c: f32, fg_a: f32, bg_c: f32, bg_a: f32, out_a: f32, space: BlendSpace) -> f32 {
+    if out_a <= 0.0 {
+        return 0.0;
+    }
     match space {
-        BlendSpace::SrgbDirect => fg_c * fg_a + bg_c * (1.0 - fg_a),
+        BlendSpace::SrgbDirect => (fg_c * fg_a + bg_c * bg_a * (1.0 - fg_a)) / out_a,
         BlendSpace::Linear => {
             let fg_linear = srgb_to_linear(fg_c);
             let bg_linear = srgb_to_linear(bg_c);
-            linear_to_srgb(fg_linear * fg_a + bg_linear * (1.0 - fg_a))
+            linear_to_srgb((fg_linear * fg_a + bg_linear * bg_a * (1.0 - fg_a)) / out_a)
         }
     }
 }
 
-/// The real, fully-opaque appearance `fg` (with its own alpha, however
-/// small) takes once painted on top of `bg`, in `space` — the same space
-/// (and the same raw alpha) the render pipeline that will actually paint
-/// `fg` there uses when it paints `fg` enabled (#506 review round 8; see
-/// [`BlendSpace`]'s own doc for why this isn't one fixed space).
+/// The real appearance `fg` (with its own alpha, however small) takes once
+/// painted on top of `bg` (with *its* own alpha, however small), in
+/// `space` — the same space (and the same raw alpha) the render pipeline
+/// that will actually paint `fg` there uses when it paints `fg` enabled
+/// (#506 review round 8; see [`BlendSpace`]'s own doc for why this isn't
+/// one fixed space).
 ///
 /// Needed wherever a caller must know what's really visible at a point in
 /// the paint order, not just the raw color a later primitive happens to
@@ -163,12 +180,25 @@ fn blend_channel(fg_c: f32, fg_a: f32, bg_c: f32, space: BlendSpace) -> f32 {
 /// directly on the page/card behind the button, so dimming them correctly
 /// requires knowing the fill's real rendered look first — using the fill's
 /// raw `(r, g, b)` instead (ignoring its own alpha) was round 3's bug.
+///
+/// Returns the real Porter-Duff "over" result, alpha included — **not**
+/// forced opaque (#558 vibrancy review round 6). Every caller in this
+/// codebase passed `bg.a == 1.0` until #558's vibrancy window mode made a
+/// genuinely transparent `bg` (the real window backdrop, or nothing at
+/// all) reachable; forcing `a: 1.0` here silently flattened every disabled
+/// control — and the ambient `bg-*`/`Card` backdrop cascade feeding
+/// it — fully opaque the instant a vibrant window's real backdrop (alpha
+/// `0.0`, `WgpuApp::clear_color_for_theme`'s own vibrancy case) reached
+/// this function, painting a solid patch over the live blur. Whenever
+/// `bg.a == 1.0`, [`blend_channel`]'s own doc shows this reduces exactly
+/// to the old hardcoded-opaque formula, so the opaque path is unaffected.
 pub(crate) fn composite_over(fg: Color, bg: Color, space: BlendSpace) -> Color {
+    let out_a = fg.a + bg.a * (1.0 - fg.a);
     Color {
-        r: blend_channel(fg.r, fg.a, bg.r, space),
-        g: blend_channel(fg.g, fg.a, bg.g, space),
-        b: blend_channel(fg.b, fg.a, bg.b, space),
-        a: 1.0,
+        r: blend_channel(fg.r, fg.a, bg.r, bg.a, out_a, space),
+        g: blend_channel(fg.g, fg.a, bg.g, bg.a, out_a, space),
+        b: blend_channel(fg.b, fg.a, bg.b, bg.a, out_a, space),
+        a: out_a,
     }
 }
 
@@ -217,8 +247,7 @@ pub(crate) fn composite_over(fg: Color, bg: Color, space: BlendSpace) -> Color {
 /// SAME `backdrop`, which is what makes this group opacity rather than N
 /// independent per-layer corrections.
 ///
-/// Returns a fully opaque color — no further per-element alpha multiply;
-/// the dimming is already baked in. A `color` that's fully transparent by
+/// Returns the dimmed color with its resulting alpha. A `color` that's fully transparent by
 /// design (`Link`'s borderless fill, a variant with no stroke) stays fully
 /// transparent: an invisible layer is still invisible at any group
 /// opacity, so painting it as an opaque `backdrop`-colored rect here would
@@ -242,7 +271,7 @@ pub(crate) fn disabled_dim(
 /// step is always [`BlendSpace::SrgbDirect`], never a `space` parameter.
 fn group_opacity_lerp(visible: Color, backdrop: Color) -> Color {
     composite_over(
-        visible.with_alpha(DISABLED_CSS_ALPHA_FACTOR),
+        visible.multiply_alpha(DISABLED_CSS_ALPHA_FACTOR),
         backdrop,
         BlendSpace::SrgbDirect,
     )
@@ -261,18 +290,8 @@ fn group_opacity_lerp(visible: Color, backdrop: Color) -> Color {
 /// target; only THAT later cross-draw blend differs by target (this
 /// renderer's own native linear blend vs. the browser/`EncodedUnorm` path's
 /// direct sRGB blend — see [`BlendSpace`]'s own doc). [`composite_over`]
-/// alone cannot model the first step correctly when `fill` itself carries
-/// its own alpha below `1.0` (shadcn's `Outline` variant's translucent idle
-/// fill, same category as its translucent `idle_stroke` below) — it always
-/// treats its `bg` argument as fully opaque, which is right for `bg`'s own
-/// prior composite over an ambient backdrop, but wrong for modeling a SECOND
-/// still-translucent layer stacked on top within the same fragment. This
-/// function instead mirrors `quad_color`'s real premultiplied Porter-Duff
-/// math (general alpha on both `stroke` and `fill`) for that first step, via
-/// [`linear_premultiplied_over`], then composites the (generally still
-/// translucent) result over `backdrop` — the second, cross-draw step — at
-/// `cross_draw_space`, the real per-target blend space for THAT separate
-/// draw call.
+/// uses both alphas for the in-shader mix. The second composite models
+/// the cross-draw blend over `backdrop` in the active color space.
 ///
 /// Only correct for a combined-`Quad` chrome path — see
 /// [`disabled_stroke_color`]'s own doc for the [`StrokeDrawShape::SeparateCrossDraw`]
@@ -285,7 +304,7 @@ fn visible_border(
     backdrop: Color,
     cross_draw_space: BlendSpace,
 ) -> Color {
-    let in_shader = linear_premultiplied_over(stroke, fill);
+    let in_shader = composite_over(stroke, fill, BlendSpace::Linear);
     composite_over(in_shader, backdrop, cross_draw_space)
 }
 
@@ -297,22 +316,6 @@ fn visible_border(
 /// result's own alpha is real (`top.a + bottom.a * (1.0 - top.a)`, `< 1.0`
 /// whenever both inputs are translucent), not forced to `1.0` — `bottom`
 /// here is a second paint layer, not an opaque ambient backdrop.
-fn linear_premultiplied_over(top: Color, bottom: Color) -> Color {
-    let out_a = top.a + bottom.a * (1.0 - top.a);
-    let mix_channel_pm = |top_c: f32, bottom_c: f32| -> f32 {
-        let top_lin_pm = srgb_to_linear(top_c) * top.a;
-        let bottom_lin_pm = srgb_to_linear(bottom_c) * bottom.a;
-        top_lin_pm + bottom_lin_pm * (1.0 - top.a)
-    };
-    let unpremultiply = |pm: f32| linear_to_srgb(pm / out_a.max(1e-4));
-    Color {
-        r: unpremultiply(mix_channel_pm(top.r, bottom.r)),
-        g: unpremultiply(mix_channel_pm(top.g, bottom.g)),
-        b: unpremultiply(mix_channel_pm(top.b, bottom.b)),
-        a: out_a,
-    }
-}
-
 /// [`disabled_dim`]'s shape, specialized to a border-carrying variant's
 /// stroke via [`visible_border`] instead of a plain [`composite_over`]
 /// (#533) — see that function's own doc for why the border needs its own
@@ -448,6 +451,10 @@ pub struct ButtonRegions {
 /// `disabled` dims the chrome/label and suppresses `hit_rect`; `focused`
 /// draws the style's `focus_ring_color` outset from `rect`. Both are
 /// caller-supplied every frame — see the module doc.
+///
+/// Set `supports_disabled_layers` for a standalone renderer, including a
+/// vibrant window. Its GPU compositor applies opacity to the finished group.
+#[allow(clippy::too_many_arguments)]
 pub fn button_with(
     scene: &mut Scene,
     rect: Rect,
@@ -456,12 +463,14 @@ pub fn button_with(
     disabled: bool,
     focused: bool,
     style: &ButtonStyle,
+    supports_disabled_layers: bool,
 ) -> ButtonRegions {
     let (mut fill, mut stroke_color, mut label_color) = match state {
         ButtonState::Idle => (style.idle_fill, style.idle_stroke, style.idle_label),
         ButtonState::Active => (style.active_fill, style.active_stroke, style.active_label),
     };
-    if disabled {
+    let use_layer = disabled && supports_disabled_layers;
+    if disabled && !use_layer {
         // #506 review round 5: `disabled_dim` now reproduces CSS group
         // opacity directly (see its own doc comment). The fill paints
         // directly on `disabled_backdrop`; the border and label paint on
@@ -472,7 +481,7 @@ pub fn button_with(
         // `style.disabled_backdrop` is this low-level, context-free API's
         // own best-guess fallback; `crate::walker::render_button` passes
         // the real ambient backdrop from the live render context instead.
-        let backdrop = style.disabled_backdrop;
+        let backdrop = style.disabled_backdrop.with_alpha(1.0);
         // This low-level, context-free API has no renderer to ask which
         // space it's really painting in — `BlendSpace::Linear` matches
         // this renderer's own native GPU blend (ADR 0006), the only
@@ -503,6 +512,22 @@ pub fn button_with(
         label_color = disabled_dim(label_color, visible_fill, backdrop, space);
         fill = disabled_dim(fill, backdrop, backdrop, space);
     }
+    let label_height = style.label_style.line_height_px;
+    let label_rect = Rect::new(
+        Point::new(
+            rect.origin.x,
+            rect.origin.y + (rect.size.height - label_height) * 0.5,
+        ),
+        Size::new(rect.size.width, label_height),
+    );
+    if use_layer {
+        let chrome_rect = if focused {
+            rect.expand(FOCUS_RING_HALO_WIDTH_PX)
+        } else {
+            rect
+        };
+        scene.push_layer(chrome_rect.union(label_rect));
+    }
     emit_chrome(
         scene,
         rect,
@@ -524,15 +549,10 @@ pub fn button_with(
         color: label_color,
         ..style.label_style
     };
-    let label_height = text_style.line_height_px;
-    let label_rect = Rect::new(
-        Point::new(
-            rect.origin.x,
-            rect.origin.y + (rect.size.height - label_height) * 0.5,
-        ),
-        Size::new(rect.size.width, label_height),
-    );
     label(scene, label_rect, label_text, text_style);
+    if use_layer {
+        scene.pop_layer();
+    }
 
     ButtonRegions {
         visual_rect: rect,
@@ -559,9 +579,19 @@ pub fn button(
     disabled: bool,
     focused: bool,
     theme: &WgpuTheme,
+    supports_disabled_layers: bool,
 ) -> ButtonRegions {
     let style = theme.button_style(variant, size);
-    button_with(scene, rect, label_text, state, disabled, focused, &style)
+    button_with(
+        scene,
+        rect,
+        label_text,
+        state,
+        disabled,
+        focused,
+        &style,
+        supports_disabled_layers,
+    )
 }
 
 /// Stroke-only ring drawn outside `rect`, flush against the button's own
@@ -825,6 +855,7 @@ mod tests {
                 false,
                 false,
                 &theme,
+                false,
             );
         }
         let labels: Vec<_> = scene
@@ -853,6 +884,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
         button(
             &mut active_scene,
@@ -864,6 +896,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
         let idle_fill = first_fill(&idle_scene).expect("idle chrome");
         let active_fill = first_fill(&active_scene).expect("active chrome");
@@ -885,6 +918,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
         let quad = scene
             .primitives
@@ -912,6 +946,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
         let vector_paths: Vec<_> = scene
             .primitives
@@ -956,6 +991,7 @@ mod tests {
             false,
             false,
             &style,
+            false,
         );
 
         let border = scene
@@ -1073,6 +1109,7 @@ mod tests {
                 false,
                 false,
                 &theme,
+                false,
             );
         }
         assert!(
@@ -1098,6 +1135,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
         let disabled = button(
             &mut disabled_scene,
@@ -1109,6 +1147,7 @@ mod tests {
             true,
             false,
             &theme,
+            false,
         );
 
         assert_ne!(
@@ -1211,7 +1250,7 @@ mod tests {
     fn disabled_dim_matches_group_opacity_from_first_principles() {
         let theme = WgpuTheme::dark();
         let style = theme.button_style(ButtonVariant::Outline, ButtonSize::Default);
-        let backdrop = style.disabled_backdrop;
+        let backdrop = style.disabled_backdrop.with_alpha(1.0);
         let k = 0.5_f32;
         let space = BlendSpace::Linear;
 
@@ -1221,17 +1260,17 @@ mod tests {
         // appearance toward `backdrop` by `k`, both in `space`.
         let group_target = |color: Color, painted_over: Color| -> Color {
             let visible = Color::from_srgb(
-                blend_channel(color.r, color.a, painted_over.r, space),
-                blend_channel(color.g, color.a, painted_over.g, space),
-                blend_channel(color.b, color.a, painted_over.b, space),
+                blend_channel(color.r, color.a, painted_over.r, 1.0, 1.0, space),
+                blend_channel(color.g, color.a, painted_over.g, 1.0, 1.0, space),
+                blend_channel(color.b, color.a, painted_over.b, 1.0, 1.0, space),
             );
             // Final group-opacity lerp: always direct sRGB (#506 review
             // round 10), regardless of `space` — a document-level CSS
             // semantic, not this pipeline's own internal blend.
             Color::from_srgb(
-                blend_channel(visible.r, k, backdrop.r, BlendSpace::SrgbDirect),
-                blend_channel(visible.g, k, backdrop.g, BlendSpace::SrgbDirect),
-                blend_channel(visible.b, k, backdrop.b, BlendSpace::SrgbDirect),
+                blend_channel(visible.r, k, backdrop.r, 1.0, 1.0, BlendSpace::SrgbDirect),
+                blend_channel(visible.g, k, backdrop.g, 1.0, 1.0, BlendSpace::SrgbDirect),
+                blend_channel(visible.b, k, backdrop.b, 1.0, 1.0, BlendSpace::SrgbDirect),
             )
         };
 
@@ -1250,9 +1289,30 @@ mod tests {
         // label actually paint on top of, independently of `group_target`.
         let visible_fill = {
             Color::from_srgb(
-                blend_channel(style.idle_fill.r, style.idle_fill.a, backdrop.r, space),
-                blend_channel(style.idle_fill.g, style.idle_fill.a, backdrop.g, space),
-                blend_channel(style.idle_fill.b, style.idle_fill.a, backdrop.b, space),
+                blend_channel(
+                    style.idle_fill.r,
+                    style.idle_fill.a,
+                    backdrop.r,
+                    1.0,
+                    1.0,
+                    space,
+                ),
+                blend_channel(
+                    style.idle_fill.g,
+                    style.idle_fill.a,
+                    backdrop.g,
+                    1.0,
+                    1.0,
+                    space,
+                ),
+                blend_channel(
+                    style.idle_fill.b,
+                    style.idle_fill.a,
+                    backdrop.b,
+                    1.0,
+                    1.0,
+                    space,
+                ),
             )
         };
 
@@ -1269,6 +1329,7 @@ mod tests {
             true,
             false,
             &style,
+            false,
         );
         let painted_fill = first_fill(&scene).expect("a disabled button must still paint a fill");
         let painted_stroke =
@@ -1335,6 +1396,7 @@ mod tests {
                 disabled,
                 false,
                 &style,
+                false,
             );
             let painted_stroke =
                 first_stroke_color(&scene).expect("Default must still paint a stroke primitive");
@@ -1484,6 +1546,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
 
         let hit_rect = regions.hit_rect.expect("enabled button has a hit rect");
@@ -1511,6 +1574,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
         assert_eq!(regions.hit_rect, Some(rect));
     }
@@ -1534,6 +1598,7 @@ mod tests {
             false,
             false,
             &theme,
+            false,
         );
         let mut focused_scene = Scene::new(Size::new(200.0, 80.0));
         button(
@@ -1546,6 +1611,7 @@ mod tests {
             false,
             true,
             &theme,
+            false,
         );
 
         fn quad_count(scene: &Scene) -> usize {
@@ -1723,6 +1789,95 @@ mod tests {
              {}, expected {}",
             fixed.r,
             pre_533.r
+        );
+    }
+    #[test]
+    fn disabled_and_focused_button_with_layer_support_grows_the_layer_rect_to_the_focus_ring() {
+        let theme = WgpuTheme::default();
+        let style = theme.button_style(ButtonVariant::Default, ButtonSize::Default);
+        let rect = small_rect();
+
+        let mut focused_scene = Scene::new(Size::new(200.0, 80.0));
+        button_with(
+            &mut focused_scene,
+            rect,
+            "Go",
+            ButtonState::Idle,
+            true,
+            true,
+            &style,
+            true,
+        );
+        let push_index = focused_scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushLayer(_)))
+            .expect("disabled + supports_disabled_layers: true must push a layer");
+        let pop_index = focused_scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopLayer))
+            .expect("a pushed layer must be popped");
+        let focused_layer_rect = match &focused_scene.primitives[push_index] {
+            Primitive::PushLayer(marker) => marker.rect,
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            focused_layer_rect,
+            rect.expand(FOCUS_RING_HALO_WIDTH_PX),
+            "a disabled+focused button's layer must grow to the focus ring's own \
+             outer edge, or the composite step clips the ring away"
+        );
+
+        // The documented invariant (`DisabledLayerMarker::rect`'s own doc:
+        // "must contain every primitive pushed between the two markers")
+        // checked against the REAL emitted ring `Quad`, not a second copy
+        // reconstructed from the same `FOCUS_RING_HALO_WIDTH_PX` constant
+        // the fix itself uses above — this is what actually catches
+        // `emit_focus_ring`'s own geometry drifting from that constant,
+        // which the equality assertion above cannot.
+        let ring_rect = focused_scene.primitives[push_index..pop_index]
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.stroke.is_some() && q.fill == Color::TRANSPARENT => {
+                    Some(q.rect)
+                }
+                _ => None,
+            })
+            .expect("a focused button's layer must bracket emit_focus_ring's own Quad");
+        assert!(
+            focused_layer_rect.origin.x <= ring_rect.origin.x
+                && focused_layer_rect.origin.y <= ring_rect.origin.y
+                && focused_layer_rect.width_end() >= ring_rect.width_end()
+                && focused_layer_rect.height_end() >= ring_rect.height_end(),
+            "the layer's own rect ({focused_layer_rect:?}) must fully contain the real \
+             emitted focus ring's rect ({ring_rect:?}), per DisabledLayerMarker::rect's \
+             own documented invariant"
+        );
+
+        let mut unfocused_scene = Scene::new(Size::new(200.0, 80.0));
+        button_with(
+            &mut unfocused_scene,
+            rect,
+            "Go",
+            ButtonState::Idle,
+            true,
+            false,
+            &style,
+            true,
+        );
+        let unfocused_layer_rect = unfocused_scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::PushLayer(marker) => Some(marker.rect),
+                _ => None,
+            })
+            .expect("disabled + supports_disabled_layers: true must push a layer");
+        assert_eq!(
+            unfocused_layer_rect, rect,
+            "an unfocused disabled button must keep the plain button rect as its \
+             layer bounds — no regression to the common (round 12) case"
         );
     }
 }

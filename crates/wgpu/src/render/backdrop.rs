@@ -1481,5 +1481,85 @@ mod tests {
                 "expected the resolved red scene mixed with blue tint, got {pixel:?}"
             );
         }
+
+        /// #558 vibrancy review round 4: `fs_composite` used to hardcode its
+        /// output alpha to `1.0`, making a translucent-tint `Backdrop` panel
+        /// fully opaque even over a genuinely transparent (vibrant-window)
+        /// clear — the real desktop blur a vibrant window shows elsewhere
+        /// would have been fully blocked wherever a `Backdrop` sat, no matter
+        /// how low its own tint's alpha was. A uniform, fully transparent
+        /// `(0,0,0,0)` backdrop blurs to itself exactly (blurring a constant
+        /// field is a no-op), so a 50%-tint panel over it must read back as
+        /// 50% coverage, not fully opaque.
+        #[test]
+        fn transparent_tint_shows_the_live_backdrop_through_at_the_right_coverage() {
+            let size = 64u32;
+            let host = host(size, size);
+            let (clip_mask_layout, clip_mask_bind_group) = noop_clip_mask(host.device());
+            let blur = BackdropBlur::new(
+                host.device(),
+                host.format(),
+                size,
+                size,
+                1,
+                &clip_mask_layout,
+            );
+            let center = size / 2;
+
+            // The premultiplied-consistent clear `Renderer::set_clear_color`
+            // produces for a vibrant window: real `(0,0,0,0)`, not
+            // "some color, alpha 0".
+            host.clear(wgpu::Color::TRANSPARENT);
+
+            let backdrop = Backdrop {
+                rect: Rect::new(
+                    Point::new(size as f32 * 0.25, size as f32 * 0.25),
+                    Size::new(size as f32 * 0.5, size as f32 * 0.5),
+                ),
+                corner_radii: CornerRadii::all(0.0),
+                blur_radius: 16.0,
+                tint: Color::rgba(0.0, 0.0, 0.0, 0.5),
+            };
+            let mut encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("backdrop transparent-tint test encoder"),
+                    });
+            blur.composite(
+                host.device(),
+                &mut encoder,
+                BackdropCompositeTarget {
+                    source: host.view(),
+                    draw_target: host.view(),
+                    resolve_target: None,
+                },
+                &backdrop,
+                None,
+                1.0,
+                None,
+                (0, 0, size, size),
+                &clip_mask_bind_group,
+                |_| {},
+            );
+            host.queue().submit(Some(encoder.finish()));
+
+            let [r, g, b, a] = pixel_at(
+                &host.read_rgba().expect("transparent-tint readback"),
+                size,
+                center,
+                center,
+            );
+            assert_eq!(
+                [r, g, b],
+                [0, 0, 0],
+                "black tint over a transparent clear stays black"
+            );
+            assert!(
+                (123..=132).contains(&a),
+                "50%-alpha tint over a transparent clear must read back alpha ~128 \
+                 (50% coverage) — got {a}, which is what forcing alpha to 1.0 \
+                 (fully opaque) used to produce"
+            );
+        }
     }
 }
