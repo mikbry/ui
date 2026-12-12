@@ -1,5 +1,50 @@
 # Public web recipe browser smoke
 
+## Isolated Aspect Ratio case (#583)
+
+`aspect-ratio.html` mounts the shared `AspectRatio` through the public web
+wrapper beside the static wrapper/content markup from shadcn's Radix reference.
+It uses the original percentage-padding/absolute-inset styling, with no npm
+dependencies, showcase CSS, or changes to the parity fixture used by #687.
+This verifies layout parity; it does not execute React or import Radix at runtime.
+
+```sh
+wasm-pack build examples/web-recipe-smoke --target web --dev --no-opt --out-dir ../../target/aspect-ratio-pkg
+node examples/web-recipe-smoke/check-aspect-ratio.mjs
+```
+
+The runner serves only the isolated case and generated WASM package, checks
+16:9, square and 9:16 at widths 320, 160, 96 and zero, checks child activation
+and overflowing content, and saves `target/aspect-ratio-browser.png` and
+`target/aspect-ratio-dom.html`. Set `CHROME_BIN` to select Chromium.
+Sizing classes belong on an enclosing `View`; `AspectRatio::class` styles the
+inner content, as in shadcn/Radix. Image fitting is separate from the frame.
+
+The native companion uses the existing capture wrapper:
+
+```sh
+cargo run -p wgpu-screenshot --features offscreen --bin aspect-ratio-screenshot --locked
+```
+
+It checks six ratios at constrained widths 160 and 80 against shared layout
+and real GPU readback, saving `target/aspect-ratio-native.png`.
+
+For console, `cargo run -p console-showcase --bin aspect-ratio --locked` uses
+the existing noninteractive console wrapper. The three 10-column frames
+reserve 3, 5 and 9 terminal rows (8×16 logical-pixel cells, rounding up),
+fitting together in the default 80×24 terminal. Conformance tests also check
+20-column frames reserving 6, 10 and 18 rows.
+Terminals with different cell proportions may look different. Content taller
+than a frame remains readable and extends the line stream; the console does
+not emulate overlapping pixel boxes. Text lines fit the frame width; existing
+interactive control rendering and identities remain intact.
+
+Sources: [shadcn Radix documentation](https://ui.shadcn.com/docs/components/radix/aspect-ratio),
+[shadcn wrapper](https://github.com/shadcn-ui/ui/blob/main/apps/v4/registry/new-york-v4/ui/aspect-ratio.tsx),
+[Radix original styling](https://github.com/radix-ui/primitives/blob/main/packages/react/aspect-ratio/src/aspect-ratio.tsx).
+
+## Default component recipe
+
 This standalone consumer uses `mikui_web::Mikui`, shared `Card`/`Button` builders,
 and `mikui_web::DEFAULT_COMPONENT_CSS`. It imports no showcase CSS or components
 and requires no npm dependencies or Tailwind compilation.

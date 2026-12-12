@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Aspect Ratio — isolated shadcn/Radix layout case</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 20px; font: 14px system-ui; }
+  main { display: flex; gap: 24px; align-items: flex-start; }
+  section { width: 320px; min-width: 0; }
+  /* Application utilities, identical for both panes; no parity stylesheet. */
+  .max-w-80 { max-width: 320px; }
+  .bg-card { background: #e4e4e7; border-radius: 6px; }
+  p { margin: 0; }
+  button { margin: 8px; }
+  [data-radix-aspect-ratio-wrapper] { margin-bottom: 12px; }
+</style>
+<h1>Aspect Ratio</h1>
+<p>mikui (left), shadcn/Radix original wrapper styling (right).</p>
+<main id="aspect-ratio-smoke">
+  <section><h2>mikui DOM</h2><div id="app"></div></section>
+  <section><h2>Reference styling</h2><div id="reference"></div></section>
+</main>
+<pre id="events"></pre><pre id="result">RUNNING</pre>
+<script type="module">
+  // The reference is the static output of shadcn's Radix-backed AspectRatio:
+  // https://github.com/shadcn-ui/ui/blob/main/apps/v4/registry/new-york-v4/ui/aspect-ratio.tsx
+  // https://github.com/radix-ui/primitives/blob/main/packages/react/aspect-ratio/src/aspect-ratio.tsx
+  // Radix defaults ratio to 1, uses width:100% + percentage bottom padding,
+  // and absolutely positions content on all four edges. No local layout solver.
+  const ratios = [[16, 9], [1, 1], [9, 16]];
+  const reference = document.querySelector('#reference');
+  for (const [w, h] of ratios) {
+    const host = document.createElement('div'); host.className = 'max-w-80';
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('data-radix-aspect-ratio-wrapper', '');
+    Object.assign(wrapper.style, { position: 'relative', width: '100%', paddingBottom: `${100 * h / w}%` });
+    const content = document.createElement('div'); content.className = 'bg-card';
+    content.setAttribute('data-slot', 'aspect-ratio');
+    Object.assign(content.style, { position: 'absolute', top: '0', right: '0', bottom: '0', left: '0' });
+    const label = document.createElement('p'); label.textContent = `${w}:${h}`;
+    const button = document.createElement('button'); button.textContent = 'Play';
+    content.append(label, button); wrapper.append(content); host.append(wrapper); reference.append(host);
+  }
+  const assert = (ok, message) => { if (!ok) throw new Error(message); };
+  try {
+    const { default: init } = await import('./pkg/web_recipe_smoke.js'); await init();
+    const actual = [...document.querySelectorAll('#app [data-slot="aspect-ratio"]')];
+    const expected = [...reference.querySelectorAll('[data-slot="aspect-ratio"]')];
+    assert(actual.length === 3, 'three mounted ratios');
+    for (const width of [320, 160, 96, 0]) {
+      for (const section of document.querySelectorAll('section')) section.style.width = `${width}px`;
+      actual.forEach((element, index) => {
+        const a = element.getBoundingClientRect(), b = expected[index].getBoundingClientRect();
+        assert(Math.abs(a.width - b.width) < .02 && Math.abs(a.height - b.height) < .02, `reference parity ${width}/${index}`);
+        const [w, h] = ratios[index];
+        assert(Math.abs(a.height - width * h / w) < .02, `ratio ${width}/${index}`);
+      });
+    }
+    // Restore a useful visual smoke size and prove ordinary button ownership.
+    for (const section of document.querySelectorAll('section')) section.style.width = '240px';
+    actual[0].querySelector('button').click();
+    assert(document.querySelector('#events').textContent === 'played', 'child activation');
+    // Tall content cannot enlarge the frame or move its next sibling.
+    const before = actual[0].getBoundingClientRect().height;
+    actual[0].querySelector('p').style.height = '1000px';
+    assert(actual[0].getBoundingClientRect().height === before, 'out of flow content');
+    actual[0].querySelector('p').style.height = '';
+    document.querySelector('#result').textContent = 'PASS: 3 ratios × 4 constrained widths, overflow, child activation';
+  } catch (error) {
+    document.querySelector('#result').textContent = `FAIL: ${error.stack || error}`;
+  }
+</script>
+</html>
