@@ -11,6 +11,15 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 mikui-core = { path = "../../crates/core" }
+mikui-runtime = { path = "../../crates/runtime" }
 mikui-web = { path = "../../crates/web" }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true }
+mikui-wgpu = { path = "../../crates/wgpu", optional = true, default-features = false }
+mikui-text = { path = "../../crates/text", optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
+serde_json = { workspace = true }
+
+[features]
+default = []
+phone-webgpu = ["mikui-web/webgpu", "dep:mikui-wgpu", "dep:mikui-text", "dep:wasm-bindgen-futures"]
