@@ -39,7 +39,7 @@ use winit::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::pointer::{left_button_state, PointerCursor, PointerState};
+use crate::pointer::{left_button_state, KeyboardActivation, PointerCursor, PointerState};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render::{RenderOutcome, Renderer};
 #[cfg(not(target_arch = "wasm32"))]
@@ -48,8 +48,6 @@ use crate::walker::{
     WalkOptions,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use mikui_core::headless::{Button as HeadlessButton, KeyboardInteractable};
-#[cfg(not(target_arch = "wasm32"))]
 use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event::ElementState;
@@ -57,6 +55,10 @@ use winit::event::ElementState;
 use winit::event::MouseButton;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_toggle_keyboard_tests.rs"]
+mod toggle_keyboard_tests;
 
 #[cfg(target_os = "macos")]
 #[path = "macos_ime.rs"]
@@ -547,30 +549,10 @@ pub struct WgpuApp {
     /// the signal, written directly by `apply_tab_press`.
     #[cfg(not(target_arch = "wasm32"))]
     focused_node: Option<NodeId>,
-    /// Node currently held down by a real keyboard Enter/Space activation
-    /// press on a focused, actionable `Button` (#588) — `Some` from
-    /// `KeyDown` until the matching `KeyUp` *of the same physical key*, a
-    /// `Tab`/mouse click that moves focus elsewhere, `Escape`, or the
-    /// window losing input focus. Paired with the physical key that armed
-    /// it (#588 review: a `KeyUp` for a *different* key than the one that
-    /// armed this — e.g. holding Space on a focused Button, then also
-    /// tapping Enter before releasing Space — must not resolve it; both
-    /// map to the same `KeyboardInteractable` `"Enter"`/`" "` strings, so
-    /// nothing else here distinguishes them) and the
-    /// [`mikui_core::headless::Button`] built for that key (`mikui-wgpu`'s
-    /// keyboard dispatch previously consumed none of `mikui-core::headless`
-    /// at all, hand-tracking only mouse press state via `armed_node`,
-    /// derived from [`crate::pointer::PointerState::armed`]); this
-    /// delegates the actual "does this key press/release this button"
-    /// decision — including the disabled/loading guard — to the same
-    /// `KeyboardInteractable` impl `ButtonState` already carries, rather
-    /// than a second hand-rolled `" " | "Enter"` match. See
-    /// [`WgpuApp::handle_activation_key`]. Folded into
-    /// [`WgpuApp::armed_node`] (via [`WgpuApp::update_armed_node`]) so the
-    /// pressed visual matches a real mouse press exactly, per the original
-    /// issue's "should also visually arm/press the button briefly" ask.
+    /// Focused Button/Toggle and physical key awaiting a matching release.
+    /// Both input sources feed `armed_node` for pressed paint.
     #[cfg(not(target_arch = "wasm32"))]
-    key_pressed_button: Option<(NodeId, PhysicalKey, HeadlessButton)>,
+    key_pressed_button: Option<(NodeId, PhysicalKey, KeyboardActivation)>,
     /// Anchor instant for the caret blink's phase (#351):
     /// [`mikui_runtime::animation::caret_visible`] toggles every
     /// [`mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS`] since this
@@ -1605,6 +1587,7 @@ impl WgpuApp {
             self.blur_focused_text_field();
         }
         self.sync_native_text_field_ime();
+        self.reconcile_keyboard_activation();
         // #588 review follow-up: the same idea, generalized to
         // `WgpuApp::focused_node` itself — the keyboard-focus bookkeeping
         // Enter/Space `Button` activation reads, not just the tree's own
@@ -2893,7 +2876,7 @@ impl WgpuApp {
     /// held keyboard Enter/Space both arm the same visual, so the renderer
     /// never needs to know which one is live) and update it if it changed
     /// (#366) — mirrors [`WgpuApp::update_hovered_node`] exactly, including
-    /// the enabled-`Button`-only filter and the `mark_dirty`-on-change
+    /// the enabled Button/Toggle filter and the `mark_dirty`-on-change
     /// contract, since `armed_node` rides the same `WalkCache` epoch-flush
     /// escape hatch `hovered_node` does. Returns `true` exactly when it
     /// changed — the caller's signal to rebuild.
@@ -2908,10 +2891,8 @@ impl WgpuApp {
                 return false;
             };
             let core_ref = core.borrow();
-            core_ref
-                .tree()
-                .get(id)
-                .is_some_and(|node| matches!(&node.kind, NodeKind::Button(b) if !b.disabled))
+            matches!(core_ref.tree().get(id).map(|node| &node.kind), Some(NodeKind::Button(b)) if !b.disabled)
+                || KeyboardActivation::is_actionable(core_ref.tree(), id, self.scene.viewport.width)
         });
         if filtered_armed == self.armed_node {
             return false;
@@ -3487,6 +3468,7 @@ impl WgpuApp {
             None => false,
         };
         self.focused_node = new_focus;
+        self.cancel_pending_activation_key();
         closed_a_select
     }
 
@@ -3688,105 +3670,38 @@ impl WgpuApp {
         true
     }
 
-    /// `(NodeId, ActionId)` for [`WgpuApp::focused_node`] *only* if it is
-    /// currently an enabled, *visible* `Button` with a live `on_press` —
-    /// the exact same bar [`WgpuApp::focus_order`]'s `is_focusable` filter
-    /// already applies for `Tab` to ever land there (#588). `None` for
-    /// every other focus state: a focused `TextField`/`ScrollArea`, a
-    /// `Button` that went `disabled` after focus landed, or no focus at
-    /// all. The single read-path [`WgpuApp::handle_activation_key`]
-    /// consults, both to decide whether a real Enter/Space press arms
-    /// anything and, on release, to re-check that focus hasn't moved to
-    /// (or the button hasn't gone disabled on) a different node in the
-    /// meantime.
-    ///
-    /// The visibility check (#588 review follow-up) is defense in depth:
-    /// [`WgpuApp::try_rebuild_scene_from_tree`] already proactively clears
-    /// `focused_node`/[`WgpuApp::key_pressed_button`] the moment the
-    /// focused node becomes hidden (e.g. a `hidden sm:block` button after
-    /// a resize crosses `sm:`), the same way #473 already does for a
-    /// focused `TextField`. This re-checks it here too, so a focused,
-    /// hidden `Button` is never treated as a real activation target even
-    /// if that proactive clear is ever bypassed or races a stale read.
+    /// Current release-activation target, read from live runtime state.
     #[cfg(not(target_arch = "wasm32"))]
-    fn focused_actionable_button(&self) -> Option<(NodeId, ActionId)> {
+    fn focused_activation_target(&self) -> Option<NodeId> {
         let id = self.focused_node?;
-        let core = self.core.as_ref()?;
-        let core_ref = core.borrow();
-        if core_ref
-            .tree()
-            .is_hidden_at_viewport(id, self.scene.viewport.width)
-        {
-            return None;
-        }
-        match core_ref.tree().get(id).map(|node| &node.kind) {
-            Some(NodeKind::Button(b)) if !b.disabled => b.on_press.map(|action| (id, action)),
-            _ => None,
+        let core = self.core.as_ref()?.borrow();
+        KeyboardActivation::is_actionable(core.tree(), id, self.scene.viewport.width).then_some(id)
+    }
+
+    /// Cancel on eligibility/kind/generation or focus loss observed by the
+    /// projection. Checked values and handlers remain live until release.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reconcile_keyboard_activation(&mut self) {
+        let invalid = self
+            .key_pressed_button
+            .as_ref()
+            .is_some_and(|(id, _, press)| {
+                self.core.as_ref().is_none_or(|core| {
+                    !press.is_valid(
+                        core.borrow().tree(),
+                        *id,
+                        self.focused_node,
+                        self.scene.viewport.width,
+                    )
+                })
+            });
+        if invalid {
+            self.cancel_pending_activation_key();
         }
     }
 
-    /// Routes a real keyboard Enter/Space press to the focused node's own
-    /// `mikui-core::headless` state (#588): `mikui-wgpu`'s keyboard dispatch
-    /// previously consumed none of `headless` at all, so Tab-focusing a
-    /// `Button` and pressing Enter/Space did nothing (the headless
-    /// activation logic `Button::handle_key_down`/`handle_key_up` already
-    /// implements, correctly, was simply never called from here). Only
-    /// [`NodeKind::Button`] is wired in today — `Toggle`/`MenuList` aren't
-    /// `NodeKind` variants `focus_order` can ever Tab to in the first place
-    /// (tracked at #601, blocked on their own `NodeKind` promotion), so
-    /// there is nothing yet for a focused node of either kind to delegate
-    /// to here.
-    ///
-    /// `physical_key` is the real key that generated this event — tracked
-    /// alongside the stored press (#588 review) so an unrelated key's
-    /// `KeyUp` can never resolve a press a *different* physical key armed
-    /// (holding Space on a focused Button, then also tapping Enter before
-    /// releasing Space, must not fire it on Enter's release: `" "` and
-    /// `"Enter"` both map to the same `KeyboardInteractable` match arms,
-    /// so nothing else here would otherwise tell them apart). `key` is the
-    /// `KeyboardInteractable`-shaped string (`" "` or `"Enter"`, matching
-    /// [`HeadlessButton::handle_key_down`]'s own match arms exactly,
-    /// rather than re-deriving a second mapping from `KeyCode`); `pressed`
-    /// distinguishes a `KeyDown` from a `KeyUp`; `repeat` is the OS
-    /// auto-repeat flag, consulted only on `KeyDown` so a held key arms
-    /// the visual once per physical press rather than every repeat tick —
-    /// the same convention the `F6` theme-toggle handler's own `!event.repeat`
-    /// guard already uses in `window_event`. Returns `true` when the caller
-    /// should rebuild + redraw.
-    ///
-    /// On `KeyDown` (non-repeat): a pending press from a *different*
-    /// physical key is left alone rather than overwritten — the first key
-    /// still owns the arm, and its own eventual release is what resolves
-    /// it. Otherwise, [`WgpuApp::focused_actionable_button`] already
-    /// requires an *enabled* `Button`, so a fresh [`HeadlessButton`]
-    /// (default-built, so not disabled) is enough to run
-    /// [`KeyboardInteractable::handle_key_down`]'s own match on `key` — if
-    /// that decides to press, the button and `physical_key` are stored as
-    /// [`WgpuApp::key_pressed_button`], folded into [`WgpuApp::armed_node`]
-    /// for the pressed visual via [`WgpuApp::update_armed_node`] (the
-    /// original issue's "should also visually arm/press the button briefly"
-    /// ask).
-    ///
-    /// On `KeyUp`: if `physical_key` doesn't match the one that armed the
-    /// stored press, it's left untouched (not even peeked at) and this
-    /// returns `false` — this `KeyUp` belongs to some other key entirely.
-    /// Otherwise, takes the stored press and re-reads whether `id` is
-    /// still both focused and a `Button` at all (a structural identity
-    /// check this method must make itself — `HeadlessButton` has no
-    /// notion of `NodeId` or the tree — mirroring the mouse's
-    /// press-to-arm contract, [`crate::pointer::PointerState::on_release`]:
-    /// a `KeyUp` after `Tab` moved focus to a different node never fires,
-    /// exactly like a mouse release landing on a different node than the
-    /// one its press armed). If it's still the same `Button`, feeds its
-    /// *current* `disabled` flag into the same `HeadlessButton` via
-    /// [`HeadlessButton::set_disabled`] and calls
-    /// [`KeyboardInteractable::handle_key_up`] — this is the genuinely
-    /// delegated part: whether a disabled-mid-hold button still releases
-    /// (and so fires) is `ButtonState`'s own guard, not a second copy of it
-    /// written here. Only on an actual pressed→released transition does it
-    /// fire the real tree action through [`WgpuApp::fire_action_id`], via a
-    /// fresh [`WgpuApp::focused_actionable_button`] lookup for the current
-    /// `ActionId`.
+    /// Button and Toggle share matching-key release semantics and repeat
+    /// suppression. Direct headless Toggle callers retain immediate key-down.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_activation_key(
         &mut self,
@@ -3799,55 +3714,44 @@ impl WgpuApp {
             if repeat || self.key_pressed_button.is_some() {
                 return false;
             }
-            let Some((id, _)) = self.focused_actionable_button() else {
+            let Some(id) = self.focused_activation_target() else {
                 return false;
             };
-            let mut headless = HeadlessButton::builder().build();
-            headless.handle_key_down(key);
-            if !headless.is_pressed() {
-                return false;
-            }
-            self.key_pressed_button = Some((id, physical_key, headless));
+            let press = self.core.as_ref().and_then(|core| {
+                KeyboardActivation::new(core.borrow().tree(), id, self.scene.viewport.width, key)
+            });
+            let Some(press) = press else { return false };
+            self.key_pressed_button = Some((id, physical_key, press));
             self.update_armed_node()
         } else {
-            let armed_key = self.key_pressed_button.as_ref().map(|&(_, key, _)| key);
-            if armed_key != Some(physical_key) {
+            if self.key_pressed_button.as_ref().map(|&(_, key, _)| key) != Some(physical_key) {
                 return false;
             }
-            let Some((id, _, mut headless)) = self.key_pressed_button.take() else {
+            let Some((id, _, press)) = self.key_pressed_button.take() else {
                 return false;
             };
             let armed_changed = self.update_armed_node();
             let Some(core) = self.core.as_ref() else {
                 return armed_changed;
             };
-            let current_disabled = {
-                let core_ref = core.borrow();
-                match core_ref.tree().get(id).map(|node| &node.kind) {
-                    Some(NodeKind::Button(b)) if self.focused_node == Some(id) => Some(b.disabled),
-                    _ => None,
-                }
-            };
-            let Some(current_disabled) = current_disabled else {
+            let outcome = press.release(
+                core.borrow_mut().tree_mut(),
+                id,
+                self.focused_node,
+                self.scene.viewport.width,
+                key,
+            );
+            let Some(action) = outcome else {
                 return armed_changed;
             };
-            headless.set_disabled(current_disabled);
-            let was_pressed = headless.is_pressed();
-            headless.handle_key_up(key);
-            if !was_pressed || headless.is_pressed() {
-                return armed_changed;
+            if let Some(action) = action {
+                self.fire_action_id(action);
             }
-            let Some((button_id, action_id)) = self.focused_actionable_button() else {
-                return armed_changed;
-            };
-            let fired = self.fire_action_id(action_id);
-            let context_menu_closed = self.close_context_menu_for_item(button_id);
-            // #672 round 2: keyboard Enter/Space on Cancel/Action closes
-            // the dialog too — same hook `handle_mouse_release`'s own
-            // click path calls, since this is the keyboard's equivalent
-            // "fired, now close" moment for the exact same button.
-            let alert_dialog_closed = self.close_alert_dialog_if_button_is_its_own(button_id);
-            armed_changed || fired || context_menu_closed || alert_dialog_closed
+            self.close_context_menu_for_item(id);
+            self.close_alert_dialog_if_button_is_its_own(id);
+            // A Toggle can mutate even without a handler or a visual arm
+            // change (for example while the pointer holds the same target).
+            true
         }
     }
 
@@ -3882,12 +3786,12 @@ impl WgpuApp {
     ///
     /// Returns `None` for any key other than `Enter`/`NumpadEnter`/`Space`,
     /// *and* for one of those three when there's nothing to do with it:
-    /// on `KeyDown`, no focused actionable `Button`; on `KeyUp`, no
+    /// on `KeyDown`, no focused actionable Button/Toggle; on `KeyUp`, no
     /// pending [`WgpuApp::key_pressed_button`] to resolve. `None` means
     /// "fall through, untouched" — critically, Space must still reach a
     /// focused `TextField` as an ordinary character, not be swallowed
     /// here. `KeyUp` is deliberately *not* gated on
-    /// [`WgpuApp::focused_actionable_button`] the same way `KeyDown` is —
+    /// [`WgpuApp::focused_activation_target`] the same way `KeyDown` is —
     /// it must still be able to resolve (and correctly refuse to fire) a
     /// pending press whose button went disabled, lost focus to something
     /// other than `Tab`/`Escape`/a mouse click, or belongs to a
@@ -3924,7 +3828,7 @@ impl WgpuApp {
             _ => return None,
         };
         let should_handle = if pressed {
-            self.focused_actionable_button().is_some()
+            self.focused_activation_target().is_some()
         } else {
             self.key_pressed_button.is_some()
         };
@@ -4981,20 +4885,23 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
+        let key_cancelled = self.cancel_pending_activation_key();
         // #672 round 2: a press outside an open `AlertDialog`'s own
-        // trigger-plus-content subtree does nothing at all — checked
+        // trigger-plus-content subtree cannot arm a pointer gesture — checked
         // first, ahead of even the scrollbar-thumb/`Slider` press checks
         // below, since those aren't exempt from the modal either (see
         // `mouse_input_allowed_given_open_alert_dialog`'s own doc).
         if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
-            return false;
+            // Cancelling a held activation key still needs to repaint
+            // the button without its pressed chrome.
+            return key_cancelled;
         }
         // #335: a press on a scrollbar thumb begins a drag instead of
         // the normal press-to-arm click gesture — it must not also arm a
         // tree node, and (matching this arm's pre-#571 behavior) triggers
         // no rebuild of its own.
         if self.begin_scroll_thumb_drag(cursor) {
-            return false;
+            return key_cancelled;
         }
         // #580/#598: same reasoning as the scrollbar-thumb check above,
         // for a `Slider` press — it also immediately jumps the value to
@@ -5052,7 +4959,10 @@ impl WgpuApp {
         // #366: repaint the newly-armed button's `active_*` press
         // feedback immediately, rather than waiting for the eventual
         // release/action rebuild.
-        self.update_armed_node() || text_field_hit.is_some() || textarea_hit.is_some()
+        self.update_armed_node()
+            || text_field_hit.is_some()
+            || textarea_hit.is_some()
+            || key_cancelled
     }
 
     /// `WindowEvent::MouseInput`'s `MouseButton::Right` branch (#582) —
@@ -9492,7 +9402,7 @@ mod tests {
     /// `route_activation_key` intercepts on `KeyDown`, for each of the
     /// three physical keys that count as this gesture — `Enter` and
     /// `NumpadEnter` both map to the same `"Enter"` string
-    /// [`KeyboardInteractable::handle_key_down`] matches on, same as a
+    /// [`mikui_core::headless::KeyboardInteractable::handle_key_down`] matches on, same as a
     /// real keyboard's main and numpad Enter keys are interchangeable.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -13007,7 +12917,7 @@ mod tests {
     /// (bypassing the proactive clear `try_rebuild_scene_from_tree`
     /// normally performs on the very same resize), a hidden node must
     /// never be treated as a real activation target.
-    /// `focused_actionable_button`'s own visibility check is what this
+    /// `focused_activation_target`'s own visibility check is what this
     /// exercises directly, by restoring the stale focus by hand after a
     /// hiding resize has already cleared it once.
     #[cfg(not(target_arch = "wasm32"))]
@@ -13035,7 +12945,7 @@ mod tests {
         assert_eq!(app.focused_node, None);
 
         // Restore the stale focus by hand, simulating a path that
-        // bypasses the proactive clear — `focused_actionable_button`'s
+        // bypasses the proactive clear — `focused_activation_target`'s
         // own visibility check must still refuse it.
         app.focused_node = Some(button_id);
         assert!(
@@ -17941,6 +17851,70 @@ mod tests {
             "focus must still be on Cancel after a swallowed outside click \
              — its release must be just as inert as its press was"
         );
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn outside_click_cancels_alert_dialog_keyboard_press_and_requests_redraw() {
+        use mikui_core::components::{alert_dialog, AlertDialog, Mikui};
+
+        for action_button in [false, true] {
+            let callbacks = Rc::new(Cell::new(0));
+            let on_cancel = Rc::clone(&callbacks);
+            let on_action = Rc::clone(&callbacks);
+            let core = Mikui::new().child(
+                AlertDialog::new("Delete")
+                    .on_cancel(move || on_cancel.set(on_cancel.get() + 1))
+                    .on_action(move || on_action.set(on_action.get() + 1)),
+            );
+            let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+            let trigger = alert_dialog_trigger_node(&app);
+            assert!(app.open_alert_dialog_if_trigger(trigger));
+            app.rebuild_scene_from_tree();
+            let button = {
+                let core = app.core.as_ref().unwrap().borrow();
+                if action_button {
+                    alert_dialog::action_button_id(core.tree(), trigger)
+                } else {
+                    alert_dialog::cancel_button_id(core.tree(), trigger)
+                }
+                .unwrap()
+            };
+            if action_button {
+                assert!(app.apply_tab_press(false));
+            }
+            assert_eq!(app.focused_node, Some(button));
+            app.rebuild_scene_from_tree();
+            let idle = app.scene.primitives.clone();
+            let space = PhysicalKey::Code(KeyCode::Space);
+            assert!(app.handle_activation_key(space, " ", true, false));
+            assert_eq!(app.armed_node, Some(button));
+            app.rebuild_scene_from_tree();
+            assert_ne!(app.scene.primitives, idle, "held Space must paint pressed");
+
+            let outside = crate::types::Point::new(-1000.0, -1000.0);
+            assert!(!app.mouse_input_allowed_given_open_alert_dialog(outside));
+            assert!(
+                app.handle_mouse_press(outside, std::time::Instant::now()),
+                "cancelling the held key must request a rebuild and redraw"
+            );
+            assert!(app.key_pressed_button.is_none());
+            assert_eq!(app.armed_node, None);
+            app.rebuild_scene_from_tree();
+            assert_eq!(app.scene.primitives, idle, "pressed chrome must clear");
+            assert!(!app.handle_mouse_release(outside));
+            assert!(!app.handle_activation_key(space, " ", false, false));
+            assert_eq!(app.focused_node, Some(button));
+            assert_eq!(callbacks.get(), 0);
+            assert!(alert_dialog::is_alert_dialog_open(
+                app.core.as_ref().unwrap().borrow().tree(),
+                trigger
+            ));
+            assert!(
+                !app.handle_mouse_press(outside, std::time::Instant::now()),
+                "an outside press with no pending key remains inert"
+            );
+        }
     }
 
     /// Review (request-changes): pressing Action, dragging outside the

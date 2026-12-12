@@ -38,6 +38,112 @@ use mikui_runtime::{ActionId, AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 
 use crate::components::{caret_for_x, word_click_byte_at_x};
+
+/// A Button-style release gesture shared by native and WebGPU canvas input.
+/// Eligibility is observed at projection and again before release; value and
+/// handler changes do not invalidate a held Toggle.
+pub struct KeyboardActivation {
+    kind: ActivationKind,
+    button: mikui_core::headless::Button,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActivationKind {
+    Button,
+    Toggle,
+}
+
+impl KeyboardActivation {
+    fn kind(tree: &AppTree, id: NodeId, width: f32) -> Option<ActivationKind> {
+        let open = mikui_core::components::alert_dialog::open_trigger_ids(tree);
+        if !open.is_empty()
+            && !open.iter().any(|&trigger| {
+                mikui_core::components::alert_dialog::trigger_for(tree, id) == Some(trigger)
+            })
+        {
+            return None;
+        }
+        // Check attachment as well as generation and responsive visibility.
+        // Raw node edits are supported: only states observed here matter.
+        let mut current = id;
+        for _ in 0..tree.len() {
+            let node = tree.get(current)?;
+            if node.resolved.at_viewport(width).hidden {
+                return None;
+            }
+            if current == tree.root() {
+                return match &tree.get(id)?.kind {
+                    NodeKind::Button(b) if !b.disabled && b.on_press.is_some() => {
+                        Some(ActivationKind::Button)
+                    }
+                    NodeKind::Custom { type_name, props }
+                        if type_name == "toggle"
+                            && !props
+                                .get("disabled")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false) =>
+                    {
+                        Some(ActivationKind::Toggle)
+                    }
+                    _ => None,
+                };
+            }
+            let parent = node.parent?;
+            if !tree.get(parent)?.children.contains(&current) {
+                return None;
+            }
+            current = parent;
+        }
+        None
+    }
+
+    /// Whether this is an enabled, visible, attached Button or Toggle.
+    pub fn is_actionable(tree: &AppTree, id: NodeId, width: f32) -> bool {
+        Self::kind(tree, id, width).is_some()
+    }
+
+    /// Arm Enter/Space using the existing headless Button release semantics.
+    pub fn new(tree: &AppTree, id: NodeId, width: f32, key: &str) -> Option<Self> {
+        use mikui_core::headless::KeyboardInteractable;
+        let kind = Self::kind(tree, id, width)?;
+        let mut button = mikui_core::headless::Button::builder().build();
+        button.handle_key_down(key);
+        button.is_pressed().then_some(Self { kind, button })
+    }
+
+    /// Reconcile against current identity, eligibility and focus.
+    pub fn is_valid(&self, tree: &AppTree, id: NodeId, focus: Option<NodeId>, width: f32) -> bool {
+        focus == Some(id) && Self::kind(tree, id, width) == Some(self.kind)
+    }
+
+    /// Commit against live props. `Some(None)` means a handlerless Toggle
+    /// mutated; `None` means the gesture was cancelled. Dispatch belongs to
+    /// the caller so user callbacks run outside any mutable tree borrow.
+    pub fn release(
+        mut self,
+        tree: &mut AppTree,
+        id: NodeId,
+        focus: Option<NodeId>,
+        width: f32,
+        key: &str,
+    ) -> Option<Option<ActionId>> {
+        use mikui_core::headless::KeyboardInteractable;
+        if !self.is_valid(tree, id, focus, width) {
+            return None;
+        }
+        self.button.handle_key_up(key);
+        if self.button.is_pressed() {
+            return None;
+        }
+        Some(match self.kind {
+            ActivationKind::Toggle => mikui_core::components::toggle::activate(tree, id),
+            ActivationKind::Button => match &tree.get(id)?.kind {
+                NodeKind::Button(button) => button.on_press,
+                _ => return None,
+            },
+        })
+    }
+}
 use crate::theme::WgpuTheme;
 use crate::types::{rect_contains, rect_contains_rounded, Point, Rect, Size};
 use crate::walker::HitTestEntry;
@@ -471,10 +577,8 @@ fn is_dynamically_key_activated_custom(type_name: &str) -> bool {
 /// fall back to its own next handler in the chain for everything else.
 /// Native-only (`#[cfg(not(target_arch = "wasm32"))]`), same as
 /// `apply_focused_text_field_key` itself: `mikui-web`'s WebGPU canvas
-/// mode has no keyboard dispatch for *any* dynamically-activated Custom
-/// node yet (`"toggle"`/`"segmented_select"`/`"slider"` are click-only
-/// there too, via [`dispatch_custom_click`] alone) — this doesn't widen
-/// that existing gap, just doesn't close it for `"input_otp"` either.
+/// mode handles Toggle release gestures through [`KeyboardActivation`],
+/// but does not yet dispatch `"input_otp"` keystrokes through this helper.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn dispatch_custom_key(
     tree: &mut AppTree,

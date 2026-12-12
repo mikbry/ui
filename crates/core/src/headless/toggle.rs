@@ -189,6 +189,38 @@ mod tests {
     }
 
     #[test]
+    fn immediate_callers_toggle_on_each_key_down_and_never_on_key_up() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        for key in ["Enter", " "] {
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let seen_in = Rc::clone(&seen);
+            let mut toggle = Toggle::builder()
+                .on_change(move |checked| seen_in.borrow_mut().push(checked))
+                .build();
+
+            toggle.handle_key_up(key);
+            assert!(!toggle.is_checked());
+            assert!(seen.borrow().is_empty());
+
+            toggle.handle_key_down(key);
+            assert!(toggle.is_checked());
+            assert_eq!(*seen.borrow(), vec![true]);
+
+            // This API has no repeat flag. Native/canvas must suppress
+            // repeats before dispatch, without changing direct callers.
+            toggle.handle_key_down(key);
+            assert!(!toggle.is_checked());
+            assert_eq!(*seen.borrow(), vec![true, false]);
+
+            toggle.handle_key_up(key);
+            assert!(!toggle.is_checked());
+            assert_eq!(*seen.borrow(), vec![true, false]);
+        }
+    }
+
+    #[test]
     fn other_keys_do_not_toggle() {
         let mut toggle = Toggle::builder().build();
         toggle.handle_key_down("Tab");
