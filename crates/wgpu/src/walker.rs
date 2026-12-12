@@ -1602,11 +1602,16 @@ fn walk_app_tree_inner(
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
     // The trigger's props can change without revising either item button.
     // Invalidate cached paint when the resolved highlight moves.
-    let highlighted_node = options.focused_node.and_then(|id| {
-        mikui_core::components::command::highlighted_button_id(tree, id)
-    });
+    let highlighted_node = options
+        .focused_node
+        .and_then(|id| mikui_core::components::command::highlighted_button_id(tree, id));
     if let Some(cache) = cache.as_deref_mut() {
-        cache.invalidate_if_stale(tree.epoch(), options.viewport, options.theme, highlighted_node);
+        cache.invalidate_if_stale(
+            tree.epoch(),
+            options.viewport,
+            options.theme,
+            highlighted_node,
+        );
         cache.prune_removed(tree);
     }
 
