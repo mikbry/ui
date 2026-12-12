@@ -5,6 +5,12 @@ targets are 1 ms CPU for UI update plus encode, 0.5 ms GPU for the HUD pass,
 and less than 64 MB of UI GPU memory at 1920×1080 on representative macOS and
 Windows hardware.
 
+The [2026-12-12 evidence capture](../../docs/reports/embedded-budget-230/README.md)
+adds three release runs at 1920×1080 on the actual M4 Max / Metal platform,
+including corrected shadow bytes, all 366 frame rows, and a reproducible
+summary. It is an offscreen fixed-input baseline; representative hardware,
+Windows, and complete memory-ceiling acceptance remain pending.
+
 ## Reproduce the offscreen run
 
 Run from the repository root on macOS with a hardware Metal adapter and
