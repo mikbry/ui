@@ -1,0 +1,150 @@
+lane=default run=1
+retained rows=8 scenario=leaf-warm baseline=(1, 1, 0, 1) trial=(9, 9, 0, 9) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=leaf-warm samples=301 eligible_hits=2568 baseline=(8, 1) trial=(0, 9) fresh=(9, 0) baseline_us=2.417/2.625 trial_us=2.125/2.333 fresh_us=2.209/2.334
+retained rows=8 scenario=cold baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=cold samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=20.916/22.708 trial_us=22.250/23.917 fresh_us=18.417/19.958
+retained rows=8 scenario=warm baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=warm samples=301 eligible_hits=2568 baseline=(16, 9) trial=(0, 9) fresh=(25, 0) baseline_us=18.125/20.042 trial_us=17.166/19.083 fresh_us=17.958/19.875
+retained rows=8 scenario=props baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=props samples=301 eligible_hits=2247 baseline=(16, 9) trial=(2, 9) fresh=(25, 0) baseline_us=20.167/21.917 trial_us=19.792/22.250 fresh_us=20.000/21.791
+retained rows=8 scenario=grow-shrink baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=grow-shrink samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=22.333/24.000 trial_us=25.459/27.333 fresh_us=20.250/21.875
+retained rows=8 scenario=external-dirty baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=external-dirty samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=22.542/25.500 trial_us=26.167/29.250 fresh_us=19.959/22.083
+retained rows=32 scenario=leaf-warm baseline=(1, 1, 0, 1) trial=(33, 33, 0, 33) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=leaf-warm samples=301 eligible_hits=10272 baseline=(32, 1) trial=(0, 33) fresh=(33, 0) baseline_us=6.250/6.542 trial_us=5.291/5.666 fresh_us=5.625/5.959
+retained rows=32 scenario=cold baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=cold samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=73.167/85.417 trial_us=77.167/90.417 fresh_us=65.459/78.250
+retained rows=32 scenario=warm baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=warm samples=301 eligible_hits=10272 baseline=(64, 33) trial=(0, 33) fresh=(97, 0) baseline_us=64.333/68.958 trial_us=61.500/66.083 fresh_us=64.292/68.459
+retained rows=32 scenario=props baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=props samples=301 eligible_hits=9951 baseline=(64, 33) trial=(2, 33) fresh=(97, 0) baseline_us=69.375/79.125 trial_us=66.333/75.291 fresh_us=68.209/78.958
+retained rows=32 scenario=grow-shrink baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=grow-shrink samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=78.250/85.916 trial_us=89.000/96.916 fresh_us=70.500/77.500
+retained rows=32 scenario=external-dirty baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=external-dirty samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=74.417/79.750 trial_us=89.542/95.834 fresh_us=66.292/69.834
+lane=default run=2
+retained rows=8 scenario=leaf-warm baseline=(1, 1, 0, 1) trial=(9, 9, 0, 9) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=leaf-warm samples=301 eligible_hits=2568 baseline=(8, 1) trial=(0, 9) fresh=(9, 0) baseline_us=2.458/3.084 trial_us=2.167/2.709 fresh_us=2.250/2.792
+retained rows=8 scenario=cold baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=cold samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=20.375/22.458 trial_us=21.750/23.958 fresh_us=18.042/20.209
+retained rows=8 scenario=warm baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=warm samples=301 eligible_hits=2568 baseline=(16, 9) trial=(0, 9) fresh=(25, 0) baseline_us=18.209/19.625 trial_us=17.250/19.042 fresh_us=18.083/20.000
+retained rows=8 scenario=props baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=props samples=301 eligible_hits=2247 baseline=(16, 9) trial=(2, 9) fresh=(25, 0) baseline_us=20.292/21.250 trial_us=19.958/21.041 fresh_us=20.208/21.208
+retained rows=8 scenario=grow-shrink baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=grow-shrink samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=22.084/23.333 trial_us=25.250/26.250 fresh_us=20.208/21.125
+retained rows=8 scenario=external-dirty baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=external-dirty samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=22.084/23.125 trial_us=25.709/26.875 fresh_us=19.750/20.500
+retained rows=32 scenario=leaf-warm baseline=(1, 1, 0, 1) trial=(33, 33, 0, 33) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=leaf-warm samples=301 eligible_hits=10272 baseline=(32, 1) trial=(0, 33) fresh=(33, 0) baseline_us=6.125/6.417 trial_us=5.291/5.542 fresh_us=5.541/5.792
+retained rows=32 scenario=cold baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=cold samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=71.375/77.542 trial_us=76.125/82.250 fresh_us=64.333/70.084
+retained rows=32 scenario=warm baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=warm samples=301 eligible_hits=10272 baseline=(64, 33) trial=(0, 33) fresh=(97, 0) baseline_us=65.125/68.166 trial_us=61.459/64.000 fresh_us=64.334/66.584
+retained rows=32 scenario=props baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=props samples=301 eligible_hits=9951 baseline=(64, 33) trial=(2, 33) fresh=(97, 0) baseline_us=69.500/76.292 trial_us=66.583/73.750 fresh_us=68.625/75.708
+retained rows=32 scenario=grow-shrink baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=grow-shrink samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=76.500/82.292 trial_us=87.834/92.792 fresh_us=69.666/73.709
+retained rows=32 scenario=external-dirty baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=external-dirty samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=76.416/83.042 trial_us=92.042/99.625 fresh_us=68.041/73.083
+lane=default run=3
+retained rows=8 scenario=leaf-warm baseline=(1, 1, 0, 1) trial=(9, 9, 0, 9) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=leaf-warm samples=301 eligible_hits=2568 baseline=(8, 1) trial=(0, 9) fresh=(9, 0) baseline_us=2.375/2.625 trial_us=2.125/2.292 fresh_us=2.167/2.375
+retained rows=8 scenario=cold baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=cold samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=20.667/22.375 trial_us=22.042/23.416 fresh_us=18.250/19.708
+retained rows=8 scenario=warm baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=warm samples=301 eligible_hits=2568 baseline=(16, 9) trial=(0, 9) fresh=(25, 0) baseline_us=18.125/20.459 trial_us=17.125/19.625 fresh_us=17.917/20.500
+retained rows=8 scenario=props baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=props samples=301 eligible_hits=2247 baseline=(16, 9) trial=(2, 9) fresh=(25, 0) baseline_us=20.083/21.375 trial_us=19.708/20.959 fresh_us=20.000/21.084
+retained rows=8 scenario=grow-shrink baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=grow-shrink samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=22.416/24.125 trial_us=25.500/27.250 fresh_us=20.417/21.709
+retained rows=8 scenario=external-dirty baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=external-dirty samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=22.083/25.291 trial_us=25.709/29.291 fresh_us=19.583/22.875
+retained rows=32 scenario=leaf-warm baseline=(1, 1, 0, 1) trial=(33, 33, 0, 33) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=leaf-warm samples=301 eligible_hits=10272 baseline=(32, 1) trial=(0, 33) fresh=(33, 0) baseline_us=5.959/6.292 trial_us=5.166/5.458 fresh_us=5.375/5.709
+retained rows=32 scenario=cold baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=cold samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=72.875/78.750 trial_us=77.375/83.875 fresh_us=65.625/70.625
+retained rows=32 scenario=warm baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=warm samples=301 eligible_hits=10272 baseline=(64, 33) trial=(0, 33) fresh=(97, 0) baseline_us=66.791/72.542 trial_us=63.833/68.500 fresh_us=66.875/71.459
+retained rows=32 scenario=props baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=props samples=301 eligible_hits=9951 baseline=(64, 33) trial=(2, 33) fresh=(97, 0) baseline_us=68.833/73.375 trial_us=65.959/70.125 fresh_us=67.917/71.875
+retained rows=32 scenario=grow-shrink baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=grow-shrink samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=76.625/82.583 trial_us=87.875/94.125 fresh_us=69.791/74.083
+retained rows=32 scenario=external-dirty baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=external-dirty samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=73.875/77.708 trial_us=89.000/92.542 fresh_us=65.833/68.459
+lane=bitmap run=1
+retained rows=8 scenario=leaf-warm baseline=(1, 1, 0, 1) trial=(9, 9, 0, 9) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=leaf-warm samples=301 eligible_hits=2568 baseline=(8, 1) trial=(0, 9) fresh=(9, 0) baseline_us=2.375/2.583 trial_us=2.125/2.375 fresh_us=2.166/2.333
+retained rows=8 scenario=cold baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=cold samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=20.125/23.333 trial_us=21.667/25.875 fresh_us=18.125/20.958
+retained rows=8 scenario=warm baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=warm samples=301 eligible_hits=2568 baseline=(16, 9) trial=(0, 9) fresh=(25, 0) baseline_us=17.792/19.750 trial_us=16.666/18.667 fresh_us=17.917/19.416
+retained rows=8 scenario=props baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=props samples=301 eligible_hits=2247 baseline=(16, 9) trial=(2, 9) fresh=(25, 0) baseline_us=20.042/20.750 trial_us=19.542/20.250 fresh_us=19.875/20.541
+retained rows=8 scenario=grow-shrink baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=grow-shrink samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=22.291/24.833 trial_us=25.084/27.041 fresh_us=20.208/22.709
+retained rows=8 scenario=external-dirty baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=external-dirty samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=21.917/22.875 trial_us=25.625/26.875 fresh_us=19.583/20.375
+retained rows=32 scenario=leaf-warm baseline=(1, 1, 0, 1) trial=(33, 33, 0, 33) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=leaf-warm samples=301 eligible_hits=10272 baseline=(32, 1) trial=(0, 33) fresh=(33, 0) baseline_us=6.333/6.583 trial_us=5.333/5.542 fresh_us=5.667/5.917
+retained rows=32 scenario=cold baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=cold samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=70.375/74.250 trial_us=75.000/79.000 fresh_us=63.625/67.541
+retained rows=32 scenario=warm baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=warm samples=301 eligible_hits=10272 baseline=(64, 33) trial=(0, 33) fresh=(97, 0) baseline_us=65.084/68.583 trial_us=61.209/64.917 fresh_us=64.708/68.791
+retained rows=32 scenario=props baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=props samples=301 eligible_hits=9951 baseline=(64, 33) trial=(2, 33) fresh=(97, 0) baseline_us=69.334/71.875 trial_us=66.292/69.542 fresh_us=68.791/72.084
+retained rows=32 scenario=grow-shrink baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=grow-shrink samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=75.916/82.292 trial_us=86.416/91.875 fresh_us=68.792/73.208
+retained rows=32 scenario=external-dirty baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=external-dirty samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=75.791/82.292 trial_us=90.458/96.666 fresh_us=66.958/71.250
+lane=bitmap run=2
+retained rows=8 scenario=leaf-warm baseline=(1, 1, 0, 1) trial=(9, 9, 0, 9) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=leaf-warm samples=301 eligible_hits=2568 baseline=(8, 1) trial=(0, 9) fresh=(9, 0) baseline_us=2.333/2.458 trial_us=2.083/2.291 fresh_us=2.125/2.333
+retained rows=8 scenario=cold baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=cold samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=20.250/22.250 trial_us=21.875/23.584 fresh_us=18.292/19.792
+retained rows=8 scenario=warm baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=warm samples=301 eligible_hits=2568 baseline=(16, 9) trial=(0, 9) fresh=(25, 0) baseline_us=18.166/20.667 trial_us=17.041/19.709 fresh_us=18.250/20.417
+retained rows=8 scenario=props baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=props samples=301 eligible_hits=2247 baseline=(16, 9) trial=(2, 9) fresh=(25, 0) baseline_us=20.334/22.125 trial_us=19.791/21.792 fresh_us=20.208/22.583
+retained rows=8 scenario=grow-shrink baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=grow-shrink samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=22.791/26.291 trial_us=25.667/31.542 fresh_us=20.708/26.167
+retained rows=8 scenario=external-dirty baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=external-dirty samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=23.625/27.500 trial_us=27.500/32.750 fresh_us=20.959/24.625
+retained rows=32 scenario=leaf-warm baseline=(1, 1, 0, 1) trial=(33, 33, 0, 33) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=leaf-warm samples=301 eligible_hits=10272 baseline=(32, 1) trial=(0, 33) fresh=(33, 0) baseline_us=6.167/7.042 trial_us=5.250/6.125 fresh_us=5.583/6.417
+retained rows=32 scenario=cold baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=cold samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=71.959/76.792 trial_us=76.792/81.500 fresh_us=64.833/69.583
+retained rows=32 scenario=warm baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=warm samples=301 eligible_hits=10272 baseline=(64, 33) trial=(0, 33) fresh=(97, 0) baseline_us=64.875/70.250 trial_us=61.250/65.958 fresh_us=64.667/69.625
+retained rows=32 scenario=props baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=props samples=301 eligible_hits=9951 baseline=(64, 33) trial=(2, 33) fresh=(97, 0) baseline_us=68.416/74.334 trial_us=65.667/70.125 fresh_us=68.291/72.708
+retained rows=32 scenario=grow-shrink baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=grow-shrink samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=76.083/82.500 trial_us=86.291/92.209 fresh_us=69.167/73.417
+retained rows=32 scenario=external-dirty baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=external-dirty samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=75.083/79.334 trial_us=89.791/93.292 fresh_us=66.958/69.792
+lane=bitmap run=3
+retained rows=8 scenario=leaf-warm baseline=(1, 1, 0, 1) trial=(9, 9, 0, 9) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=leaf-warm samples=301 eligible_hits=2568 baseline=(8, 1) trial=(0, 9) fresh=(9, 0) baseline_us=2.250/2.500 trial_us=2.042/2.250 fresh_us=2.084/2.292
+retained rows=8 scenario=cold baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=cold samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=20.625/23.167 trial_us=22.167/25.083 fresh_us=18.375/20.875
+retained rows=8 scenario=warm baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=warm samples=301 eligible_hits=2568 baseline=(16, 9) trial=(0, 9) fresh=(25, 0) baseline_us=18.000/19.625 trial_us=16.875/18.416 fresh_us=18.208/19.709
+retained rows=8 scenario=props baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=props samples=301 eligible_hits=2247 baseline=(16, 9) trial=(2, 9) fresh=(25, 0) baseline_us=20.083/21.125 trial_us=19.666/21.000 fresh_us=19.834/21.292
+retained rows=8 scenario=grow-shrink baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=grow-shrink samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=22.458/25.166 trial_us=25.333/28.417 fresh_us=20.458/22.208
+retained rows=8 scenario=external-dirty baseline=(9, 17, 24, 9) trial=(25, 57, 48, 41) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=8 scenario=external-dirty samples=301 eligible_hits=0 baseline=(25, 0) trial=(25, 0) fresh=(25, 0) baseline_us=22.541/24.042 trial_us=26.208/28.208 fresh_us=20.041/21.292
+retained rows=32 scenario=leaf-warm baseline=(1, 1, 0, 1) trial=(33, 33, 0, 33) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=leaf-warm samples=301 eligible_hits=10272 baseline=(32, 1) trial=(0, 33) fresh=(33, 0) baseline_us=6.334/6.583 trial_us=5.459/5.666 fresh_us=5.709/5.916
+retained rows=32 scenario=cold baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=cold samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=71.375/75.667 trial_us=76.500/79.541 fresh_us=64.666/68.625
+retained rows=32 scenario=warm baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=warm samples=301 eligible_hits=10272 baseline=(64, 33) trial=(0, 33) fresh=(97, 0) baseline_us=65.542/71.917 trial_us=62.083/68.500 fresh_us=65.209/72.083
+retained rows=32 scenario=props baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=props samples=301 eligible_hits=9951 baseline=(64, 33) trial=(2, 33) fresh=(97, 0) baseline_us=71.041/74.958 trial_us=68.083/72.709 fresh_us=70.708/74.458
+retained rows=32 scenario=grow-shrink baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=grow-shrink samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=74.542/80.250 trial_us=85.375/89.708 fresh_us=68.041/71.541
+retained rows=32 scenario=external-dirty baseline=(33, 65, 96, 33) trial=(97, 225, 192, 161) (entries/primitives/hits/layouts; element counts, not bytes)
+rows=32 scenario=external-dirty samples=301 eligible_hits=0 baseline=(97, 0) trial=(97, 0) fresh=(97, 0) baseline_us=75.500/79.250 trial_us=90.500/94.625 fresh_us=67.125/70.125
