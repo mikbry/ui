@@ -24,3 +24,8 @@ path = "tests/macos_status_item_only.rs"
 name = "macos_vibrancy"
 harness = false
 path = "tests/macos_vibrancy.rs"
+
+[[test]]
+name = "macos_window_probe"
+harness = false
+path = "tests/macos_window_probe.rs"

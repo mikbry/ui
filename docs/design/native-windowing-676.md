@@ -293,3 +293,65 @@ needed:
 
 Keep #676 open until these gates have actual evidence. This checkout-only
 design pass does not publish an issue update or claim prototype completion.
+
+## Isolated window/input probe follow-up
+
+An independently runnable [native probe](../../crates/native/examples/window_probe/README.md)
+now implements hidden window creation, authoritative logical/backing metrics,
+resize, owned key/pointer snapshots, and repeated native teardown. Its optional
+interactive mode is a bounded diagnostic pump. The existing library and
+production backend remain unchanged, with no manifest dependency or lockfile
+change. The example and `macos_window_probe` integration test share the same
+implementation; the test runs on the process main thread on both macOS
+architectures, with an explicit Intel rectangle-return ABI path.
+
+This is a precursor to G2, which still requires rendering, safe surface leases,
+owned-loop/host-loop behavior and teardown evidence. It does not implement
+the portable contract proposed above or establish text/session conformance.
+The historical design-pass verification record above remains distinct from
+the follow-up's implementation checks.
+
+Follow-up verification on 2026-12-12, arm64 macOS 15.7.3 (24G419):
+
+- Native workspace `cargo test --locked --all-targets`, doctests, build and
+  `clippy --all-targets -- -D warnings` passed. The aggregate used
+  `--workspace --exclude console-showcase --exclude web-showcase --exclude
+  native-showcase --exclude mikui-py`, as required by the backend and Python
+  link constraints. One profiling test and eight doctests remain ignored by
+  their existing annotations.
+- Each of `console-showcase`, `web-showcase` and `native-showcase` separately
+  passed native all-target tests, build and strict all-target Clippy. Python
+  separately passed tests/build/strict Clippy with
+  `--no-default-features --features parity-test,console`. These checks do not
+  cover browser execution or Python extension packaging.
+- The final standalone hidden-window example passed on arm64. The Intel
+  main-thread probe also passed under Rosetta, exercising `objc_msgSend_stret`
+  for both no-argument and rectangle-argument messages, plus point/size and
+  `BOOL` calls. Intel all-target build and strict Clippy passed using the
+  installed rustup compiler and Clippy driver. This is translated execution,
+  not physical Intel acceptance.
+- Locked offline normal/build dependency trees for `mikui-native` on both
+  macOS targets contain only the package itself. No dependency or lockfile
+  changed. Renderer dependency removal remains a separate effort.
+- Formatting and diff whitespace checks passed. Existing unused-workspace-
+  dependency manifest warnings remain; strict Rust/Clippy diagnostics passed.
+
+Equipped local preflight used the installed Command Line Tools via
+`DEVELOPER_DIR`, `SDKROOT` and target linker settings. The default selected
+Xcode SDK and home Git ignore were inaccessible to this session; checkout-local
+`GIT_CONFIG_GLOBAL` (`core.excludesFile = /dev/null`), `XDG_CONFIG_HOME` and
+`TMPDIR` resolved the build permission failures without editing global config.
+The Homebrew compiler lacked the Intel standard library; the already-installed
+rustup compiler/Clippy supplied it. Build settings were
+`CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`
+and `CARGO_BUILD_JOBS=2`. Logs and preflight scripts remain ignored under
+`target/validation-676` and `target/`; no shared caches were deleted.
+
+No interactive run or unlocked-console acceptance session was performed.
+Hidden windows reported scale 1, so physical key/pointer delivery, Retina and
+cross-display changes, visual resize/chrome behavior and native close-button
+interaction remain unverified. Physical Intel hardware and oldest-supported-OS
+coverage are unavailable in this run. IME/session fences, host-loop attachment,
+GPU presentation and surface-before-view teardown are outside this probe and
+still require implementation and acceptance evidence. The earlier G2–G5 gates
+remain pending; this follow-up does not switch a backend or close #676.
