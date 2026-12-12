@@ -168,6 +168,23 @@ fn cff_outlines_match_oracle_for_name_and_cid_keyed_fonts() {
 }
 
 #[test]
+fn cid_glyph_without_a_subfont_mapping_is_malformed() {
+    let mut bytes = CID.to_vec();
+    // Replace the fixture's format 0 FDSelect with a format 3 table with
+    // zero ranges and a sentinel at the end of the glyph array.
+    let fd_select = &mut bytes[0x0d15..0x0d1a];
+    assert_eq!(fd_select, &[0, 1, 3, 3, 0]);
+    fd_select.copy_from_slice(&[3, 0, 0, 0, 11]);
+
+    let face = SfntFace::parse(Arc::from(bytes), 0).unwrap();
+    let gid = face.glyph_index('𠀋').unwrap();
+    assert_eq!(
+        face.glyph_outline(gid),
+        Err(SfntError::Malformed("CFF FDSelect"))
+    );
+}
+
+#[test]
 fn cff_fractional_coordinates_match_oracle_across_em_sizes() {
     let fixtures: [(u16, &[u8]); 3] = [
         (100, include_bytes!("fixtures/cff/MikuiFractional-100.otf")),

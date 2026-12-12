@@ -54,8 +54,11 @@ impl CffSource {
         if glyph_id.to_u32() >= cff.num_glyphs() {
             return Err(SfntError::Malformed("CFF glyph"));
         }
+        let subfont_index = cff
+            .subfont_index(glyph_id)
+            .ok_or(SfntError::Malformed("CFF FDSelect"))?;
         let subfont = cff
-            .subfont(cff.subfont_index(glyph_id).unwrap_or(0), &[])
+            .subfont(subfont_index, &[])
             .map_err(|_| SfntError::Malformed("CFF charstring"))?;
         let mut pen = QuadraticPen {
             commands: Vec::new(),
