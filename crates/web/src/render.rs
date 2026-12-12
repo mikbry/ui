@@ -238,6 +238,7 @@ fn render_tree_inner(
         observe_table_resize(owner, id, &table, document);
     }
     install_tabs_keydown(document, &wrapper)?;
+    crate::live_update::record_node(owner, tree.root(), &wrapper);
     Ok(wrapper)
 }
 
@@ -841,6 +842,7 @@ fn render_node(
         element.set_attribute("style", &style)?;
         ensure_transformable_box(document, &element, &node.transform)?;
     }
+    crate::live_update::record_node(owner, id, &element);
     Ok(element)
 }
 
@@ -5917,23 +5919,26 @@ fn render_button(
 ///
 /// ## If the mount has been dropped
 ///
-/// Eager button handlers keep their owning tree alive for the life of
-/// the page. Windowed buttons release their handlers with their row.
+/// Ordinary handlers are disposed with their mount's render scope;
+/// `run()` keeps that scope alive for the page lifetime. Windowed buttons
+/// release their handlers with their row.
 /// The `ActionId` can go stale independently of the closure. Its
 /// generation stops matching the tree's slot once the action has been
 /// removed (`ActionRegistry::remove`, e.g. via `AppTree::remove_node`) —
 /// expected when a button's DOM node outlives its tree-side removal because
-/// there is no live re-render loop yet (#296). `ActionRegistry::fire`
-/// already treats a generation mismatch as "nothing to fire": it returns a
+/// there is no general live removal reconciliation yet (#296). Registry
+/// lookup treats a generation mismatch as "nothing to fire", leaving a
 /// non-dirty `RuntimeCtx` with no emitted signals, so a stale click is a
 /// silent no-op rather than firing a recycled slot's unrelated callback.
 fn fire_action(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -> bool {
     let id = mikui_runtime::ActionId::from_raw(index, generation);
-    // Fire on an immutable borrow (the registry only needs `&self`), then
-    // re-borrow mutably to propagate the dirty bit if needed. Splitting the
-    // borrows keeps `RefCell` happy without holding a mutable borrow across
-    // `fire`.
-    let mut ctx = owner.borrow().actions().fire(id);
+    // Clone the creation-time action before calling application code. A
+    // callback may reorder/patch its mount or drop it during dispatch.
+    let action = owner.borrow().actions().get(id).cloned();
+    let mut ctx = mikui_runtime::RuntimeCtx::default();
+    if let Some(action) = action {
+        (action.borrow_mut())(&mut ctx);
+    }
     if ctx.is_dirty() {
         owner.borrow_mut().mark_dirty();
     }

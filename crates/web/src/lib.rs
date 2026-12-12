@@ -82,7 +82,7 @@ pub mod utils;
 pub use app::{ContrastMode, WebApp};
 pub use components::{WebButton, WebToggle};
 pub use high_level::Mikui;
-pub use live_update::DomMount;
+pub use live_update::{DomKeyedChildren, DomMount, DomReorderLevel, DomUpdateError};
 // A real `mikui_core::platform::PlatformHost` backed by `navigator.clipboard`
 // / `navigator.share` (#220) — see `platform`'s own module doc. Not part of
 // the "five-module shape" list above: it's a standalone, application-wired

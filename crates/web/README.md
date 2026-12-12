@@ -31,6 +31,59 @@ loop. It leaves pending tree dirtiness intact. Worker ingress/wake (#272),
 theme selection (#204), and custom projections (#597) remain separate. See
 the [scope and verification record](../../docs/design/2026-12-12-dom-live-text-update.md).
 
+## Keyed sibling permutations (#296)
+
+`DomMount::reorder_children(parent, &ids)` permutes a complete mounted sibling
+list using full generational `NodeId`s as keys. `keyed_children` binds your
+application keys once to those IDs:
+
+```rust
+fn reorder_status() -> Result<mikui_web::DomMount, wasm_bindgen::JsValue> {
+    use mikui_web::{Mikui, Text, TextField};
+    let mounted = Mikui::new()?
+        .child(Text::new("Status"))
+        .child(TextField::new("Edit me"))
+        .mount()?;
+    let (parent, ids) = {
+        let tree = mounted.tree();
+        (tree.root(), tree.get(tree.root()).unwrap().children.clone())
+    };
+    {
+        let keyed = mounted.keyed_children(parent, &[("status", ids[0]), ("editor", ids[1])])?;
+        keyed.reorder(&["editor", "status"])?;
+    }
+    Ok(mounted)
+}
+```
+
+`reorder_level(parent)` distinguishes the mount **Root** from an ordinary
+**View** list. Both support whole retained View subtrees containing ordinary
+Views, plain leaf Text, leaf Button and leaf TextField. Component-owned Views,
+custom projections, ratio frames, rich Text, tables, scrolling/windowed
+collections and other node kinds are rejected. An unsupported sibling outside
+the reordered View is left alone, provided its ancestor context is ordinary.
+
+Every request validates unique complete keys, generations, supported shape,
+and creation-time DOM bindings before changes. Duplicate/unknown/omitted keys,
+foreign children, detached/replaced/reparented/out-of-order DOM, and active tree
+borrows return `DomUpdateError`. Restoring the original DOM permits retry;
+no rejected target clears dirtiness or advances runtime revisions. Equal order
+is DOM quiet. A native DOM exception is surfaced as `DomUpdateError::Dom`.
+
+Moves use the browser's native state-preserving
+[`Element.moveBefore`](https://developer.mozilla.org/en-US/docs/Web/API/Element/moveBefore)
+and reuse the existing elements and handlers, including a moved input's focus
+and backward selection. Browsers without it return `MoveBeforeUnavailable`
+for changed order; equal order needs no browser capability. No remove/reinsert
+fallback is used. Button callbacks can reorder or patch their own mount, and
+mount disposal removes its listeners even after moves or during dispatch.
+
+This path reuses the runtime keyed diff and `AppTree::reorder_children`.
+It does not insert, remove, reparent or rebuild keys, acknowledge tree dirtiness,
+subscribe to worker scheduling, or reconcile arbitrary props. Dropping the
+key association leaves its children mounted; dropping `DomMount` disposes the
+whole mount. See the [scope and browser proof](../../docs/design/2026-12-12-dom-live-keyed-reorder.md).
+
 ## Component styling
 
 `mikui-web` renders `Card` as `<div class="card ...">`, `Button` as a native
