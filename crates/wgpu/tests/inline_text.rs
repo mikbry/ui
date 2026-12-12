@@ -57,6 +57,40 @@ fn runs(out: &WalkOutput) -> Vec<&LayoutRun> {
         .collect()
 }
 
+#[test]
+fn command_focus_and_highlight_changes_refresh_cached_paint() {
+    use mikui_core::components::{command::move_highlight, Command};
+    use mikui_wgpu::walker::{walk_app_tree_cached, WalkCache};
+
+    let (mut tree, _) = Mikui::new()
+        .child(Command::new().item("Apple").item("Banana"))
+        .into_parts();
+    let command = tree.get(tree.root()).unwrap().children[0];
+    let query = tree.get(command).unwrap().children[0];
+    let registry = WgpuRendererRegistry::with_defaults();
+    let system = BitmapTextSystem::new();
+    let mut options = options(Size::new(200.0, 160.0), &system);
+    let mut cache = WalkCache::new();
+    let (idle, _) = walk_app_tree_cached(&tree, &registry, &options, &mut cache).unwrap();
+    let (_, stats) = walk_app_tree_cached(&tree, &registry, &options, &mut cache).unwrap();
+    assert!(stats.reused > 0);
+
+    options.focused_node = Some(query);
+    let (focused, _) = walk_app_tree_cached(&tree, &registry, &options, &mut cache).unwrap();
+    assert_eq!(focused, walk_app_tree(&tree, &registry, &options).unwrap());
+    assert_ne!(focused.scene, idle.scene);
+
+    assert!(move_highlight(&mut tree, query, 1));
+    let (moved, _) = walk_app_tree_cached(&tree, &registry, &options, &mut cache).unwrap();
+    assert_eq!(moved, walk_app_tree(&tree, &registry, &options).unwrap());
+    assert_ne!(moved.scene, focused.scene);
+
+    options.focused_node = None;
+    let (blurred, _) = walk_app_tree_cached(&tree, &registry, &options, &mut cache).unwrap();
+    assert_eq!(blurred, walk_app_tree(&tree, &registry, &options).unwrap());
+    assert_eq!(blurred.scene, idle.scene);
+}
+
 const NONBREAKING_SPACES: [(char, &str); 3] = [
     ('\u{00a0}', "&nbsp;"),
     ('\u{202f}', "&#x202f;"),
@@ -293,6 +327,53 @@ fn rich_slug_uses_authored_advances_and_shares_a_baseline() {
         runs(&out).iter().map(|run| run.font_id).collect::<Vec<_>>(),
         [regular, bold]
     );
+}
+
+#[cfg(feature = "slug")]
+#[test]
+fn rich_cff_styles_keep_outline_runs_through_slug_placement() {
+    use mikui_text::{CompositeTextSystem, TextRenderClass};
+    use mikui_vector2d::{SlugBlobCache, SlugConfig};
+    use mikui_wgpu::slug_text::place_slug_run;
+
+    for (bytes, markup, glyph_count) in [
+        (
+            &include_bytes!("../../text/tests/fixtures/cff/MikuiSerifFixture-BoldItalic.otf")[..],
+            "<strong><em>AV</em></strong><small>O</small>",
+            3,
+        ),
+        (
+            &include_bytes!("../../text/tests/fixtures/cff/MikuiCIDFixture-Regular.otf")[..],
+            "<em>𠀋</em><small>日</small>",
+            2,
+        ),
+    ] {
+        let mut system = CompositeTextSystem::new();
+        let font = system.register_sfnt_face(bytes.into(), 0).unwrap();
+        let out = walk(Text::from_markup(markup), &system, Some(font), None, 200.0);
+        let styled = runs(&out);
+        assert_eq!(styled.len(), 2);
+        assert_eq!(styled[0].line_y_baseline_px, styled[1].line_y_baseline_px);
+        assert!(styled[1].font_size_px < styled[0].font_size_px);
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let mut placed = 0;
+        for run in styled {
+            assert_eq!(run.font_id, font);
+            assert_eq!(run.render_class, TextRenderClass::Slug);
+            let result = place_slug_run(
+                &system,
+                &mut cache,
+                run,
+                1.0,
+                1.0,
+                [0.0, 0.0],
+                mikui_wgpu::types::Color::rgb(1.0, 1.0, 1.0),
+            );
+            assert!(result.bitmap_fallback.is_empty());
+            placed += result.glyphs.len();
+        }
+        assert_eq!(placed, glyph_count);
+    }
 }
 
 #[cfg(feature = "slug")]

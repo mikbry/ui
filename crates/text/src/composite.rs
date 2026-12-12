@@ -1026,12 +1026,11 @@ impl CompositeTextSystem {
         fallback::validate(target, |fid| self.registry.reverse.contains_key(&fid))
     }
 
-    /// Decode an SFNT/TrueType face from `bytes` (face `index`) and register it
-    /// as a [`TextRenderClass::Slug`] provider beside the built-in bitmap face,
-    /// minting a fresh public [`FontId`] from the shared allocator.
+    /// Register the TrueType or static OpenType CFF face at `index` in
+    /// `bytes` as a [`TextRenderClass::Slug`] provider beside the built-in
+    /// bitmap face, minting a fresh public [`FontId`].
     ///
-    /// This is #67's concrete provider entry point: it owns the narrow
-    /// from-scratch [`SfntFace`] decode, wires the provider to a
+    /// This entry point decodes the [`SfntFace`], wires the provider to a
     /// registry-validated bitmap fallback (so glyphs the face lacks split into
     /// `FontId::BITMAP` runs at layout time), and indexes the decoded family
     /// name. The returned [`FontId`] is the only identity that escapes — the

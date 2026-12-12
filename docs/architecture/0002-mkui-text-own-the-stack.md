@@ -1,8 +1,8 @@
-# ADR 0002 — `mkui-text` owns the stack (no external Rust text crates)
+# ADR 0002 — mikui owns the text pipeline
 
 ## Status
 
-Accepted (Sprint 2, 2026-05-22).
+Accepted (Sprint 2, 2026-05-22). Amended for static CFF decoding in #223.
 
 ## Context
 
@@ -27,7 +27,7 @@ External code review (Codex rounds 1-3) proposed adopting `cosmic-text` +
 
 ## Decision
 
-`mkui-text` owns the entire text pipeline. Zero external Rust text-stack crates.
+`mikui-text` owns the text pipeline with the scoped decoding exception below.
 
 - Sprint 2 shipping deliverable: `BitmapTextSystem` — a 5×7 ASCII bitmap
   prototype, ~475 lines. It implements the `TextSystem` trait that backends
@@ -42,6 +42,12 @@ External code review (Codex rounds 1-3) proposed adopting `cosmic-text` +
 `thiserror` is the deliberate exception, added in Sprint 3 ([#38](https://github.com/mikbry/ui/issues/38)).
 It is required for typed error propagation across the trait surface but does
 not pull in any text-stack functionality.
+
+Static OpenType CFF support ([#223](https://github.com/mikbry/ui/issues/223))
+uses Skrifa for CFF Type 2 charstring decoding and the CFF face's Unicode
+character map. The adapter returns unhinted quadratic outlines to the same
+pipeline as TrueType. SFNT metadata, kerning, font selection, layout, and
+rasterization remain owned by mikui.
 
 ## Consequences
 
