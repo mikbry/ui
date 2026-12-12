@@ -7,8 +7,12 @@ use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::tooltip::TooltipBinding;
-use std::{cell::RefCell, rc::Rc, time::Duration};
-use wasm_bindgen::JsCast;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
+use wasm_bindgen::{closure::Closure, JsCast};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
 use web_sys::{
@@ -185,6 +189,20 @@ async fn row_drop_cancels_pending_work_and_preserves_surviving_overlay() {
     });
     replacement.escape();
     assert!(replacement.shown(), "covered tooltip ignores Escape");
+    let press = MouseEventInit::new();
+    press.set_bubbles(true);
+    press.set_client_x(10000);
+    press.set_client_y(10000);
+    replacement
+        .anchor
+        .owner_document()
+        .unwrap()
+        .body()
+        .unwrap()
+        .dispatch_event(&MouseEvent::new_with_mouse_event_init_dict("pointerdown", &press).unwrap())
+        .unwrap();
+    assert!(replacement.shown(), "covered tooltip ignores outside press");
+    assert_eq!(replacement.stack.borrow().top_node(), Some(other));
     drop(replacement.binding.take());
     assert_eq!(replacement.stack.borrow().top_node(), Some(other));
     assert_eq!(replacement.stack.borrow().len(), 1);
@@ -215,18 +233,48 @@ async fn reduced_motion_keeps_interaction_delay_and_no_animation() {
 }
 
 #[wasm_bindgen_test(async)]
-async fn outside_press_cancels_pending_show_and_open_tooltip() {
+async fn outside_press_reaches_target_and_cancels_pending_show_and_open_tooltip() {
     let row = Row::new();
+    let target = row
+        .anchor
+        .owner_document()
+        .unwrap()
+        .create_element("button")
+        .unwrap();
+    row.root.append_child(&target).unwrap();
+    let received = Rc::new(Cell::new(0));
+    let on_pointerdown = Closure::wrap(Box::new({
+        let received = received.clone();
+        let bubble = row.bubble.clone();
+        let stack = row.stack.clone();
+        move |event: Event| {
+            assert!(
+                !event.default_prevented(),
+                "outside control keeps its default action"
+            );
+            assert_eq!(
+                bubble
+                    .unchecked_ref::<HtmlElement>()
+                    .style()
+                    .get_property_value("display")
+                    .unwrap(),
+                "none",
+                "capture dismisses before the target handles the press"
+            );
+            assert!(stack.borrow().is_empty());
+            received.set(received.get() + 1);
+        }
+    }) as Box<dyn FnMut(Event)>);
+    target
+        .add_event_listener_with_callback("pointerdown", on_pointerdown.as_ref().unchecked_ref())
+        .unwrap();
     let outside = || {
         let init = MouseEventInit::new();
         init.set_bubbles(true);
+        init.set_cancelable(true);
         init.set_client_x(10000);
         init.set_client_y(10000);
-        row.anchor
-            .owner_document()
-            .unwrap()
-            .body()
-            .unwrap()
+        target
             .dispatch_event(
                 &MouseEvent::new_with_mouse_event_init_dict("pointerdown", &init).unwrap(),
             )
@@ -234,6 +282,11 @@ async fn outside_press_cancels_pending_show_and_open_tooltip() {
     };
     row.event("pointerenter");
     outside();
+    assert_eq!(
+        received.get(),
+        1,
+        "pending tooltip must allow target pointerdown"
+    );
     sleep(120).await;
     assert!(!row.shown());
     row.event("pointerleave");
@@ -241,6 +294,14 @@ async fn outside_press_cancels_pending_show_and_open_tooltip() {
     sleep(120).await;
     assert!(row.shown());
     outside();
+    assert_eq!(
+        received.get(),
+        2,
+        "visible tooltip must allow target pointerdown"
+    );
     assert!(!row.shown());
     assert!(row.stack.borrow().is_empty());
+    target
+        .remove_event_listener_with_callback("pointerdown", on_pointerdown.as_ref().unchecked_ref())
+        .unwrap();
 }

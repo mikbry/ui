@@ -218,8 +218,9 @@ impl TooltipBinding {
                                 ))
                     };
                     if !inside && dismiss {
+                        // Dismiss during capture while allowing the outside
+                        // control to handle this press (for example, a drag).
                         interaction.state.dismiss();
-                        event.stop_immediate_propagation();
                     }
                 }
                 _ => {}
