@@ -415,6 +415,7 @@ fn render_node(
             } else {
                 el.set_text_content(Some(&t.content));
             }
+            crate::live_update::record_plain_text(owner, tree, id, &el);
             // Children of a Text node are unusual but the schema permits
             // them — emit them so the DOM still mirrors the tree.
             for child_id in &node.children {

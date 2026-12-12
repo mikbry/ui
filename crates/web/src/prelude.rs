@@ -8,6 +8,7 @@
 pub use crate::app::WebApp;
 pub use crate::components::{WebButton, WebToggle};
 pub use crate::high_level::Mikui;
+pub use crate::live_update::DomMount;
 pub use crate::platform::WebPlatformHost;
 pub use crate::render::{CustomWebRenderable, WebRendererRegistry};
 pub use crate::renderer::WebRenderer;
