@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
+import { classifyAdapter, requireAppleMetal } from './adapter-evidence.mjs';
 
 const root = new URL('../../../', import.meta.url);
 const files = new Map([
@@ -28,15 +29,23 @@ const generated = new URL('target/', root);
 await mkdir(generated, { recursive: true });
 const profile = await mkdtemp(fileURLToPath(new URL('precision-464-chrome-', generated)));
 const chrome = process.env.CHROME_BIN ?? (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
-let stderr = '', failure, ws;
+const hardwareRequired = process.env.REQUIRE_APPLE_METAL === '1';
+const output = new URL(hardwareRequired ? 'target/precision-464/hardware-canvas/' : 'target/precision-464/canvas/', root);
+await mkdir(output, { recursive:true });
+await rm(new URL('results.json',output),{force:true});
+const extraArgs = (process.env.CHROME_EXTRA_ARGS ?? '').split(/\s+/).filter(Boolean);
+let stderr = '', failure, ws, gpu, browser;
+
 let closeBrowser = () => Promise.resolve();
-const child = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--force-device-scale-factor=1', '--force-color-profile=srgb', '--window-size=800,600', ...(process.env.CHROME_EXTRA_ARGS ?? '').split(/\s+/).filter(Boolean), 'about:blank']);
+const chromeArgs = ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--force-device-scale-factor=1', '--force-color-profile=srgb', '--window-size=800,600', ...extraArgs, 'about:blank'];
+const child = spawn(chrome, chromeArgs);
 child.stderr.on('data', data => { stderr = (stderr + data).slice(-4000); });
 child.on('error', error => { failure = error; });
 child.on('exit', (code, signal) => { failure = new Error(`Chrome exited: ${code ?? signal}\n${stderr}`); });
 const deadline = Date.now() + 180000;
 let timer;
 try {
+  if (hardwareRequired && extraArgs.some(a => /swiftshader|software|single-process|in-process-gpu|disable-gpu/i.test(a))) throw Error('Hardware run rejects software/disabled/multiprocess-bypass flags');
   let port;
   while (Date.now() < deadline) {
     if (failure) throw failure;
@@ -46,6 +55,9 @@ try {
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   if (!port) throw new Error(`Chrome did not start\n${stderr}`);
+  browser = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  gpu = await browserCommand(browser.webSocketDebuggerUrl, 'SystemInfo.getInfo').then(r => r.gpu);
+  await writeFile(new URL('browser-gpu.json',output),JSON.stringify({browser,gpu,chrome,chromeArgs},null,2)+'\n');
   const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   ws = new WebSocket(pages.find(p => p.type === 'page').webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.addEventListener('open', resolve, { once: true }); ws.addEventListener('error', reject, { once: true }); });
@@ -62,8 +74,6 @@ try {
   });
   closeBrowser = () => send('Browser.close');
   timer = setTimeout(() => { for (const p of pending.values()) p.reject(new Error('CDP study timed out')); ws.close(); }, 180000);
-  const output = new URL('target/precision-464/canvas/', root);
-  await mkdir(output, { recursive:true });
   const evaluate = async expression => {
     const r = await send('Runtime.evaluate', {expression, awaitPromise:true, returnByValue:true});
     if(r.exceptionDetails) throw Error(JSON.stringify(r.exceptionDetails));
@@ -71,22 +81,33 @@ try {
   };
   const hash = data => createHash('sha256').update(Buffer.from(data)).digest('hex');
   const at = (data,x,y,w) => data.slice((y*w+x)*4,(y*w+x)*4+4);
-  const probes = {surface:[8,8], halo:[72,88], card:[72,72], black10:[24,112], white50:[56,112], gray50:[88,112]};
+  const probes = {surface:[8,8], halo:[72,88], card:[72,72], black10:[24,112], white50:[56,112], gray50:[88,112], witness:[150,20]};
   const rows=[];
   const matrix = [
     ...['dark','light'].flatMap(theme => [['direct',1],['linear8',1],['linear8',4],['srgb',1],['srgb',4],['srgb-view',1],['srgb-view',4]].map(([mode,samples])=>({theme,mode,samples}))),
     {theme:'dark',mode:'missing-encode',samples:1}, {theme:'dark',mode:'double-encode',samples:1},
+    ...['linear8','srgb','srgb-view'].flatMap(mode => [1,4].map(samples => ({theme:'dark',mode,samples,transparent:true}))),
+    ...[1,4].map(samples => ({theme:'dark',mode:'srgb-view',samples,transparent:true,opaquePresent:true})),
     {theme:'dark',mode:'srgb',samples:4,repeat:true},
   ];
   for(const test of matrix) {
-    const {theme,mode,samples}=test;
-    await send('Page.navigate', {url:`http://127.0.0.1:${server.address().port}/?mode=${mode}&samples=${samples}&theme=${theme}`});
+    const {theme,mode,samples,transparent=false,opaquePresent=false}=test;
+    const search=`?mode=${mode}&samples=${samples}&theme=${theme}&alpha=${transparent?'transparent':'opaque'}&negative=${opaquePresent?'opaque-present':'none'}`;
+    await send('Page.navigate', {url:`http://127.0.0.1:${server.address().port}/${search}`});
     for(let i=0;;i++) {
-      if(await evaluate(`location.search === '?mode=${mode}&samples=${samples}&theme=${theme}' && !!window.study`)) break;
+      if(await evaluate(`location.search === '${search}' && !!window.study`)) break;
       assert.ok(i<600, 'Page did not initialize');
       await new Promise(r=>setTimeout(r,50));
     }
+    const adapter=await evaluate('(async()=>{for(let i=0;i<600;i++){if(window.adapterEvidence)return window.adapterEvidence;await new Promise(r=>setTimeout(r,50));}throw Error("Adapter evidence unavailable")})()');
+    const adapterClassification=(hardwareRequired?requireAppleMetal:classifyAdapter)(adapter,gpu);
+    await writeFile(new URL('adapter.json',output),JSON.stringify({adapter,adapterClassification,gpu},null,2)+'\n');
     const measured=await evaluate('window.study');
+    await writeFile(new URL('adapter.json',output),JSON.stringify({adapter:measured.adapter,adapterClassification,gpu},null,2)+'\n');
+    measured.adapterClassification=adapterClassification;
+    assert.ok(measured.adapter.limits.maxTextureDimension2D>=192,'adapter texture limit captured');
+    assert.ok(measured.adapter.deviceCapabilities.limits.maxTextureDimension2D>=192,'device texture limit captured');
+    assert.ok(measured.adapter.deviceCapabilities.features.every(f=>measured.adapter.features.includes(f)),'enabled features advertised by adapter');
     assert.equal(measured.width,192); assert.equal(measured.height,128); assert.equal(measured.dpr,1);
     const pipelines=measured.trace.filter(t=>t.op==='createRenderPipeline');
     assert.ok(pipelines.length>=4,'real UI, analytic shadow, image and Slug pipelines');
@@ -106,8 +127,9 @@ try {
     const screenshot=await evaluate(`(async()=>{const i=new Image();i.src='data:image/png;base64,${shot.data}';await i.decode();const c=document.createElement('canvas');c.width=192;c.height=128;const x=c.getContext('2d');x.drawImage(i,0,0);return [...x.getImageData(0,0,192,128).data]})()`);
     // Opaque canvas presentation forces compositor alpha to 255. Its raw
     // attachment alpha can differ; retain it separately, compare RGB bytes.
-    const maxScreenshotDelta=Math.max(...display.map((v,i)=>i%4===3 ? 0 : Math.abs(v-screenshot[i])));
-    const name=`${theme}-${mode}-${samples}${test.repeat?'-repeat':''}`;
+    const composited=display.map((v,i)=>i%4===3?255:transparent?Math.min(255,v+255-display[i-i%4+3]):v);
+    const maxScreenshotDelta=Math.max(...composited.map((v,i)=>Math.abs(v-screenshot[i])));
+    const name=`${theme}-${mode}-${samples}${transparent?'-transparent':''}${opaquePresent?'-opaque-present-negative':''}${test.repeat?'-repeat':''}`;
     await writeFile(new URL(`${name}.png`,output),Buffer.from(shot.data,'base64'));
     await writeFile(new URL(`${name}-raw.rgba`,output),Buffer.from(raw));
     await writeFile(new URL(`${name}-display.rgba`,output),Buffer.from(display));
@@ -118,11 +140,11 @@ try {
     }
     assert.ok(maxScreenshotDelta<=1, `${name}: Canvas/compositor mismatch: ${maxScreenshotDelta}`);
     assert.ok(screenshot.every((v,i)=>i%4!==3||v===255),`${name}: opaque compositor output`);
-    if(mode!=='direct') assert.ok(display.every((v,i)=>i%4!==3||v===255),`${name}: experimental opaque storage`);
+    if(mode!=='direct'&&!transparent) assert.ok(display.every((v,i)=>i%4!==3||v===255),`${name}: experimental opaque storage`);
     const probe = data => Object.fromEntries(Object.entries(probes).map(([k,[x,y]])=>[k,at(data,x,y,192)]));
     rows.push({...metadata, repeat:!!test.repeat, rawProbes:probe(raw),displayProbes:probe(display),screenshotProbes:probe(screenshot),haloProfile:[86,87,88,89,90].map(y=>({y,raw:at(raw,72,y,192),display:at(display,72,y,192)})),rawSha256:hash(raw),displaySha256:hash(display),screenshotSha256:hash(Buffer.from(shot.data,'base64')),maxScreenshotDelta,artifact:name,display});
   }
-  const find=(dark,mode,samples=1)=>rows.find(r=>r.dark===dark&&r.mode===mode&&r.samples===samples&&!r.repeat);
+  const find=(dark,mode,samples=1)=>rows.find(r=>r.dark===dark&&r.mode===mode&&r.samples===samples&&!r.repeat&&!r.transparent);
   const diff=(a,b)=>{let max=0,changed=0,sum=0;for(let i=0;i<a.length;i++){const d=Math.abs(a[i]-b[i]);max=Math.max(max,d);changed+=d!==0;sum+=d;}return {max,changedChannels:changed,mean:sum/a.length};};
   const comparisons=[];
   for(const dark of [true,false]) {
@@ -152,14 +174,53 @@ try {
   assert.ok(missing.displayProbes.gray50[0]<70,'missing OETF negative control');
   assert.ok(double.displayProbes.gray50[0]>175,'double OETF negative control');
   assert.equal(rows.at(-1).displaySha256,find(true,'srgb',4).displaySha256,'repeat page draw');
+  const transparentFind=(mode,samples,opaquePresent=false)=>rows.find(r=>r.transparent&&r.mode===mode&&r.samples===samples&&r.opaquePresent===opaquePresent);
+  for(const samples of [1,4]) {
+    const plain=transparentFind('srgb',samples),view=transparentFind('srgb-view',samples),bad=transparentFind('srgb-view',samples,true);
+    assert.ok(diff(plain.display,view.display).max<=1,'transparent present views agree after unpremultiply/encode/premultiply');
+    for(const mode of ['linear8','srgb','srgb-view']) {
+      const row=transparentFind(mode,samples);
+      assert.deepEqual(row.displayProbes.surface,[0,0,0,0],'transparent clear remains zero');
+      assert.ok(Math.abs(row.rawProbes.white50[3]-128)<=1,'fractional source alpha');
+      assert.ok(Math.abs(row.displayProbes.white50[0]-row.displayProbes.white50[3])<=1,'white is encoded then premultiplied');
+      assert.ok(Math.abs(row.displayProbes.witness[0]-32)<=2,'quarter-gray half-alpha witness');
+    }
+    assert.ok(bad.displayProbes.white50[0]>bad.displayProbes.white50[3]+40,'opaque-present negative exposes unpremultiplied encoding');
+    assert.ok(bad.displayProbes.witness[0]>view.displayProbes.witness[0]+8,'negative alters partial-alpha gray');
+    comparisons.push({transparent:true,samples,presentViews:diff(plain.display,view.display),opaquePresentNegative:diff(bad.display,view.display)});
+  }
+  const baseline=JSON.parse(await readFile(new URL('canvas-results.json',import.meta.url),'utf8'));
+  const priorSwiftShader=rows.filter(r=>!r.transparent).map(r=>{
+    const prior=baseline.rows.find(b=>b.dark===r.dark&&b.mode===r.mode&&b.samples===r.samples&&b.repeat===r.repeat);
+    assert.ok(prior,'existing #764 baseline case');
+    return {artifact:r.artifact,priorAdapter:prior.adapter,rawProbes:diff(Object.keys(prior.rawProbes).flatMap(k=>r.rawProbes[k]),Object.values(prior.rawProbes).flat()),displayProbes:diff(Object.keys(prior.displayProbes).flatMap(k=>r.displayProbes[k]),Object.values(prior.displayProbes).flat()),rawHashEqual:r.rawSha256===prior.rawSha256,displayHashEqual:r.displaySha256===prior.displaySha256};
+  });
   const sources={};
-  for(const path of ['docs/studies/precision-464/canvas.mjs','docs/studies/precision-464/run-canvas.mjs','examples/precision-canvas/src/lib.rs','crates/web/src/canvas.rs','crates/wgpu/src/render/present.wgsl','examples/precision-canvas/pkg/precision_canvas_bg.wasm']) sources[path]=hash(await readFile(new URL(path,root)));
-  const result={browser:await send('Browser.getVersion'),chromeExtraArgs:process.env.CHROME_EXTRA_ARGS??'',sources,comparisons,rows:rows.map(({display,...r})=>r)};
+  for(const path of ['docs/studies/precision-464/adapter-evidence.mjs','docs/studies/precision-464/canvas-results.json','docs/studies/precision-464/canvas.mjs','docs/studies/precision-464/run-canvas.mjs','examples/precision-canvas/src/lib.rs','crates/web/src/canvas.rs','crates/wgpu/src/render/present.wgsl','examples/precision-canvas/pkg/precision_canvas_bg.wasm']) sources[path]=hash(await readFile(new URL(path,root)));
+  const result={hardwareRequired,gpu,chrome,chromeArgs,priorSwiftShader,browser:await send('Browser.getVersion'),chromeExtraArgs:process.env.CHROME_EXTRA_ARGS??'',sources,comparisons,rows:rows.map(({display,...r})=>r)};
   await writeFile(new URL('results.json',output),JSON.stringify(result,null,2)+'\n');
+  await rm(new URL('failure.json',output),{force:true});
   console.log(JSON.stringify(result,null,2));
+} catch(error) {
+  await writeFile(new URL('failure.json',output),JSON.stringify({status:'failed',error:String(error),stderr,chrome,chromeArgs,browser,gpu},null,2)+'\n');
+  throw error;
 } finally {
   await Promise.race([closeBrowser().catch(()=>{}), new Promise(resolve=>setTimeout(resolve,1000))]);
   clearTimeout(timer); ws?.close(); child.kill('SIGKILL'); server.closeAllConnections(); server.close();
   // Only this runner's disposable Chrome profile is removed.
   await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+}
+
+// SystemInfo is available only on the browser CDP target.
+async function browserCommand(url, method) {
+  const socket=new WebSocket(url);
+  try {
+    return await new Promise((resolve,reject)=>{
+      const timeout=setTimeout(()=>reject(Error(`${method} timed out`)),10000);
+      const finish=(fn,value)=>{clearTimeout(timeout);fn(value);};
+      socket.addEventListener('open',()=>socket.send(JSON.stringify({id:1,method})),{once:true});
+      socket.addEventListener('error',()=>finish(reject,Error(`${method} connection failed`)),{once:true});
+      socket.addEventListener('message',e=>{const r=JSON.parse(e.data);if(r.id===1)finish(r.error?reject:resolve,r.error?Error(r.error.message):r.result);});
+    });
+  } finally { socket.close(); }
 }
