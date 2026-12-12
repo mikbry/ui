@@ -349,7 +349,7 @@ pub(crate) fn tessellate_primitives_with_scale(
             // tessellator, the same category of approach rounds 1-8 already
             // found compositing bugs in.
             Primitive::Shadow(shadow) | Primitive::BackdropWithShadow { shadow, .. } => {
-                tessellate_shadow(&mut emitted, *shadow);
+                tessellate_shadow(&mut emitted, *shadow, feather_px);
             }
             Primitive::Quad(quad) => tessellate_quad(&mut emitted, *quad, feather_px),
             Primitive::Text(text) => {
@@ -590,7 +590,7 @@ fn lerp_point(a: Point, b: Point, t: f32) -> Point {
 }
 
 /// Approximate linear falloff with a center fill and disjoint rounded bands.
-fn tessellate_shadow(triangles: &mut Vec<GuiTriangle>, shadow: Shadow) {
+fn tessellate_shadow(triangles: &mut Vec<GuiTriangle>, shadow: Shadow, feather_px: f32) {
     const BLUR_BANDS: usize = 8;
 
     let rect = Rect::new(
@@ -625,13 +625,7 @@ fn tessellate_shadow(triangles: &mut Vec<GuiTriangle>, shadow: Shadow) {
         if corner_radii_are_zero(radii) || corner_radii_are_zero(expanded_radii) {
             push_rect(triangles, expanded, color);
         } else {
-            push_rounded_rect_fill(
-                triangles,
-                expanded,
-                expanded_radii,
-                color,
-                QUAD_AA_FEATHER_PX,
-            );
+            push_rounded_rect_fill(triangles, expanded, expanded_radii, color, feather_px);
         }
         return;
     }
@@ -655,7 +649,7 @@ fn tessellate_shadow(triangles: &mut Vec<GuiTriangle>, shadow: Shadow) {
             // curved silhouette. Only this band uses AA coverage.
             (
                 rounded_rect_boundary(
-                    expanded.expand(QUAD_AA_FEATHER_PX),
+                    expanded.expand(feather_px),
                     CornerRadii::all(0.0),
                     CORNER_ARC_SEGMENTS,
                 ),
@@ -1393,6 +1387,7 @@ mod tests {
                 corner_radii: CornerRadii::all(0.0),
                 ..shadow
             },
+            QUAD_AA_FEATHER_PX,
         );
         let mut expected = Vec::new();
         push_rect(&mut expected, expanded, shadow.color.with_alpha(0.3));
@@ -1469,6 +1464,7 @@ mod tests {
                 offset_x: 0.0,
                 offset_y: 0.0,
             },
+            QUAD_AA_FEATHER_PX,
         );
         let point = Point::new(35.3, 34.2);
         let mut covering = triangles

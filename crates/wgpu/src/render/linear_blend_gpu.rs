@@ -163,6 +163,41 @@ fn tessellated_shadow_applies_transform_opacity_once() {
 }
 
 #[test]
+fn scaled_tessellated_shadow_keeps_its_outer_aa_fringe() {
+    // Both silhouettes start at x=8.9 after scaling. The outermost blur
+    // band extends 10.5 local units, so offset the blurred rect by that much.
+    for (blur_radius, offset_x, expected_alpha) in [(0.0, 0.0, 15), (16.0, 10.5, 2)] {
+        let mut scene = Scene::new(Size::new(W as f32, H as f32));
+        scene.push_transform(NodeTransform {
+            pivot: Point::new(0.0, 0.0),
+            rotation: 0.0,
+            scale: 0.25,
+            opacity: 1.0,
+        });
+        scene.shadow(Shadow {
+            rect: Rect::new(Point::new(35.6, 24.0), Size::new(64.0, 64.0)),
+            blur_radius,
+            spread: 0.0,
+            color: Color::rgb(0.0, 0.0, 0.0),
+            corner_radii: CornerRadii::all(8.0),
+            offset_x,
+            offset_y: 0.0,
+        });
+        scene.pop_transform();
+        let frame = render_triangles(wgpu::Color::TRANSPARENT, &tessellate_scene(&scene));
+
+        assert_eq!(pixel(&frame, 7, 14), [0; 4], "blur radius {blur_radius}");
+        let fringe = pixel(&frame, 8, 14)[3];
+        // The x=8.5 sample gets 10% coverage. One blend at alpha 0.6
+        // (zero blur) or 0.6 / 8 (outer band) gives the expected byte.
+        assert!(
+            fringe.abs_diff(expected_alpha) <= 1,
+            "blur radius {blur_radius}: expected fringe alpha {expected_alpha}, got {fringe}"
+        );
+    }
+}
+
+#[test]
 fn authored_srgb_gray_is_linearized_into_the_target() {
     // sRGB 0.5 → linear ~0.214 → byte ~55. The pre-Sprint-8 bug (compositing
     // the un-linearized 0.5 straight into the target) would have produced ~128.
