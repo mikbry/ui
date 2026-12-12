@@ -1,5 +1,5 @@
 use mikui_runtime::rich_text::{InlineStyle, RichText};
-use mikui_text::wrap::wrap_width_based;
+use mikui_text::wrap::{is_rich_wrap_whitespace, wrap_rich_width_based};
 use mikui_text::{FontId, LayoutGlyph, LayoutRun, LayoutSpec, TextRenderClass, TextSystem};
 
 use crate::types::{FontWeight, TextAlign};
@@ -218,7 +218,7 @@ impl PreparedRichText {
 
     pub fn min_content_width(&self) -> f32 {
         self.chars
-            .split(|ch| ch.is_whitespace())
+            .split(|&ch| is_rich_wrap_whitespace(ch))
             .fold((0, 0.0_f32), |(offset, widest), word| {
                 let end = offset + word.len();
                 let width = (offset..end).map(|i| self.advance(i)).sum::<f32>();
@@ -232,7 +232,7 @@ impl PreparedRichText {
     }
 
     pub fn layout(&self, width: Option<f32>, align: TextAlign) -> RichLayout {
-        let (lines, _) = wrap_width_based(&self.chars, |i| self.advance(i), width, usize::MAX);
+        let lines = wrap_rich_width_based(&self.chars, |i| self.advance(i), width);
         let mut layout = RichLayout {
             runs: Vec::new(),
             width: 0.0,

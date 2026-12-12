@@ -58,6 +58,66 @@ fn runs(out: &WalkOutput) -> Vec<&LayoutRun> {
 }
 
 #[test]
+fn rich_bitmap_nonbreaking_space_survives_layout_and_sets_the_flex_floor() {
+    let system = BitmapTextSystem::new();
+    let leading = walk(Text::from_markup("&nbsp;X"), &system, None, None, 100.0);
+    let run = runs(&leading)[0];
+    assert_eq!(run.glyphs.len(), 2);
+    assert_eq!(run.glyphs[0].fallback_char, Some('\u{a0}'));
+    assert_eq!(run.glyphs[1].x_px, run.glyphs[0].x_advance_px);
+
+    let glued = walk(Text::from_markup("A&nbsp;B"), &system, None, None, 15.0);
+    let glued_runs = runs(&glued);
+    assert_eq!(glued_runs.len(), 1);
+    assert_eq!(glued_runs[0].glyphs.len(), 3);
+    assert_eq!(
+        glued.layouts[0].rect.size.height,
+        leading.layouts[0].rect.size.height
+    );
+    let spaced = walk(Text::from_markup("A B"), &system, None, None, 15.0);
+    assert_eq!(runs(&spaced).len(), 2);
+    assert!(spaced.layouts[0].rect.size.height > glued.layouts[0].rect.size.height);
+
+    let app = Mikui::new().child(
+        View::new()
+            .class("flex")
+            .child(
+                View::new()
+                    .class("flex-col")
+                    .child(Text::from_markup("A&nbsp;<small>B</small> C")),
+            )
+            .child(Text::new("X")),
+    );
+    let view = app.tree().get(app.tree().root()).unwrap().children[0];
+    let flex_item = app.tree().get(view).unwrap().children[0];
+    let row = walk_app_tree(
+        app.tree(),
+        &WgpuRendererRegistry::with_defaults(),
+        &options(Size::new(15.0, 160.0), &system),
+    )
+    .unwrap();
+    let row_runs = runs(&row);
+    assert_eq!(row_runs.len(), 3);
+    assert_eq!(
+        row_runs[0].line_y_baseline_px,
+        row_runs[1].line_y_baseline_px
+    );
+    assert!(row_runs[2].line_y_baseline_px > row_runs[1].line_y_baseline_px);
+    let item_rect = row
+        .layouts
+        .iter()
+        .find(|item| item.node == flex_item)
+        .unwrap()
+        .rect;
+    let glued_width = row_runs[..2]
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .map(|glyph| glyph.x_advance_px)
+        .sum::<f32>();
+    assert!((item_rect.size.width - glued_width).abs() < 0.001);
+}
+
+#[test]
 fn rich_bitmap_wrap_and_breaks_set_the_following_buttons_hit_bounds() {
     let system = BitmapTextSystem::new();
     let app = Mikui::new().child(
@@ -206,14 +266,16 @@ fn rich_text_embedded_frame_renders_styles_and_breaks() {
         host.format(),
         EmbeddedColorSpace::EncodedUnorm,
     );
-    let mut frame = |markup| {
-        let out = walk(
-            Text::from_markup(markup).class("text-3xl text-center"),
+    let mut render_frame = |markup, class, width| {
+        let mut out = walk(
+            Text::from_markup(markup).class(class),
             &system,
             regular,
             bold,
-            160.0,
+            width,
         );
+        // Keep the frame's pixel scale fixed when varying the layout width.
+        out.scene.viewport.width = 160.0;
         host.clear(wgpu::Color::WHITE);
         let mut encoder = host.device().create_command_encoder(&Default::default());
         renderer.render_into(
@@ -228,12 +290,14 @@ fn rich_text_embedded_frame_renders_styles_and_breaks() {
         host.queue().submit([encoder.finish()]);
         host.read_rgba().unwrap()
     };
+    let mut frame = |markup| render_frame(markup, "text-center", 160.0);
     let base = frame("AV");
     let bold = frame("<strong>AV</strong>");
     let italic = frame("<em>AV</em>");
     assert_eq!(base, frame("<span>AV</span>"));
     assert_eq!(base, frame("<unknown>AV</unknown>"));
     assert_eq!(bold, frame("<b>AV</b>"));
+    assert_eq!(bold, frame("<strong title=path/>AV</strong>"));
     assert_eq!(italic, frame("<i>AV</i>"));
     #[cfg(feature = "slug")]
     {
@@ -259,4 +323,21 @@ fn rich_text_embedded_frame_renders_styles_and_breaks() {
         .collect();
     assert_eq!(bands.len(), 3);
     assert_eq!(bands[2] - bands[1], 2 * (bands[1] - bands[0]));
+
+    let first_ink_x = |rgba: Vec<u8>| {
+        rgba.chunks_exact(160 * 4)
+            .filter_map(|row| row.chunks_exact(4).position(|pixel| pixel[0] < 240))
+            .min()
+            .unwrap()
+    };
+    let plain_x = first_ink_x(render_frame("X", "text-2xl", 160.0));
+    assert!(first_ink_x(render_frame("&nbsp;X", "text-2xl", 160.0)) > plain_x);
+    assert!(
+        render_frame("A&nbsp;V", "text-2xl", 15.0) == render_frame("A&nbsp;V", "text-2xl", 160.0),
+        "nonbreaking space should keep both painted glyphs on the same line"
+    );
+    assert!(
+        render_frame("A V", "text-2xl", 15.0) != render_frame("A V", "text-2xl", 160.0),
+        "a regular space should allow the painted glyphs to wrap"
+    );
 }

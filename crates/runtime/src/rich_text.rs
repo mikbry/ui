@@ -42,10 +42,14 @@ impl RichText {
             if let Some(rest) = markup.strip_prefix('<').filter(|rest| starts_tag(rest)) {
                 let (tag, rest) = take_tag(rest);
                 markup = rest;
-                if let Some(tag) = tag {
+                if let Some((tag, self_closing)) = tag {
                     let closing = tag.starts_with('/');
                     let name = tag.strip_prefix('/').unwrap_or(tag).trim_end();
-                    let name = name.strip_suffix('/').unwrap_or(name);
+                    let name = if self_closing {
+                        name.strip_suffix('/').unwrap_or(name)
+                    } else {
+                        name
+                    };
                     let name = name.split_ascii_whitespace().next().unwrap_or("");
                     if let Some(index) = ["em", "i", "strong", "b", "small"]
                         .iter()
@@ -53,7 +57,7 @@ impl RichText {
                     {
                         if closing {
                             depth[index] = depth[index].saturating_sub(1);
-                        } else if !tag.trim_end().ends_with('/') {
+                        } else if !self_closing {
                             depth[index] += 1;
                         }
                     } else if name.eq_ignore_ascii_case("p") {
@@ -189,15 +193,41 @@ fn starts_tag(rest: &str) -> bool {
 
 // Quotes protect delimiters inside ignored attributes. An unquoted '<'
 // starts a fresh token, letting a valid tag after a malformed one recover.
-fn take_tag(rest: &str) -> (Option<&str>, &str) {
-    let mut quote = None;
+fn take_tag(rest: &str) -> (Option<(&str, bool)>, &str) {
+    enum AttributeState {
+        Name,
+        BeforeValue,
+        UnquotedValue,
+        QuotedValue(u8),
+    }
+
+    use AttributeState::*;
+    let mut state = Name;
+    let mut self_closing = false;
     for (index, byte) in rest.bytes().enumerate() {
-        match (quote, byte) {
-            (None, b'>') => return (Some(&rest[..index]), &rest[index + 1..]),
-            (None, b'<') => return (None, &rest[index..]),
-            (None, b'\'' | b'"') => quote = Some(byte),
-            (Some(open), close) if open == close => quote = None,
-            _ => {}
+        if let QuotedValue(open) = state {
+            if byte == open {
+                state = Name;
+            }
+            continue;
+        }
+        match byte {
+            b'>' => return (Some((&rest[..index], self_closing)), &rest[index + 1..]),
+            b'<' => return (None, &rest[index..]),
+            byte if byte.is_ascii_whitespace() => {
+                if matches!(state, UnquotedValue) {
+                    state = Name;
+                }
+            }
+            byte => {
+                self_closing = byte == b'/' && matches!(state, Name);
+                state = match (state, byte) {
+                    (Name | BeforeValue, b'\'' | b'"') => QuotedValue(byte),
+                    (Name, b'=') => BeforeValue,
+                    (BeforeValue | UnquotedValue, _) => UnquotedValue,
+                    _ => Name,
+                };
+            }
         }
     }
     (None, "")
@@ -240,6 +270,32 @@ mod tests {
                 ("H", plain),
             ]
         );
+    }
+
+    #[test]
+    fn slash_in_an_ignored_attribute_value_does_not_close_a_style_tag() {
+        let strong = InlineStyle {
+            strong: true,
+            ..Default::default()
+        };
+        for attributes in ["title=path/", "title = path/ ", "title='path/'", "title=/"] {
+            let text = RichText::from_markup(&format!("<strong {attributes}>bold</strong>plain"));
+            assert_eq!(
+                text.runs().collect::<Vec<_>>(),
+                [("bold", strong), ("plain", InlineStyle::default())]
+            );
+        }
+        for tag in [
+            "<strong/>",
+            "<strong title=path />",
+            "<strong title='path/'/>",
+        ] {
+            let text = RichText::from_markup(&format!("{tag}plain"));
+            assert_eq!(
+                text.runs().collect::<Vec<_>>(),
+                [("plain", InlineStyle::default())]
+            );
+        }
     }
 
     #[test]

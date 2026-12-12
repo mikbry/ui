@@ -2,6 +2,11 @@
 
 use std::ops::Range;
 
+/// Whitespace that can be trimmed or used as a wrap opportunity in rich text.
+pub fn is_rich_wrap_whitespace(ch: char) -> bool {
+    ch != '\u{a0}' && ch.is_whitespace()
+}
+
 /// Word-wrap one paragraph (no `'\n'`) spanning `chars[start..end]` at
 /// `max_width_px`, using each character's advance
 /// instead of a fixed per-glyph advance. Mirrors
@@ -20,6 +25,7 @@ fn wrap_paragraph_by_width(
     start: usize,
     end: usize,
     max_width_px: Option<f32>,
+    protect_nbsp: bool,
 ) -> Vec<Range<usize>> {
     if start >= end {
         return Vec::new();
@@ -28,10 +34,17 @@ fn wrap_paragraph_by_width(
         return vec![start..end];
     };
 
+    let breakable_space = if protect_nbsp {
+        is_rich_wrap_whitespace
+    } else {
+        char::is_whitespace
+    };
+    let can_hard_break =
+        |at: usize| !protect_nbsp || (chars[at - 1] != '\u{a0}' && chars[at] != '\u{a0}');
     let mut lines = Vec::new();
     let mut pos = start;
     while pos < end {
-        while pos < end && chars[pos].is_whitespace() {
+        while pos < end && breakable_space(chars[pos]) {
             pos += 1;
         }
         if pos >= end {
@@ -47,7 +60,7 @@ fn wrap_paragraph_by_width(
                 break;
             }
             width += advance;
-            if chars[cursor].is_whitespace() {
+            if breakable_space(chars[cursor]) {
                 last_break = Some(cursor);
             }
             cursor += 1;
@@ -64,7 +77,7 @@ fn wrap_paragraph_by_width(
         // here directly rather than falling back to an earlier (shorter)
         // `last_break`, which would wrap a word that actually fit onto the
         // next line.
-        if chars[cursor].is_whitespace() {
+        if breakable_space(chars[cursor]) {
             lines.push(pos..cursor);
             pos = cursor + 1;
             continue;
@@ -75,7 +88,16 @@ fn wrap_paragraph_by_width(
                 pos = idx + 1;
             }
             _ => {
-                let hard_end = cursor.max(pos + 1);
+                // Prefer a fitting boundary. If the glued group starts the
+                // line and cannot fit, keep it together even if it overflows.
+                let hard_end = (pos + 1..=cursor)
+                    .rev()
+                    .find(|&at| can_hard_break(at))
+                    .unwrap_or_else(|| {
+                        (cursor + 1..end)
+                            .find(|&at| breakable_space(chars[at]) || can_hard_break(at))
+                            .unwrap_or(end)
+                    });
                 lines.push(pos..hard_end);
                 pos = hard_end;
             }
@@ -94,6 +116,26 @@ pub fn wrap_width_based(
     max_width_px: Option<f32>,
     max_lines: usize,
 ) -> (Vec<Range<usize>>, bool) {
+    wrap_width_based_inner(chars, advance_at, max_width_px, max_lines, false)
+}
+
+/// Wrap rich text while retaining nonbreaking spaces and keeping the
+/// characters on either side together, including during mid-word wrapping.
+pub fn wrap_rich_width_based(
+    chars: &[char],
+    advance_at: impl Fn(usize) -> f32,
+    max_width_px: Option<f32>,
+) -> Vec<Range<usize>> {
+    wrap_width_based_inner(chars, advance_at, max_width_px, usize::MAX, true).0
+}
+
+fn wrap_width_based_inner(
+    chars: &[char],
+    advance_at: impl Fn(usize) -> f32,
+    max_width_px: Option<f32>,
+    max_lines: usize,
+    protect_nbsp: bool,
+) -> (Vec<Range<usize>>, bool) {
     if max_lines == 0 {
         return (Vec::new(), !chars.is_empty());
     }
@@ -107,8 +149,14 @@ pub fn wrap_width_based(
         while para_end < n && chars[para_end] != '\n' {
             para_end += 1;
         }
-        let para_lines =
-            wrap_paragraph_by_width(chars, &advance_at, para_start, para_end, max_width_px);
+        let para_lines = wrap_paragraph_by_width(
+            chars,
+            &advance_at,
+            para_start,
+            para_end,
+            max_width_px,
+            protect_nbsp,
+        );
         if para_lines.is_empty() {
             lines.push(para_start..para_start);
         } else {
