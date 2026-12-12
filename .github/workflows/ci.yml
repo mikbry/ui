@@ -638,6 +638,12 @@ jobs:
         env:
           RUST_LOG: wgpu_hal=debug,wgpu_core=info
         run: cargo test -p mikui-wgpu --features "gpu-tests,slug" --locked -- --nocapture
+      - name: Host MSAA resolve and embedded output compatibility (#173)
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          cargo run -p host-embed-wgpu --example resolve-compat --locked
+          cargo run -p host-embed-wgpu --example resolve-compat --no-default-features --locked
 
   feature-slug:
     # Package-aware rows for the #66 Slug lane (extends the #105 matrix).
