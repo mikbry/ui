@@ -26,20 +26,11 @@
 //! `texture_2d` for reading. Pass 2 (vertical blur + tint), however, must
 //! *draw* into whichever attachment the surrounding UI pass segments are
 //! compositing into: with MSAA active that is the live multisample color
-//! attachment, with a `resolve_target` pointing back at the resolved
-//! intermediate, never the resolved intermediate directly. Drawing pass 2
-//! straight into the single-sample intermediate while MSAA is on would make
-//! it invisible one segment later — the next UI segment reopens the
-//! multisample attachment with `LoadOp::Load` (loading samples from
-//! *before* this composite ran) and its own end-of-pass resolve then
-//! overwrites the resolved intermediate with that stale average, erasing
-//! the backdrop. This resolve happens even for an all-empty trailing
-//! segment, so a `Backdrop` as the very last primitive in the scene is hit
-//! on every frame, not just when something is drawn after it. Routing pass
-//! 2 through the same multisample attachment (built at the pipeline's own
-//! `sample_count`, via [`Self::new`]) keeps the attachment the single
-//! source of truth for "what the scene currently looks like," exactly as
-//! it is without MSAA.
+//! attachment. The renderer resolves it before pass 1 reads the scene and
+//! defers the next resolve until another blur or presentation needs it.
+//! Drawing pass 2 directly into the single-sample intermediate under MSAA
+//! would lose the effect at the next resolve because the live samples would
+//! still hold the scene from before the composite.
 //!
 //! ## Why two passes, not three
 //!
@@ -126,10 +117,8 @@ impl CompositeVertex {
 /// - `draw_target`: what pass 2 draws into. With MSAA active this must be
 ///   the live multisample color attachment (built at [`BackdropBlur::new`]'s
 ///   own `sample_count`); with no MSAA it is `source` itself.
-/// - `resolve_target`: `Some(source)` when `draw_target` is the multisample
-///   attachment (so pass 2 keeps the resolved intermediate in sync the same
-///   way every UI pass segment does), `None` when `draw_target` already is
-///   `source`.
+/// - `resolve_target`: optional resolve of the multisample draw target after
+///   pass 2. The window renderer defers this and passes `None`.
 #[derive(Debug, Clone, Copy)]
 pub struct BackdropCompositeTarget<'a> {
     pub source: &'a wgpu::TextureView,
@@ -338,8 +327,7 @@ impl BackdropBlur {
     /// See [`BackdropCompositeTarget`] for what each of its three fields
     /// must be and why; see the module docs' "Compositing back into the
     /// live MSAA attachment" note for why passing the resolved intermediate
-    /// as `draw_target` under MSAA would make this composite vanish one UI
-    /// pass segment later.
+    /// as `draw_target` under MSAA would lose this composite at the next resolve.
     ///
     /// The caller must not hold an open render pass on `target.source` or
     /// `target.draw_target` when this is called — pass 1 samples `source`,
@@ -1318,23 +1306,10 @@ mod tests {
             );
         }
 
-        /// Regression for mikui-wgpu#156: a `BackdropCompositeTarget` that
-        /// routes pass 2 into the live MSAA attachment (not the resolved
-        /// intermediate) must survive a later UI pass segment's
-        /// `LoadOp::Load` + resolve — including the all-empty trailing
-        /// segment `Renderer::render` always opens after the last
-        /// `Backdrop`. Before the mikui-wgpu#156 fix, `composite` always drew
-        /// into the resolved single-sample intermediate directly; the next
-        /// segment's multisample attachment never saw the edit, and its own
-        /// end-of-pass resolve stamped the stale pre-backdrop average back
-        /// over it, erasing the backdrop every frame.
-        ///
-        /// Builds its own multisample attachment + resolve target directly
-        /// (rather than reusing `host`'s own single-sample backing texture,
-        /// which has no MSAA attachment of its own) to exercise exactly the
-        /// attachment/resolve pairing `Renderer::render` uses.
+        /// The blur must read the latest resolved scene and leave its result
+        /// in the live samples for the next consumer to resolve.
         #[test]
-        fn composite_into_the_live_msaa_attachment_survives_a_later_segments_resolve() {
+        fn backdrop_reads_and_survives_deferred_msaa_resolves() {
             let size = 64u32;
             let sample_count = 4;
             let host = host(size, size);
@@ -1387,9 +1362,8 @@ mod tests {
                 ),
                 corner_radii: CornerRadii::all(0.0),
                 blur_radius: 16.0,
-                // An opaque tint guarantees the composite visibly changes
-                // the (otherwise-uniform, nothing-to-blur) clear color.
-                tint: Color::rgba(0.0, 0.0, 1.0, 1.0),
+                // Check both the sampled red scene and the blue tint.
+                tint: Color::rgba(0.0, 0.0, 1.0, 0.5),
             };
             let center = (size / 2) as usize;
 
@@ -1397,16 +1371,14 @@ mod tests {
                 label: Some("backdrop-msaa-regression encoder"),
             });
 
-            // "Segment A": the UI lane clears+resolves solid red into the
-            // intermediate, exactly as `draw_pass_segment` does for the
-            // segment before a `Backdrop`.
+            // The UI segment writes to the live MSAA attachment.
             {
                 encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("segment A"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                         view: &msaa_view,
                         depth_slice: None,
-                        resolve_target: Some(&intermediate_view),
+                        resolve_target: None,
                         ops: wgpu::Operations {
                             load: wgpu::LoadOp::Clear(wgpu::Color {
                                 r: 1.0,
@@ -1424,16 +1396,14 @@ mod tests {
                 });
             }
 
-            // The `Backdrop` itself: routed through the live MSAA
-            // attachment, resolving back into the intermediate — the
-            // mikui-wgpu#156 fix under test.
+            crate::render::force_msaa_resolve(&mut encoder, &msaa_view, &intermediate_view);
             blur.composite(
                 device,
                 &mut encoder,
                 BackdropCompositeTarget {
                     source: &intermediate_view,
                     draw_target: &msaa_view,
-                    resolve_target: Some(&intermediate_view),
+                    resolve_target: None,
                 },
                 &backdrop,
                 None,
@@ -1444,29 +1414,7 @@ mod tests {
                 |_| {},
             );
 
-            // The always-opened trailing segment after the last `Backdrop`
-            // (`Renderer::render`'s "Always opens a pass, even for an empty
-            // `draws` slice" segment): `LoadOp::Load` on the *same*
-            // multisample texture, no draws, then resolve again.
-            {
-                encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("trailing empty segment B"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &msaa_view,
-                        depth_slice: None,
-                        resolve_target: Some(&intermediate_view),
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-            }
-
+            crate::render::force_msaa_resolve(&mut encoder, &msaa_view, &intermediate_view);
             queue.submit(Some(encoder.finish()));
 
             let bytes_per_row = size * 4;
@@ -1525,13 +1473,12 @@ mod tests {
             drop(data);
             readback.unmap();
 
-            assert_ne!(
-                [pixel[0], pixel[1], pixel[2]],
-                [255, 0, 0],
-                "the backdrop's blue tint over the center pixel must survive the \
-                 trailing empty segment's load+resolve — got pure red back, meaning \
-                 that segment's resolve overwrote the backdrop with stale \
-                 pre-composite MSAA samples (the mikui-wgpu#156 regression)"
+            assert!(
+                pixel[0].abs_diff(128) <= 2
+                    && pixel[1] == 0
+                    && pixel[2].abs_diff(128) <= 2
+                    && pixel[3] == 255,
+                "expected the resolved red scene mixed with blue tint, got {pixel:?}"
             );
         }
     }
