@@ -2469,13 +2469,35 @@ impl CanvasApp {
                 // highlighted row outside an enclosing `ScrollArea`'s own
                 // viewport even though the rest of the open list is
                 // visible — see `CanvasApp::scroll_select_highlight_into_view`'s
-                // own doc. Its own return value doesn't need threading
-                // into this method's `false`/no-op-rebuild decision below:
-                // this branch already always calls `rebuild_and_render`
-                // once a key is recognized as a custom control's own
-                // gesture, mirroring native's identical choice in
-                // `WgpuApp::apply_custom_control_key_down`'s own doc.
-                if matches!(key, Key::Down | Key::Up) {
+                // own doc.
+                //
+                // #581 review round 10 (ported from the identical native
+                // `WgpuApp::apply_custom_control_key_down` fix — see that
+                // method's own doc for the full rationale): two gaps in
+                // round 9's own fix here. First, the condition used to
+                // only ever fire for `Key::Down`/`Key::Up`, so Enter/
+                // Space *opening* the list (seeding the highlight at
+                // `selected`, which may already be the last option)
+                // never scrolled at all. Second, regardless of which key
+                // opened or moved the highlight,
+                // `scroll_select_highlight_into_view` reads `self.layouts`
+                // and `self.scroll_content_lens`, both only ever
+                // refreshed by `rebuild_and_render` — which this branch
+                // always called *after*, never before, so both still
+                // reflected the list's last-rebuilt (possibly still
+                // closed, possibly one key behind) shape. Fixed the same
+                // way `apply_tab_press`'s own round 8 fix handles an
+                // analogous stale-geometry risk above: rebuild before
+                // computing where to scroll. Broadened from the `Down`/
+                // `Up`-only gate to every recognized `"select"` key —
+                // `scroll_select_highlight_into_view` is already a no-op
+                // once the select ends up closed (`confirm`), so there is
+                // nothing to guard beyond "this was a select key at all".
+                if matches!(
+                    self.core.tree().get(focused).map(|node| &node.kind),
+                    Some(NodeKind::Custom { type_name, .. }) if type_name == "select"
+                ) {
+                    self.rebuild_and_render();
                     self.scroll_select_highlight_into_view(focused);
                 }
                 self.rebuild_and_render();
@@ -8890,6 +8912,122 @@ mod tests {
         assert!(
             scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0) > 0.0,
             "the ScrollArea must have actually scrolled down toward the highlighted row"
+        );
+    }
+
+    /// #581 review round 10: "Select can open with its highlighted option
+    /// clipped... Arrow Up and Arrow Down attempt to scroll before the
+    /// layout rebuild, so the closed list's content height still caps the
+    /// scroll offset. Recompute the layout before scrolling to the
+    /// highlighted option on open." This module's test suite still can't
+    /// drive a real `CanvasApp`/GPU device (same limitation the test
+    /// above documents), so it can't exercise `CanvasApp::on_key_down`'s
+    /// own rebuild-then-scroll ordering directly — instead, this proves
+    /// *why* that ordering matters at the pure-function level: scrolling
+    /// against a `walk_output_for` snapshot taken *before* the select
+    /// opens (the closed list's own short content height, exactly what
+    /// `CanvasApp::scroll_select_highlight_into_view` would have read had
+    /// round 10's fix not rebuilt first) clamps the highlighted row's
+    /// scroll short of the review's own 6px target, while a fresh
+    /// snapshot taken *after* opening reaches it in full -- the same 6px
+    /// the sibling `arrow_down_scrolls_the_newly_highlighted_select_
+    /// option_row_into_view` native test and the
+    /// `open_select_highlight_geometry_scrolls_the_highlighted_row_into_view`
+    /// test above both already expect for the identical row.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn scrolling_a_select_highlight_against_stale_closed_list_geometry_falls_short() {
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
+
+        let mut app = CoreMikui::new().child(
+            ScrollArea::new().class("h-32").child(
+                Select::new()
+                    .option("a")
+                    .option("b")
+                    .option("c")
+                    .selected(2),
+            ),
+        );
+        let select_id = app
+            .tree()
+            .nodes()
+            .find(
+                |n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "select"),
+            )
+            .expect("fixture must contain a select")
+            .id;
+
+        // Snapshot the tree's layout *before* the select ever opens --
+        // what `self.layouts`/`self.scroll_content_lens` would still hold
+        // if a caller scrolled before rebuilding, the exact gap round 10
+        // reports.
+        let stale_output = walk_output_for(&app, &HashMap::new());
+        let stale_select_rect = stale_output
+            .layouts
+            .iter()
+            .find(|l| l.node == select_id)
+            .map(|l| l.rect)
+            .expect("the closed select must still have a layout entry");
+        let stale_scroll_areas = scroll_areas_from(&app, &stale_output.layouts);
+
+        // Space on a closed select opens it, defaulting the highlight to
+        // the already-selected option (2, "c").
+        assert!(apply_focused_custom_control_key(
+            app.tree_mut(),
+            select_id,
+            &Key::Space,
+            false
+        ));
+        assert_eq!(
+            open_select_highlighted_index(app.tree(), select_id),
+            Some(2),
+            "fixture precondition: opening seeds the highlight at the selected option"
+        );
+
+        let stale_option_rect = select_highlighted_option_rect(stale_select_rect, 2);
+        let (stale_scroll_id, _) = stale_scroll_areas[0];
+        let mut stale_offsets = HashMap::new();
+        scroll_areas_into_view(
+            &stale_scroll_areas,
+            stale_option_rect,
+            &mut stale_offsets,
+            &stale_output.scroll_content_lens,
+        );
+        let stale_reached = stale_offsets.get(&stale_scroll_id).copied().unwrap_or(0.0);
+        assert!(
+            stale_reached < 4.0,
+            "scrolling against the still-closed list's own shorter content height must \
+             fall short of the 4px the real, open list needs -- otherwise this test \
+             isn't actually exercising the stale-geometry gap round 10 reports: got \
+             {stale_reached}"
+        );
+
+        // A fresh walk, taken *after* the select has opened -- what
+        // round 10's fix (rebuild before scroll) now reads instead.
+        let fresh_output = walk_output_for(&app, &HashMap::new());
+        let fresh_select_rect = fresh_output
+            .layouts
+            .iter()
+            .find(|l| l.node == select_id)
+            .map(|l| l.rect)
+            .expect("the open select must have a layout entry");
+        let fresh_scroll_areas = scroll_areas_from(&app, &fresh_output.layouts);
+        let fresh_option_rect = select_highlighted_option_rect(fresh_select_rect, 2);
+        let (fresh_scroll_id, _) = fresh_scroll_areas[0];
+        let mut fresh_offsets = HashMap::new();
+        scroll_areas_into_view(
+            &fresh_scroll_areas,
+            fresh_option_rect,
+            &mut fresh_offsets,
+            &fresh_output.scroll_content_lens,
+        );
+        assert_eq!(
+            fresh_offsets.get(&fresh_scroll_id).copied().unwrap_or(0.0),
+            4.0,
+            "scrolling against the real, freshly-opened list's geometry must reach the \
+             full 4px -- row 2 (100..132) fully inside the 128px viewport (the canvas \
+             backend's own border-inset arithmetic differs slightly from native's \
+             identical 6px fixture, see the sibling native test's own comment on that \
+             discrepancy)"
         );
     }
 

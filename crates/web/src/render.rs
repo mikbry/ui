@@ -212,41 +212,6 @@ fn render_node(
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
             }
-            // #581 review round 6: "DOM Tabs show every panel when the
-            // host omits the opt-in stylesheet." `Tabs::lower_to_tree`
-            // marks every non-selected panel `View` with the bare
-            // `"hidden"` class token (see that function's own doc), but
-            // that token only ever hides anything via `mikui-web`'s own
-            // *opt-in* `DEFAULT_COMPONENT_CSS` (`lib.rs`'s own doc:
-            // consumers choose whether to include it at all) — a host
-            // that doesn't include it renders every panel visible at
-            // once, with every control inside an inactive one still
-            // reachable by Tab. The real `hidden` *attribute* (distinct
-            // from the class of the same name) has browser-default
-            // `display: none` styling from the HTML spec's own UA
-            // stylesheet, independent of any author CSS, and also pulls
-            // an inactive panel's contents out of the accessibility tree
-            // and the Tab order on its own. Mirrored on every later
-            // selection change by `apply_tabs_selection`'s own matching
-            // `set_attribute`/`remove_attribute` pair.
-            //
-            // #581 review round 9: "The bundled stylesheet hides the
-            // button's ancestor [classed `\"hidden flex-col\"`], but
-            // `panel_has_focusable_content` only checks for the
-            // `hidden` HTML attribute." The bundled stylesheet's own
-            // `:where(.hidden) { display: none }` rule matches *any*
-            // element carrying `\"hidden\"` among its space-separated
-            // class tokens, compound or not — this used to compare the
-            // whole class string for exact equality, so a real-world
-            // compound class like `\"hidden flex-col\"` (hidden *and*
-            // laid out as a flex column once visible again) got the
-            // CSS hiding but never the real attribute, leaving
-            // `candidate_is_reachable`'s attribute-only check with
-            // nothing to see. [`class_has_token`] now matches by token
-            // membership, the same way the CSS selector itself does.
-            if class_has_token(node.class.raw(), "hidden") {
-                el.set_attribute("hidden", "")?;
-            }
             for child_id in &node.children {
                 let child = render_node(tree, *child_id, document, registry, owner)?;
                 el.append_child(&child)?;
@@ -390,6 +355,52 @@ fn render_node(
             registry.render_custom_node(document, type_name, props, tree)?
         }
     };
+    // #581 review round 6: "DOM Tabs show every panel when the host
+    // omits the opt-in stylesheet." `Tabs::lower_to_tree` marks every
+    // non-selected panel `View` with the bare `"hidden"` class token
+    // (see that function's own doc), but that token only ever hides
+    // anything via `mikui-web`'s own *opt-in* `DEFAULT_COMPONENT_CSS`
+    // (`lib.rs`'s own doc: consumers choose whether to include it at
+    // all) — a host that doesn't include it renders every panel visible
+    // at once, with every control inside an inactive one still
+    // reachable by Tab. The real `hidden` *attribute* (distinct from
+    // the class of the same name) has browser-default `display: none`
+    // styling from the HTML spec's own UA stylesheet, independent of
+    // any author CSS, and also pulls an inactive panel's contents out
+    // of the accessibility tree and the Tab order on its own. Mirrored
+    // on every later selection change by `apply_tabs_selection`'s own
+    // matching `set_attribute`/`remove_attribute` pair.
+    //
+    // #581 review round 9: "The bundled stylesheet hides the button's
+    // ancestor [classed `\"hidden flex-col\"`], but
+    // `panel_has_focusable_content` only checks for the `hidden` HTML
+    // attribute." The bundled stylesheet's own `:where(.hidden) {
+    // display: none }` rule matches *any* element carrying `\"hidden\"`
+    // among its space-separated class tokens, compound or not — this
+    // used to compare the whole class string for exact equality, so a
+    // real-world compound class like `\"hidden flex-col\"` got the CSS
+    // hiding but never the real attribute. [`class_has_token`] matches
+    // by token membership, the same way the CSS selector itself does.
+    //
+    // #581 review round 10: "DOM Tabs can skip a panel that contains
+    // visible text and a `Button::new(\"More\").class(\"hidden\")` as
+    // its only control. The bundled stylesheet hides the button, but
+    // only `View` nodes receive the `hidden` HTML attribute." Round 9's
+    // fix lived *inside* the `NodeKind::View` arm above, so it only
+    // ever reached a hidden `View` — a `Button` (or any other node
+    // kind) carrying the same class token directly got the CSS hiding
+    // but, just as before round 9's own fix, no real attribute at all.
+    // Applied uniformly here instead, after the match, the same way
+    // `apply_aria_attributes`/the transform CSS below already are
+    // (#267's own precedent for "independent of which `NodeKind` this
+    // is" concerns) — every node kind's own element now gets the real
+    // attribute whenever its *author* class (`node.class.raw()`, not
+    // whatever backend-specific class prefix an arm above composed onto
+    // the element, e.g. `render_checkbox`'s `"checkbox {class}"`)
+    // carries `"hidden"` as one of its tokens.
+    if class_has_token(node.class.raw(), "hidden") {
+        element.set_attribute("hidden", "")?;
+    }
     // #605 review: a `Custom` node whose props carry no explicit `"a11y"`
     // hint is managing its own semantics directly (e.g. a renderer that
     // sets `role="dialog"` itself) — `custom_access_semantics` only has a
@@ -1909,21 +1920,29 @@ fn wire_tabs_panel_aria(wrapper: &Element) {
 /// stylesheet hides the button's ancestor, but
 /// `panel_has_focusable_content` only checks for the `hidden` HTML
 /// attribute." That attribute itself used to only ever get set for a
-/// class string that was *exactly* `"hidden"` (`render_node`'s own
-/// `NodeKind::View` arm) — a compound class like `"hidden flex-col"`
-/// matches the bundled stylesheet's `:where(.hidden) { display: none }`
-/// rule (CSS class selectors match by *token membership*, not exact
-/// string equality) but never got the real attribute at all, leaving
-/// nothing for [`candidate_is_reachable`] to see. Fixed at the root —
-/// `render_node` now sets the attribute whenever `"hidden"` is *any*
-/// one of the class's whitespace-separated tokens ([`class_has_token`]),
-/// matching the CSS selector's own semantics — rather than trying to
-/// read the resolved `getComputedStyle` here: this whole subtree is
-/// still detached from the live document at the point this runs (every
-/// `render_node`/`render_tree` call builds bottom-up before the
-/// caller ever attaches the result), so a computed style read here
-/// would not reliably see any author CSS rule matched against it
-/// regardless of whether the attribute fix existed.
+/// class string that was *exactly* `"hidden"` — a compound class like
+/// `"hidden flex-col"` matches the bundled stylesheet's `:where(.hidden)
+/// { display: none }` rule (CSS class selectors match by *token
+/// membership*, not exact string equality) but never got the real
+/// attribute at all, leaving nothing for [`candidate_is_reachable`] to
+/// see. Fixed at the root — `render_node` sets the attribute whenever
+/// `"hidden"` is *any* one of the class's whitespace-separated tokens
+/// ([`class_has_token`]), matching the CSS selector's own semantics —
+/// rather than trying to read the resolved `getComputedStyle` here: this
+/// whole subtree is still detached from the live document at the point
+/// this runs (every `render_node`/`render_tree` call builds bottom-up
+/// before the caller ever attaches the result), so a computed style
+/// read here would not reliably see any author CSS rule matched against
+/// it regardless of whether the attribute fix existed.
+///
+/// Review round 10: "DOM Tabs can skip a panel that contains visible
+/// text and a `Button::new("More").class("hidden")` as its only
+/// control... only `View` nodes receive the `hidden` HTML attribute."
+/// Round 9's own fix lived *inside* `render_node`'s `NodeKind::View`
+/// arm, so a hidden `Button` (or any other node kind) still got no real
+/// attribute — the review's exact repro. `render_node` now applies the
+/// same [`class_has_token`] check once, uniformly, after its whole
+/// `NodeKind` match, independent of which kind produced the element.
 fn panel_has_focusable_content(panel: &Element) -> bool {
     let Ok(matches) = panel.query_selector_all(
         "a[href], button:not([disabled]), input:not([disabled]), \

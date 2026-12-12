@@ -3600,12 +3600,34 @@ impl WgpuApp {
         // `true` below regardless (every other branch already always
         // redraws once a key is recognized, per this method's own doc),
         // so nothing is lost by not threading it through separately.
-        if type_name == "select"
-            && matches!(
-                physical_key,
-                PhysicalKey::Code(KeyCode::ArrowDown | KeyCode::ArrowUp)
-            )
-        {
+        //
+        // #581 review round 10: "Enter and Space open the list without
+        // attempting to scroll. Arrow Up and Arrow Down attempt to
+        // scroll before the layout rebuild, so the closed list's
+        // content height still caps the scroll offset." Two gaps in
+        // round 9's own fix: first, the condition above only ever
+        // fired for `ArrowDown`/`ArrowUp`, so Enter/Space *opening* the
+        // list (seeding the highlight at `selected`, which may already
+        // be the last option) never scrolled at all. Second —
+        // regardless of which key opened or moved the highlight —
+        // `scroll_select_highlight_into_view` reads `self.layouts` and
+        // `self.scroll_content_lens`, both only ever refreshed by
+        // `rebuild_scene_from_tree` (never called yet at this point in
+        // the key handler), so both still reflected the list's *last
+        // rebuilt* shape: closed (zero rows) the first time a select
+        // opens, or simply one `ArrowDown`/`ArrowUp` behind once it's
+        // already open. Scrolling against that stale, shorter content
+        // height clamps the achievable offset below what the real,
+        // now-taller list needs. Fixed the same way
+        // `WgpuApp::apply_tab_press`'s own round 8 fix already handles
+        // an analogous stale-geometry risk: rebuild before computing
+        // where to scroll, not after. Broadened from the `ArrowDown`/
+        // `ArrowUp`-only gate to every recognized `"select"` key —
+        // `scroll_select_highlight_into_view` is already a no-op once
+        // the select ends up closed (`confirm`), so there is nothing
+        // to guard beyond "this was a `\"select\"` key at all".
+        if type_name == "select" {
+            self.rebuild_scene_from_tree();
             self.scroll_select_highlight_into_view(focused);
         }
         true
@@ -8123,6 +8145,75 @@ mod tests {
              test above already documents) -- the second ArrowDown must scroll the \
              ScrollArea down by that much so the newly highlighted row is fully \
              visible, not just the rest of the open list"
+        );
+    }
+
+    /// #581 review round 10: "Select can open with its highlighted
+    /// option clipped in both native wgpu and WebGPU canvas. Put a
+    /// three-option Select with the last option selected inside a
+    /// ScrollArea with class h-32. Enter and Space open the list
+    /// without attempting to scroll. Arrow Up and Arrow Down attempt to
+    /// scroll before the layout rebuild, so the closed list's content
+    /// height still caps the scroll offset." Unlike the round 9 test
+    /// above, this one does *not* call `rebuild_scene_from_tree` itself
+    /// between key presses -- the real caller
+    /// (`WgpuApp::window_event`'s keyboard handler) only ever rebuilds
+    /// *after* `apply_custom_control_key_down` returns, so a fix that
+    /// only works when the test's own extra rebuild papers over the
+    /// stale geometry would still regress in the field. With "c" (index
+    /// 2) selected, opening the select alone -- with no ArrowDown/
+    /// ArrowUp at all -- must land the highlighted row 2 (100..132) on
+    /// screen inside the 128px viewport, matching the round 9 test's
+    /// own geometry.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn opening_a_select_with_its_last_option_selected_scrolls_the_highlight_into_view() {
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let core = CoreMikui::new().child(
+            ScrollArea::new().class("h-32").child(
+                Select::new()
+                    .option("a")
+                    .option("b")
+                    .option("c")
+                    .selected(2),
+            ),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        let (scroll_id, _scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+        let order = app.focus_order();
+        let select_id = order[1];
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(scroll_id));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(select_id));
+        assert_eq!(
+            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
+            0.0,
+            "fixture precondition: Tabbing onto the still-closed select needs no scroll"
+        );
+
+        // Space on a closed select opens it, defaulting the highlight to
+        // the already-selected option (2, "c") -- no ArrowDown/ArrowUp
+        // at all, and deliberately no manual `rebuild_scene_from_tree`
+        // call here, matching what the real keyboard handler does.
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Space), false));
+        assert_eq!(
+            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
+            6.0,
+            "opening the select must scroll row 2 (100..132) into the 128px viewport \
+             by the same 6px the round 9 ArrowDown test needs for the identical row -- \
+             even though nothing here ever pressed ArrowDown/ArrowUp, and even though \
+             the list's content height only grows to its real, open size as part of \
+             this very same key press"
         );
     }
 

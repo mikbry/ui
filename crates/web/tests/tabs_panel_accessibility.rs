@@ -458,6 +458,108 @@ fn a_panel_whose_only_button_sits_inside_a_compound_class_hidden_view_still_gets
     );
 }
 
+/// #581 review round 10: "DOM Tabs can skip a panel that contains
+/// visible text and a `Button::new(\"More\").class(\"hidden\")` as its
+/// only control. The bundled stylesheet hides the button, but only
+/// `View` nodes receive the `hidden` HTML attribute." Unlike
+/// [`mount_tabs_tree_with_a_hidden_button_in_one_panel`]'s hidden
+/// *wrapping View*, this is the `Button` itself carrying the `"hidden"`
+/// class directly -- round 9's own fix lived inside `render_node`'s
+/// `NodeKind::View` arm, so it never reached a non-`View` node kind at
+/// all.
+fn mount_tabs_tree_with_a_directly_hidden_button_in_one_panel() -> (
+    Vec<web_sys::HtmlButtonElement>,
+    Vec<web_sys::HtmlDivElement>,
+) {
+    let core = CoreMikui::new().child(
+        Tabs::new()
+            .tab(
+                "D",
+                View::new()
+                    .child(Text::new("visible text"))
+                    .child(Button::new("More").class("hidden")),
+            )
+            .tab("A", View::new().child(Text::new("a"))),
+    );
+    let (tree, _unused_registry) = core.into_parts();
+    let tree_rc = Rc::new(RefCell::new(tree));
+
+    let doc = document();
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    doc.body()
+        .expect("document body")
+        .append_child(&wrapper)
+        .expect("append wrapper");
+
+    let triggers: Vec<web_sys::HtmlButtonElement> = (1..=2)
+        .map(|i| {
+            wrapper
+                .query_selector(&format!(".tabs-list > button:nth-child({i})"))
+                .expect("query_selector")
+                .expect("a trigger button")
+                .dyn_into::<web_sys::HtmlButtonElement>()
+                .expect("trigger is an HtmlButtonElement")
+        })
+        .collect();
+    let bar = wrapper
+        .query_selector(".tabs-list")
+        .expect("query_selector")
+        .expect("a tabs-list bar");
+    let tabs_wrapper = bar.parent_element().expect("the tabs-internal wrapper");
+    let panel_nodes = tabs_wrapper.children();
+    let panels: Vec<web_sys::HtmlDivElement> = (1..panel_nodes.length())
+        .map(|i| {
+            panel_nodes
+                .item(i)
+                .expect("a panel div")
+                .dyn_into::<web_sys::HtmlDivElement>()
+                .expect("panel is an HtmlDivElement")
+        })
+        .collect();
+    assert_eq!(triggers.len(), 2, "fixture precondition: two triggers");
+    assert_eq!(panels.len(), 2, "fixture precondition: two panels");
+    (triggers, panels)
+}
+
+#[wasm_bindgen_test]
+fn a_panel_whose_only_button_is_directly_classed_hidden_still_gets_tabindex_zero() {
+    let (_triggers, panels) = mount_tabs_tree_with_a_directly_hidden_button_in_one_panel();
+
+    let button_in_d = panels[0]
+        .query_selector("button")
+        .expect("query_selector")
+        .expect("D's button must still exist in the DOM");
+    assert!(
+        button_in_d
+            .class_name()
+            .split_whitespace()
+            .any(|t| t == "hidden"),
+        "fixture precondition: the button itself, not a wrapper, carries the hidden \
+         class token: {:?}",
+        button_in_d.class_name()
+    );
+    assert!(
+        button_in_d.has_attribute("hidden"),
+        "a Button directly classed \"hidden\" must get the real hidden attribute too, \
+         not just a View that happens to carry the same class"
+    );
+    assert!(
+        !panels[0].has_attribute("hidden"),
+        "fixture precondition: D is selected -- the panel itself must not be hidden"
+    );
+
+    assert_eq!(
+        panels[0].get_attribute("tabindex"),
+        Some("0".to_string()),
+        "D's only button is unreachable (directly hidden), so the panel must still \
+         become its own Tab stop"
+    );
+}
+
 /// #581 review round 7: "DOM Tabs generate duplicate IDs when two
 /// independently mounted apps allocate the same tab node ID. The second
 /// app's aria-controls and aria-labelledby can then resolve to elements
