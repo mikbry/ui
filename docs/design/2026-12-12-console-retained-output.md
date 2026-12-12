@@ -96,10 +96,62 @@ retry. Resize uses one sampled size for both layout and retained output,
 ends editing, and forces a full repaint, including after zero dimensions.
 History is discarded when the session ends and recreated on entry.
 
-This advances the Console output portion of #296. Layout still rebuilds on
-updates; this does not add incremental layout caches, worker ingress or
-wake handling, or Web reconciliation. No console component projection or
-overlay logic changes are included.
+That entry-point slice advances the Console output portion of #296. The
+flat layout follow-up below adds limited sibling projection reuse. Worker
+ingress, wake handling, and Web reconciliation remain separate work.
+
+## Flat retained layout after #726
+
+After [#709](https://github.com/mikbry/ui/pull/709) and
+[#726](https://github.com/mikbry/ui/pull/726), `run_retained()` now retains
+leaf projections for trees containing only root-level `Text`, `Button`,
+`Toggle`, and `TextField` nodes without children. Full `run()` keeps its
+existing layout route. The session-local cache compares complete runtime
+nodes by `NodeId`, including props, actions, classes, resolved style and
+transforms. Root style/visibility and terminal dimensions invalidate every
+entry; root child order does not. Removed entries are discarded, and arena
+generation changes cannot reuse an old projection.
+
+Changed leaves use the existing console walker. Unchanged leaves reuse
+their projected lines/selectables; assembly rebases selectable indices to
+the new root order. The existing identity restoration and live style
+projection still own selection, focus and editing. Every unsupported tree,
+including hidden containers, scroll areas, lazy collections and overlays,
+clears the cache and takes the established probe/materialization/layout
+route. Returning to an eligible tree starts fresh. No component projection,
+terminal lifecycle or presenter failure handling is changed.
+
+The structural repro in `high_level/retained_tests/layout.rs` uses the real
+action/edit/rebuild/render methods, with test-only projection/reuse/fallback
+counters. In a 130-leaf tree, one toggle action projects **1** leaf and
+reuses **129**; the unchanged rebuild projects **0** and reuses **130**.
+The old route projects all 130 leaves twice. A four-leaf reorder projects
+**0** and reuses **4** while preserving selected identity. Keyed move,
+insert, removal and prop/action updates compare against the uncached
+two-pass layout, every selectable field and the final styled frame. Other
+checks cover Unicode selection replacement, hidden/responsive classes,
+root colors/opacity, resize through zero dimensions, and modal fallback.
+The retained-output retry, resize, scroll-focus and editing regressions now
+also enable the layout cache.
+
+This measures avoided projection work, not elapsed-time or allocation
+improvement: each rebuild still checks every leaf and assembles/clones the
+flat output vectors. It is not a general subtree cache and does not close
+[#296](https://github.com/mikbry/ui/issues/296).
+
+Layout follow-up validation passed the full local workspace tests/build and
+strict all-target Clippy with the same four aggregate exclusions listed
+below; those four packages passed tests/build/strict Clippy separately.
+The console bridge feature passed tests/build/strict Clippy, Python's
+embedded `parity-test,console` leg passed its tests, and WGPU's no-default
+feature tests/build/strict Clippy passed. Strict aggregate rustdoc, formatting,
+whitespace checks and the public retained example build also passed.
+The console unit suite now has 217 tests, including five new structural
+layout regressions. The public retained example ran in an 80-by-24 host PTY.
+The initial frame wrote 687 bytes and a Toggle update wrote 51 bytes. The
+unchanged sibling text was omitted from the update, and the example exited
+with status zero.
+
 
 ## Original integration dependency (resolved by this slice)
 
@@ -121,8 +173,8 @@ projections before extracting the row formatter. Neither PR currently
 changes `renderer.rs` or this new presenter module/test, so this slice can
 be reviewed independently. No private branch refs were read or fetched.
 
-Dirty-driven layout rebuilding, incremental layout caches, worker ingress,
-idle wake and DOM reconciliation remain follow-ups. A sink flush does not
+General subtree layout retention, worker ingress, idle wake and DOM
+reconciliation remain follow-ups. A sink flush does not
 acknowledge tree processing or prove a worker wake. Runtime/backend ingress
 is the separate #272 contract from the merged audit. Web render/canvas and
 WGPU app/walker are outside this patch.

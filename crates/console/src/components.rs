@@ -1234,6 +1234,8 @@ pub(crate) fn materialize_windowed_areas(
     result
 }
 
+pub(crate) mod retained_layout;
+
 #[derive(Clone, Copy)]
 struct RowStyle {
     opacity: f32,
