@@ -355,3 +355,92 @@ coverage are unavailable in this run. IME/session fences, host-loop attachment,
 GPU presentation and surface-before-view teardown are outside this probe and
 still require implementation and acceptance evidence. The earlier G2–G5 gates
 remain pending; this follow-up does not switch a backend or close #676.
+
+## Contained wake/idle follow-up after #710
+
+The separate [run-loop diagnostic](../../crates/native/examples/run_loop_probe/README.md)
+adds a process-main-thread `macos_run_loop_probe` integration test and a
+standalone `run_loop_probe` example. It drives actual `NSApplication::run`
+and observes return after a worker-requested stop, including the native
+event needed to unblock event retrieval. A version-zero CoreFoundation
+source delivers replaceable dirty generations; 64 queued requests coalesce
+into one delivery, and another worker request wakes the blocked loop.
+
+Before-wait observation plus the native waiting-state query establish a
+blocked loop. A bounded idle interval checks that no work/source callback
+runs; no main-loop polling timer or deadline is installed. This establishes
+a small quiescence proof rather than a CPU/power result. A worker-side
+watchdog makes missing wake/stop progress fail the test process explicitly.
+
+The callback owns its capture through retained native `Arc` contexts.
+Teardown closes submissions, removes/invalidates native registrations and
+suppresses a callback queued before removal. A surviving proxy rejects work
+and stop; a further native turn produces no callback. Native retain/release
+counts, a weak state reference and a destructor witness check final cleanup.
+Three complete cycles check repeated registration and stop behavior.
+
+The implementation remains private diagnostic code with no library API,
+dependency, lockfile, feature, production renderer or window backend change.
+It covers the default standalone run-loop mode only. Attached host loops,
+event tracking, animation deadlines, physical input/display changes, text
+sessions, GPU presentation and surface-before-view teardown remain open.
+This adds scheduling evidence toward G2 without completing it or closing #676.
+
+Wake/idle verification on 2026-12-12 used arm64 macOS 15.7.3 (24G419),
+the installed Command Line Tools SDK 26.2 and rustup stable 1.100.1:
+
+- The actual `macos_run_loop_probe` integration executable and standalone
+  example passed on arm64. Each of three rounds reported three source
+  entries, deliveries `[64, 65]`, a blocked idle interval of at least 100 ms,
+  one stop, observed loop return, balanced native contexts `2/2` and exactly
+  one callback-capture drop. The queued generation 66 never dispatched;
+  the post-teardown native turn reached its deadline without source or
+  observer callbacks. No runtime check is ignored or architecture-skipped.
+- The same integration executable passed on x86_64 under Rosetta, including
+  all three rounds. Native all-target Intel build and strict all-target
+  Clippy also passed. This is translated execution on Apple Silicon,
+  not physical Intel acceptance or an Intel workspace-wide build.
+- Locked offline workspace all-target tests, doctests, all-target build,
+  strict all-target Clippy and strict no-dependency rustdoc passed. The
+  aggregate used `--workspace --exclude console-showcase --exclude
+  web-showcase --exclude native-showcase --exclude mikui-py`. The workspace
+  reported 3,226 ordinary tests plus the harness-free native executables;
+  one existing GPU profiling test and eight existing doctests stayed ignored.
+  Final workspace tests/build/strict Clippy were repeated after tightening
+  the late-callback counters.
+- All three excluded showcases separately passed all-target tests, builds
+  and strict all-target Clippy. Python separately passed its default
+  all-target tests/build/strict Clippy and embedded tests with
+  `--no-default-features --features parity-test,console`. The WGPU
+  no-default-features tests and strict all-target Clippy passed as well.
+- `mikui-native --all-targets` cross-checks passed for
+  `wasm32-unknown-unknown` and `x86_64-unknown-linux-gnu`. These compile the
+  unsupported-platform entry points; they are not AppKit runtime evidence.
+  Normal/build dependency trees for both macOS targets still contain only
+  `mikui-native`. Formatting and diff whitespace checks passed.
+
+Validation used the equipped shared-host preflight's exclusive gate with
+two Cargo jobs, disabled incremental/debug output, a writable temporary
+directory, installed SDK/linker selection and a process-local Git ignore
+override. The gate was queued for rather than removed, and no shared caches
+or global configuration were changed. Logs/scripts remain ignored under
+`target/validation-676` and contain no Cargo inputs.
+
+External host limitations were process-list inspection, terminal allocation,
+terminal interrupt control and process signalling being denied; inspection,
+allocation and signalling retries with escalation were also denied. Plain
+process execution through the shared gate completed the checks. The default
+selected Xcode library was inaccessible;
+explicit Command Line Tools selection supplied the SDK. Initial links emitted
+nonfatal `rust-objcopy` debug-stripping warnings because its loader did not
+find `libLLVM.dylib`; the executables still ran and passed. The final validation
+environment supplied the installed toolchain library search path. Existing
+unused-dependency manifest warnings were not suppressed; strict Rust/Clippy
+checks passed.
+
+Physical Intel hardware and older macOS hosts were unavailable. Physical
+input and display acceptance were not performed. This windowless diagnostic
+does not establish interactive Retina, tracking-mode, text, attached-host or GPU
+behavior. Windows execution was not performed. No browser or rendering feature
+gate is affected by this diagnostic-only change; native host tests and the
+unsupported-platform cross-checks do not claim real-browser coverage.
