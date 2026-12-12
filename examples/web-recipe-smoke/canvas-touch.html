@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#180 WebGPU touch slider</title>
+<style>
+  body { margin: 16px; font: 16px system-ui; }
+  canvas { display: block; width: 280px; height: 96px; touch-action: none; }
+  #app input { display: block; width: 256px; height: 48px; margin: 12px; touch-action: none; }
+</style>
+<p>WebGPU slider touch probe</p>
+<canvas id="canvas"></canvas>
+<output id="state"></output>
+<div id="app"></div>
+<script type="module">
+  try {
+    window.probeEvents = [];
+    for (const type of ['touchstart', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'input']) {
+      document.addEventListener(type, event => window.probeEvents.push({
+        type, trusted: event.isTrusted, pointerType: event.pointerType, target: event.target.id || event.target.tagName,
+      }), { passive: true });
+    }
+    const fixture = await import('./pkg/fixture.js');
+    await fixture.default();
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) throw new Error('No WebGPU adapter available');
+    window.adapterInfo = {
+      vendor: adapter.info.vendor, architecture: adapter.info.architecture,
+      device: adapter.info.device, description: adapter.info.description,
+      fallback: adapter.info.isFallbackAdapter,
+    };
+    await fixture.mount_touch_slider(document.querySelector('canvas'));
+    window.domSliderValue = fixture.dom_slider_value;
+    document.documentElement.dataset.smoke = 'ready';
+  } catch (error) {
+    document.documentElement.dataset.smoke = 'fail';
+    document.querySelector('#state').textContent = String(error.stack || error);
+  }
+</script>
+</html>
