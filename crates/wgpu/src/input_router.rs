@@ -436,6 +436,13 @@ impl InputRouter {
         // life of it, must not resurface once it's pushed again — the new
         // life was never actually dismissed (see `last_dismissed`'s doc).
         self.last_dismissed.retain(|(n, _)| *n != node);
+        // Review, this round: captured *before* the push below, so it
+        // reflects whether this exact node was already the one in
+        // control of focus, not whatever it becomes once the push
+        // below lands (always on top for a brand-new entry, by
+        // construction, which would otherwise be indistinguishable
+        // from a genuine refresh here).
+        let was_already_topmost = self.modal_stack.top_node() == Some(node);
         let dropped = self.modal_stack.push(OverlayEntry {
             node,
             rect: to_core_rect(rect),
@@ -493,14 +500,35 @@ impl InputRouter {
         // in the refreshed `owned` set. Reset only when the current
         // position doesn't survive the refresh (it was never set, or it
         // named a control the new `owned` set no longer has).
-        if self.modal_stack.top_node() == Some(node) {
-            if !self
-                .trap_focus
-                .is_some_and(|focus| self.modal_stack.top_owned().contains(&focus))
+        //
+        // Review, this round: that's still only correct for a *brand
+        // new* arrival on top — a reopen after a pop, or a first-ever
+        // push — which must always start its own Tab cycle fresh
+        // regardless of what `trap_focus`/`boundary_crossed` happened
+        // to hold from whatever this covers or replaces. Refreshing an
+        // entry that was *already* topmost, with `trap_focus` already
+        // `None` because Tab had already cycled all the way past it
+        // (`boundary_crossed` already `true`, focus genuinely outside
+        // it), used to still force `boundary_crossed` back to `false`
+        // as part of the very same reset — recapturing the next
+        // ordinary key and re-entering on the next Tab, even though
+        // nothing about the entry's own Tab position actually changed.
+        // Only force the full reset for that already-topmost case when
+        // `trap_focus` itself held a real position that the refresh
+        // just invalidated; leave an already-`None` `trap_focus` (and
+        // whatever `boundary_crossed` legitimately is) alone otherwise.
+        if was_already_topmost {
+            if self.trap_focus.is_some()
+                && !self
+                    .trap_focus
+                    .is_some_and(|focus| self.modal_stack.top_owned().contains(&focus))
             {
                 self.trap_focus = None;
                 self.boundary_crossed = false;
             }
+        } else if self.modal_stack.top_node() == Some(node) {
+            self.trap_focus = None;
+            self.boundary_crossed = false;
         } else if self
             .trap_focus
             .is_some_and(|focus| dropped.contains(&focus))
@@ -677,7 +705,18 @@ impl InputRouter {
         {
             self.text_focus = None;
         }
-        Some(removed.trigger)
+        // Review, this round: the removed entry's own trigger is only
+        // a real refocus destination when it was actually the one in
+        // control of focus — topmost. Returning it regardless used to
+        // send a caller's host moving focus to a page-level control
+        // outside an *active* dialog that's still open above whatever
+        // just closed (a menu closed programmatically underneath a
+        // dialog opened on top of it, say): the dialog is what the
+        // host's real focus should stay with, not the page button that
+        // opened the now-gone menu it's covering. A covered entry's own
+        // removal leaves focus exactly where it already is, with
+        // whatever's genuinely active.
+        Some(if was_top { removed.trigger } else { None })
     }
 
     /// Pops the topmost overlay the same way [`InputRouter::pop_overlay`]
@@ -3775,6 +3814,46 @@ mod tests {
     }
 
     #[test]
+    fn remove_overlay_with_trigger_reports_no_refocus_destination_while_a_dialog_above_it_stays_active(
+    ) {
+        // Review, this round: a menu opened from a plain page button,
+        // then a dialog opened above it. The menu closes
+        // programmatically (`sync_after_close`, not a router-decided
+        // dismissal) while the dialog stays open above it. Returning
+        // the menu's own trigger — the page button — as a refocus
+        // destination used to send a host's real focus outside the
+        // still-active dialog; removing a *covered* entry must leave
+        // focus exactly where it already is, with whatever's genuinely
+        // active, not jump to a trigger that isn't in control of focus
+        // anymore.
+        let page_button = NodeId::from_raw(99, 0);
+        let menu = NodeId::from_raw(1, 0);
+        let dialog = NodeId::from_raw(2, 0);
+        let mut router = InputRouter::new();
+        router.push_overlay_with_trigger(
+            menu,
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            page_button,
+        );
+        router.push_modal(dialog, dialog_panel_rect(), vec![]);
+        assert_eq!(router.top_modal(), Some(dialog), "dialog covers the menu");
+
+        assert_eq!(
+            router.remove_overlay_with_trigger(menu),
+            Some(None),
+            "the dialog above it is still active — no refocus \
+             destination, not the menu's own page-level trigger"
+        );
+        assert_eq!(
+            router.top_modal(),
+            Some(dialog),
+            "the dialog itself is untouched by the menu's removal"
+        );
+    }
+
+    #[test]
     fn re_pushing_a_covered_dialogs_shrunk_owned_set_releases_state_referencing_the_dropped_control(
     ) {
         // Review, this round: a text field inside a dialog holds
@@ -3943,6 +4022,63 @@ mod tests {
             "the focused control is still in the refreshed owned set — \
              Tab position must survive the refresh, not reset to the \
              first control"
+        );
+    }
+
+    #[test]
+    fn push_overlay_entry_refreshing_a_persistent_overlay_preserves_a_crossed_tab_boundary() {
+        // Review, this round: a non-modal overlay that doesn't dismiss
+        // on focus loss (`DismissOn::none()`) stays open while Tab
+        // cycles past its one control and out — `boundary_crossed`
+        // becomes `true` (focus genuinely outside it, no modal
+        // anywhere to hand Tab to instead). Refreshing that same,
+        // still-open, still-topmost overlay — its own controls
+        // changing, say — used to force `boundary_crossed` back to
+        // `false` as a side effect of landing on top again,
+        // recapturing the very next ordinary key (and re-entering on
+        // the next Tab) even though nothing about where focus actually
+        // is had changed.
+        let overlay = NodeId::from_raw(1, 0);
+        let control = NodeId::from_raw(10, 0);
+        let mut router = InputRouter::new();
+        router.push_overlay(overlay, popover_rect(), vec![control], DismissOn::none());
+
+        let entries = [button_at(
+            10,
+            Rect::new(Point::new(220.0, 220.0), Size::new(40.0, 20.0)),
+        )];
+        router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert_eq!(router.trapped_focus_node(), Some(control), "enters it");
+
+        let leaving = router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert!(
+            !leaving.routed.is_consumed(),
+            "leaves the overlay's one control — boundary_crossed is now set"
+        );
+
+        // The overlay refreshes while still open and still topmost.
+        router.push_overlay(overlay, popover_rect(), vec![control], DismissOn::none());
+
+        let ordinary_key = router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::ArrowDown),
+            ElementState::Pressed,
+            false,
+            &[],
+        );
+        assert!(
+            !ordinary_key.routed.is_consumed(),
+            "the crossed boundary must survive the refresh — the host's \
+             own gameplay input must not be recaptured"
         );
     }
 

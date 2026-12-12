@@ -667,6 +667,12 @@ mod tests {
         // perspective — would become topmost again and silently claim
         // every key/pointer input with nothing visibly open to show
         // for it.
+        //
+        // Review, a later round: A's own refocus destination (its
+        // trigger) used to be returned regardless — correct once A was
+        // genuinely topmost and in control of focus, wrong here, since
+        // B is still open above it and active. A covered removal must
+        // report no refocus destination at all, leaving focus with B.
         let item = NodeId::from_raw(20, 0);
         let mut router = InputRouter::new();
         let a = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
@@ -682,8 +688,10 @@ mod tests {
 
         assert_eq!(
             a.sync_after_close(&mut router),
-            Some(NodeId::from_raw(5, 0)),
-            "A's own entry is removed by identity even though it isn't topmost"
+            None,
+            "A's own entry is removed by identity even though it isn't \
+             topmost, but B is still active above it — no refocus \
+             destination, not A's own now-irrelevant trigger"
         );
         assert_eq!(
             router.top_modal(),
@@ -700,7 +708,9 @@ mod tests {
         // B now closes on its own too — nothing stale from A resurfaces.
         assert_eq!(
             b.sync_after_close(&mut router),
-            Some(NodeId::from_raw(6, 0))
+            Some(NodeId::from_raw(6, 0)),
+            "B was genuinely topmost when it closed — its own trigger is \
+             the real refocus destination"
         );
         assert!(
             router.top_modal().is_none(),
@@ -719,6 +729,12 @@ mod tests {
         // `sync_after_close` used to fall back to `self.trigger`, its
         // own separately-recorded copy of that exact same vanished
         // item, resurrecting it as the refocus destination anyway.
+        //
+        // Review, a later round: even the parent's *own* trigger (99,
+        // not the vanished item) is no longer a valid refocus
+        // destination here, since the parent wasn't topmost when it
+        // closed — the child is still open above it and active. A
+        // covered removal must report no refocus destination at all.
         let item = NodeId::from_raw(20, 0);
         let mut router = InputRouter::new();
         let parent = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(99, 0));
@@ -728,8 +744,10 @@ mod tests {
 
         assert_eq!(
             parent.sync_after_close(&mut router),
-            Some(NodeId::from_raw(99, 0)),
-            "the parent's own entry is removed by identity"
+            None,
+            "the parent's own entry is removed by identity, but the \
+             child above it is still active — no refocus destination, \
+             not the parent's own now-irrelevant trigger"
         );
 
         assert_eq!(
