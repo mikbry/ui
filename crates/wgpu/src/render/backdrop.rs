@@ -357,6 +357,8 @@ impl BackdropBlur {
     /// [`crate::render::ClipMask::NONE`] bind group for the unclipped
     /// case makes `fs_composite`'s own mask test a no-op, same as every
     /// other #511 clip-masked pipeline.
+    /// `draw_underlay` can paint the panel's own shadow after sampling the
+    /// scene, so the final composite covers the shadow inside the panel.
     #[allow(clippy::too_many_arguments)] // `scissor` (#336) + `clip_mask_bind_group` (#511) join the existing load-bearing composite inputs; same escape hatch as `draw_pass_segment`.
     pub fn composite(
         &self,
@@ -367,6 +369,7 @@ impl BackdropBlur {
         device_pixel_ratio: f32,
         scissor: (u32, u32, u32, u32),
         clip_mask_bind_group: &wgpu::BindGroup,
+        draw_underlay: impl FnOnce(&mut wgpu::CommandEncoder),
     ) {
         let BackdropCompositeTarget {
             source,
@@ -428,6 +431,8 @@ impl BackdropBlur {
             pass.set_bind_group(0, &blur_bind_group, &[]);
             pass.draw(0..3, 0..1);
         }
+
+        draw_underlay(encoder);
 
         // Pass 2: vertical blur + tint composite, `self.scratch_view` ->
         // `draw_target`, clipped to the rounded-rect polygon. An empty vertex
@@ -713,9 +718,12 @@ mod tests {
         use crate::types::{Color, CornerRadii, Point, Rect, Size};
 
         fn host(width: u32, height: u32) -> OffscreenRenderer {
-            OffscreenRenderer::new(width, height).expect(
-                "offscreen adapter/device must be available on the CI Vulkan/Lavapipe runner",
-            )
+            if cfg!(target_os = "macos") {
+                OffscreenRenderer::with_backends(wgpu::Backends::METAL, width, height)
+            } else {
+                OffscreenRenderer::new(width, height)
+            }
+            .expect("offscreen backdrop tests need an adapter and device")
         }
 
         /// #511: every GPU acceptance test below composites a `Backdrop`
@@ -746,6 +754,107 @@ mod tests {
                 // No tint — isolate the blur/sampling behavior from the mix.
                 tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
             }
+        }
+
+        #[test]
+        fn dark_glass_panel_excludes_its_halo_from_the_blurred_backdrop() {
+            use crate::components::glass_panel;
+            use crate::render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
+            use crate::theme::{GlassMode, WgpuTheme};
+            use crate::types::{Primitive, Quad, Scene};
+            use mikui_text::BitmapTextSystem;
+
+            let size = 128;
+            let host = host(size, size);
+            let device = host.device();
+            let (clip_mask_layout, clip_mask) = noop_clip_mask(device);
+            let blur = BackdropBlur::new(device, host.format(), size, size, 1, &clip_mask_layout);
+            let mut ui = EmbeddedRenderer::new(device, host.format(), EmbeddedColorSpace::Linear);
+            let text = BitmapTextSystem::new();
+            let theme = WgpuTheme::dark();
+            let mut style = theme.glass_panel_style();
+            let viewport = Size::new(size as f32, size as f32);
+            let panel_rect = Rect::new(Point::new(40.0, 40.0), Size::new(48.0, 48.0));
+            let [r, g, b, a] = theme.tokens.surface.to_linear_rgba().map(f64::from);
+            let render = |ui: &mut EmbeddedRenderer, style| {
+                host.clear(wgpu::Color { r, g, b, a });
+                let mut scene = Scene::new(viewport);
+                // A stripe behind the actual panel makes a missing blur
+                // observable even if both shadow conditions look identical.
+                scene.quad(Quad {
+                    rect: Rect::new(Point::new(48.0, 20.0), Size::new(6.0, 72.0)),
+                    fill: Color::rgba(0.35, 0.35, 0.35, 1.0),
+                    corner_radii: CornerRadii::all(0.0),
+                    stroke: None,
+                });
+                glass_panel(&mut scene, panel_rect, style, GlassMode::Blur);
+                let mut encoder = device.create_command_encoder(&Default::default());
+                let mut draw = |encoder: &mut wgpu::CommandEncoder, primitive: &Primitive| {
+                    let mut segment = Scene::new(viewport);
+                    segment.push(primitive.clone());
+                    ui.render_into(
+                        device,
+                        host.queue(),
+                        encoder,
+                        host.view(),
+                        (size, size),
+                        &segment,
+                        &text,
+                    );
+                };
+                for primitive in &scene.primitives {
+                    let backdrop = match primitive {
+                        Primitive::Backdrop(backdrop)
+                        | Primitive::BackdropWithShadow { backdrop, .. } => backdrop,
+                        _ => {
+                            draw(&mut encoder, primitive);
+                            continue;
+                        }
+                    };
+                    blur.composite(
+                        device,
+                        &mut encoder,
+                        BackdropCompositeTarget {
+                            source: host.view(),
+                            draw_target: host.view(),
+                            resolve_target: None,
+                        },
+                        backdrop,
+                        1.0,
+                        (0, 0, size, size),
+                        &clip_mask,
+                        |encoder| {
+                            if matches!(primitive, Primitive::BackdropWithShadow { .. }) {
+                                // Embedded rendering draws the shadow from
+                                // the same primitive and skips its blur.
+                                draw(encoder, primitive);
+                            }
+                        },
+                    );
+                }
+                host.queue().submit([encoder.finish()]);
+                host.read_rgba().unwrap()
+            };
+
+            let with_halo = render(&mut ui, style);
+            style.shadow.color = Color::TRANSPARENT;
+            let without_halo = render(&mut ui, style);
+            let pixel = |frame: &[u8], x, y| pixel_at(frame, size, x, y);
+            assert!(
+                pixel(&without_halo, 56, 64)[0] > pixel(&without_halo, 70, 64)[0],
+                "the blur should spread the stripe beyond its original bounds"
+            );
+            for (x, y) in [(64, 64), (64, 42), (64, 85), (42, 64), (85, 64), (56, 64)] {
+                assert_eq!(
+                    pixel(&with_halo, x, y),
+                    pixel(&without_halo, x, y),
+                    "the halo must stay out of the glass interior at ({x}, {y})"
+                );
+            }
+            assert!(
+                pixel(&with_halo, 70, 89)[0] >= pixel(&without_halo, 70, 89)[0] + 2,
+                "the halo should lift the surface outside the panel"
+            );
         }
 
         #[test]
@@ -788,6 +897,7 @@ mod tests {
                     1.0,
                     (0, 0, size, size),
                     &clip_mask_bind_group,
+                    |_| {},
                 );
                 host.queue().submit(Some(encoder.finish()));
             }
@@ -822,6 +932,7 @@ mod tests {
                     1.0,
                     (0, 0, size, size),
                     &clip_mask_bind_group,
+                    |_| {},
                 );
                 host.queue().submit(Some(encoder.finish()));
             }
@@ -949,6 +1060,7 @@ mod tests {
                     1.0,
                     (0, 0, size, size),
                     &clip_mask_bind_group,
+                    |_| {},
                 );
                 host.queue().submit(Some(encoder.finish()));
             }
@@ -1029,6 +1141,7 @@ mod tests {
                 1.0,
                 (0, 0, size, size),
                 &clip_mask_bind_group,
+                |_| {},
             );
             host.queue().submit(Some(encoder.finish()));
 
@@ -1162,6 +1275,7 @@ mod tests {
                 1.0,
                 (0, 0, size, size),
                 &clip_mask_bind_group,
+                |_| {},
             );
 
             // The always-opened trailing segment after the last `Backdrop`

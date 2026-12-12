@@ -421,44 +421,17 @@ fn elevation_shadow_color(surface: Color, alpha: f32) -> Color {
     }
 }
 
-/// Theme-aware color for the floating panel / glass panel / toast shadow
-/// (#463) — the sibling of [`elevation_shadow_color`] for `tokens.shadow`.
-///
-/// Light `surface`: the token's own black at `alpha`, verbatim. Dark
-/// `surface`: a **white** overlay (a black halo over near-black is
-/// invisible — real GPU readback of the old token over the default dark
-/// `surface` was byte-identical to the background on every row).
-///
-/// Unlike `card_shadow`, this token needs none of
-/// [`elevation_shadow_color`]'s near-zero dark calibration: that function's
-/// ceiling exists because `card_fill` is only 92% opaque and composites
-/// *over* the shadow's own fill, so a halo as bright as the card ties it.
-/// A panel / glass / toast fill is painted over the same `surface` the
-/// shadow sits on, and panel + toast fills are fully opaque, so there is
-/// no such coupling and the halo can be a real, readable tonal lift.
-///
-/// `DARK_NOMINAL_ALPHA` is the *display-space* (CSS-style) white alpha at
-/// full coverage for the reference token alpha `0.38`
-/// (`floating_shadow_tokens`); scaled linearly by `alpha / 0.38` so
-/// `alpha == 0.0` still disables the shadow. It is converted to this
-/// renderer's linear blend via [`linear_alpha_for_srgb_blend`] (#433) and
-/// divided by `emit_shadow`'s `0.6` blur-opacity fudge, like
-/// [`elevation_shadow_color`]. With blur 24 the edge coverage is about
-/// one half, so the halo peaks near `surface + ~0.03` display luminance
-/// at the panel edge and fades out over the blur extent. Measured with
-/// real GPU readback in `card_shadow_vector_gpu.rs`
-/// (`floating_shadow_is_measurably_visible_on_dark_*`).
-fn floating_shadow_color(surface: Color, alpha: f32) -> Color {
+/// Resolve the shipped shadow to a visible tonal lift on dark surfaces.
+fn floating_shadow_color(surface: Color) -> Color {
     let luma = 0.2126 * surface.r + 0.7152 * surface.g + 0.0722 * surface.b;
     if luma < 0.5 {
-        const DARK_NOMINAL_ALPHA: f32 = 0.09;
-        const REFERENCE_ALPHA: f32 = 0.38;
-        let nominal = (DARK_NOMINAL_ALPHA * (alpha / REFERENCE_ALPHA)).clamp(0.0, 1.0);
+        // Convert the display-space white alpha for linear blending and
+        // compensate for the shadow renderer's 0.6 opacity multiplier.
         let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
-        let linear = linear_alpha_for_srgb_blend(white, surface, nominal);
+        let linear = linear_alpha_for_srgb_blend(white, surface, 0.09);
         Color::rgba(1.0, 1.0, 1.0, (linear / 0.6).min(1.0))
     } else {
-        Color::rgba(0.0, 0.0, 0.0, alpha)
+        floating_shadow_tokens().color
     }
 }
 
@@ -1605,27 +1578,14 @@ impl WgpuTheme {
         }
     }
 
-    /// #463: `tokens.shadow` (panel / glass panel / toast) with its hue
-    /// re-derived from `tokens.surface`'s own luma, exactly like
-    /// [`Self::card_elevated`] does for `card_shadow` (#442) — a literal
-    /// black halo is structurally invisible over a near-black `surface`.
-    /// Only applied to the default black token: a custom (non-black) shadow
-    /// color is preserved verbatim. `blur_radius`, `spread` and the offsets
-    /// always pass through; see `floating_shadow_color`.
+    /// Recolor the shipped shadow color. Comparing the complete color
+    /// preserves overrides of both hue and alpha.
     fn floating_shadow(&self) -> ShadowStyle {
-        let token = self.tokens.shadow;
-        // A theme that supplied its own shadow hue (any non-black RGB)
-        // keeps it verbatim — only the shipped black default is a
-        // placeholder for "a shadow", re-derived per surface luma.
-        let is_default_black = token.color.r == 0.0 && token.color.g == 0.0 && token.color.b == 0.0;
-        if is_default_black {
-            ShadowStyle {
-                color: floating_shadow_color(self.tokens.surface, token.color.a),
-                ..token
-            }
-        } else {
-            token
+        let mut token = self.tokens.shadow;
+        if token.color == floating_shadow_tokens().color {
+            token.color = floating_shadow_color(self.tokens.surface);
         }
+        token
     }
 
     /// Baseline panel chrome (inspector, explorer, hint bar, toolbar, and
@@ -3716,21 +3676,23 @@ mod tests {
         }
     }
 
-    /// #463 review: a theme's explicitly supplied shadow hue (RGB changed,
-    /// token otherwise default) must reach panel / glass / toast verbatim on
-    /// both light and dark surfaces, not be flattened to black / white.
     #[test]
     fn floating_shadow_preserves_a_custom_token_color() {
-        let custom = Color::rgba(0.2, 0.3, 0.5, 0.38);
-        for mut theme in [WgpuTheme::light(), WgpuTheme::dark()] {
-            theme.tokens.shadow.color = custom;
-            for s in [
-                theme.panel_style().shadow,
-                theme.panel_compact().shadow,
-                theme.glass_panel_style().shadow,
-                theme.toast_style(ToastVariant::Info).shadow,
-            ] {
-                assert_eq!(s, theme.tokens.shadow);
+        for color in [
+            Color::rgba(0.2, 0.3, 0.5, 0.38),
+            Color::rgba(0.0, 0.0, 0.0, 0.8),
+            Color::TRANSPARENT,
+        ] {
+            for mut theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+                theme.tokens.shadow.color = color;
+                for shadow in [
+                    theme.panel_style().shadow,
+                    theme.panel_compact().shadow,
+                    theme.glass_panel_style().shadow,
+                    theme.toast_style(ToastVariant::Info).shadow,
+                ] {
+                    assert_eq!(shadow, theme.tokens.shadow);
+                }
             }
         }
     }
@@ -3742,7 +3704,7 @@ mod tests {
     fn floating_shadow_is_theme_aware_for_panel_glass_and_toast() {
         let dark = WgpuTheme::dark();
         let token = dark.tokens.shadow;
-        let expected = floating_shadow_color(dark.tokens.surface, token.color.a);
+        let expected = floating_shadow_color(dark.tokens.surface);
         assert!(
             expected.a > 0.01,
             "dark floating shadow must be a real overlay, got {}",
@@ -3768,9 +3730,6 @@ mod tests {
         ] {
             assert_eq!(s, light.tokens.shadow);
         }
-        let mut off = WgpuTheme::dark();
-        off.tokens.shadow.color.a = 0.0;
-        assert_eq!(off.panel_style().shadow.color.a, 0.0);
     }
 
     /// Post-#465 regression (independent review, fast-follow): the dark

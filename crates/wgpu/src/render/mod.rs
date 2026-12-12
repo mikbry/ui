@@ -75,7 +75,10 @@ use backdrop::{BackdropBlur, BackdropCompositeTarget};
 #[cfg(not(target_arch = "wasm32"))]
 use image::{build_image_pipeline_clip_masked, image_vertex_buffer, ImageTextures};
 #[cfg(not(target_arch = "wasm32"))]
-use shadow::{build_shadow_pipeline_clip_masked, shadow_vertex_buffer, shadow_vertices_for_range};
+use shadow::{
+    build_shadow_pipeline_clip_masked, shadow_vertex_buffer, shadow_vertices,
+    shadow_vertices_for_range,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
@@ -475,7 +478,7 @@ enum LaneDraw {
         /// `draw_pass_segment` time alongside `clip`'s own scissor.
         mask_bind_group: wgpu::BindGroup,
     },
-    Backdrop(Backdrop, ActiveClip, ClipMask),
+    Backdrop(Backdrop, ActiveClip, ClipMask, Option<Box<LaneDraw>>),
     #[cfg(feature = "slug")]
     Slug(PreparedSlug, ActiveClip, wgpu::BindGroup),
     /// One `Image` primitive's draw resources (#196): a 6-vertex quad plus
@@ -518,7 +521,7 @@ impl LaneDraw {
             | LaneDraw::Shadow { clip, .. } => *clip,
             #[cfg(feature = "slug")]
             LaneDraw::Slug(_, clip, _) => *clip,
-            LaneDraw::Backdrop(_, _, _) => {
+            LaneDraw::Backdrop(_, _, _, _) => {
                 unreachable!("callers split `lane_draws` at every Backdrop boundary")
             }
         }
@@ -1567,14 +1570,37 @@ impl Renderer {
                             transform_stack.last().copied(),
                         ));
                     }
+                    let clip = clip_stack.last().copied();
+                    let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
                     for primitive in &primitives[range] {
-                        if let crate::types::Primitive::Backdrop(backdrop) = primitive {
-                            lane_draws.push(LaneDraw::Backdrop(
-                                *backdrop,
-                                clip_stack.last().copied(),
-                                mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
-                            ));
-                        }
+                        let (backdrop, shadow) = match primitive {
+                            crate::types::Primitive::Backdrop(backdrop) => (backdrop, None),
+                            crate::types::Primitive::BackdropWithShadow { backdrop, shadow } => {
+                                let vertices = shadow_vertices(
+                                    shadow,
+                                    scene.viewport.width,
+                                    scene.viewport.height,
+                                    device_pixel_ratio.min(device_pixel_ratio_y),
+                                    transform_stack.last(),
+                                );
+                                let draw =
+                                    shadow_vertex_buffer(&self.device, &vertices).map(|buffer| {
+                                        Box::new(LaneDraw::Shadow {
+                                            buffer,
+                                            vertex_count: vertices.len() as u32,
+                                            clip,
+                                            mask_bind_group: self.clip_mask_bind_group(
+                                                &mask,
+                                                device_pixel_ratio,
+                                                device_pixel_ratio_y,
+                                            ),
+                                        })
+                                    });
+                                (backdrop, draw)
+                            }
+                            _ => unreachable!("only backdrop primitives use the backdrop lane"),
+                        };
+                        lane_draws.push(LaneDraw::Backdrop(*backdrop, clip, mask.clone(), shadow));
                     }
                 }
                 RenderCommand::Image(_) => {
@@ -1692,12 +1718,9 @@ impl Renderer {
             };
             let mut segment_start = 0usize;
             let mut cleared = false;
-            for (i, draw) in lane_draws.iter().enumerate() {
-                if !matches!(draw, LaneDraw::Backdrop(_, _, _)) {
-                    continue;
-                }
+            let mut draw_segment = |encoder: &mut wgpu::CommandEncoder, draws: &[LaneDraw]| {
                 draw_pass_segment(
-                    &mut encoder,
+                    encoder,
                     &ui_pass_target,
                     &mut cleared,
                     &self.ui_pipeline,
@@ -1705,13 +1728,16 @@ impl Renderer {
                     &self.shadow_pipeline,
                     #[cfg(feature = "slug")]
                     &self.slug_adapter,
-                    &lane_draws[segment_start..i],
+                    draws,
                     self.config.width,
                     self.config.height,
                 );
-                let LaneDraw::Backdrop(backdrop, clip, mask) = draw else {
-                    unreachable!("matches! above guarantees this arm")
+            };
+            for (i, draw) in lane_draws.iter().enumerate() {
+                let LaneDraw::Backdrop(backdrop, clip, mask, shadow) = draw else {
+                    continue;
                 };
+                draw_segment(&mut encoder, &lane_draws[segment_start..i]);
                 // Pass 2 must draw into the same attachment the surrounding
                 // UI segments composite into — the live MSAA color
                 // attachment when MSAA is active, resolving back into
@@ -1741,23 +1767,16 @@ impl Renderer {
                         device_pixel_ratio,
                         scissor,
                         &self.clip_mask_bind_group(mask, device_pixel_ratio, device_pixel_ratio_y),
+                        |encoder| {
+                            if let Some(shadow) = shadow.as_deref() {
+                                draw_segment(encoder, std::slice::from_ref(shadow));
+                            }
+                        },
                     );
                 }
                 segment_start = i + 1;
             }
-            draw_pass_segment(
-                &mut encoder,
-                &ui_pass_target,
-                &mut cleared,
-                &self.ui_pipeline,
-                &self.image_pipeline,
-                &self.shadow_pipeline,
-                #[cfg(feature = "slug")]
-                &self.slug_adapter,
-                &lane_draws[segment_start..],
-                self.config.width,
-                self.config.height,
-            );
+            draw_segment(&mut encoder, &lane_draws[segment_start..]);
         }
 
         // Present pass: encode the linear intermediate to the surface. A single
@@ -1896,7 +1915,7 @@ fn draw_pass_segment(
             LaneDraw::Slug(prepared, _, mask_bind_group) => {
                 slug_adapter.draw_clipped(&mut pass, prepared, mask_bind_group);
             }
-            LaneDraw::Backdrop(_, _, _) => {
+            LaneDraw::Backdrop(_, _, _, _) => {
                 unreachable!("callers split `lane_draws` at every Backdrop boundary")
             }
             LaneDraw::Image {
