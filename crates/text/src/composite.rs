@@ -41,15 +41,14 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::bitmap::{
-    bitmap_scale, normalize_bitmap_char, BitmapTextSystem, BITMAP_FAMILY, GLYPH_ADVANCE_PX,
-    GLYPH_CELL_HEIGHT_PX,
+    bitmap_scale, BitmapTextSystem, BITMAP_FAMILY, GLYPH_ADVANCE_PX, GLYPH_CELL_HEIGHT_PX,
 };
 use crate::font_id::{FontId, FontIdAllocator};
 use crate::outline::{GlyphOutline, OutlineKey};
 use crate::sfnt::{apply_transform, SfntError, SfntFace};
 use crate::system::{
-    FontQuery, GlyphCacheKey, GlyphFormat, GlyphImage, LayoutGlyph, LayoutRun, LayoutSpec,
-    TextAlign, TextError, TextRenderClass, TextSystem,
+    FontQuery, FontRegistryRevision, GlyphCacheKey, GlyphFormat, GlyphImage, LayoutGlyph,
+    LayoutRun, LayoutSpec, TextAlign, TextError, TextRenderClass, TextSystem,
 };
 
 /// Where a registered face's data originates — modeled **separately** from
@@ -166,6 +165,7 @@ pub(crate) use fallback::ValidatedFallback;
 /// the single-lane bitmap adapter, which is always `Primary`); the outline
 /// provider in #67 constructs it, and the mixed-fallback tests here exercise
 /// it. The router already honors it — see `CompositeTextSystem::layout`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RoutedRun {
     /// Render via the provider's primary (selected) face. The router stamps the
     /// selected `FontId`, its render class, and its registry generation.
@@ -217,13 +217,15 @@ pub(crate) trait FontProvider: Send + Sync + 'static {
     /// selected face; a run tagged [`RoutedRun::Fallback`] keeps its
     /// provider-validated fallback identity. This is what makes #67's
     /// mixed SFNT/bitmap-fallback layout work: the provider — not the router —
-    /// decides per run which face renders it.
+    /// decides per run which face renders it. `resolver` supplies the registry's
+    /// ordered SFNT selection context without changing public text contracts.
     fn layout_local(
         &self,
         local: LocalFontId,
         text: &str,
         spec: &LayoutSpec,
         max_width_px: Option<f32>,
+        resolver: &crate::fallback::Resolver<'_>,
     ) -> Vec<RoutedLayoutRun>;
 
     /// Rasterize `key` against provider-local face `local`. The provider keys
@@ -305,17 +307,12 @@ fn sfnt_to_text_error(err: SfntError) -> TextError {
 /// [`FontProvider`] contract, in the [`TextRenderClass::Slug`] lane.
 ///
 /// Exposes one local face, `LocalFontId(0)`. Its [`layout_local`](FontProvider::layout_local)
-/// performs **layout-time fallback segmentation**: consecutive characters the
-/// face maps stay in a `Primary` Slug run; consecutive characters it lacks are
-/// emitted as an adjacent `Fallback` run targeting the registry-validated
-/// bitmap face, with cluster order, advances, and absolute positions preserved.
-/// It also applies the face's SFNT kerning between consecutive
-/// Slug-mapped glyph pairs as it walks the pen position — a fallback-lane
-/// character resets the kerning context, since neither the bitmap face nor a
-/// cross-lane pair has kerning data.
+/// performs layout-time fallback segmentation using the ordered resolver.
+/// Each face change starts a run with registry-validated routing, preserving
+/// source clusters and absolute positions. SFNT kerning applies only between
+/// consecutive glyphs selected from the same face.
 struct SfntProvider {
     face: Arc<SfntFace>,
-    fallback: ValidatedFallback,
 }
 
 /// One character's width-invariant classification: which lane it draws
@@ -326,6 +323,7 @@ struct SfntProvider {
 #[derive(Debug, Clone, Copy)]
 struct Shaped {
     is_slug: bool,
+    target: Option<ValidatedFallback>,
     glyph_id: u32,
     advance_px: f32,
     /// Mirrors [`LayoutGlyph::fallback_char`] — `None` for an ordinarily
@@ -335,35 +333,39 @@ struct Shaped {
 }
 
 impl SfntProvider {
-    fn new(face: Arc<SfntFace>, fallback: ValidatedFallback) -> Self {
-        Self { face, fallback }
+    fn new(face: Arc<SfntFace>) -> Self {
+        Self { face }
     }
 
-    /// Classify one character: a glyph the face maps renders in the Slug
-    /// lane at its real advance width; an unmapped one falls back to the
-    /// bitmap lane's normalized glyph id and fixed advance — the same
-    /// per-character boundary [`layout_local`](FontProvider::layout_local)
-    /// has drawn since #67, just factored out so wrapping and ellipsizing
-    /// can call it too.
-    fn classify(&self, ch: char, sfnt_scale: f32, bmp_advance: f32) -> Shaped {
-        match self.face.glyph_index(ch) {
-            Some(gid) => Shaped {
-                is_slug: true,
-                glyph_id: gid as u32,
-                advance_px: self.face.advance_width(gid) as f32 * sfnt_scale,
-                fallback_char: None,
+    /// Classify once through the cached resolver, then scale the selected
+    /// face's advance at the exact requested size for wrapping and ellipsizing.
+    fn classify(
+        &self,
+        ch: char,
+        spec: &LayoutSpec,
+        resolver: &crate::fallback::Resolver<'_>,
+        bmp_advance: f32,
+    ) -> Shaped {
+        let decision = resolver.select(ch, spec);
+        let face = resolver.face(decision.target);
+        Shaped {
+            is_slug: face.is_some(),
+            target: if decision.target == spec.font_id {
+                None
+            } else {
+                Some(resolver.validated(decision.target))
             },
-            None => Shaped {
-                is_slug: false,
-                glyph_id: normalize_bitmap_char(ch) as u32,
-                advance_px: bmp_advance,
-                fallback_char: None,
-            },
+            glyph_id: decision.glyph_id,
+            advance_px: face.map_or(bmp_advance, |face| {
+                face.advance_width(decision.glyph_id as u16) as f32
+                    * (spec.font_size_px / face.units_per_em() as f32)
+            }),
+            fallback_char: None,
         }
     }
 
     /// Build the ellipsis glyph(s) appended to a truncated line: a single
-    /// `'…'` glyph when the face maps it, otherwise three `'.'` glyphs
+    /// `'…'` glyph when the chain maps it, otherwise three `'.'` glyphs
     /// (mirroring the bitmap lane's own `"..."` fallback in
     /// [`ellipsize_line`](crate::bitmap::wrap_text_lines)). Every returned
     /// glyph carries `fallback_char`: these are synthesized, not classified
@@ -372,21 +374,24 @@ impl SfntProvider {
     /// later outline-extraction failure — has the literal character to draw
     /// without consulting `cluster`/source text, which would not describe a
     /// synthesized glyph correctly.
-    fn ellipsis_glyphs(&self, sfnt_scale: f32, bmp_advance: f32) -> Vec<Shaped> {
-        match self.face.glyph_index('…') {
-            Some(gid) => vec![Shaped {
-                is_slug: true,
-                glyph_id: gid as u32,
-                advance_px: self.face.advance_width(gid) as f32 * sfnt_scale,
+    fn ellipsis_glyphs(
+        &self,
+        spec: &LayoutSpec,
+        resolver: &crate::fallback::Resolver<'_>,
+        bmp_advance: f32,
+    ) -> Vec<Shaped> {
+        let ellipsis = self.classify('…', spec, resolver, bmp_advance);
+        if ellipsis.is_slug {
+            vec![Shaped {
                 fallback_char: Some('…'),
-            }],
-            None => {
-                let dot = Shaped {
-                    fallback_char: Some('.'),
-                    ..self.classify('.', sfnt_scale, bmp_advance)
-                };
-                vec![dot, dot, dot]
-            }
+                ..ellipsis
+            }]
+        } else {
+            let dot = Shaped {
+                fallback_char: Some('.'),
+                ..self.classify('.', spec, resolver, bmp_advance)
+            };
+            vec![dot, dot, dot]
         }
     }
 
@@ -411,13 +416,15 @@ impl SfntProvider {
     /// of it was already `.get`/`.min`-guarded, so it just drops the glyph);
     /// `fallback_char` fixes the extraction-failure case too, by giving the
     /// renderer the literal character to draw instead of dropping it.
+    #[allow(clippy::too_many_arguments)]
     fn ellipsize_range(
         &self,
         chars: &[char],
         shaped: &[Shaped],
         range: Range<usize>,
         max_width_px: Option<f32>,
-        sfnt_scale: f32,
+        spec: &LayoutSpec,
+        resolver: &crate::fallback::Resolver<'_>,
         bmp_advance: f32,
     ) -> Vec<(u32, Shaped)> {
         let mut end = range.end;
@@ -425,7 +432,7 @@ impl SfntProvider {
             end -= 1;
         }
 
-        let ellipsis = self.ellipsis_glyphs(sfnt_scale, bmp_advance);
+        let ellipsis = self.ellipsis_glyphs(spec, resolver, bmp_advance);
         let ellipsis_width: f32 = ellipsis.iter().map(|s| s.advance_px).sum();
 
         if let Some(max_width) = max_width_px.filter(|w| w.is_finite() && *w > 0.0) {
@@ -445,132 +452,6 @@ impl SfntProvider {
         out.extend(ellipsis.into_iter().map(|s| (synthetic_cluster, s)));
         out
     }
-}
-
-/// Word-wrap one paragraph (no `'\n'`) spanning `chars[start..end]` at
-/// `max_width_px`, using each character's real `shaped[..].advance_px`
-/// instead of a fixed per-glyph advance. Mirrors
-/// [`wrap_paragraph`](crate::bitmap) char-for-char (skip leading whitespace,
-/// break at the last whitespace in range, hard-break mid-word with at least
-/// one character per line) but width- rather than count-bounded. An
-/// unbounded (`None`/non-finite/non-positive) width never wraps — the whole
-/// paragraph is one line, matching the bitmap lane's `None`-width contract.
-// allow: a single-element `Vec<Range<usize>>` (one unbroken line) is the
-// correct result here, not a range of indices to collect — clippy's own
-// suggested rewrite would change the element type.
-#[allow(clippy::single_range_in_vec_init)]
-fn wrap_paragraph_by_width(
-    chars: &[char],
-    shaped: &[Shaped],
-    start: usize,
-    end: usize,
-    max_width_px: Option<f32>,
-) -> Vec<Range<usize>> {
-    if start >= end {
-        return Vec::new();
-    }
-    let Some(max_width) = max_width_px.filter(|w| w.is_finite() && *w > 0.0) else {
-        return vec![start..end];
-    };
-
-    let mut lines = Vec::new();
-    let mut pos = start;
-    while pos < end {
-        while pos < end && chars[pos].is_whitespace() {
-            pos += 1;
-        }
-        if pos >= end {
-            break;
-        }
-
-        let mut cursor = pos;
-        let mut width = 0.0f32;
-        let mut last_break: Option<usize> = None;
-        while cursor < end {
-            let advance = shaped[cursor].advance_px;
-            if width + advance > max_width && cursor > pos {
-                break;
-            }
-            width += advance;
-            if chars[cursor].is_whitespace() {
-                last_break = Some(cursor);
-            }
-            cursor += 1;
-        }
-
-        if cursor >= end {
-            lines.push(pos..end);
-            break;
-        }
-        // The character the loop stopped on (`cursor`) is the one that
-        // didn't fit — it was never added to `width` and so never got a
-        // chance to be recorded as `last_break`. When that very character is
-        // whitespace, the content before it already fits exactly as-is: break
-        // here directly rather than falling back to an earlier (shorter)
-        // `last_break`, which would wrap a word that actually fit onto the
-        // next line.
-        if chars[cursor].is_whitespace() {
-            lines.push(pos..cursor);
-            pos = cursor + 1;
-            continue;
-        }
-        match last_break {
-            Some(idx) if idx > pos => {
-                lines.push(pos..idx);
-                pos = idx + 1;
-            }
-            _ => {
-                let hard_end = cursor.max(pos + 1);
-                lines.push(pos..hard_end);
-                pos = hard_end;
-            }
-        }
-    }
-    lines
-}
-
-/// Break `chars` into display lines: hard breaks at `'\n'` (never wrapped
-/// across), each resulting paragraph word-wrapped by
-/// [`wrap_paragraph_by_width`], capped at `max_lines` total. Returns the
-/// line ranges plus whether the output was truncated (so the caller knows to
-/// ellipsize the final line). `max_lines == 0` degenerately yields no lines
-/// at all, matching the bitmap lane's `wrap_text_lines` contract.
-fn wrap_width_based(
-    chars: &[char],
-    shaped: &[Shaped],
-    max_width_px: Option<f32>,
-    max_lines: usize,
-) -> (Vec<Range<usize>>, bool) {
-    if max_lines == 0 {
-        return (Vec::new(), !chars.is_empty());
-    }
-
-    let n = chars.len();
-    let mut lines: Vec<Range<usize>> = Vec::new();
-    let mut truncated = false;
-    let mut para_start = 0usize;
-    loop {
-        let mut para_end = para_start;
-        while para_end < n && chars[para_end] != '\n' {
-            para_end += 1;
-        }
-        let para_lines = wrap_paragraph_by_width(chars, shaped, para_start, para_end, max_width_px);
-        if para_lines.is_empty() {
-            lines.push(para_start..para_start);
-        } else {
-            lines.extend(para_lines);
-        }
-        if lines.len() > max_lines {
-            truncated = true;
-            lines.truncate(max_lines);
-            break;
-        }
-        if para_end >= n {
-            break;
-        }
-        para_start = para_end + 1;
-    }
-    (lines, truncated)
 }
 
 /// One run-in-progress while segmenting a line into Slug + fallback runs.
@@ -594,7 +475,8 @@ struct PendingRun {
 #[allow(clippy::too_many_arguments)]
 fn push_line_runs(
     runs: &mut Vec<PendingRun>,
-    fallback: ValidatedFallback,
+    resolver: &crate::fallback::Resolver<'_>,
+    spec: &LayoutSpec,
     line_glyphs: &[(u32, Shaped)],
     align_offset: f32,
     line_baseline: f32,
@@ -624,25 +506,27 @@ fn push_line_runs(
             TextRenderClass::Bitmap
         };
 
-        // Start a new run at every supported/unsupported boundary.
-        let needs_new = current
-            .as_ref()
-            .is_none_or(|r| r.render_class != want_class);
+        let routing = shape.target.map_or(RoutedRun::Primary, RoutedRun::Fallback);
+        // Split on face identity even when both faces use the Slug lane.
+        let needs_new = current.as_ref().is_none_or(|r| r.routing != routing);
         if needs_new {
             if let Some(done) = current.take() {
                 runs.push(done);
             }
             let (line_ascent_px, line_descent_px) = if shape.is_slug {
-                (sfnt_ascent, sfnt_descent)
+                let face = resolver
+                    .face(shape.target.map_or(spec.font_id, |t| t.target()))
+                    .expect("Slug selection has an SFNT face");
+                let scale = spec.font_size_px / face.units_per_em() as f32;
+                (
+                    face.metrics().ascender as f32 * scale,
+                    -(face.metrics().descender as f32) * scale,
+                )
             } else {
                 (bmp_height, 0.0)
             };
             current = Some(PendingRun {
-                routing: if shape.is_slug {
-                    RoutedRun::Primary
-                } else {
-                    RoutedRun::Fallback(fallback)
-                },
+                routing,
                 render_class: want_class,
                 origin_x_px: pen_x,
                 line_ascent_px,
@@ -704,6 +588,7 @@ impl FontProvider for SfntProvider {
         text: &str,
         spec: &LayoutSpec,
         max_width_px: Option<f32>,
+        resolver: &crate::fallback::Resolver<'_>,
     ) -> Vec<RoutedLayoutRun> {
         let upem = self.face.units_per_em() as f32;
         let sfnt_scale = spec.font_size_px / upem;
@@ -751,7 +636,7 @@ impl FontProvider for SfntProvider {
         let chars: Vec<char> = text.chars().collect();
         let mut shaped: Vec<Shaped> = chars
             .iter()
-            .map(|&ch| self.classify(ch, sfnt_scale, bmp_advance))
+            .map(|&ch| self.classify(ch, spec, resolver, bmp_advance))
             .collect();
 
         // Fold kerning between every consecutive pair of Slug-mapped
@@ -775,16 +660,28 @@ impl FontProvider for SfntProvider {
             if chars[i - 1] == '\n' || chars[i] == '\n' {
                 continue;
             }
-            if shaped[i - 1].is_slug && shaped[i].is_slug {
+            if shaped[i - 1].is_slug
+                && shaped[i].is_slug
+                && shaped[i - 1].target == shaped[i].target
+            {
                 let prev_gid = shaped[i - 1].glyph_id as u16;
                 let gid = shaped[i].glyph_id as u16;
-                let kern_px = self.face.kerning(prev_gid, gid) as f32 * sfnt_scale;
+                let face = resolver
+                    .face(shaped[i].target.map_or(spec.font_id, |t| t.target()))
+                    .expect("Slug selection has an SFNT face");
+                let kern_px = face.kerning(prev_gid, gid) as f32
+                    * (spec.font_size_px / face.units_per_em() as f32);
                 shaped[i - 1].advance_px += kern_px;
             }
         }
 
         let max_lines = spec.max_lines.unwrap_or(usize::MAX);
-        let (line_ranges, truncated) = wrap_width_based(&chars, &shaped, max_width_px, max_lines);
+        let (line_ranges, truncated) = crate::wrap::wrap_width_based(
+            &chars,
+            |i| shaped[i].advance_px,
+            max_width_px,
+            max_lines,
+        );
         let last_line_index = line_ranges.len().saturating_sub(1);
 
         let mut runs: Vec<PendingRun> = Vec::new();
@@ -795,7 +692,8 @@ impl FontProvider for SfntProvider {
                     &shaped,
                     range,
                     max_width_px,
-                    sfnt_scale,
+                    spec,
+                    resolver,
                     bmp_advance,
                 )
             } else {
@@ -823,7 +721,8 @@ impl FontProvider for SfntProvider {
 
             push_line_runs(
                 &mut runs,
-                self.fallback,
+                resolver,
+                spec,
                 &line_glyphs,
                 align_offset,
                 line_baseline,
@@ -961,10 +860,12 @@ fn next_generation(current: u32, font_id: FontId) -> Result<u32, RegistryError> 
 pub struct CompositeTextSystem {
     providers: Vec<Box<dyn FontProvider>>,
     registry: FontRegistry,
+    registry_revision: FontRegistryRevision,
     /// The shared #61 allocator handle. The registry owns it and is the only
     /// thing that mints public [`FontId`] values (the bitmap face uses the
     /// reserved [`FontId::BITMAP`], not the allocator).
     allocator: FontIdAllocator,
+    pub(crate) fallback: super::fallback::FallbackState,
 }
 
 impl std::fmt::Debug for CompositeTextSystem {
@@ -990,7 +891,9 @@ impl CompositeTextSystem {
         let mut system = Self {
             providers: Vec::new(),
             registry: FontRegistry::default(),
+            registry_revision: FontRegistryRevision::fresh(),
             allocator: FontIdAllocator::new(),
+            fallback: super::fallback::FallbackState::default(),
         };
 
         // Provider 0 is always the bitmap adapter; its single face is the
@@ -1022,6 +925,13 @@ impl CompositeTextSystem {
             .push(FontId::BITMAP);
 
         system
+    }
+
+    /// Invalidate face selection and downstream layout/paint caches together.
+    /// Call only after a successful change to faces or effective fallback policy.
+    pub(crate) fn invalidate_font_registry(&mut self) {
+        self.fallback.invalidate();
+        self.registry_revision = FontRegistryRevision::fresh();
     }
 
     fn push_provider(&mut self, provider: Box<dyn FontProvider>) -> ProviderId {
@@ -1094,6 +1004,7 @@ impl CompositeTextSystem {
                 .or_default()
                 .push(font_id);
         }
+        self.invalidate_font_registry();
         Ok(font_id)
     }
 
@@ -1125,6 +1036,7 @@ impl CompositeTextSystem {
         let next = next_generation(record.generation, font_id)?;
         record.generation = next;
         record.source = source;
+        self.invalidate_font_registry();
         Ok(next)
     }
 
@@ -1163,14 +1075,7 @@ impl CompositeTextSystem {
             .map(|name| vec![name.to_string()])
             .unwrap_or_default();
 
-        // The reserved bitmap face is always registered, so this fallback token
-        // can never be rejected — but route it through the same validation
-        // boundary every provider uses, so the registry stays authoritative.
-        let fallback = self
-            .validated_fallback(FontId::BITMAP)
-            .map_err(|_| SfntRegisterError::FontIdExhausted)?;
-
-        let provider = SfntProvider::new(Arc::new(face), fallback);
+        let provider = SfntProvider::new(Arc::new(face));
         let provider_id = self.add_provider(Box::new(provider));
         self.register_face(provider_id, LocalFontId(0), FontSource::Bytes, families)
             .map_err(|_| SfntRegisterError::FontIdExhausted)
@@ -1261,6 +1166,10 @@ impl CompositeTextSystem {
 }
 
 impl TextSystem for CompositeTextSystem {
+    fn font_registry_revision(&self) -> Option<FontRegistryRevision> {
+        Some(self.registry_revision)
+    }
+
     fn resolve_font(&self, query: &FontQuery) -> Option<FontId> {
         // Family index first: registered faces resolve directly by family,
         // picking among that family's weight/italic variants (#181) when it
@@ -1321,7 +1230,9 @@ impl TextSystem for CompositeTextSystem {
 
         // Hand the provider its private local id; the spec still carries the
         // public id, which the provider ignores for identity.
-        let routed = self.providers[provider_id.0].layout_local(local, text, spec, max_width_px);
+        let resolver = crate::fallback::Resolver::new(self);
+        let routed =
+            self.providers[provider_id.0].layout_local(local, text, spec, max_width_px, &resolver);
 
         // Apply each run's routing discriminator. `Primary` runs adopt the
         // selected face; `Fallback` runs KEEP their target so a mixed
@@ -1446,6 +1357,7 @@ impl FontProvider for BitmapProvider {
         text: &str,
         spec: &LayoutSpec,
         max_width_px: Option<f32>,
+        _resolver: &crate::fallback::Resolver<'_>,
     ) -> Vec<RoutedLayoutRun> {
         // The bitmap face has exactly one lane, so every run is Primary.
         self.inner
@@ -1541,6 +1453,7 @@ mod tests {
             text: &str,
             spec: &LayoutSpec,
             _max_width_px: Option<f32>,
+            _resolver: &crate::fallback::Resolver<'_>,
         ) -> Vec<RoutedLayoutRun> {
             // Emit one Primary run with a deliberately wrong render class; the
             // composite must overwrite the identity fields to the selected face.
@@ -1623,6 +1536,7 @@ mod tests {
             text: &str,
             spec: &LayoutSpec,
             _max_width_px: Option<f32>,
+            _resolver: &crate::fallback::Resolver<'_>,
         ) -> Vec<RoutedLayoutRun> {
             // One run per char: the unsupported `fallback_char` routes to the
             // validated fallback token; every other char stays Primary.
@@ -1975,11 +1889,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(sys.font_generation(id), Some(0));
+        let registered_revision = sys.font_registry_revision();
 
         assert_eq!(sys.reload_face(id, FontSource::Bytes), Ok(1));
         assert_eq!(sys.font_generation(id), Some(1));
+        let reloaded_revision = sys.font_registry_revision();
+        assert_ne!(registered_revision, reloaded_revision);
         assert_eq!(sys.reload_face(id, FontSource::Bytes), Ok(2));
         assert_eq!(sys.font_generation(id), Some(2));
+        assert_ne!(reloaded_revision, sys.font_registry_revision());
 
         // Public identity + render class preserved across reloads.
         assert_eq!(sys.render_class(id), Some(TextRenderClass::Outline));
@@ -2001,6 +1919,7 @@ mod tests {
         // Drive the generation to the ceiling via the private registry (a
         // descendant module can reach the parent's private fields).
         sys.registry.reverse.get_mut(&id).unwrap().generation = u32::MAX;
+        let revision = sys.font_registry_revision();
 
         assert_eq!(
             sys.reload_face(id, FontSource::Builtin),
@@ -2009,6 +1928,7 @@ mod tests {
         // Old mapping intact: generation unchanged, source not replaced.
         assert_eq!(sys.font_generation(id), Some(u32::MAX));
         assert_eq!(sys.font_source(id), Some(FontSource::Bytes));
+        assert_eq!(sys.font_registry_revision(), revision);
     }
 
     // ---- Source vs render class are orthogonal ---------------------------

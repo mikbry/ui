@@ -21,13 +21,30 @@
 //! a single render-lane signal flows from font resolution through layout into
 //! the renderer's command builder. Bitmap is the compatibility default.
 
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 use crate::canonical::{Affine2Fixed, OpenTypeTag, VariationSettings};
+use crate::font_id::allocate_serial;
 use crate::outline::{GlyphOutline, OutlineKey};
 use crate::sfnt::SfntFace;
 
 pub use crate::font_id::{FontId, FontIdAllocator};
+
+/// Identifies a text system's font registry at a particular revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FontRegistryRevision(u64);
+
+impl FontRegistryRevision {
+    pub(crate) const BITMAP: Self = Self(0);
+
+    /// Mint a fresh revision when creating a registry or changing its fonts or
+    /// effective font selection policy.
+    pub fn fresh() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(allocate_serial(&NEXT).expect("font registry revisions exhausted"))
+    }
+}
 
 /// Backend-neutral render-lane signal carried by every [`LayoutRun`].
 ///
@@ -189,7 +206,7 @@ impl Default for LayoutSpec {
 ///
 /// `render_class` is the per-run render-lane signal; the bitmap path always
 /// emits [`TextRenderClass::Bitmap`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutRun {
     pub font_id: FontId,
     pub render_class: TextRenderClass,
@@ -241,16 +258,11 @@ pub struct LayoutGlyph {
     pub cluster: u32,
     pub subpixel_variant: u8,
     pub format: GlyphFormat,
-    /// The literal character this glyph must draw as if it ever needs to
-    /// degrade to the bitmap lane — set only for a glyph synthesized by
-    /// layout itself (e.g. an ellipsis `'…'`/`'.'` glyph, #182) that has no
-    /// corresponding position in the source text for `cluster` to index.
-    /// `None` for every ordinarily-shaped glyph, where `cluster` already
-    /// indexes the real source character and a renderer-side fallback can
-    /// read it from there. A renderer degrading this glyph to bitmap (for
-    /// any reason: the provider's own layout-time classification, or a
-    /// later outline-extraction failure) must prefer this field over
-    /// `cluster`-based text lookup when it is `Some`.
+    /// Literal character to draw when this glyph falls back to bitmap.
+    /// Synthesized glyphs such as an ellipsis carry their character here.
+    /// A caller retaining positioned glyphs without their source text can
+    /// also carry the source character here. Prefer this field when present.
+    /// Otherwise, use `cluster` to find the character in the source text.
     pub fallback_char: Option<char>,
 }
 
@@ -405,6 +417,15 @@ pub enum TextError {
 /// Implementors must be `Send + Sync + 'static` so the renderer can hold an
 /// `Arc<dyn TextSystem>` across threads.
 pub trait TextSystem: Send + Sync + 'static {
+    /// Revision for caches that depend on font selection or layout. Keep it
+    /// stable across reads and issue a fresh revision when a face is added or
+    /// replaced, or the effective fallback policy changes. The default `None`
+    /// lets callers bypass revision-based caches for implementations that do
+    /// not track registry changes.
+    fn font_registry_revision(&self) -> Option<FontRegistryRevision> {
+        None
+    }
+
     /// Resolve a font query to a registered face. Returns `None` if no face
     /// matches. The bitmap path always returns `Some(FontId::BITMAP)` because
     /// it ships exactly one face.

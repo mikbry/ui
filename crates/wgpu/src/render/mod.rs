@@ -1456,7 +1456,8 @@ impl Renderer {
         #[cfg(feature = "slug")]
         let expanded_primitives = (self.slug_font_id.is_some()
             || self.slug_font_id_bold.is_some()
-            || self.slug_font_id_medium.is_some())
+            || self.slug_font_id_medium.is_some()
+            || crate::slug_text::has_positioned_slug_text(&scene.primitives))
         .then(|| {
             crate::slug_text::expand_slug_text(
                 &scene.primitives,
@@ -3179,7 +3180,7 @@ fn vector_path_paints(
 /// (<https://raphlinus.github.io/rust/gui/2019/06/21/smooth-resize-test.html>);
 /// wgpu#1168; winit#3644.
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)] // sole FFI seam in the crate — see crate-root `deny` rationale
+#[allow(unsafe_code)]
 fn enable_presents_with_transaction(surface: &wgpu::Surface<'static>) {
     // SAFETY: `as_hal` yields the live HAL surface for the current backend; we
     // only read its `CAMetalLayer` and flip one boolean property on it. We do

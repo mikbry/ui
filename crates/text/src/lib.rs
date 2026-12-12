@@ -54,11 +54,13 @@ pub mod bitmap;
 pub mod canonical;
 pub mod composite;
 pub mod engine;
+mod fallback;
 pub mod font_id;
 pub mod hinting;
 pub mod outline;
 pub mod sfnt;
 pub mod system;
+pub mod wrap;
 
 pub use bitmap::{
     bitmap_glyph, bitmap_scale, cache_key_for, max_glyphs_for_width, measure_line_width,
@@ -68,11 +70,13 @@ pub use bitmap::{
 pub use canonical::{Affine2Fixed, Fixed16_16, OpenTypeTag, VariationAxis, VariationSettings};
 pub use composite::{CompositeTextSystem, FontSource, SfntRegisterError};
 pub use engine::{LineMetrics, PreparedText, TextEngine, TextLayout};
+pub use fallback::FallbackError;
 pub use font_id::{FontId, FontIdAllocator};
 pub use hinting::{compute_blue_zones, hint_outline, hint_outline_with_zones, BlueZones};
 pub use outline::{GlyphOutline, OutlineBounds, OutlineCommand, OutlineKey};
 pub use sfnt::{SfntError, SfntFace, SfntMetrics};
 pub use system::{
-    FontQuery, GlyphCacheKey, GlyphFormat, GlyphImage, HintingMode, LayoutGlyph, LayoutRun,
-    LayoutSpec, ShapedGlyph, ShapedText, TextAlign, TextError, TextRenderClass, TextSystem,
+    FontQuery, FontRegistryRevision, GlyphCacheKey, GlyphFormat, GlyphImage, HintingMode,
+    LayoutGlyph, LayoutRun, LayoutSpec, ShapedGlyph, ShapedText, TextAlign, TextError,
+    TextRenderClass, TextSystem,
 };

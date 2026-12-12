@@ -125,3 +125,31 @@ the repository's three backend-specific showcases excluded from the aggregate
 command and tested/built/linted individually. The targeted pixel regression,
 85 disabled tests (including compositor GPU readbacks), and 144 focus tests
 passed. `cargo fmt --all -- --check` and `git diff --check` passed.
+
+## Integration with main `e65f50ae` (2026-12-12)
+
+The validation below includes main at `e65f50ae`. Production changes
+remain confined to this audit's Default/Ghost resolution and conformance
+fixture blend-space selection. The landed #692 geometry/console, #693 IME,
+and #698 font fallback implementations are preserved. No second calibration
+was added. Two additional walker regressions cover translucent named-token
+overrides, one-time calibration against different backdrops, unchanged encoded
+target alpha, and authored hover/active override precedence and alpha.
+
+Validation used the existing local Linux ARM64 / Lavapipe image and build
+cache, Cargo 1.99.0, one build job, incremental compilation off, and dev/test
+debug info off. Workspace tests (including doctests and Python), build, and
+strict all-target Clippy passed with the three mutually exclusive backend
+showcases excluded; each showcase was tested, built, and strictly linted
+separately. The targeted translucent GPU run passed 12 tests, including the
+48 Default/Ghost readbacks across three attachment modes. Disabled GPU checks
+passed 86 tests and focus checks passed 145. Bitmap-only tests and strict
+all-target Clippy also passed.
+
+For `wasm32-unknown-unknown`, strict library Clippy passed for bitmap-only
+`mikui-wgpu`, `mikui-web --features webgpu`, and
+`shadcn-parity --features webgpu-canvas`; the canvas fixture built, and core/web
+Wasm tests compiled with `--no-run`. Strict Clippy uses `-- -D warnings`.
+Formatting and staged/unstaged whitespace checks passed. Existing DOM captures
+and their fixture were not regenerated or modified. These checks do not
+exercise a live macOS IME session or execute the compiled Wasm browser tests.

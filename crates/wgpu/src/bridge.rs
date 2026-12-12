@@ -428,13 +428,12 @@ pub mod builtins {
     use super::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
     use crate::components::{
         TooltipPlacement, DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, SEGMENTED_SELECT_HEIGHT_PX,
-        SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_HEIGHT_PX, SLIDER_TRACK_HEIGHT_PX,
-        SLIDER_WIDTH_PX, TEXTAREA_WIDTH_PX, TOOLTIP_GAP_PX,
+        SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_TRACK_HEIGHT_PX, SLIDER_WIDTH_PX,
+        TEXTAREA_WIDTH_PX, TOOLTIP_GAP_PX,
     };
-    use crate::theme::ButtonSize;
     use crate::theme::{
-        BadgeSize, BadgeVariant, CheckboxStyle, DotSize, DotVariant, InputStyle, RadioGroupStyle,
-        SegmentedStyle, SliderStyle, ToggleStyle,
+        BadgeSize, BadgeVariant, ButtonSize, CheckboxStyle, DotSize, DotVariant, InputStyle,
+        RadioGroupStyle, SegmentedStyle, SliderStyle, ToggleStyle,
     };
     use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Quad, Rect, Size, Stroke};
     use crate::walker::HitTestEntry;
@@ -2588,7 +2587,8 @@ pub mod builtins {
     ///   which already honors a `w-80`-style class — see
     ///   `WgpuLeafMeasure::measure_custom`'s `"slider"` arm) overrides it
     ///   (#580/#598 review follow-up)
-    /// - `height` (number, optional) — defaults to `SLIDER_HEIGHT_PX`,
+    /// - `height` (number, optional) — defaults to the track height plus
+    ///   the theme's hit padding above and below,
     ///   same `ctx.resolved_size` priority as `width` above
     pub struct SliderRenderer;
 
@@ -2647,7 +2647,7 @@ pub mod builtins {
                         .and_then(|v| v.as_f64())
                         .map(|v| v as f32)
                 })
-                .unwrap_or(SLIDER_HEIGHT_PX);
+                .unwrap_or_else(|| ctx.theme.slider_height());
             let x = props
                 .get("x")
                 .and_then(|v| v.as_f64())

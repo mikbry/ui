@@ -119,7 +119,9 @@ use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ColorRole, ImageFormat, ImageSource as RuntimeImageSource,
     NodeId, NodeKind, ResolvedStyle, TextVariant,
 };
-use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
+use mikui_text::{
+    FontId, FontRegistryRevision, HintingMode, LayoutSpec, TextSystem, VariationSettings,
+};
 
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
@@ -128,6 +130,7 @@ use crate::components::{
     ScrollAreaViewport, StrokeDrawShape, DISABLED_ALPHA_FACTOR, DISABLED_CSS_ALPHA_FACTOR,
     FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
 };
+use crate::rich_text::{PreparedRichText, TextFaces};
 use crate::scroll::ScrollState;
 use crate::tessellation::map_align;
 use crate::theme::{
@@ -506,14 +509,23 @@ pub struct WalkOutput {
 /// walker made a cache decision about, not every node transitively visited
 /// — a reused `View` with fifty descendants counts once, not 51 times.
 ///
-/// `saw_custom` is bookkeeping private to the walk itself (whether the
-/// subtree currently being decided touched a `NodeKind::Custom` node) and
-/// is not meaningful to a caller once the walk returns.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WalkStats {
     pub walked: u32,
     pub reused: u32,
+}
+
+#[derive(Default)]
+struct WalkTraversal<'a> {
+    counts: WalkStats,
     saw_custom: bool,
+    preedit: Option<PreeditPaint<'a>>,
+}
+
+pub(crate) struct PreeditPaint<'a> {
+    pub node: NodeId,
+    pub state: &'a crate::text_edit::TextEditState,
+    pub show_caret: bool,
 }
 
 /// Everything a cache hit needs to match exactly — see the module docs'
@@ -581,8 +593,8 @@ struct CacheEntry {
 /// [`AppTree::epoch`] has moved (the coarse "something changed outside the
 /// tracked setters" signal — see that method's docs).
 ///
-/// The cache also flushes when the focused component highlights a different
-/// button, since updating the trigger can leave the buttons' revisions intact.
+/// The cache also flushes on font registry or explicit face changes, and when
+/// the focused component highlights a different button.
 ///
 /// `WalkOptions::hovered_node` (#294) rides the same `epoch` escape hatch
 /// rather than growing its own dimension on `CacheKey`: it is host-side
@@ -600,6 +612,8 @@ pub struct WalkCache {
     last_epoch: Option<u64>,
     last_viewport: Option<Size>,
     last_theme: Option<WgpuTheme>,
+    last_font_registry_revision: Option<FontRegistryRevision>,
+    last_text_faces: TextFaces,
     last_highlighted_node: Option<NodeId>,
 }
 
@@ -613,17 +627,23 @@ impl WalkCache {
         epoch: u64,
         viewport: Size,
         theme: WgpuTheme,
+        font_registry_revision: FontRegistryRevision,
+        text_faces: TextFaces,
         highlighted_node: Option<NodeId>,
     ) {
         let stale = self.last_epoch != Some(epoch)
             || self.last_viewport != Some(viewport)
             || self.last_theme != Some(theme)
+            || self.last_font_registry_revision != Some(font_registry_revision)
+            || self.last_text_faces != text_faces
             || self.last_highlighted_node != highlighted_node;
         if stale {
             self.entries.clear();
             self.last_epoch = Some(epoch);
             self.last_viewport = Some(viewport);
             self.last_theme = Some(theme);
+            self.last_font_registry_revision = Some(font_registry_revision);
+            self.last_text_faces = text_faces;
             self.last_highlighted_node = highlighted_node;
         }
     }
@@ -687,6 +707,31 @@ pub struct WgpuLeafMeasure<'a> {
 }
 
 impl WgpuLeafMeasure<'_> {
+    fn text_faces(&self) -> TextFaces {
+        TextFaces {
+            regular: self.slug_font_id,
+            bold: self.slug_font_id_bold,
+            medium: self.slug_font_id_medium,
+        }
+    }
+
+    fn prepare_rich_text(
+        &self,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+    ) -> PreparedRichText {
+        let font_size = text_font_size_px(variant, style);
+        PreparedRichText::new(
+            text,
+            self.text_system,
+            self.text_faces(),
+            resolved_font_weight(style),
+            font_size,
+            leading_none_line_height_px(font_size, style),
+        )
+    }
+
     /// Measures `content` the same way [`wrapped_line_count`]'s pre-#287
     /// call site did: identical [`LayoutSpec`] (`font_id` matches
     /// [`Self::slug_font_id`], falling back to the bitmap-only default when
@@ -762,12 +807,10 @@ impl WgpuLeafMeasure<'_> {
         // `FontId` falling back to `slug_font_id` (not `FontId::BITMAP`)
         // when the weight's own face isn't registered mirrors that
         // function's own fallback.
-        let font_id = match weight {
-            FontWeight::Bold => self.slug_font_id_bold.or(self.slug_font_id),
-            FontWeight::Medium => self.slug_font_id_medium.or(self.slug_font_id),
-            FontWeight::Regular => self.slug_font_id,
-        }
-        .unwrap_or(FontId::BITMAP);
+        let font_id = self
+            .text_faces()
+            .for_weight(weight)
+            .unwrap_or(FontId::BITMAP);
         let spec = LayoutSpec {
             font_id,
             font_generation: 0,
@@ -856,6 +899,34 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         )
     }
 
+    fn measure_rich_text(
+        &self,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        let layout = self
+            .prepare_rich_text(text, variant, style)
+            .layout(max_width_px, TextAlign::Start);
+        let (top, bottom) =
+            text_border_insets_px(style, self.theme.tokens.spacing.stroke_width_hairline);
+        Measured::new(
+            max_width_px.map_or(layout.width, |width| width.max(0.0)),
+            layout.height + top + bottom,
+        )
+    }
+
+    fn min_content_rich_text_width(
+        &self,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+    ) -> f32 {
+        self.prepare_rich_text(text, variant, style)
+            .min_content_width()
+    }
+
     /// Button width is always content-driven (label width + theme
     /// horizontal padding, floored at `BUTTON_MIN_WIDTH_PX`) regardless
     /// of `max_width_px` — a button never stretches to fill its container,
@@ -866,29 +937,38 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
     fn measure_button(
         &self,
         label: &str,
-        _variant: ButtonVariant,
+        variant: ButtonVariant,
         style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
-        // #434: `render_button` always paints its label at
-        // `WgpuTheme::button_style`'s `FontWeight::Medium` — shadcn's
-        // `font-medium` is unconditional on the widget, not class-driven —
-        // so this measures against that same fixed weight regardless of
-        // `style`'s own `font_semibold`/`font_bold` (which `render_button`
-        // never reads).
+        let button = self
+            .theme
+            .button_style(map_button_variant(variant), ButtonSize::Default);
+        let label_style = button.label_style;
+        // Retain explicit typography classes' effect on intrinsic width.
+        let font_size = if style.text_size.is_some() {
+            text_font_size_px(TextVariant::Label, style)
+        } else {
+            label_style.font_size_px
+        };
+        let line_height = if style.leading_none || style.text_size.is_some() {
+            leading_none_line_height_px(font_size, style)
+        } else {
+            label_style.line_height_px
+        };
         let label_width = self
-            .measure_text_inner(
+            .measure_sized_text(
                 label,
-                TextVariant::Label,
-                style,
+                font_size,
+                line_height,
+                TextAlign::Start,
                 None,
-                crate::types::FontWeight::Medium,
+                label_style.weight,
             )
             .size
             .width;
-        let spacing = &self.theme.tokens.spacing;
-        let width = (label_width + spacing.button_padding_x * 2.0).max(BUTTON_MIN_WIDTH_PX);
-        Measured::new(width, spacing.button_height)
+        let width = (label_width + button.padding_x * 2.0).max(BUTTON_MIN_WIDTH_PX);
+        Measured::new(width, self.theme.tokens.spacing.button_height)
     }
 
     /// A `TextField`'s height is fixed (#433: `theme.tokens.spacing.input_height`,
@@ -1011,7 +1091,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                         .and_then(|v| v.as_f64())
                         .map(|v| v as f32)
                 })
-                .unwrap_or(crate::components::SLIDER_HEIGHT_PX);
+                .unwrap_or_else(|| self.theme.slider_height());
             return Measured::new(width, height);
         }
         if type_name == "toggle" {
@@ -1498,7 +1578,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
 
 // Keep the public WgpuLeafMeasure usable with its existing struct literals.
 struct RegisteredLayoutMeasure<'a> {
-    leaf: WgpuLeafMeasure<'a>,
+    leaf: &'a WgpuLeafMeasure<'a>,
     registry: &'a WgpuRendererRegistry,
 }
 
@@ -1512,6 +1592,26 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
     ) -> Measured {
         self.leaf
             .measure_text(content, variant, style, max_width_px)
+    }
+
+    fn measure_rich_text(
+        &self,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.leaf
+            .measure_rich_text(text, variant, style, max_width_px)
+    }
+
+    fn min_content_rich_text_width(
+        &self,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+    ) -> f32 {
+        self.leaf.min_content_rich_text_width(text, variant, style)
     }
 
     fn measure_button(
@@ -1623,7 +1723,7 @@ pub fn walk_app_tree(
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
 ) -> Result<WalkOutput, MikuiError> {
-    walk_app_tree_inner(tree, registry, options, None, false).map(|(output, _stats)| output)
+    walk_app_tree_inner(tree, registry, options, None, false, None).map(|(output, _stats)| output)
 }
 
 /// Incremental sibling of [`walk_app_tree`] (#229): same output, but a
@@ -1638,12 +1738,8 @@ pub fn walk_app_tree(
 ///
 /// `cache` is keyed by `NodeId` and persists across calls — the caller
 /// (`WgpuApp`) owns one for the life of the app and passes it every frame.
-/// A theme or viewport change flushes it wholesale (those aren't part of
-/// the per-node cache key). `options.text_system` is **not** checked —
-/// swapping it mid-flight (e.g. `WgpuApp::set_text_system`) changes how a
-/// cached `Text` node measures without moving `AppTree::subtree_revision`
-/// at all, so a caller that does this must hand in a fresh [`WalkCache`]
-/// itself rather than rely on this function to notice.
+/// A theme, viewport, or font registry change flushes it wholesale.
+/// Text systems that return no [`FontRegistryRevision`] bypass this cache.
 pub fn walk_app_tree_cached(
     tree: &AppTree,
     registry: &WgpuRendererRegistry,
@@ -1662,12 +1758,31 @@ pub(crate) fn walk_app_tree_cached_with_capabilities(
     cache: &mut WalkCache,
     supports_disabled_layers: bool,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_cached_with_preedit(
+        tree,
+        registry,
+        options,
+        cache,
+        supports_disabled_layers,
+        None,
+    )
+}
+
+pub(crate) fn walk_app_tree_cached_with_preedit(
+    tree: &AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    cache: &mut WalkCache,
+    supports_disabled_layers: bool,
+    preedit: Option<PreeditPaint<'_>>,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
     walk_app_tree_inner(
         tree,
         registry,
         options,
         Some(cache),
         supports_disabled_layers,
+        preedit,
     )
 }
 
@@ -1885,32 +2000,31 @@ fn subtree_node_ids(tree: &AppTree, id: NodeId) -> Vec<NodeId> {
     out
 }
 
+struct WalkLayout<'a> {
+    geometry: &'a mikui_layout::LayoutResult,
+    text_measure: &'a WgpuLeafMeasure<'a>,
+}
+
 fn walk_app_tree_inner(
     tree: &AppTree,
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
-    mut cache: Option<&mut WalkCache>,
+    cache: Option<&mut WalkCache>,
     supports_disabled_layers: bool,
+    preedit: Option<PreeditPaint<'_>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
     // The trigger's props can change without revising either item button.
     // Invalidate cached paint when the resolved highlight moves.
     let highlighted_node = options
         .focused_node
         .and_then(|id| mikui_core::components::command::highlighted_button_id(tree, id));
-    if let Some(cache) = cache.as_deref_mut() {
-        cache.invalidate_if_stale(
-            tree.epoch(),
-            options.viewport,
-            options.theme,
-            highlighted_node,
-        );
-        cache.prune_removed(tree);
-    }
-
     let mut scene = Scene::new(options.viewport);
     let mut hit_tests: Vec<HitTestEntry> = Vec::new();
     let mut layouts: Vec<NodeLayout> = Vec::new();
-    let mut stats = WalkStats::default();
+    let mut stats = WalkTraversal {
+        preedit,
+        ..WalkTraversal::default()
+    };
 
     // The real layout pass (#287): one upfront `mikui_layout::compute_layout`
     // call over the whole tree, before any painting — see the module docs'
@@ -1924,11 +2038,23 @@ fn walk_app_tree_inner(
         slug_font_id_medium: options.slug_font_id_medium,
         viewport_width: options.viewport.width,
     };
+    let cache = cache.and_then(|cache| {
+        cache.invalidate_if_stale(
+            tree.epoch(),
+            options.viewport,
+            options.theme,
+            options.text_system.font_registry_revision()?,
+            measure.text_faces(),
+            highlighted_node,
+        );
+        cache.prune_removed(tree);
+        Some(cache)
+    });
     let mut layout_result = mikui_layout::compute_layout(
         tree,
         mikui_layout::Size::new(options.viewport.width, options.viewport.height),
         &RegisteredLayoutMeasure {
-            leaf: measure,
+            leaf: &measure,
             registry,
         },
     );
@@ -2005,7 +2131,10 @@ fn walk_app_tree_inner(
                 tree,
                 &root.children,
                 &mut ctx,
-                &layout_result,
+                &WalkLayout {
+                    geometry: &layout_result,
+                    text_measure: &measure,
+                },
                 0.0,
                 &mut layouts,
                 cache,
@@ -2027,7 +2156,7 @@ fn walk_app_tree_inner(
             scroll_content_lens,
             scroll_viewports,
         },
-        stats,
+        stats.counts,
     ))
 }
 
@@ -2046,11 +2175,11 @@ fn walk_children(
     tree: &AppTree,
     children: &[NodeId],
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     container_content_x: f32,
     layouts: &mut Vec<NodeLayout>,
     mut cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     let mut flow_cursor_y = ctx.cursor_y;
     for child_id in children {
@@ -2067,7 +2196,7 @@ fn walk_children(
         if node.resolved.at_viewport(ctx.viewport_width).hidden {
             continue;
         }
-        let rect = node_rect(layout, node.id);
+        let rect = node_rect(layout.geometry, node.id);
         // Overlays and descendants recursed into without a container layout
         // use the parent content edge and running flow position.
         ctx.content_x = rect.map(|r| r.origin.x).unwrap_or(container_content_x);
@@ -2124,18 +2253,18 @@ fn walk_node_or_cached(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     rect: Option<Rect>,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     let Some(cache) = cache else {
-        stats.walked += 1;
+        stats.counts.walked += 1;
         return walk_node(tree, node, ctx, layout, rect, layouts, None, stats);
     };
     let (Some(subtree_revision), Some(rect)) = (tree.subtree_revision(node.id), rect) else {
-        stats.walked += 1;
+        stats.counts.walked += 1;
         return walk_node(tree, node, ctx, layout, rect, layouts, Some(cache), stats);
     };
 
@@ -2155,12 +2284,12 @@ fn walk_node_or_cached(
                 .extend(entry.primitives.iter().cloned());
             ctx.hits.extend(entry.hits.iter().cloned());
             layouts.extend(entry.layouts.iter().copied());
-            stats.reused += 1;
+            stats.counts.reused += 1;
             return Ok(());
         }
     }
 
-    stats.walked += 1;
+    stats.counts.walked += 1;
     let saved_saw_custom = stats.saw_custom;
     stats.saw_custom = false;
     let primitives_start = ctx.scene.primitives.len();
@@ -2220,11 +2349,11 @@ fn walk_node(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     rect: Option<Rect>,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     let transform = node.transform;
     let has_transform = !transform.is_identity();
@@ -2251,11 +2380,11 @@ fn walk_node_dispatch(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     rect: Option<Rect>,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     // Keep the flow-position fallback for legacy renderers that recurse
     // without declaring container layout.
@@ -2335,7 +2464,7 @@ fn walk_node_dispatch(
             t,
             ctx,
             rect.unwrap_or_else(fallback_rect),
-            layout.text_content_width_px(node.id),
+            layout,
             layouts,
         ),
         NodeKind::Button(b) => {
@@ -2357,6 +2486,10 @@ fn walk_node_dispatch(
                 tree,
                 node,
                 f,
+                stats
+                    .preedit
+                    .as_ref()
+                    .filter(|preedit| preedit.node == node.id),
                 ctx,
                 rect.unwrap_or_else(fallback_rect),
                 layouts,
@@ -2376,7 +2509,7 @@ fn walk_node_dispatch(
                 node: node.id,
                 rect: rect.unwrap_or_else(fallback_rect),
             });
-            let content_origin = layout.custom_content_origin(node.id);
+            let content_origin = layout.geometry.custom_content_origin(node.id);
             let inherited_colors =
                 content_origin.map(|_| (ctx.current_foreground, ctx.current_background));
             let outcome = ctx
@@ -2469,11 +2602,11 @@ fn render_view(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     let style = &node.resolved;
 
@@ -2743,11 +2876,11 @@ fn render_table_row(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     let style = &node.resolved;
 
@@ -2849,11 +2982,11 @@ fn render_card(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     // #415: the semantic `Card` node is shadcn's real `Card` component,
     // which always paints a `shadow-sm`-equivalent shadow — unlike
@@ -2995,11 +3128,11 @@ fn render_scroll_area(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mikui_layout::LayoutResult,
+    layout: &WalkLayout<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
-    stats: &mut WalkStats,
+    stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     // #328: never cache this subtree, the same way a `Custom` node's
     // output poisons caching (see `walk_node_or_cached`'s doc comment) —
@@ -3586,7 +3719,7 @@ fn render_text(
     text: &mikui_runtime::TextProps,
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
-    measured_content_width: Option<f32>,
+    layout: &WalkLayout<'_>,
     layouts: &mut Vec<NodeLayout>,
 ) {
     let style = &node.resolved;
@@ -3642,9 +3775,12 @@ fn render_text(
     // decided. The `rect.size.width`-based fallback below only matters for
     // a legacy renderer recursing without declaring container layout.
     let (pad_x, pad_y) = mikui_layout::leaf_padding_px(style);
-    let inner_width = measured_content_width.unwrap_or_else(|| {
-        (rect.size.width - pad_x * 2.0 + mikui_layout::WIDTH_RECOVERY_EPSILON_PX).max(0.0)
-    });
+    let inner_width = layout
+        .geometry
+        .text_content_width_px(node.id)
+        .unwrap_or_else(|| {
+            (rect.size.width - pad_x * 2.0 + mikui_layout::WIDTH_RECOVERY_EPSILON_PX).max(0.0)
+        });
     // #505 review follow-up: `rect`'s own height was grown by
     // `text_border_insets_px` (mirrored here, same theme-sourced hairline
     // width) to make room for the border this leaf paints below — the
@@ -3671,11 +3807,30 @@ fn render_text(
     // `tessellate_text` derives its own `max_lines` from that height later
     // — same text system, same spec, same width, so the two can never
     // disagree.
-    ctx.scene.text(Text {
-        rect: content_rect,
-        content: text.content.clone(),
-        style: text_style,
-    });
+    if let Some(rich) = ctx.tree.rich_text(node.id) {
+        let rich_layout = layout
+            .text_measure
+            .prepare_rich_text(rich, text.variant, style)
+            .layout(Some(inner_width), align);
+        ctx.scene
+            .primitives
+            .extend(
+                rich_layout
+                    .runs
+                    .into_iter()
+                    .map(|run| Primitive::PositionedText {
+                        run: std::sync::Arc::new(run),
+                        origin: content_rect.origin,
+                        color,
+                    }),
+            );
+    } else {
+        ctx.scene.text(Text {
+            rect: content_rect,
+            content: text.content.clone(),
+            style: text_style,
+        });
+    }
 
     layouts.push(NodeLayout {
         node: node.id,
@@ -4405,6 +4560,7 @@ fn render_text_field(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     field: &mikui_runtime::TextFieldProps,
+    preedit: Option<&PreeditPaint<'_>>,
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
@@ -4455,16 +4611,20 @@ fn render_text_field(
     }
     let paint_style = if use_layer { base_style } else { style };
 
-    let state =
-        crate::text_edit::TextEditState::from_parts(&field.value, field.caret, field.anchor);
-    // #351: the caret itself additionally blinks on top of `focused` — the
-    // chrome (`style`, from `focused` above) stays steady regardless of
-    // blink phase, matching a real `<input>` whose border doesn't flicker.
-    let show_caret = focused && (reduced_motion || ctx.caret_visible);
+    let committed;
+    let (state, show_caret) = if let Some(preedit) = preedit.filter(|_| focused) {
+        // Composition visibility says whether the IME supplies a caret.
+        (preedit.state, preedit.show_caret)
+    } else {
+        committed =
+            crate::text_edit::TextEditState::from_parts(&field.value, field.caret, field.anchor);
+        // Committed text keeps its caret steady under reduced motion.
+        (&committed, focused && (reduced_motion || ctx.caret_visible))
+    };
     let text_rect = crate::components::text_field_editable(
         ctx.scene,
         rect,
-        &state,
+        state,
         paint_style,
         ctx.text_system,
         ctx.slug_font_id.unwrap_or(FontId::BITMAP),
@@ -4512,7 +4672,7 @@ fn render_text_field(
     // model has no notion of one) — painted separately, only while the
     // field is empty, so `text_field_editable`'s own signature/tests stay
     // untouched by this promotion.
-    if field.value.is_empty() && !field.placeholder.is_empty() {
+    if state.text().is_empty() && !field.placeholder.is_empty() {
         let (muted, base_muted) = resolve_text_field_placeholder_color(theme, field.disabled);
         let placeholder_style = TextStyle {
             align: TextAlign::Start,
@@ -10218,44 +10378,17 @@ mod tests {
             blend_space: BlendSpace::Linear,
         };
 
-        let thumb_x = |out: &WalkOutput, style: &WgpuTheme| {
-            let style = style.slider();
-            out.scene
-                .primitives
-                .iter()
-                .find_map(|p| match p {
-                    Primitive::Quad(q)
-                        if (q.rect.size.width - style.thumb_diameter).abs() < 0.01 =>
-                    {
-                        Some(q.rect.origin.x)
-                    }
-                    #[cfg(feature = "slug")]
-                    Primitive::VectorPath(path)
-                    | Primitive::VectorPathWithBorder { fill: path, .. }
-                        if path.fill_color == Some(style.thumb_fill)
-                            && (path.path.bounds.width() * path.scale_px_per_unit
-                                - style.thumb_diameter)
-                                .abs()
-                                < 0.01 =>
-                    {
-                        Some(path.origin_px[0])
-                    }
-                    _ => None,
-                })
-                .expect("thumb fill present")
-        };
-
-        let theme = WgpuTheme::default();
+        let style = options.theme.slider();
         let (out_0, _) =
             walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 0");
-        let x_0 = thumb_x(&out_0, &theme);
+        let x_0 = painted_slider_thumb(&out_0.scene, style).origin.x;
 
         set_value(core.tree_mut(), slider_id, 10.0);
 
         let (out_10, _) =
             walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 10");
         assert!(
-            thumb_x(&out_10, &theme) > x_0,
+            painted_slider_thumb(&out_10.scene, style).origin.x > x_0,
             "a second cached walk after set_value(10.0) must repaint the \
              thumb at the new position, not replay a stale frame"
         );
@@ -10353,6 +10486,176 @@ mod tests {
             "the second (capability-off) cached walk must match a fresh \
              uncached walk under the same options, not a stale layered one"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn text_field_preedit_caret_and_reduced_motion_after_preedit() {
+        // The preference is process-wide; isolate it from parallel blink tests.
+        const CHILD: &str = "MIKUI_TEST_PREEDIT_REDUCED_MOTION";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "walker::tests::text_field_preedit_caret_and_reduced_motion_after_preedit",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+
+        let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
+        let field = core.tree().get(core.tree().root()).unwrap().children[0];
+        core.tree_mut().focus_text_field(field);
+        let mut preedit = crate::text_edit::TextEditState::from_parts("hi", 2, None);
+        preedit.set_composing("に", Some(3));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let mut cache = WalkCache::new();
+        let mut paint = |composition: Option<bool>, caret_visible| {
+            let options = WalkOptions {
+                viewport: Size::new(320.0, 200.0),
+                theme: WgpuTheme::default(),
+                text_system: &text_system,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &HashMap::new(),
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
+            };
+            walk_app_tree_cached_with_preedit(
+                core.tree(),
+                &registry,
+                &options,
+                &mut cache,
+                false,
+                composition.map(|show_caret| PreeditPaint {
+                    node: field,
+                    state: &preedit,
+                    show_caret,
+                }),
+            )
+            .unwrap()
+            .0
+            .scene
+            .primitives
+        };
+        let quads = |primitives: &[Primitive]| {
+            primitives
+                .iter()
+                .filter(|p| matches!(p, Primitive::Quad(_)))
+                .count()
+        };
+        for reduced_motion in [false, true] {
+            mikui_runtime::set_reduced_motion(reduced_motion);
+            let hidden = paint(Some(false), false);
+            let visible = paint(Some(true), false);
+            assert_eq!(quads(&visible), quads(&hidden) + 1);
+            assert_eq!(paint(Some(false), true), hidden);
+            assert_eq!(paint(Some(true), true), visible);
+
+            // End preedit while still focused, reusing the same walk cache.
+            let committed_off = paint(None, false);
+            let committed_on = paint(None, true);
+            assert_eq!(
+                quads(&committed_off),
+                quads(&committed_on) - usize::from(!reduced_motion),
+            );
+        }
+    }
+
+    #[test]
+    fn text_field_preedit_hides_placeholder_and_blur_restores_disabled_layer_placeholder() {
+        let mut core =
+            CoreMikui::new().child(mikui_core::components::TextField::new("").placeholder("Email"));
+        let field = core.tree().get(core.tree().root()).unwrap().children[0];
+        core.tree_mut().focus_text_field(field);
+        let mut preedit = crate::text_edit::TextEditState::new("");
+        preedit.set_composing("日本", Some(6));
+        let text_system = BitmapTextSystem::new();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let options = WalkOptions {
+            viewport: Size::new(320.0, 200.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: Some(Color::rgba(0.0, 0.0, 0.0, 0.0)),
+            blend_space: BlendSpace::Linear,
+        };
+        let mut cache = WalkCache::new();
+        let mut paint = |tree: &AppTree| {
+            walk_app_tree_cached_with_preedit(
+                tree,
+                &registry,
+                &options,
+                &mut cache,
+                true,
+                Some(PreeditPaint {
+                    node: field,
+                    state: &preedit,
+                    show_caret: true,
+                }),
+            )
+            .unwrap()
+            .0
+        };
+
+        let composing = paint(core.tree());
+        let texts = text_primitives(&composing.scene);
+        assert!(texts.iter().any(|text| text.content == "日本"));
+        assert!(!texts.iter().any(|text| text.content == "Email"));
+
+        // A stale paint preview must not survive focus loss or disabling.
+        core.tree_mut().blur_text_field();
+        let blurred = paint(core.tree());
+        assert!(text_primitives(&blurred.scene)
+            .iter()
+            .any(|text| text.content == "Email"));
+        assert!(!text_primitives(&blurred.scene)
+            .iter()
+            .any(|text| text.content == "日本"));
+
+        let NodeKind::TextField(props) = &mut core.tree_mut().get_mut(field).unwrap().kind else {
+            unreachable!()
+        };
+        props.disabled = true;
+        core.tree_mut().mark_dirty();
+        let disabled = paint(core.tree());
+        let primitives = &disabled.scene.primitives;
+        let start = primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushLayer(_)))
+            .expect("disabled field uses an opacity layer over a transparent backdrop");
+        let end = primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopLayer))
+            .expect("disabled layer is balanced");
+        assert!(start < end);
+        assert!(primitives[start..end].iter().any(|p| {
+            matches!(p, Primitive::Text(text)
+                if text.content == "Email"
+                    && text.style.color == options.theme.tokens.muted_foreground)
+        }));
+        assert!(!text_primitives(&disabled.scene)
+            .iter()
+            .any(|text| text.content == "日本"));
     }
 
     /// #312: `NodeKind::TextField` paints the same input chrome + value
@@ -11428,8 +11731,8 @@ mod tests {
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
         };
-        let (out, _) =
-            walk_app_tree_inner(disabled.tree(), &registry, &options, None, true).expect("walk");
+        let (out, _) = walk_app_tree_inner(disabled.tree(), &registry, &options, None, true, None)
+            .expect("walk");
 
         let primitives = &out.scene.primitives;
         let push_at = primitives
@@ -11529,8 +11832,8 @@ mod tests {
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
         };
-        let (out, _) =
-            walk_app_tree_inner(disabled.tree(), &registry, &options, None, true).expect("walk");
+        let (out, _) = walk_app_tree_inner(disabled.tree(), &registry, &options, None, true, None)
+            .expect("walk");
 
         let primitives = &out.scene.primitives;
         let push_at = primitives
@@ -13741,6 +14044,115 @@ mod tests {
         );
     }
 
+    #[test]
+    fn translucent_button_fallbacks_calibrate_once_from_named_tokens() {
+        for mut theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+            // Distinct from primary and the built-in palette, with authored alpha.
+            theme.tokens.button_default_active_fill = Color::rgba(0.25, 0.25, 0.25, 0.63);
+            theme.tokens.accent = Color::rgba(0.65, 0.65, 0.65, 0.2);
+            let default_fill = theme.tokens.button_default_active_fill;
+            let ghost_fill = theme.tokens.accent.with_alpha(1.0).lerp(
+                theme.tokens.accent.with_alpha(0.5),
+                theme.tokens.input_idle_fill_opacity,
+            );
+            for backdrop in [
+                Color::from_srgb(0.04, 0.04, 0.04),
+                Color::from_srgb(1.0, 1.0, 1.0),
+            ] {
+                for blend_space in [BlendSpace::Linear, BlendSpace::SrgbDirect] {
+                    for (variant, css_fill) in [
+                        (ThemeButtonVariant::Default, default_fill),
+                        (ThemeButtonVariant::Ghost, ghost_fill),
+                    ] {
+                        for armed in [false, true] {
+                            let (_, fill, ..) = resolve_button_colors(
+                                &theme,
+                                variant,
+                                ButtonSize::Default,
+                                ButtonColorInput {
+                                    resolved: &ResolvedStyle::default(),
+                                    disabled: false,
+                                    hovered: true,
+                                    armed,
+                                    highlighted: false,
+                                    backdrop,
+                                    blend_space,
+                                },
+                            );
+                            if blend_space == BlendSpace::SrgbDirect {
+                                assert_eq!(fill, css_fill, "encoded targets retain CSS alpha");
+                            }
+                            // Compare the visible composite with CSS, rather than
+                            // reproducing the calibration helper in the assertion.
+                            let visible = composite_over(fill, backdrop, blend_space);
+                            let expected =
+                                composite_over(css_fill, backdrop, BlendSpace::SrgbDirect);
+                            for (actual, expected) in [
+                                (visible.r, expected.r),
+                                (visible.g, expected.g),
+                                (visible.b, expected.b),
+                                (visible.a, expected.a),
+                            ] {
+                                assert!((actual - expected).abs() < 1e-5,
+                                    "{variant:?}/{blend_space:?} held={armed}: {visible:?} != {expected:?}");
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(theme.tokens.button_default_active_fill, default_fill);
+            assert_eq!(theme.tokens.accent.a, 0.2);
+        }
+    }
+
+    #[test]
+    fn translucent_button_state_overrides_keep_authored_alpha() {
+        use mikui_runtime::style::StateStyle;
+
+        let mut theme = WgpuTheme::dark();
+        theme.tokens.card_fill = Color::rgba(0.3, 0.4, 0.5, 0.37);
+        theme.tokens.button_ghost_active_fill = Color::rgba(0.6, 0.5, 0.4, 0.61);
+        let resolved = ResolvedStyle {
+            hover: Some(StateStyle {
+                background: Some(ColorRole::Accent),
+                foreground: None,
+            }),
+            active: Some(StateStyle {
+                background: Some(ColorRole::Card),
+                foreground: None,
+            }),
+            ..ResolvedStyle::default()
+        };
+        for blend_space in [BlendSpace::Linear, BlendSpace::SrgbDirect] {
+            for variant in [ThemeButtonVariant::Default, ThemeButtonVariant::Ghost] {
+                for armed in [false, true] {
+                    let (_, fill, ..) = resolve_button_colors(
+                        &theme,
+                        variant,
+                        ButtonSize::Default,
+                        ButtonColorInput {
+                            resolved: &resolved,
+                            disabled: false,
+                            hovered: true,
+                            armed,
+                            highlighted: false,
+                            backdrop: Color::from_srgb(1.0, 1.0, 1.0),
+                            blend_space,
+                        },
+                    );
+                    assert_eq!(
+                        fill,
+                        if armed {
+                            theme.tokens.card_fill
+                        } else {
+                            theme.tokens.button_ghost_active_fill
+                        }
+                    );
+                }
+            }
+        }
+    }
+
     /// #492 review: `resolve_button_colors` must thread its real
     /// `ButtonColorInput::blend_space`/`backdrop` all the way into
     /// `WgpuTheme::button_style_for_blend_space`, not resolve `Outline`'s
@@ -14321,6 +14733,119 @@ mod tests {
             blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
+    }
+
+    #[test]
+    fn custom_widget_metrics_reach_retained_layout_and_paint() {
+        use crate::theme::FontMetrics;
+        use mikui_core::components::{Badge, BadgeSize, Slider};
+
+        let core = CoreMikui::new()
+            .child(Button::new("Custom button"))
+            .child(Badge::new("Small badge").size(BadgeSize::Sm))
+            .child(Slider::new());
+        let default = walk(&core);
+        let mut theme = WgpuTheme::default();
+        let spacing = &mut theme.tokens.spacing;
+        spacing.button_height = 44.0;
+        spacing.button_padding_x = 25.0;
+        spacing.button_label = FontMetrics {
+            font_size_px: 19.0,
+            line_height_px: 26.0,
+        };
+        spacing.badge_sm.padding = Insets::symmetric(11.0, 4.0);
+        spacing.badge_sm.label = FontMetrics {
+            font_size_px: 16.0,
+            line_height_px: 20.0,
+        };
+        spacing.slider_thumb_diameter = 22.0;
+        spacing.slider_hit_padding = 13.0;
+        let out = walk_with_theme(&core, theme);
+        theme.tokens.spacing.button_padding_x = 16.0;
+        let default_padding = walk_with_theme(&core, theme);
+
+        let labels = text_primitives(&out.scene);
+        let button = out.layouts[0].rect;
+        assert!(default_padding.layouts[0].rect.size.width > default.layouts[0].rect.size.width);
+        assert_eq!(
+            button.size.width,
+            default_padding.layouts[0].rect.size.width + 18.0
+        );
+        assert_eq!(button.size.height, 44.0);
+        assert_eq!(labels[0].style.font_size_px, 19.0);
+        assert_eq!(labels[0].rect.size.height, 26.0);
+
+        let badge = out.layouts[1].rect;
+        assert!(badge.size.width > default.layouts[1].rect.size.width + 10.0);
+        assert_eq!(badge.size.height, 28.0);
+        assert_eq!(labels[1].rect.origin.x, badge.origin.x + 11.0);
+        assert_eq!(labels[1].style.font_size_px, 16.0);
+        assert_eq!(labels[1].rect.size.height, 20.0);
+
+        let slider = &out.layouts[2];
+        assert_eq!(slider.rect.size.height, 34.0);
+        let hit = out
+            .hit_tests
+            .iter()
+            .find(|h| h.node == slider.node)
+            .unwrap();
+        let track = hit.value_rect.unwrap();
+        assert_eq!(track.size.height, 8.0);
+        assert_eq!(hit.rect.size.height, 34.0);
+        assert_eq!(hit.rect.size.width, track.size.width + 22.0);
+        assert_eq!(
+            painted_slider_thumb(&out.scene, theme.slider()).size,
+            Size::new(22.0, 22.0)
+        );
+    }
+
+    #[test]
+    fn oversized_slider_thumb_is_hittable_at_both_vertical_edges() {
+        let core = CoreMikui::new().child(mikui_core::components::Slider::new().value(0.5));
+        let default = walk(&core);
+        let mut theme = WgpuTheme::default();
+        theme.tokens.spacing.slider_thumb_diameter = 32.0;
+        let out = walk_with_theme(&core, theme);
+
+        assert_eq!(out.layouts[0].rect, default.layouts[0].rect);
+        assert_eq!(out.layouts[0].rect.size.height, 24.0);
+        let track = default.hit_tests[0].value_rect.unwrap();
+        let thumb = painted_slider_thumb(&out.scene, theme.slider());
+        let center_x = thumb.origin.x + thumb.size.width * 0.5;
+        for y in [thumb.origin.y, thumb.height_end()] {
+            let point = Point::new(center_x, y);
+            assert!(crate::pointer::hit_test(&default.hit_tests, point).is_none());
+            let hit = crate::pointer::hit_test(&out.hit_tests, point).expect("thumb edge hit");
+            assert_eq!(hit.node, out.layouts[0].node);
+            assert_eq!(hit.value_rect, Some(track));
+        }
+    }
+
+    fn painted_slider_thumb(scene: &Scene, style: crate::theme::SliderStyle) -> Rect {
+        scene
+            .primitives
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Primitive::Quad(quad) if quad.fill == style.thumb_fill => Some(quad.rect),
+                #[cfg(feature = "slug")]
+                Primitive::VectorPath(path)
+                | Primitive::VectorPathWithBorder { fill: path, .. }
+                    if path.fill_color == Some(style.thumb_fill) =>
+                {
+                    let bounds = path.path.bounds;
+                    let scale = path.scale_px_per_unit;
+                    Some(Rect::new(
+                        Point::new(path.origin_px[0], path.origin_px[1]),
+                        Size::new(bounds.width() * scale, bounds.height() * scale),
+                    ))
+                }
+                _ => None,
+            })
+            .find(|rect| {
+                (rect.size.width - style.thumb_diameter).abs() < 0.01
+                    && (rect.size.height - style.thumb_diameter).abs() < 0.01
+            })
+            .expect("painted slider thumb")
     }
 
     fn quads(scene: &Scene) -> Vec<&Quad> {

@@ -1,14 +1,6 @@
-// `deny`, not `forbid`: the crate is unsafe-free everywhere except two
-// explicitly-annotated macOS FFI seams — `render::enable_presents_with_transaction`,
-// which reaches the surface's `CAMetalLayer` via `wgpu::Surface::as_hal`
-// (an `unsafe fn`) to flip `presentsWithTransaction` (#101 root-cause fix for
-// the macOS fast-resize jerk; see ADR 0006 §"Resize-active redraw pump"), and
-// `app::apply_vibrancy`, which calls `mikui_native::install_vibrancy` (also
-// `unsafe fn` — it takes a raw platform window handle) to install real
-// window vibrancy (#558). Both seams carry `#[allow(unsafe_code)]` with a
-// `SAFETY:` justification; every other module stays unsafe-denied. `forbid`
-// cannot be locally relaxed, so the required FFI calls mandate `deny` + a
-// scoped allow each.
+// The macOS Metal presentation, AppKit text input, and native vibrancy
+// bridges allow unsafe code locally and document their safety requirements
+// at the call sites. `deny` permits those scoped allows; `forbid` would not.
 #![deny(unsafe_code)]
 //! WGPU backend for mikui.
 //! Renders `mikui-runtime::AppTree` data and low-level `Scene` primitive streams
@@ -130,6 +122,7 @@ pub mod walker;
 #[cfg(feature = "slug")]
 pub mod slug_text;
 
+mod rich_text;
 mod tessellation;
 
 #[cfg(target_os = "macos")]
