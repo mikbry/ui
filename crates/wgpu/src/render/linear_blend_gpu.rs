@@ -23,7 +23,8 @@ use wgpu::util::DeviceExt;
 
 use super::offscreen::OffscreenRenderer;
 use super::{build_ui_pipeline, gui_vertices, GuiTriangle, INTERMEDIATE_FORMAT};
-use crate::{Color, Point};
+use crate::tessellation::tessellate_scene;
+use crate::types::{Color, CornerRadii, NodeTransform, Point, Rect, Scene, Shadow, Size};
 
 const W: u32 = 32;
 const H: u32 = 32;
@@ -48,9 +49,6 @@ fn harness() -> OffscreenRenderer {
 /// Draw one full-viewport quad of `fill` over `clear` through the real UI
 /// pipeline, then read back the center pixel's RGBA bytes.
 fn render_center_pixel(clear: wgpu::Color, fill: Color) -> [u8; 4] {
-    let renderer = harness();
-    let pipeline = build_ui_pipeline(renderer.device(), INTERMEDIATE_FORMAT, 1, "fs_ui_triangles");
-
     // Two triangles covering the whole 32×32 target, authored in logical pixels.
     let quad = [
         GuiTriangle::solid(
@@ -70,7 +68,13 @@ fn render_center_pixel(clear: wgpu::Color, fill: Color) -> [u8; 4] {
             fill,
         ),
     ];
-    let vertices = gui_vertices(&quad, W as f32, H as f32, None);
+    pixel(&render_triangles(clear, &quad), W / 2, H / 2)
+}
+
+fn render_triangles(clear: wgpu::Color, triangles: &[GuiTriangle]) -> Vec<u8> {
+    let renderer = harness();
+    let pipeline = build_ui_pipeline(renderer.device(), INTERMEDIATE_FORMAT, 1, "fs_ui_triangles");
+    let vertices = gui_vertices(triangles, W as f32, H as f32, None);
     let buffer = renderer
         .device()
         .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -107,14 +111,55 @@ fn render_center_pixel(clear: wgpu::Color, fill: Color) -> [u8; 4] {
     }
     renderer.queue().submit(Some(encoder.finish()));
 
-    let pixels = renderer.read_rgba().expect("readback must succeed");
-    let idx = (((H / 2) * W + W / 2) * 4) as usize;
-    [
-        pixels[idx],
-        pixels[idx + 1],
-        pixels[idx + 2],
-        pixels[idx + 3],
-    ]
+    renderer.read_rgba().expect("readback must succeed")
+}
+
+fn pixel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
+    let index = ((y * W + x) * 4) as usize;
+    pixels[index..index + 4].try_into().unwrap()
+}
+
+fn render_tessellated_shadow(clear: wgpu::Color, alpha: f32, opacity: f32) -> Vec<u8> {
+    let mut scene = Scene::new(Size::new(W as f32, H as f32));
+    scene.push_transform(NodeTransform {
+        pivot: Point::new(0.0, 0.0),
+        rotation: 0.0,
+        scale: 1.0,
+        opacity,
+    });
+    scene.shadow(Shadow {
+        rect: Rect::new(Point::new(10.0, 9.0), Size::new(12.0, 12.0)),
+        blur_radius: 16.0,
+        spread: -1.0,
+        color: Color::rgba(0.0, 0.0, 0.0, alpha),
+        corner_radii: CornerRadii::all(4.0),
+        offset_x: 0.0,
+        offset_y: 0.0,
+    });
+    scene.pop_transform();
+    render_triangles(clear, &tessellate_scene(&scene))
+}
+
+#[test]
+fn faint_tessellated_shadow_survives_unorm_blending() {
+    let frame = render_tessellated_shadow(wgpu::Color::WHITE, 0.02, 1.0);
+    let center = pixel(&frame, 15, 12)[0];
+    let halo = pixel(&frame, 15, 4)[0];
+    assert_eq!(pixel(&frame, 15, 31), [255; 4]);
+    // Effective alpha 0.02 * 0.6 darkens white by about three bytes.
+    assert!(center.abs_diff(252) <= 1, "center byte: {center}");
+    assert!(center < halo && halo < 255, "halo byte: {halo}");
+}
+
+#[test]
+fn tessellated_shadow_applies_transform_opacity_once() {
+    let frame = render_tessellated_shadow(wgpu::Color::TRANSPARENT, 1.0, 0.5);
+    let center = pixel(&frame, 15, 12)[3];
+    let halo = pixel(&frame, 15, 4)[3];
+    assert_eq!(pixel(&frame, 15, 31), [0; 4]);
+    // Alpha 0.6 * 0.5 = 0.30 at the center, and half that in this band.
+    assert!(center.abs_diff(77) <= 1, "center alpha byte: {center}");
+    assert!(halo.abs_diff(38) <= 1, "halo alpha byte: {halo}");
 }
 
 #[test]

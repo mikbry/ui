@@ -6,7 +6,6 @@
 //! [`LayoutRun`]s, then rasterizes each glyph into an `Alpha` `GlyphImage`
 //! and emits one quad per non-zero source pixel.
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::f32::consts::PI;
 
 use mikui_text::{
@@ -20,13 +19,7 @@ use crate::types::{
 };
 
 /// Number of straight-line segments approximating each 90° corner arc of a
-/// rounded rect — issue #212's "low-segment triangle fan per corner".
-/// Since #496, `Quad`'s own fill/stroke no longer facets its corners this
-/// way (they're clipped analytically in `ui_triangles.wgsl` instead); the
-/// only remaining caller is `render::backdrop`'s clip-mask geometry, which
-/// is native-only (no `BackdropBlur` on the wasm/web canvas target), hence
-/// the matching `cfg` gate below.
-#[cfg(not(target_arch = "wasm32"))]
+/// rounded rect for shadow bands and backdrop clip geometry.
 pub(crate) const CORNER_ARC_SEGMENTS: usize = 8;
 
 /// Analytic-AA feather width, in local-pixel units, the rounded-rect
@@ -596,9 +589,9 @@ fn lerp_point(a: Point, b: Point, t: f32) -> Point {
     Point::new(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y))
 }
 
-/// Approximate the analytic shadow's linear falloff with nested rounded fills.
+/// Approximate linear falloff with a center fill and disjoint rounded bands.
 fn tessellate_shadow(triangles: &mut Vec<GuiTriangle>, shadow: Shadow) {
-    const BLUR_LAYERS: usize = 8;
+    const BLUR_BANDS: usize = 8;
 
     let rect = Rect::new(
         Point::new(
@@ -609,22 +602,27 @@ fn tessellate_shadow(triangles: &mut Vec<GuiTriangle>, shadow: Shadow) {
     );
     let radii = clamp_corner_radii(rect, shadow.corner_radii);
     let color = shadow.color.multiply_alpha(0.6);
+    if color.a <= 0.0 {
+        return;
+    }
     let blur_extent = shadow.blur_radius.max(0.0) * 0.7;
-    let mut push_layer = |distance: f32, color: Color| {
-        let expanded = rect.expand(distance);
-        if expanded.size.width <= 0.0 || expanded.size.height <= 0.0 || color.a <= 0.0 {
-            return;
-        }
+    let grow_radii = |distance: f32| {
         let grow = |radius: f32| (radius + distance).max(0.0);
-        let expanded_radii = CornerRadii {
+        CornerRadii {
             top_left: grow(radii.top_left),
             top_right: grow(radii.top_right),
             bottom_right: grow(radii.bottom_right),
             bottom_left: grow(radii.bottom_left),
-        };
-        if blur_extent == 0.0
-            && (corner_radii_are_zero(radii) || corner_radii_are_zero(expanded_radii))
-        {
+        }
+    };
+
+    if blur_extent == 0.0 {
+        let expanded = rect.expand(shadow.spread);
+        if expanded.size.width <= 0.0 || expanded.size.height <= 0.0 {
+            return;
+        }
+        let expanded_radii = grow_radii(shadow.spread);
+        if corner_radii_are_zero(radii) || corner_radii_are_zero(expanded_radii) {
             push_rect(triangles, expanded, color);
         } else {
             push_rounded_rect_fill(
@@ -635,26 +633,59 @@ fn tessellate_shadow(triangles: &mut Vec<GuiTriangle>, shadow: Shadow) {
                 QUAD_AA_FEATHER_PX,
             );
         }
-    };
-
-    if blur_extent == 0.0 {
-        push_layer(shadow.spread, color);
         return;
     }
 
-    // Place contours halfway between equally spaced coverage levels. Solve
-    // source-over for each layer so the overlapping fills reach the target
-    // alpha, including the original shadow alpha at the center.
-    let mut accumulated_alpha = 0.0;
-    for layer in (0..BLUR_LAYERS).rev() {
-        let fraction = (layer as f32 + 0.5) / BLUR_LAYERS as f32;
-        let target_alpha = color.a * (1.0 - layer as f32 / BLUR_LAYERS as f32);
-        let layer_alpha = (target_alpha - accumulated_alpha) / (1.0 - accumulated_alpha);
-        push_layer(
-            shadow.spread + blur_extent * fraction,
-            color.with_alpha(layer_alpha),
-        );
-        accumulated_alpha = target_alpha;
+    // Place each contour halfway between target alpha levels. Adjacent bands
+    // reuse the same edge vertices so a sample blends only once, at its own
+    // target alpha, even on an 8-bit target or under a transform's opacity.
+    let mut inner: Vec<Point> = Vec::new();
+    for band in 0..BLUR_BANDS {
+        let fraction = (band as f32 + 0.5) / BLUR_BANDS as f32;
+        let distance = shadow.spread + blur_extent * fraction;
+        let expanded = rect.expand(distance);
+        if expanded.size.width <= 0.0 || expanded.size.height <= 0.0 {
+            continue;
+        }
+        let radii = grow_radii(distance);
+        let band_color = color.multiply_alpha(1.0 - band as f32 / BLUR_BANDS as f32);
+        let outermost = band == BLUR_BANDS - 1;
+        let (outer, aa) = if outermost {
+            // Pad to a box so the existing SDF test can feather the entire
+            // curved silhouette. Only this band uses AA coverage.
+            (
+                rounded_rect_boundary(
+                    expanded.expand(QUAD_AA_FEATHER_PX),
+                    CornerRadii::all(0.0),
+                    CORNER_ARC_SEGMENTS,
+                ),
+                QuadAA::Fill {
+                    rect: expanded,
+                    radii,
+                },
+            )
+        } else {
+            (
+                rounded_rect_boundary(expanded, radii, CORNER_ARC_SEGMENTS),
+                QuadAA::None,
+            )
+        };
+        let center = expanded.center();
+        for i in 0..outer.len() {
+            let next = (i + 1) % outer.len();
+            let inside = inner.get(next).copied().unwrap_or(center);
+            if outer[i] != outer[next] {
+                let mut triangle = GuiTriangle::solid([outer[i], outer[next], inside], band_color);
+                triangle.aa = aa;
+                triangles.push(triangle);
+            }
+            if !inner.is_empty() && inner[i] != inside {
+                let mut triangle = GuiTriangle::solid([outer[i], inside, inner[i]], band_color);
+                triangle.aa = aa;
+                triangles.push(triangle);
+            }
+        }
+        inner = outer;
     }
 }
 
@@ -726,7 +757,6 @@ fn corner_radii_are_zero(radii: CornerRadii) -> bool {
 /// straight-edge case needs no special-casing in the walk itself — only the
 /// zero-triangle-count fast path in [`tessellate_quad`] above needs it, for
 /// performance.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn rounded_rect_boundary(rect: Rect, radii: CornerRadii, segments: usize) -> Vec<Point> {
     let x0 = rect.origin.x;
     let y0 = rect.origin.y;
@@ -775,7 +805,6 @@ pub(crate) fn rounded_rect_boundary(rect: Rect, radii: CornerRadii, segments: us
 /// to `end_angle` (radians, standard `x`-right/`y`-down screen convention)
 /// around `center` at `radius`. `radius <= 0.0` degenerates every point to
 /// `center`, the sharp-corner case.
-#[cfg(not(target_arch = "wasm32"))]
 fn push_corner_arc(
     out: &mut Vec<Point>,
     center: Point,
@@ -1371,47 +1400,92 @@ mod tests {
     }
 
     #[test]
-    fn shadow_blur_composites_to_a_monotone_linear_falloff() {
+    fn shadow_bands_cover_the_falloff_once_at_monotone_target_alphas() {
         let mut scene = Scene::new(Size::new(240.0, 180.0));
         scene.shadow(Shadow {
             rect: Rect::new(Point::new(60.0, 70.0), Size::new(100.0, 60.0)),
             blur_radius: 80.0,
             spread: -3.0,
             color: Color::rgba(0.2, 0.3, 0.4, 0.8),
-            corner_radii: CornerRadii::all(8.0),
+            corner_radii: CornerRadii {
+                top_left: 8.0,
+                top_right: 4.0,
+                bottom_right: 16.0,
+                bottom_left: 0.0,
+            },
             offset_x: 5.0,
             offset_y: -7.0,
         });
         let triangles = tessellate_scene(&scene);
-        let layers = triangles.chunks_exact(2);
-        assert_eq!(layers.len(), 8);
-        assert!(layers.remainder().is_empty());
 
-        // The shifted, inset top edge is y=66. Sample outward along its
-        // midpoint in 7px steps, halfway between successive layer edges.
-        // At these positions each fill has either full or zero AA coverage.
-        let mut previous_alpha = 1.0;
-        for step in 0..=8 {
-            let y = 66.0 - 7.0 * step as f32;
-            let mut alpha = 0.0;
-            for layer in layers.clone() {
-                let QuadAA::Fill { rect, radii } = layer[0].aa else {
-                    panic!("blur layer must use rounded fill coverage");
-                };
-                assert_eq!(layer[0].aa, layer[1].aa);
-                assert_eq!(layer[0].color, layer[1].color);
-                assert_eq!(rect.center(), Point::new(115.0, 93.0));
-                assert_eq!(radii, CornerRadii::all(8.0 + 63.0 - rect.origin.y));
-                if y >= rect.origin.y && y < rect.height_end() {
-                    let layer_alpha = layer[0].color.a;
-                    alpha += (1.0 - alpha) * layer_alpha;
-                }
+        // Probe through both the inset top edge (y=66) and the top-left
+        // arc (center 73,71 and inset radius 5). Stay off mesh edges and
+        // the silhouette's one-pixel AA fringe.
+        let probes: [fn(f32) -> Point; 2] = [
+            |distance: f32| Point::new(113.37, 66.0 - distance),
+            |distance: f32| {
+                let diagonal = (5.0 + distance) * std::f32::consts::FRAC_1_SQRT_2;
+                Point::new(73.23 - diagonal, 71.0 - diagonal)
+            },
+        ];
+        for sample in probes {
+            let mut previous_alpha = 1.0;
+            for step in 0..=8 {
+                let point = sample(7.0 * step as f32);
+                let mut covering = triangles.iter().filter(|triangle| {
+                    if let QuadAA::Fill { rect, radii } = triangle.aa {
+                        assert_eq!(rect.center(), Point::new(115.0, 93.0));
+                        assert_eq!(radii.top_left, 57.5);
+                        let radius = radii.top_left;
+                        let dx = (rect.origin.x + radius - point.x).max(0.0);
+                        let dy = (rect.origin.y + radius - point.y).max(0.0);
+                        if dx.hypot(dy) > radius {
+                            return false;
+                        }
+                    }
+                    triangle_contains_interior(triangle, point)
+                });
+                let alpha = covering.next().map_or(0.0, |triangle| triangle.color.a);
+                assert!(covering.next().is_none(), "multiple blends at {point:?}");
+                let expected = 0.48 * (1.0 - step as f32 / 8.0);
+                assert!((alpha - expected).abs() < 1e-6, "step {step}: {alpha}");
+                assert!(alpha < previous_alpha);
+                previous_alpha = alpha;
             }
-            let expected = 0.48 * (1.0 - step as f32 / 8.0);
-            assert!((alpha - expected).abs() < 1e-6, "step {step}: {alpha}");
-            assert!(alpha < previous_alpha);
-            previous_alpha = alpha;
         }
+    }
+
+    #[test]
+    fn shadow_with_collapsed_inner_contours_fills_at_the_first_surviving_alpha() {
+        let mut triangles = Vec::new();
+        tessellate_shadow(
+            &mut triangles,
+            Shadow {
+                rect: Rect::new(Point::new(30.0, 30.0), Size::new(10.0, 8.0)),
+                blur_radius: 80.0,
+                spread: -18.0,
+                color: Color::rgba(0.0, 0.0, 0.0, 1.0),
+                corner_radii: CornerRadii::all(0.0),
+                offset_x: 0.0,
+                offset_y: 0.0,
+            },
+        );
+        let point = Point::new(35.3, 34.2);
+        let mut covering = triangles
+            .iter()
+            .filter(|triangle| triangle_contains_interior(triangle, point));
+        let center = covering
+            .next()
+            .expect("surviving contour must fill the center");
+        assert!((center.color.a - 0.45).abs() < 1e-6);
+        assert!(covering.next().is_none());
+    }
+
+    fn triangle_contains_interior(triangle: &GuiTriangle, point: Point) -> bool {
+        let [a, b, c] = triangle.points;
+        [(a, b), (b, c), (c, a)].into_iter().all(|(from, to)| {
+            (to.x - from.x) * (point.y - from.y) > (to.y - from.y) * (point.x - from.x)
+        })
     }
 
     #[test]
