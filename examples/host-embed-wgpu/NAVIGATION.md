@@ -54,6 +54,89 @@ dependencies, gilrs or objc2 declarations were added to library crates. No WGPU
 app changes were made, leaving the IME #693 and windowed collection #690 work
 outside this patch.
 
+## Host settings follow-up after #705
+
+Follow-up base: `d26b539f`, after merged
+[public #705](https://github.com/mikbry/ui/pull/705).
+
+The host pause menu now orders Resume, Settings, Quit. Activating Settings
+enters the existing settings column with Audio selected. Its retained
+`MenuList` uses the same typed `NavigationIntent` delegate as the pause and
+quit menus: Up/Down, D-pad Up/Down and left-stick Y step between Audio,
+Volume, Quality and Back, wrapping and skipping disabled controls. Enter,
+Space or South toggles audio or cycles the selected value. Volume advances
+by ten percentage points, clamps at 100%, then wraps to 0%; Quality cycles
+Low, Medium and High. These are retained host demonstration values, with no
+audio engine or render-quality side effects.
+
+Muting audio disables Volume, labels it as muted and dims its slider.
+Activating a disabled selection is ignored even if a caller selects it
+explicitly. The existing M shortcut rebuilds availability and repairs focus
+to Audio when it disables the focused Volume control. Back, Escape,
+Start or East returns to the pause menu with Settings selected. Re-entering
+starts on Audio and preserves the values.
+
+Only the active scope paints its focus highlight. The composed-menu fixture
+keeps priority over settings, pause and quit, including confirmation/back;
+its dismissal restores the underlying highlight without activating a control
+below it. Quit confirmation blocks the M shortcut. Window blur blocks both
+keyboard and controller actions; focus and values survive refocusing. The
+winit event handler calls the tested host key adapter, and the opt-in gilrs
+button/stick paths call the same typed-intent handler. Neither path introduces
+a shared focus graph or hardware dependency in library crates.
+
+This follow-up changes only this host example and its navigation notes.
+Shared parity, `WgpuApp`, input contracts and the #250 backdrop renderer are
+outside its scope. The existing solid glass fallback remains in use.
+
+Focused regressions:
+
+```sh
+cargo test -p host-embed-wgpu --features game --locked settings_
+cargo test -p host-embed-wgpu --no-default-features --locked
+```
+
+The settings tours drive the actual winit logical/physical-key adapter and
+host gilrs button mapping, plus a stick tilt through the intent handler.
+They cover initial focus, wrapping, disabled skipping and activation,
+mute-driven focus repair, value cycling/endpoints, Back restoration,
+overlay priority and blur suppression. At 1280×800 they check that exactly
+one host highlight surrounds the selected settings control and that its
+bounds and all text rectangles fit the viewport. The Slug text regression
+also includes the Settings scene. The opt-in offscreen GPU profile includes
+Settings with Quality selected. None of these checks establishes human
+readability, physical controller exercise or presentation latency.
+
+Local hardware availability (2026-12-12): discovery through the host's gilrs
+backend reported **zero connected controllers**. No physical input was
+exercised, so controller bindings, drift, reconnect and hardware acceptance
+remain unverified. Synthetic button/axis tests are software evidence only.
+
+### Follow-up validation (2026-12-12)
+
+Stable Rust 1.100.1, macOS 15.7.3 arm64, locked dependencies. The private
+local preflight passed formatting, full compatible workspace tests/doctests,
+build, strict Clippy (`--all-targets -- -D warnings`), bitmap-renderer Clippy
+and documentation with warnings denied. Tests/doctests including the separate
+showcase runs totaled **3,255 passed, zero failed, nine ignored**.
+
+The aggregate excludes the three mutually exclusive primary-backend
+showcases and `mikui-py`. Console, web and native showcases each passed
+individual tests, build and strict Clippy. Python separately passed embedded
+tests, build and strict Clippy with Python 3.14 and
+`--no-default-features --features parity-test,console`; this does not validate
+extension-module packaging or a browser/wasm target.
+
+The host separately passed tests/build/strict Clippy with `--features game`
+(58 passed, one ignored GPU profile) and `--no-default-features` (54 passed).
+The three focused `settings_` regressions passed. The ignored Metal
+offscreen profile then passed at 1280×800, including 61 Settings frames
+with Quality selected, plus pause and quit scenes. This is rendering smoke
+evidence, not a performance budget or device acceptance result. Existing
+Cargo unused-workspace-dependency manifest warnings remain; Rust/Clippy
+diagnostics passed. `git diff --check` passed. No renderer or shared parity
+files changed.
+
 ## Reproduce verification
 
 ```sh
@@ -74,7 +157,7 @@ profile optionally selects a 1280×800 target with the environment variable
 above; its default 1920×1080 behavior is unchanged. See `PROFILING.md` for the
 sample definitions and limitations.
 
-## Local measurements
+## Local measurements (#705 baseline)
 
 2026-12-12, Apple M4 Max, macOS 15.7.3 arm64, Rust 1.100.1, locked dependencies.
 Metal offscreen target and logical scene both 1280×800 at 1×,
@@ -96,7 +179,7 @@ passed in 223 µs including its assertions; this single sample is a smoke
 measurement, not an input latency benchmark. No presentation or physical
 controller latency was measured.
 
-## Code validation
+## Code validation (#705 baseline)
 
 All commands used `--locked` on the native arm64 target. `cargo fmt --all
 --check` and `git diff --check` passed. The compatible workspace aggregate
@@ -132,9 +215,10 @@ manifest warnings remain; strict Rust/Clippy diagnostics passed.
 - Human visual/readability and presentation testing at 1280×800, including
   display scaling, contrast, tooltip occlusion and legible controller prompts.
   CPU geometry checks and offscreen rendering do not establish this.
-- Controller access to settings, collections, all P0 application screens and
+- Controller access to collections, all other P0 application screens and
   entry/cycling of the composed-menu fixture. This patch covers the host's
-  pause and quit menus; it does not make the entire example controller-only.
+  pause, quit and settings menus; it does not make the entire example
+  controller-only.
   Directional/spatial movement and general `WgpuApp` delegate integration are
   deferred; Next/Previous currently express sequential menu navigation only.
 - Host platform/on-screen keyboard integration. No keyboard service exists in
