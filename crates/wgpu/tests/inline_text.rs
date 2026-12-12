@@ -425,6 +425,82 @@ fn rich_cached_walk_resolves_new_italic_face() {
     assert_eq!(other_cached, other_fresh);
 }
 
+#[cfg(feature = "slug")]
+#[test]
+fn rich_cached_walk_refreshes_after_policy_only_changes() {
+    use mikui_text::CompositeTextSystem;
+    use mikui_wgpu::walker::{walk_app_tree_cached, WalkCache};
+
+    let mut system = CompositeTextSystem::new();
+    let primary = system
+        .register_sfnt_face(
+            include_bytes!("../../text/tests/fixtures/cff/MikuiSerifFixture-BoldItalic.otf")
+                .as_slice()
+                .into(),
+            0,
+        )
+        .unwrap();
+    let secondary = system
+        .register_sfnt_face(
+            include_bytes!("../../text/tests/fixtures/cff/MikuiCIDFixture-Regular.otf")
+                .as_slice()
+                .into(),
+            0,
+        )
+        .unwrap();
+    let app = Mikui::new().child(Text::from_markup("<em>A𠀋🦀V</em>"));
+    let tree = app.tree();
+    let registry = WgpuRendererRegistry::with_defaults();
+    let mut cache = WalkCache::new();
+    let viewport = Size::new(300.0, 160.0);
+    let initial = {
+        let options = WalkOptions {
+            slug_font_id: Some(primary),
+            ..options(viewport, &system)
+        };
+        walk_app_tree_cached(tree, &registry, &options, &mut cache).unwrap();
+        let (warm, stats) = walk_app_tree_cached(tree, &registry, &options, &mut cache).unwrap();
+        assert!(stats.reused > 0);
+        assert_eq!(
+            runs(&warm)
+                .iter()
+                .map(|run| run.font_id)
+                .collect::<Vec<_>>(),
+            [primary, FontId::BITMAP, primary]
+        );
+        warm
+    };
+
+    // Both faces already exist: only the policy changes between cached walks.
+    for chain in [&[secondary][..], &[][..]] {
+        system.set_fallback_chain(primary, chain).unwrap();
+        let options = WalkOptions {
+            slug_font_id: Some(primary),
+            ..options(viewport, &system)
+        };
+        let fresh = walk_app_tree(tree, &registry, &options).unwrap();
+        let (cached, _) = walk_app_tree_cached(tree, &registry, &options, &mut cache).unwrap();
+        assert_eq!(cached, fresh);
+        if chain.is_empty() {
+            assert_eq!(cached, initial);
+        } else {
+            assert_ne!(cached.scene, initial.scene);
+            assert_eq!(
+                runs(&cached)
+                    .iter()
+                    .map(|run| run.font_id)
+                    .collect::<Vec<_>>(),
+                [primary, secondary, FontId::BITMAP, primary]
+            );
+        }
+        let (warm, stats) = walk_app_tree_cached(tree, &registry, &options, &mut cache).unwrap();
+        assert!(stats.reused > 0);
+        assert_eq!(warm, fresh);
+    }
+    assert_eq!(system.font_generation(primary), Some(0));
+    assert_eq!(system.font_generation(secondary), Some(0));
+}
+
 #[cfg(feature = "gpu-tests")]
 #[test]
 fn rich_text_embedded_frame_renders_styles_and_breaks() {
