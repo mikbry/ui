@@ -87,7 +87,7 @@ extern "C" {
     /// through this declaration directly (that would be the banned
     /// variadic-call path). Every real call transmutes its address to
     /// the exact `extern "C" fn(Id, Sel, ..) -> R` the call site needs —
-    /// see [`send0`]/[`send1`]/[`send3`].
+    /// see [`send0`]/[`send1`]/[`send3`]/[`send7`].
     fn objc_msgSend();
 
     fn objc_getProtocol(name: *const c_char) -> Id;
@@ -131,6 +131,31 @@ unsafe fn send3<A1, A2, A3, R>(receiver: Id, selector: Sel, a1: A1, a2: A2, a3: 
         objc_msgSend as *const (),
     );
     imp(receiver, selector, a1, a2, a3)
+}
+
+/// #558 vibrancy review round 12: [`NSLayoutConstraint`]'s own pre-anchor
+/// class-method constructor (`constraintWithItem:attribute:relatedBy:
+/// toItem:attribute:multiplier:constant:`, macOS 10.7+) needs seven
+/// arguments — see [`pin_edges_to_target`]'s own doc for why that
+/// constructor, not the newer `NSLayoutAnchor` convenience API this
+/// module used before, is what it calls.
+#[allow(clippy::too_many_arguments)]
+unsafe fn send7<A1, A2, A3, A4, A5, A6, A7, R>(
+    receiver: Id,
+    selector: Sel,
+    a1: A1,
+    a2: A2,
+    a3: A3,
+    a4: A4,
+    a5: A5,
+    a6: A6,
+    a7: A7,
+) -> R {
+    let imp = std::mem::transmute::<
+        *const (),
+        unsafe extern "C" fn(Id, Sel, A1, A2, A3, A4, A5, A6, A7) -> R,
+    >(objc_msgSend as *const ());
+    imp(receiver, selector, a1, a2, a3, a4, a5, a6, a7)
 }
 
 fn sel(name: &str) -> Sel {
@@ -770,6 +795,445 @@ pub fn __debug_trigger_status_item_menu(handle: &crate::StatusItemHandle, item_i
     }
 }
 
+// ---------------------------------------------------------------------
+// Window vibrancy (#558): a real `NSVisualEffectView` installed
+// *behind* a caller-supplied `NSView`, as a new sibling in that view's
+// own superview — never as a replacement for anything. Unlike the menu
+// bar/status item above, this crate builds no `NSWindow` of its own
+// here — the window already exists (a host's winit window, typically)
+// by the time [`install_vibrancy`] is called, so this operates on a
+// caller-supplied raw `NSView*` rather than anything constructed in
+// this module.
+//
+// Correctness reference, with one deliberate deviation: informed by
+// reading the `window-vibrancy` crate's own macOS source (not depended
+// on — see this crate's own "zero external dependencies" doc at the
+// top of `lib.rs`) for the general shape of the recipe, but NOT its
+// exact mechanism. That crate's own recipe is `[window setContentView:
+// blurredView]` then `[blurredView addSubview: originalContentView]` —
+// i.e. it *replaces* `window.contentView` with the vibrancy view and
+// reparents the original content view underneath it. That is unsafe
+// for a winit-owned window specifically — verified by reading `winit`
+// 0.30.13's own vendored source
+// (`platform_impl::macos::window_delegate::WindowDelegate::view`,
+// `window_delegate.rs:806`): `unsafe { Retained::cast(self.window()
+// .contentView().unwrap()) }`, documented there with "SAFETY: The view
+// inside WinitWindow is always `WinitView`" — an assumption this crate
+// would silently break if it ever replaced `contentView`. That `view()`
+// accessor backs, among others: `windowDidResignKey:`'s own focus-loss
+// handling (`window_delegate.rs:225`, `self.view().reset_modifiers()`);
+// `set_ime_cursor_area`/`set_ime_allowed` (`window_delegate.rs:1561`,
+// `:1566`); and the `raw_window_handle` `ns_view` pointer itself
+// (`window_delegate.rs:1632`/`:1641`/`:1655`,
+// `Retained::as_ptr(&self.view())`). Once `contentView` became the
+// `NSVisualEffectView` instead, every one of those would treat an
+// `NSVisualEffectView*` as a `WinitView*` and read ivars/call methods
+// that don't exist on it — memory corruption, not a clean failure —
+// and any `raw_window_handle` obtained afterward would point at the
+// vibrancy view rather than the real content view. So this module
+// instead inserts
+// the vibrancy view as a *sibling* of `ns_view`, in `ns_view`'s own
+// `superview`, ordered behind it (`addSubview:positioned:relativeTo:`
+// with `NSWindowBelow`) — `window.contentView` (whatever concrete type
+// it is, `WinitView` included) is never read, written, or reparented
+// by this module at all. AppKit draws a view's own subviews after
+// (`addSubview:positioned:relativeTo:`'s ordering is only among
+// siblings sharing one parent), so the still-untouched `ns_view`'s own
+// rendering stays on top of the new vibrancy layer underneath it,
+// exactly like the replacement recipe achieves — just without ever
+// disturbing `ns_view`'s own identity or position in the tree.
+//
+// Forward-looking note (do not implement yet — #558's own scope note):
+// the newer Liquid Glass material (macOS 26+) has real prior art in
+// the Rio terminal's winit fork, which wraps a different AppKit type
+// entirely for it — `NSGlassEffectView`, not `NSVisualEffectView`.
+// That's separately-tracked, deferred work (the
+// `SurfaceMaterial`/`PlatformHint` extensibility slot already reserved
+// in `mikui-style`, #548); this module only ever builds the older,
+// simpler `NSVisualEffectView` (macOS 10.10+).
+// ---------------------------------------------------------------------
+
+/// `NSWindowOrderingMode.NSWindowBelow` (`AppKit/NSApplication.h`) — used
+/// with `addSubview:positioned:relativeTo:` to insert the vibrancy view
+/// behind (not above) the view it's being installed alongside.
+const NS_WINDOW_BELOW: NSInteger = -1;
+
+/// `NSLayoutAttribute` raw values (`AppKit/NSLayoutConstraint.h`) needed
+/// by [`pin_edges_to_target`]'s pre-anchor constraint constructor.
+const NS_LAYOUT_ATTRIBUTE_TOP: NSInteger = 3;
+const NS_LAYOUT_ATTRIBUTE_BOTTOM: NSInteger = 4;
+const NS_LAYOUT_ATTRIBUTE_LEADING: NSInteger = 5;
+const NS_LAYOUT_ATTRIBUTE_TRAILING: NSInteger = 6;
+/// `NSLayoutRelation.NSLayoutRelationEqual` (`AppKit/NSLayoutConstraint.h`).
+const NS_LAYOUT_RELATION_EQUAL: NSInteger = 0;
+
+/// `NSRect` (`CGRect`'s AppKit alias): four `CGFloat`s.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NSRect {
+    x: CGFloat,
+    y: CGFloat,
+    width: CGFloat,
+    height: CGFloat,
+}
+
+/// Sends a selector that returns an `NSRect` by value — e.g. `-frame`/
+/// `-bounds` — through the correct ABI entry point for the current
+/// architecture, rather than assuming plain `objc_msgSend` always
+/// works for a struct return.
+///
+/// On arm64, a 4-`f64` struct is a Homogeneous Floating-point
+/// Aggregate under AAPCS64 and passes/returns entirely in `V0`-`V3`, so
+/// plain `objc_msgSend` (via [`send0`]) is correct — same reasoning
+/// `crates/wgpu/tests/macos_embedded_titlebar.rs` (#557) documents for
+/// its own `NSRect` use, there deliberately scoped to arm64-only for
+/// exactly this reason. On every other architecture (x86_64 macOS — no
+/// macOS target mikui ships for today is one, but this module's own
+/// production code, unlike that test file, is not `cfg`-gated off
+/// non-arm64 builds, so it must still be correct there instead of
+/// silently misbehaving), a 32-byte struct return instead goes through
+/// the ABI's indirect-return convention: the caller passes a pointer to
+/// pre-allocated storage as a hidden first argument, and the real
+/// Objective-C runtime entry point for that shape is
+/// `objc_msgSend_stret`, not `objc_msgSend`.
+#[cfg(target_arch = "aarch64")]
+unsafe fn send0_rect(receiver: Id, selector: Sel) -> NSRect {
+    send0(receiver, selector)
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+unsafe fn send0_rect(receiver: Id, selector: Sel) -> NSRect {
+    extern "C" {
+        fn objc_msgSend_stret();
+    }
+    let imp = std::mem::transmute::<*const (), unsafe extern "C" fn(*mut NSRect, Id, Sel)>(
+        objc_msgSend_stret as *const (),
+    );
+    let mut out = std::mem::MaybeUninit::<NSRect>::uninit();
+    imp(out.as_mut_ptr(), receiver, selector);
+    out.assume_init()
+}
+
+/// `NSVisualEffectView.Material` raw values (`AppKit/NSVisualEffectView.h`)
+/// — confirmed against the `window-vibrancy` crate's own source (see
+/// this section's own module doc), not recalled from memory alone.
+fn material_raw_value(material: crate::VibrancyMaterial) -> NSInteger {
+    use crate::VibrancyMaterial::*;
+    match material {
+        Titlebar => 3,
+        Selection => 4,
+        Menu => 5,
+        Popover => 6,
+        Sidebar => 7,
+        HeaderView => 10,
+        Sheet => 11,
+        WindowBackground => 12,
+        HudWindow => 13,
+        FullScreenUi => 15,
+        Tooltip => 17,
+        ContentBackground => 18,
+        UnderWindowBackground => 21,
+        UnderPageBackground => 22,
+    }
+}
+
+/// Each `VibrancyMaterial`'s own minimum macOS version — AppKit's real
+/// SDK header (`AppKit.framework/.../NSVisualEffectView.h`)'s own
+/// `API_AVAILABLE(macos(...))` annotations on each
+/// `NSVisualEffectMaterial` enum case, not a guess — `material_raw_value`
+/// alone says nothing about this, and passing `setMaterial:` a raw value
+/// the running OS predates is an unsupported call AppKit's own docs
+/// don't characterize any particular behavior for (#558 vibrancy review
+/// round 12: this module's own doc advertises macOS 10.10+ for vibrancy
+/// as a whole, but `UnderWindowBackground` — this crate's own
+/// `#[default]` — needs 10.14, and every caller free to pick any
+/// `VibrancyMaterial` variant could hit the same gap with
+/// `Menu`/`Popover`/`Sidebar`, which the SDK header marks 10.11+, NOT
+/// 10.10 — round 12 itself got this wrong for `Sidebar` specifically
+/// (review round 13 caught it: the SDK header is unambiguous, only
+/// `Titlebar`/`Selection` lack their own `API_AVAILABLE` annotation and
+/// so inherit just the enum's blanket 10.10 one).
+fn material_min_macos_version(material: crate::VibrancyMaterial) -> (NSInteger, NSInteger) {
+    use crate::VibrancyMaterial::*;
+    match material {
+        Titlebar | Selection => (10, 10),
+        Menu | Popover | Sidebar => (10, 11),
+        HeaderView
+        | Sheet
+        | WindowBackground
+        | HudWindow
+        | FullScreenUi
+        | Tooltip
+        | ContentBackground
+        | UnderWindowBackground
+        | UnderPageBackground => (10, 14),
+    }
+}
+
+/// `NSOperatingSystemVersion` (`Foundation/NSProcessInfo.h`) — a plain
+/// three-`NSInteger` struct, used here only as an *argument* to
+/// `isOperatingSystemAtLeastVersion:`, never a return value, so (per
+/// [`send0_rect`]'s own doc on why struct *returns* need special
+/// handling) plain [`send1`] marshals it correctly on every
+/// architecture with no `objc_msgSend_stret` concern at all.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NSOperatingSystemVersion {
+    major_version: NSInteger,
+    minor_version: NSInteger,
+    patch_version: NSInteger,
+}
+
+/// `[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:` — the
+/// one real-AppKit call in this section, isolated into its own function
+/// so [`select_available_material`] (the actual substitution decision)
+/// stays pure and independently testable with an injected bool instead
+/// of depending on whatever macOS version the test happens to run on.
+fn os_at_least(major: NSInteger, minor: NSInteger) -> bool {
+    let required = NSOperatingSystemVersion {
+        major_version: major,
+        minor_version: minor,
+        patch_version: 0,
+    };
+    let process_info: Id = unsafe { send0(class("NSProcessInfo"), sel("processInfo")) };
+    let supported: ObjcBool = unsafe {
+        send1(
+            process_info,
+            sel("isOperatingSystemAtLeastVersion:"),
+            required,
+        )
+    };
+    from_objc_bool(supported)
+}
+
+/// Pure decision half of [`effective_material`] — substitutes
+/// `VibrancyMaterial::Titlebar` (available since macOS 10.10, this
+/// module's own declared floor for vibrancy as a whole — see
+/// [`material_min_macos_version`]'s own doc for why `Sidebar`, round
+/// 12's original fallback, does *not* qualify) whenever `supported` is
+/// `false`, i.e. the running OS predates `material`'s own minimum
+/// (#558 vibrancy review round 12, corrected in round 13). `Titlebar`
+/// keeps a general-purpose translucent panel look rather than refusing
+/// to install vibrancy at all on an older system. Split out from
+/// [`os_at_least`]'s real AppKit call so this half can be unit-tested
+/// directly with both `true` and `false`, regardless of which macOS
+/// version actually runs the test.
+fn select_available_material(
+    material: crate::VibrancyMaterial,
+    supported: bool,
+) -> crate::VibrancyMaterial {
+    if supported {
+        material
+    } else {
+        crate::VibrancyMaterial::Titlebar
+    }
+}
+
+/// Substitutes a material the running macOS predates with
+/// `VibrancyMaterial::Titlebar` instead (#558 vibrancy review round 12,
+/// corrected round 13) — see [`select_available_material`]'s own doc
+/// for the policy and [`os_at_least`]'s for the real version check.
+fn effective_material(material: crate::VibrancyMaterial) -> crate::VibrancyMaterial {
+    let (min_major, min_minor) = material_min_macos_version(material);
+    select_available_material(material, os_at_least(min_major, min_minor))
+}
+
+/// Test-only introspection seam (#558 vibrancy review round 14, Finding
+/// 3): the real raw `NSVisualEffectMaterial` value `install_vibrancy`
+/// would actually hand `setMaterial:` for `material`, on the OS version
+/// the test is *actually running on* — i.e. `material_raw_value(
+/// effective_material(material))`, the exact production pipeline, not a
+/// copy of its fallback table a test could keep passing against even if
+/// it drifted from the real one. Needed because the integration test's
+/// previous hardcoded expectations (`Sidebar` always raw `7`,
+/// `UnderWindowBackground` always raw `21`) silently assumed the
+/// fallback never fires, which is false on any macOS older than each
+/// material's own floor (round 12/13's whole point).
+#[doc(hidden)]
+pub fn __debug_effective_material_raw_value(material: crate::VibrancyMaterial) -> isize {
+    material_raw_value(effective_material(material)) as isize
+}
+
+/// `NSVisualEffectView.State` raw values (`AppKit/NSVisualEffectView.h`).
+fn state_raw_value(state: crate::VibrancyState) -> NSInteger {
+    use crate::VibrancyState::*;
+    match state {
+        FollowsWindowActiveState => 0,
+        Active => 1,
+        Inactive => 2,
+    }
+}
+
+/// Keeps the installed `NSVisualEffectView` alive and removable (#558
+/// vibrancy review round 14, Finding 2). Before this, `install_vibrancy`
+/// released its own `alloc`/`init` ownership right after `addSubview:`,
+/// leaving the superview's `subviews` array as the view's *only* owner
+/// and returning the caller no way to ever take it back out — removing
+/// a sidebar (or any other view vibrancy was installed against) while
+/// its window stayed open left an orphaned `NSVisualEffectView` behind,
+/// and reinstalling vibrancy against a recreated sidebar stacked a
+/// second one on top. Dropping this handle removes the view from its
+/// superview and releases this struct's own retain — the view's
+/// `pin_edges_to_target` constraints go with it (AppKit removes/
+/// deactivates a view's constraints as part of `removeFromSuperview`).
+#[derive(Debug)]
+pub(crate) struct VibrancyHandleImpl {
+    effect_view: Id,
+}
+
+impl Drop for VibrancyHandleImpl {
+    fn drop(&mut self) {
+        let _pool = AutoreleasePool::new();
+        unsafe {
+            send0::<()>(self.effect_view, sel("removeFromSuperview"));
+            send0::<()>(self.effect_view, sel("release"));
+        }
+    }
+}
+
+/// Test-only introspection seam (#558 vibrancy review round 14, Finding
+/// 2): the raw `NSVisualEffectView*` a [`crate::VibrancyHandle`] owns,
+/// as an opaque integer identity a test can look for (by pointer
+/// equality, not by guessing at AppKit's own object identity rules) in
+/// a window's real subview list, before and after dropping the handle.
+#[doc(hidden)]
+pub fn __debug_vibrancy_handle_effect_view_ptr(handle: &crate::VibrancyHandle) -> usize {
+    handle.0.effect_view as usize
+}
+
+/// Real implementation behind [`crate::install_vibrancy`] — see that
+/// function's own doc for the full safety contract. `ns_view` is
+/// trusted non-null and well-formed here; the public wrapper is what
+/// carries the `unsafe` and the safety doc, since a bare `*mut c_void`
+/// crossing the crate boundary is exactly the kind of input this
+/// module can't itself verify.
+pub(crate) fn install_vibrancy(
+    ns_view: Id,
+    material: crate::VibrancyMaterial,
+    state: crate::VibrancyState,
+) -> VibrancyHandleImpl {
+    assert_main_thread();
+    assert!(
+        !ns_view.is_null(),
+        "mikui-native: install_vibrancy requires a non-null NSView"
+    );
+    let _pool = AutoreleasePool::new();
+
+    let window: Id = unsafe { send0(ns_view, sel("window")) };
+    assert!(
+        !window.is_null(),
+        "mikui-native: install_vibrancy's NSView must already be installed in a real NSWindow"
+    );
+    let superview: Id = unsafe { send0(ns_view, sel("superview")) };
+    assert!(
+        !superview.is_null(),
+        "mikui-native: install_vibrancy's NSView must have a superview to install the \
+         vibrancy view alongside — a window-installed view always has one (the window's \
+         own root/frame view)"
+    );
+
+    // Only this call's own initial frame, before Auto Layout's first
+    // pass snaps `effect_view` to track `ns_view` exactly (see
+    // `pin_edges_to_target`'s own doc) — avoids one visible frame at
+    // `NSVisualEffectView`'s own zero-size default before that happens.
+    let frame: NSRect = unsafe { send0_rect(ns_view, sel("frame")) };
+
+    let effect_view: Id = unsafe { send0(class("NSVisualEffectView"), sel("alloc")) };
+    let effect_view: Id = unsafe { send1(effect_view, sel("initWithFrame:"), frame) };
+    unsafe {
+        send1::<NSInteger, ()>(
+            effect_view,
+            sel("setMaterial:"),
+            material_raw_value(effective_material(material)),
+        );
+        send1::<NSInteger, ()>(effect_view, sel("setState:"), state_raw_value(state));
+        // `ns_view` itself is never read beyond this call's own frame
+        // snapshot above and is never reparented, retained, or
+        // released here — see this section's own module doc for why
+        // that matters for a winit-owned view specifically.
+        send3::<Id, NSInteger, Id, ()>(
+            superview,
+            sel("addSubview:positioned:relativeTo:"),
+            effect_view,
+            NS_WINDOW_BELOW,
+            ns_view,
+        );
+        pin_edges_to_target(effect_view, ns_view);
+    }
+    // No `release()` here, unlike before round 14: `effect_view` keeps
+    // its own `alloc`/`init` +1 ownership so `VibrancyHandleImpl::drop`
+    // can remove and release it later — see that struct's own doc.
+    VibrancyHandleImpl { effect_view }
+}
+
+/// Keep `effect_view`'s own frame exactly equal to `target`'s, on every
+/// future resize, with no further Rust-side involvement needed (#558
+/// vibrancy review round 11, Finding 3). The previous recipe instead gave
+/// `effect_view` an `NSAutoresizingMaskOptions` of width+height both
+/// flexible — which resizes *relative to the common superview*, not
+/// relative to `target`. That's only equivalent to tracking `target`
+/// when `target` itself always fills its superview; a `target` with its
+/// own fixed-width autoresizing mask or Auto Layout constraints (e.g. a
+/// fixed-width sidebar in a window that otherwise grows) would desync:
+/// `effect_view` keeps stretching with the superview while `target`
+/// stays put, so the blur drifts into whatever content sits next to
+/// `target`.
+///
+/// Auto Layout constraints pinned directly to `target` have no such
+/// assumption — AppKit's layout engine re-evaluates them against
+/// `target`'s real, current frame on every layout pass, regardless of
+/// *how* `target` itself got resized (its own autoresizing mask, its
+/// own constraints, or an explicit `setFrame:`). `effect_view` must
+/// first opt out of the legacy autoresizing-mask-to-constraints bridge
+/// (`setTranslatesAutoresizingMaskIntoConstraints:NO`) — without that,
+/// AppKit raises an auto-generated, conflicting set of constraints
+/// alongside these explicit ones. `effect_view` and `target` are
+/// guaranteed to share a common superview here (the caller just inserted
+/// `effect_view` as `target`'s own sibling), which is all a same-level
+/// constraint between them requires.
+///
+/// Built via `NSLayoutConstraint`'s pre-anchor class-method constructor
+/// (`constraintWithItem:attribute:relatedBy:toItem:attribute:multiplier:
+/// constant:`, macOS 10.7+), *not* the newer `NSLayoutAnchor`
+/// convenience API (`view.leadingAnchor`, `constraintEqualToAnchor:`) —
+/// #558 vibrancy review round 12: this module's own doc advertises
+/// macOS 10.10+ for vibrancy as a whole, but `NSLayoutAnchor`'s own
+/// anchor properties (`leadingAnchor`/`trailingAnchor`/`topAnchor`/
+/// `bottomAnchor`) were only introduced in macOS 10.11 — sending one on
+/// 10.10 is an unrecognized-selector exception, not a graceful
+/// degradation. The class-method constructor used here predates even
+/// this crate's own 10.10 floor, so it needs no version check at all
+/// (unlike `effective_material`'s own OS check, which guards a genuinely
+/// version-gated choice rather than always using the oldest-available
+/// mechanism outright).
+unsafe fn pin_edges_to_target(effect_view: Id, target: Id) {
+    send1::<ObjcBool, ()>(
+        effect_view,
+        sel("setTranslatesAutoresizingMaskIntoConstraints:"),
+        to_objc_bool(false),
+    );
+    let constraint_class = class("NSLayoutConstraint");
+    for attribute in [
+        NS_LAYOUT_ATTRIBUTE_LEADING,
+        NS_LAYOUT_ATTRIBUTE_TRAILING,
+        NS_LAYOUT_ATTRIBUTE_TOP,
+        NS_LAYOUT_ATTRIBUTE_BOTTOM,
+    ] {
+        let constraint: Id = send7(
+            constraint_class,
+            sel("constraintWithItem:attribute:relatedBy:toItem:attribute:multiplier:constant:"),
+            effect_view,
+            attribute,
+            NS_LAYOUT_RELATION_EQUAL,
+            target,
+            attribute,
+            1.0_f64,
+            0.0_f64,
+        );
+        send1::<ObjcBool, ()>(constraint, sel("setActive:"), to_objc_bool(true));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -796,5 +1260,200 @@ mod tests {
     fn objc_bool_round_trips() {
         assert!(from_objc_bool(to_objc_bool(true)));
         assert!(!from_objc_bool(to_objc_bool(false)));
+    }
+
+    #[test]
+    fn vibrancy_material_raw_values_are_distinct() {
+        use crate::VibrancyMaterial::*;
+        let materials = [
+            Titlebar,
+            Selection,
+            Menu,
+            Popover,
+            Sidebar,
+            HeaderView,
+            Sheet,
+            WindowBackground,
+            HudWindow,
+            FullScreenUi,
+            Tooltip,
+            ContentBackground,
+            UnderWindowBackground,
+            UnderPageBackground,
+        ];
+        let mut raw_values: Vec<NSInteger> =
+            materials.into_iter().map(material_raw_value).collect();
+        raw_values.sort_unstable();
+        raw_values.dedup();
+        assert_eq!(
+            raw_values.len(),
+            materials.len(),
+            "every VibrancyMaterial variant must map to a distinct raw NSInteger"
+        );
+    }
+
+    // #558 vibrancy review round 14, Finding 3 self-review: the
+    // integration tests (`crates/native/tests/macos_vibrancy.rs`,
+    // `crates/wgpu/tests/macos_vibrancy.rs`) now derive their own
+    // expected raw value from `material_raw_value(effective_material(
+    // ..))` — the exact pipeline under test — so neither can catch
+    // `material_raw_value` itself mapping a variant to the wrong
+    // `NSVisualEffectMaterial` raw value (the round-13-style tautology
+    // the round-13 self-review already flagged for a different pair of
+    // tests). Pins every variant directly against AppKit's own SDK
+    // header literals (`NSVisualEffectView.h`'s `NSVisualEffectMaterial`
+    // enum), independent of `effective_material`'s own fallback logic,
+    // so the integration tests can legitimately limit themselves to
+    // checking the real AppKit round-trip.
+    #[test]
+    fn material_raw_value_matches_the_sdk_headers_literal_enum_values() {
+        use crate::VibrancyMaterial::*;
+        let expected = [
+            (Titlebar, 3),
+            (Selection, 4),
+            (Menu, 5),
+            (Popover, 6),
+            (Sidebar, 7),
+            (HeaderView, 10),
+            (Sheet, 11),
+            (WindowBackground, 12),
+            (HudWindow, 13),
+            (FullScreenUi, 15),
+            (Tooltip, 17),
+            (ContentBackground, 18),
+            (UnderWindowBackground, 21),
+            (UnderPageBackground, 22),
+        ];
+        for (material, raw) in expected {
+            assert_eq!(
+                material_raw_value(material),
+                raw,
+                "{material:?} must map to AppKit's own NSVisualEffectMaterial raw value {raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn vibrancy_state_raw_values_are_distinct() {
+        use crate::VibrancyState::*;
+        let states = [FollowsWindowActiveState, Active, Inactive];
+        let mut raw_values: Vec<NSInteger> = states.into_iter().map(state_raw_value).collect();
+        raw_values.sort_unstable();
+        raw_values.dedup();
+        assert_eq!(raw_values.len(), states.len());
+    }
+
+    /// #558 vibrancy review round 12, Finding 1: `pin_edges_to_target`'s
+    /// pre-anchor constraint constructor passes these raw values
+    /// directly (`AppKit/NSLayoutConstraint.h`'s `NSLayoutAttribute`/
+    /// `NSLayoutRelation` enums) — unlike `material_raw_value`'s own
+    /// `match`, a typo'd free constant has no compile-time
+    /// exhaustiveness check to catch it, so pin the real values and
+    /// their pairwise distinctness directly.
+    #[test]
+    fn ns_layout_attribute_constants_match_appkit_raw_values() {
+        assert_eq!(NS_LAYOUT_ATTRIBUTE_TOP, 3);
+        assert_eq!(NS_LAYOUT_ATTRIBUTE_BOTTOM, 4);
+        assert_eq!(NS_LAYOUT_ATTRIBUTE_LEADING, 5);
+        assert_eq!(NS_LAYOUT_ATTRIBUTE_TRAILING, 6);
+        assert_eq!(NS_LAYOUT_RELATION_EQUAL, 0);
+        let mut edge_attributes = vec![
+            NS_LAYOUT_ATTRIBUTE_TOP,
+            NS_LAYOUT_ATTRIBUTE_BOTTOM,
+            NS_LAYOUT_ATTRIBUTE_LEADING,
+            NS_LAYOUT_ATTRIBUTE_TRAILING,
+        ];
+        edge_attributes.sort_unstable();
+        edge_attributes.dedup();
+        assert_eq!(
+            edge_attributes.len(),
+            4,
+            "the four edge attributes pin_edges_to_target cycles through must be pairwise \
+             distinct, or two of its four constraints would silently collapse into one"
+        );
+    }
+
+    /// #558 vibrancy review round 12, Finding 2: every `VibrancyMaterial`
+    /// variant's own documented minimum macOS version, cross-checked
+    /// against AppKit's `NSVisualEffectView.Material` docs directly —
+    /// pins the floors `select_available_material`'s own substitution
+    /// decision relies on, independent of whatever OS actually runs
+    /// this test.
+    #[test]
+    fn material_min_macos_version_matches_apples_documented_floors() {
+        use crate::VibrancyMaterial::*;
+        let expected = [
+            (Titlebar, (10, 10)),
+            (Selection, (10, 10)),
+            (Menu, (10, 11)),
+            (Popover, (10, 11)),
+            (Sidebar, (10, 11)),
+            (HeaderView, (10, 14)),
+            (Sheet, (10, 14)),
+            (WindowBackground, (10, 14)),
+            (HudWindow, (10, 14)),
+            (FullScreenUi, (10, 14)),
+            (Tooltip, (10, 14)),
+            (ContentBackground, (10, 14)),
+            (UnderWindowBackground, (10, 14)),
+            (UnderPageBackground, (10, 14)),
+        ];
+        for (material, min_version) in expected {
+            assert_eq!(material_min_macos_version(material), min_version);
+        }
+    }
+
+    /// #558 vibrancy review round 12, Finding 2 (fallback target
+    /// corrected round 13 — see [`material_min_macos_version`]'s own
+    /// doc for why `Sidebar` doesn't qualify): `UnderWindowBackground`
+    /// — this crate's own `#[default]` — needs macOS 10.14.
+    /// `select_available_material` must substitute `Titlebar` (10.10+,
+    /// the real floor per AppKit's own SDK header) whenever the running
+    /// OS doesn't meet a material's own minimum, and must leave every
+    /// material untouched when it does. Exercised with an injected
+    /// bool, independent of `os_at_least`'s real `NSProcessInfo` call,
+    /// so both branches are actually reachable regardless of which
+    /// macOS version happens to run this test.
+    #[test]
+    fn select_available_material_substitutes_titlebar_only_when_unsupported() {
+        use crate::VibrancyMaterial::*;
+        assert_eq!(
+            select_available_material(UnderWindowBackground, true),
+            UnderWindowBackground,
+            "a supported material must pass through unchanged"
+        );
+        assert_eq!(
+            select_available_material(UnderWindowBackground, false),
+            Titlebar,
+            "an unsupported material must fall back to Titlebar (10.10+, the real \
+             floor per AppKit's own SDK header), not stay as-is and risk an \
+             unsupported setMaterial: raw value"
+        );
+        // Titlebar itself is this crate's own floor — substituting it for
+        // itself when already unsupported would be a no-op bug hiding
+        // behind a passing assertion above, so pin it directly too.
+        assert_eq!(select_available_material(Titlebar, false), Titlebar);
+        // Sidebar (10.11+, round 12's original — wrong — fallback target)
+        // must itself be substituted away on an OS that predates 10.11,
+        // not used as a fallback: this is the exact bug review round 13
+        // caught (a 10.10 system requesting the default material would
+        // have been handed Sidebar, itself unsupported there).
+        assert_eq!(select_available_material(Sidebar, false), Titlebar);
+    }
+
+    /// #558 vibrancy review round 12, Finding 2: `effective_material`
+    /// must never panic — this is the one point in the chain that makes
+    /// a real `NSProcessInfo` call (`os_at_least`), off whatever thread
+    /// `cargo test` happens to run this on (safe: unlike
+    /// `NSApplication`/`NSMenu`/`NSStatusBar`, `NSProcessInfo` is plain
+    /// Foundation, not AppKit, and carries no main-thread requirement).
+    /// `Titlebar`'s own minimum (10.10, corrected round 13) predates
+    /// every macOS this crate could plausibly be compiled for and
+    /// actually run on, so it must always come back unchanged — proving
+    /// the real OS check doesn't misfire on the oldest-possible floor.
+    #[test]
+    fn effective_material_never_substitutes_a_material_already_at_the_crates_own_floor() {
+        use crate::VibrancyMaterial::Titlebar;
+        assert_eq!(effective_material(Titlebar), Titlebar);
     }
 }

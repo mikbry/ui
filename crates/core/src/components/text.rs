@@ -1,20 +1,40 @@
+use mikui_runtime::rich_text::RichText;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass, TextVariant};
 
 use super::{Component, LowerToTree, LoweringRegistry};
 
 /// Cross-platform `Text` component.
 pub struct Text {
-    content: String,
+    content: TextContent,
     class: String,
     variant: TextVariant,
+}
+
+enum TextContent {
+    Plain(String),
+    Rich(RichText),
 }
 
 impl Text {
     pub fn new(content: impl Into<String>) -> Self {
         Self {
-            content: content.into(),
+            content: TextContent::Plain(content.into()),
             class: String::new(),
             variant: TextVariant::Body,
+        }
+    }
+
+    /// Create text from host-sanitized markup using the inline subset
+    /// described by [`RichText::from_markup`].
+    ///
+    /// The web DOM and WGPU renderers display inline styles. WGPU uses
+    /// authored bold and italic faces when available through the host's
+    /// text system. Backends without inline styling receive the plain text
+    /// with its breaks.
+    pub fn from_markup(markup: &str) -> Self {
+        Self {
+            content: TextContent::Rich(RichText::from_markup(markup)),
+            ..Self::new(String::new())
         }
     }
 
@@ -29,7 +49,10 @@ impl Text {
     }
 
     pub fn content(&self) -> &str {
-        &self.content
+        match &self.content {
+            TextContent::Plain(text) => text,
+            TextContent::Rich(text) => text.as_str(),
+        }
     }
 
     pub fn class_name(&self) -> &str {
@@ -50,11 +73,14 @@ impl LowerToTree for Text {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
-        let content = std::mem::take(&mut self.content);
+        let content = std::mem::replace(&mut self.content, TextContent::Plain(String::new()));
         let class = std::mem::take(&mut self.class);
         let variant = self.variant;
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
-        Ok(tree.push_text_unchecked(parent, content, variant, style))
+        Ok(match content {
+            TextContent::Plain(text) => tree.push_text_unchecked(parent, text, variant, style),
+            TextContent::Rich(text) => tree.push_rich_text_unchecked(parent, text, variant, style),
+        })
     }
 }

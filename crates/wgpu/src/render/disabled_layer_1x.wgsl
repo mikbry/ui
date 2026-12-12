@@ -26,8 +26,7 @@
 // blend (`ui_triangles.wgsl`'s `ALPHA_BLENDING` target) naturally leaves
 // behind once drawn onto a transparent (0,0,0,0)-cleared scratch target:
 // linear-light, alpha-*premultiplied* color (`rgb = straight_rgb * a`) —
-// this shader relies on exactly that shape and never un-premultiplies it,
-// since the first step below needs it premultiplied.
+// the enabled-appearance calculation uses that representation directly.
 //
 // `backdrop_tex` is a snapshot of whatever was already painted into the
 // live target before this ran (copied, never sampled live — see
@@ -62,6 +61,14 @@ struct FullscreenVsOut {
     @location(0) uv: vec2<f32>,
 };
 
+struct LayerParams {
+    x: u32,
+    y: u32,
+    opacity: f32,
+    padding: f32,
+};
+
+@group(0) @binding(5) var<uniform> params: LayerParams;
 @group(0) @binding(0) var layer_tex: texture_2d<f32>;
 @group(0) @binding(1) var backdrop_tex: texture_2d<f32>;
 @group(0) @binding(2) var tex_sampler: sampler;
@@ -102,17 +109,31 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, cutoff);
 }
 
-// The shared group-opacity math this file and `disabled_layer_msaa.wgsl`
-// each apply to whatever single premultiplied layer sample they were handed
-// — this file's `fs_composite_1x` passes the whole resolved pixel, that
-// file's `fs_composite_msaa` passes one real, untouched MSAA sample.
-// Identical formula either way: round 2's fix (#533 review round 2),
-// unchanged since (duplicated into both files by round 6's module split —
-// see this file's own top doc for why).
-fn composite_sample(layer: vec4<f32>, backdrop_lin: vec3<f32>) -> vec4<f32> {
-    let enabled_lin = layer.rgb + backdrop_lin * (1.0 - layer.a);
-    let mixed_srgb = mix(linear_to_srgb(backdrop_lin), linear_to_srgb(enabled_lin), 0.5);
-    return vec4<f32>(srgb_to_linear(mixed_srgb), 1.0);
+fn composite_sample(layer: vec4<f32>, backdrop: vec4<f32>, opacity: f32) -> vec4<f32> {
+    if (opacity == 0.0) {
+        return backdrop;
+    }
+    if (backdrop.a == 0.0) {
+        return layer * opacity;
+    }
+
+    // Interpolate the backdrop and the enabled appearance in premultiplied
+    // sRGB, then decode the resulting straight color. Each endpoint contributes
+    // in proportion to its alpha. With an opaque backdrop the weight is opacity.
+    let enabled_rgb = layer.rgb + backdrop.rgb * (1.0 - layer.a);
+    if (backdrop.a == 1.0) {
+        let mixed_srgb = mix(linear_to_srgb(backdrop.rgb), linear_to_srgb(enabled_rgb), opacity);
+        return vec4<f32>(srgb_to_linear(mixed_srgb), 1.0);
+    }
+
+    let enabled_alpha = backdrop.a + layer.a * (1.0 - backdrop.a);
+    let alpha = backdrop.a + (layer.a * opacity) * (1.0 - backdrop.a);
+    let keep = (backdrop.a / enabled_alpha) * (1.0 - opacity);
+    let mixed_srgb = (
+        linear_to_srgb(backdrop.rgb / backdrop.a) * keep
+        + linear_to_srgb(enabled_rgb / enabled_alpha) * opacity
+    ) / (keep + opacity);
+    return vec4<f32>(min(srgb_to_linear(mixed_srgb), vec3<f32>(1.0)) * alpha, alpha);
 }
 
 // No-MSAA path (`DisabledLayerCompositor`'s own `sample_count == 1`):
@@ -124,13 +145,13 @@ fn fs_composite_1x(in: FullscreenVsOut) -> @location(0) vec4<f32> {
     if (layer.a <= 0.0) {
         discard;
     }
-    let backdrop_lin = textureSample(backdrop_tex, tex_sampler, in.uv).rgb;
-    return composite_sample(layer, backdrop_lin);
+    let backdrop = textureSample(backdrop_tex, tex_sampler, in.uv);
+    return composite_sample(layer, backdrop, params.opacity);
 }
 
 // The encoded layer and embedded target already share the CSS blend space.
 // Scaling all premultiplied channels applies group opacity in one blend.
 @fragment
 fn fs_composite_encoded(in: FullscreenVsOut) -> @location(0) vec4<f32> {
-    return textureLoad(layer_tex, vec2<i32>(in.pos.xy), 0) * 0.5;
+    return textureLoad(layer_tex, vec2<i32>(in.pos.xy), 0) * params.opacity;
 }

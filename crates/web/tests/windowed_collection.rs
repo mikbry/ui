@@ -7,8 +7,8 @@ use std::{
 };
 
 use mikui_core::components::{
-    Accordion, AccordionItem, AlertDialog, Button, Collapsible, Mikui, RadioGroup, ScrollArea,
-    Table, TableCell, TableRow, Text, View,
+    Accordion, AccordionItem, AlertDialog, Button, Collapsible, HoverCard, Mikui, RadioGroup,
+    ScrollArea, Table, TableCell, TableRow, Text, View,
 };
 use mikui_web::render::{
     dispose_windowed_collections, refresh_windowed_collections, render_tree, WebRendererRegistry,
@@ -323,6 +323,89 @@ fn mount_windowed(core: Mikui) -> (web_sys::Element, Rc<RefCell<mikui_runtime::A
     document().body().unwrap().append_child(&wrapper).unwrap();
     refresh_windowed_collections(&owner).unwrap();
     (wrapper, owner)
+}
+
+thread_local! {
+    static HOVER_OWNER: RefCell<std::rc::Weak<RefCell<mikui_runtime::AppTree>>> = RefCell::default();
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn issue_275_mount_hover_cards(windowed: bool) -> web_sys::Element {
+    let card = || HoverCard::new("Hover").content("Content");
+    let core = if windowed {
+        Mikui::new().child(ScrollArea::windowed(
+            80,
+            NonZeroU32::new(96).unwrap(),
+            move |_| card(),
+        ))
+    } else {
+        Mikui::new().child(card())
+    };
+    let (wrapper, owner) = mount_windowed(core);
+    HOVER_OWNER.with(|slot| *slot.borrow_mut() = Rc::downgrade(&owner));
+    wrapper
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn issue_275_hover_tree_alive() -> bool {
+    HOVER_OWNER.with(|slot| slot.borrow().upgrade().is_some())
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn issue_275_dispose(root: &web_sys::Element) {
+    dispose_windowed_collections(root);
+}
+
+#[wasm_bindgen_test]
+fn issue_275_lazy_hover_listeners_release_on_eviction_and_scope_disposal() {
+    for windowed in [true, false] {
+        for focus in [false, true] {
+            let wrapper = issue_275_mount_hover_cards(windowed);
+            let owner = HOVER_OWNER.with(|slot| slot.borrow().upgrade().unwrap());
+            let baseline = Rc::strong_count(&owner);
+            let interact = || {
+                let trigger = wrapper
+                    .query_selector(".hover-card-trigger")
+                    .unwrap()
+                    .unwrap();
+                if focus {
+                    trigger.unchecked_ref::<HtmlElement>().focus().unwrap();
+                } else {
+                    trigger
+                        .dispatch_event(&Event::new("mouseenter").unwrap())
+                        .unwrap();
+                }
+                let content = trigger.next_element_sibling().unwrap();
+                content
+                    .dispatch_event(&Event::new("mouseenter").unwrap())
+                    .unwrap();
+                content
+                    .dispatch_event(&Event::new("mouseleave").unwrap())
+                    .unwrap();
+                trigger
+            };
+            if windowed {
+                let area = wrapper.first_element_child().unwrap();
+                for top in [4000, 0, 4000, 0] {
+                    let trigger = interact();
+                    area.unchecked_ref::<HtmlElement>().set_scroll_top(top);
+                    area.dispatch_event(&Event::new("scroll").unwrap()).unwrap();
+                    assert!(!trigger.is_connected());
+                    // Pending timers and both lazily attached handlers must
+                    // disappear with the evicted row, without another event.
+                    if top == 0 {
+                        assert_eq!(Rc::strong_count(&owner), baseline);
+                    }
+                }
+            }
+            interact();
+            let weak = Rc::downgrade(&owner);
+            drop(owner);
+            dispose_windowed_collections(&wrapper);
+            assert!(weak.upgrade().is_none());
+            wrapper.remove();
+        }
+    }
 }
 
 #[wasm_bindgen::prelude::wasm_bindgen]

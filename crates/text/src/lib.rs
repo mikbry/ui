@@ -1,13 +1,9 @@
 //! # mikui-text — domain-neutral text system trait + from-scratch bitmap prototype.
 //!
 //! `mikui-text` owns the contract every mikui backend uses to lay out and
-//! rasterize text. Per the workspace's "own the stack" commitment, the crate
-//! never pulls in an external text-stack dependency — no `cosmic-text`,
-//! `swash`, `HarfRust`, `rustybuzz`, `skrifa`, `fontdb`, `glyphon`, `parley`,
-//! `fontdue`, `ab_glyph`, `ttf-parser`, `harfbuzz_rs`, `core-text`,
-//! `core-graphics`, `core-foundation`, `windows` (DWrite), `pango`, or
-//! `freetype`. Each subsequent sprint adds a fully in-house implementation
-//! behind the same trait.
+//! rasterize text. The crate owns TrueType decoding, font registration, layout,
+//! and the outline contract. Static OpenType CFF decoding and its character
+//! mapping use Skrifa behind the same [`SfntFace`] API.
 //!
 //! ## Layers
 //!
@@ -63,6 +59,7 @@ pub mod hinting;
 pub mod outline;
 pub mod sfnt;
 pub mod system;
+pub mod wrap;
 
 pub use bitmap::{
     bitmap_glyph, bitmap_scale, cache_key_for, max_glyphs_for_width, measure_line_width,
@@ -77,6 +74,7 @@ pub use hinting::{compute_blue_zones, hint_outline, hint_outline_with_zones, Blu
 pub use outline::{GlyphOutline, OutlineBounds, OutlineCommand, OutlineKey};
 pub use sfnt::{SfntError, SfntFace, SfntMetrics};
 pub use system::{
-    FontQuery, GlyphCacheKey, GlyphFormat, GlyphImage, HintingMode, LayoutGlyph, LayoutRun,
-    LayoutSpec, ShapedGlyph, ShapedText, TextAlign, TextError, TextRenderClass, TextSystem,
+    FontQuery, FontRegistryRevision, GlyphCacheKey, GlyphFormat, GlyphImage, HintingMode,
+    LayoutGlyph, LayoutRun, LayoutSpec, ShapedGlyph, ShapedText, TextAlign, TextError,
+    TextRenderClass, TextSystem,
 };

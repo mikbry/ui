@@ -2,6 +2,64 @@ use super::*;
 
 type DomListener = Box<dyn std::any::Any>;
 
+/// A trigger owns this store even when handlers are installed after render.
+#[derive(Clone, Default)]
+pub(super) struct DeferredListeners(Rc<RefCell<Vec<DomListener>>>);
+
+impl DeferredListeners {
+    pub(super) fn keep<T: AsRef<JsValue> + 'static>(
+        &self,
+        target: &web_sys::EventTarget,
+        event: &'static str,
+        listener: T,
+    ) {
+        self.0
+            .borrow_mut()
+            .push(Box::new(AttachedListener::new(target, event, listener)));
+    }
+}
+
+struct AttachedListener {
+    target: web_sys::EventTarget,
+    event: &'static str,
+    callback: js_sys::Function,
+    _listener: DomListener,
+}
+
+impl AttachedListener {
+    fn new<T: AsRef<JsValue> + 'static>(
+        target: &web_sys::EventTarget,
+        event: &'static str,
+        listener: T,
+    ) -> Self {
+        Self {
+            target: target.clone(),
+            event,
+            callback: listener
+                .as_ref()
+                .unchecked_ref::<js_sys::Function>()
+                .clone(),
+            _listener: Box::new(listener),
+        }
+    }
+}
+
+impl Drop for AttachedListener {
+    fn drop(&mut self) {
+        let _ = self
+            .target
+            .remove_event_listener_with_callback(self.event, &self.callback);
+    }
+}
+
+pub(super) fn keep_event_listener<T: AsRef<JsValue> + 'static>(
+    target: &web_sys::EventTarget,
+    event: &'static str,
+    listener: T,
+) {
+    keep_listener(AttachedListener::new(target, event, listener));
+}
+
 struct MountedRow {
     element: Element,
     _listeners: Vec<DomListener>,
@@ -11,7 +69,7 @@ thread_local! {
     static ROW_LISTENERS: RefCell<Option<Vec<DomListener>>> = const { RefCell::new(None) };
 }
 
-/// Event handlers for lazy rows are released with their mounted DOM.
+/// Event handlers are released with their captured row or render scope.
 pub(super) fn keep_listener<T: 'static>(listener: T) {
     ROW_LISTENERS.with_borrow_mut(|current| {
         if let Some(listeners) = current {
@@ -23,7 +81,7 @@ pub(super) fn keep_listener<T: 'static>(listener: T) {
     });
 }
 
-/// Eager document listeners retain their existing self-detaching lifetime.
+/// Register cleanup in the current row or ordinary render scope.
 pub(super) fn on_row_dispose(cleanup: impl FnOnce() + 'static) {
     struct Cleanup<F: FnOnce()>(Option<F>);
     impl<F: FnOnce()> Drop for Cleanup<F> {
@@ -47,6 +105,25 @@ fn capture_listeners<T>(render: impl FnOnce() -> T) -> (T, Vec<DomListener>) {
     (result, captured.unwrap_or_default())
 }
 
+thread_local! {
+    static SCOPES: RefCell<Vec<MountedRow>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Ordinary renders need the same disposal ownership as virtual rows.
+pub(super) fn render_scope(
+    render: impl FnOnce() -> Result<Element, JsValue>,
+) -> Result<Element, JsValue> {
+    let (result, listeners) = capture_listeners(render);
+    let element = result?;
+    SCOPES.with_borrow_mut(|scopes| {
+        scopes.push(MountedRow {
+            element: element.clone(),
+            _listeners: listeners,
+        })
+    });
+    Ok(element)
+}
+
 struct Subscription {
     area: Element,
     window: Rc<RefCell<Window>>,
@@ -68,12 +145,15 @@ thread_local! {
     static SUBSCRIPTIONS: RefCell<Vec<Subscription>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Release windowed collection and Table subscriptions and their tree
-/// references under a wrapper returned by [`render_tree`].
+/// Release row and ordinary render listeners, timers, and collection/Table
+/// subscriptions under a wrapper returned by [`render_tree`].
 ///
 /// Call this before discarding a detached render or when taking a mounted
 /// wrapper out of service. A disposed wrapper cannot resume windowing.
 pub fn dispose_windowed_collections(root: &Element) {
+    SCOPES.with_borrow_mut(|scopes| {
+        scopes.retain(|scope| !root.contains(Some(&scope.element)));
+    });
     dispose_table_resize_subscriptions(root);
     dispose_window_subscriptions(root);
 }

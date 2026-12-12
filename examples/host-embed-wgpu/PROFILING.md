@@ -1,0 +1,128 @@
+# Embedded HUD profiling
+
+[#230](https://github.com/mikbry/ui/issues/230) remains open. The acceptance
+targets are 1 ms CPU for UI update plus encode, 0.5 ms GPU for the HUD pass,
+and less than 64 MB of UI GPU memory at 1920×1080 on representative macOS and
+Windows hardware.
+
+## Reproduce the offscreen run
+
+Run from the repository root on macOS with a hardware Metal adapter and
+timestamp-query support. Allow at least 20 GiB free before starting a release
+rebuild.
+
+```sh
+WGPU_BACKEND=metal cargo test --release --locked -p host-embed-wgpu \
+  profile_embedded_hud_geometry -- --ignored --nocapture --test-threads=1
+```
+
+Keep the `hud_profile` header and all `frame_stats` rows. The header records the
+selected backend, target extent, logical scene extent, format, timestamp period
+and sample counts. The target is 1920×1080 texture pixels, single-sampled
+`Bgra8UnormSrgb`, with a 1920×1080 logical scene (1×). The example uses its
+default Slug feature, Lato Medium and default hinting. The simulated scene
+time is fixed at zero. The test clears the target to black and then draws the HUD.
+
+The two cases cover the base HUD with an active toast and the pause/settings
+menu with the Quit tooltip (`Open`), then the same base and menu with the
+quit-confirm dialog (`QuitConfirm`). The window's dialog state hides the
+tooltip. Each case constructs a fresh host and renderer, then captures frame 0
+with empty renderer caches and frames 1–60 with the same scene inputs. Each
+frame rebuilds the scene. Pipeline creation, font registration, and fixture
+setup precede frame 0. Start a new test process for each repeat. Compare cold
+frames separately and compute the median, nearest-rank p95, and maximum from
+frames 1–60 for each case.
+
+## Read the measurements
+
+| Field | Measurement |
+| --- | --- |
+| `cpu_update_ms` | `build_hud_scene` with precomputed host state and projection. |
+| `cpu_ui_ms` | CPU time inside `EmbeddedRenderer::render_into_timed`, including preparation and command encoding. |
+| `ui_cpu_ms` | Sum of those intervals before rounding, for the fixed-state CPU comparison. |
+| `cpu_render_ms` | Encoder creation, clear, HUD preparation and encoding, encoder finish and render submission. |
+| `gpu_hud_ms` | Direct HUD pass duration, using the two Metal-backed wgpu timestamp writes. Multiply the raw end-minus-begin tick count by the header's period in ns and divide by 1,000,000. The test requires ordered, advancing ticks. |
+| `triangle_vertex_bytes` | Triangle-lane vertex buffer allocations for the frame. The same buffers are initialized with freshly packed vertex payload each frame. |
+| `slug_draw_buffer_bytes` | Transient Slug draw buffer allocation. |
+| `slug_geometry_upload_bytes` | Curve, band and index payload written for Slug geometry this frame. |
+| `slug_geometry_resident_bytes` | Allocated capacity of the Slug arenas referenced by the frame. |
+| `slug_cache_allocated_bytes`, `slug_cache_used_bytes` | Active Slug cache allocation and used payload, for comparison with the referenced arenas. |
+| `ui_gpu_mem_bytes` | Sum of triangle-lane buffers, transient Slug draw buffers, and referenced Slug arena capacity. Use the maximum across the cold and warm rows as the measured frame-accounted ceiling. |
+
+The GPU readback uses a separate submission after the render submission
+completes. Polling, query resolution and readback occur outside the recorded CPU
+intervals. Each offscreen row pairs same-frame CPU, memory and GPU samples.
+`cpu_acquire_ms=0` represents the absence of a drawable acquisition and
+`host_gpu_mem_bytes` covers the offscreen color target. The UI allocation
+estimate covers the buffers listed above. Device-wide residency, pipeline and
+driver allocations, and overlapping resources from multiple in-flight frames
+require a separate capture.
+
+For unchanged inputs, the embedded triangle path still calls
+`tessellate_primitives_with_scale`, packs the output and initializes fresh
+vertex buffers in `make_triangles`. Those stages share the `cpu_ui_ms`
+interval. `slug_prepare_ms` measures Slug adapter preparation within that
+interval, and the warm upload counter checks that the Slug geometry payload
+is reused. Separate timings for the triangle stages need a CPU trace.
+[#303](https://github.com/mikbry/ui/issues/303) tracks geometry reuse.
+
+## macOS release baseline
+
+Three consecutive test processes on an Apple M4 Max with 36 GiB of unified
+memory and macOS 15.7.3 (arm64), using Rust 1.100.1, wgpu 30.0.1 and the
+locked release dependency set. All three printed:
+
+```text
+hud_profile mode=offscreen backend=Metal target_px=1920x1080 scene_size=1920x1080 format=Bgra8UnormSrgb timestamp_period_ns=1 cold_frames=1 warm_frames=60
+```
+
+Times are in milliseconds. Cold samples appear in run order. Warm summaries
+pool 180 frames per case, with p95 at rank 171.
+
+| Scene | Measurement | Cold (runs 1 / 2 / 3) | Warm median | Warm p95 | Warm max |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Pause + tooltip | Scene build | 0.053 / 0.027 / 0.032 | 0.003 | 0.012 | 0.124 |
+| | UI encode | 3.649 / 3.591 / 3.688 | 0.359 | 1.235 | 2.826 |
+| | UI CPU total | 3.701 / 3.618 / 3.720 | 0.362 | 1.244 | 2.834 |
+| | CPU through submit | 26.259 / 5.629 / 5.903 | 0.408 | 1.418 | 2.968 |
+| | Slug prepare | 2.898 / 2.884 / 2.958 | 0.183 | 0.687 | 1.096 |
+| | HUD GPU pass | 0.122 / 0.119 / 0.118 | 0.079 | 0.118 | 0.129 |
+| Quit confirm | Scene build | 0.009 / 0.007 / 0.009 | 0.004 | 0.015 | 0.026 |
+| | UI encode | 5.062 / 1.148 / 1.188 | 0.426 | 1.523 | 10.401 |
+| | UI CPU total | 5.072 / 1.155 / 1.197 | 0.430 | 1.546 | 10.416 |
+| | CPU through submit | 5.336 / 1.259 / 1.347 | 0.485 | 1.687 | 10.988 |
+| | Slug prepare | 1.829 / 0.454 / 0.498 | 0.212 | 0.770 | 5.312 |
+| | HUD GPU pass | 0.124 / 0.117 / 0.128 | 0.115 | 0.120 | 0.130 |
+
+All 366 Metal HUD timestamp pairs advanced in order. The raw cold deltas
+were 122,208 / 119,292 / 117,583 ticks for pause + tooltip and
+124,291 / 117,209 / 127,667 ticks for quit confirm. Warm delta ranges were
+68,625–128,542 and 112,583–129,708 ticks respectively. Every measured HUD GPU
+pass was below 0.5 ms. Both warm UI CPU medians were below 1 ms, while every
+cold UI CPU sample and both warm p95s exceeded 1 ms.
+
+| Scene | Peak frame-accounted UI bytes | Triangle vertex bytes per frame | Slug draw buffer bytes per frame | Slug resident arena bytes | Slug geometry upload bytes (cold / warm) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pause + tooltip | 570,928 | 92,400 | 19,776 | 458,752 | 95,592 / 0 |
+| Quit confirm | 574,384 | 92,928 | 22,704 | 458,752 | 100,008 / 0 |
+
+Allocation totals stayed constant within each scene across all three runs.
+The host color target added 8,294,400 bytes outside UI accounting. Fresh
+triangle buffers and transient Slug draw buffers were still present every warm
+frame.
+
+## Acceptance still pending
+
+The macOS console session was locked. The offscreen fixture exercises the HUD
+render pass on a texture, with a clear pass in place of the host cube. Surface
+acquisition, presentation and compositor behavior require a window capture.
+Representative 8 GB hardware and Windows measurements remain pending.
+
+For a window capture, run the example in release mode, size its drawable until
+`frame_stats` reports `target_px=1920x1080`, and record display scale and
+logical dimensions as well. Focus Quit in the pause menu and wait for its
+tooltip, then capture the dialog state separately. The live example rotates
+the cube and updates HUD state. Its GPU columns describe the prior rendered
+frame, so align them before comparing against the current row's CPU and
+memory fields. Use an Instruments Metal System Trace on macOS or a PIX capture
+on Windows to examine GPU allocation and in-flight frames.

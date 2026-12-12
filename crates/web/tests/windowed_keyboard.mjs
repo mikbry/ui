@@ -2,6 +2,7 @@
 // --features webgpu --test windowed_collection --no-run. Run wasm-bindgen
 // --target web --out-name fixture --out-dir <dir> on the resulting .wasm, then
 // run node crates/web/tests/windowed_keyboard.mjs <dir>. Requires ChromeDriver.
+// Set DOM_ONLY=1 to run the GC and trusted DOM keyboard checks without WebGPU.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -60,6 +61,7 @@ try {
       'goog:chromeOptions': {
         binary: process.env.CHROME_BIN || undefined,
         args: ['--headless', '--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-webgpu',
+          '--js-flags=--expose-gc',
           ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean)],
       },
     } },
@@ -110,6 +112,68 @@ try {
   };
   const tab = reverse => press('\uE004', reverse);
   const focus = () => run('return document.activeElement.id');
+  const assertCollected = async message => {
+    await run(`return new Promise(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(null)));
+      setTimeout(() => resolve(null), 100);
+    })`);
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await run('gc()');
+      if (await run('return evicted.every(ref => ref.deref() === undefined)')) return;
+      await setTimeout(50);
+    }
+    assert.fail(`${message}: ${JSON.stringify(await run(`return evicted.map(ref => {
+      const node = ref.deref();
+      return node && { connected: node.isConnected, className: node.className };
+    })`))}`);
+  };
+
+  for (const windowed of [true, false]) {
+    for (const focusFirst of [true, false]) {
+      await setup(`
+        window.fixture = fixture;
+        window.wrapper = fixture.issue_275_mount_hover_cards(${windowed});
+        document.body.insertAdjacentHTML('beforeend', '<button id="hover-focus-sink">Next</button>');
+        window.evicted = [];
+        window.interact = () => {
+          const trigger = wrapper.querySelector('.hover-card-trigger');
+          const content = trigger.nextElementSibling;
+          if (${focusFirst}) trigger.focus();
+          else trigger.dispatchEvent(new MouseEvent('mouseenter'));
+          content.dispatchEvent(new MouseEvent('mouseenter'));
+          content.dispatchEvent(new MouseEvent('mouseleave'));
+          evicted.push(new WeakRef(trigger), new WeakRef(content));
+        };
+        interact();
+      `);
+      if (windowed) {
+        for (const top of [4000, 0, 4000, 0]) {
+          await run(`
+            const area = wrapper.firstElementChild;
+            area.scrollTop = ${top};
+            area.dispatchEvent(new Event('scroll'));
+            // Replace the browser's sequential focus starting point, which
+            // can otherwise retain a detached, previously focused element.
+            document.querySelector('#hover-focus-sink').focus();
+          `);
+          // Use a separate task for GC so WeakRef targets aren't kept alive
+          // by the task that interacted with them or checked the result.
+          await assertCollected('Evicted HoverCard DOM after lazy listener attachment');
+          await run('evicted = []; interact()');
+        }
+      }
+      await run(`
+        fixture.issue_275_dispose(wrapper);
+        wrapper.remove();
+        window.wrapper = null;
+        document.querySelector('#hover-focus-sink').focus();
+      `);
+      assert.equal(await run('return fixture.issue_275_hover_tree_alive()'), false,
+        'Disposal must release the tree immediately, including pending timers');
+      await assertCollected(`Disposed HoverCard DOM (windowed=${windowed}, focus=${focusFirst})`);
+    }
+  }
+  console.log('PASS lazy HoverCard mouse/focus interaction, repeated eviction and ordinary scope disposal with exposed GC');
 
   await setup(`
     const wrapper = fixture.issue_275_mount_dialogs();
@@ -153,29 +217,31 @@ try {
   assert.equal(await focus(), 'after');
   console.log('PASS DOM trusted Tab and Shift+Tab use the checked middle radio as one stop');
 
-  await setup(`
-    document.body.innerHTML = '<button id="before">Before</button><canvas id="canvas" style="width:320px;height:120px"></canvas><button id="after">After</button>';
-    await fixture.issue_275_mount_canvas(document.querySelector('canvas'));
-    document.querySelector('#before').focus();
-  `);
-  await tab(); // Enter the canvas on the scroll area.
-  assert.equal(await focus(), 'canvas');
-  const activateRow = async index => {
-    await run("delete document.querySelector('canvas').dataset.activatedRow");
-    await press(' ');
-    assert.equal(await run("return document.querySelector('canvas').dataset.activatedRow"), index);
-  };
-  for (const [reverse, index] of [[false, '0'], [false, '76'], [true, '0'], [false, '76']]) {
-    await tab(reverse);
-    assert.equal(await focus(), 'canvas', `Canvas lost focus before row ${index}`);
-    await activateRow(index);
+  if (process.env.DOM_ONLY !== '1') {
+    await setup(`
+      document.body.innerHTML = '<button id="before">Before</button><canvas id="canvas" style="width:320px;height:120px"></canvas><button id="after">After</button>';
+      await fixture.issue_275_mount_canvas(document.querySelector('canvas'));
+      document.querySelector('#before').focus();
+    `);
+    await tab(); // Enter the canvas on the scroll area.
+    assert.equal(await focus(), 'canvas');
+    const activateRow = async index => {
+      await run("delete document.querySelector('canvas').dataset.activatedRow");
+      await press(' ');
+      assert.equal(await run("return document.querySelector('canvas').dataset.activatedRow"), index);
+    };
+    for (const [reverse, index] of [[false, '0'], [false, '76'], [true, '0'], [false, '76']]) {
+      await tab(reverse);
+      assert.equal(await focus(), 'canvas', `Canvas lost focus before row ${index}`);
+      await activateRow(index);
+    }
+    await tab();
+    assert.equal(await focus(), 'after');
+    await tab(true);
+    assert.equal(await focus(), 'canvas');
+    await activateRow('76');
+    console.log(`PASS rendered WebGPU trusted Tab skips ChildrenHandled rows in both directions and exits only at the boundary (Chromium ${sessionInfo.capabilities.browserVersion})`);
   }
-  await tab();
-  assert.equal(await focus(), 'after');
-  await tab(true);
-  assert.equal(await focus(), 'canvas');
-  await activateRow('76');
-  console.log(`PASS rendered WebGPU trusted Tab skips ChildrenHandled rows in both directions and exits only at the boundary (Chromium ${sessionInfo.capabilities.browserVersion})`);
 } catch (error) {
   if (session) {
     const logs = await session('/log', 'POST', { type: 'browser' });

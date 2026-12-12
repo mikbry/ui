@@ -148,7 +148,7 @@ use std::rc::{Rc, Weak};
 
 use mikui_core::headless::{TextEditState, TextareaEditState};
 use mikui_core::input::Key;
-use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_runtime::{ActionId, AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::components::{word_range_at, ScrollAreaViewport};
 use mikui_wgpu::confirm_dialog::ConfirmDialogController;
@@ -277,6 +277,8 @@ struct CanvasApp {
     /// the first Tab press, threaded into [`WalkOptions::focused_node`]
     /// every rebuild so `render_button` can paint the focus ring.
     focused_node: Option<NodeId>,
+    /// The focused button and physical key awaiting a matching release.
+    key_pressed_button: Option<(NodeId, String)>,
     /// `true` from [`CanvasApp::on_pointer_down`] until the matching
     /// [`CanvasApp::on_pointer_up`]/[`CanvasApp::on_pointer_leave`] (#423
     /// review round 2): a mousedown on a focusable element — this canvas,
@@ -890,19 +892,16 @@ impl CanvasApp {
         let hovered_node = self
             .pointer
             .hovered(&self.hit_tests, self.device_pixel_ratio);
-        // #366: `armed_node` is the pressed-and-awaiting-release counterpart
-        // to `hovered_node` — `render_button` paints an enabled button's
-        // `active_*` fill while either is true. Filtered to an enabled
-        // `Button` the same way the native `WgpuApp::update_armed_node`
-        // filters `PointerState::armed` (not load-bearing here the way it
-        // is natively — there's no `WalkCache` for an unfiltered value to
-        // needlessly flush — but kept identical for the same semantics).
-        let armed_node = self.pointer.armed().filter(|&id| {
-            matches!(
-                self.core.tree().get(id).map(|n| &n.kind),
-                Some(NodeKind::Button(b)) if !b.disabled
-            )
-        });
+        let armed_node = self
+            .pointer
+            .armed()
+            .or_else(|| self.key_pressed_button.as_ref().map(|(node, _)| *node))
+            .filter(|&id| {
+                matches!(
+                    self.core.tree().get(id).map(|n| &n.kind),
+                    Some(NodeKind::Button(b)) if !b.disabled
+                )
+            });
         // #457: computed once, here, rather than inline in the `WalkOptions`
         // literal below — this is the single place that both reads the
         // fresh elapsed time *and* clears `focus_ring_fade_anchor_ms` back
@@ -1489,6 +1488,7 @@ impl CanvasApp {
         if !admit_press(self.drag_pointer_id, &mut self.armed_pointer_id, pointer_id) {
             return;
         }
+        self.key_pressed_button = None;
         self.pointer_press_active = true;
         self.pointer.update_cursor_raw(x, y);
         self.text_field_drag = None;
@@ -1796,6 +1796,9 @@ impl CanvasApp {
     /// as [`CanvasApp::apply_tab_press`] does, must recompute layout
     /// first when this returns `true`.
     fn set_focused_node(&mut self, new_focus: Option<NodeId>) -> bool {
+        if new_focus != self.focused_node {
+            self.key_pressed_button = None;
+        }
         set_focused_node(self.core.tree_mut(), &mut self.focused_node, new_focus)
     }
 
@@ -2374,8 +2377,9 @@ impl CanvasApp {
     /// are handled next, *before* [`apply_focused_text_field_key`] too —
     /// same reason as Escape/Tab: that function's own #329 guard treats
     /// every unassigned Ctrl/Cmd-held key as a no-op, so these three must
-    /// be intercepted here or they'd never reach a handler at all. Every
-    /// other key only has an effect while a `TextField` is focused;
+    /// be intercepted here or they'd never reach a handler at all.
+    /// Enter and Space arm a focused button for release.
+    ///
     /// `event.prevent_default()` fires only when something was actually
     /// applied, so e.g. Tab still moves real DOM focus off the canvas when
     /// [`CanvasApp::apply_tab_press`] finds nothing focusable.
@@ -2477,6 +2481,7 @@ impl CanvasApp {
             // drag-takes-priority rule).
             let was_armed = self.pointer.armed().is_some();
             self.pointer.cancel();
+            let key_press_cancelled = self.key_pressed_button.take().is_some();
             let text_drag_cancelled = self.text_field_drag.take().is_some();
             // #574 follow-up (mirrors the native `WgpuApp`'s own #571
             // follow-up): also clear an in-progress word-/select-all-
@@ -2539,7 +2544,13 @@ impl CanvasApp {
             // backend already gives this component.
             let alert_dialog_closed =
                 close_all_open_alert_dialogs(self.core.tree_mut(), &mut self.focused_node);
-            if blurred || select_closed || drag_cancelled || was_armed || alert_dialog_closed {
+            if blurred
+                || select_closed
+                || drag_cancelled
+                || was_armed
+                || key_press_cancelled
+                || alert_dialog_closed
+            {
                 event.prevent_default();
                 self.rebuild_and_render();
             }
@@ -2581,6 +2592,20 @@ impl CanvasApp {
         }
 
         let ctrl_or_cmd = event.ctrl_key() || event.meta_key();
+        let button_key = button_activation_key(event)
+            .filter(|_| !ctrl_or_cmd && !event.alt_key() && !event.is_composing());
+        if let Some((code, (id, _))) = button_key.and_then(|code| {
+            self.focused_actionable_button()
+                .map(|button| (code, button))
+        }) {
+            event.prevent_default();
+            if !event.repeat() && self.key_pressed_button.is_none() {
+                self.key_pressed_button = Some((id, code));
+                self.rebuild_and_render();
+            }
+            return false;
+        }
+
         if ctrl_or_cmd && self.core.tree().focused_text_field().is_some() {
             match key {
                 Key::Char('c') | Key::Char('C') => {
@@ -2754,15 +2779,25 @@ impl CanvasApp {
         false
     }
 
-    /// DOM `keyup` entry point (review round 2, #385) — `confirm_dialog`
-    /// alone; `CanvasApp`'s own key handling has no release-side logic of
-    /// its own to run here (text entry, Tab, Escape, and the clipboard
-    /// shortcuts in [`Self::on_key_down`] all act on the press). Without
-    /// this, `confirm_dialog` would never see the matching release for an
-    /// Enter/Space activation, which is exactly what
-    /// `ConfirmDialogController::route_keyboard`'s own `activated_keys`
-    /// doc warns a stale `InputRouter::key_ownership` entry would
-    /// otherwise replay wrong on a release that never arrives.
+    fn focused_actionable_button(&self) -> Option<(NodeId, ActionId)> {
+        let id = self.focused_node?;
+        if self
+            .core
+            .tree()
+            .is_hidden_at_viewport(id, self.logical_size.0)
+        {
+            return None;
+        }
+        match &self.core.tree().get(id)?.kind {
+            NodeKind::Button(button) if !button.disabled => {
+                button.on_press.map(|action| (id, action))
+            }
+            _ => None,
+        }
+    }
+
+    /// Close out modal key ownership and activate an ordinary button on
+    /// the matching Enter/Space release if the button still has focus.
     fn on_key_up(&mut self, event: &web_sys::KeyboardEvent) {
         // Review round 13, #385: only redraws when the release actually
         // changed something visible — `is_open()` toggling is the only
@@ -2784,12 +2819,32 @@ impl CanvasApp {
         let dialog_outcome = self
             .confirm_dialog
             .route_keyboard(&event.code(), false, false);
-        if dialog_outcome.routed.is_consumed() {
+        let modal_consumed = dialog_outcome.routed.is_consumed();
+        if modal_consumed {
             event.prevent_default();
         }
         if self.confirm_dialog.is_open() != was_open {
             self.rebuild_and_render();
         }
+        if was_open || modal_consumed {
+            return;
+        }
+        let Some((armed_node, armed_key)) = self.key_pressed_button.as_ref() else {
+            return;
+        };
+        if button_activation_key(event).as_ref() != Some(armed_key) {
+            return;
+        }
+        let armed_node = *armed_node;
+        self.key_pressed_button = None;
+        event.prevent_default();
+        if let Some((_, action)) = self
+            .focused_actionable_button()
+            .filter(|(id, _)| *id == armed_node)
+        {
+            self.fire_action_id(action);
+        }
+        self.rebuild_and_render();
     }
 
     /// DOM `blur` entry point (#372): the canvas itself losing real DOM
@@ -2821,6 +2876,7 @@ impl CanvasApp {
         // Review round 6, #385: same reasoning — whichever pointer (if
         // any) owned the gesture this just cancelled no longer does.
         self.confirm_dialog_pointer_id = None;
+        self.key_pressed_button = None;
         if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node) {
             // #457: no fade to animate into idle chrome on a canvas blur.
             self.focus_ring_fade_anchor_ms = None;
@@ -3225,6 +3281,10 @@ impl CanvasApp {
         let Some(action_id) = action_id else {
             return;
         };
+        self.fire_action_id(action_id);
+    }
+
+    fn fire_action_id(&self, action_id: ActionId) {
         let mut ctx = self.core.tree().actions().fire(action_id);
         let _ = ctx.drain_emitted();
     }
@@ -4377,6 +4437,15 @@ fn key_from_dom_key_string(dom_key: &str) -> Key {
     }
 }
 
+fn button_activation_key(event: &web_sys::KeyboardEvent) -> Option<String> {
+    let key = event.key();
+    if !matches!(key.as_str(), "Enter" | " ") {
+        return None;
+    }
+    let code = event.code();
+    Some(if code.is_empty() { key } else { code })
+}
+
 /// Apply one key press to whichever node `tree.focused_text_field()` names
 /// (#372), mirroring
 /// `mikui_wgpu::app::WgpuApp::apply_focused_text_field_key`'s native
@@ -5400,6 +5469,63 @@ impl CanvasHandle {
         self.inner.borrow().focused_node.is_some()
     }
 
+    /// Test/debug identity of the control reached by keyboard focus.
+    pub fn debug_focused_control(&self) -> String {
+        let app = self.inner.borrow();
+        let Some(node) = app.focused_node.and_then(|id| app.core.tree().get(id)) else {
+            return String::new();
+        };
+        match &node.kind {
+            NodeKind::Button(button) => format!("Button: {}", button.label),
+            NodeKind::TextField(field) if field.invalid => {
+                format!("Invalid TextField: {}", field.placeholder)
+            }
+            NodeKind::TextField(field) => format!("TextField: {}", field.placeholder),
+            NodeKind::ScrollArea(_) => "ScrollArea".into(),
+            NodeKind::Custom { type_name, props } => match type_name.as_str() {
+                "checkbox" if props["indeterminate"].as_bool() == Some(true) => {
+                    "Checkbox: indeterminate".into()
+                }
+                "checkbox" if props["checked"].as_bool() == Some(true) => {
+                    "Checkbox: checked".into()
+                }
+                "checkbox" => "Checkbox: unchecked".into(),
+                "radio_group" => "RadioGroup".into(),
+                "textarea"
+                    if props["value"]
+                        .as_str()
+                        .is_some_and(|value| !value.is_empty()) =>
+                {
+                    "Textarea: filled".into()
+                }
+                "textarea" => "Textarea: empty".into(),
+                "tabs" => "Tabs".into(),
+                "select" => "Select".into(),
+                "disclosure_trigger" | "context_menu_trigger" | "alert_dialog_trigger" => {
+                    let control = match type_name.as_str() {
+                        "disclosure_trigger" => "Disclosure",
+                        "context_menu_trigger" => "Context Menu",
+                        _ => "Alert Dialog",
+                    };
+                    format!("{control}: {}", props["label"].as_str().unwrap_or_default())
+                }
+                _ => String::new(),
+            },
+            _ => String::new(),
+        }
+    }
+
+    /// Test/debug layout center of the focused control in canvas CSS pixels.
+    pub fn debug_focused_control_center(&self) -> Option<[f32; 2]> {
+        let app = self.inner.borrow();
+        let id = app.focused_node?;
+        let rect = app.layouts.iter().find(|layout| layout.node == id)?.rect;
+        Some([
+            rect.origin.x + rect.size.width / 2.0,
+            rect.origin.y + rect.size.height / 2.0,
+        ])
+    }
+
     /// Smoke-test snapshot of the first hit-testable context menu trigger.
     pub fn debug_context_menu(&self) -> String {
         let app = self.inner.borrow();
@@ -5472,6 +5598,7 @@ impl CanvasHandle {
         let canvas = {
             let mut app = self.inner.borrow_mut();
             let viewport = app.visible_viewport();
+            app.key_pressed_button = None;
             app.confirm_dialog.open(message, viewport);
             app.rebuild_and_render();
             app.canvas.clone()
@@ -5709,6 +5836,7 @@ pub async fn mount(
         scroll_viewports: HashMap::new(),
         layouts: Vec::new(),
         focused_node: None,
+        key_pressed_button: None,
         pointer_press_active: false,
         text_field_drag: None,
         last_text_field_press: None,
@@ -9298,7 +9426,8 @@ mod tests {
     fn scroll_areas_into_view_scrolls_an_off_screen_target_fully_into_the_viewport() {
         let (core, button_id) = scroll_area_with_offscreen_button();
         let output = walk_output_for(&core, &HashMap::new());
-        let scroll_id = scroll_areas_from(&core, &output.layouts)[0].0;
+        let scroll_areas = scroll_areas_from(&core, &output.layouts);
+        let (scroll_id, _) = scroll_areas[0];
         let viewport = output.scroll_viewports[&scroll_id].rect;
         let target_rect = output
             .layouts
@@ -9999,9 +10128,9 @@ mod tests {
     fn tab_in_forward_scrolls_the_first_off_screen_entry_into_view() {
         let (core, button_id) = scroll_area_with_offscreen_button();
         let output = walk_output_for(&core, &HashMap::new());
-        let scroll_id = scroll_areas_from(&core, &output.layouts)[0].0;
+        let scroll_areas = scroll_areas_from(&core, &output.layouts);
+        let (scroll_id, _) = scroll_areas[0];
         let viewport = output.scroll_viewports[&scroll_id].rect;
-        let scroll_areas = [(scroll_id, viewport)];
 
         let order = focus_order(core.tree(), &output.layouts);
         let entry = tab_in_entry(&order, false).expect("fixture has focusable entries");
@@ -10039,7 +10168,6 @@ mod tests {
             .expect("fixture has a second focusable entry");
         assert_eq!(entry, button_id, "the button is the second Tab stop");
 
-        let areas = ancestor_scroll_areas(core.tree(), &scroll_areas, entry);
         let target_rect = output
             .layouts
             .iter()
@@ -10049,7 +10177,7 @@ mod tests {
 
         let mut scroll_offsets = HashMap::new();
         let changed = scroll_areas_into_view(
-            &areas,
+            &[(scroll_id, viewport)],
             target_rect,
             &mut scroll_offsets,
             &output.scroll_content_lens,
@@ -10087,15 +10215,14 @@ mod tests {
     fn tab_in_backward_scrolls_the_last_off_screen_entry_into_view() {
         let (core, button_id) = scroll_area_with_offscreen_button();
         let output = walk_output_for(&core, &HashMap::new());
-        let scroll_id = scroll_areas_from(&core, &output.layouts)[0].0;
+        let scroll_areas = scroll_areas_from(&core, &output.layouts);
+        let (scroll_id, _) = scroll_areas[0];
         let viewport = output.scroll_viewports[&scroll_id].rect;
-        let scroll_areas = [(scroll_id, viewport)];
 
         let order = focus_order(core.tree(), &output.layouts);
         let entry = tab_in_entry(&order, true).expect("fixture has one focusable entry");
         assert_eq!(entry, button_id, "the lone entry is the off-screen button");
 
-        let areas = ancestor_scroll_areas(core.tree(), &scroll_areas, entry);
         let target_rect = output
             .layouts
             .iter()
@@ -10105,7 +10232,7 @@ mod tests {
 
         let mut scroll_offsets = HashMap::new();
         let changed = scroll_areas_into_view(
-            &areas,
+            &[(scroll_id, viewport)],
             target_rect,
             &mut scroll_offsets,
             &output.scroll_content_lens,
