@@ -124,7 +124,7 @@ pub trait LowerToTree: Component {
     ) -> Result<NodeId, ClassParseError>;
 }
 
-type LowerFn = Box<
+type LowerFn = std::rc::Rc<
     dyn Fn(
         &mut dyn Component,
         &mut AppTree,
@@ -136,6 +136,7 @@ type LowerFn = Box<
 /// Registry of [`LowerToTree`] handlers keyed by [`TypeId`]. Mirrors the
 /// `WebRendererRegistry` extension pattern at the lowering boundary so the
 /// same shape works for every binding.
+#[derive(Clone)]
 pub struct LoweringRegistry {
     handlers: HashMap<TypeId, LowerFn>,
 }
@@ -179,7 +180,7 @@ impl LoweringRegistry {
     pub fn register<T: LowerToTree + 'static>(&mut self) -> &mut Self {
         self.handlers.insert(
             TypeId::of::<T>(),
-            Box::new(|comp, tree, parent, registry| {
+            std::rc::Rc::new(|comp, tree, parent, registry| {
                 // Same downcast pattern `mikui-web`'s `WebRendererRegistry`
                 // uses: cast `&mut dyn Component` to `&mut dyn Any` (works
                 // because `Component: Any`) and then downcast to the

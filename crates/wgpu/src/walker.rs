@@ -1482,7 +1482,8 @@ pub fn walk_app_tree(
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
 ) -> Result<WalkOutput, MikuiError> {
-    walk_app_tree_inner(tree, registry, options, None).map(|(output, _stats)| output)
+    walk_app_tree_inner(WalkTree::Read(tree), registry, options, None)
+        .map(|(output, _stats)| output)
 }
 
 /// Incremental sibling of [`walk_app_tree`] (#229): same output, but a
@@ -1509,7 +1510,22 @@ pub fn walk_app_tree_cached(
     options: &WalkOptions<'_>,
     cache: &mut WalkCache,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
-    walk_app_tree_inner(tree, registry, options, Some(cache))
+    walk_app_tree_inner(WalkTree::Read(tree), registry, options, Some(cache))
+}
+
+/// Walk and reconcile lazy collections against the current scroll viewports.
+pub fn walk_app_tree_windowed(
+    tree: &mut AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    cache: Option<&mut WalkCache>,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_inner(WalkTree::Write(tree), registry, options, cache)
+}
+
+enum WalkTree<'a> {
+    Read(&'a AppTree),
+    Write(&'a mut AppTree),
 }
 
 /// Apply each live `ScrollArea`'s scroll offset (#328) to its descendants'
@@ -1618,12 +1634,27 @@ fn apply_scroll_offsets(
         // report that 64px as the whole content length and conclude
         // there's nothing to scroll to, even though real content extends
         // further. Walk the whole subtree instead.
-        let descendant_ids = subtree_node_ids(tree, scroll_id);
-        let content_len = descendant_ids
-            .iter()
-            .filter_map(|&id| node_rect(layout, id))
-            .map(|descendant_rect| descendant_rect.height_end() - viewport_top)
-            .fold(viewport_height, f32::max);
+        let descendant_ids = subtree_node_ids(tree, scroll_id, false);
+        let content_len =
+            if let Some(extent) = mikui_layout::windowed_content_height(tree, scroll_id) {
+                extent.max(viewport_height)
+            } else {
+                // A nested collection's rows live in its own scroll space.
+                let extent_ids = if tree.has_windowed_rows() {
+                    subtree_node_ids(tree, scroll_id, true)
+                } else {
+                    Vec::new()
+                };
+                let ids = if tree.has_windowed_rows() {
+                    &extent_ids
+                } else {
+                    &descendant_ids
+                };
+                ids.iter()
+                    .filter_map(|&id| node_rect(layout, id))
+                    .map(|rect| rect.height_end() - viewport_top)
+                    .fold(viewport_height, f32::max)
+            };
         content_lens.insert(scroll_id, content_len);
         let max_offset = (content_len - viewport_height).max(0.0);
         let clamped = raw_offset.clamp(0.0, max_offset);
@@ -1714,11 +1745,14 @@ fn has_scroll_area_ancestor(tree: &AppTree, id: NodeId) -> bool {
 
 /// Every id in `id`'s subtree, not including `id` itself — used to shift
 /// a whole scrolled region's rects in one pass (#328).
-fn subtree_node_ids(tree: &AppTree, id: NodeId) -> Vec<NodeId> {
+fn subtree_node_ids(tree: &AppTree, id: NodeId, stop_at_windows: bool) -> Vec<NodeId> {
     let mut out = Vec::new();
     let mut stack: Vec<NodeId> = tree.get(id).map(|n| n.children.clone()).unwrap_or_default();
     while let Some(next_id) = stack.pop() {
         out.push(next_id);
+        if stop_at_windows && tree.windowed_rows(next_id).is_some() {
+            continue;
+        }
         if let Some(node) = tree.get(next_id) {
             stack.extend(node.children.iter().copied());
         }
@@ -1727,16 +1761,11 @@ fn subtree_node_ids(tree: &AppTree, id: NodeId) -> Vec<NodeId> {
 }
 
 fn walk_app_tree_inner(
-    tree: &AppTree,
+    source: WalkTree<'_>,
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
     mut cache: Option<&mut WalkCache>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
-    if let Some(cache) = cache.as_deref_mut() {
-        cache.invalidate_if_stale(tree.epoch(), options.viewport, options.theme);
-        cache.prune_removed(tree);
-    }
-
     let mut scene = Scene::new(options.viewport);
     let mut hit_tests: Vec<HitTestEntry> = Vec::new();
     let mut layouts: Vec<NodeLayout> = Vec::new();
@@ -1754,14 +1783,29 @@ fn walk_app_tree_inner(
         slug_font_id_medium: options.slug_font_id_medium,
         viewport_width: options.viewport.width,
     };
-    let mut layout_result = mikui_layout::compute_layout(
-        tree,
-        mikui_layout::Size::new(options.viewport.width, options.viewport.height),
-        &RegisteredLayoutMeasure {
-            leaf: measure,
-            registry,
-        },
-    );
+    let viewport = mikui_layout::Size::new(options.viewport.width, options.viewport.height);
+    let measure = RegisteredLayoutMeasure {
+        leaf: measure,
+        registry,
+    };
+    let (tree, mut layout_result) = match source {
+        WalkTree::Read(tree) => (tree, mikui_layout::compute_layout(tree, viewport, &measure)),
+        WalkTree::Write(tree) => {
+            let layout = mikui_layout::compute_windowed_layout(
+                tree,
+                viewport,
+                &measure,
+                options.scroll_offsets,
+            )
+            .map_err(|error| MikuiError::Rendering(error.to_string()))?;
+            (&*tree, layout)
+        }
+    };
+    if let Some(cache) = cache.as_deref_mut() {
+        cache.invalidate_if_stale(tree.epoch(), options.viewport, options.theme);
+        cache.prune_removed(tree);
+    }
+
     let (clamped_scroll_offsets, scroll_content_lens, scroll_viewports) = apply_scroll_offsets(
         tree,
         &mut layout_result,
@@ -4367,6 +4411,78 @@ mod tests {
             blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
+    }
+
+    #[test]
+    fn issue_275_wgpu_uses_full_extent_and_paints_the_scrolled_window() {
+        use std::{cell::Cell, num::NonZeroU32, rc::Rc};
+
+        let built = Rc::new(Cell::new(0));
+        let counter = Rc::clone(&built);
+        let mut core = CoreMikui::new().child(
+            ScrollArea::windowed(10_000, NonZeroU32::new(24).unwrap(), move |index| {
+                counter.set(counter.get() + 1);
+                CoreText::new(format!("Row {index}"))
+            })
+            .class("w-80 h-24 p-1"),
+        );
+        let tree = core.tree_mut();
+        let area = tree.get(tree.root()).unwrap().children[0];
+        let theme = WgpuTheme::default();
+        let text = BitmapTextSystem::new();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut cache = WalkCache::new();
+        let mut walk = |tree: &mut AppTree, offset| {
+            let offsets = HashMap::from([(area, offset)]);
+            let options = WalkOptions {
+                viewport: Size::new(320.0, 120.0),
+                theme,
+                text_system: &text,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &offsets,
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
+            };
+            walk_app_tree_windowed(tree, &registry, &options, Some(&mut cache))
+                .unwrap()
+                .0
+        };
+
+        let top = walk(tree, 0.0);
+        let first = built.get();
+        let bottom = walk(tree, f32::MAX);
+        let mounted = tree.mounted_windowed_rows(area);
+        assert!(first <= 7 && mounted.len() <= 7);
+        assert_eq!(built.get(), first + mounted.len());
+        assert_eq!(top.scroll_content_lens[&area], 240_008.0);
+        assert_eq!(bottom.scroll_content_lens[&area], 240_008.0);
+        let viewport = bottom.scroll_viewports[&area].rect;
+        assert_eq!(
+            bottom.scroll_offsets[&area],
+            240_008.0 - viewport.size.height
+        );
+        let (index, row) = mounted.last().copied().unwrap();
+        assert_eq!(index, 9_999);
+        let row_rect = bottom
+            .layouts
+            .iter()
+            .find(|layout| layout.node == row)
+            .unwrap()
+            .rect;
+        assert_eq!(row_rect.height_end(), viewport.height_end() - 4.0);
+        assert!(text_primitives(&bottom.scene).len() <= 7);
+        assert!(!text_primitives(&bottom.scene).is_empty());
+        println!(
+            "#275 wgpu count=10000 extent=240008 first_window={first} end_window={}",
+            mounted.len()
+        );
     }
 
     fn text_primitives(scene: &Scene) -> Vec<&PrimitiveText> {

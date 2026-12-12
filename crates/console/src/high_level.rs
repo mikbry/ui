@@ -651,7 +651,7 @@ impl Mikui {
         let selected_area = previously_selected.and_then(Selectable::scroll_area);
 
         let (layout, selectables, stats) = build_layout_for_height(
-            self.core.tree(),
+            self.core.tree_mut(),
             self.app.scroll_pages(),
             height,
             width as usize,
@@ -1074,7 +1074,7 @@ fn scroll_window_lines(height: u16, non_scroll_lines: usize, scroll_area_count: 
 /// heading (or any other sibling content) above a `ScrollArea` silently
 /// stole rows a fixed-size page assumed it had, overflowing the terminal.
 fn build_layout_for_height(
-    tree: &mikui_runtime::AppTree,
+    tree: &mut mikui_runtime::AppTree,
     // One entry per top-level `ScrollArea`, keyed by that area's own
     // `NodeId` (#345 review follow-up — an ordinal-indexed predecessor
     // drifted onto the wrong area whenever a sibling was added or
@@ -1110,7 +1110,7 @@ fn build_layout_for_height(
     );
     let non_scroll_lines = probe_layout
         .len()
-        .saturating_sub(probe_stats.total_scroll_content_lines)
+        .saturating_sub(probe_stats.rendered_scroll_content_lines)
         .saturating_sub(probe_stats.scroll_area_count);
     let page_lines = scroll_window_lines(height, non_scroll_lines, probe_stats.scroll_area_count);
 
@@ -1121,6 +1121,14 @@ fn build_layout_for_height(
         page_lines,
         pages: scroll_pages,
     };
+    for &(area, _) in &probe_stats.total_pages_per_area {
+        if let Some(spec) = tree.windowed_rows(area) {
+            let (range, _, _) = spec.page(scroll.page_for(area), page_lines);
+            if let Err(error) = tree.sync_windowed_rows(area, range) {
+                eprintln!("mikui-console: could not build collection rows: {error}");
+            }
+        }
+    }
     let stats = walk_tree_with_width(tree, &mut layout, &mut selectables, scroll, table_width);
     (layout, selectables, stats)
 }
@@ -3385,6 +3393,52 @@ mod tests {
         );
     }
 
+    #[test]
+    fn issue_275_console_pages_a_large_collection_without_building_the_probe_rows() {
+        use mikui_core::components::ScrollArea;
+        use std::{cell::Cell, num::NonZeroU32, rc::Rc};
+
+        let built = Rc::new(Cell::new(0));
+        let counter = Rc::clone(&built);
+        let mut core = mikui_core::components::Mikui::new()
+            .child(Text::new("Heading"))
+            .child(ScrollArea::windowed(
+                10_003,
+                NonZeroU32::new(32).unwrap(),
+                move |index| {
+                    counter.set(counter.get() + 1);
+                    Text::new(format!("Row {index}"))
+                },
+            ));
+        let tree = core.tree_mut();
+        let area = tree.get(tree.root()).unwrap().children[1];
+        let (first, _, stats) = build_layout_for_height(tree, &[], 24, 80);
+        let mounted = tree.mounted_windowed_rows(area).len();
+        let pages = 10_003_usize.div_ceil(mounted);
+        assert!(mounted < 24);
+        assert_eq!(built.get(), mounted);
+        assert!(first.contains(&Line::Body("Row 0".into())));
+        assert_eq!(stats.total_scroll_content_lines, 10_003);
+        assert_eq!(stats.total_pages_per_area, [(area, pages)]);
+
+        let (last, _, stats) = build_layout_for_height(tree, &[(area, usize::MAX)], 24, 80);
+        let tail = tree.mounted_windowed_rows(area).len();
+        assert_eq!(built.get(), mounted + tail);
+        assert!(last.contains(&Line::Body("Row 10002".into())));
+        assert_eq!(
+            last.last(),
+            Some(&Line::ScrollIndicator {
+                page: pages,
+                total_pages: pages,
+                area
+            })
+        );
+        assert_eq!(stats.total_pages_per_area, [(area, pages)]);
+        println!(
+            "#275 console count=10003 first_page={mounted} last_page={tail} total_pages={pages}"
+        );
+    }
+
     /// Round-2 review regression: `scroll_window_lines` used to compute a
     /// `ScrollArea`'s page size from the terminal's row count minus a flat
     /// margin alone, with no awareness of how many rows this frame's OTHER
@@ -3400,7 +3454,7 @@ mod tests {
         for i in 0..25 {
             area = area.child(CoreButton::new(format!("Row {i}")));
         }
-        let app = Mikui::new().expect("init mikui-console").child(
+        let mut app = Mikui::new().expect("init mikui-console").child(
             View::new()
                 .child(Text::new("Heading").variant(TextVariant::Heading1))
                 .child(area),
@@ -3408,7 +3462,7 @@ mod tests {
 
         let height: u16 = 24;
         let (layout, _selectables, _stats) =
-            build_layout_for_height(app.core.tree(), &[], height, 80);
+            build_layout_for_height(app.core.tree_mut(), &[], height, 80);
 
         // `render()` starts printing content at row 2 (the top margin);
         // every `Line` after that takes exactly one row (none of

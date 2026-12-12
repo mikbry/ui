@@ -154,8 +154,8 @@ use mikui_wgpu::components::{word_range_at, ScrollAreaViewport};
 use mikui_wgpu::confirm_dialog::ConfirmDialogController;
 use mikui_wgpu::{
     clamped_physical_size, dispatch_custom_click, growth_target, rect_contains,
-    text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit, walk_app_tree, ClickHit,
-    EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor,
+    text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit, walk_app_tree_windowed,
+    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor,
     PointerState, Rect, Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme,
     WheelDelta,
 };
@@ -958,15 +958,16 @@ impl CanvasApp {
             // is_srgb()`, below) — not a hardcoded assumption.
             blend_space: self.renderer.color_space().into(),
         };
-        let output = match walk_app_tree(self.core.tree(), &self.registry, &options) {
-            Ok(output) => output,
-            Err(err) => {
-                web_sys::console::error_1(
-                    &format!("mikui-web canvas: walk_app_tree: {err}").into(),
-                );
-                return;
-            }
-        };
+        let output =
+            match walk_app_tree_windowed(self.core.tree_mut(), &self.registry, &options, None) {
+                Ok((output, _)) => output,
+                Err(err) => {
+                    web_sys::console::error_1(
+                        &format!("mikui-web canvas: walk_app_tree: {err}").into(),
+                    );
+                    return;
+                }
+            };
         self.hit_tests = output.hit_tests;
         // #445 follow-up (codex review): must run against *this* walk's
         // fresh `hit_tests`, not the previous frame's — unlike the native
@@ -8000,7 +8001,7 @@ mod tests {
 
     // ---- #391: canvas Tab-focus traversal ----
 
-    /// Real [`walk_app_tree`] output for `core`'s current tree — the same
+    /// Real [`mikui_wgpu::walk_app_tree`] output for `core`'s current tree — the same
     /// `layouts` source [`focus_order`] reads natively via `CanvasApp`,
     /// built here with no `CanvasApp`/GPU device at all (`walk_app_tree`
     /// itself is pure tree-walking, independent of the wgpu device/surface
@@ -8024,7 +8025,7 @@ mod tests {
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
         };
-        walk_app_tree(core.tree(), &registry, &options)
+        mikui_wgpu::walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/Button/TextField tree must always walk")
             .layouts
     }
@@ -8568,7 +8569,7 @@ mod tests {
 
     // ---- #416: scroll-into-view on Tab ----
 
-    /// Real [`walk_app_tree`] output for `core`'s current tree, same
+    /// Real [`mikui_wgpu::walk_app_tree`] output for `core`'s current tree, same
     /// pure-walk construction as [`layouts_for`] above but keeping the
     /// full [`mikui_wgpu::WalkOutput`] rather than just `layouts` —
     /// [`scroll_areas_into_view`]'s own tests need `scroll_content_lens`
@@ -8616,7 +8617,7 @@ mod tests {
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
         };
-        walk_app_tree(core.tree(), &registry, &options)
+        mikui_wgpu::walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/ScrollArea/Button tree must always walk")
     }
 
@@ -8763,7 +8764,7 @@ mod tests {
     /// test's own exact fixture (two `Select`s in a 128px `ScrollArea`),
     /// but at the level this module's test suite can actually drive
     /// without a `CanvasApp`/GPU device (see this module's own repeated
-    /// doc note on that limitation): a real [`walk_app_tree`] pass
+    /// doc note on that limitation): a real [`mikui_wgpu::walk_app_tree`] pass
     /// (`walk_output_for`, no GPU involved) stands in for
     /// `CanvasApp::rebuild_and_render`'s own layout half. Proves the
     /// *stale* (pre-close) layout [`CanvasApp::apply_tab_press`] used to
@@ -8898,7 +8899,7 @@ mod tests {
     /// `arrow_down_scrolls_the_newly_highlighted_select_option_row_into_view`
     /// test's own exact fixture and numbers, at the level this module's
     /// test suite can actually drive without a `CanvasApp`/GPU device: a
-    /// real [`walk_app_tree`] pass (`walk_output_for`) for the select's
+    /// real [`mikui_wgpu::walk_app_tree`] pass (`walk_output_for`) for the select's
     /// own rect, [`open_select_highlighted_index`] for its highlighted
     /// index, [`select_highlighted_option_rect`] for the row's own rect,
     /// then [`scroll_areas_into_view`] -- together the exact same

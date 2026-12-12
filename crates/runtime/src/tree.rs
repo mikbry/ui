@@ -443,6 +443,8 @@ pub struct ButtonProps {
 /// an [`ActionId`] that resolves through [`AppTree::actions`] /
 /// [`AppTree::actions_mut`].
 pub struct AppTree {
+    pub(crate) collections: std::collections::HashMap<NodeId, crate::windowed::Collection>,
+    pub(crate) row_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
     nodes: Vec<Slot>,
     free: Vec<u32>,
     root: NodeId,
@@ -489,6 +491,8 @@ impl AppTree {
     /// Create an empty tree with a synthetic [`NodeKind::Root`].
     pub fn new() -> Self {
         let mut tree = Self {
+            collections: Default::default(),
+            row_actions: Default::default(),
             nodes: Vec::new(),
             free: Vec::new(),
             root: NodeId::from_raw(0, 0),
@@ -563,7 +567,7 @@ impl AppTree {
     /// `mark_dirty` call sites this replaces, but — deliberately — does
     /// **not** bump `epoch`: that stays reserved for mutations `touch`
     /// never sees (see [`AppTree::mark_dirty`]).
-    fn touch(&mut self, id: NodeId) {
+    pub(crate) fn touch(&mut self, id: NodeId) {
         self.next_revision += 1;
         let revision = self.next_revision;
         if let Some(slot) = self.nodes.get_mut(id.index() as usize) {
@@ -1486,6 +1490,7 @@ impl AppTree {
         let node = self.get(id)?;
         let parent = node.parent?;
         let removed = self.free_subtree(id);
+        self.remove_windowed_row(parent, id);
         if let Some(parent_node) = self.get_mut(parent) {
             parent_node.children.retain(|child| *child != id);
         }
@@ -1501,6 +1506,12 @@ impl AppTree {
     /// be wasted work.
     fn free_subtree(&mut self, id: NodeId) -> Option<Node> {
         let node = self.get(id)?.clone();
+        self.collections.remove(&id);
+        if let Some(actions) = self.row_actions.remove(&id) {
+            for action in actions {
+                self.actions.remove(action);
+            }
+        }
         for child in node.children.clone() {
             self.free_subtree(child);
         }

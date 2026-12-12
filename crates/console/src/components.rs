@@ -798,7 +798,7 @@ impl ScrollWindow<'_> {
     /// entry for it if present, `page` otherwise. See this struct's own
     /// doc for why that fallback keeps every single-area (or no-area) call
     /// site working unchanged.
-    fn page_for(&self, area_id: NodeId) -> usize {
+    pub(crate) fn page_for(&self, area_id: NodeId) -> usize {
         self.pages
             .iter()
             .find(|(id, _)| *id == area_id)
@@ -824,12 +824,10 @@ pub struct ScrollStats {
     pub scroll_area_count: usize,
     /// Sum, across every top-level `ScrollArea`, of its own *unwindowed*
     /// flattened content line count — i.e. how many lines its content
-    /// would take with no pagination applied at all. Lets a caller work
-    /// out how many of this frame's lines sit *outside* any `ScrollArea`
-    /// (a heading above it, a footer below) by subtracting this (plus
-    /// `scroll_area_count`, one `Line::ScrollIndicator` per area) from the
-    /// walked layout's own length.
+    /// would take with no pagination applied at all.
     pub total_scroll_content_lines: usize,
+    /// Number of scroll content lines emitted, excluding page indicators.
+    pub rendered_scroll_content_lines: usize,
     /// Each top-level `ScrollArea`'s own id and `total_pages`, in
     /// tree-walk order — lets a caller clamp every area's
     /// independently-tracked page against its own real content via
@@ -851,10 +849,18 @@ pub struct ScrollStats {
 }
 
 impl ScrollStats {
-    fn record_scroll_area(&mut self, area_id: NodeId, total_pages: usize, total_lines: usize) {
+    fn record_scroll_area(
+        &mut self,
+        area_id: NodeId,
+        total_pages: usize,
+        total_lines: usize,
+        rendered_lines: usize,
+    ) {
         self.max_total_pages = self.max_total_pages.max(total_pages);
         self.scroll_area_count += 1;
-        self.total_scroll_content_lines += total_lines;
+        self.total_scroll_content_lines =
+            self.total_scroll_content_lines.saturating_add(total_lines);
+        self.rendered_scroll_content_lines += rendered_lines;
         self.total_pages_per_area.push((area_id, total_pages));
     }
 }
@@ -1033,6 +1039,55 @@ fn walk_children(
             // parity" bar `Image`'s `[image WxH]` stub clears. Only while
             // `scroll` is still `Some` (#337 round 2) — see this
             // function's own doc.
+            NodeKind::ScrollArea(_) if tree.windowed_rows(*child_id).is_some() => {
+                let Some(window) = scroll else { continue };
+                let spec = tree.windowed_rows(*child_id).expect("windowed area");
+                let (range, page, total_pages) =
+                    spec.page(window.page_for(*child_id), window.page_lines);
+                let probe = window.page_lines == usize::MAX;
+                let start = layout.len();
+                if !probe {
+                    for &(_, row) in tree
+                        .mounted_windowed_rows(*child_id)
+                        .iter()
+                        .filter(|(index, _)| range.contains(index))
+                    {
+                        let line_start = layout.len();
+                        let selectable_start = selectables.len();
+                        walk_children(
+                            tree,
+                            &[row],
+                            layout,
+                            selectables,
+                            None,
+                            Some(*child_id),
+                            stats,
+                            opacity,
+                        );
+                        // Ordinary text emits a trailing paragraph spacer.
+                        if layout.len() == line_start + 2
+                            && matches!(layout.last(), Some(Line::Spacer))
+                        {
+                            layout.pop();
+                        }
+                        if layout.len() != line_start + 1 {
+                            // Each logical item owns exactly one console line.
+                            layout.truncate(line_start);
+                            selectables.truncate(selectable_start);
+                            layout.push(Line::Spacer);
+                        }
+                    }
+                }
+                stats.record_scroll_area(*child_id, total_pages, spec.count, layout.len() - start);
+                layout.push(dim_if_transparent(
+                    Line::ScrollIndicator {
+                        page: page + 1,
+                        total_pages,
+                        area: *child_id,
+                    },
+                    opacity,
+                ));
+            }
             NodeKind::ScrollArea(_) => match scroll {
                 Some(window) => {
                     push_scroll_area_lines(
@@ -1413,11 +1468,11 @@ fn push_scroll_area_lines(
     let page_lines = scroll.page_lines.max(1);
     let total_lines = content.len();
     let total_pages = total_lines.div_ceil(page_lines).max(1);
-    stats.record_scroll_area(area_id, total_pages, total_lines);
 
     let page = scroll.page_for(area_id).min(total_pages - 1);
     let start = page * page_lines;
-    let end = (start + page_lines).min(total_lines);
+    let end = start.saturating_add(page_lines).min(total_lines);
+    stats.record_scroll_area(area_id, total_pages, total_lines, end - start);
 
     // #581: unlike every other `Line`-to-`Selectable` pairing here, a
     // `Textarea`'s `rows` lines all share one local index (see

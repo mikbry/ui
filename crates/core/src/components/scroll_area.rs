@@ -1,6 +1,10 @@
-use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass};
+use std::num::NonZeroU32;
+
+use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass, WindowedRows};
 
 use super::{Component, LowerToTree, LoweringRegistry};
+
+type RowBuilder = Box<dyn Fn(usize) -> Box<dyn Component>>;
 
 /// Cross-platform `ScrollArea` container — a [`super::View`]-shaped flex
 /// container whose children always lay out at their own natural height
@@ -14,6 +18,7 @@ use super::{Component, LowerToTree, LoweringRegistry};
 pub struct ScrollArea {
     class: String,
     children: Vec<Box<dyn Component>>,
+    windowed: Option<(WindowedRows, RowBuilder)>,
 }
 
 impl ScrollArea {
@@ -21,6 +26,7 @@ impl ScrollArea {
         Self {
             class: String::new(),
             children: Vec::new(),
+            windowed: None,
         }
     }
 
@@ -30,8 +36,30 @@ impl ScrollArea {
     }
 
     pub fn child(mut self, child: impl Component + 'static) -> Self {
+        assert!(
+            self.windowed.is_none(),
+            "windowed ScrollArea owns its children"
+        );
         self.children.push(Box::new(child));
         self
+    }
+
+    /// Build a vertical, fixed-height collection lazily. Use a bounded
+    /// viewport (for example `h-48`) and give each row content that fits
+    /// its slot. Each item occupies one terminal line in the console.
+    /// The row index is its stable key while it stays mounted.
+    pub fn windowed<C: Component + 'static>(
+        count: usize,
+        row_height: NonZeroU32,
+        row: impl Fn(usize) -> C + 'static,
+    ) -> Self {
+        Self {
+            windowed: Some((
+                WindowedRows { count, row_height },
+                Box::new(move |index| Box::new(row(index))),
+            )),
+            ..Self::new()
+        }
     }
 
     pub fn class_name(&self) -> &str {
@@ -63,6 +91,12 @@ impl LowerToTree for ScrollArea {
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let id = tree.push_scroll_area_unchecked(parent, style);
+        if let Some((spec, build)) = self.windowed.take() {
+            let registry = registry.clone();
+            tree.install_windowed_rows(id, spec, move |tree, row, index| {
+                registry.lower_boxed(build(index), tree, row).map(|_| ())
+            });
+        }
         for child in children {
             registry.lower_boxed(child, tree, id)?;
         }

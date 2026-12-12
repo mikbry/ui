@@ -43,7 +43,7 @@ use crate::pointer::{left_button_state, PointerCursor, PointerState};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render::{RenderOutcome, Renderer};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::walker::{walk_app_tree_cached, HitTestEntry, NodeLayout, WalkCache, WalkOptions};
+use crate::walker::{walk_app_tree_windowed, HitTestEntry, NodeLayout, WalkCache, WalkOptions};
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_core::headless::{Button as HeadlessButton, KeyboardInteractable};
 #[cfg(not(target_arch = "wasm32"))]
@@ -1549,12 +1549,12 @@ impl WgpuApp {
                 blend_space: BlendSpace::Linear,
             };
             let (output, scroll_areas) = {
-                let core_ref = core.borrow();
-                let (out, _stats) = match walk_app_tree_cached(
-                    core_ref.tree(),
+                let mut core_ref = core.borrow_mut();
+                let (out, _stats) = match walk_app_tree_windowed(
+                    core_ref.tree_mut(),
                     registry,
                     &options,
-                    &mut self.walk_cache,
+                    Some(&mut self.walk_cache),
                 ) {
                     Ok(pair) => pair,
                     Err(err) => {
