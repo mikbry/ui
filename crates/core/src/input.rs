@@ -251,9 +251,83 @@ mod tests {
             MenuList::builder().build(),
             MenuList::builder().item_disabled("disabled").build(),
         ] {
-            for intent in [NavigationIntent::Next, NavigationIntent::Activate] {
+            for intent in [
+                NavigationIntent::Next,
+                NavigationIntent::Previous,
+                NavigationIntent::Activate,
+                NavigationIntent::Back,
+            ] {
                 assert_eq!(unavailable.navigate(intent), Routed::Ignored);
             }
+        }
+    }
+
+    #[test]
+    fn navigation_intents_ignore_an_all_disabled_menu_with_explicit_selection() {
+        use crate::headless::MenuList;
+        use std::{cell::Cell, rc::Rc};
+
+        let activated = Rc::new(Cell::new(None));
+        let output = activated.clone();
+        let mut menu = MenuList::builder()
+            .item_disabled("resume")
+            .item_disabled("load")
+            .on_select(move |index| output.set(Some(index)))
+            .build();
+        menu.select_index(0);
+        assert_eq!(menu.selected_index(), Some(0));
+
+        for intent in [
+            NavigationIntent::Activate,
+            NavigationIntent::Next,
+            NavigationIntent::Previous,
+            NavigationIntent::Back,
+        ] {
+            let routed = menu.navigate(intent);
+            assert!(routed.is_ignored(), "host fallback blocked for {intent:?}");
+            assert_eq!(menu.selected_index(), Some(0));
+            assert_eq!(activated.get(), None);
+        }
+    }
+
+    #[test]
+    fn navigation_intents_recover_from_a_disabled_selection_in_a_mixed_menu() {
+        use crate::headless::MenuList;
+        use std::{cell::Cell, rc::Rc};
+
+        for (start, intent, target) in [
+            (0, NavigationIntent::Next, 1),
+            (0, NavigationIntent::Previous, 3),
+            (2, NavigationIntent::Next, 3),
+            (2, NavigationIntent::Previous, 1),
+            (4, NavigationIntent::Next, 1),
+            (4, NavigationIntent::Previous, 3),
+        ] {
+            let activated = Rc::new(Cell::new(None));
+            let output = activated.clone();
+            let mut menu = MenuList::builder()
+                .item_disabled("leading disabled")
+                .item("first")
+                .item_disabled("middle disabled")
+                .item("last")
+                .item_disabled("trailing disabled")
+                .on_select(move |index| output.set(Some(index)))
+                .build();
+
+            // Explicit selection remains supported, including disabled rows.
+            menu.select_index(start);
+            assert_eq!(menu.navigate(NavigationIntent::Activate), Routed::Ignored);
+            assert_eq!(menu.navigate(NavigationIntent::Back), Routed::Ignored);
+            assert_eq!(menu.selected_index(), Some(start));
+            assert_eq!(activated.get(), None);
+
+            assert_eq!(menu.navigate(intent), Routed::Consumed);
+            assert_eq!(menu.selected_index(), Some(target));
+            assert_eq!(activated.get(), None);
+            assert_eq!(menu.navigate(NavigationIntent::Activate), Routed::Consumed);
+            assert_eq!(activated.get(), Some(target));
+            assert_eq!(menu.navigate(NavigationIntent::Back), Routed::Ignored);
+            assert_eq!(menu.selected_index(), Some(target));
         }
     }
 
