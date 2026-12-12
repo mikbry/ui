@@ -6,11 +6,20 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Text-system trait, bitmap rasterization, and SFNT outlines for mikui"
+rust-version.workspace = true
+
+[features]
+default = []
+# CPU-only experiment. Never enabled by a renderer or TextSystem by default.
+opentype-shaping = ["dep:harfrust"]
 
 [dependencies]
 thiserror = { workspace = true }
 # Static CFF outline decoding. Keep ttf-parser independent as the test oracle.
 skrifa = { version = "~0.42.1", default-features = false, features = ["std"] }
+# Reviewed in docs/reports/302-opentype-shaping.md. No ICU, font-embedded
+# Wasm interpreter, native library, or GPU dependency.
+harfrust = { version = "=0.16.2", optional = true, default-features = false, features = ["std"] }
 
 [dev-dependencies]
 # Test oracle ONLY — used by #67's parity tests to validate the from-scratch

@@ -2,12 +2,12 @@
 
 ## Status
 
-Proposed, 2026-12-12: design/prototype, not accepted production integration. Audited at
-`0940e32b8393edff1dd82c25d2ec24e6da21503f`. Keep
-[#302](https://github.com/mikbry/ui/issues/302) open. This change does not alter
-`CompositeTextSystem`, its resolver, `TextSystem`, or backend behavior while
-[#698](https://github.com/mikbry/ui/pull/698) integrates
-[#273](https://github.com/mikbry/ui/issues/273). No new runtime or test dependency.
+Proposed, advanced after #773 at `1c935503` on 2026-12-12: independent
+contracts plus a bounded opt-in CPU Latin shaping adapter. Keep
+[#302](https://github.com/mikbry/ui/issues/302) open. The adapter uses optional
+HarfRust 0.16.2 under the scoped ADR 0002 amendment. It does not alter
+`CompositeTextSystem`'s scalar resolver, `TextSystem`, or backend behavior.
+See the [exact scope, dependency audit and validation evidence](../reports/302-opentype-shaping.md).
 
 ## Motivation
 
@@ -23,9 +23,10 @@ prototype and proposed production boundary below describe its limits.
 
 ## Scope and prerequisites
 
-This proposal audits the existing pipeline and adds supplied-data placement
-proofs. Production integration requires the completion gates below and
-coordination with #698. External engine adoption requires an ADR 0002 amendment.
+This proposal audits the existing pipeline and supplies placement contracts.
+The feature-isolated adapter now generates real Latin clusters, ligatures,
+and mark placement from registered fonts. Production integration still
+requires the completion gates below and coordination with the scalar resolver.
 
 ## Out of scope
 
@@ -112,13 +113,15 @@ The unit fixtures deliberately use synthetic IDs and metrics:
 - Invalid UTF-8 boundaries, source gaps, duplicate/out-of-range visual indices,
   nonfinite/negative advances, empty input, and advancing spaces are exercised.
 
-No script is newly supported in production. This prototype accepts supplied
+No script is newly supported in production. The base prototype accepts supplied
 horizontal geometry only, uses nonnegative advances, and provides endpoint
-carets only. Actual font shaping, full bidi (isolates, neutrals, numbers,
+carets only. Beyond the bounded opt-in Latin adapter, full bidi (isolates, neutrals, numbers,
 brackets, mirroring), internal ligature carets, grapheme segmentation, vertical
 text, Arabic/Indic/Khmer processing, emoji ZWJ/variation selection, color glyphs,
-line breaking and renderer integration remain pending. A fixture is not a
-font-derived or visual conformance test.
+line breaking and renderer integration remain pending. Supplied geometry alone
+is not a font-driven or visual conformance test. The new adapter's separate
+fixtures compare all glyphs and metrics against C++ HarfBuzz and retain original
+bytes through normalization; they establish only the stated Latin scope.
 
 ## #273 / #698 interoperability
 
@@ -161,11 +164,11 @@ limit, not universal script support.
 ## Policy and engine comparison
 
 [ADR 0002](../architecture/0002-mkui-text-own-the-stack.md) requires owning the text
-pipeline; its Skrifa exception covers static CFF decoding/character mapping, not
-general shaping. `deny.toml` also explicitly bans `usvg` and `svgtypes` and checks
-licenses/sources. A permissive license alone does not authorize an engine. No
-dependency or policy change is proposed here; adopt an engine only through a
-separate reviewed amendment to that ADR and the applicable dependency audit.
+pipeline; its Skrifa exception covers static CFF decoding/character mapping.
+The new scoped amendment permits HarfRust behind the opt-in Latin adapter only.
+`deny.toml` still bans `usvg` and `svgtypes` and checks licenses/sources.
+The comparison below motivated the engine choice; the measured pinned-engine
+audit is now recorded separately in the report linked above.
 
 | Path | Benefit | Cost / policy fit |
 | --- | --- | --- |
@@ -175,12 +178,11 @@ separate reviewed amendment to that ADR and the applicable dependency audit.
 | RustyBuzz | Earlier Rust port; useful historical comparison | Upstream now marks it unmaintained/archived and recommends HarfRust. Do not choose it as a new maintained production dependency. |
 | Parley / COSMIC Text | Broader layout, bidi and editing capabilities reduce work beyond shaping | Own more of the pipeline and bring broader font/Unicode dependencies. Both current upstream descriptions use HarfRust. They conflict with current stack ownership and need a larger architectural decision. |
 
-Recommendation under current policy: retain the isolated contract, implement
-small independently verified stages only when their supported scope is explicit,
-and evaluate pinned HarfBuzz/HarfRust output as an independent test oracle before
-claiming production shaping. No engine was installed or benchmarked here; no
-unverified dependency-count, performance, license compatibility or script parity
-claim is made.
+Retain the isolated contract and limit the engine adapter to its tested scope.
+Do not treat the successful Latin fixtures as production shaping, full Latin
+language coverage, paragraph bidi, or safe arbitrary wrapping. The report
+measures dependency and target footprint; it makes no broad performance or
+script-conformance claim.
 
 ## Public authoritative references
 
@@ -221,4 +223,6 @@ bitmap behavior. This local contract/prototype alone does not close #302.
 
 Run the prototype fixtures with `cargo test --locked -p mikui-text shaping`.
 The fixtures supply glyph IDs and visual order directly to exercise the
-proposed cluster contract. Font-driven shaping remains a completion gate.
+proposed cluster contract. Run the independent engine fixtures with
+`cargo test --locked -p mikui-text --features opentype-shaping --test opentype_shaping`.
+End-to-end production shaping remains a completion gate.

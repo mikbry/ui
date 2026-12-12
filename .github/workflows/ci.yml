@@ -299,6 +299,9 @@ jobs:
       # default-on from #259, now agrees). Pin a `--no-default-features` leg
       # here so that path keeps getting linted somewhere.
       - run: cargo clippy -p mikui-wgpu --no-default-features --all-targets --locked -- -D warnings
+      # #302: the shaping adapter stays feature isolated; check its own
+      # targets explicitly rather than enabling it in renderer defaults.
+      - run: cargo clippy -p mikui-text --features opentype-shaping --all-targets --locked -- -D warnings
       # wasm32 (#277): the opt-in WebGPU canvas path's real compile target.
       # `--lib` only, not `--all-targets` — this crate's (and mikui-wgpu's)
       # existing `#[cfg(test)]` suites assume a native host (winit, GPU
@@ -316,6 +319,7 @@ jobs:
       # registers a real SFNT face through it (#374).
       - run: cargo clippy -p mikui-wgpu --target wasm32-unknown-unknown --no-default-features --lib --locked -- -D warnings
       - run: cargo clippy -p mikui-web --target wasm32-unknown-unknown --features webgpu --lib --locked -- -D warnings
+      - run: cargo clippy -p mikui-text --target wasm32-unknown-unknown --features opentype-shaping --all-targets --locked -- -D warnings
 
   test:
     # Package-aware feature matrix (#105). The default `--workspace` leg runs
@@ -1398,6 +1402,7 @@ jobs:
             ${{ runner.os }}-cargo-msrv-
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
       - run: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked
+      - run: cargo check -p mikui-text --features opentype-shaping --all-targets --locked
       # #347: the opt-in `game` feature (gilrs) is not part of the default
       # `--workspace` check above; verify it on the MSRV toolchain too. The
       # lockfile pins `uuid` to 1.26.1 (the newest release that builds on

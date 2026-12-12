@@ -5,6 +5,8 @@
 //! logical spans without splitting clusters. This is not a complete OpenType shaper
 //! or a bidi algorithm. No production `TextSystem` path calls this module.
 //! Source ranges are UTF-8 bytes, unlike the existing scalar-index clusters.
+//! The optional `opentype-shaping` feature adds a bounded font-driven Latin
+//! adapter under `shaping::opentype`; it does not activate legacy layout paths.
 //! See `docs/proposals/0002-text-shaping.md` for the integration contract.
 
 use std::ops::Range;
@@ -13,6 +15,9 @@ use crate::{FontId, TextRenderClass};
 
 pub mod ligature;
 pub mod runs;
+
+#[cfg(feature = "opentype-shaping")]
+pub mod opentype;
 
 /// Direction of a resolved horizontal shaping segment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
