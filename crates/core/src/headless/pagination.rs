@@ -22,6 +22,22 @@ pub enum PaginationItem {
 /// panicking: a caller-supplied `current_page` of `0` or `> total_pages`,
 /// or a `sibling_count` that would overlap the pinned first/last pages,
 /// degrades gracefully instead of producing a nonsensical range.
+/// Review (#672 round 4): with no cap at all, a caller-supplied
+/// `sibling_count` near `usize::MAX` saturates `total_visible` below to
+/// `usize::MAX` too, which makes `total_pages <= total_visible` true for
+/// *any* `total_pages` — the "list every page" branch then tries to
+/// `collect()` a range of `total_pages` entries, hanging/OOMing rather
+/// than panicking once `total_pages` is itself astronomically large.
+/// Worse, even the ellipsis branch's own middle `left_sibling..=
+/// right_sibling` loop (sized `~2 * sibling_count`) becomes unbounded the
+/// same way once both `current_page`/`total_pages` and `sibling_count`
+/// are extreme together. A UI control's own "page buttons to show each
+/// side of the current one" has no legitimate reason to exceed a few
+/// dozen; clamping it here (not just `current_page`/`total_pages`) bounds
+/// every loop and allocation in this function to this constant,
+/// regardless of how extreme the other two inputs are.
+const MAX_SIBLING_COUNT: usize = 1_000;
+
 pub fn pagination_items(
     current_page: usize,
     total_pages: usize,
@@ -31,6 +47,7 @@ pub fn pagination_items(
         return Vec::new();
     }
     let current_page = current_page.clamp(1, total_pages);
+    let sibling_count = sibling_count.min(MAX_SIBLING_COUNT);
 
     // #582: 5 pinned/visible slots (first, last, current, one sibling
     // each side) is the smallest range where ellipsis ever makes sense;
@@ -167,13 +184,34 @@ mod tests {
 
     #[test]
     fn extreme_sibling_count_does_not_overflow() {
-        // `sibling_count` alone near `usize::MAX` must degrade to "show
-        // every page" (`total_visible` saturates to `usize::MAX`, so
-        // `total_pages <= total_visible` is always true) rather than
-        // overflow computing `total_visible` itself.
+        // `sibling_count` alone near `usize::MAX` degrades to "show
+        // every page" for this small a `total_pages` either way — before
+        // `MAX_SIBLING_COUNT` existed, via `total_visible` itself
+        // saturating to `usize::MAX`; after, via `MAX_SIBLING_COUNT`'s
+        // own clamp still leaving `total_visible` (2005) comfortably
+        // above `total_pages` (5). Same outcome, same test, different
+        // reason — see `extreme_sibling_count_with_extreme_total_pages_
+        // does_not_hang` just below for the combination this clamp
+        // actually exists to fix.
         assert_eq!(
             pagination_items(3, 5, usize::MAX),
             vec![Page(1), Page(2), Page(3), Page(4), Page(5)]
         );
+    }
+
+    /// Review round 4 (adversarial self-review, same class as the
+    /// finding above): before `MAX_SIBLING_COUNT`, an extreme
+    /// `sibling_count` *combined with* an extreme `total_pages` didn't
+    /// panic — it hung. `total_visible` saturated to `usize::MAX`,
+    /// which makes `total_pages <= total_visible` true for *any*
+    /// `total_pages`, so the "list every page" branch tried to
+    /// `collect()` a `usize::MAX`-length range. This test completing at
+    /// all, with a bounded result, is the regression coverage.
+    #[test]
+    fn extreme_sibling_count_with_extreme_total_pages_does_not_hang() {
+        let items = pagination_items(usize::MAX, usize::MAX, usize::MAX);
+        assert!(!items.is_empty());
+        assert!(items.len() < 10_000);
+        assert_eq!(*items.last().unwrap(), Page(usize::MAX));
     }
 }

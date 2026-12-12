@@ -109,7 +109,16 @@ impl LowerToTree for Pagination {
 
         let next = page_button(
             "Next >".to_string(),
-            (self.current_page + 1).min(self.total_pages.max(1)),
+            // Review (#672 round 4): `current_page + 1` panicked at
+            // `current_page == usize::MAX` through this exact public
+            // builder, even though Next is `disabled` (the line right
+            // below) in that case — the target is still computed eagerly
+            // either way, so the overflow happens before `disabled` ever
+            // gets a chance to make it moot. `pagination_items` already
+            // saturates its own, separate `current_page + sibling_count`
+            // arithmetic (see that module's own doc); this one-off
+            // target computation needs the same treatment.
+            self.current_page.saturating_add(1).min(self.total_pages.max(1)),
             self.current_page >= self.total_pages,
         );
         registry.lower_boxed(Box::new(next), tree, wrapper_id)?;
@@ -205,5 +214,52 @@ mod tests {
             matches!(&app.tree().get(id).unwrap().kind, NodeKind::Text(t) if t.content == "...")
         });
         assert!(has_ellipsis, "20 pages must produce an ellipsis gap");
+    }
+
+    /// Review (#672 round 4): `Pagination::new(usize::MAX, usize::MAX)`
+    /// panicked through this exact public builder — `current_page + 1`
+    /// overflows even though Next ends up `disabled` right after, since
+    /// the target is still computed eagerly either way. Covered through
+    /// the component itself, not just `pagination_items` directly (that
+    /// headless function's own extreme-input tests already existed
+    /// before this review; this component-level wrapper had its own,
+    /// separate unchecked arithmetic they never exercised).
+    #[test]
+    fn extreme_current_page_and_total_pages_do_not_panic() {
+        let app = Mikui::new().child(Pagination::new(usize::MAX, usize::MAX));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let wrapper = app.tree().get(root.children[0]).unwrap();
+        let NodeKind::Button(next) = &app
+            .tree()
+            .get(*wrapper.children.last().unwrap())
+            .unwrap()
+            .kind
+        else {
+            panic!("expected a Button")
+        };
+        assert!(next.disabled, "the last page's own Next must be disabled");
+    }
+
+    /// Review round 4 (adversarial self-review, same class): an extreme
+    /// `sibling_count` *combined with* an extreme `total_pages` used to
+    /// hang rather than panic — `total_visible` saturated to
+    /// `usize::MAX`, making "list every page" look correct for any
+    /// `total_pages`, which then tried to `collect()` an astronomically
+    /// large range. `pagination_items`'s own `MAX_SIBLING_COUNT` clamp
+    /// fixes it; this exercises the exact combination through the public
+    /// component, not just that headless function directly.
+    #[test]
+    fn extreme_sibling_count_with_extreme_total_pages_does_not_hang() {
+        let app = Mikui::new().child(
+            Pagination::new(usize::MAX, usize::MAX).sibling_count(usize::MAX),
+        );
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let wrapper = app.tree().get(root.children[0]).unwrap();
+        // Previous + Next + a bounded handful of numbered pages/ellipses
+        // either side of `current_page` — nowhere close to `usize::MAX`
+        // children, which is the whole point of the assertion: this test
+        // completing at all (in bounded time, with a bounded tree) is
+        // the regression coverage, not any particular exact count.
+        assert!(wrapper.children.len() < 10_000);
     }
 }
