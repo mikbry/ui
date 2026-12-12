@@ -4,6 +4,8 @@
 //! rasterize text. The crate owns TrueType decoding, font registration, layout,
 //! and the outline contract. Static OpenType CFF decoding and its character
 //! mapping use Skrifa behind the same [`SfntFace`] API.
+//! Optional `opentype-shaping` exposes an isolated CPU Latin adapter under
+//! `shaping::opentype`, using HarfRust. It does not change `TextSystem` defaults.
 //!
 //! ## Layers
 //!
