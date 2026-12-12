@@ -1,0 +1,226 @@
+{
+  "status": "passed",
+  "rawHostResultsSha256": "8c7889b5b4fb0c3f4b0a26f54f5755f08fc38ba87e3ed651a8e36d4c45ad4a26",
+  "normalization": "Only the ephemeral --user-data-dir path is replaced with <disposable-profile>; the exact raw result remains ignored.",
+  "hostInputsStable": true,
+  "hostStderrEmpty": true,
+  "currentSources": {
+    "docs/studies/precision-464/adapter-evidence.mjs": {
+      "measuredHash": "eee9bb741e1e4a970ba3f3e9c496aa15d3d0d0b439d1daa027e11026476f78e2",
+      "currentHash": "eee9bb741e1e4a970ba3f3e9c496aa15d3d0d0b439d1daa027e11026476f78e2",
+      "matches": true
+    },
+    "docs/studies/precision-464/canvas-results.json": {
+      "measuredHash": "fde3ef5a8c6227da231469990e424be18fa3c019ea25ee5d632176eedd7e5f7d",
+      "currentHash": "fde3ef5a8c6227da231469990e424be18fa3c019ea25ee5d632176eedd7e5f7d",
+      "matches": true
+    },
+    "docs/studies/precision-464/canvas.mjs": {
+      "measuredHash": "874406d233421a9d3024c857e41275f61ec81522be06e64a338c79bd388b64f1",
+      "currentHash": "874406d233421a9d3024c857e41275f61ec81522be06e64a338c79bd388b64f1",
+      "matches": true
+    },
+    "docs/studies/precision-464/run-canvas.mjs": {
+      "measuredHash": "d6893af427f127f04d1407659db085da8bbf8bcc759b721fa3251f9e6f531899",
+      "currentHash": "d6893af427f127f04d1407659db085da8bbf8bcc759b721fa3251f9e6f531899",
+      "matches": true
+    },
+    "examples/precision-canvas/src/lib.rs": {
+      "measuredHash": "b5e1d8fe83faf66a052cba804e106cb3764891544b88543eb8c32723da959162",
+      "currentHash": "b5e1d8fe83faf66a052cba804e106cb3764891544b88543eb8c32723da959162",
+      "matches": true
+    },
+    "crates/web/src/canvas.rs": {
+      "measuredHash": "09b1a4039449f4f3c30bee7de5fe80874b85a016f709d5f38b6e139a74d6b28a",
+      "currentHash": "09b1a4039449f4f3c30bee7de5fe80874b85a016f709d5f38b6e139a74d6b28a",
+      "matches": true
+    },
+    "crates/wgpu/src/render/present.wgsl": {
+      "measuredHash": "1a3a6446db5cd01acf63e14f1c7949246af3199da3c40da9c2a1f1c0ecf8c442",
+      "currentHash": "1a3a6446db5cd01acf63e14f1c7949246af3199da3c40da9c2a1f1c0ecf8c442",
+      "matches": true
+    },
+    "examples/precision-canvas/pkg/precision_canvas_bg.wasm": {
+      "measuredHash": "ef98663e231f8cb937f28d9efb43c557c6b1a386504ba8efb5e69aca3739a29d",
+      "currentHash": "ef98663e231f8cb937f28d9efb43c557c6b1a386504ba8efb5e69aca3739a29d",
+      "matches": true
+    }
+  },
+  "checks": [
+    {
+      "artifact": "dark-direct-1",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "dark-linear8-1",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "dark-linear8-4",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "dark-srgb-1",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "dark-srgb-4",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "dark-srgb-view-1",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "dark-srgb-view-4",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "light-direct-1",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "light-linear8-1",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "light-linear8-4",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "light-srgb-1",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "light-srgb-4",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "light-srgb-view-1",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "light-srgb-view-4",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "dark-missing-encode-1",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "dark-double-encode-1",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "dark-linear8-1-transparent",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "passed"
+    },
+    {
+      "artifact": "dark-linear8-4-transparent",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "passed"
+    },
+    {
+      "artifact": "dark-srgb-1-transparent",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "passed"
+    },
+    {
+      "artifact": "dark-srgb-4-transparent",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "passed"
+    },
+    {
+      "artifact": "dark-srgb-view-1-transparent",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "passed"
+    },
+    {
+      "artifact": "dark-srgb-view-4-transparent",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "passed"
+    },
+    {
+      "artifact": "dark-srgb-view-1-transparent-opaque-present-negative",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "dark-srgb-view-4-transparent-opaque-present-negative",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    },
+    {
+      "artifact": "dark-srgb-4-repeat",
+      "adapter": "apple-metal-hardware",
+      "artifactHashes": "passed",
+      "canvasCompositorDelta": 0,
+      "premultipliedBytes": "not applicable"
+    }
+  ]
+}
