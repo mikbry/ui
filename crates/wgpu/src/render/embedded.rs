@@ -918,20 +918,35 @@ impl EmbeddedRenderer {
                         let (paints, rotation) = vector_path_paints(&paths, transform_stack.last());
                         #[cfg(not(target_arch = "wasm32"))]
                         let prepare_start = std::time::Instant::now();
-                        let prepared = self.slug_adapter.prepare_rotated_path_paints(
-                            device,
-                            queue,
-                            [scene.viewport.width, scene.viewport.height],
-                            device_pixel_ratio,
-                            &paints,
-                            rotation,
-                        );
+                        let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                        let viewport = [scene.viewport.width, scene.viewport.height];
+                        let prepared = if mask.is_empty() {
+                            self.slug_adapter.prepare_vector_paints(
+                                device,
+                                queue,
+                                viewport,
+                                device_pixel_ratio,
+                                &paints,
+                                rotation,
+                            )
+                        } else {
+                            self.slug_adapter
+                                .prepare_rotated_path_paints(
+                                    device,
+                                    queue,
+                                    viewport,
+                                    device_pixel_ratio,
+                                    &paints,
+                                    rotation,
+                                )
+                                .into_iter()
+                                .collect()
+                        };
                         #[cfg(not(target_arch = "wasm32"))]
                         {
                             slug_prepare_time += prepare_start.elapsed();
                         }
-                        if let Some(prepared) = prepared {
-                            let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                        if !prepared.is_empty() {
                             let mask_bind_group = if mask.is_empty() {
                                 self.noop_clip_mask_bind_group.clone()
                             } else {
@@ -943,11 +958,13 @@ impl EmbeddedRenderer {
                                     device_pixel_ratio_y,
                                 )
                             };
-                            lane_draws.push(LaneDraw::Slug(
-                                prepared,
-                                clip_stack.last().copied(),
-                                mask_bind_group,
-                            ));
+                            lane_draws.extend(prepared.into_iter().map(|draw| {
+                                LaneDraw::Slug(
+                                    draw,
+                                    clip_stack.last().copied(),
+                                    mask_bind_group.clone(),
+                                )
+                            }));
                         }
                     }
                 }
