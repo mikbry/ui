@@ -9,6 +9,9 @@ license.workspace = true
 mikui-a11y = { path = "../a11y" }
 mikui-core = { path = "../core" }
 mikui-runtime = { path = "../runtime" }
+# Table (#274 review round 8) column-width negotiation routed through the
+# shared layout engine (F1) — see `measure.rs`'s own doc comment.
+mikui-layout = { path = "../layout" }
 serde_json = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [

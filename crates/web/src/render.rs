@@ -45,6 +45,14 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{Document, Element};
 
+/// `window().inner_width()` fallback for #274 review round 8's Table
+/// column-width negotiation (see the `NodeKind::Table` branch below) —
+/// only reached if the browser's own `innerWidth` is somehow missing or
+/// non-finite, which `web_sys` models as `Result`/`JsValue` but never
+/// actually happens in a real browser. A typical desktop viewport width,
+/// not an attempt to guess the real one.
+const FALLBACK_VIEWPORT_WIDTH_PX: f32 = 1280.0;
+
 /// Backend-specific render trait for custom (`NodeKind::Custom`) node
 /// types. Built-in `View` / `Text` / `Button` rendering is hard-wired
 /// inside [`render_tree`]; only extension types go through this trait.
@@ -278,6 +286,88 @@ fn render_node(
                 format!("table {}", node.class.raw())
             };
             el.set_class_name(&class);
+            // #274 review round 8: "Route column width distribution for
+            // ALL backends through the shared layout engine (F1)... where
+            // the browser's native table algorithm is used on Web, make
+            // the DOM use the same computed widths (explicit col
+            // widths)". `crate::measure::table_column_pixel_widths` is the
+            // same `mikui_layout::table_column_widths` entry point
+            // `mikui-wgpu` gets from `compute_layout` directly and
+            // `mikui-console`'s `push_table_lines` calls explicitly — see
+            // that function's own doc for the design (viewport width,
+            // the table's own settled rect, `WebMeasure`'s heuristic).
+            //
+            // A `<colgroup>` of explicit-pixel `<col>`s, plus
+            // `table-layout: fixed` (set on `.table` by `styles.css`'s
+            // own recipe), is what turns these widths into the *same*
+            // widths the browser's own table-layout algorithm would
+            // otherwise compute independently — without it, `table-
+            // layout: auto`'s own algorithm treats a `<col>` width as a
+            // mere minimum and keeps negotiating from real content,
+            // exactly the "Web leaves widths to the browser's native
+            // table algorithm" finding this round exists to close.
+            //
+            // Must be inserted *before* any `TableSection` child — a
+            // `<colgroup>` is only a valid direct child of `<table>` in
+            // the position before `<thead>`/`<tbody>`/`<tfoot>`, and the
+            // browser silently drops it anywhere else.
+            //
+            // Known limitation, recorded rather than fixed this round:
+            // `table_column_pixel_widths` excludes a column whose cell
+            // resolves `hidden` at `viewport_width` (same `visible_
+            // children` rule every other F1 computation uses), but
+            // `render_node` has no `hidden` handling anywhere in this
+            // crate yet (not a `Table`-specific gap — it's crate-wide)
+            // and always emits every cell regardless. For a `hidden
+            // md:table-cell`-style *responsive* column this is actually
+            // desired (F1 and the browser's own future `@media` query
+            // agree on which breakpoint hides it), but an unconditional
+            // `hidden` cell (no breakpoint) would make the `<colgroup>`
+            // one column short of the row's real `<td>` count, shifting
+            // every later column's width one to the left. Fixing this
+            // for real means teaching `render_node` to skip a `hidden`
+            // node generally — out of this round's scope (#274 is a
+            // column-sizing fix, not a general visibility feature for
+            // this backend) and, as far as this round's own test fixtures
+            // and the showcase examples go, not exercised by any
+            // unconditionally-hidden `TableCell` today.
+            // No resize re-render exists on this path today (confirmed:
+            // nothing under `crates/web/src` calls `render_tree` more
+            // than once per mount, or wires a `resize`/`ResizeObserver`
+            // callback into it — that machinery exists only for the
+            // separate, opt-in `webgpu` `<canvas>` path in `canvas.rs`,
+            // which never calls `render_tree` at all). `render_tree` is
+            // called once, at mount, so these widths — and the real
+            // `window().inner_width()` they're computed from — are
+            // necessarily a one-time snapshot: a later window resize
+            // leaves this table's `<colgroup>` exactly where it was,
+            // which can leave it too narrow or too wide for the new
+            // viewport. Pixels (not percentages) nonetheless, per the
+            // review's own wording ("explicit col widths") — a
+            // percentage-based `<colgroup>` would resize gracefully, but
+            // would no longer be the *same* widths F1 actually computed,
+            // which is what the acceptance criterion asks every backend
+            // to agree on.
+            let viewport_width = crate::utils::window()
+                .inner_width()
+                .ok()
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(FALLBACK_VIEWPORT_WIDTH_PX);
+            let widths = crate::measure::table_column_pixel_widths(tree, viewport_width, id);
+            if !widths.is_empty() {
+                let colgroup = document.create_element("colgroup")?;
+                for width in &widths {
+                    let col = document.create_element("col")?;
+                    col.dyn_ref::<web_sys::HtmlElement>()
+                        .ok_or_else(|| JsValue::from_str("col is not an HtmlElement"))?
+                        .style()
+                        .set_property("width", &format!("{width}px"))?;
+                    colgroup.append_child(&col)?;
+                }
+                el.append_child(&colgroup)?;
+            }
             for child_id in &node.children {
                 let child = render_node(tree, *child_id, document, registry, owner)?;
                 el.append_child(&child)?;

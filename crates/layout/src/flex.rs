@@ -646,8 +646,12 @@ fn natural_width(
         // #196: an `Image`'s intrinsic size is already known data on the
         // node itself (the decoded header's dimensions, or whatever the
         // host supplied alongside its texture handle) — unlike
-        // `Text`/`Button` it needs no `LeafMeasure` callback to size itself.
-        NodeKind::Image(img) => img.width as f32,
+        // `Text`/`Button` it needs no `LeafMeasure` callback to size itself
+        // for a backend that paints real image pixels. #274 review round
+        // 8: a backend that *doesn't* (a terminal has none) still gets a
+        // hook via `measure_image`'s own default-`width`-unchanged method
+        // — see its doc.
+        NodeKind::Image(img) => measure.measure_image(img.width, img.height, &node.resolved),
     }
 }
 
@@ -844,6 +848,9 @@ fn min_content_width(
             }
             width
         }
+        // #274 review round 8: same `measure_image` indirection as
+        // `natural_width`'s own `Image` arm, same reason — see its doc.
+        NodeKind::Image(img) => measure.measure_image(img.width, img.height, &node.resolved),
         // #432: same `pad_x * 2.0` addition as `natural_width`'s `Text` arm
         // — the widest unbreakable word still carries the leaf's own
         // padding on top, same as a container's min-content floor does.
@@ -877,7 +884,6 @@ fn min_content_width(
                 .size
                 .width
         }
-        NodeKind::Image(img) => img.width as f32,
     }
 }
 
@@ -1487,6 +1493,101 @@ fn table_column_floor(
         .collect()
 }
 
+/// Resolves a `Table`'s own outer box width down to the per-column
+/// negotiation budget — shared by [`layout_table`] and the public
+/// [`table_column_widths`] below, so the two entry points can never
+/// disagree about the box-model math in between (padding, max-width
+/// clamp) the way two independently-written copies of it eventually
+/// would. `force_width`/`avail_width` carry exactly the same meaning
+/// [`layout_table`]'s own parameters of the same name do: `force_width:
+/// true` means an ancestor is dictating this table's box width outright
+/// (its own `w-*` class, if any, is overridden); `false` means
+/// `avail_width` is only a fallback for a table with no `w-*` of its
+/// own. A `max-w-*` class still clamps the result either way.
+fn table_box_and_budget(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    node: &Node,
+    avail_width: f32,
+    force_width: bool,
+) -> (f32, TableColumnPlan, f32) {
+    let style = &node.resolved;
+    let pad_x = padding_x_px(style);
+    let mut box_width = if force_width {
+        avail_width.max(0.0)
+    } else {
+        explicit_width_px(style).unwrap_or_else(|| avail_width.max(0.0))
+    };
+    if let Some(max) = max_width_px(style) {
+        box_width = box_width.min(max);
+    }
+    let inner_width = (box_width - pad_x * 2.0).max(0.0);
+
+    let plan = table_column_plan(tree, measure, viewport_width, node);
+    // #274 review round 4's P2: the budget columns are negotiated against
+    // must already have room for the most-padded section/row carved out
+    // of it — `plan.sec_pad_x`/`plan.row_pad_x` are a max across every
+    // section/row, same conservative aggregation `plan.col_gap` already
+    // uses, so no row's own padding is ever double-counted (once here,
+    // implicitly again were a per-row budget used instead).
+    //
+    // #274 review round 5: that same shared `plan.sec_pad_x`/`row_pad_x`
+    // must also be what *placement* insets every section/row's own cells
+    // by below, not each section's/row's own actual padding — negotiating
+    // columns against the conservative (max-across-rows) padding but then
+    // starting a less-padded row's cursor from its own smaller inset
+    // handed that row "free" extra space the negotiation never accounted
+    // for, shifting its columns relative to every other row's (e.g. a
+    // lone `px-4` row's second column landing 16px to the right of every
+    // other row's). Same reasoning already applied to `col_gap` above.
+    let budget = (inner_width - plan.sec_pad_x * 2.0 - plan.row_pad_x * 2.0).max(0.0);
+    (box_width, plan, budget)
+}
+
+/// Final per-column pixel widths for the `Table` at `table_id`, given its
+/// own already-resolved outer box width (#274 review round 8's "route
+/// column width distribution for ALL backends through the shared layout
+/// engine" decision — see the "Column sizing across backends" heading in
+/// PR #667 for the full design). `mikui-wgpu` never calls this directly —
+/// it gets the same numbers for free out of [`crate::compute_layout`]'s
+/// own `layout_table` arm, which now calls `table_box_and_budget`
+/// internally too, so the two can't disagree by construction. `mkui-web`/
+/// `mkui-console` have no nested-box layout pass of their own to read a
+/// `TableCell`'s already-computed rect out of — they call this directly
+/// instead, each with their own [`LeafMeasure`] (a DOM text-measurement
+/// heuristic / terminal character counting) and their own notion of what
+/// a "pixel" even means (a real device pixel / one terminal column).
+///
+/// `available_width` is this table's own outer box width, already
+/// decided by the caller the way an ancestor flex container would decide
+/// it for any other child (equivalent to `layout_table`'s own
+/// `force_width: true` case) — this function never grows/shrinks the
+/// *table's own* box, only negotiates its columns inside whatever box
+/// it's given. A `Table`'s own explicit `max-w-*` class, if any, still
+/// clamps `available_width` exactly the way `layout_table` itself
+/// would.
+///
+/// Returns an empty `Vec` if `table_id` doesn't name a live `Table` node,
+/// or the table has no columns at all.
+pub fn table_column_widths(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    table_id: NodeId,
+    available_width: f32,
+) -> Vec<f32> {
+    let Some(node) = tree.get(table_id) else {
+        return Vec::new();
+    };
+    if !matches!(node.kind, NodeKind::Table(_)) {
+        return Vec::new();
+    }
+    let (_, plan, budget) =
+        table_box_and_budget(tree, measure, viewport_width, node, available_width, true);
+    resolve_table_column_widths(tree, measure, viewport_width, &plan, budget)
+}
+
 /// The column widths [`layout_table`] would settle on, given `budget`
 /// pixels to distribute (already the table's own content width *minus*
 /// `plan`'s aggregated section/row padding — the caller's job, since
@@ -1616,14 +1717,14 @@ fn layout_table(
     let pad_x = padding_x_px(style);
     let pad_y = padding_y_px(style);
 
-    let mut box_width = if force_width {
-        avail_width.max(0.0)
-    } else {
-        explicit_width_px(style).unwrap_or_else(|| avail_width.max(0.0))
-    };
-    if let Some(max) = max_width_px(style) {
-        box_width = box_width.min(max);
-    }
+    let (box_width, plan, budget) = table_box_and_budget(
+        tree,
+        measure,
+        viewport_width,
+        node,
+        avail_width,
+        force_width,
+    );
     let inner_width = (box_width - pad_x * 2.0).max(0.0);
 
     let explicit = explicit_height_px(style);
@@ -1637,24 +1738,6 @@ fn layout_table(
         })
     };
 
-    let plan = table_column_plan(tree, measure, viewport_width, node);
-    // #274 review round 4's P2: the budget columns are negotiated against
-    // must already have room for the most-padded section/row carved out
-    // of it — `plan.sec_pad_x`/`plan.row_pad_x` are a max across every
-    // section/row, same conservative aggregation `plan.col_gap` already
-    // uses, so no row's own padding is ever double-counted (once here,
-    // implicitly again were a per-row budget used instead).
-    //
-    // #274 review round 5: that same shared `plan.sec_pad_x`/`row_pad_x`
-    // must also be what *placement* insets every section/row's own cells
-    // by below, not each section's/row's own actual padding — negotiating
-    // columns against the conservative (max-across-rows) padding but then
-    // starting a less-padded row's cursor from its own smaller inset
-    // handed that row "free" extra space the negotiation never accounted
-    // for, shifting its columns relative to every other row's (e.g. a
-    // lone `px-4` row's second column landing 16px to the right of every
-    // other row's). Same reasoning already applied to `col_gap` above.
-    let budget = (inner_width - plan.sec_pad_x * 2.0 - plan.row_pad_x * 2.0).max(0.0);
     let col_widths = resolve_table_column_widths(tree, measure, viewport_width, &plan, budget);
     let col_gap = plan.col_gap;
 

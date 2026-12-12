@@ -58,6 +58,7 @@ pub mod app;
 pub mod canvas;
 pub mod components;
 pub mod high_level;
+pub mod measure;
 pub mod platform;
 pub mod prelude;
 pub mod render;

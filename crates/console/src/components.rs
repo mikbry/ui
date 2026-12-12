@@ -987,7 +987,7 @@ fn walk_children(
             // faded ancestor rendered at full brightness while every
             // sibling around it dimmed.
             NodeKind::Table(_) => {
-                push_table_lines(tree, node, layout, stats.term_width, opacity);
+                push_table_lines(tree, *child_id, node, layout, stats.term_width, opacity);
             }
             NodeKind::Root
             | NodeKind::Custom { .. }
@@ -1208,6 +1208,7 @@ const TABLE_COLUMN_SEPARATOR: &str = " │ ";
 /// equivalent token scale for in the first place.
 fn push_table_lines(
     tree: &AppTree,
+    table_id: NodeId,
     table_node: &mikui_runtime::Node,
     layout: &mut Vec<Line>,
     term_width: usize,
@@ -1218,8 +1219,35 @@ fn push_table_lines(
         rows: Vec<Vec<String>>,
     }
 
+    // #274 review round 8: `mikui_layout::table_column_widths` (below)
+    // only ever negotiates *visible* columns — a `hidden`/responsive
+    // `sm:hidden`/`md:table-cell` section/row/cell, resolved against
+    // this same `viewport_width_px`, is excluded the same way `mikui-
+    // layout`'s own `visible_children` excludes it everywhere else in
+    // the tree. This loop must apply the exact same filter at every
+    // level, or a hidden cell counted here but not there desyncs this
+    // function's own per-row cell index from F1's per-column widths —
+    // `widths.resize(column_count, 0)` below would silently paper over
+    // the mismatch rather than catch it. Console has no other `hidden`/
+    // breakpoint handling anywhere else in this crate — every non-
+    // `Table` node is flattened unconditionally — so a `hidden md:*`
+    // column is the one way a `Table`'s own rendering can differ by
+    // viewport at all on this backend, and `viewport_width_px` (derived
+    // from the real terminal width via the same `COLUMN_PX` scale
+    // everything else in this function uses) is usually well below a
+    // typical `sm`/`md` breakpoint's own pixel threshold — an 80-column
+    // terminal is 640px here, narrower than most.
+    let viewport_width_px = term_width as f32 * crate::measure::COLUMN_PX;
+    let is_visible = |id: NodeId| {
+        tree.get(id)
+            .is_some_and(|n| !n.resolved.at_viewport(viewport_width_px).hidden)
+    };
+
     let mut sections = Vec::new();
     for &section_id in &table_node.children {
+        if !is_visible(section_id) {
+            continue;
+        }
         let Some(section_node) = tree.get(section_id) else {
             continue;
         };
@@ -1228,6 +1256,9 @@ fn push_table_lines(
         };
         let mut rows = Vec::new();
         for &row_id in &section_node.children {
+            if !is_visible(row_id) {
+                continue;
+            }
             let Some(row_node) = tree.get(row_id) else {
                 continue;
             };
@@ -1237,7 +1268,8 @@ fn push_table_lines(
             let cells: Vec<String> = row_node
                 .children
                 .iter()
-                .map(|&cell_id| sanitize_cell_text(cell_display_text(tree, cell_id)))
+                .filter(|&&cell_id| is_visible(cell_id))
+                .map(|&cell_id| sanitize_cell_text(&cell_display_text(tree, cell_id)))
                 .collect();
             rows.push(cells);
         }
@@ -1257,27 +1289,68 @@ fn push_table_lines(
         return;
     }
 
-    let mut widths = vec![0usize; column_count];
-    for section in &sections {
-        for row in &section.rows {
-            for (i, cell) in row.iter().enumerate() {
-                widths[i] = widths[i].max(display_width(cell.as_str()));
-            }
-        }
-    }
-
     let sep_width = display_width(TABLE_COLUMN_SEPARATOR);
     let total_sep_width = sep_width * column_count.saturating_sub(1);
-    let budget = term_width.saturating_sub(total_sep_width);
+    // #274 review round 8: "Route column width distribution for ALL
+    // backends through the shared layout engine (F1) so Web, Console and
+    // WGPU agree" — this used to be an independent from-scratch
+    // negotiation (widest-content-per-column, then shrink the widest
+    // column one unit at a time); it now starts from `mikui_layout::
+    // table_column_widths`, the exact same column-width algorithm
+    // `mikui-wgpu` gets for free out of `compute_layout`'s own `layout_
+    // table` arm, with `ConsoleMeasure` standing in for a real
+    // glyph-shaping measurer and `COLUMN_PX` as the pixels-per-terminal-
+    // column unit (see `crate::measure`'s own doc for why both exist and
+    // the chosen scale). The separator's own fixed width is reserved up
+    // front, outside F1's own budget, the same way it always was — F1
+    // only ever sees the space left over for actual cell content, so a
+    // `gap-*` class (if any) on top of that reserves a little more than
+    // strictly necessary rather than ever double-spending the
+    // separator's own space.
+    let available_columns = term_width.saturating_sub(total_sep_width);
+    let available_px = available_columns as f32 * crate::measure::COLUMN_PX;
+    let plan_widths = mikui_layout::table_column_widths(
+        tree,
+        &crate::measure::ConsoleMeasure,
+        viewport_width_px,
+        table_id,
+        available_px,
+    );
+    // #274 review round 8 adversarial follow-up: an earlier version of
+    // this fix took the max of F1's own result against `cell_display_
+    // text`'s flattened content width, meaning any cell whose flattened
+    // text was wider than F1's negotiated column (true of *any* `max-w-*`
+    // cell with enough content, not just the `Image`/multi-child cases
+    // the floor was meant to cover) silently widened straight past the
+    // ceiling F1 just computed — reintroducing the exact "Console
+    // computes its own widths" finding this whole round exists to fix,
+    // just for content-driven columns instead of class-driven ones.
+    // `measure_image` (on `ConsoleMeasure`) and `fit_to_width`'s own
+    // truncation (for a multi-child cell whose flattened, space-joined
+    // text is wider than F1's own per-child-direction sizing — a
+    // legitimate, recorded console-only difference, not a bug: no
+    // floor is needed, since it degrades the same way any other
+    // too-narrow cell already does) replace the floor at its actual
+    // source instead. `floor()`, not `round()`, converting back to
+    // columns: rounding up could nudge a column one column past its
+    // real F1 budget, right back into the shrink backstop below for no
+    // reason.
+    let mut widths: Vec<usize> = plan_widths
+        .iter()
+        .map(|&w| (w / crate::measure::COLUMN_PX).floor().max(0.0) as usize)
+        .collect();
+    widths.resize(column_count, 0);
 
-    // Shrink the currently-widest column, one column at a time, until the
-    // whole row fits the terminal — the same "degrade sensibly rather than
-    // overflow" bar issue #274's AC #3 sets, just resolved by narrowing
-    // columns instead of wrapping lines (a terminal table row that wraps
-    // mid-cell has no visual continuation marker to signal it, unlike a
-    // paragraph).
+    // F1's own budget negotiation already keeps every column within
+    // `available_columns`'s worth of space, modulo float-rounding slop —
+    // this loop is now just a backstop for that slop (and for the rare
+    // case `table_column_widths` returns fewer columns than this
+    // function's own `sections` walk found — see its own doc on
+    // `visible_children` filtering), not the primary algorithm it used to
+    // be. Same "degrade sensibly rather than overflow" bar issue #274's
+    // AC #3 sets either way.
     let mut total: usize = widths.iter().sum();
-    while total > budget {
+    while total > available_columns {
         let Some((widest, _)) = widths.iter().enumerate().max_by_key(|&(_, w)| *w) else {
             break;
         };
@@ -1334,13 +1407,23 @@ fn push_table_lines(
 /// matched what the terminal actually did with it, corrupting every row
 /// printed after it. A space, not an empty string, keeps the two halves
 /// from fusing into one unreadable word.
-fn sanitize_cell_text(s: String) -> String {
+///
+/// Takes `&str` (#274 review round 8), not an owned `String`, so
+/// `ConsoleMeasure::measure_text` can sanitize a `Text` node's raw
+/// content the exact same way before measuring it — unsanitized, a
+/// `"first\nsecond"` cell measured 2 columns narrower than its actually-
+/// printed `"first second"` (the embedded `\n` has no display width of
+/// its own, `unicode-width` reports `None`/0 for every control
+/// character, unlike the single visible space it becomes once
+/// sanitized), silently truncating text `push_table_lines`'s own
+/// negotiated column had genuine room for.
+pub(crate) fn sanitize_cell_text(s: &str) -> String {
     if s.chars().any(|c| c.is_control()) {
         s.chars()
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect()
     } else {
-        s
+        s.to_string()
     }
 }
 
@@ -1371,7 +1454,7 @@ fn clamp_line_width(s: String, max_width: usize) -> String {
 /// same way a bare variation-selector pair did before round 5. Summing
 /// [`unicode_segmentation`]'s own extended grapheme clusters, each
 /// scored by [`grapheme_width`], covers every one of these at once.
-fn display_width(s: &str) -> usize {
+pub(crate) fn display_width(s: &str) -> usize {
     s.graphemes(true).map(grapheme_width).sum()
 }
 
@@ -1499,6 +1582,17 @@ fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
     let Some(node) = tree.get(node_id) else {
         return String::new();
     };
+    // Shared by the generic catch-all arm and `Custom`'s own fallback
+    // (any `type_name` `custom_node_plain_text` doesn't recognize) — a
+    // plain closure rather than two copies of the same walk.
+    let walk_children_text = || {
+        node.children
+            .iter()
+            .map(|&child_id| cell_display_text(tree, child_id))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     match &node.kind {
         NodeKind::Text(t) => t.content.clone(),
         NodeKind::Button(b) => format!("[{}]", b.label),
@@ -1509,59 +1603,87 @@ fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
                 f.value.clone()
             }
         }
-        NodeKind::Custom { type_name, props } if type_name == "badge" => props
-            .get("label")
-            .and_then(|v| v.as_str())
-            .unwrap_or("badge")
-            .to_string(),
-        // #274 review round 3: a standalone `Toggle`/`Slider`/
-        // `SegmentedSelect` node stores its state in `props`, not a
-        // `Text` child — the generic fallback below only ever walks
-        // children, so a cell containing one of these rendered empty.
-        // Reuses the exact plain-text formatting their own standalone
-        // `Line` rendering already uses (`crate::high_level`'s
-        // `*_plain_text` helpers), so a cell's fallback and the
-        // interactive row it would otherwise render as can never drift
-        // apart.
-        NodeKind::Custom { type_name, props } if type_name == "toggle" => {
-            crate::high_level::toggle_plain_text(
-                props
-                    .get("checked")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
-                props
-                    .get("label")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default(),
-            )
-        }
-        NodeKind::Custom { type_name, props } if type_name == "slider" => {
-            crate::high_level::slider_plain_text(
-                props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
-                props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
-                props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
-            )
-        }
-        NodeKind::Custom { type_name, props } if type_name == "segmented_select" => {
-            let options: Vec<String> = props
-                .get("options")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-            crate::high_level::segmented_select_plain_text(&options, selected)
+        NodeKind::Custom { type_name, props } => {
+            custom_node_plain_text(type_name, props).unwrap_or_else(walk_children_text)
         }
         // Same gap, for the one non-`Custom` leaf with the same shape:
         // an `Image`'s pixel data isn't text at all. Mirrors the exact
         // `[image WxH]` stub its own standalone `Line::Image` rendering
         // already uses (`high_level.rs`'s `simple_line_styled_content`).
         NodeKind::Image(img) => format!("[image {}x{}]", img.width, img.height),
-        _ => node
-            .children
-            .iter()
-            .map(|&child_id| cell_display_text(tree, child_id))
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(" "),
+        _ => walk_children_text(),
+    }
+}
+
+/// The plain (unstyled) single-line text a `"badge"`/`"toggle"`/
+/// `"slider"`/`"segmented_select"`/`"menu_list"` `NodeKind::Custom` node
+/// renders as — `None` for any other `type_name`, so a caller can fall
+/// through to its own generic handling instead (#274 review round 8).
+/// Shared by [`cell_display_text`]'s own fallback (so a `Table` cell
+/// containing one of these shows the same text its standalone `Line`
+/// rendering already does — review round 3's original reasoning, now
+/// generalized past just the three it started with) *and*
+/// [`crate::measure::ConsoleMeasure::measure_custom`] (so the width
+/// `mikui-layout`'s column negotiation measures a cell at and the text
+/// `cell_display_text` actually prints for it can never drift apart —
+/// the review round 8's `MenuList` finding was exactly this kind of
+/// drift, just in the *renderer*, not the measurer; the same two-copies
+/// risk applies the moment a second caller needs the same text).
+pub(crate) fn custom_node_plain_text(type_name: &str, props: &serde_json::Value) -> Option<String> {
+    match type_name {
+        "badge" => Some(
+            props
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("badge")
+                .to_string(),
+        ),
+        // #274 review round 3: a standalone `Toggle`/`Slider`/
+        // `SegmentedSelect` node stores its state in `props`, not a
+        // `Text` child — the generic fallback only ever walks children,
+        // so a cell containing one of these rendered empty. Reuses the
+        // exact plain-text formatting their own standalone `Line`
+        // rendering already uses (`crate::high_level`'s `*_plain_text`
+        // helpers), so this can't drift from what that component
+        // renders as a bare sibling.
+        "toggle" => Some(crate::high_level::toggle_plain_text(
+            props
+                .get("checked")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            props
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default(),
+        )),
+        "slider" => Some(crate::high_level::slider_plain_text(
+            props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+            props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+            props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+        )),
+        "segmented_select" => {
+            let options: Vec<String> = props
+                .get("options")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            Some(crate::high_level::segmented_select_plain_text(
+                &options, selected,
+            ))
+        }
+        // #274 review round 8: a `MenuList` stores its item labels in
+        // `props` ("menu_list", written by `MenuList::lower_to_tree`),
+        // not a `Text` child — same gap, same fix shape as the three
+        // arms above (this was the review's own repro: a `MenuList`
+        // with "Open"/"Save" items rendered as `TableRow("")`).
+        "menu_list" => {
+            let items: Vec<String> = props
+                .get("items")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            Some(crate::high_level::menu_list_plain_text(&items))
+        }
+        _ => None,
     }
 }
 
@@ -3209,6 +3331,260 @@ mod tests {
         assert!(
             row.contains("[image 16x8]"),
             "the image's dimensions must appear, got {row:?}"
+        );
+    }
+
+    #[test]
+    fn a_flex_1_column_grows_to_fill_leftover_terminal_width_like_wgpu_would() {
+        // #274 review round 8: "The column-sizing acceptance criterion
+        // also remains unresolved... Route sizing through F1" — before
+        // this round, `push_table_lines` computed its own widths purely
+        // from cell *content*, with no concept of `flex-1`/`w-*`/
+        // `shrink-0` at all, so a `flex-1` column never grew past its own
+        // tiny content width the way the exact same tree already does on
+        // `mikui-wgpu` (and now, via `mikui_layout::table_column_widths`,
+        // here too). Two columns: a one-character `flex-1` cell and a
+        // fixed `w-10` (40px = 5 columns at this crate's 8px/column
+        // scale) cell, in a terminal wide enough that the `flex-1`
+        // column must visibly grow to absorb the difference rather than
+        // sitting flush against its own 1-character content.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let app = Mikui::new().child(
+            Table::new().row(
+                CoreTableRow::new()
+                    .cell(TableCell::new().class("flex-1").child(Text::new("A")))
+                    .cell(TableCell::new().class("w-10").child(Text::new("B"))),
+            ),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        // 30-column terminal, one 3-column separator between the two
+        // cells reserved first (see `push_table_lines`'s own comment) —
+        // 27 columns of content budget, split as `w-10`'s fixed 5 columns
+        // plus `flex-1`'s remaining 22.
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            30,
+        );
+
+        let row = layout
+            .iter()
+            .find_map(|line| match line {
+                Line::TableRow(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .expect("the table must emit exactly one body row");
+        let (col0, rest) = row
+            .split_once(TABLE_COLUMN_SEPARATOR)
+            .expect("two columns must be separated by the table's own separator");
+
+        assert_eq!(
+            col0,
+            format!("A{}", " ".repeat(21)),
+            "the flex-1 column must grow to 22 columns (1-char content \
+             plus 21 columns of grown space), not stay at its own \
+             1-character content width, got column 0 = {col0:?}"
+        );
+        assert_eq!(
+            rest, "B    ",
+            "the w-10 column must render at its own fixed 5 columns \
+             (40px / 8px-per-column), got column 1 = {rest:?}"
+        );
+    }
+
+    #[test]
+    fn a_max_w_10_cells_column_stays_at_its_5_column_ceiling_even_with_wide_content() {
+        // #274 review round 8 adversarial follow-up: an earlier version
+        // of this fix widened F1's own per-column result back out to
+        // whatever `cell_display_text`'s flattened string needed (a
+        // `max(F1, content)` floor, meant only to cover `Image`'s own
+        // real-pixel-vs-stub mismatch) — but that floor just as easily
+        // widened straight past a genuine `max-w-*` ceiling the moment a
+        // cell's own text was wider than it, silently reintroducing the
+        // review's own "Console computes its own widths" finding for
+        // this case too. A `max-w-10` cell (40px = 5 columns at this
+        // crate's 8px/column scale) holding a 16-character word, in a
+        // terminal with ample room, must still render at 5 columns, not
+        // 16.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let app = Mikui::new().child(
+            Table::new().row(
+                CoreTableRow::new().cell(
+                    TableCell::new()
+                        .class("max-w-10")
+                        .child(Text::new("XXXXXXXXXXXXXXXX")),
+                ),
+            ),
+        );
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            80,
+        );
+        let row = layout
+            .iter()
+            .find_map(|line| match line {
+                Line::TableRow(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .expect("the table must emit exactly one body row");
+        assert_eq!(
+            display_width(row),
+            5,
+            "the max-w-10 cell's one column must stay at its own 5-column \
+             ceiling even though its content is wider, got {row:?}"
+        );
+    }
+
+    #[test]
+    fn console_table_column_widths_agree_with_compute_layouts_own_cell_widths() {
+        // #274 review round 8: the acceptance criterion's own wording —
+        // "so Web, Console and WGPU agree" — checked end to end through
+        // the real rendering path (`walk_tree_with_width` →
+        // `push_table_lines`, not `table_column_widths` called directly
+        // the same way `push_table_lines` itself does, which could never
+        // catch a bug *inside* `push_table_lines`'s own use of that
+        // result — e.g. the round-8 adversarial follow-up's `max(F1,
+        // content)` floor, which this exact test (before being rewritten
+        // this way) passed right through). A two-column table, one
+        // narrow terminal (forces real shrinking, not just the easy
+        // unconstrained-grow case), compared against `compute_layout` —
+        // an independent reference computed from the table's `NodeId`
+        // directly, not by re-deriving it from `table_column_widths`.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+        use mikui_layout::{compute_layout, Size};
+
+        let app = Mikui::new().child(
+            Table::new().row(
+                CoreTableRow::new()
+                    .cell(TableCell::new().child(Text::new("a long first column of text")))
+                    .cell(TableCell::new().child(Text::new("a long second column of text"))),
+            ),
+        );
+        let tree = app.tree();
+        let table_id = tree.get(tree.root()).expect("root must exist").children[0];
+
+        let available_columns = 30usize;
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            tree,
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            available_columns,
+        );
+        let row = layout
+            .iter()
+            .find_map(|line| match line {
+                Line::TableRow(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .expect("the table must emit exactly one body row");
+        let via_push_table_lines: Vec<usize> = row
+            .split(TABLE_COLUMN_SEPARATOR)
+            .map(display_width)
+            .collect();
+
+        // Independent reference: `compute_layout` directly, against the
+        // real terminal width (`available_columns`, minus the one
+        // separator's own reserved space — the same budget `push_table_
+        // lines` itself negotiates against), with no call through
+        // `table_column_widths` at all.
+        let sep_width = display_width(TABLE_COLUMN_SEPARATOR);
+        let available_px = (available_columns - sep_width) as f32 * crate::measure::COLUMN_PX;
+        let layout_result = compute_layout(
+            tree,
+            Size::new(available_px, 600.0),
+            &crate::measure::ConsoleMeasure,
+        );
+        let table_node = tree.get(table_id).expect("table must exist");
+        let section_id = table_node.children[0];
+        let row_id = tree.get(section_id).expect("section must exist").children[0];
+        let row_node = tree.get(row_id).expect("row must exist");
+        let via_compute_layout: Vec<usize> = row_node
+            .children
+            .iter()
+            .map(|&cell_id| {
+                (layout_result.get(cell_id).unwrap().size.width / crate::measure::COLUMN_PX).floor()
+                    as usize
+            })
+            .collect();
+
+        assert_eq!(
+            via_push_table_lines, via_compute_layout,
+            "the columns push_table_lines actually renders must match \
+             compute_layout's own independently-derived cell widths \
+             (floored to whole columns), given the identical measurer"
+        );
+    }
+
+    #[test]
+    fn a_table_cell_containing_a_menu_list_shows_its_items_not_a_blank_cell() {
+        // #274 review round 8: same class of gap as round 3's toggle/
+        // slider/segmented_select fix — `MenuList` stores its item
+        // labels in `props` ("menu_list"), not a `Text` child, so
+        // `cell_display_text`'s children-walking fallback rendered it
+        // as an empty string. Reproduces the review's own repro
+        // exactly: a MenuList with "Open" and "Save" items, standalone
+        // first (to confirm the baseline still works) then inside a
+        // Table cell.
+        use mikui_core::components::{MenuList, Table, TableCell, TableRow as CoreTableRow};
+
+        let standalone = Mikui::new().child(MenuList::new().item("Open").item("Save"));
+        let mut standalone_layout = Vec::new();
+        let mut standalone_selectables = Vec::new();
+        walk_tree_with_width(
+            standalone.tree(),
+            &mut standalone_layout,
+            &mut standalone_selectables,
+            ScrollWindow::default(),
+            80,
+        );
+        assert_eq!(
+            standalone_selectables.len(),
+            2,
+            "a standalone MenuList must still render both items as \
+             selectable rows"
+        );
+
+        let app = Mikui::new().child(
+            Table::new().row(
+                CoreTableRow::new()
+                    .cell(TableCell::new().child(MenuList::new().item("Open").item("Save"))),
+            ),
+        );
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            80,
+        );
+
+        let row = layout
+            .iter()
+            .find_map(|line| match line {
+                Line::TableRow(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .expect("the table must emit exactly one body row");
+        assert!(
+            row.contains("Open") && row.contains("Save"),
+            "both menu items must appear in the cell's flattened text, \
+             got {row:?}"
         );
     }
 

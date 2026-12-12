@@ -35,6 +35,7 @@
 pub mod app;
 pub mod components;
 pub mod high_level;
+mod measure;
 pub mod prelude;
 pub mod renderer;
 

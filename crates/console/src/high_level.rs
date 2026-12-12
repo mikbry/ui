@@ -1281,6 +1281,22 @@ pub(crate) fn segmented_select_plain_text(options: &[String], selected: usize) -
         .join(" ")
 }
 
+/// The plain (unstyled) text a `MenuList` renders inside a `Table` cell
+/// (#274 review round 8) — unlike `toggle_plain_text`/`slider_plain_text`/
+/// `segmented_select_plain_text` above, a `MenuList` has no standalone
+/// single-line representation of its own at all (its real rendering is
+/// one `Line::MenuListItem` per item, each a separate row with its own
+/// selection-cursor state — see `push_menu_list_lines`) — so there is
+/// nothing existing to factor out of here; this is the one and only
+/// place a `MenuList`'s items get flattened into a single line. Joined
+/// with the same `", "` convention `cell_display_text`'s generic
+/// children-fallback uses between a cell's (space-separated) child
+/// nodes, just with a comma so a multi-item menu reads as a list rather
+/// than running its item labels together.
+pub(crate) fn menu_list_plain_text(items: &[String]) -> String {
+    items.join(", ")
+}
+
 /// Decide the styled text for one `SegmentedSelect` row (#580/#598):
 /// every option label, space-separated, with the selected one bracketed
 /// — the same "this is the active choice" convention `toggle_styled_

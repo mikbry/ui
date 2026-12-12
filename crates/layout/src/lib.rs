@@ -54,8 +54,8 @@ pub mod geometry;
 pub mod measure;
 
 pub use flex::{
-    compute_layout, explicit_height_px, explicit_width_px, leaf_padding_px, LayoutResult,
-    WIDTH_RECOVERY_EPSILON_PX,
+    compute_layout, explicit_height_px, explicit_width_px, leaf_padding_px, table_column_widths,
+    LayoutResult, WIDTH_RECOVERY_EPSILON_PX,
 };
 pub use geometry::{Point, Rect, Size};
 pub use measure::{LeafMeasure, Measured};
@@ -1033,6 +1033,66 @@ mod tests {
             (a0_width - 40.0).abs() < 0.01,
             "the max-w-10 cell must still render narrower than its own \
              column, at its own 40px ceiling, got {a0_width}"
+        );
+    }
+
+    #[test]
+    fn table_column_widths_agrees_with_compute_layouts_own_cell_rects() {
+        // #274 review round 8: "Route column width distribution for ALL
+        // backends through the shared layout engine (F1) so Web, Console
+        // and WGPU agree" — `mkui-web`/`mkui-console` have no nested-box
+        // layout pass of their own to read a `TableCell`'s rect out of,
+        // so they call the new public `table_column_widths` directly
+        // instead of `compute_layout`'s full tree walk. This pins that
+        // the two can never disagree: the same `max-w-10`/`w-20`
+        // same-column-conflict shape round 5/6's own tests use, checked
+        // both ways.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let w20 = || mikui_runtime::StyleClass::from_str("w-20".to_string());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let body = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row_a = tree.push_table_row_unchecked(body, empty_class());
+        let a0 = tree.push_table_cell_unchecked(
+            row_a,
+            mikui_runtime::TableCellKind::Data,
+            mikui_runtime::StyleClass::from_str("max-w-10".to_string()),
+        );
+        let a1 = tree.push_table_cell_unchecked(row_a, mikui_runtime::TableCellKind::Data, w20());
+        let row_b = tree.push_table_row_unchecked(body, empty_class());
+        let b0 = tree.push_table_cell_unchecked(row_b, mikui_runtime::TableCellKind::Data, w20());
+        let b1 = tree.push_table_cell_unchecked(row_b, mikui_runtime::TableCellKind::Data, w20());
+
+        let measure = FakeMeasure::new();
+        let viewport = Size::new(600.0, 600.0);
+        let result = compute_layout(&tree, viewport, &measure);
+        let via_compute_layout = [
+            result.get(a0).unwrap().size.width,
+            result.get(a1).unwrap().size.width,
+        ];
+        let via_compute_layout_other_row = [
+            result.get(b0).unwrap().size.width,
+            result.get(b1).unwrap().size.width,
+        ];
+        assert_eq!(
+            via_compute_layout, via_compute_layout_other_row,
+            "both rows must already agree on column widths via compute_layout \
+             (sanity check before comparing against the standalone entry point)"
+        );
+
+        let via_table_column_widths =
+            table_column_widths(&tree, &measure, viewport.width, table, viewport.width);
+        assert_eq!(
+            via_table_column_widths,
+            via_compute_layout.to_vec(),
+            "the standalone table_column_widths entry point must return \
+             exactly the same per-column widths compute_layout's own \
+             layout_table arm settles on for the identical tree"
         );
     }
 

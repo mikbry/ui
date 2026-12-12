@@ -154,6 +154,15 @@
     caption-side: bottom;
     font-size: 0.875rem;
     border-collapse: collapse;
+    /* #274 review round 8: `render.rs`'s `NodeKind::Table` arm now emits
+       an explicit `<colgroup>` of F1-negotiated pixel widths ahead of
+       every row — under the default `table-layout: auto`, a `<col>`
+       width is only a *minimum*; real content still drives the final
+       layout, silently ignoring the negotiated widths. `fixed` is what
+       makes the browser actually use them, the same way setting an
+       explicit width (not just a `max-width`) is what makes a `w-*`
+       class actually bind on any other node. */
+    table-layout: fixed;
   }
 
   /* Every row's own base rule — declared before the `tbody`/`tfoot`
@@ -184,6 +193,19 @@
     border-bottom: none;
   }
 
+  /* `overflow`/`text-overflow` (#274 review round 8): `table-layout:
+     fixed` above means a column's width is now exactly F1's negotiated
+     pixel value, not whatever its widest cell needs — combined with
+     `white-space: nowrap`, overflowing text has nowhere to wrap to, so
+     without a `hidden`/`ellipsis` backstop it would paint straight past
+     the cell's own box into its neighbor's. This also covers
+     `WebMeasure`'s own estimate coming in narrower than the real
+     rendered text would need (a heuristic measurer with no real glyph
+     metrics, not round 7's original bug, but the same class of
+     overlap failure) — truncating with an ellipsis, the same "degrade
+     sensibly, never overflow" bar every other backend's own fix for
+     this class of bug already holds to (`mikui-console`'s `fit_to_
+     width`, `mikui-layout`'s own column floor). */
   :where(.table-head) {
     height: 2.5rem;
     padding: 0.5rem;
@@ -192,12 +214,16 @@
     font-weight: 500;
     color: var(--foreground, oklch(0.145 0 0));
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   :where(.table-cell) {
     padding: 0.5rem;
     vertical-align: middle;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* `Image` (#196). `border-radius` on an `<img>` clips its own bitmap

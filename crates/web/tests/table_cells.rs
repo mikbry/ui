@@ -5,6 +5,7 @@
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
 
 use mikui_core::components::{Mikui as CoreMikui, Table, TableCell, TableRow};
+use mikui_web::measure::table_column_pixel_widths;
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
 use std::cell::RefCell;
@@ -82,13 +83,18 @@ fn column_header_row_header_and_data_cells_get_distinct_tags_scopes_and_roles() 
 
 /// Cross-row column alignment on `mikui-web` (review round 2's explicit
 /// ask): unlike `mikui-wgpu`/`mikui-console`, `mikui-web` renders a real
-/// `<table>`/`<thead>`/`<tbody>`/`<tr>`/`<th>`/`<td>` tree and does no
-/// pixel-position computation of its own — the browser's own native table
-/// layout algorithm sizes every column from the widest cell *in that
-/// column across every row*, for free, with no width class needed at all.
-/// A much shorter header cell ("Name") and a much longer body cell
-/// ("Alexandria Hopkins") in the same column must still end up left-
-/// aligned, because the browser, not `mikui-web`, owns that computation.
+/// `<table>`/`<thead>`/`<tbody>`/`<tr>`/`<th>`/`<td>` tree. As of #274
+/// review round 8, column widths are no longer left entirely to the
+/// browser's own native table-layout algorithm — `render.rs`'s
+/// `NodeKind::Table` arm emits an explicit `<colgroup>` of F1-negotiated
+/// pixel widths and sets `table-layout: fixed`, the same shared layout
+/// engine `mikui-wgpu`/`mikui-console` both route through (see
+/// `table_column_pixel_widths_matches_the_rendered_colgroup` below for
+/// the value-level check) — but the *alignment* guarantee this test
+/// checks is unchanged either way: a much shorter header cell ("Name")
+/// and a much longer body cell ("Alexandria Hopkins") in the same column
+/// must still end up left-aligned, because every row shares the exact
+/// same `<colgroup>`.
 #[wasm_bindgen_test]
 fn table_columns_stay_aligned_across_rows_via_the_browsers_native_table_layout() {
     let core = CoreMikui::new().child(
@@ -161,4 +167,90 @@ fn table_columns_stay_aligned_across_rows_via_the_browsers_native_table_layout()
         status_col > name_col,
         "the Status column must sit to the right of the Name column"
     );
+}
+
+/// #274 review round 8: the DOM's own `<colgroup>` must carry exactly
+/// the widths `table_column_pixel_widths` (the pure function `render.
+/// rs`'s `NodeKind::Table` arm calls) computes for the same tree and
+/// viewport — not just "some" width, and not the browser's own
+/// independently-negotiated one. This is the DOM-side half of the
+/// cross-backend equality the issue's acceptance criterion asks for;
+/// `mikui-layout`'s own `table_column_widths_agrees_with_compute_
+/// layouts_own_cell_rects` test and `mikui-console`'s `console_table_
+/// column_widths_agree_with_compute_layouts_own_cell_widths` test are
+/// the other two legs, all three checked against the same `compute_
+/// layout` reference per-backend.
+#[wasm_bindgen_test]
+fn table_column_pixel_widths_matches_the_rendered_colgroup() {
+    let core = CoreMikui::new().child(
+        Table::new().row(
+            TableRow::new()
+                .cell(TableCell::text("a long first column of text"))
+                .cell(TableCell::text("a long second column of text")),
+        ),
+    );
+    let (tree, _unused_registry) = core.into_parts();
+    let table_id = tree.get(tree.root()).expect("root must exist").children[0];
+
+    let viewport_width = web_sys::window()
+        .expect("window")
+        .inner_width()
+        .expect("inner_width")
+        .as_f64()
+        .expect("inner_width is a number") as f32;
+    let expected = table_column_pixel_widths(&tree, viewport_width, table_id);
+    assert!(
+        !expected.is_empty(),
+        "table_column_pixel_widths returned no columns for a real table"
+    );
+
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    doc.body()
+        .expect("document body")
+        .append_child(&wrapper)
+        .expect("append wrapper");
+
+    let table_el = wrapper
+        .query_selector("table")
+        .expect("query_selector")
+        .expect("Table must render a <table>");
+    let first_child = table_el
+        .first_element_child()
+        .expect("<table> must have at least one child element");
+    assert_eq!(
+        first_child.tag_name().to_lowercase(),
+        "colgroup",
+        "<colgroup> must be the table's first child element"
+    );
+    let colgroup = first_child;
+
+    let cols: Vec<web_sys::HtmlElement> = (0..expected.len())
+        .map(|i| {
+            colgroup
+                .query_selector(&format!(":scope > col:nth-child({})", i + 1))
+                .expect("query_selector")
+                .unwrap_or_else(|| panic!("missing <col> #{}", i + 1))
+                .dyn_into::<web_sys::HtmlElement>()
+                .expect("col is an HtmlElement")
+        })
+        .collect();
+    assert_eq!(cols.len(), expected.len(), "unexpected <col> count");
+
+    for (i, (col, expected_width)) in cols.iter().zip(expected.iter()).enumerate() {
+        let rendered = col
+            .style()
+            .get_property_value("width")
+            .expect("get_property_value");
+        let expected_text = format!("{expected_width}px");
+        assert_eq!(
+            rendered, expected_text,
+            "<col> #{i}'s width must match table_column_pixel_widths's output exactly"
+        );
+    }
 }
