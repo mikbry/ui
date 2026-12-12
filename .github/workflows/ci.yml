@@ -1200,6 +1200,8 @@ jobs:
         run: |
           npm ci --prefix examples/shadcn-parity/reference
           examples/shadcn-parity/build.sh
+      - name: Browser launcher lifecycle controls
+        run: node examples/shadcn-parity/verify-browser-startup.mjs
       - name: Checkbox reference readiness, late mount and failure paths
         env:
           CHROME_EXTRA_ARGS: --no-sandbox
