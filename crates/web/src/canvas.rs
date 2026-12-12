@@ -895,6 +895,18 @@ impl CanvasApp {
         let armed_node = self
             .pointer
             .armed()
+            // #717/#276: Primary pointer paint follows hover, while the
+            // PointerState stays armed for re-entry and release dispatch.
+            // Keep this canvas-only adapter separate from keyboard paint
+            // and the shared native walker's activation contract.
+            .filter(|&id| {
+                hovered_node == Some(id)
+                    || !matches!(
+                        self.core.tree().get(id).map(|n| &n.kind),
+                        Some(NodeKind::Button(b))
+                            if b.variant == mikui_runtime::ButtonVariant::Primary
+                    )
+            })
             .or_else(|| self.key_pressed_button.as_ref().map(|(node, _)| *node))
             .filter(|&id| {
                 matches!(
