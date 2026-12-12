@@ -91,7 +91,10 @@ fn a_closed_collapsible_has_its_content_display_none_and_opens_on_click() {
         "none",
         "closed by default — inline `display: none` must actually win"
     );
-    assert_eq!(trigger.get_attribute("aria-expanded").as_deref(), Some("false"));
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
 
     dispatch_click(trigger);
 
@@ -103,7 +106,10 @@ fn a_closed_collapsible_has_its_content_display_none_and_opens_on_click() {
          `display: none` rule behind it would make `sync_disclosure_\
          group`'s own inline override silently win for nothing"
     );
-    assert_eq!(trigger.get_attribute("aria-expanded").as_deref(), Some("true"));
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("true")
+    );
 
     dispatch_click(trigger);
     assert_eq!(
@@ -111,7 +117,10 @@ fn a_closed_collapsible_has_its_content_display_none_and_opens_on_click() {
         "none",
         "clicking the same trigger again must close it back up"
     );
-    assert_eq!(trigger.get_attribute("aria-expanded").as_deref(), Some("false"));
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
 }
 
 #[wasm_bindgen_test]
@@ -120,16 +129,17 @@ fn the_trigger_glyph_is_in_its_own_aria_hidden_span_not_the_accessible_name() {
     // folding the glyph into the whole button's `textContent` would
     // make the accessible name "v Section"/"> Section", redundant noise
     // once `aria-expanded` already states the open/closed fact.
-    let (wrapper, _tree) = mount(
-        CoreMikui::new().child(Collapsible::new("Section").open(false)),
-    );
+    let (wrapper, _tree) = mount(CoreMikui::new().child(Collapsible::new("Section").open(false)));
     let trigger = &disclosure_triggers(&wrapper)[0];
 
     let glyph_span = trigger
         .query_selector(".disclosure-trigger-glyph")
         .expect("query_selector")
         .expect("a glyph span");
-    assert_eq!(glyph_span.get_attribute("aria-hidden").as_deref(), Some("true"));
+    assert_eq!(
+        glyph_span.get_attribute("aria-hidden").as_deref(),
+        Some("true")
+    );
     assert_eq!(glyph_span.text_content(), Some(">".to_string()));
     assert_eq!(
         trigger.text_content(),
@@ -147,16 +157,17 @@ fn the_trigger_glyph_is_in_its_own_aria_hidden_span_not_the_accessible_name() {
 
 #[wasm_bindgen_test]
 fn the_trigger_advertises_aria_controls_matching_its_contents_id() {
-    let (wrapper, _tree) = mount(
-        CoreMikui::new().child(Collapsible::new("Section").open(false)),
-    );
+    let (wrapper, _tree) = mount(CoreMikui::new().child(Collapsible::new("Section").open(false)));
     let trigger = &disclosure_triggers(&wrapper)[0];
     let content = trigger.next_element_sibling().expect("content sibling");
 
     let controls = trigger
         .get_attribute("aria-controls")
         .expect("aria-controls must be set");
-    assert_eq!(content.get_attribute("id").as_deref(), Some(controls.as_str()));
+    assert_eq!(
+        content.get_attribute("id").as_deref(),
+        Some(controls.as_str())
+    );
     assert_eq!(
         document().get_element_by_id(&controls).as_ref(),
         Some(&content),
@@ -169,19 +180,29 @@ fn opening_the_second_accordion_item_in_single_mode_closes_the_first_already_mou
     // The DOM-specific gotcha: this backend mounts the whole tree once.
     // Opening item 2 in single mode must also re-sync item 1's own
     // already-mounted trigger/content pair — not just item 2's.
-    let (wrapper, tree) = mount(CoreMikui::new().child(
-        Accordion::new()
-            .item(AccordionItem::new("One").open(true).child(Text::new("1")))
-            .item(AccordionItem::new("Two").child(Text::new("2"))),
-    ));
+    let (wrapper, tree) = mount(
+        CoreMikui::new().child(
+            Accordion::new()
+                .item(AccordionItem::new("One").open(true).child(Text::new("1")))
+                .item(AccordionItem::new("Two").child(Text::new("2"))),
+        ),
+    );
     let triggers = disclosure_triggers(&wrapper);
     let trigger_one = &triggers[0];
     let trigger_two = &triggers[1];
     let content_one = trigger_one.next_element_sibling().expect("content one");
     let content_two = trigger_two.next_element_sibling().expect("content two");
 
-    assert_ne!(computed_display(&content_one), "none", "item one starts open");
-    assert_eq!(computed_display(&content_two), "none", "item two starts closed");
+    assert_ne!(
+        computed_display(&content_one),
+        "none",
+        "item one starts open"
+    );
+    assert_eq!(
+        computed_display(&content_two),
+        "none",
+        "item two starts closed"
+    );
 
     dispatch_click(trigger_two);
 
@@ -194,7 +215,11 @@ fn opening_the_second_accordion_item_in_single_mode_closes_the_first_already_mou
         trigger_one.get_attribute("aria-expanded").as_deref(),
         Some("false")
     );
-    assert_ne!(computed_display(&content_two), "none", "item two is now open");
+    assert_ne!(
+        computed_display(&content_two),
+        "none",
+        "item two is now open"
+    );
     assert_eq!(
         trigger_two.get_attribute("aria-expanded").as_deref(),
         Some("true")
@@ -202,8 +227,14 @@ fn opening_the_second_accordion_item_in_single_mode_closes_the_first_already_mou
 
     let controls_one = trigger_one.get_attribute("aria-controls").unwrap();
     let controls_two = trigger_two.get_attribute("aria-controls").unwrap();
-    assert_eq!(content_one.get_attribute("id").as_deref(), Some(controls_one.as_str()));
-    assert_eq!(content_two.get_attribute("id").as_deref(), Some(controls_two.as_str()));
+    assert_eq!(
+        content_one.get_attribute("id").as_deref(),
+        Some(controls_one.as_str())
+    );
+    assert_eq!(
+        content_two.get_attribute("id").as_deref(),
+        Some(controls_two.as_str())
+    );
     assert_ne!(controls_one, controls_two);
 
     let _ = tree;
@@ -211,9 +242,8 @@ fn opening_the_second_accordion_item_in_single_mode_closes_the_first_already_mou
 
 #[wasm_bindgen_test]
 fn a_disabled_trigger_is_disabled_and_never_toggles() {
-    let (wrapper, _tree) = mount(
-        CoreMikui::new().child(Collapsible::new("Section").open(false).disabled(true)),
-    );
+    let (wrapper, _tree) =
+        mount(CoreMikui::new().child(Collapsible::new("Section").open(false).disabled(true)));
     let trigger = &disclosure_triggers(&wrapper)[0];
     let content = trigger.next_element_sibling().expect("content sibling");
     assert!(trigger.disabled());

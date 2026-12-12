@@ -177,7 +177,12 @@ pub(crate) fn push_disclosure_trigger(
         "multiple": multiple,
         "on_toggle_action": on_toggle_action,
     });
-    let trigger_id = tree.push_custom(wrapper_id, "disclosure_trigger", props, "disclosure-trigger")?;
+    let trigger_id = tree.push_custom(
+        wrapper_id,
+        "disclosure_trigger",
+        props,
+        "disclosure-trigger",
+    )?;
 
     let layout_tokens = tree
         .get(wrapper_id)
@@ -224,7 +229,10 @@ fn set_disclosure_content_open(tree: &mut AppTree, content_id: NodeId, open: boo
     let Some(current) = tree.get(content_id).map(|n| n.class.raw().to_string()) else {
         return;
     };
-    let mut tokens: Vec<&str> = current.split_whitespace().filter(|&t| t != "hidden").collect();
+    let mut tokens: Vec<&str> = current
+        .split_whitespace()
+        .filter(|&t| t != "hidden")
+        .collect();
     if !open {
         tokens.push("hidden");
     }
@@ -399,10 +407,7 @@ mod tests {
 
     #[test]
     fn next_open_in_multiple_mode_only_flips_the_pressed_index() {
-        assert_eq!(
-            next_open(&[true, false], true, 1),
-            vec![true, true]
-        );
+        assert_eq!(next_open(&[true, false], true, 1), vec![true, true]);
     }
 
     /// Regression for the layout-parity self-review finding: before

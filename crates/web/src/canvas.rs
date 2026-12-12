@@ -3493,8 +3493,7 @@ fn activate_alert_dialog_focused_node(
 /// toggle::activate` already has. `false` for any other node, a disabled
 /// trigger, or a stale `NodeId` — nothing to redraw.
 fn toggle_disclosure_trigger(tree: &mut AppTree, node_id: NodeId) -> bool {
-    let Some(action) = mikui_core::components::disclosure::toggle_disclosure(tree, node_id)
-    else {
+    let Some(action) = mikui_core::components::disclosure::toggle_disclosure(tree, node_id) else {
         return false;
     };
     if let Some(action) = action {

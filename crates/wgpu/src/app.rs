@@ -3118,9 +3118,10 @@ impl WgpuApp {
             return false;
         };
         let core = Rc::clone(core);
-        let Some(action) =
-            mikui_core::components::disclosure::toggle_disclosure(core.borrow_mut().tree_mut(), node_id)
-        else {
+        let Some(action) = mikui_core::components::disclosure::toggle_disclosure(
+            core.borrow_mut().tree_mut(),
+            node_id,
+        ) else {
             return false;
         };
         if let Some(action) = action {

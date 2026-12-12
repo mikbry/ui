@@ -1875,13 +1875,16 @@ mod tests {
         }
         assert_eq!(cards, 1, "exactly one Card node");
         assert_eq!(
-            button_count, 25,
-            "card footer (2) + button row (4) + #582's collapsible (2) \
-             and accordion (2) trigger buttons + pagination's 7 buttons \
+            button_count, 21,
+            "card footer (2) + button row (4) + pagination's 7 buttons \
              (prev/next + 5 page numbers for page 5 of 20) + command's 3 \
              item buttons (Apple/Banana/Cherry) + context menu's 3 item \
              buttons (Copy/Paste/Delete) + #672 round 2's alert dialog's \
-             2 buttons (Cancel/Action)"
+             2 buttons (Cancel/Action) — #672 round 4: #582's collapsible \
+             (2) and accordion (2) triggers are no longer `NodeKind::\
+             Button`s at all, now a shared `NodeKind::Custom` \
+             `\"disclosure_trigger\"` leaf (see `mikui_core::components::\
+             disclosure`'s own doc for why), so they no longer count here"
         );
     }
 

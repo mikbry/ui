@@ -3014,7 +3014,10 @@ mod tests {
                 .child(mikui_core::components::Text::new("content")),
         );
         app.build_layout();
-        assert!(matches!(app.layout.as_slice(), [Line::DisclosureTrigger(0)]));
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::DisclosureTrigger(0)]
+        ));
 
         app.handle_enter();
         assert!(matches!(
@@ -3023,7 +3026,10 @@ mod tests {
         ));
 
         app.handle_enter();
-        assert!(matches!(app.layout.as_slice(), [Line::DisclosureTrigger(0)]));
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::DisclosureTrigger(0)]
+        ));
     }
 
     #[test]
@@ -4147,10 +4153,7 @@ mod tests {
             .iter()
             .position(|s| matches!(s, Selectable::DisclosureTrigger(_)))
             .expect("the disclosure trigger must be a real entry in the global selection list");
-        assert_eq!(
-            app.selectables[trigger_index].scroll_area(),
-            Some(area_id)
-        );
+        assert_eq!(app.selectables[trigger_index].scroll_area(), Some(area_id));
 
         assert!(
             app.layout.contains(&Line::DisclosureTrigger(trigger_index)),

@@ -118,7 +118,9 @@ impl LowerToTree for Pagination {
             // saturates its own, separate `current_page + sibling_count`
             // arithmetic (see that module's own doc); this one-off
             // target computation needs the same treatment.
-            self.current_page.saturating_add(1).min(self.total_pages.max(1)),
+            self.current_page
+                .saturating_add(1)
+                .min(self.total_pages.max(1)),
             self.current_page >= self.total_pages,
         );
         registry.lower_boxed(Box::new(next), tree, wrapper_id)?;
@@ -250,9 +252,8 @@ mod tests {
     /// component, not just that headless function directly.
     #[test]
     fn extreme_sibling_count_with_extreme_total_pages_does_not_hang() {
-        let app = Mikui::new().child(
-            Pagination::new(usize::MAX, usize::MAX).sibling_count(usize::MAX),
-        );
+        let app =
+            Mikui::new().child(Pagination::new(usize::MAX, usize::MAX).sibling_count(usize::MAX));
         let root = app.tree().get(app.tree().root()).unwrap();
         let wrapper = app.tree().get(root.children[0]).unwrap();
         // Previous + Next + a bounded handful of numbered pages/ellipses

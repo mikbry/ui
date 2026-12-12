@@ -1449,9 +1449,12 @@ fn push_scroll_area_lines(
             // #582 round 4: same remap every other trigger row above
             // already needs — see this match's own doc for the bug a
             // missing arm here causes.
-            Line::DisclosureTrigger(i) => {
-                remap_selectable(*i, &scoped_selectables, selectables, Line::DisclosureTrigger)
-            }
+            Line::DisclosureTrigger(i) => remap_selectable(
+                *i,
+                &scoped_selectables,
+                selectables,
+                Line::DisclosureTrigger,
+            ),
             other => other.clone(),
         };
         layout.push(remapped);

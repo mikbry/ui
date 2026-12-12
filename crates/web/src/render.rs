@@ -1846,7 +1846,9 @@ fn set_content_display(content_element: &Element, open: bool) {
             .style()
             .set_property("display", if open { "" } else { "none" });
     }
-    let _ = content_element.class_list().toggle_with_force("hidden", !open);
+    let _ = content_element
+        .class_list()
+        .toggle_with_force("hidden", !open);
 }
 
 fn sync_context_menu_visibility(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
@@ -3027,7 +3029,11 @@ fn sync_disclosure_group(tree: &AppTree, trigger_id: NodeId, trigger_element: &E
             continue;
         };
         let _ = dom_trigger.set_attribute("aria-expanded", if open { "true" } else { "false" });
-        if let Some(glyph_span) = dom_trigger.query_selector(".disclosure-trigger-glyph").ok().flatten() {
+        if let Some(glyph_span) = dom_trigger
+            .query_selector(".disclosure-trigger-glyph")
+            .ok()
+            .flatten()
+        {
             glyph_span.set_text_content(Some(if open { "v" } else { ">" }));
         }
         let Some(dom_content) = dom_children.item((index + 1) as u32) else {
@@ -3095,9 +3101,10 @@ fn render_disclosure_trigger(
         let button_for_click: Element = button.clone().into();
         let onclick = Closure::wrap(Box::new(move |_event: web_sys::MouseEvent| {
             let id = NodeId::from_raw(node_index, node_generation);
-            let Some(action) =
-                mikui_core::components::disclosure::toggle_disclosure(&mut owner_for_click.borrow_mut(), id)
-            else {
+            let Some(action) = mikui_core::components::disclosure::toggle_disclosure(
+                &mut owner_for_click.borrow_mut(),
+                id,
+            ) else {
                 return;
             };
             if let Some(action) = action {
