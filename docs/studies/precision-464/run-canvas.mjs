@@ -1,0 +1,165 @@
+// Node 22+, no dependencies. JSON stdout; all files served from this checkout.
+import { createServer } from 'node:http';
+import { readFile, writeFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+
+const root = new URL('../../../', import.meta.url);
+const files = new Map([
+  ['/', new URL('canvas.html', import.meta.url)],
+  ['/canvas.mjs', new URL('canvas.mjs', import.meta.url)],
+  ['/ui.wgsl', new URL('crates/wgpu/src/render/ui_triangles.wgsl', root)],
+  ...['precision_canvas.js', 'precision_canvas_bg.wasm'].map(p => [`/pkg/${p}`, new URL(`examples/precision-canvas/pkg/${p}`, root)]),
+  ['/present.wgsl', new URL('crates/wgpu/src/render/present.wgsl', root)],
+]);
+const server = createServer(async (req, res) => {
+  try {
+    const file = files.get(new URL(req.url, 'http://localhost').pathname);
+    if (!file) { res.writeHead(404).end(); return; }
+    res.setHeader('Content-Type', /\.(mjs|js)$/.test(file.pathname) ? 'text/javascript' : file.pathname.endsWith('.wasm') ? 'application/wasm' : file.pathname.endsWith('.html') ? 'text/html' : 'text/plain');
+    res.end(await readFile(file));
+  } catch { res.writeHead(500).end(); }
+});
+
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const generated = new URL('target/', root);
+await mkdir(generated, { recursive: true });
+const profile = await mkdtemp(fileURLToPath(new URL('precision-464-chrome-', generated)));
+const chrome = process.env.CHROME_BIN ?? (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
+let stderr = '', failure, ws;
+let closeBrowser = () => Promise.resolve();
+const child = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--force-device-scale-factor=1', '--force-color-profile=srgb', '--window-size=800,600', ...(process.env.CHROME_EXTRA_ARGS ?? '').split(/\s+/).filter(Boolean), 'about:blank']);
+child.stderr.on('data', data => { stderr = (stderr + data).slice(-4000); });
+child.on('error', error => { failure = error; });
+child.on('exit', (code, signal) => { failure = new Error(`Chrome exited: ${code ?? signal}\n${stderr}`); });
+const deadline = Date.now() + 180000;
+let timer;
+try {
+  let port;
+  while (Date.now() < deadline) {
+    if (failure) throw failure;
+    try { port = Number((await readFile(`${profile}/DevToolsActivePort`, 'utf8')).split('\n')[0]); } catch {}
+    port ||= Number(stderr.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/)?.[1]);
+    if (port) break;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  if (!port) throw new Error(`Chrome did not start\n${stderr}`);
+  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  ws = new WebSocket(pages.find(p => p.type === 'page').webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.addEventListener('open', resolve, { once: true }); ws.addEventListener('error', reject, { once: true }); });
+  let next = 0;
+  const pending = new Map();
+  ws.addEventListener('message', e => {
+    const msg = JSON.parse(e.data), p = pending.get(msg.id);
+    if (!p) return;
+    pending.delete(msg.id);
+    if (msg.error) p.reject(new Error(msg.error.message)); else p.resolve(msg.result);
+  });
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++next; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params }));
+  });
+  closeBrowser = () => send('Browser.close');
+  timer = setTimeout(() => { for (const p of pending.values()) p.reject(new Error('CDP study timed out')); ws.close(); }, 180000);
+  const output = new URL('target/precision-464/canvas/', root);
+  await mkdir(output, { recursive:true });
+  const evaluate = async expression => {
+    const r = await send('Runtime.evaluate', {expression, awaitPromise:true, returnByValue:true});
+    if(r.exceptionDetails) throw Error(JSON.stringify(r.exceptionDetails));
+    return r.result.value;
+  };
+  const hash = data => createHash('sha256').update(Buffer.from(data)).digest('hex');
+  const at = (data,x,y,w) => data.slice((y*w+x)*4,(y*w+x)*4+4);
+  const probes = {surface:[8,8], halo:[72,88], card:[72,72], black10:[24,112], white50:[56,112], gray50:[88,112]};
+  const rows=[];
+  const matrix = [
+    ...['dark','light'].flatMap(theme => [['direct',1],['linear8',1],['linear8',4],['srgb',1],['srgb',4],['srgb-view',1],['srgb-view',4]].map(([mode,samples])=>({theme,mode,samples}))),
+    {theme:'dark',mode:'missing-encode',samples:1}, {theme:'dark',mode:'double-encode',samples:1},
+    {theme:'dark',mode:'srgb',samples:4,repeat:true},
+  ];
+  for(const test of matrix) {
+    const {theme,mode,samples}=test;
+    await send('Page.navigate', {url:`http://127.0.0.1:${server.address().port}/?mode=${mode}&samples=${samples}&theme=${theme}`});
+    for(let i=0;;i++) {
+      if(await evaluate(`location.search === '?mode=${mode}&samples=${samples}&theme=${theme}' && !!window.study`)) break;
+      assert.ok(i<600, 'Page did not initialize');
+      await new Promise(r=>setTimeout(r,50));
+    }
+    const measured=await evaluate('window.study');
+    assert.equal(measured.width,192); assert.equal(measured.height,128); assert.equal(measured.dpr,1);
+    const pipelines=measured.trace.filter(t=>t.op==='createRenderPipeline');
+    assert.ok(pipelines.length>=4,'real UI, analytic shadow, image and Slug pipelines');
+    assert.ok(pipelines.some(t=>t.actual.entry.includes('shadow')));
+    if(mode==='direct') {
+      assert.ok(pipelines.some(t=>t.actual.entry.includes('encode_srgb')),'shipped encoded entry point');
+      assert.ok(!measured.trace.some(t=>t.op==='present'),'direct canvas has no present pass');
+    } else {
+      assert.ok(pipelines.every(t=>!t.actual.entry.includes('encode_srgb')),'linear fragment outputs before storage');
+      assert.ok(pipelines.every(t=>t.actual.samples===samples),'retarget all production lanes');
+      const attachments=measured.trace.filter(t=>t.op==='colorAttachment');
+      assert.ok(attachments.length>=2,'clear then production load/composition');
+      assert.ok(attachments.every(t=>t.resolve===(samples===4)),'explicit resolve on each persistent MSAA segment');
+    }
+    const {raw,display,...metadata}=measured;
+    const shot=await send('Page.captureScreenshot',{format:'png',clip:{x:0,y:0,width:192,height:128,scale:1}});
+    const screenshot=await evaluate(`(async()=>{const i=new Image();i.src='data:image/png;base64,${shot.data}';await i.decode();const c=document.createElement('canvas');c.width=192;c.height=128;const x=c.getContext('2d');x.drawImage(i,0,0);return [...x.getImageData(0,0,192,128).data]})()`);
+    // Opaque canvas presentation forces compositor alpha to 255. Its raw
+    // attachment alpha can differ; retain it separately, compare RGB bytes.
+    const maxScreenshotDelta=Math.max(...display.map((v,i)=>i%4===3 ? 0 : Math.abs(v-screenshot[i])));
+    const name=`${theme}-${mode}-${samples}${test.repeat?'-repeat':''}`;
+    await writeFile(new URL(`${name}.png`,output),Buffer.from(shot.data,'base64'));
+    await writeFile(new URL(`${name}-raw.rgba`,output),Buffer.from(raw));
+    await writeFile(new URL(`${name}-display.rgba`,output),Buffer.from(display));
+    if(maxScreenshotDelta>1) {
+      const differences=[];
+      for(let i=0;i<display.length;i+=4) if(display.slice(i,i+4).some((v,j)=>Math.abs(v-screenshot[i+j])>1)) differences.push({x:i/4%192,y:Math.floor(i/4/192),gpu:display.slice(i,i+4),shot:screenshot.slice(i,i+4)});
+      await writeFile(new URL(`${name}-mismatch.json`,output),JSON.stringify({metadata,rect:await evaluate('JSON.stringify(document.querySelector("#gpu").getBoundingClientRect())'),differences},null,2));
+    }
+    assert.ok(maxScreenshotDelta<=1, `${name}: Canvas/compositor mismatch: ${maxScreenshotDelta}`);
+    assert.ok(screenshot.every((v,i)=>i%4!==3||v===255),`${name}: opaque compositor output`);
+    if(mode!=='direct') assert.ok(display.every((v,i)=>i%4!==3||v===255),`${name}: experimental opaque storage`);
+    const probe = data => Object.fromEntries(Object.entries(probes).map(([k,[x,y]])=>[k,at(data,x,y,192)]));
+    rows.push({...metadata, repeat:!!test.repeat, rawProbes:probe(raw),displayProbes:probe(display),screenshotProbes:probe(screenshot),haloProfile:[86,87,88,89,90].map(y=>({y,raw:at(raw,72,y,192),display:at(display,72,y,192)})),rawSha256:hash(raw),displaySha256:hash(display),screenshotSha256:hash(Buffer.from(shot.data,'base64')),maxScreenshotDelta,artifact:name,display});
+  }
+  const find=(dark,mode,samples=1)=>rows.find(r=>r.dark===dark&&r.mode===mode&&r.samples===samples&&!r.repeat);
+  const diff=(a,b)=>{let max=0,changed=0,sum=0;for(let i=0;i<a.length;i++){const d=Math.abs(a[i]-b[i]);max=Math.max(max,d);changed+=d!==0;sum+=d;}return {max,changedChannels:changed,mean:sum/a.length};};
+  const comparisons=[];
+  for(const dark of [true,false]) {
+    for(const samples of [1,4]) {
+      const linear=find(dark,'linear8',samples),srgb=find(dark,'srgb',samples),view=find(dark,'srgb-view',samples);
+      assert.ok(diff(srgb.display,view.display).max<=1,'single encoding: plain/sRGB present views must agree');
+      if(dark) {
+        assert.equal(linear.rawProbes.surface[0],1);
+        assert.equal(linear.rawProbes.black10[0],linear.rawProbes.surface[0]);
+        assert.equal(linear.displayProbes.surface[0],linear.displayProbes.black10[0]);
+        assert.ok(srgb.displayProbes.black10[0]<srgb.displayProbes.surface[0]);
+        assert.ok(srgb.displayProbes.surface[0]<srgb.displayProbes.halo[0]&&srgb.displayProbes.halo[0]<srgb.displayProbes.card[0]);
+        assert.equal(srgb.rawProbes.surface[0],srgb.displayProbes.surface[0]);
+      }
+      assert.ok(Math.abs(srgb.displayProbes.gray50[0]-128)<=1,'authored gray survives one encoding');
+      comparisons.push({dark,samples,candidateVsLinear:diff(srgb.display,linear.display),presentViews:diff(srgb.display,view.display)});
+    }
+    const one=find(dark,'srgb'),four=find(dark,'srgb',4);
+    // Compare the geometric witness region, excluding the analytic card.
+    let changed=0;
+    for(let y=0;y<64;y++)for(let x=136;x<192;x++)if(at(one.display,x,y,192).some((v,i)=>v!==at(four.display,x,y,192)[i]))changed++;
+    assert.ok(changed>0,'4x must alter the diagonal witness coverage');
+    comparisons.push({dark,msaaWitnessChangedPixels:changed});
+  }
+  const direct=find(true,'direct'),correct=find(true,'srgb'),missing=find(true,'missing-encode'),double=find(true,'double-encode');
+  assert.ok(correct.displayProbes.white50[0]>direct.displayProbes.white50[0]+40,'linear and encoded blending must separate');
+  assert.ok(missing.displayProbes.gray50[0]<70,'missing OETF negative control');
+  assert.ok(double.displayProbes.gray50[0]>175,'double OETF negative control');
+  assert.equal(rows.at(-1).displaySha256,find(true,'srgb',4).displaySha256,'repeat page draw');
+  const sources={};
+  for(const path of ['docs/studies/precision-464/canvas.mjs','docs/studies/precision-464/run-canvas.mjs','examples/precision-canvas/src/lib.rs','crates/web/src/canvas.rs','crates/wgpu/src/render/present.wgsl','examples/precision-canvas/pkg/precision_canvas_bg.wasm']) sources[path]=hash(await readFile(new URL(path,root)));
+  const result={browser:await send('Browser.getVersion'),chromeExtraArgs:process.env.CHROME_EXTRA_ARGS??'',sources,comparisons,rows:rows.map(({display,...r})=>r)};
+  await writeFile(new URL('results.json',output),JSON.stringify(result,null,2)+'\n');
+  console.log(JSON.stringify(result,null,2));
+} finally {
+  await Promise.race([closeBrowser().catch(()=>{}), new Promise(resolve=>setTimeout(resolve,1000))]);
+  clearTimeout(timer); ws?.close(); child.kill('SIGKILL'); server.closeAllConnections(); server.close();
+  // Only this runner's disposable Chrome profile is removed.
+  await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+}
