@@ -401,6 +401,17 @@ the HUD `Scene` API. Any visual regression in the HUD pipeline shows up here.
 cargo run -p native-window --release
 ```
 
+An isolated owned-app font preference demo uses existing registered SFNT faces,
+with visible **Use plain font** and **Restore authored font** actions:
+
+```bash
+cargo run -p mikui-wgpu --example plain_font --locked
+cargo run -p mikui-wgpu --example plain_font --locked -- --scale=2
+```
+
+This opt-in recipe preserves native/HUD defaults. See the
+[native plain-font evidence and API recipe](docs/reports/native-plain-font-204/README.md).
+
 ### Native Menu & Tray Example
 
 **Native Menu & Tray** — `mikui-native` (#555) end to end: a real macOS

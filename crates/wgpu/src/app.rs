@@ -30,6 +30,12 @@ use crate::theme::WgpuTheme;
 use crate::types::{Scene, Size};
 use mikui_core::theme::ThemeMode;
 
+#[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+#[path = "app_plain_font.rs"]
+mod plain_font;
+#[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+pub use plain_font::{FontFaces, FontMode, FontPreference};
+
 #[cfg(not(target_arch = "wasm32"))]
 use winit::{
     application::ApplicationHandler,
@@ -138,6 +144,8 @@ pub struct WgpuApp {
     /// and [`WgpuApp::set_slug_font_id_medium`].
     #[cfg(feature = "slug")]
     slug_font_id_medium: Option<FontId>,
+    #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+    plain_font: Option<plain_font::Selection>,
     theme: WgpuTheme,
     /// Which [`ThemeMode`] [`WgpuApp::theme`] is currently tracking (#555).
     /// `Light`/`Dark` are pinned — nothing but an explicit
@@ -854,6 +862,8 @@ impl WgpuApp {
             slug_font_id_bold: None,
             #[cfg(feature = "slug")]
             slug_font_id_medium: None,
+            #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
+            plain_font: None,
             theme: WgpuTheme::default(),
             // #555: light-first, matching `WgpuTheme::default()`'s own
             // light preset (#549/#550) — `System` is an explicit opt-in
@@ -1566,6 +1576,8 @@ impl WgpuApp {
     /// stale scene every frame on a false "changed" signal.
     #[cfg(not(target_arch = "wasm32"))]
     fn try_rebuild_scene_from_tree(&mut self) -> bool {
+        #[cfg(feature = "slug")]
+        self.apply_font_preference();
         if self.core.is_none() || self.registry.is_none() {
             return false;
         }
@@ -1896,6 +1908,8 @@ impl WgpuApp {
     /// dirty in that case, so the next frame's call retries).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn update_frame(&mut self) -> bool {
+        #[cfg(feature = "slug")]
+        self.apply_font_preference();
         let Some(core) = self.core.as_ref() else {
             return false;
         };
@@ -7196,6 +7210,8 @@ impl ApplicationHandler for WgpuApp {
                 }
             }
             WindowEvent::RedrawRequested => {
+                #[cfg(feature = "slug")]
+                self.apply_font_preference();
                 self.sync_renderer_to_current_window_size();
                 // If the tree dirtied between events, rebuild before
                 // painting — or (#351) if the caret blink phase flipped
@@ -7315,6 +7331,8 @@ impl WgpuApp {
     /// a tick happened to land while a field is focused.
     #[cfg(not(target_arch = "wasm32"))]
     fn on_about_to_wait_tick(&mut self) -> Option<std::time::Instant> {
+        #[cfg(feature = "slug")]
+        self.apply_font_preference();
         self.flush_native_text_field_ime();
         self.frame_counter = self.frame_counter.saturating_add(1);
         // #459 review follow-up: drains unconditionally (not folded into

@@ -1,0 +1,786 @@
+{
+  "base": "fe979a14d19db418cda4053effdc87ae8ee21f46",
+  "host": "macOS arm64",
+  "rust": "1.100.1",
+  "environment": {
+    "CARGO_TARGET_DIR": "target/native-plain-font-build",
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "RUSTDOCFLAGS": "-D warnings",
+    "TMPDIR": "target/native-plain-font-validation/tmp"
+  },
+  "checks": [
+    {
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit": 0,
+      "seconds": 1.83,
+      "log": "target/native-plain-font-validation/00-fmt.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 37.59,
+      "log": "target/native-plain-font-validation/01-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 0.31,
+      "log": "target/native-plain-font-validation/02-build.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 3.68,
+      "log": "target/native-plain-font-validation/03-clippy.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "doc",
+        "--workspace",
+        "--exclude",
+        "console-showcase",
+        "--exclude",
+        "web-showcase",
+        "--exclude",
+        "native-showcase",
+        "--exclude",
+        "mikui-py",
+        "--locked",
+        "--no-deps"
+      ],
+      "exit": 0,
+      "seconds": 6.61,
+      "log": "target/native-plain-font-validation/04-doc.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "console-showcase",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 6.91,
+      "log": "target/native-plain-font-validation/05-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "console-showcase",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 0.36,
+      "log": "target/native-plain-font-validation/06-build.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "console-showcase",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 3.63,
+      "log": "target/native-plain-font-validation/07-clippy.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "web-showcase",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 4.28,
+      "log": "target/native-plain-font-validation/08-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "web-showcase",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 0.22,
+      "log": "target/native-plain-font-validation/09-build.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "web-showcase",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 3.2,
+      "log": "target/native-plain-font-validation/10-clippy.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "native-showcase",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 9.81,
+      "log": "target/native-plain-font-validation/11-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "native-showcase",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 0.62,
+      "log": "target/native-plain-font-validation/12-build.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "native-showcase",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 6.9,
+      "log": "target/native-plain-font-validation/13-clippy.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-py",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 11.27,
+      "log": "target/native-plain-font-validation/14-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "mikui-py",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 2.31,
+      "log": "target/native-plain-font-validation/15-build.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-py",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 4.56,
+      "log": "target/native-plain-font-validation/16-clippy.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-core",
+        "--all-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 3.5,
+      "log": "target/native-plain-font-validation/17-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-runtime",
+        "--all-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 3.8,
+      "log": "target/native-plain-font-validation/18-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-text",
+        "--all-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 7.75,
+      "log": "target/native-plain-font-validation/19-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-web",
+        "--all-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 11.98,
+      "log": "target/native-plain-font-validation/20-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-console",
+        "--all-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 3.0,
+      "log": "target/native-plain-font-validation/21-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-vector2d",
+        "--all-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 1.39,
+      "log": "target/native-plain-font-validation/22-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-vector2d-wgpu",
+        "--all-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 1.24,
+      "log": "target/native-plain-font-validation/23-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-wgpu",
+        "--all-features",
+        "--no-run",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 7.21,
+      "log": "target/native-plain-font-validation/24-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 35.15,
+      "log": "target/native-plain-font-validation/25-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 0.21,
+      "log": "target/native-plain-font-validation/26-build.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 3.17,
+      "log": "target/native-plain-font-validation/27-clippy.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-c",
+        "--no-default-features",
+        "--locked",
+        "--features",
+        "console"
+      ],
+      "exit": 0,
+      "seconds": 7.44,
+      "log": "target/native-plain-font-validation/28-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-c",
+        "--no-default-features",
+        "--locked",
+        "--features",
+        "web"
+      ],
+      "exit": 0,
+      "seconds": 2.09,
+      "log": "target/native-plain-font-validation/29-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--locked",
+        "--features",
+        "web"
+      ],
+      "exit": 0,
+      "seconds": 2.35,
+      "log": "target/native-plain-font-validation/30-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--locked",
+        "--features",
+        "console"
+      ],
+      "exit": 0,
+      "seconds": 1.27,
+      "log": "target/native-plain-font-validation/31-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--locked",
+        "--features",
+        "wgpu"
+      ],
+      "exit": 0,
+      "seconds": 2.61,
+      "log": "target/native-plain-font-validation/32-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--locked",
+        "--features",
+        "wgpu,slug"
+      ],
+      "exit": 0,
+      "seconds": 3.29,
+      "log": "target/native-plain-font-validation/33-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui",
+        "--no-default-features",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 1.41,
+      "log": "target/native-plain-font-validation/34-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "native-showcase",
+        "--no-default-features",
+        "--features",
+        "wgpu",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 2.78,
+      "log": "target/native-plain-font-validation/35-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "native-showcase",
+        "--no-default-features",
+        "--features",
+        "wgpu",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 0.64,
+      "log": "target/native-plain-font-validation/36-build.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "native-showcase",
+        "--no-default-features",
+        "--features",
+        "wgpu",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 1.31,
+      "log": "target/native-plain-font-validation/37-clippy.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "mikui-web",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 11.41,
+      "log": "target/native-plain-font-validation/38-build.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-web",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--locked",
+        "--lib",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 9.22,
+      "log": "target/native-plain-font-validation/39-clippy.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "mikui-web",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--locked",
+        "--features",
+        "webgpu"
+      ],
+      "exit": 0,
+      "seconds": 12.06,
+      "log": "target/native-plain-font-validation/40-build.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-web",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--locked",
+        "--features",
+        "webgpu",
+        "--lib",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 7.77,
+      "log": "target/native-plain-font-validation/41-clippy.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "web-showcase",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 1.25,
+      "log": "target/native-plain-font-validation/42-build.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "web-showcase",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--locked",
+        "--lib",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.69,
+      "log": "target/native-plain-font-validation/43-clippy.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-py",
+        "--no-default-features",
+        "--features",
+        "parity-test,console",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 4.4,
+      "log": "target/native-plain-font-validation/44-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "mikui-web",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 5.05,
+      "log": "target/native-plain-font-validation/45-clippy.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "-p",
+        "web-recipe-smoke",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--lib",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.23,
+      "log": "target/native-plain-font-validation/46-clippy.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-wgpu",
+        "--locked",
+        "--lib",
+        "app::plain_font::tests",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "seconds": 5.52,
+      "log": "target/native-plain-font-validation/47-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "mikui-wgpu",
+        "--locked",
+        "--features",
+        "offscreen",
+        "--lib",
+        "app::plain_font::tests::metal_readback_changes_both_text_lanes_and_restores_pixels",
+        "--",
+        "--ignored",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "seconds": 6.68,
+      "log": "target/native-plain-font-validation/48-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "mikui-wgpu",
+        "--example",
+        "plain_font",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 0.16,
+      "log": "target/native-plain-font-validation/49-build.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "run",
+        "-p",
+        "mikui-wgpu",
+        "--no-default-features",
+        "--example",
+        "plain_font",
+        "--locked"
+      ],
+      "exit": 0,
+      "seconds": 0.28,
+      "log": "target/native-plain-font-validation/50-run.log"
+    }
+  ],
+  "date": "2026-12-12",
+  "note": "Latest successful execution of each distinct command; final workspace/focused gates replayed after readback test improvements. GPU all-features is compile-only; Metal test explicitly executed. Existing Cargo unused ratatui and host xcrun cache diagnostics are retained in logs."
+}
