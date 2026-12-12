@@ -1,10 +1,11 @@
 # shadcn/ui parity fixture (#277, #278, #353)
 
 A runnable, side-by-side comparison of the production `mikui-web` DOM
-renderer against a pinned public shadcn/ui reference: `Card` and `Button`
-(#278), widened to `Input` and `Scroll Area` (#353) — every component
-that's been promoted into the shared `NodeKind` contract with a direct
-shadcn/ui equivalent. The DOM/shadcn panes are a pure DOM/CSS fixture,
+renderer against a pinned public shadcn/ui reference, starting with `Card`
+and `Button` (#278), then `Input` and `Scroll Area` (#353), and expanded
+since. See the [catalogue coverage index](#catalogue-coverage-index-276)
+for the current feature scope and its limits; the visual oracle covers a
+smaller subset. The DOM/shadcn panes are a pure DOM/CSS fixture,
 buildable and screenshottable independently of the wgpu backend. A third,
 opt-in pane (#277) renders the *same* fixture through `mikui-wgpu`'s
 pipeline inside a WebGPU `<canvas>`, falling back to a plain message in a
@@ -39,6 +40,168 @@ that path does and doesn't cover yet.
   `color-scheme` rule actually changes the browser's native UI chrome
   (default text-selection color) between themes on `mikui.html`, not just
   that the declaration is present. See "`color-scheme` declaration" below.
+
+## Catalogue coverage index (#276)
+
+Source audit at `86db6d4c` (2026-12-12), for the existing public
+[tracker #276](https://github.com/mikbry/ui/issues/276). The table records
+feature coverage. The visual oracle measures selected rendering states.
+WGPU, DOM and console are ADR 0013's three backends. WebGPU canvas shares
+WGPU's walker and has its own input dispatcher.
+
+Scope is the **62 named entries** in the official
+[pinned new-york-v4 registry](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/_registry.ts),
+enumerated below, plus Data Table, Date Picker and Typography as docs/recipe
+scope. This avoids the tracker's old approximate count. The
+[current component index](https://ui.shadcn.com/docs/components) evolves;
+this table uses the same fixed reference as the visual fixture, rather
+than claiming to cover every current addition.
+
+`Yes` means a shared builder lowers to `AppTree` and the backend renders
+and handles its supported interaction. `Partial` requires the qualification
+in the row or notes below. `None` means no integrated catalogue component
+was found; a headless state machine or drawing helper alone does not count.
+Shared components need not each have a dedicated `NodeKind`: registered
+`Custom` types and compositions of existing nodes also count.
+
+| Pinned registry entries / recipe | Shared equivalent | WGPU | DOM | WebGPU canvas | Console |
+|---|---|---|---|---|---|
+| button, card, input, scroll-area | `Button`, `Card`, `TextField`, `ScrollArea` | Yes | Yes | Yes | Yes |
+| badge | `Badge` | Yes | Yes | Yes | Yes |
+| slider, switch | `Slider`, `Toggle` | Partial | Yes | Partial | Yes |
+| toggle, toggle-group | `Toggle`, `SegmentedSelect` | Partial | Partial | Partial | Partial |
+| checkbox, radio-group, separator, label, textarea, tabs, select | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs`, `Select` (#662) | Yes | Yes | Yes | Yes |
+| alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
+| accordion, collapsible | `Accordion`/`AccordionItem`, `Collapsible` via disclosure triggers (#672) | Yes | Yes | Yes | Yes |
+| avatar | `Avatar`, composing `View`/`Text`/`Image` | Yes | Yes | Partial | Partial |
+| input-otp, command | `InputOtp`, `Command` (#672) | Yes | Yes | Partial | Yes |
+| context-menu | `ContextMenu` (#672), labelled trigger and flat items | Partial | Partial | Partial | Partial |
+| alert-dialog | `AlertDialog` (#672), in-flow modal content | Partial | Partial | Partial | Partial |
+| hover-card | `HoverCard` (#672), labelled trigger and in-flow content | Partial | Partial | Partial | Partial |
+| table | `Table`, `TableSection`, `TableRow`, `TableCell` (#274) | Yes | Yes | Yes | Yes |
+| dropdown-menu, combobox, popover | Headless `Dropdown`/`Combobox`, `PopoverState`, `OverlayStack`/`OverlayBinding`; host composition | Partial | Partial | Partial | Partial |
+| menubar | `MenuList` is a flat-list building block | Partial | Partial | Partial | Partial |
+| dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives | Partial | Partial | Partial | Partial |
+| progress, sonner, toast | WGPU `progress_bar`/`toast_stack` helpers | Partial | None | Partial | None |
+| aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
+| attachment, bubble, button-group, chart, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| Data Table (recipe) | Basic `Table` exists; sorting/filtering/selection/paging orchestration is caller work | Partial | Partial | Partial | Partial |
+| Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
+| Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
+
+Qualifications and evidence:
+
+- **Shared source and dispatch:** [builders](../../crates/core/src/components/mod.rs),
+  [runtime node kinds](../../crates/runtime/src/tree.rs),
+  [WGPU built-in registry](../../crates/wgpu/src/bridge.rs),
+  [WGPU walker](../../crates/wgpu/src/walker.rs),
+  [native input dispatch/tests](../../crates/wgpu/src/app.rs),
+  [DOM dispatch](../../crates/web/src/render.rs),
+  [canvas dispatch/tests](../../crates/web/src/canvas.rs), and
+  [console projection](../../crates/console/src/components.rs) /
+  [console input/tests](../../crates/console/src/high_level.rs).
+  [#662](https://github.com/mikbry/ui/pull/662) and
+  [#672](https://github.com/mikbry/ui/pull/672) are merged and present here;
+  the old tracker rows saying these components are absent are obsolete.
+- **Form controls:** `Toggle` supplies checked/disabled switch behavior;
+  `SegmentedSelect` supplies single selection, not the full Toggle Group
+  multiple-selection API. Native and canvas Toggle/Slider/SegmentedSelect
+  have pointer handling but are absent from their Tab-focus allowlists;
+  do not infer keyboard completeness from their shared state machines.
+  DOM Select uses a native `<select>`, rather
+  than reproducing a Radix popup. Canvas has text editing, selection,
+  clipboard, Tab traversal and scrolling; the old deferred #372 text-editing
+  claim below is historical. IME and console selection work in
+  [#693](https://github.com/mikbry/ui/pull/693) is not shipped here.
+- **#672 canvas limits:** `input_otp`, `command_query` and
+  `hover_card_trigger` have WGPU renderers, but are absent from canvas's
+  focus/keyboard allowlist; it also lacks the native Hover Card timing
+  updater. Renderability is not complete interaction coverage. Hover Card
+  is absent from both fixture trees. Avatar supports a construction-time
+  image-or-initials choice, not asynchronous load-failure fallback; canvas's
+  embedded renderer lacks the image lane (#250), and console images are
+  textual projections.
+- **Context Menu:** real DOM `contextmenu` and keyboard handling, native
+  secondary-click/keyboard dispatch, canvas `on_context_menu` and
+  `apply_context_menu_key`, and console Enter/navigation/Escape are present.
+  All use the shared `context_menu_trigger` state and close after selection.
+  The [builder's scope](../../crates/core/src/components/context_menu.rs)
+  is explicitly in-flow, label-triggered and flat: no pointer-anchored
+  popup, arbitrary trigger content, submenus, checkbox/radio items or
+  shortcut column. Tests include
+  [DOM Context Menu](../../crates/web/tests/context_menu_dom.rs), native
+  `enter_on_a_tab_focused_context_menu_item_selects_once_and_closes`, canvas
+  `context_menu_uses_one_tab_stop_and_requires_a_fresh_enter_to_select`,
+  and console `only_a_fresh_enter_confirms_the_open_context_menu`.
+- **Alert Dialog / Hover Card / overlays:**
+  [Alert Dialog](../../crates/core/src/components/alert_dialog.rs) traps
+  Cancel/Action focus, blocks outside input and closes/refocuses on Escape;
+  console uses highlighted actions rather than per-node focus. It has no
+  scrim, floating placement or supported nested dialogs.
+  [Hover Card](../../crates/core/src/components/hover_card.rs) has native
+  hover/focus delays, DOM timers/Escape, and console selection-based
+  opening, with in-flow content. Neither it nor Context Menu/Alert Dialog
+  uses the general [overlay contract](../../crates/core/src/overlay.rs).
+  That contract provides placement/stack/dismissal and composed-menu
+  conformance, not a complete shared Dialog/Popover/Dropdown/Menubar suite.
+  [DOM overlay conformance](../../crates/web/tests/overlay_conformance.rs)
+  tests the harness; `menu_triggers()` in this example is explicitly three
+  closed Button visuals, not interactive overlay coverage. Canvas's separate
+  confirm-dialog controller is exercised by `webgpu.html?testConfirmDialog=1`.
+  See also [Alert Dialog DOM tests](../../crates/web/tests/alert_dialog_dom.rs)
+  and [Hover Card DOM tests](../../crates/web/tests/hover_card_dom.rs).
+- **Table:** [shared builder](../../crates/core/src/components/table.rs)
+  supports header/body/footer and arbitrary child nodes in cells.
+  [Layout](../../crates/layout/src/flex.rs) negotiates columns across rows;
+  console negotiates terminal widths and truncates. The fixture's `table()`
+  uses consistent column width hints. See
+  [DOM cell tests](../../crates/web/tests/table_cells.rs), WGPU walker tests,
+  and console `a_table_row_shows_toggle_slider_segmented_select_and_image_content_not_blank_cells`.
+  This does not ship a full Data Table recipe or virtualized rows;
+  [#690](https://github.com/mikbry/ui/pull/690) remains unmerged.
+
+### Example and verification routes
+
+[`src/lib.rs`](src/lib.rs) is the fixture inventory: `canvas_root()` feeds
+the canvas and native gallery; the DOM `start()` mounts the corresponding
+rows. Browse `index.html` for the panes, `mikui.html` for DOM and
+`webgpu.html` for canvas. The current native gallery route is
+`cargo run -p native-showcase --release`, with native capture documented in
+[`examples/wgpu-screenshot`](../wgpu-screenshot/README.md); the tracker's
+old `examples/component-gallery` path is absent from this checkout.
+
+The generated [visual coverage report](oracle/COVERAGE.md),
+[`parity-targets.mjs`](parity-targets.mjs) and
+[`src/conformance.rs`](src/conformance.rs) cover selected states/properties,
+not every row above. Console `N/A` in that report describes visual-oracle
+comparability, not absence of console components. A visible fixture row
+alone proves neither interaction nor parity. Tests can be located/run via:
+
+```sh
+cargo test -p mikui-core --lib
+cargo test -p mikui-wgpu --lib
+cargo test -p mikui-console --lib
+cargo test -p shadcn-parity conformance
+wasm-pack test --headless --chrome crates/web --locked
+node examples/shadcn-parity/webgpu-smoke.mjs
+node examples/shadcn-parity/compare-computed-styles.mjs
+```
+
+Build the panes first as described below. The DOM browser tests and canvas
+smoke are separate evidence: [CI](../../.github/workflows/ci.yml) builds the
+canvas feature but neither test-compiles nor executes its unit suite.
+For that suite use `cargo test -p mikui-web --target wasm32-unknown-unknown
+--features webgpu --no-run --locked` to compile, or `wasm-pack test --node
+crates/web --features webgpu` to execute its pure-function tests. These are
+reproduction routes, not a claim that this documentation audit reran them.
+
+The HUD examples exercise host integration.
+[`host-embed-wgpu`](../host-embed-wgpu/src/main.rs) composes a health bar,
+status, toast and pause menu on a host-owned GPU.
+[`host-embed-bevy`](../host-embed-bevy/src/hud.rs) demonstrates engine input
+and scene composition. The standalone HUD registers Lato Medium with its
+default Slug feature. Bevy uses the built-in bitmap face. The parity fixture
+pins Lato across its shadcn, DOM and WebGPU panes.
 
 ## Pinned reference
 
@@ -1072,17 +1235,15 @@ above for what shipped and what's still intentionally not reproduced):
   the `?focus=button` default). `capture.mjs` and the host test cover all
   three focus states without it.
 
-Out of scope for #277, filed as #372:
+Originally deferred from #277, since resolved:
 
-- Keyboard text editing on the canvas pane's `TextField` (`TextEditState`
-  ↔ `AppTree` sync) — the control renders and is hit-testable, but typing
-  into it does nothing today.
-- A wasm32-shaped adapter for `mikui-wgpu`'s `InputRouter` (#176) — this
-  pane composes the lower-level `PointerState`/`ScrollState` primitives
-  directly instead, since it has no dialog/modal surface for
-  `InputRouter`'s Tab-focus-trap contract to apply to; a future canvas
-  host that *does* want a modal (a HUD confirm dialog, say) would want
-  that adapter rather than re-deriving this pane's approach.
+- Canvas `TextField` keyboard editing and `TextEditState` ↔ `AppTree`
+  synchronization shipped in #372; selection and clipboard paths also
+  exist now. See the [canvas module](../../crates/web/src/canvas.rs).
+- The main-tree traversal still composes lower-level pointer/scroll/focus
+  primitives, but the canvas confirm-dialog controller uses `InputRouter`
+  (#385). `webgpu.html?testConfirmDialog=1` exercises its modal focus and
+  gesture ownership; the pane no longer lacks a modal surface.
 
 Out of scope for #277, unrelated to this pane specifically:
 
