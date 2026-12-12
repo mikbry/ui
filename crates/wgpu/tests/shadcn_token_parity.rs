@@ -219,41 +219,54 @@ fn paint_button(t: &WgpuTheme, variant: CoreButtonVariant) -> Quad {
     paint_button_with(t, variant, "Button").0
 }
 
-/// Absolute x-extent `[start, end]` of `text`'s line box, from the same
-/// bounded text layout the renderer runs (`layout` with `Some(rect width)`
-/// and the label's own alignment — so the centering arithmetic, including the
-/// bitmap lane's glyph-cell-width quirk, is the renderer's, not
-/// reconstructed here). `start` is the first glyph's pen origin and `end` the
-/// last glyph's advance end: the *line box* — the same boundary the browser's
-/// padding + border ends at (the content box).
-fn label_line_extent(text: &Text) -> (f32, f32) {
+/// The label's runs under the renderer's exact layout configuration
+/// (`tessellation::tessellate_text`): line height floored at 1px (not at the
+/// font size), `max_lines` = how many whole lines fit the label rect's
+/// height (min 1), alignment as emitted, bounded by the rect's width — so a
+/// wrapped or ellipsized label yields the same glyphs the renderer paints.
+fn renderer_label_runs(text: &Text) -> Vec<mikui_text::LayoutRun> {
     use mikui_text::{
         FontId, HintingMode, LayoutSpec, TextAlign as TA, TextSystem, VariationSettings,
     };
     let text_system = mikui_text::BitmapTextSystem::new();
+    let line_height = text.style.line_height_px.max(1.0);
+    let max_lines = ((text.rect.size.height / line_height).floor() as usize).max(1);
     let spec = LayoutSpec {
         font_id: FontId::BITMAP,
         font_generation: 0,
         font_size_px: text.style.font_size_px,
-        line_height_px: text.style.line_height_px.max(text.style.font_size_px),
+        line_height_px: line_height,
         align: match text.style.align {
             mikui_wgpu::types::TextAlign::Start => TA::Start,
             mikui_wgpu::types::TextAlign::Center => TA::Center,
             mikui_wgpu::types::TextAlign::End => TA::End,
         },
-        max_lines: None,
+        max_lines: Some(max_lines),
         hinting: HintingMode::None,
         variations: VariationSettings::empty(),
         synthesis_flags: 0,
     };
-    let runs = text_system.layout(&text.content, &spec, Some(text.rect.size.width));
-    let run = runs.first().expect("label lays out one run");
-    let first = run.glyphs.first().expect("label has glyphs");
-    let last = run.glyphs.last().expect("label has glyphs");
-    (
-        text.rect.origin.x + run.origin_x_px + first.x_px,
-        text.rect.origin.x + run.origin_x_px + last.x_px + last.x_advance_px,
-    )
+    text_system.layout(&text.content, &spec, Some(text.rect.size.width))
+}
+
+/// Absolute x-extent `[start, end]` of `text`'s rendered line box across
+/// every run the renderer emits (see [`renderer_label_runs`]): the leftmost
+/// first-glyph pen origin to the rightmost last-glyph advance end. This is
+/// the boundary the browser's padding + border ends at (the content box).
+fn label_line_extent(text: &Text) -> (f32, f32) {
+    let runs = renderer_label_runs(text);
+    assert!(!runs.is_empty(), "label lays out at least one run");
+    let mut start = f32::INFINITY;
+    let mut end = f32::NEG_INFINITY;
+    for run in &runs {
+        let (Some(first), Some(last)) = (run.glyphs.first(), run.glyphs.last()) else {
+            continue;
+        };
+        start = start.min(text.rect.origin.x + run.origin_x_px + first.x_px);
+        end = end.max(text.rect.origin.x + run.origin_x_px + last.x_px + last.x_advance_px);
+    }
+    assert!(start.is_finite() && end.is_finite(), "label has glyphs");
+    (start, end)
 }
 
 /// Width of `text`'s line box (`end - start` of [`label_line_extent`]).
@@ -349,6 +362,12 @@ const MAPPING: &[Row] = &[
         theme: |t| button_insets(t, CoreButtonVariant::Primary).1,
     },
     Row {
+        id: "button-outline.height",
+        target: "button-outline",
+        prop: "height",
+        theme: |t| paint_button(t, CoreButtonVariant::Outline).rect.size.height,
+    },
+    Row {
         id: "button-outline.inset-x",
         target: "button-outline",
         prop: INSET_X,
@@ -399,10 +418,7 @@ const MAPPING: &[Row] = &[
         id: "button-outline.radius",
         target: "button-outline",
         prop: "borderTopLeftRadius",
-        theme: |t| {
-            t.button_style(ButtonVariant::Outline, ButtonSize::Default)
-                .corner_radius
-        },
+        theme: |t| painted_effective_radius(&paint_button(t, CoreButtonVariant::Outline)),
     },
     // Input.
     Row {
@@ -1187,4 +1203,30 @@ fn right_and_bottom_insets_are_mapped_for_every_checked_box() {
             );
         }
     }
+}
+
+// Regression: label geometry uses the renderer's own layout configuration
+// (line height floored at 1px, `max_lines` from the label rect height), so a
+// label constrained to one line in a narrow rect is measured on the glyphs
+// the renderer emits — an unlimited-line layout wraps onto more lines and
+// reports a different extent.
+#[test]
+fn constrained_label_is_measured_with_the_renderer_layout() {
+    let t = WgpuTheme::light();
+    let (q, mut text) = paint_button_with(&t, CoreButtonVariant::Primary, LONG_LABEL);
+    let unconstrained = label_line_extent(&text);
+    text.rect.size.width = 90.0;
+    let runs = renderer_label_runs(&text);
+    assert_eq!(runs.len(), 1, "one line fits the label rect height");
+    let (x0, x1) = label_line_extent(&text);
+    assert!(x1 - x0 <= 90.0 + 0.01, "{}", x1 - x0);
+    assert!(x1 - x0 < unconstrained.1 - unconstrained.0);
+    // The same label, laid out with no line cap, wraps to more lines.
+    let mut tall = text.clone();
+    tall.rect.size.height = tall.style.line_height_px * 4.0;
+    assert!(renderer_label_runs(&tall).len() > 1);
+    // Extents span every run and stay within the label rect.
+    let (tx0, tx1) = label_line_extent(&tall);
+    assert!(tx0 >= tall.rect.origin.x - 0.01 && tx1 <= tall.rect.origin.x + 90.0 + 0.01);
+    let _ = q;
 }
