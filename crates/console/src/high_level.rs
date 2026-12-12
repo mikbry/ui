@@ -1222,6 +1222,7 @@ impl Mikui {
                 Line::Heading(_)
                 | Line::Body(_)
                 | Line::Muted(_)
+                | Line::Colored { .. }
                 | Line::CardTop
                 | Line::CardBottom
                 | Line::Image { .. }
@@ -1727,6 +1728,12 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         Line::Heading(text) => Some(text.clone().white().bold()),
         Line::Body(text) => Some(text.clone().white()),
         Line::Muted(text) => Some(text.clone().dark_grey()),
+        Line::Colored {
+            line,
+            background,
+            foreground,
+        } => simple_line_styled_content(line)
+            .map(|styled| apply_color_roles(styled, *background, *foreground)),
         Line::CardTop => Some(card_border_row(true).dark_grey()),
         Line::CardBottom => Some(card_border_row(false).dark_grey()),
         // Documented stub (#196): no sixel/kitty-graphics support here, so
@@ -1918,65 +1925,38 @@ fn card_border_row(top: bool) -> String {
 
 /// Decide the styled text for one `Button` row.
 ///
-/// Pulled out of `render()` so the `hover:` state-variant branch (#269) is
-/// unit-testable without a real terminal. When `button`'s class string
-/// carried a `hover:` color override and the row is currently selected —
-/// the console's keyboard-focus equivalent of mouse hover — that override
-/// wins; otherwise styling falls back to the existing variant-based look,
-/// unchanged from before #269.
+/// Style the button's base colors and state overrides per channel. Console
+/// selection supplies the hover state, with disabled taking precedence.
 fn button_styled_content(
     button: &crate::components::ConsoleButton,
     is_selected: bool,
 ) -> StyledContent<String> {
     let text = format!("[ {} ]", button.label);
+    let background = button.style.background;
+    let foreground = button.style.foreground;
 
-    // #245: a disabled button dims to a flat grey, the console's own
-    // native "visually distinct, regardless of variant" primitive —
-    // mirroring `mikui-wgpu`'s alpha dim and `mikui-web`'s
-    // `disabled:opacity-50`. `hover:`/variant styling never applies to a
-    // disabled row, but the keyboard cursor still needs a visible cue
-    // while parked on it (underline) — a selected disabled row must not
-    // render pixel-identical to an unselected one, same reasoning as
-    // `MenuListItem`'s leading `"> "` marker.
-    //
-    // #294: a `disabled:*` class override wins over the flat grey, the
-    // same precedence `hover_colors()` gets below — `mikui-console`'s first
-    // real consumer of `ResolvedStyle::disabled_colors()`. The underline
-    // selection cue still applies on top; only the fill/text color
-    // changes. Deliberately `disabled_styled`, not `hover_styled` (review
-    // round 3): `hover_styled` always bolds its text, which is correct
-    // for hover emphasis but reads as bright/emphasized for a disabled
-    // row — directly against this function's own "a disabled button dims
-    // ... regardless of variant" policy a few lines up. A role an author
-    // didn't override on one channel still gets that channel's plain
-    // disabled look (the flat grey foreground, no background), same as
-    // the no-override path right below.
     if button.disabled {
-        if let Some((bg, fg)) = button.style.disabled_colors() {
-            if bg.is_some() || fg.is_some() {
-                return if is_selected {
-                    disabled_styled(text, bg, fg).underlined()
-                } else {
-                    disabled_styled(text, bg, fg)
-                };
-            }
-        }
+        let (bg, fg) = button.style.disabled_colors().unwrap_or_default();
+        let foreground = fg.or(foreground);
+        let styled = apply_color_roles(text.dark_grey(), bg.or(background), foreground);
+        // An authored foreground replaces the fallback dark-grey disabled cue.
+        let styled = dim_if(styled, foreground.is_some());
         return if is_selected {
-            text.dark_grey().underlined()
+            styled.underlined()
         } else {
-            text.dark_grey()
+            styled
         };
     }
 
     if is_selected {
         if let Some((bg, fg)) = button.style.hover_colors() {
             if bg.is_some() || fg.is_some() {
-                return hover_styled(text, bg, fg);
+                return apply_color_roles(text.bold(), bg.or(background), fg.or(foreground));
             }
         }
     }
 
-    match (is_selected, button.variant) {
+    let styled = match (is_selected, button.variant) {
         (true, ButtonVariant::Primary) => text.white().on_blue().bold(),
         (true, ButtonVariant::Secondary) => text.black().on_grey().bold(),
         (true, ButtonVariant::Destructive) => text.white().on_red().bold(),
@@ -1993,7 +1973,8 @@ fn button_styled_content(
         // to the Primary style until their own arm lands.
         (true, _) => text.white().on_blue().bold(),
         (false, _) => text.white().on_blue(),
-    }
+    };
+    apply_color_roles(styled, background, foreground)
 }
 
 /// Decide the styled text for one `Badge` row (#580).
@@ -2687,15 +2668,11 @@ fn disclosure_trigger_styled_content(
     }
 }
 
-/// Apply a `hover:` state-variant's `(background, foreground)` `ColorRole`
-/// override to `text`. `None` roles fall back to the terminal default for
-/// that channel (no explicit color set).
-fn hover_styled(
-    text: String,
+fn apply_color_roles(
+    mut styled: StyledContent<String>,
     bg: Option<ColorRole>,
     fg: Option<ColorRole>,
 ) -> StyledContent<String> {
-    let mut styled = text.bold();
     if let Some(role) = fg {
         styled = styled.with(color_role_to_crossterm(role));
     }
@@ -2705,36 +2682,7 @@ fn hover_styled(
     styled
 }
 
-/// Apply a `disabled:` state-variant's `(background, foreground)`
-/// `ColorRole` override to `text` for a disabled row (#294). Unlike
-/// [`hover_styled`], never bolds — a disabled control must keep reading
-/// as visually dimmed/inert, not emphasized, regardless of whether its
-/// class string authored a specific color for either channel. A channel
-/// the override leaves `None` keeps the plain disabled look: `dark_grey`
-/// for the foreground (matching the no-override path's own
-/// `text.dark_grey()`), no background at all for the background (same
-/// "no `.on(...)` call" default that path has too) — so a role an author
-/// set on only one channel doesn't silently gain the other channel's
-/// idle/variant color back.
-fn disabled_styled(
-    text: String,
-    bg: Option<ColorRole>,
-    fg: Option<ColorRole>,
-) -> StyledContent<String> {
-    let mut styled = match fg {
-        Some(role) => text.with(color_role_to_crossterm(role)),
-        None => text.dark_grey(),
-    };
-    if let Some(role) = bg {
-        styled = styled.on(color_role_to_crossterm(role));
-    }
-    styled
-}
-
-/// Map a themed [`ColorRole`] to a concrete terminal color. `mikui-console`
-/// has no theme system (see the module doc), so this is a small fixed
-/// palette rather than a lookup into one — good enough to make a `hover:`
-/// override visually distinct from the row's non-hovered state.
+/// Map semantic colors to the console's fixed terminal palette.
 fn color_role_to_crossterm(role: ColorRole) -> Color {
     match role {
         ColorRole::Card => Color::Grey,
@@ -2742,7 +2690,7 @@ fn color_role_to_crossterm(role: ColorRole) -> Color {
         ColorRole::MutedForeground => Color::DarkGrey,
         // #352: `hover:bg-accent`/`hover:text-accent-foreground` (the
         // GitHub button's Ghost/Link hover feedback). Must not both fall
-        // back to the shared `_ => Color::White` arm below — `hover_styled`
+        // back to the shared `_ => Color::White` arm below — the renderer
         // applies `bg`/`fg` from the same role-to-color map, so a shared
         // fallback would paint white-on-white and erase the selected
         // button's label.
@@ -2960,6 +2908,108 @@ mod tests {
         assert_eq!(seed, 1, "the seed must land on \"Continue\", not row 0");
     }
 
+    #[test]
+    fn base_color_roles_apply_to_flattened_text_and_card_rows() {
+        use mikui_core::components::Card;
+
+        let mut app = Mikui::new().unwrap().child(
+            Card::new()
+                .class("bg-card text-card-foreground")
+                .child(Text::new("card"))
+                .child(
+                    View::new()
+                        .class("bg-accent text-accent-foreground")
+                        .child(Text::new("accent"))
+                        .child(Text::new("muted").class("text-muted-foreground"))
+                        .child(Text::new("normal").class("text-foreground")),
+                ),
+        );
+        app.build_layout();
+        let rows: Vec<_> = app
+            .layout
+            .iter()
+            .filter_map(simple_line_styled_content)
+            .collect();
+        let colors: Vec<_> = rows
+            .iter()
+            .map(|r| (r.style().background_color, r.style().foreground_color))
+            .collect();
+        assert_eq!(
+            colors,
+            [
+                (Some(Color::Grey), Some(Color::White)),
+                (Some(Color::Grey), Some(Color::White)),
+                (Some(Color::Blue), Some(Color::White)),
+                (Some(Color::Blue), Some(Color::DarkGrey)),
+                (Some(Color::Blue), Some(Color::White)),
+                (Some(Color::Grey), Some(Color::White)),
+            ]
+        );
+    }
+
+    #[test]
+    fn button_state_colors_override_only_the_authored_channel() {
+        let classes = "bg-card text-muted-foreground hover:bg-accent disabled:text-foreground";
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(CoreButton::new("Enabled").class(classes))
+            .child(CoreButton::new("Disabled").class(classes).disabled(true));
+        app.build_layout();
+        let [Selectable::Button(enabled), Selectable::Button(disabled)] = &app.selectables[..]
+        else {
+            panic!("expected two button rows");
+        };
+        for (button, selected, background, foreground) in [
+            (enabled, false, Color::Grey, Color::DarkGrey),
+            (enabled, true, Color::Blue, Color::DarkGrey),
+            (disabled, true, Color::Grey, Color::White),
+        ] {
+            let styled = button_styled_content(button, selected);
+            assert_eq!(styled.style().background_color, Some(background));
+            assert_eq!(styled.style().foreground_color, Some(foreground));
+        }
+    }
+
+    #[test]
+    fn disabled_primary_with_base_colors_has_an_independent_dim_attribute() {
+        use crossterm::style::Attribute;
+
+        let button = || {
+            CoreButton::new("Save")
+                .variant(ButtonVariant::Primary)
+                .class("bg-card text-foreground")
+        };
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(button())
+            .child(button().disabled(true));
+        app.build_layout();
+        let [Selectable::Button(enabled), Selectable::Button(disabled)] = &app.selectables[..]
+        else {
+            panic!("expected two button rows");
+        };
+        let enabled = button_styled_content(enabled, false);
+        assert_eq!(enabled.style().background_color, Some(Color::Grey));
+        assert_eq!(enabled.style().foreground_color, Some(Color::White));
+        assert!(!enabled.style().attributes.has(Attribute::Dim));
+        for selected in [false, true] {
+            let disabled = button_styled_content(disabled, selected);
+            assert_eq!(
+                disabled.style().background_color,
+                enabled.style().background_color
+            );
+            assert_eq!(
+                disabled.style().foreground_color,
+                enabled.style().foreground_color
+            );
+            assert!(disabled.style().attributes.has(Attribute::Dim));
+            assert_eq!(
+                disabled.style().attributes.has(Attribute::Underlined),
+                selected
+            );
+        }
+    }
+
     /// #269 acceptance criterion: at least one state variant (`hover:`) is
     /// parsed and applied conditionally in at least one backend. Here,
     /// "applied conditionally" means the override only wins while the
@@ -3038,6 +3088,8 @@ mod tests {
     /// selection state, and never applies a `hover:` override.
     #[test]
     fn disabled_button_renders_dimmed_regardless_of_variant_or_selection() {
+        use crossterm::style::Attribute;
+
         let mut app = Mikui::new().expect("init mikui-console");
         app = app.child(
             CoreButton::new("Save")
@@ -3056,6 +3108,7 @@ mod tests {
             let styled = button_styled_content(button, selected);
             assert_eq!(styled.style().background_color, None);
             assert_eq!(styled.style().foreground_color, Some(Color::DarkGrey));
+            assert!(!styled.style().attributes.has(Attribute::Dim));
         }
 
         // The keyboard cursor must still be visible while parked on a
@@ -3152,7 +3205,7 @@ mod tests {
                 Some(color_role_to_crossterm(ColorRole::MutedForeground)),
             );
             // Review round 3: a disabled override must still *read* as
-            // disabled — `hover_styled` (the hover: path's own helper)
+            // disabled — the hover: path
             // unconditionally bolds, which is correct for hover emphasis
             // but would make a disabled row look bright/emphasized
             // instead of dimmed, directly against this function's own

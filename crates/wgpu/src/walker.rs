@@ -928,29 +928,38 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
     fn measure_button(
         &self,
         label: &str,
-        _variant: ButtonVariant,
+        variant: ButtonVariant,
         style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
-        // #434: `render_button` always paints its label at
-        // `WgpuTheme::button_style`'s `FontWeight::Medium` — shadcn's
-        // `font-medium` is unconditional on the widget, not class-driven —
-        // so this measures against that same fixed weight regardless of
-        // `style`'s own `font_semibold`/`font_bold` (which `render_button`
-        // never reads).
+        let button = self
+            .theme
+            .button_style(map_button_variant(variant), ButtonSize::Default);
+        let label_style = button.label_style;
+        // Retain explicit typography classes' effect on intrinsic width.
+        let font_size = if style.text_size.is_some() {
+            text_font_size_px(TextVariant::Label, style)
+        } else {
+            label_style.font_size_px
+        };
+        let line_height = if style.leading_none || style.text_size.is_some() {
+            leading_none_line_height_px(font_size, style)
+        } else {
+            label_style.line_height_px
+        };
         let label_width = self
-            .measure_text_inner(
+            .measure_sized_text(
                 label,
-                TextVariant::Label,
-                style,
+                font_size,
+                line_height,
+                TextAlign::Start,
                 None,
-                crate::types::FontWeight::Medium,
+                label_style.weight,
             )
             .size
             .width;
-        let spacing = &self.theme.tokens.spacing;
-        let width = (label_width + spacing.button_padding_x * 2.0).max(BUTTON_MIN_WIDTH_PX);
-        Measured::new(width, spacing.button_height)
+        let width = (label_width + button.padding_x * 2.0).max(BUTTON_MIN_WIDTH_PX);
+        Measured::new(width, self.theme.tokens.spacing.button_height)
     }
 
     /// A `TextField`'s height is fixed (#433: `theme.tokens.spacing.input_height`,
@@ -1073,7 +1082,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                         .and_then(|v| v.as_f64())
                         .map(|v| v as f32)
                 })
-                .unwrap_or(crate::components::SLIDER_HEIGHT_PX);
+                .unwrap_or_else(|| self.theme.slider_height());
             return Measured::new(width, height);
         }
         if type_name == "toggle" {
@@ -10320,44 +10329,17 @@ mod tests {
             blend_space: BlendSpace::Linear,
         };
 
-        let thumb_x = |out: &WalkOutput, style: &WgpuTheme| {
-            let style = style.slider();
-            out.scene
-                .primitives
-                .iter()
-                .find_map(|p| match p {
-                    Primitive::Quad(q)
-                        if (q.rect.size.width - style.thumb_diameter).abs() < 0.01 =>
-                    {
-                        Some(q.rect.origin.x)
-                    }
-                    #[cfg(feature = "slug")]
-                    Primitive::VectorPath(path)
-                    | Primitive::VectorPathWithBorder { fill: path, .. }
-                        if path.fill_color == Some(style.thumb_fill)
-                            && (path.path.bounds.width() * path.scale_px_per_unit
-                                - style.thumb_diameter)
-                                .abs()
-                                < 0.01 =>
-                    {
-                        Some(path.origin_px[0])
-                    }
-                    _ => None,
-                })
-                .expect("thumb fill present")
-        };
-
-        let theme = WgpuTheme::default();
+        let style = options.theme.slider();
         let (out_0, _) =
             walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 0");
-        let x_0 = thumb_x(&out_0, &theme);
+        let x_0 = painted_slider_thumb(&out_0.scene, style).origin.x;
 
         set_value(core.tree_mut(), slider_id, 10.0);
 
         let (out_10, _) =
             walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 10");
         assert!(
-            thumb_x(&out_10, &theme) > x_0,
+            painted_slider_thumb(&out_10.scene, style).origin.x > x_0,
             "a second cached walk after set_value(10.0) must repaint the \
              thumb at the new position, not replay a stale frame"
         );
@@ -14423,6 +14405,119 @@ mod tests {
             blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
+    }
+
+    #[test]
+    fn custom_widget_metrics_reach_retained_layout_and_paint() {
+        use crate::theme::FontMetrics;
+        use mikui_core::components::{Badge, BadgeSize, Slider};
+
+        let core = CoreMikui::new()
+            .child(Button::new("Custom button"))
+            .child(Badge::new("Small badge").size(BadgeSize::Sm))
+            .child(Slider::new());
+        let default = walk(&core);
+        let mut theme = WgpuTheme::default();
+        let spacing = &mut theme.tokens.spacing;
+        spacing.button_height = 44.0;
+        spacing.button_padding_x = 25.0;
+        spacing.button_label = FontMetrics {
+            font_size_px: 19.0,
+            line_height_px: 26.0,
+        };
+        spacing.badge_sm.padding = Insets::symmetric(11.0, 4.0);
+        spacing.badge_sm.label = FontMetrics {
+            font_size_px: 16.0,
+            line_height_px: 20.0,
+        };
+        spacing.slider_thumb_diameter = 22.0;
+        spacing.slider_hit_padding = 13.0;
+        let out = walk_with_theme(&core, theme);
+        theme.tokens.spacing.button_padding_x = 16.0;
+        let default_padding = walk_with_theme(&core, theme);
+
+        let labels = text_primitives(&out.scene);
+        let button = out.layouts[0].rect;
+        assert!(default_padding.layouts[0].rect.size.width > default.layouts[0].rect.size.width);
+        assert_eq!(
+            button.size.width,
+            default_padding.layouts[0].rect.size.width + 18.0
+        );
+        assert_eq!(button.size.height, 44.0);
+        assert_eq!(labels[0].style.font_size_px, 19.0);
+        assert_eq!(labels[0].rect.size.height, 26.0);
+
+        let badge = out.layouts[1].rect;
+        assert!(badge.size.width > default.layouts[1].rect.size.width + 10.0);
+        assert_eq!(badge.size.height, 28.0);
+        assert_eq!(labels[1].rect.origin.x, badge.origin.x + 11.0);
+        assert_eq!(labels[1].style.font_size_px, 16.0);
+        assert_eq!(labels[1].rect.size.height, 20.0);
+
+        let slider = &out.layouts[2];
+        assert_eq!(slider.rect.size.height, 34.0);
+        let hit = out
+            .hit_tests
+            .iter()
+            .find(|h| h.node == slider.node)
+            .unwrap();
+        let track = hit.value_rect.unwrap();
+        assert_eq!(track.size.height, 8.0);
+        assert_eq!(hit.rect.size.height, 34.0);
+        assert_eq!(hit.rect.size.width, track.size.width + 22.0);
+        assert_eq!(
+            painted_slider_thumb(&out.scene, theme.slider()).size,
+            Size::new(22.0, 22.0)
+        );
+    }
+
+    #[test]
+    fn oversized_slider_thumb_is_hittable_at_both_vertical_edges() {
+        let core = CoreMikui::new().child(mikui_core::components::Slider::new().value(0.5));
+        let default = walk(&core);
+        let mut theme = WgpuTheme::default();
+        theme.tokens.spacing.slider_thumb_diameter = 32.0;
+        let out = walk_with_theme(&core, theme);
+
+        assert_eq!(out.layouts[0].rect, default.layouts[0].rect);
+        assert_eq!(out.layouts[0].rect.size.height, 24.0);
+        let track = default.hit_tests[0].value_rect.unwrap();
+        let thumb = painted_slider_thumb(&out.scene, theme.slider());
+        let center_x = thumb.origin.x + thumb.size.width * 0.5;
+        for y in [thumb.origin.y, thumb.height_end()] {
+            let point = Point::new(center_x, y);
+            assert!(crate::pointer::hit_test(&default.hit_tests, point).is_none());
+            let hit = crate::pointer::hit_test(&out.hit_tests, point).expect("thumb edge hit");
+            assert_eq!(hit.node, out.layouts[0].node);
+            assert_eq!(hit.value_rect, Some(track));
+        }
+    }
+
+    fn painted_slider_thumb(scene: &Scene, style: crate::theme::SliderStyle) -> Rect {
+        scene
+            .primitives
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Primitive::Quad(quad) if quad.fill == style.thumb_fill => Some(quad.rect),
+                #[cfg(feature = "slug")]
+                Primitive::VectorPath(path)
+                | Primitive::VectorPathWithBorder { fill: path, .. }
+                    if path.fill_color == Some(style.thumb_fill) =>
+                {
+                    let bounds = path.path.bounds;
+                    let scale = path.scale_px_per_unit;
+                    Some(Rect::new(
+                        Point::new(path.origin_px[0], path.origin_px[1]),
+                        Size::new(bounds.width() * scale, bounds.height() * scale),
+                    ))
+                }
+                _ => None,
+            })
+            .find(|rect| {
+                (rect.size.width - style.thumb_diameter).abs() < 0.01
+                    && (rect.size.height - style.thumb_diameter).abs() < 0.01
+            })
+            .expect("painted slider thumb")
     }
 
     fn quads(scene: &Scene) -> Vec<&Quad> {
