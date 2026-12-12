@@ -59,6 +59,23 @@ async fn next_tick() {
         .expect("setTimeout promise");
 }
 
+/// Polls `check` once per [`next_tick`], up to 50 times (a few seconds
+/// under CI's own, slower-and-more-variable headless Chrome — a fixed
+/// two-tick wait flaked there even though it was reliable locally: a
+/// `ResizeObserver` notification's delivery isn't pinned to any exact
+/// number of macrotasks by spec, only "no earlier than the next animation
+/// frame"), returning as soon as `check` passes so a fast environment
+/// isn't slowed down. Panics with `message` if `check` never passes.
+async fn wait_until(mut check: impl FnMut() -> bool, message: &str) {
+    for _ in 0..50 {
+        if check() {
+            return;
+        }
+        next_tick().await;
+    }
+    assert!(check(), "{message}");
+}
+
 /// Counts a `<table>`'s own `<colgroup>` `<col>`s via repeated `:nth-
 /// child` lookups — `query_selector_all`'s `NodeList` return type isn't
 /// in this crate's `web-sys` feature list, and nothing else here needs
@@ -559,44 +576,42 @@ async fn a_resize_recomputes_the_column_plan_against_the_real_container() {
         .append_child(&container)
         .expect("append container");
 
-    // Let `observe_table_resize`'s first (attachment) notification run —
-    // this is what corrects the mount-time, pre-attachment, `window`-
-    // width-derived guess into one based on the real 300px container.
-    next_tick().await;
-    next_tick().await;
-
     let table_el = wrapper
         .query_selector("table")
         .expect("query_selector")
         .expect("Table must render a <table>");
-    let narrow_width = table_el.get_bounding_client_rect().width();
-    assert!(
-        narrow_width <= 300.0,
-        "a single `flex-1` column in a 300px container must not render \
-         wider than its real container (e.g. the ~750px the window's own \
-         width would produce), got {narrow_width}px"
-    );
-    let cols_narrow = col_count(&table_el);
-    assert_eq!(
-        cols_narrow, 1,
+
+    // Let `observe_table_resize`'s first (attachment) notification run —
+    // this is what corrects the mount-time, pre-attachment, `window`-
+    // width-derived guess into one based on the real 300px container.
+    // Polled, not a fixed tick count: a `ResizeObserver` notification's
+    // delivery isn't pinned to any exact number of macrotasks by spec.
+    // Waits on *both* the column count and the rendered width together —
+    // the column count alone can pass under the uncorrected, window-
+    // derived guess too (if the window itself happens to be narrower
+    // than `BREAKPOINT_MD_PX`), which would return before the width
+    // correction (the actual point of this test) has had a chance to run.
+    wait_until(
+        || col_count(&table_el) == 1 && table_el.get_bounding_client_rect().width() <= 300.0,
         "below `BREAKPOINT_MD_PX`, the `hidden md:block` cell must still \
-         be excluded, leaving one column"
-    );
+         be excluded, leaving one column, and a single `flex-1` column in \
+         a 300px container must not render wider than its real container",
+    )
+    .await;
+    let narrow_width = table_el.get_bounding_client_rect().width();
 
     // Widen the *container*, not the window — this is the gap a plain
     // `window` `resize` listener would have missed.
     container_style
         .set_property("width", "900px")
         .expect("set width");
-    next_tick().await;
-    next_tick().await;
 
-    let cols_wide = col_count(&table_el);
-    assert_eq!(
-        cols_wide, 2,
+    wait_until(
+        || col_count(&table_el) == 2,
         "at/above `BREAKPOINT_MD_PX` the `md:block` cell must become \
-         visible, adding its column back to the plan"
-    );
+         visible, adding its column back to the plan",
+    )
+    .await;
     let second_cell = table_el
         .query_selector("td:nth-of-type(2)")
         .expect("query_selector")
