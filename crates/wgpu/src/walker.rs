@@ -305,7 +305,8 @@ pub struct WalkOptions<'a> {
     /// `slug_font_id_bold` field-for-field.
     pub slug_font_id_medium: Option<FontId>,
     /// Blink-timer phase (#351) for the currently-[`AppTree::focused_text_field`]
-    /// — `render_text_field` paints a caret only while this is `true`.
+    /// — `render_text_field` paints a caret while this is `true` or
+    /// reduced motion is enabled.
     /// Unrelated to `focused` itself: a field's input chrome stays steady
     /// (fill/stroke/placeholder) regardless of blink phase, only the caret
     /// bar it draws through [`crate::components::text_field_editable`]
@@ -325,8 +326,8 @@ pub struct WalkOptions<'a> {
     /// no interpolation. `1.0` is the correct default for every caller
     /// that has no fade timer of its own (every test,
     /// `examples/atoms-on-wgpu`, headless `walk_app_tree` callers) — it
-    /// reproduces the pre-#457 instant-snap-to-focused behavior rather
-    /// than freezing a field permanently mid-fade.
+    /// reproduces the pre-#457 instant-snap-to-focused behavior.
+    /// Reduced motion also paints the fully focused state.
     pub focus_ring_fade_delta: f32,
     /// Live scroll offset per `ScrollArea` node (#328) — see
     /// [`WgpuRenderCtx::scroll_offsets`]'s doc comment. The common case
@@ -4402,6 +4403,12 @@ fn render_text_field(
 ) {
     let theme = ctx.theme;
     let focused = !field.disabled && tree.focused_text_field() == Some(node.id);
+    let reduced_motion = mikui_runtime::reduced_motion();
+    let focus_ring_fade_delta = if reduced_motion {
+        1.0
+    } else {
+        ctx.focus_ring_fade_delta
+    };
     let style = resolve_text_field_style(
         theme,
         TextFieldStyleInput {
@@ -4412,7 +4419,7 @@ fn render_text_field(
             viewport_width: ctx.viewport_width,
             blend_space: ctx.blend_space,
             backdrop: ctx.current_background,
-            focus_ring_fade_delta: ctx.focus_ring_fade_delta,
+            focus_ring_fade_delta,
         },
     );
 
@@ -4421,7 +4428,7 @@ fn render_text_field(
     // #351: the caret itself additionally blinks on top of `focused` — the
     // chrome (`style`, from `focused` above) stays steady regardless of
     // blink phase, matching a real `<input>` whose border doesn't flicker.
-    let show_caret = focused && ctx.caret_visible;
+    let show_caret = focused && (reduced_motion || ctx.caret_visible);
     let text_rect = crate::components::text_field_editable(
         ctx.scene,
         rect,
@@ -4447,7 +4454,7 @@ fn render_text_field(
     // replacing it outright — `destructive`'s default `0.92` would
     // otherwise be silently discarded, the same convention `render_button`
     // already uses for its own ring via `FOCUS_RING_HALO_ALPHA`. Further
-    // scaled by `ctx.focus_ring_fade_delta` so the halo fades in alongside
+    // scaled by `focus_ring_fade_delta` so the halo fades in alongside
     // the border-color switch (#457) rather than snapping in a step the
     // border itself doesn't.
     if focused {
@@ -4465,7 +4472,7 @@ fn render_text_field(
             style.corner_radius,
             ring_color
                 .multiply_alpha(ring_alpha)
-                .multiply_alpha(ctx.focus_ring_fade_delta),
+                .multiply_alpha(focus_ring_fade_delta),
         );
     }
 

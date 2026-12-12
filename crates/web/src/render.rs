@@ -43,7 +43,7 @@ use mikui_runtime::{
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{Document, Element};
+use web_sys::{Document, Element, Node};
 
 /// `window().inner_width()` fallback for #274 review round 8's Table
 /// column-width negotiation (see the `NodeKind::Table` branch below) —
@@ -186,6 +186,7 @@ pub fn render_tree(
     wrapper_class: &str,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
+    crate::renderer::connect_reduced_motion(document);
     let wrapper = document.create_element("div")?;
     if !wrapper_class.is_empty() {
         wrapper.set_class_name(wrapper_class);
@@ -231,6 +232,18 @@ pub fn render_tree(
         })?;
     }
     Ok(wrapper)
+}
+
+const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
+
+fn create_html_element<T: JsCast>(document: &Document, tag: &str) -> Result<T, JsValue> {
+    let element = document.create_element(tag)?;
+    if element.namespace_uri().as_deref() != Some(HTML_NAMESPACE) {
+        return Err(element.into());
+    }
+    // The HTML tag determines the interface, even in a different window
+    // where instanceof against this window's constructor would fail.
+    Ok(element.unchecked_into())
 }
 
 fn render_node(
@@ -730,18 +743,14 @@ fn render_node(
     Ok(element)
 }
 
-/// `window().inner_width()`, with the same fallback [`FALLBACK_VIEWPORT_
-/// WIDTH_PX`]'s own doc explains — the one place this is computed, so a
-/// `Table`'s initial render and its later `resize`-triggered [`apply_
-/// table_plan`] call can't drift onto two different notions of "the
-/// viewport."
-fn viewport_width_px() -> f32 {
-    crate::utils::window()
-        .inner_width()
-        .ok()
+/// The viewport of the document containing the Table, with a fallback for
+/// documents without a browsing context.
+fn viewport_width_px(window: Option<&web_sys::Window>) -> f32 {
+    window
+        .and_then(|window| window.inner_width().ok())
         .and_then(|v| v.as_f64())
         .map(|v| v as f32)
-        .filter(|v| v.is_finite() && *v > 0.0)
+        .filter(|v| v.is_finite() && *v >= 0.0)
         .unwrap_or(FALLBACK_VIEWPORT_WIDTH_PX)
 }
 
@@ -774,14 +783,15 @@ const ROOT_MARKER_ATTR: &str = "data-mikui-root";
 /// all (no `closest` match yet) or if `wrapper`'s measured content width
 /// isn't positive — callers fall back to a whole-viewport guess either
 /// way, same as before this table had anything real to measure.
-fn mikui_root_available_width_px(table_el: &Element) -> Option<f32> {
+fn mikui_root_available_width_px(
+    table_el: &Element,
+    window: Option<&web_sys::Window>,
+) -> Option<f32> {
     let selector = format!("[{ROOT_MARKER_ATTR}]");
     let root = table_el.closest(&selector).ok().flatten()?;
     let client_width = root.client_width() as f32;
-    let horizontal_padding = crate::utils::window()
-        .get_computed_style(&root)
-        .ok()
-        .flatten()
+    let horizontal_padding = window
+        .and_then(|window| window.get_computed_style(&root).ok().flatten())
         .map(|style| computed_px(&style, "padding-left") + computed_px(&style, "padding-right"))
         .unwrap_or(0.0);
     let available = client_width - horizontal_padding;
@@ -812,14 +822,19 @@ fn element_children(el: &Element) -> Vec<Element> {
         .collect()
 }
 
+fn table_element_style(el: &Element) -> Result<web_sys::CssStyleDeclaration, JsValue> {
+    if el.namespace_uri().as_deref() != Some(HTML_NAMESPACE) {
+        return Err(JsValue::from_str("table element is not an HtmlElement"));
+    }
+    // The HTML namespace guarantees HTMLElement's style interface across realms.
+    Ok(el.unchecked_ref::<web_sys::HtmlElement>().style())
+}
+
 /// Synchronizes the DOM visibility markers used by the initial render,
 /// the bundled CSS, and the live renderer. Other inline styles and class
 /// tokens are preserved.
 fn set_hidden_display(el: &Element, hidden: bool) -> Result<(), JsValue> {
-    let style = el
-        .dyn_ref::<web_sys::HtmlElement>()
-        .ok_or_else(|| JsValue::from_str("visibility target is not an HtmlElement"))?
-        .style();
+    let style = table_element_style(el)?;
     el.class_list().toggle_with_force("hidden", hidden)?;
     if hidden {
         el.set_attribute("hidden", "")?;
@@ -896,8 +911,9 @@ fn apply_table_plan(
     // itself — so `compute_layout`'s walk still resolves every
     // tree-internal ancestor exactly once, same as the pre-attachment
     // case, just against a real number instead of a guess.
-    let viewport_width = viewport_width_px();
-    let root_width = mikui_root_available_width_px(table_el);
+    let window = document.default_view();
+    let viewport_width = viewport_width_px(window.as_ref());
+    let root_width = mikui_root_available_width_px(table_el, window.as_ref());
 
     let section_els: Vec<Element> = element_children(table_el)
         .into_iter()
@@ -940,12 +956,7 @@ fn apply_table_plan(
     }
     let root_font_size = document
         .document_element()
-        .and_then(|root| {
-            crate::utils::window()
-                .get_computed_style(&root)
-                .ok()
-                .flatten()
-        })
+        .and_then(|root| window.as_ref()?.get_computed_style(&root).ok().flatten())
         .and_then(|style| style.get_property_value("font-size").ok())
         .and_then(|size| size.trim().strip_suffix("px")?.parse::<f32>().ok())
         .filter(|size| size.is_finite() && *size >= 0.0)
@@ -957,19 +968,14 @@ fn apply_table_plan(
         root_width.unwrap_or(viewport_width),
         root_font_size,
     );
-    let table_html_el = table_el
-        .dyn_ref::<web_sys::HtmlElement>()
-        .ok_or_else(|| JsValue::from_str("table element is not an HtmlElement"))?;
+    let table_style = table_element_style(table_el)?;
     if widths.is_empty() {
-        table_html_el.style().remove_property("width").map(|_| ())?;
+        table_style.remove_property("width")?;
     } else {
         let colgroup = document.create_element("colgroup")?;
         for width in &widths {
             let col = document.create_element("col")?;
-            col.dyn_ref::<web_sys::HtmlElement>()
-                .ok_or_else(|| JsValue::from_str("col is not an HtmlElement"))?
-                .style()
-                .set_property("width", &format!("{width}px"))?;
+            table_element_style(&col)?.set_property("width", &format!("{width}px"))?;
             colgroup.append_child(&col)?;
         }
         // Must be inserted *before* any `TableSection` child — a
@@ -986,28 +992,31 @@ fn apply_table_plan(
         // sum. Pinning the table's own width to that exact sum leaves
         // nothing left over to redistribute.
         let total_width: f32 = widths.iter().sum();
-        table_html_el
-            .style()
-            .set_property("width", &format!("{total_width}px"))?;
+        table_style.set_property("width", &format!("{total_width}px"))?;
     }
     Ok(())
 }
 
 type ResizeObserverCallback = Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>;
+type WindowResizeCallback = Closure<dyn FnMut(web_sys::Event)>;
 
 struct TableResizeSubscription {
     table: Element,
     observer: Option<(web_sys::ResizeObserver, ResizeObserverCallback)>,
-    window_listener: Option<Closure<dyn FnMut(web_sys::Event)>>,
+    window_listener: Option<(web_sys::Window, WindowResizeCallback)>,
+    frame_observer: Option<(web_sys::MutationObserver, Closure<dyn FnMut()>)>,
 }
 
 impl Drop for TableResizeSubscription {
     fn drop(&mut self) {
+        if let Some((observer, _callback)) = &self.frame_observer {
+            observer.disconnect();
+        }
         if let Some((observer, _callback)) = &self.observer {
             observer.disconnect();
         }
-        if let Some(listener) = &self.window_listener {
-            let _ = crate::utils::window()
+        if let Some((window, listener)) = &self.window_listener {
+            let _ = window
                 .remove_event_listener_with_callback("resize", listener.as_ref().unchecked_ref());
         }
     }
@@ -1023,6 +1032,78 @@ pub(crate) fn dispose_table_resize_subscriptions(root: &Element) {
     TABLE_RESIZE_SUBSCRIPTIONS.with_borrow_mut(|subscriptions| {
         subscriptions.retain(|subscription| !root.contains(Some(&subscription.table)));
     });
+}
+
+fn embedding_frames(document: &Document) -> impl Iterator<Item = (Element, Document)> {
+    let mut view = document.default_view();
+    std::iter::from_fn(move || {
+        // frameElement is absent at the top level and across origin boundaries.
+        let frame = view.take()?.frame_element().ok().flatten()?;
+        let document = frame.owner_document()?;
+        view = document.default_view();
+        Some((frame, document))
+    })
+}
+
+fn ancestor_tree_roots(element: &Element) -> impl Iterator<Item = Node> {
+    std::iter::successors(Some(element.get_root_node()), |root| {
+        if root.node_type() != Node::DOCUMENT_FRAGMENT_NODE {
+            return None;
+        }
+        // A shadow root exposes its host even when closed or from another realm.
+        // An ordinary document fragment has no host.
+        let host = js_sys::Reflect::get(root, &JsValue::from_str("host")).ok()?;
+        host.is_object()
+            .then(|| host.unchecked_into::<Element>().get_root_node())
+    })
+}
+
+fn observe_table_frame_removal(
+    table: &Element,
+    document: &Document,
+) -> Option<(web_sys::MutationObserver, Closure<dyn FnMut()>)> {
+    let frames: Vec<_> = embedding_frames(document).collect();
+    let depth = frames.len();
+    if depth == 0 {
+        return None;
+    }
+
+    // One observer can watch the roots of every accessible embedding frame. Rediscover
+    // the chain on delivery to avoid keeping ancestor windows or frames alive.
+    let table = js_sys::WeakRef::new(table);
+    let document = js_sys::WeakRef::new(document);
+    let callback = Closure::new(move || {
+        if let (Some(table), Some(document)) = (table.deref(), document.deref()) {
+            let connected_depth = embedding_frames(&document)
+                .take(depth)
+                .take_while(|(frame, _)| frame.is_connected())
+                .count();
+            if connected_depth < depth {
+                dispose_table_resize_subscriptions(&table);
+            }
+        }
+    });
+    let observer = web_sys::MutationObserver::new(callback.as_ref().unchecked_ref()).ok()?;
+    let options = web_sys::MutationObserverInit::new();
+    options.set_child_list(true);
+    options.set_subtree(true);
+    let registered = frames
+        .into_iter()
+        .try_for_each(|(frame, embedding_document)| {
+            observer.observe_with_options(&embedding_document, &options)?;
+            // Subtree observers stop at shadow boundaries, so watch each enclosing root.
+            for root in ancestor_tree_roots(&frame)
+                .take_while(|root| !root.is_same_node(Some(&embedding_document)))
+            {
+                observer.observe_with_options(&root, &options)?;
+            }
+            Ok::<(), JsValue>(())
+        });
+    if registered.is_err() {
+        observer.disconnect();
+        return None;
+    }
+    Some((observer, callback))
 }
 
 fn observe_table_resize(
@@ -1075,34 +1156,39 @@ fn observe_table_resize(
     };
 
     // Viewport breakpoints can change while the table's parent has a fixed width.
-    let on_window_resize = Closure::<dyn FnMut(web_sys::Event)>::new({
-        let owner = Rc::clone(owner);
-        let table = table_el.clone();
-        let document = document.clone();
-        move |_event: web_sys::Event| {
-            if table.is_connected() {
-                let _ = apply_table_plan(&owner.borrow(), table_id, &table, &document);
+    let window_listener = document.default_view().and_then(|window| {
+        let on_window_resize = WindowResizeCallback::new({
+            let owner = Rc::clone(owner);
+            let table = table_el.clone();
+            let document = document.clone();
+            move |_event: web_sys::Event| {
+                if table.is_connected() {
+                    let _ = apply_table_plan(&owner.borrow(), table_id, &table, &document);
+                }
+            }
+        });
+        match window
+            .add_event_listener_with_callback("resize", on_window_resize.as_ref().unchecked_ref())
+        {
+            Ok(()) => Some((window, on_window_resize)),
+            Err(err) => {
+                web_sys::console::warn_1(
+                    &format!("mikui-web: window resize listener unavailable for Table: {err:?}")
+                        .into(),
+                );
+                None
             }
         }
     });
-    let window_listener = match crate::utils::window()
-        .add_event_listener_with_callback("resize", on_window_resize.as_ref().unchecked_ref())
-    {
-        Ok(()) => Some(on_window_resize),
-        Err(err) => {
-            web_sys::console::warn_1(
-                &format!("mikui-web: window resize listener unavailable for Table: {err:?}").into(),
-            );
-            None
-        }
-    };
 
     if observer.is_some() || window_listener.is_some() {
+        let frame_observer = observe_table_frame_removal(table_el, document);
         TABLE_RESIZE_SUBSCRIPTIONS.with_borrow_mut(|subscriptions| {
             subscriptions.push(TableResizeSubscription {
                 table: table_el.clone(),
                 observer,
                 window_listener,
+                frame_observer,
             });
         });
     }
@@ -2222,11 +2308,9 @@ fn sync_slider(
 /// `render_toggle`'s native checkbox, which flips its own `checked` state
 /// without any help, a `role="radio"` button has no native checked state
 /// of its own. So each option's `onclick` updates every sibling's
-/// `aria-checked` directly (via the shared `buttons` list below) rather
-/// than relying on a redraw that doesn't happen yet — the new value is
-/// always just the clicked option's own index, since `segmented_select::
-/// select` always writes the exact index it's given (clamped, but every
-/// index here is already in range).
+/// `aria-checked` directly using weak references to the original buttons.
+/// The clicked index is already in range, so it matches the value written
+/// by `segmented_select::select`.
 fn render_segmented_select(
     node: &mikui_runtime::Node,
     id: NodeId,
@@ -2255,9 +2339,7 @@ fn render_segmented_select(
 
     let mut buttons = Vec::with_capacity(options.len());
     for (option_index, option) in options.iter().enumerate() {
-        let button = document
-            .create_element("button")?
-            .dyn_into::<web_sys::HtmlButtonElement>()?;
+        let button: web_sys::HtmlButtonElement = create_html_element(document, "button")?;
         button.set_type("button");
         button.set_class_name("segmented-select-option");
         button.set_text_content(Some(option));
@@ -2276,17 +2358,20 @@ fn render_segmented_select(
     }
 
     if !disabled {
-        let buttons = Rc::new(buttons);
+        // The forgotten handlers must not keep the buttons or their document alive.
+        let option_refs = Rc::new(buttons.iter().map(js_sys::WeakRef::new).collect::<Vec<_>>());
         for (option_index, button) in buttons.iter().enumerate() {
             let owner = Rc::clone(owner);
-            let buttons = Rc::clone(&buttons);
+            let option_refs = Rc::clone(&option_refs);
             let node_index = id.index();
             let node_generation = id.generation();
             let onclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
                 sync_segmented_select(&owner, node_index, node_generation, option_index);
-                for (i, sibling) in buttons.iter().enumerate() {
-                    let checked = if i == option_index { "true" } else { "false" };
-                    let _ = sibling.set_attribute("aria-checked", checked);
+                for (i, sibling) in option_refs.iter().enumerate() {
+                    if let Some(sibling) = sibling.deref() {
+                        let checked = if i == option_index { "true" } else { "false" };
+                        let _ = sibling.set_attribute("aria-checked", checked);
+                    }
                 }
             }) as Box<dyn FnMut(_)>);
             button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
@@ -5817,6 +5902,19 @@ fn sync_text_field(
         .set_text_field_value(id, &value, caret, anchor)
 }
 
+fn sync_text_field_event(
+    owner: &Rc<RefCell<AppTree>>,
+    index: u32,
+    generation: u32,
+    event: &web_sys::Event,
+) {
+    if let Some(target) = event.current_target() {
+        // These listeners run on the input they were installed on, including
+        // inputs from another realm where an instanceof check would fail.
+        sync_text_field(owner, index, generation, target.unchecked_ref());
+    }
+}
+
 /// Focus the `TextField` node at `(index, generation)` as `owner`'s one
 /// live [`mikui_runtime::AppTree::focused_text_field`] (#312). Called from
 /// a `TextField`'s `onfocus` closure installed in [`render_text_field`].
@@ -5854,9 +5952,7 @@ fn render_text_field(
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
-    let input = document
-        .create_element("input")?
-        .dyn_into::<web_sys::HtmlInputElement>()?;
+    let input: web_sys::HtmlInputElement = create_html_element(document, "input")?;
     input.set_type("text");
     input.set_value(&field.value);
     input.set_placeholder(&field.placeholder);
@@ -5896,11 +5992,10 @@ fn render_text_field(
     };
     input.set_class_name(&class);
 
-    let html: &web_sys::HtmlElement = input.dyn_ref().unwrap();
     if field.invalid {
-        html.set_attribute("aria-invalid", "true")?;
+        input.set_attribute("aria-invalid", "true")?;
     } else {
-        html.remove_attribute("aria-invalid")?;
+        input.remove_attribute("aria-invalid")?;
     }
 
     // Disabled native inputs never fire `input`/`focus` — no listeners to
@@ -5911,9 +6006,8 @@ fn render_text_field(
         let node_gen = node.id.generation();
 
         let owner_for_input = Rc::clone(owner);
-        let input_for_input = input.clone();
-        let oninput = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_text_field(&owner_for_input, node_idx, node_gen, &input_for_input);
+        let oninput = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            sync_text_field_event(&owner_for_input, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
         input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
         oninput.forget();
@@ -5926,9 +6020,8 @@ fn render_text_field(
         onfocus.forget();
 
         let owner_for_blur = Rc::clone(owner);
-        let input_for_blur = input.clone();
-        let onblur = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_text_field(&owner_for_blur, node_idx, node_gen, &input_for_blur);
+        let onblur = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            sync_text_field_event(&owner_for_blur, node_idx, node_gen, &event);
             blur_text_field(&owner_for_blur);
         }) as Box<dyn FnMut(_)>);
         input.set_onblur(Some(onblur.as_ref().unchecked_ref()));
@@ -5948,14 +6041,8 @@ fn render_text_field(
         // ride along as a fallback for engines that don't dispatch
         // `selectionchange` on the element itself.
         let owner_for_selection = Rc::clone(owner);
-        let input_for_selection = input.clone();
-        let onselectionchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_text_field(
-                &owner_for_selection,
-                node_idx,
-                node_gen,
-                &input_for_selection,
-            );
+        let onselectionchange = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            sync_text_field_event(&owner_for_selection, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
         input.add_event_listener_with_callback(
             "selectionchange",
@@ -5964,17 +6051,15 @@ fn render_text_field(
         onselectionchange.forget();
 
         let owner_for_keyup = Rc::clone(owner);
-        let input_for_keyup = input.clone();
-        let onkeyup = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_text_field(&owner_for_keyup, node_idx, node_gen, &input_for_keyup);
+        let onkeyup = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            sync_text_field_event(&owner_for_keyup, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
         input.set_onkeyup(Some(onkeyup.as_ref().unchecked_ref()));
         onkeyup.forget();
 
         let owner_for_mouseup = Rc::clone(owner);
-        let input_for_mouseup = input.clone();
-        let onmouseup = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_text_field(&owner_for_mouseup, node_idx, node_gen, &input_for_mouseup);
+        let onmouseup = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            sync_text_field_event(&owner_for_mouseup, node_idx, node_gen, &event);
         }) as Box<dyn FnMut(_)>);
         input.set_onmouseup(Some(onmouseup.as_ref().unchecked_ref()));
         onmouseup.forget();

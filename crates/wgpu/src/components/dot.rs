@@ -4,9 +4,9 @@
 //! signals. Variant is one of the four status-colour tokens (`Ok`, `Warn`,
 //! `Danger`, `Neutral`) — what each means in a given product is decided
 //! downstream. An optional `halo` ring at 1.5× diameter and an optional
-//! `animation` enum (`None | Pulse | PulseUrgent | Spin`) act as generic
-//! visual modifiers; the animation lives on [`Scene::animations`] for the
-//! renderer to interpret per-frame.
+//! `animation` enum (`None | Pulse | PulseUrgent | Spin`) can be
+//! supplied. The halo is drawn directly and [`Scene::animations`] carries
+//! the animation metadata for hosts that implement playback.
 //!
 //! **Circle authoring (#142, Sprint 8 Wave 2).** With the `slug` feature on,
 //! the body (and halo, when present) paint as a true vector circle —
