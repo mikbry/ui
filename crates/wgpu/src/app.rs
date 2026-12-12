@@ -2946,6 +2946,21 @@ impl WgpuApp {
     /// once that delay elapsed again, with the pointer never having
     /// moved). `update_hover_cards`' own next tick is what actually
     /// clears `suppressed`, once it observes `hovering` has gone `false`.
+    ///
+    /// Review round 4 (adversarial self-review, same class as the
+    /// finding below on the web backend): this must also suppress a
+    /// card that's still only *pending* — hovering, armed, but
+    /// `open_delay` hasn't elapsed yet, so `close_hover_card` itself
+    /// correctly reports nothing changed (there is nothing open to
+    /// close). The earlier version only reached the `suppressed: true`
+    /// write inside that `if`, so Escape during the opening delay did
+    /// nothing at all: the very next `update_hover_cards` tick still saw
+    /// the pending anchor's stale `suppressed: false` and opened it
+    /// right on schedule the moment `elapsed >= open_delay`, as if
+    /// Escape had never been pressed. Now checked independently of
+    /// whether anything closed, from the anchor's own `hovering` flag —
+    /// the same "was this trigger even in play at all" signal the
+    /// `still_hovering` read just below already needed.
     #[cfg(not(target_arch = "wasm32"))]
     fn close_all_open_hover_cards(&mut self) -> bool {
         let Some(core) = self.core.as_ref() else {
@@ -2956,12 +2971,13 @@ impl WgpuApp {
         let tree = core_mut.tree_mut();
         let mut changed = false;
         for trigger_id in mikui_core::components::hover_card_trigger_ids(tree) {
-            if mikui_core::components::close_hover_card(tree, trigger_id) {
-                changed = true;
-                let still_hovering = self
-                    .hover_card_anchors
-                    .get(&trigger_id)
-                    .is_some_and(|anchor| anchor.hovering);
+            let was_open = mikui_core::components::close_hover_card(tree, trigger_id);
+            changed |= was_open;
+            let still_hovering = self
+                .hover_card_anchors
+                .get(&trigger_id)
+                .is_some_and(|anchor| anchor.hovering);
+            if was_open || still_hovering {
                 self.hover_card_anchors.insert(
                     trigger_id,
                     HoverCardAnchor {
@@ -13841,6 +13857,46 @@ mod tests {
         let (changed, _) = app.update_hover_cards(std::time::Instant::now());
         assert!(changed);
         assert!(hover_card_open(&app, id));
+    }
+
+    /// Review round 4 (adversarial self-review, same class as the DOM
+    /// finding this round named): pressing Escape *during* the opening
+    /// delay — hovering, armed, but not yet open — used to do nothing
+    /// at all. `close_all_open_hover_cards` only wrote `suppressed:
+    /// true` inside its `if close_hover_card(...) { ... }` branch, and
+    /// `close_hover_card` correctly reports `false` here (there's
+    /// nothing open yet to close), so the pending anchor's `suppressed`
+    /// flag was never set — the very next tick past `open_delay` opened
+    /// it right on schedule, as if Escape had never been pressed.
+    #[test]
+    fn escape_during_the_opening_delay_cancels_it_and_it_does_not_open_later() {
+        let open_delay = std::time::Duration::from_millis(30);
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::HoverCard::new("Hover me").open_delay(open_delay));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let id = hover_card_trigger_node(&app);
+        let rect = app.hit_tests.iter().find(|h| h.node == id).unwrap().rect;
+        move_cursor_onto(&mut app, rect);
+
+        // Arm the pending-open timer, well before `open_delay` elapses.
+        app.update_hover_cards(std::time::Instant::now());
+        assert!(!hover_card_open(&app, id), "not open yet — still pending");
+
+        assert!(
+            !app.apply_escape_press(),
+            "nothing was open yet for Escape to visibly close"
+        );
+        assert!(!hover_card_open(&app, id));
+
+        // Still hovering, same pointer position, well past the
+        // original `open_delay` — must stay closed throughout.
+        std::thread::sleep(open_delay + std::time::Duration::from_millis(5));
+        let (changed, deadline) = app.update_hover_cards(std::time::Instant::now());
+        assert!(!changed);
+        assert!(!hover_card_open(&app, id));
+        assert!(deadline.is_none(), "suppressed: no timer-driven deadline is pending");
     }
 
     // #672 round 2: `AlertDialog` — regression tests for finding #1

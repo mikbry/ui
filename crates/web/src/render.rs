@@ -2951,6 +2951,18 @@ fn render_hover_card_trigger(
             // not scoped to whichever node happens to be focused)
             // already does. A trigger-local `onkeydown` only ever fires
             // while the trigger itself has DOM focus — too narrow.
+            //
+            // Review round 4: the original `!is_hover_card_open` early
+            // return missed the *opening delay* itself — hovering,
+            // `open_timer` armed, but not yet open. `is_hover_card_open`
+            // is correctly `false` in that window, so Escape pressed
+            // during it returned immediately without ever canceling the
+            // pending timer; once it later fired, the card opened
+            // anyway, as if Escape had never happened. Now also acts
+            // whenever an open timer is still pending, not just once
+            // the card is already open — same "was this trigger even in
+            // play at all" signal `mikui-wgpu`'s own round-4 fix for the
+            // identical gap reads from its `HoverCardAnchor::hovering`.
             let state_for_escape = Rc::clone(&state);
             let window_for_escape = window.clone();
             let owner_for_escape = Rc::clone(owner);
@@ -2964,7 +2976,12 @@ fn render_hover_card_trigger(
                         return;
                     }
                     let id = NodeId::from_raw(node_index, node_generation);
-                    if !mikui_core::components::is_hover_card_open(&owner_for_escape.borrow(), id) {
+                    let is_open = mikui_core::components::is_hover_card_open(
+                        &owner_for_escape.borrow(),
+                        id,
+                    );
+                    let pending_open = state_for_escape.borrow().open_timer.is_some();
+                    if !is_open && !pending_open {
                         return;
                     }
                     cancel_hover_card_timer(

@@ -186,6 +186,49 @@ async fn escape_closes_it_immediately_and_suppresses_a_reopen_while_still_hoveri
 }
 
 #[wasm_bindgen_test]
+async fn escape_during_the_opening_delay_cancels_it_and_it_does_not_open_later() {
+    // Review round 4: Escape pressed *before* `open_delay` elapses —
+    // hovering, armed, but not yet open — used to do nothing at all.
+    // The handler's own `!is_hover_card_open` early return is correctly
+    // `true` in that window (there's nothing open yet), so it returned
+    // immediately without ever canceling the pending `open_timer`; once
+    // that timer later fired on its own, the card opened anyway, as if
+    // Escape had never been pressed.
+    let (trigger, tree) = mount_hover_card(
+        HoverCard::new("Hover me")
+            .content("Details")
+            .open_delay(Duration::from_millis(30)),
+    );
+    let trigger_id = trigger_node_id(&tree);
+
+    let enter = web_sys::MouseEvent::new("mouseenter").expect("MouseEvent::new");
+    trigger
+        .dispatch_event(&enter)
+        .expect("dispatch_event should succeed");
+    assert!(
+        !mikui_core::components::is_hover_card_open(&tree.borrow(), trigger_id),
+        "not open yet — still inside the opening delay"
+    );
+
+    let init = web_sys::KeyboardEventInit::new();
+    init.set_key("Escape");
+    init.set_bubbles(true);
+    let escape = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)
+        .expect("KeyboardEvent::new_with_keyboard_event_init_dict");
+    trigger
+        .dispatch_event(&escape)
+        .expect("dispatch_event should succeed");
+
+    // Still hovering, same pointer position, well past the original
+    // `open_delay` — must stay closed throughout.
+    sleep_ms(60).await;
+    assert!(!mikui_core::components::is_hover_card_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+}
+
+#[wasm_bindgen_test]
 async fn escape_closes_it_even_while_focus_sits_elsewhere_entirely() {
     // Round 2 of the review: an earlier fix wired Escape through the
     // trigger's own local `onkeydown`, which only ever fires while the
