@@ -48,7 +48,9 @@ impl RetainedLayout {
                             &node.kind,
                             NodeKind::Text(_) | NodeKind::Button(_) | NodeKind::TextField(_)
                         ) || matches!(&node.kind,
-                            NodeKind::Custom { type_name, .. } if type_name == "toggle"))
+                            NodeKind::Custom { type_name, .. }
+                                if matches!(type_name.as_str(),
+                                    "toggle" | "select" | "radio_group" | "segmented_select")))
                 })
             })
         {
@@ -116,6 +118,9 @@ impl RetainedLayout {
                 Line::Button(i) => Line::Button(base + i),
                 Line::TextField(i) => Line::TextField(base + i),
                 Line::Toggle(i) => Line::Toggle(base + i),
+                Line::Select(i) => Line::Select(base + i),
+                Line::RadioGroup(i) => Line::RadioGroup(base + i),
+                Line::SegmentedSelect(i) => Line::SegmentedSelect(base + i),
                 other => other.clone(),
             }));
             selectables.extend_from_slice(&leaf.selectables);

@@ -102,6 +102,9 @@ ingress, wake handling, and Web reconciliation remain separate work.
 
 ## Flat retained layout after #726
 
+The later [keyed picker slice](2026-12-12-console-keyed-pickers.md) extends
+this same opt-in flat path to leaf Select, RadioGroup and SegmentedSelect.
+
 After [#709](https://github.com/mikbry/ui/pull/709) and
 [#726](https://github.com/mikbry/ui/pull/726), `run_retained()` now retains
 leaf projections for trees containing only root-level `Text`, `Button`,

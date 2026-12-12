@@ -58,6 +58,10 @@ pub const DEFAULT_COMPONENT_CSS: &str = include_str!("../styles.css");
 /// No rules apply until that preference is selected.
 pub const HIGH_CONTRAST_CSS: &str = include_str!("../high-contrast.css");
 
+/// Optional font-role recipe. Only opted-in decorative leaves inside an
+/// application font scope change when [`FontMode::Plain`] is selected.
+pub const PLAIN_FONT_CSS: &str = include_str!("../plain-font.css");
+
 pub mod app;
 #[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 pub mod canvas;
@@ -75,14 +79,15 @@ pub mod platform;
 pub mod prelude;
 pub mod render;
 pub mod renderer;
+pub mod sheet;
 pub mod toast;
 pub mod tooltip;
 pub mod utils;
 
-pub use app::{ContrastMode, WebApp};
+pub use app::{ContrastMode, FontMode, WebApp};
 pub use components::{WebButton, WebToggle};
 pub use high_level::Mikui;
-pub use live_update::DomMount;
+pub use live_update::{DomKeyedChildren, DomMount, DomReorderLevel, DomUpdateError};
 // A real `mikui_core::platform::PlatformHost` backed by `navigator.clipboard`
 // / `navigator.share` (#220) — see `platform`'s own module doc. Not part of
 // the "five-module shape" list above: it's a standalone, application-wired

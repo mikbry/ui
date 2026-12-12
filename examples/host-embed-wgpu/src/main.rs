@@ -179,6 +179,9 @@ mod controller;
 mod field_guide;
 #[cfg(test)]
 mod field_guide_acceptance;
+mod host_keyboard;
+#[cfg(test)]
+mod host_keyboard_acceptance;
 mod mat4;
 mod world_labels;
 
@@ -1097,7 +1100,7 @@ fn log_frame_stats(cpu_update_ms: f64, stats: &FrameStats, width: u32, height: u
 }
 
 /// Whether the overlay is hidden, in the pause menu, editing settings, browsing
-/// the field guide, or
+/// the field guide, requesting Call sign text, or
 /// showing its nested "quit to desktop?" confirmation. `QuitConfirm` stacks a second
 /// [`titled_dialog`] *on top of* the already-drawn overlay — stacking falls
 /// out of call order, same as [`mikui_wgpu::components::dialog`]'s own doc
@@ -1109,6 +1112,7 @@ enum OverlayState {
     Open,
     Settings,
     Collection,
+    CallSign,
     QuitConfirm,
 }
 
@@ -1118,12 +1122,13 @@ enum OverlayState {
 /// selection from the last time it was open.
 fn build_pause_menu() -> MenuList {
     MenuList::builder()
-        .items(["Resume", "Settings", "Field guide", "Quit"])
+        .items(["Resume", "Settings", "Field guide", "Call sign", "Quit"])
         .build()
 }
 
 const SETTINGS_ROW: usize = 1;
 const COLLECTION_ROW: usize = 2;
+const CALL_SIGN_ROW: usize = 3;
 const AUDIO_SETTING: usize = 0;
 const VOLUME_SETTING: usize = 1;
 const QUALITY_SETTING: usize = 2;
@@ -1456,6 +1461,7 @@ struct HudState {
     quit_menu: MenuList,
     settings_menu: MenuList,
     field_guide: field_guide::FieldGuide,
+    call_sign: host_keyboard::CallSign,
     /// Settings are host-owned demo values, retained when leaving the panel.
     mute: bool,
     volume: f32,
@@ -1476,6 +1482,7 @@ impl HudState {
             quit_menu: MenuList::builder().item("Cancel").item("Quit").build(),
             settings_menu: build_settings_menu(false),
             field_guide: field_guide::FieldGuide::new(),
+            call_sign: host_keyboard::CallSign::new(),
             mute: false,
             volume: 0.65,
             quality: 1,
@@ -1765,7 +1772,7 @@ fn pause_menu_row_rect(rect: Rect, index: usize) -> Rect {
     )
 }
 
-const QUIT_ROW: usize = 3;
+const QUIT_ROW: usize = 4;
 const QUIT_TOOLTIP: &str = "Exit to desktop.";
 const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(400);
 const TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(120);
@@ -2050,6 +2057,8 @@ fn draw_pause_overlay_content(
         ),
         if hud.overlay == OverlayState::Collection {
             "Field guide"
+        } else if hud.overlay == OverlayState::CallSign {
+            "Call sign"
         } else if hud.overlay == OverlayState::Settings {
             "Settings"
         } else {
@@ -2058,6 +2067,10 @@ fn draw_pause_overlay_content(
         title_style,
     );
     let menu_rect = pause_menu_rect(content, title_style.line_height_px);
+    if hud.overlay == OverlayState::CallSign {
+        host_keyboard::render(scene, content, hud, theme);
+        return;
+    }
     if hud.overlay == OverlayState::Collection {
         hud.field_guide.render(
             scene,
@@ -2278,6 +2291,7 @@ impl HostApp {
     /// a router.
     fn on_focus_lost(&mut self) {
         self.window_focused = false;
+        self.hud.call_sign.cancel();
         #[cfg(feature = "game")]
         self.sticks.clear();
         self.cursor_pos = None;
@@ -2334,6 +2348,7 @@ impl HostApp {
                         self.hud.overlay = OverlayState::Settings;
                     }
                     Some("Field guide") => self.hud.overlay = OverlayState::Collection,
+                    Some("Call sign") => self.hud.overlay = OverlayState::CallSign,
                     Some("Quit") => {
                         self.hud.quit_menu =
                             MenuList::builder().item("Cancel").item("Quit").build();
@@ -2366,6 +2381,11 @@ impl HostApp {
 
     /// Returns an exit request; only the host event loop can terminate the app.
     fn handle_intent(&mut self, intent: NavigationIntent, now: Instant) -> bool {
+        if self.keyboard_scope_active() {
+            self.navigate_call_sign(intent, now);
+            self.update_tooltip(now);
+            return false;
+        }
         let exit = if self.window_focused
             && !self.hud.composed.is_open()
             && matches!(
@@ -2479,7 +2499,7 @@ impl HostApp {
                     self.hud.toggle_mute();
                 }
             }
-            OverlayState::QuitConfirm | OverlayState::Collection => {}
+            OverlayState::QuitConfirm | OverlayState::Collection | OverlayState::CallSign => {}
         }
         false
     }
@@ -2580,6 +2600,7 @@ impl ApplicationHandler for HostApp {
             WindowEvent::Focused(false) => self.on_focus_lost(),
             WindowEvent::Focused(true) => self.window_focused = true,
             WindowEvent::RedrawRequested => {
+                self.poll_keyboard(Instant::now());
                 let elapsed = self.start.elapsed().as_secs_f32();
                 // #263: `cpu_update_ms` times only the pure-CPU scene-build
                 // work below — no GPU involvement — stopped before
@@ -2675,6 +2696,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     event_loop.run_app(&mut app)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod profile;
 
 #[cfg(test)]
 mod tests {
@@ -3369,6 +3393,20 @@ mod tests {
             [Primitive::Quad(quad), Primitive::Text(text)] if text.content == label => {
                 Some(quad.rect)
             }
+            #[cfg(feature = "slug")]
+            [Primitive::VectorPath(path), Primitive::Text(text)] if text.content == label => {
+                let bounds = path.path.bounds;
+                Some(Rect::new(
+                    Point::new(
+                        path.origin_px[0] + bounds.min.x * path.scale_px_per_unit,
+                        path.origin_px[1] - bounds.max.y * path.scale_px_per_unit,
+                    ),
+                    Size::new(
+                        (bounds.max.x - bounds.min.x) * path.scale_px_per_unit,
+                        (bounds.max.y - bounds.min.y) * path.scale_px_per_unit,
+                    ),
+                ))
+            }
             _ => None,
         })
     }
@@ -3661,9 +3699,9 @@ mod tests {
         assert_eq!(app.hud.overlay, OverlayState::Open);
         assert!(!app.hud.tooltip.is_visible());
 
-        app.handle_gamepad_button(Button::DPadDown, now);
-        app.handle_gamepad_button(Button::DPadDown, now);
-        app.handle_gamepad_button(Button::DPadDown, now);
+        for _ in 0..QUIT_ROW {
+            app.handle_gamepad_button(Button::DPadDown, now);
+        }
         assert!(app.hud.menu.is_selected(QUIT_ROW));
         let scene = demo_scene(app.viewport, 0.0, &app.hud, &app.theme);
         assert!(has_text(&scene, QUIT_TOOLTIP));
@@ -3971,6 +4009,7 @@ mod tests {
             (OverlayState::QuitConfirm, false),
             (OverlayState::Collection, false),
             (OverlayState::Collection, true),
+            (OverlayState::CallSign, false),
         ] {
             let mut hud = HudState::new();
             hud.overlay = overlay;

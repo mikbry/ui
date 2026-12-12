@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Selectable DOM plain font — #204</title>
+<link rel="stylesheet" href="/styles.css">
+<style>
+@font-face {
+  font-family: "Decorative Fixture";
+  src: url('/decorative.otf') format('opentype');
+  font-display: swap;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 16px; font: 16px/1.5 system-ui, sans-serif; background: white; color: #171717; }
+.card { width: 100%; max-width: 560px; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+.title { font-size: 1.25rem; font-weight: 700; }
+.story { max-width: 240px; font-size: 24px; line-height: 1.5; overflow-wrap: anywhere; }
+.mikui-font-decorative { font-family: "Decorative Fixture", serif; }
+.btn { font: inherit; white-space: normal; padding: 8px 12px; min-height: 44px; border: 1px solid #555; border-radius: 6px; }
+.btn.mikui-font-decorative { font-family: "Decorative Fixture", serif; }
+.text-field { width: 100%; min-width: 0; min-height: 44px; font-size: 20px; }
+.btn:focus-visible, .text-field:focus-visible { outline: 3px solid #005fcc; outline-offset: 3px; }
+.outside, .hud-font { font-family: "Decorative Fixture", serif; }
+#events { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<link rel="stylesheet" href="/plain-font.css">
+<body>
+<p>Registered decorative test face → system body face. Tab / Space switches the setting.</p>
+<div id="plain-font-proof"><div id="app"></div></div>
+<div id="font-peer" hidden></div>
+<p class="outside mikui-font-decorative">AVO QOg é</p>
+<p class="hud-font">AVO QOg é</p>
+<pre id="events"></pre>
+<script type="module">
+try {
+  const module = await import('/pkg/web_recipe_smoke.js');
+  await module.default();
+  window.fontPeer = module.font_peer;
+  document.querySelector('#font-field').setAttribute('aria-label', 'Editable font sample');
+  await document.fonts.ready;
+  document.documentElement.dataset.smoke = 'ready';
+} catch (error) {
+  document.documentElement.dataset.smoke = 'fail';
+  document.querySelector('#events').textContent = String(error.stack ?? error);
+}
+</script>
+</body>
+</html>

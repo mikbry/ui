@@ -1,5 +1,29 @@
 # Public web recipe browser smoke
 
+## Selectable application plain font (#204)
+
+[`plain-font.html`](plain-font.html) uses the normal `Mikui` entry point and
+its `app()` settings handle. A visible Button switches marked decorative
+Text/Button/TextField leaves inside the opted-in Card between the registered
+CFF serif test face and system body sans. The face is an existing licensed
+[fixture](../../crates/text/tests/fixtures/cff/PROVENANCE.md); it is not installed
+as a default font. Unmarked body/HUD samples and a marked sample outside the
+owning scope retain their fonts.
+
+```sh
+CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 wasm-pack build examples/web-recipe-smoke --target web --out-dir ../../target/plain-font-pkg --dev -- --locked
+node examples/web-recipe-smoke/check-plain-font.mjs
+```
+
+Set `CHROME_BIN` if needed and `CHROME_EXTRA_ARGS` for host launch arguments.
+`--serve` prints a loopback URL for interactive inspection. The dependency-free
+Node 22+ probe records actual Chrome platform fonts, wrapping, target identity,
+trusted pointer/keyboard activation, focus, editable value/selection, narrow and
+large-scale reflow, peer mounts, reload, malformed/denied storage, unavailable
+body face fallback and a missing-recipe negative control. Measurements and
+screenshots go to `target/plain-font-probe`; see the
+[retained report](../../docs/reports/plain-font-204/README.md).
+
 ## Selectable application contrast (#204)
 
 [`contrast.html`](contrast.html) renders real toolkit Card, Button, TextField
@@ -97,6 +121,11 @@ separate WebGPU package and back to the DOM package. Both must initialize and
 land on the menu; a DOM-only package cannot service a WebGPU query itself.
 
 ### Physical-device checklist (pending; no physical execution claimed)
+
+For the bounded virtual-keyboard readiness follow-up after #711 and #742,
+use the [executable Chrome probe and device acceptance protocol](phone-keyboard-acceptance.md).
+It reuses this flow, records optional read-only focus/visualViewport telemetry,
+and keeps actual keyboard tray/caret acceptance separate from desktop checks.
 
 #180's hardware go/no-go remains open. Run on **one physical iPhone using
 Safari/WebGPU and one physical mid-range Android phone using Chrome**. Record
@@ -408,3 +437,13 @@ The separate [`worker-ingress.html`](worker-ingress.html) proves real Web
 Worker delivery through an owner-thread latest-value queue into a mounted
 Rust tree and its plain-text DOM output. See [the contract, lifecycle and
 trusted browser checks](WORKER-INGRESS.md) for reproduction and limits.
+
+
+## Opt-in canvas worker ingress (#272)
+
+[`worker-canvas.html`](worker-canvas.html) independently reuses the DOM
+Worker bridge and shared Rust owner-thread reducer with a consumer-owned
+WebGPU mount. Build the separate `worker-webgpu` feature and run
+`check-worker-canvas.mjs` for real idle-to-wake draw/pixel, two-mount,
+teardown, stale-handle and drain/re-arm coverage, including the no-drain
+negative control. See [the recipe and reproduction](WORKER-CANVAS.md).

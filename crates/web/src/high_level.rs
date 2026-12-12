@@ -22,7 +22,8 @@
 //! (the round-7 anti-pattern) means the renderer never knows when to
 //! redraw. Actions propagate the dirty signal; arbitrary captured application
 //! state is not automatically projected into props. [`Mikui::mount`] returns
-//! a retained [`crate::DomMount`] for explicit plain leaf Text updates (#296).
+//! a retained [`crate::DomMount`] for explicit Text updates and sibling
+//! permutations (#296).
 
 use crate::app::WebApp;
 use crate::render::{render_tree, WebRendererRegistry};
@@ -51,6 +52,12 @@ impl Mikui {
     pub fn child(mut self, child: impl Component + 'static) -> Self {
         self.core = self.core.child(child);
         self
+    }
+
+    /// Application settings owner. Capture a clone before `run`/`mount` to
+    /// change document preferences from a control callback without remounting.
+    pub fn app(&self) -> Rc<RefCell<WebApp>> {
+        self.app.clone()
     }
 
     /// Register a custom component for the web renderer. The Sprint 4 minimum
@@ -92,7 +99,7 @@ impl Mikui {
         let (tree, _registry_unused) = self.core.into_parts();
         let tree_rc = Rc::new(RefCell::new(tree));
 
-        let (wrapper, text_targets) = crate::live_update::capture_text_targets(&tree_rc, || {
+        let (wrapper, targets) = crate::live_update::capture_targets(&tree_rc, || {
             let tree_ref = tree_rc.borrow();
             render_tree(
                 &tree_ref,
@@ -102,7 +109,7 @@ impl Mikui {
                 &tree_rc,
             )
         });
-        let mounted = crate::DomMount::new(tree_rc.clone(), wrapper?, text_targets);
+        let mounted = crate::DomMount::new(tree_rc.clone(), wrapper?, targets);
         let wrapper = mounted.root();
 
         self.app.borrow().renderer().append_child(wrapper)?;

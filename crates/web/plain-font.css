@@ -1,0 +1,8 @@
+/* #204: install after the application's decorative font rules. Both the
+   owning container and each decorative text/control leaf must opt in.
+   Keep HUDs, icons, code and nested independently owned content unmarked.
+   The browser uses the same resolved face for layout, paint and hit bounds.
+   A custom registered body stack should end with a system/generic fallback. */
+html.mikui-plain-font .mikui-font-scope .mikui-font-decorative {
+    font-family: var(--mikui-plain-font-family, system-ui, sans-serif);
+}

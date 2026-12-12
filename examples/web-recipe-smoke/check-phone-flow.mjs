@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const target = resolve(root, 'target/phone-flow');
+const keyboard = process.argv.includes('--keyboard');
+const target = resolve(root, keyboard ? 'target/phone-keyboard' : 'target/phone-flow');
 const chromeExtraArgs = (process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean);
 await mkdir(target, { recursive: true });
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
@@ -21,12 +22,15 @@ const html = await readFile(new URL('./phone-flow.html', import.meta.url), 'utf8
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://localhost');
-    const match = url.pathname.match(/^\/(dom|webgpu)\/(phone-flow.html|pkg\/(web_recipe_smoke.js|web_recipe_smoke_bg.wasm))$/);
+    const match = url.pathname.match(/^\/(dom|webgpu)\/(phone-flow.html|phone-keyboard.js|pkg\/(web_recipe_smoke.js|web_recipe_smoke_bg.wasm))$/);
     if (!match) { response.writeHead(404).end(); return; }
     if (match[2] === 'phone-flow.html') {
       response.setHeader('Content-Type', 'text/html');
       response.end(url.searchParams.has('no-viewport')
         ? html.replace('<meta name="viewport" content="width=device-width, initial-scale=1">', '') : html);
+    } else if (match[2] === 'phone-keyboard.js') {
+      response.setHeader('Content-Type', 'text/javascript');
+      response.end(await readFile(new URL('./phone-keyboard.js', import.meta.url)));
     } else {
       response.setHeader('Content-Type', match[3].endsWith('.wasm') ? 'application/wasm' : 'text/javascript');
       response.end(await readFile(resolve(root, `target/phone-flow-${match[1]}`, match[3])));
@@ -94,7 +98,11 @@ async function run(profile, backend = 'dom', noViewport = false, packageBackend 
       width: profile.width, height: profile.height, deviceScaleFactor: profile.dpr, mobile: true,
     });
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-    await send('Page.navigate', { url: `${origin}/${packageBackend}/phone-flow.html${backend === 'webgpu' ? '?backend=webgpu' : noViewport ? '?no-viewport' : ''}` });
+    const query = new URLSearchParams();
+    if (backend === 'webgpu') query.set('backend', 'webgpu');
+    if (noViewport) query.set('no-viewport', '');
+    if (keyboard) query.set('keyboard-probe', '');
+    await send('Page.navigate', { url: `${origin}/${packageBackend}/phone-flow.html?${query}` });
     let ready;
     const mountDeadline = Date.now() + 30000;
     while (Date.now() < mountDeadline) {
@@ -160,6 +168,12 @@ async function run(profile, backend = 'dom', noViewport = false, packageBackend 
     if (backend === 'dom') {
       assert.equal(await evaluate('document.querySelector("canvas").width'), 300, 'default leaves canvas unmounted');
       assert.equal(await evaluate('document.querySelector("#canvas-slot").hidden'), true);
+    }
+    if (keyboard) {
+      const { checkPhoneKeyboard } = await import('./check-phone-keyboard.mjs');
+      const evidence = await checkPhoneKeyboard({send, evaluate, tap, shot, checkScreen, state, profile, backend});
+      return {profile, backend, packageBackend, browser:browser.product, chromeArgs:chromeExtraArgs,
+        metrics, screens, targets, ...evidence};
     }
     await checkScreen('menu'); await shot('menu');
     // Host-owned back and re-entry must work before completing the flight.
@@ -239,7 +253,12 @@ async function run(profile, backend = 'dom', noViewport = false, packageBackend 
     return {profile, backend, packageBackend, browser:browser.product, chromeArgs:chromeExtraArgs, metrics, screens, targets, values, result, events, modeSwitch,
       limits:'Desktop Chromium device emulation; no physical OS, keyboard, Safari or Android acceptance.'};
   } catch (error) {
-    await writeFile(resolve(target, `${backend}-${profile.name}-failure.json`), JSON.stringify({error:String(error.stack || error), stderr}, null, 2));
+    let diagnostics;
+    if (keyboard && ws?.readyState === WebSocket.OPEN) {
+      try { diagnostics = await evaluate('({sample:window.phoneKeyboard?.sample("failure"), events:window.phoneKeyboard?.events})'); }
+      catch { /* Preserve the original failure if the page is no longer available. */ }
+    }
+    await writeFile(resolve(target, `${backend}-${profile.name}-failure.json`), JSON.stringify({error:String(error.stack || error), stderr, diagnostics}, null, 2));
     throw error;
   } finally {
     for (const call of pending.values()) { clearTimeout(call.timer); call.reject(Error('CDP closed')); }
@@ -263,25 +282,26 @@ async function run(profile, backend = 'dom', noViewport = false, packageBackend 
   }
 }
 
-const report = {status:'running', scope:'Desktop Chromium emulation only', cases:[]};
+const report = {status:'running', scope:'Desktop Chromium emulation only',
+  ...(keyboard ? {hardwareAcceptance:'pending', platformKeyboard:'not exercised', ime:'not exercised'} : {}), cases:[]};
 const saveReport = () => writeFile(resolve(target, 'report.json'), JSON.stringify(report, null, 2));
 try {
   const profiles = [
     { name: 'portrait-small', width: 320, height: 568, dpr: 2 },
     { name: 'portrait', width: 390, height: 844, dpr: 3 },
     { name: 'landscape', width: 844, height: 390, dpr: 3 },
-  ];
+  ].filter(profile => !keyboard || profile.name !== 'landscape');
   report.cases.push(await run(profiles[0], 'dom', true)); await saveReport();
   for (const backend of ['dom','webgpu']) {
     for (const profile of profiles) {
       report.cases.push(await run(profile, backend)); await saveReport();
-      console.log(`PASS ${backend} ${profile.name}: trusted menu → text/drag → Rust result, back and re-entry`);
+      console.log(`PASS ${backend} ${profile.name}: ${keyboard ? 'focus, editing, live viewport/DPR changes and Rust result' : 'trusted menu → text/drag → Rust result, back and re-entry'}`);
     }
   }
   report.cases.push(await run(profiles[0], 'dom', false, 'webgpu'));
   report.status = 'pass'; await saveReport();
   console.log('PASS feature-enabled package defaults to DOM without the URL opt-in');
-  console.log('PASS missing-viewport negative control; desktop emulation evidence: target/phone-flow/');
+  console.log(`PASS missing-viewport negative control; desktop emulation evidence: ${target}`);
 } catch (error) {
   report.status = 'fail'; report.error = String(error.stack || error); await saveReport();
   throw error;

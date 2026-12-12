@@ -35,6 +35,8 @@ patch cannot acknowledge pending action effects or other component updates.
 It does not scan/diff/rebuild the tree on each update. This is not a general
 dirty subscription, arbitrary prop/class update, keyed structural diff,
 zero-allocation claim for changed strings, or full completion of #296.
+The later [keyed reorder slice](2026-12-12-dom-live-keyed-reorder.md) adds
+explicit mounted sibling permutations without widening the Text contract.
 
 ## Coordination boundaries
 

@@ -31,6 +31,59 @@ loop. It leaves pending tree dirtiness intact. Worker ingress/wake (#272),
 theme selection (#204), and custom projections (#597) remain separate. See
 the [scope and verification record](../../docs/design/2026-12-12-dom-live-text-update.md).
 
+## Keyed sibling permutations (#296)
+
+`DomMount::reorder_children(parent, &ids)` permutes a complete mounted sibling
+list using full generational `NodeId`s as keys. `keyed_children` binds your
+application keys once to those IDs:
+
+```rust
+fn reorder_status() -> Result<mikui_web::DomMount, wasm_bindgen::JsValue> {
+    use mikui_web::{Mikui, Text, TextField};
+    let mounted = Mikui::new()?
+        .child(Text::new("Status"))
+        .child(TextField::new("Edit me"))
+        .mount()?;
+    let (parent, ids) = {
+        let tree = mounted.tree();
+        (tree.root(), tree.get(tree.root()).unwrap().children.clone())
+    };
+    {
+        let keyed = mounted.keyed_children(parent, &[("status", ids[0]), ("editor", ids[1])])?;
+        keyed.reorder(&["editor", "status"])?;
+    }
+    Ok(mounted)
+}
+```
+
+`reorder_level(parent)` distinguishes the mount **Root** from an ordinary
+**View** list. Both support whole retained View subtrees containing ordinary
+Views, plain leaf Text, leaf Button and leaf TextField. Component-owned Views,
+custom projections, ratio frames, rich Text, tables, scrolling/windowed
+collections and other node kinds are rejected. An unsupported sibling outside
+the reordered View is left alone, provided its ancestor context is ordinary.
+
+Every request validates unique complete keys, generations, supported shape,
+and creation-time DOM bindings before changes. Duplicate/unknown/omitted keys,
+foreign children, detached/replaced/reparented/out-of-order DOM, and active tree
+borrows return `DomUpdateError`. Restoring the original DOM permits retry;
+no rejected target clears dirtiness or advances runtime revisions. Equal order
+is DOM quiet. A native DOM exception is surfaced as `DomUpdateError::Dom`.
+
+Moves use the browser's native state-preserving
+[`Element.moveBefore`](https://developer.mozilla.org/en-US/docs/Web/API/Element/moveBefore)
+and reuse the existing elements and handlers, including a moved input's focus
+and backward selection. Browsers without it return `MoveBeforeUnavailable`
+for changed order; equal order needs no browser capability. No remove/reinsert
+fallback is used. Button callbacks can reorder or patch their own mount, and
+mount disposal removes its listeners even after moves or during dispatch.
+
+This path reuses the runtime keyed diff and `AppTree::reorder_children`.
+It does not insert, remove, reparent or rebuild keys, acknowledge tree dirtiness,
+subscribe to worker scheduling, or reconcile arbitrary props. Dropping the
+key association leaves its children mounted; dropping `DomMount` disposes the
+whole mount. See the [scope and browser proof](../../docs/design/2026-12-12-dom-live-keyed-reorder.md).
+
 ## Component styling
 
 `mikui-web` renders `Card` as `<div class="card ...">`, `Button` as a native
@@ -192,3 +245,57 @@ recipes and other backends require their own measurements. This is one
 application-level DOM path, not a screen-reader or all-components acceptance
 claim. #179's native UI-scale setting is unchanged; the browser fixture
 separately verifies host CSS zoom at 1×, 1.5× and 2×.
+
+### Selectable application plain font (#204)
+
+Install [`plain-font.css`](plain-font.css), exported as `PLAIN_FONT_CSS`, after
+application font rules. Put `mikui-font-scope` on the owning application
+container, and `mikui-font-decorative` on each decorative **leaf** Text,
+Button or TextField. Only those leaves participate; keep icons, code, HUDs and
+independently owned content unmarked. This recipe does not change font sizes,
+weights, styles, line heights or existing defaults.
+
+```rust,no_run
+use mikui_web::{FontMode, Mikui};
+use mikui_core::components::{Button, Card, Text};
+let ui = Mikui::new()?;
+let app = ui.app(); // Capture the real settings owner before run consumes ui.
+ui.child(Card::new().class("mikui-font-scope")
+    .child(Text::new("Decorative heading").class("mikui-font-decorative"))
+    .child(Button::new("Use plain font").on_press(move || {
+        let mut app = app.borrow_mut();
+        let next = if app.get_font_mode() == FontMode::Plain {
+            FontMode::Authored
+        } else {
+            FontMode::Plain
+        };
+        app.set_font_mode(next).unwrap();
+    })))
+    .run()?;
+# Ok::<(), wasm_bindgen::JsValue>(())
+```
+
+`WebApp::set_font_mode(Plain)` selects system sans-serif; `Authored` restores
+the application's original cascade. Optionally set `--mikui-plain-font-family`
+on the scope to a registered body stack ending in `system-ui, sans-serif`.
+The browser handles unavailable faces and missing glyphs through that stack.
+The recipe intentionally replaces only family; author bold/italic semantics
+remain. Consumers must avoid fixed heights or clipping that assume their
+original font metrics, and update any separately cached geometry themselves.
+
+The `mikui-font-mode` local-storage key stores `authored`/`plain`. Missing or
+unknown values start in Authored. The live document selection is shared by
+all `WebApp` instances, survives their drop/remount and cannot be overwritten
+by a stale peer's mount or theme change. Reload reads storage again. Storage
+failure still permits in-memory switching; it cannot promise persistence
+through reload when writes are denied. Tabs do not synchronize live changes.
+
+A class on `<html>` selects the optional recipe, but only marked leaves in
+opted-in containers change. Browsers reflow existing DOM nodes with the same
+resolved fonts used for paint; focus, input selection and action handlers do
+not require remounting. This covers ordinary flowing DOM content; canvas,
+workers, windowed collection metric caches and live DOM reorder changes are
+outside the contract. See the [Chrome evidence](../../docs/reports/plain-font-204/README.md)
+for narrow layout, 2× host CSS zoom, actual painted fonts, hit/focus, field state,
+mount/reload and unavailable storage measurements. This advances one #204
+acceptance case and does not close its native or screen-reader work.

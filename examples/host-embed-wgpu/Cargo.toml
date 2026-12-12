@@ -29,10 +29,16 @@ default = ["slug"]
 game = ["dep:gilrs"]
 # Offscreen host resize verification; PNG output belongs to the fixture only.
 resolution-probe = ["dep:png"]
+# Retained input/coordinate acceptance; shares only the diagnostic PNG dependency.
+input-coordinate-probe = ["resolution-probe"]
 
 [[example]]
 name = "retained-resolution"
 required-features = ["resolution-probe"]
+
+[[example]]
+name = "retained-input-coordinates"
+required-features = ["input-coordinate-probe"]
 
 [dependencies]
 # The "host": owns its own wgpu instance/adapter/device/queue/surface and a

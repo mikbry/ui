@@ -295,6 +295,108 @@ All checks reused the same worktree-local target with two jobs, no incremental
 compilation and zero dev/test/release debug information. Existing Cargo unused
 manifest-dependency warnings remain; strict Rust/Clippy diagnostics passed.
 
+## Host keyboard request follow-up
+
+The pause menu now orders Resume, Settings, Field guide, Call sign, Quit.
+Call sign opens one host-owned single-line editable control. Enter, Space or
+South requests the host demo keyboard through the same `handle_intent` path
+as the other controls. It does not dispatch an Enter key to the editor.
+Next/Previous keep this panel's single target. Back, Escape, East or Start
+cancels a pending request and keeps the field visibly focused; a second Back
+returns to pause with Call sign selected. Successful completion also keeps
+focus on the field. Reopening retains its value.
+
+`host_keyboard.rs` is an example-local service seam, not a new core API or
+platform keyboard implementation. A request carries a monotonically increasing
+serial, the host-owned `NodeId` including generation, and an initial
+`TextEditState` snapshot. This immediate-scene example has no AppTree; its
+optional node identity and enabled flag are the host's liveness authority,
+independent of scene primitive indices. There is at most one pending request.
+Repeated activation cannot enqueue another or change its target. A replacement
+must have a new generation, even when it occupies the same control slot.
+
+The deterministic `DemoKeyboard` replies on later redraw ticks: after 500 ms it
+sends preedit, then after a further 500 ms it completes with Rover (or Scout
+when Rover was the initial value). It receives the captured request identity
+and initial state; a real service must retain that identity on its callbacks.
+The host stages a whole-value edit in a separate `TextEditState`, using the
+existing `set_composing_with_cursor_range` and `commit_composing` contract.
+Only a matching completion copies the draft into the live target. UTF-8 caret
+boundaries, selection replacement and single-line CR/LF filtering come from
+that shared text state. Cancellation discards the draft and preserves the
+original value, caret and selection. The field displays the service's draft
+through existing text-field chrome and the normal Slug/bitmap text lane; this
+demo does not add direct hardware typing, a caret editor or a platform IME
+event adapter.
+
+Every reply must match the pending serial and exact target lifetime while the
+window is focused, Call sign is the active scope, the composed overlay is
+closed and the node is live and enabled. A stale/duplicate reply cannot finish
+or cancel a newer request. Blur immediately invalidates the pending request;
+the host tick also checks scope/liveness changes before polling the service.
+Disabled or removed targets return focus to the enclosing pause row. Replaced
+nodes never receive the old request's text. Composed-overlay input priority
+and the existing pause fit transform remain in force.
+
+The `keyboard_` regressions cover the actual winit adapter, typed intents and
+synthetic gilrs button/stick adapter; deferred preedit/completion; repeated
+activation; Unicode and direct completion without preedit; cancellation and
+out-of-order/duplicate replies; blur/refocus; overlay/scope changes; disabled,
+removed and same-slot/new-generation targets. At 1280×800 they require exactly
+one visible field highlight and contained text rectangles after success and
+cancel. The Slug text-routing regression includes Call sign too.
+
+The opt-in `keyboard_offscreen_focus_after_success_and_cancel` test reuses the
+existing Metal readback fixture. It checks visible focus pixels only inside
+the field, actual rendered value pixels, and byte-identical restoration after
+cancel and blur/refocus. Optional PNG captures use the existing
+`resolution-probe` feature:
+
+```sh
+cargo test -p host-embed-wgpu --features game,resolution-probe --locked keyboard_
+cargo test -p host-embed-wgpu --no-default-features \
+  --features game,resolution-probe --locked keyboard_
+MIKUI_KEYBOARD_CAPTURE_DIR=/path/to/slug-captures \
+  cargo test -p host-embed-wgpu --features game,resolution-probe --locked \
+  keyboard_offscreen_focus_after_success_and_cancel -- --ignored --nocapture --test-threads=1
+MIKUI_KEYBOARD_CAPTURE_DIR=/path/to/bitmap-captures \
+  cargo test -p host-embed-wgpu --no-default-features \
+  --features game,resolution-probe --locked \
+  keyboard_offscreen_focus_after_success_and_cancel -- --ignored --nocapture --test-threads=1
+```
+
+These are deterministic host-service and offscreen rendering checks. Physical
+keyboard/controller acceptance, OS keyboard display and platform IME behavior,
+handheld presentation and human readability remain unverified. Shared core,
+`WgpuApp`, dependencies, the lockfile and retained helper examples are unchanged.
+
+Validation on 2026-12-12: stable Rust 1.100.1, macOS arm64, locked dependencies,
+under the existing shared preflight gate. Workspace all-target tests passed
+**3,328 tests, zero failed, four ignored**; library doctests passed **11 tests,
+zero failed, eight ignored**. Workspace all-target build, strict all-target
+Clippy (`-D warnings`) and rustdoc with warnings denied passed. The aggregate
+included default-mode Python and excluded only the three mutually exclusive
+backend showcases; each showcase separately passed tests/build/strict Clippy,
+including native bitmap mode.
+
+The package-aware core/runtime/text/web/console/vector suites, WGPU all-feature
+test compilation and bitmap tests/build/strict Clippy, C/bridge backend splits,
+interpreter-linked Python tests/build/strict Clippy, gamepad-scroll game feature,
+and atoms/text/vector Slug and bitmap tests/build/strict Clippy passed. This was
+native verification, not browser/wasm or Vulkan GPU execution. The binary-only
+host has no library doctests; workspace library doctests ran separately.
+
+Host game + resolution-probe passed tests/build/strict Clippy in Slug
+(68 passed, four opt-in GPU tests ignored) and bitmap (67 passed, three ignored)
+modes. Both explicit keyboard GPU tests then passed on Apple M4 Max / Metal,
+producing five 1280×800 captures per mode. Every frame showed focus and value
+pixels; canceled and blur-restored frames matched their prior values/focus byte
+for byte. The Slug success and bitmap cancel captures were visually inspected.
+This establishes software/rendering evidence only. Formatting and diff checks
+passed. Existing Cargo unused-workspace-dependency manifest warnings remain;
+strict Rust/Clippy diagnostics passed. All builds used one worktree-local target,
+two jobs, disabled incremental compilation and zero dev/test/release debug info.
+
 ## Reproduce verification
 
 ```sh
@@ -375,16 +477,15 @@ manifest warnings remain; strict Rust/Clippy diagnostics passed.
   CPU geometry checks and offscreen rendering do not establish this.
 - Controller access to other application collections, remaining P0 screens and
   entry/cycling of the composed-menu fixture. This example covers the host's
-  pause, quit, settings and bounded field guide; it does not make the entire example
-  controller-only.
+  pause, quit, settings, bounded field guide and Call sign demo; it does not make
+  the entire example controller-only.
   Directional/spatial movement and general `WgpuApp` delegate integration are
   deferred; Next/Previous currently express sequential menu navigation only.
-- Host platform/on-screen keyboard integration. No keyboard service exists in
-  this example. Activating an editable control must request a host keyboard,
-  retain the target identity across asynchronous completion, commit only to a
-  still-live enabled target, handle cancellation/focus loss, and restore visible
-  focus. Use the existing text/IME contract; do not turn Activate into inserted
-  Enter text. Platform keyboard behavior and actual text entry remain untested.
+- Host platform/on-screen keyboard integration. The bounded Call sign demo
+  above supplies a request/completion seam and deterministic software service.
+  A real host keyboard still needs platform integration and acceptance for
+  display/dismissal, composition, cancellation, focus loss and target lifetime.
+  No physical keyboard/controller or OS keyboard acceptance is established.
 
 These gaps keep #203's all-screen, always-visible-focus and text-entry acceptance
 criteria pending. The intent type is an extension seam, not a claim that those

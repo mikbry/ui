@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { connect } from './worker-ingress.js';
 
-function fixture(t, { scheduleFails = false, drainFails = false, startupFails = false } = {}) {
+function fixture(t, { scheduleFails = false, drainFails = false, startupFails = false, drawFails = false, rearmDuringDrain = false } = {}) {
   const saved = new Map(['document', 'Worker', 'requestAnimationFrame', 'cancelAnimationFrame']
     .map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   t.after(() => {
@@ -39,7 +39,11 @@ function fixture(t, { scheduleFails = false, drainFails = false, startupFails = 
     worker_ingress_state: () => JSON.stringify({ pending, highWater: 48 }),
     worker_ingress_dispose() { disposed = true; pending = false; calls.push('dispose'); },
   };
-  const connection = connect(api, 'app');
+  const connection = connect(api, 'app', { rearmDuringDrain,
+    draw: drawFails || rearmDuringDrain ? () => {
+      calls.push('draw'); if (drawFails) throw Error('surface acquisition failed');
+    } : null,
+  });
   return { connection, calls, root, frames, get worker() { return worker; },
     message() { worker.onmessage({ isTrusted: true, data: '[[16,42]]' }); },
     frame() { const callback = frames.get(1); frames.clear(); callback(); },
@@ -93,4 +97,27 @@ test('worker error cancels any pending frame and closes the session', t => {
   assert(prevented && f.disposed && !f.pending);
   assert.equal(f.frames.size, 0);
   assert.match(f.connection.state().error, /computation failed/);
+});
+
+
+test('canvas draw failure closes the mount before another worker permit', t => {
+  const f = fixture(t, { drawFails: true });
+  f.message(); f.frame();
+  assert(f.disposed && !f.pending);
+  assert.match(f.connection.state().error, /surface acquisition failed/);
+  assert.equal(f.calls.filter(call => call === 'next').length, 1);
+  assert.equal(f.connection.state().drains, 0);
+});
+
+test('disposing a held canvas drain releases it without drawing or accepting late output', t => {
+  const f = fixture(t, { rearmDuringDrain: true });
+  f.message(); f.frame();
+  assert.equal(f.connection.state().draining, true);
+  assert.deepEqual(f.calls, ['next','next']);
+  const late = f.worker.onmessage;
+  f.connection.dispose();
+  late({isTrusted:true, data:'late'});
+  assert.equal(f.connection.state().draining, false);
+  assert(!f.calls.includes('draw'));
+  assert.equal(f.connection.state().messages, 1);
 });

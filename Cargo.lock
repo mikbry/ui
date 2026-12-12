@@ -4322,6 +4322,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheet-dom"
+version = "0.10.0"
+dependencies = [
+ "mikui-core",
+ "mikui-web",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "shlex"
 version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5197,6 +5207,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "wgpu",
 ]
 
 [[package]]
