@@ -1,7 +1,6 @@
 //! Narrow, from-scratch SFNT/TrueType provider for the Sprint 7 Slug slice.
 //!
-//! This module decodes exactly the slice of the SFNT container the checked-in
-//! `Abel-Regular.ttf` fixture needs — and nothing more — so the workspace keeps
+//! This module decodes a narrow slice of the SFNT container so the workspace keeps
 //! its "own the stack" commitment (no runtime `ttf-parser`/`freetype`/shaping
 //! dependency; the crate-level forbid-list in [`crate`] applies here too).
 //! `ttf-parser` appears only as a **dev-dependency test oracle**, never in this
@@ -26,9 +25,8 @@
 //!   (#181: selecting regular/semibold/bold/italic variants), defaulting to
 //!   regular/upright (400, non-italic) when the table is absent or
 //!   unreadable — never a hard parse failure,
-//! - an optional `kern` table's version-0 format-0 horizontal subtable
-//!   (#181: pairwise kerning), silently reporting no kerning when the table
-//!   is absent or in an unsupported format — never a hard parse failure,
+//! - horizontal pair kerning from the `GPOS` `kern` feature, with the legacy
+//!   `kern` table's version-0 format-0 horizontal subtables as a fallback,
 //! - Unicode scalar → glyph id for the ASCII/Latin showcase set,
 //! - advances and simple-or-composite quadratic outlines, y-up in font units.
 //!
@@ -55,6 +53,8 @@ use std::sync::Arc;
 
 use crate::canonical::{Affine2Fixed, Fixed16_16};
 use crate::outline::{GlyphOutline, OutlineBounds, OutlineCommand};
+
+mod gpos;
 
 /// Typed failure modes of the narrow SFNT decoder.
 ///
@@ -221,6 +221,7 @@ pub struct SfntFace {
     /// `OS/2.fsSelection` bit 0, or `false` when the table is absent or
     /// unreadable.
     italic: bool,
+    gpos_kerning: Option<(TableRecord, gpos::GposKerning)>,
     /// The `kern` table's usable format-0 horizontal subtables, in file
     /// order (empty if the face has none). [`SfntFace::kerning`] combines
     /// all of them per OpenType accumulation/override rules, not just the
@@ -311,6 +312,10 @@ impl SfntFace {
         let (weight_class, italic) = find(b"OS/2")
             .and_then(|os2| Self::read_os2(&bytes, os2).ok())
             .unwrap_or((400, false));
+        let gpos_kerning = find(b"GPOS").and_then(|table| {
+            let kerning = gpos::GposKerning::parse(table.slice(&bytes, "GPOS").ok()?)?;
+            Some((table, kerning))
+        });
         let kern = find(b"kern")
             .and_then(|k| Self::find_kern_subtables(&bytes, k).ok())
             .unwrap_or_default();
@@ -331,6 +336,7 @@ impl SfntFace {
             family_name,
             weight_class,
             italic,
+            gpos_kerning,
             kern,
             blue_zones: Arc::new(std::sync::OnceLock::new()),
         })
@@ -645,19 +651,22 @@ impl SfntFace {
     }
 
     /// Kerning adjustment (font design units, added to the pen position
-    /// between `left` and `right`) from the face's `kern` table, or `0` if
-    /// the face has no usable kerning data or no entry for this pair in any
-    /// subtable. Negative values pull the pair closer (the common case).
+    /// between `left` and `right`). Negative values pull the pair closer.
     ///
-    /// Every usable subtable (minimum subtables excluded, see the parse-time
-    /// subtable scan) is consulted, in file order, and combined per
-    /// OpenType's accumulation rule: a subtable with no entry for this pair
-    /// contributes nothing; an
-    /// ordinary subtable's value is *added* to the running total; an
-    /// "override" subtable's value (coverage bit 3) *replaces* it instead of
-    /// adding to it. A font with a single subtable — the common case — sees
-    /// no behavioral change from this accumulation.
+    /// A usable `GPOS` `kern` feature takes precedence for the whole face,
+    /// including pairs with no match. For each lookup, the first matching
+    /// PairPos subtable contributes the first glyph's design-unit xAdvance.
+    /// The pair API uses the Latin default language system, falling back to
+    /// the default script. Glyph filtering, placement and device adjustments
+    /// require more information than this adjacent-glyph API takes.
+    ///
+    /// With no usable GPOS pair lookups, legacy `kern` subtables accumulate
+    /// in file order. A matching override subtable replaces the running total.
     pub fn kerning(&self, left: u16, right: u16) -> i16 {
+        if let Some((table, kerning)) = &self.gpos_kerning {
+            let data = &self.data[table.offset..table.offset + table.length];
+            return kerning.adjustment(data, left, right);
+        }
         let key = ((left as u32) << 16) | (right as u32);
         let mut total: i32 = 0;
         for sub in &self.kern {
