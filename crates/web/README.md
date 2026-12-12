@@ -149,3 +149,46 @@ disabled/active button dispatch through the public web entry point. Its separate
 [Tailwind cascade check](../../examples/web-recipe-smoke/README.md#tailwind-cascade-regression)
 compiles the public import recipe and showcase CSS, checks browser computed
 styles and overrides, and rejects the old ordering as a negative control.
+
+### Selectable application contrast (#204)
+
+Install [`high-contrast.css`](high-contrast.css) **after** the component recipe
+and application theme CSS, or embed `mikui_web::HIGH_CONTRAST_CSS` in a final
+`<style>`. Select it through the existing application theme owner:
+
+```rust,no_run
+use mikui_web::{ContrastMode, WebApp};
+let mut app = WebApp::new("app")?;
+app.set_contrast_mode(ContrastMode::High)?;
+// Later, restore the selected light/dark mode and accent palette:
+app.set_contrast_mode(ContrastMode::Standard)?;
+# Ok::<(), wasm_bindgen::JsValue>(())
+```
+
+The preference is opt-in, defaults to `Standard`, and uses the independent
+`mikui-contrast-mode` local-storage key (`standard`/`high`). Missing or unknown
+values use `Standard`; unavailable storage still allows in-memory switching.
+The first `WebApp` in a document reads that saved value. All mounts in the same
+live document share subsequent selections, even if storage reads or writes fail
+or every app is dropped. Mounting or changing light/dark or accent cannot restore
+a stale contrast value. Storage is read again in a new document after reload.
+`High` applies `mikui-high-contrast` to `<body>` and preserves the existing
+light/dark and color-theme choices, including changes made while it is active.
+The renderer continues to install no CSS automatically.
+
+This DOM preset uses existing token names with opaque black surfaces, white
+text, yellow primary/selection/focus, bright muted text and pink invalid
+borders. Its intent is at least 7:1 text and 3:1 boundaries/focus for the
+[measured controls and states](../../docs/reports/contrast-204/README.md).
+The optional recipe replaces translucent input fills, uses opaque focus
+outlines, and keeps disabled Button/TextField/SegmentedSelect content legible.
+Native disabled semantics still apply. Browser forced colors remain enabled;
+the existing #729 selection underline still applies there.
+
+Applications own Button variants and any custom state CSS. Their variants
+should read the tokens (see the standalone fixture). Descendant token
+overrides, arbitrary opacity, images, custom controls, other component
+recipes and other backends require their own measurements. This is one
+application-level DOM path, not a screen-reader or all-components acceptance
+claim. #179's native UI-scale setting is unchanged; the browser fixture
+separately verifies host CSS zoom at 1×, 1.5× and 2×.
