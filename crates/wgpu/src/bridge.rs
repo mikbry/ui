@@ -1399,19 +1399,10 @@ pub mod builtins {
     /// `is_dynamically_activated_custom` predicate carries `"select"`
     /// for that reason.
     ///
-    /// Reuses `ctx.theme.input(focused)`/[`InputStyle`] for the trigger
-    /// box directly — the exact same chrome `TextareaRenderer` below
-    /// reuses for the same reason — rather than inventing a dedicated
-    /// trigger style, since a `Select` trigger and a text input share
-    /// shadcn's own chrome recipe. `focused` passed to `ctx.theme.input`
-    /// itself is always `false` (the trigger's *chrome* never grows the
-    /// `InputStyle` focus treatment `TextField` gets) — but #581 review
-    /// round 3 added a real, separate keyboard-focus ring around
-    /// `trigger_rect` via `ctx.focused_node` (`WgpuApp::focus_order`/
-    /// `apply_tab_press` now include an enabled `"select"` as a Tab
-    /// stop), same as `CheckboxRenderer`'s own — so Tab-focusing one is
-    /// visible, on top of whatever `open`/`highlighted` are already
-    /// showing.
+    /// Reuses [`InputStyle`] for the trigger, resolving the fill against
+    /// the target's blend space and the ambient backdrop. The trigger
+    /// uses idle input chrome and draws a keyboard-focus ring around
+    /// `trigger_rect` when `ctx.focused_node` identifies the trigger.
     pub struct SelectRenderer;
 
     impl WgpuRenderable for SelectRenderer {
@@ -1481,7 +1472,9 @@ pub mod builtins {
                 Size::new(width, trigger_height + list_height),
             );
 
-            let trigger_style = ctx.theme.input(false);
+            let trigger_style =
+                ctx.theme
+                    .input_and_blend_space(false, ctx.blend_space, ctx.current_background);
             let trigger_style = if disabled {
                 dim_input_style(trigger_style, DISABLED_ALPHA_FACTOR)
             } else {
@@ -1550,13 +1543,10 @@ pub mod builtins {
     /// app-level click/keyboard handlers instead, never from a fixed
     /// action resolved at render time.
     ///
-    /// Reuses `ctx.theme.input(focused)` directly rather than a
-    /// dedicated `TextareaStyle` — the exact same chrome
-    /// `text_field_editable` paints a `TextField` with, at a simpler
-    /// fidelity level (see `components::textarea`'s own module doc for
-    /// why): no viewport-width/blend-space/backdrop/invalid/focus-ring-
-    /// fade resolution `resolve_text_field_style` layers on top for that
-    /// node kind. `focused` comes from `ctx.tree.focused_text_field()` —
+    /// Reuses [`InputStyle`], resolving the fill against the target's
+    /// blend space and the ambient backdrop while retaining the fixed
+    /// text metrics shared by layout and caret hit-testing.
+    /// `focused` comes from `ctx.tree.focused_text_field()` —
     /// the same singleton `TextField` uses (see `render_textarea`'s own
     /// doc on `mikui-web`'s side for why that's not a second, textarea-
     /// specific slot).
@@ -1584,9 +1574,11 @@ pub mod builtins {
                 .unwrap_or(false);
             let rows = props.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as f32;
             let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-            let focused = ctx.tree.focused_text_field() == Some(node.id);
+            let focused = !disabled && ctx.tree.focused_text_field() == Some(node.id);
 
-            let base_style = ctx.theme.input(focused);
+            let base_style =
+                ctx.theme
+                    .input_and_blend_space(focused, ctx.blend_space, ctx.current_background);
             let line_height = base_style
                 .text_style
                 .line_height_px
@@ -1634,29 +1626,30 @@ pub mod builtins {
                 .unwrap_or(ctx.cursor_y);
             let rect = Rect::new(Point::new(x, y), Size::new(width, height));
 
-            let style = if disabled {
+            // Match TextField's group opacity over translucent backdrops.
+            let use_layer =
+                disabled && ctx.supports_disabled_layers && ctx.current_background.a < 1.0;
+            let style = if disabled && !use_layer {
                 dim_input_style(base_style, DISABLED_ALPHA_FACTOR)
             } else {
                 base_style
             };
             let painted_caret = focused.then_some(caret);
-            // #581: an empty value shows the placeholder instead, in the
-            // theme's muted placeholder color — same split `render_text_
-            // field`'s own `field.value.is_empty() && !field.placeholder.
-            // is_empty()` branch makes, reusing its own promoted color
-            // resolver rather than duplicating that disabled-dimming
-            // logic a third time.
             let (display_value, style) = if value.is_empty() && !placeholder.is_empty() {
+                let (muted, base_muted) =
+                    crate::walker::resolve_text_field_placeholder_color(ctx.theme, disabled);
                 let placeholder_style = InputStyle {
-                    text_color: crate::walker::resolve_text_field_placeholder_color(
-                        ctx.theme, disabled,
-                    ),
+                    text_color: if use_layer { base_muted } else { muted },
                     ..style
                 };
                 (placeholder, placeholder_style)
             } else {
                 (value, style)
             };
+            if use_layer {
+                ctx.scene
+                    .push_layer_with_opacity(rect, DISABLED_ALPHA_FACTOR);
+            }
             crate::components::textarea(
                 ctx.scene,
                 rect,
@@ -1667,6 +1660,9 @@ pub mod builtins {
                 ctx.text_system,
                 ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
             );
+            if use_layer {
+                ctx.scene.pop_layer();
+            }
 
             ctx.hits.push(HitTestEntry {
                 rect,
@@ -1683,10 +1679,7 @@ pub mod builtins {
         }
     }
 
-    /// Dim the four [`InputStyle`] fields `components::textarea` actually
-    /// reads by `factor`, mirroring [`dim_checkbox_style`]'s own
-    /// per-field dim (geometry, and the selection-highlight fields this
-    /// v1 never paints, untouched).
+    /// Dim the paint colors shared by the Textarea and Select input chrome.
     fn dim_input_style(style: InputStyle, factor: f32) -> InputStyle {
         InputStyle {
             fill: style.fill.multiply_alpha(factor),
@@ -3152,6 +3145,70 @@ mod tests {
                 .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == "Type here")),
             "a non-empty textarea must not show its placeholder"
         );
+    }
+
+    #[test]
+    fn disabled_textarea_uses_the_targets_input_fill_and_dims_its_placeholder_once() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let theme = WgpuTheme::dark();
+        let text_system = BitmapTextSystem::new();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "textarea");
+        let node = tree.get(node_id).expect("node");
+        let props = serde_json::json!({ "placeholder": "Type here", "disabled": true });
+        let opaque_card = theme.tokens.card_fill.with_alpha(1.0);
+
+        for (blend_space, backdrop, supports_layers, expected_layer) in [
+            (BlendSpace::SrgbDirect, opaque_card, false, false),
+            (BlendSpace::Linear, opaque_card, true, false),
+            (BlendSpace::Linear, Color::TRANSPARENT, true, true),
+        ] {
+            let mut scene = Scene::new(Size::new(400.0, 300.0));
+            let mut hits = Vec::new();
+            let mut ctx = render_ctx(
+                &tree,
+                &registry,
+                &mut scene,
+                &theme,
+                &mut hits,
+                &text_system,
+            );
+            ctx.blend_space = blend_space;
+            ctx.current_background = backdrop;
+            ctx.supports_disabled_layers = supports_layers;
+            registry
+                .render_custom_node("textarea", node, &props, &mut ctx)
+                .expect("textarea dispatch ok");
+
+            let primitive_opacity = if expected_layer {
+                1.0
+            } else {
+                crate::components::DISABLED_ALPHA_FACTOR
+            };
+            let expected_fill = theme
+                .input_and_blend_space(false, blend_space, backdrop)
+                .fill
+                .multiply_alpha(primitive_opacity);
+            let expected_placeholder = theme
+                .tokens
+                .muted_foreground
+                .multiply_alpha(primitive_opacity);
+            let primitives = &scene.primitives;
+            assert!(primitives
+                .iter()
+                .any(|p| matches!(p, Primitive::Quad(q) if q.fill == expected_fill)));
+            assert!(primitives.iter().any(|p| matches!(p, Primitive::Text(t) if t.content == "Type here" && t.style.color == expected_placeholder)));
+            if expected_layer {
+                assert!(
+                    matches!(primitives.first(), Some(Primitive::PushLayer(layer)) if layer.opacity == crate::components::DISABLED_ALPHA_FACTOR)
+                );
+                assert!(matches!(primitives.last(), Some(Primitive::PopLayer)));
+            } else {
+                assert!(!primitives
+                    .iter()
+                    .any(|p| matches!(p, Primitive::PushLayer(_) | Primitive::PopLayer)));
+            }
+        }
     }
 
     #[test]
