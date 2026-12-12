@@ -245,6 +245,74 @@ impl StatusItem {
     }
 }
 
+/// Material for a vibrant (translucent, blurred) window background —
+/// `NSVisualEffectView.Material` (`AppKit/NSVisualEffectView.h`,
+/// macOS 10.10+). See [`crate::install_vibrancy`].
+///
+/// This is the modern, non-deprecated subset only: `appearanceBased`/
+/// `light`/`dark`/`mediumLight`/`ultraDark` (all deprecated since
+/// macOS 10.14, with Apple's own docs recommending one of the materials
+/// below instead) are deliberately left out rather than carried as
+/// dead weight in a brand-new API.
+///
+/// Forward-looking note (do not implement yet — #558's own scope note):
+/// the newer Liquid Glass material (macOS 26+) is a different AppKit
+/// type entirely, `NSGlassEffectView`, not a `Material` variant of this
+/// view — see [`crate::install_vibrancy`]'s own doc for the pointer to
+/// it. Nothing here extends to that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VibrancyMaterial {
+    /// A default window's own ordinary titlebar.
+    Titlebar,
+    /// Menu item highlight/selection.
+    Selection,
+    /// A menu's own background.
+    Menu,
+    /// A popover's own background.
+    Popover,
+    /// A sidebar/source-list pane's own background.
+    Sidebar,
+    /// A header/toolbar-adjacent view's own background.
+    HeaderView,
+    /// A sheet's own background.
+    Sheet,
+    /// A window's ordinary content background.
+    WindowBackground,
+    /// A HUD-style floating panel's own background.
+    HudWindow,
+    /// Full-screen UI chrome.
+    FullScreenUi,
+    /// A tooltip's own background.
+    Tooltip,
+    /// General-purpose content-area background.
+    ContentBackground,
+    /// The area directly under a window's own background — a
+    /// general-purpose "frost the whole window" choice, and this
+    /// crate's own default (matching the issue's own description of
+    /// "a translucent, frosted-glass background that samples and
+    /// blurs whatever is behind the window").
+    #[default]
+    UnderWindowBackground,
+    /// The area under a full-page/full-window content pane.
+    UnderPageBackground,
+}
+
+/// Whether a vibrancy view's blur tracks the window's key/active state —
+/// `NSVisualEffectView.State` (`AppKit/NSVisualEffectView.h`). See
+/// [`crate::install_vibrancy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VibrancyState {
+    /// Blur dims when the window isn't key/active — matches every
+    /// other standard AppKit chrome (titlebar, sidebar, …), and is
+    /// this crate's own default.
+    #[default]
+    FollowsWindowActiveState,
+    /// Always blur at full strength, active or not.
+    Active,
+    /// Never blur (effectively transparent), active or not.
+    Inactive,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,5 +404,21 @@ mod tests {
             .menu(Menu::new("Battery").item(MenuItem::new(1, "Open Settings")));
         assert_eq!(status.title, Some("42%".to_string()));
         assert_eq!(status.menu.unwrap().title, "Battery");
+    }
+
+    #[test]
+    fn vibrancy_material_default_is_under_window_background() {
+        assert_eq!(
+            VibrancyMaterial::default(),
+            VibrancyMaterial::UnderWindowBackground
+        );
+    }
+
+    #[test]
+    fn vibrancy_state_default_follows_window_active_state() {
+        assert_eq!(
+            VibrancyState::default(),
+            VibrancyState::FollowsWindowActiveState
+        );
     }
 }

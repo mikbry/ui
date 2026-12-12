@@ -185,7 +185,23 @@ fn fs_composite(in: CompositeVsOut) -> @location(0) vec4<f32> {
     }
     let blurred = sum / max(wsum, 0.0001);
     let tint = composite.tint;
-    let rgb = mix(blurred.rgb, tint.rgb, tint.a);
+    // Premultiplied "over", not a plain `mix` (#558 vibrancy review round
+    // 4): `blurred` is itself premultiplied (a linear weighted average of
+    // the shared intermediate's own premultiplied samples stays
+    // premultiplied), and this `blend: None` pass has no GPU blend
+    // equation to composite it for us — the fragment's own return value
+    // *is* the final stored pixel. The old `vec4(mix(blurred.rgb,
+    // tint.rgb, tint.a), 1.0)` only ever matched this formula when
+    // `blurred.a` was already `1.0` (true for every pre-#558 opaque
+    // window, and still true algebraically below), but forcing alpha to
+    // `1.0` unconditionally made a translucent-tint backdrop panel fully
+    // opaque instead of translucent to whatever real desktop sits behind
+    // a vibrant window. At `blurred.a == 1.0` this reduces to exactly the
+    // old formula: `out_rgb = tint.rgb*tint.a + blurred.rgb*(1-tint.a)`
+    // is `mix(blurred.rgb, tint.rgb, tint.a)`, and
+    // `out_a = tint.a + 1.0*(1-tint.a) = 1.0`.
+    let out_rgb = tint.rgb * tint.a + blurred.rgb * (1.0 - tint.a);
+    let out_a = tint.a + blurred.a * (1.0 - tint.a);
     // Every invocation runs the sampling loop above identically — the
     // mask test (and its `discard`) comes last, after every derivative-
     // sensitive `textureSample` call, so this never puts one inside
@@ -193,5 +209,5 @@ fn fs_composite(in: CompositeVsOut) -> @location(0) vec4<f32> {
     if (clip_mask_excludes(in.pos.xy)) {
         discard;
     }
-    return vec4<f32>(rgb, 1.0);
+    return vec4<f32>(out_rgb, out_a);
 }

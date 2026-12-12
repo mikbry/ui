@@ -164,6 +164,8 @@ pub fn card(harness: bool) -> Card {
 /// disabled, and a fourth button both `mikui.html` and `shadcn.html` give
 /// programmatic keyboard focus on load so every screenshot already shows
 /// the `:focus-visible` ring (see README.md's screenshot workflow).
+/// The fourth button is also the first WebGPU Tab stop and reports its
+/// activation count in the browser fixture's status.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn buttons(harness: bool) -> View {
     // `mt-6` = `mikui.css`'s `.parity-button-row { margin-top: 1.5rem }` —
@@ -194,6 +196,22 @@ pub fn buttons(harness: bool) -> View {
         .child(
             Button::new("Keyboard focus")
                 .variant(ButtonVariant::Primary)
+                .on_press(|| {
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(result) = web_sys::window()
+                        .and_then(|window| window.document())
+                        .and_then(|document| document.get_element_by_id("result"))
+                    {
+                        let count = result
+                            .get_attribute("data-button-activations")
+                            .and_then(|value| value.parse::<u32>().ok())
+                            .unwrap_or(0)
+                            + 1;
+                        let _ = result.set_attribute("data-button-activations", &count.to_string());
+                        result
+                            .set_text_content(Some(&format!("Keyboard focus activated ({count})")));
+                    }
+                })
                 .class(harness_class("parity-btn parity-btn-focus-target", harness)),
         )
 }
@@ -507,6 +525,196 @@ pub fn toggle_groups(harness: bool) -> View {
                 .selected(1)
                 .disabled(true)
                 .class(harness_class("parity-toggle-group-disabled", harness)),
+        )
+}
+
+/// Alert row (#582): a default and a destructive alert, each with a title
+/// and description.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn alerts(harness: bool) -> View {
+    View::new()
+        .class(harness_class(
+            "parity-alert-row flex flex-col gap-4 mt-6",
+            harness,
+        ))
+        .child(
+            Alert::new("Heads up!")
+                .description("You can add components to your app using the cli.")
+                .class(harness_class("parity-alert", harness)),
+        )
+        .child(
+            Alert::new("Error")
+                .description("Your session has expired. Please log in again.")
+                .variant(AlertVariant::Destructive)
+                .class(harness_class("parity-alert-destructive", harness)),
+        )
+}
+
+/// Skeleton row (#582): a couple of placeholder bars of different widths.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn skeletons(harness: bool) -> View {
+    View::new()
+        .class(harness_class(
+            "parity-skeleton-row flex flex-col gap-2 mt-6",
+            harness,
+        ))
+        .child(
+            Skeleton::new()
+                .width(250.0)
+                .height(20.0)
+                .class(harness_class("parity-skeleton", harness)),
+        )
+        .child(
+            Skeleton::new()
+                .width(200.0)
+                .height(16.0)
+                .class(harness_class("parity-skeleton", harness)),
+        )
+}
+
+/// Breadcrumb row (#582): a three-item trail with the last item as the
+/// current page.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn breadcrumbs(harness: bool) -> View {
+    View::new()
+        .class(harness_class("parity-breadcrumb-row mt-6", harness))
+        .child(
+            Breadcrumb::new()
+                .item("Home")
+                .item("Components")
+                .item("Breadcrumb")
+                .class(harness_class("parity-breadcrumb", harness)),
+        )
+}
+
+/// Avatar row (#582): two fallback-initials avatars (no encoded image
+/// bytes in this fixture — see `mikui_core::components::Avatar`'s own doc
+/// on why that's a complete, not reduced, shape).
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn avatars(harness: bool) -> View {
+    View::new()
+        .class(harness_class(
+            "parity-avatar-row flex items-center gap-4 mt-6",
+            harness,
+        ))
+        .child(Avatar::new("CN").class(harness_class("parity-avatar", harness)))
+        .child(Avatar::new("JD").class(harness_class("parity-avatar", harness)))
+}
+
+/// Collapsible row (#582): one open, one closed trigger.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn collapsibles(harness: bool) -> View {
+    View::new()
+        .class(harness_class(
+            "parity-collapsible-row flex flex-col gap-2 mt-6",
+            harness,
+        ))
+        .child(
+            Collapsible::new("Can I use this in my project?")
+                .open(true)
+                .child(Text::new(
+                    "Yes. Free to use for personal and commercial projects.",
+                ))
+                .class(harness_class("parity-collapsible", harness)),
+        )
+        .child(
+            Collapsible::new("Is it accessible?")
+                .open(false)
+                .child(Text::new("Yes, keyboard and focus semantics follow Radix."))
+                .class(harness_class("parity-collapsible-closed", harness)),
+        )
+}
+
+/// Accordion row (#582): single-mode, three items, the first one open.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn accordions(harness: bool) -> View {
+    View::new()
+        .class(harness_class("parity-accordion-row mt-6", harness))
+        .child(
+            Accordion::new()
+                .item(
+                    AccordionItem::new("Is it styled?")
+                        .open(true)
+                        .child(Text::new("Yes, it comes with default styles.")),
+                )
+                .item(
+                    AccordionItem::new("Is it animated?")
+                        .child(Text::new("Yes, with a subtle expand animation.")),
+                )
+                .class(harness_class("parity-accordion", harness)),
+        )
+}
+
+/// Pagination row (#582): page 5 of 20, so both ellipses show.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn paginations(harness: bool) -> View {
+    View::new()
+        .class(harness_class("parity-pagination-row mt-6", harness))
+        .child(Pagination::new(5, 20).class(harness_class("parity-pagination", harness)))
+}
+
+/// Input OTP row (#582): a 6-slot code, partially filled, so both filled
+/// and empty slots render.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn input_otps(harness: bool) -> View {
+    View::new()
+        .class(harness_class("parity-input-otp-row mt-6", harness))
+        .child(
+            InputOtp::new(6)
+                .value("12")
+                .class(harness_class("parity-input-otp", harness)),
+        )
+}
+
+/// Command row (#582): three items, unfiltered.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn commands(harness: bool) -> View {
+    View::new()
+        .class(harness_class("parity-command-row mt-6", harness))
+        .child(
+            Command::new()
+                .item("Apple")
+                .item("Banana")
+                .item("Cherry")
+                .class(harness_class("parity-command", harness)),
+        )
+}
+
+/// Context Menu row (#582): closed by default — right-click (or the
+/// focused trigger's own `ArrowDown`/`Enter`/`ContextMenu` key, see
+/// `mikui_core::components::ContextMenu`'s own doc) opens it.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn context_menus(harness: bool) -> View {
+    let menu = ContextMenu::new("Right-click here")
+        .item("Copy")
+        .item("Paste")
+        .item("Delete")
+        .class(harness_class("parity-context-menu", harness));
+    #[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
+    let menu = menu.on_select(canvas_demo::record_context_menu_selection);
+    View::new()
+        .class(harness_class("parity-context-menu-row mt-6", harness))
+        .child(menu)
+}
+
+/// Alert Dialog row (#672 round 2, review finding #1: the component
+/// didn't exist on any backend). Closed by default — click (or Enter)
+/// on the trigger opens it; Cancel and Action are both wired to a
+/// no-op so the row has something to click through without the whole
+/// fixture needing a destructive action behind it.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn alert_dialogs(harness: bool) -> View {
+    View::new()
+        .class(harness_class("parity-alert-dialog-row mt-6", harness))
+        .child(
+            AlertDialog::new("Delete account")
+                .title("Are you absolutely sure?")
+                .description(
+                    "This action cannot be undone. This will permanently delete your account.",
+                )
+                .on_cancel(|| {})
+                .on_action(|| {})
+                .class(harness_class("parity-alert-dialog", harness)),
         )
 }
 
@@ -877,6 +1085,19 @@ pub fn canvas_root(harness: bool) -> View {
         .child(textareas(harness))
         .child(tabs(harness))
         .child(selects(harness))
+        // #582: appended after every pre-existing row, same convention
+        // #580 established above.
+        .child(alerts(harness))
+        .child(skeletons(harness))
+        .child(breadcrumbs(harness))
+        .child(avatars(harness))
+        .child(collapsibles(harness))
+        .child(accordions(harness))
+        .child(paginations(harness))
+        .child(input_otps(harness))
+        .child(commands(harness))
+        .child(context_menus(harness))
+        .child(alert_dialogs(harness))
 }
 
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
@@ -887,8 +1108,10 @@ pub fn canvas_root(harness: bool) -> View {
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
     use super::{
-        badges, buttons, card, checkboxes, inputs, labels, menu_triggers, radio_groups,
-        scroll_area, selects, separators, sliders, table, tabs, textareas, toggle_groups, toggles,
+        accordions, alert_dialogs, alerts, avatars, badges, breadcrumbs, buttons, card, checkboxes,
+        collapsibles, commands, context_menus, input_otps, inputs, labels, menu_triggers,
+        paginations, radio_groups, scroll_area, selects, separators, skeletons, sliders, table,
+        tabs, textareas, toggle_groups, toggles,
     };
     use wasm_bindgen::prelude::*;
 
@@ -903,8 +1126,7 @@ mod web {
         // always needs the `parity-*` marker classes those selectors key
         // off of, unlike `canvas_root()`'s own non-DOM consumers.
         //
-        // #580: the four new rows are appended last, same order as
-        // `canvas_root()` above, so both panes stay in lockstep.
+        // Keep the same row order as `canvas_root()` above.
         //
         // #271: `menu_triggers(true)` carries no `parity-*` markers of its
         // own (see its own doc comment) — included here anyway, after
@@ -928,6 +1150,19 @@ mod web {
             .child(textareas(true))
             .child(tabs(true))
             .child(selects(true))
+            .child(alerts(true))
+            .child(skeletons(true))
+            .child(breadcrumbs(true))
+            .child(avatars(true))
+            .child(collapsibles(true))
+            .child(accordions(true))
+            .child(paginations(true))
+            .child(input_otps(true))
+            .child(commands(true))
+            .child(context_menus(true))
+            // #672 round 2: appended last, same order as `canvas_root()`
+            // above, so both panes stay in lockstep.
+            .child(alert_dialogs(true))
             .run()
     }
 }
@@ -1048,6 +1283,7 @@ mod canvas_demo {
         /// value of its own for a browser test to hold onto.
         static CANVAS_HANDLE: RefCell<Option<mikui_web::canvas::CanvasHandle>> =
             const { RefCell::new(None) };
+        static CONTEXT_MENU_SELECTIONS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     }
 
     /// Test/debug introspection only — see [`mikui_web::canvas::CanvasHandle::debug_is_armed`].
@@ -1055,6 +1291,26 @@ mod canvas_demo {
     #[wasm_bindgen]
     pub fn debug_is_armed() -> bool {
         CANVAS_HANDLE.with(|cell| cell.borrow().as_ref().is_some_and(|h| h.debug_is_armed()))
+    }
+
+    /// Test-only state for the WebGPU Context Menu interaction smoke.
+    #[wasm_bindgen]
+    pub fn debug_context_menu() -> String {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map_or_else(|| "null".into(), |handle| handle.debug_context_menu())
+        })
+    }
+
+    pub(super) fn record_context_menu_selection(index: usize) {
+        CONTEXT_MENU_SELECTIONS.with_borrow_mut(|selections| selections.push(index as u32));
+    }
+
+    /// Callback history for the WebGPU Context Menu interaction smoke.
+    #[wasm_bindgen]
+    pub fn debug_context_menu_selections() -> Vec<u32> {
+        CONTEXT_MENU_SELECTIONS.with_borrow(Clone::clone)
     }
 
     /// Test/debug introspection only — see
@@ -1095,16 +1351,25 @@ mod canvas_demo {
         })
     }
 
-    /// Test/debug introspection only (#391) — see
-    /// [`mikui_web::canvas::CanvasHandle::debug_focused_node_is_some`].
-    /// `false` (rather than a panic) before `canvas_start` has mounted,
-    /// same convention as [`debug_is_armed`].
+    /// Test/debug identity of the control reached by keyboard focus.
     #[wasm_bindgen]
-    pub fn debug_focused_node_is_some() -> bool {
+    pub fn debug_focused_control() -> String {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow().as_ref().map_or_else(
+                String::new,
+                mikui_web::canvas::CanvasHandle::debug_focused_control,
+            )
+        })
+    }
+
+    /// Test/debug coordinates for hitting the focused control by pointer.
+    #[wasm_bindgen]
+    pub fn debug_focused_control_center() -> Vec<f32> {
         CANVAS_HANDLE.with(|cell| {
             cell.borrow()
                 .as_ref()
-                .is_some_and(|h| h.debug_focused_node_is_some())
+                .and_then(mikui_web::canvas::CanvasHandle::debug_focused_control_center)
+                .map_or_else(Vec::new, |center| center.to_vec())
         })
     }
 
@@ -1281,6 +1546,7 @@ mod canvas_demo {
         // with `shadcn.html` in the same page (`webgpu.html`/`index.html`)
         // for pixel-level diffing, so it keeps the `parity-*` marker
         // classes `canvas_root()`'s own doc comment describes.
+        CONTEXT_MENU_SELECTIONS.with_borrow_mut(Vec::clear);
         let core = mikui_core::components::Mikui::new().child(canvas_root(true));
         let registry = WgpuRendererRegistry::with_defaults();
 
@@ -1972,8 +2238,9 @@ mod tests {
         }
         assert_eq!(cards, 1, "exactly one Card node");
         assert_eq!(
-            button_count, 9,
-            "card footer (2) + button row (4) + menu_triggers (3)"
+            button_count, 24,
+            "card footer (2) + button row (4) + menu triggers (3) + pagination (7) \
+             + command items (3) + context menu items (3) + alert dialog actions (2)"
         );
     }
 
@@ -1985,7 +2252,11 @@ mod tests {
             .nodes()
             .filter(|node| matches!(&node.kind, NodeKind::Button(b) if b.disabled))
             .count();
-        assert_eq!(disabled_count, 1, "only the 'Disabled' button is disabled");
+        assert_eq!(
+            disabled_count, 2,
+            "the 'Disabled' button, plus #582's pagination current-page \
+             button (page 5 of 20 has neither Previous nor Next disabled)"
+        );
     }
 
     #[test]
@@ -2984,7 +3255,7 @@ mod tests {
             DomMatch(f32),
             KnownGap(f32),
         }
-        let expectations: [(&str, RowParity); 17] = [
+        let expectations: [(&str, RowParity); 28] = [
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
@@ -3036,6 +3307,25 @@ mod tests {
             // above — pinned as a regression guard only.
             ("tabs-row", RowParity::KnownGap(128.0)),
             ("select-row", RowParity::KnownGap(36.0)),
+            ("alert-row", RowParity::KnownGap(136.0)),
+            ("skeleton-row", RowParity::KnownGap(44.0)),
+            ("breadcrumb-row", RowParity::KnownGap(20.0)),
+            ("avatar-row", RowParity::KnownGap(20.0)),
+            ("collapsible-row", RowParity::KnownGap(100.0)),
+            ("accordion-row", RowParity::KnownGap(92.0)),
+            ("pagination-row", RowParity::KnownGap(36.0)),
+            ("input-otp-row", RowParity::KnownGap(40.0)),
+            ("command-row", RowParity::KnownGap(144.0)),
+            // Closed by default: the content `View` collapses to zero,
+            // so this row is just the trigger `<button>`'s own height —
+            // the same real `btn`/`h-9` (36px) recipe `button-row`'s own
+            // `DomMatch` above already pins, not a gap of its own.
+            ("context-menu-row", RowParity::DomMatch(36.0)),
+            // #672 round 2: same reasoning as `context-menu-row` just
+            // above — closed by default, content collapses to zero, so
+            // this row is just the trigger `<button>`'s own real
+            // `btn`/`h-9` (36px) height.
+            ("alert-dialog-row", RowParity::DomMatch(36.0)),
         ];
 
         assert_eq!(
@@ -3073,10 +3363,10 @@ mod tests {
         // own heights, + 2*24 margins = 212) bring the total to 1487 +
         // 212 = 1699. The #271 menu-triggers row adds 36px plus its
         // 24px top margin. The #274 Table adds its own 100px height and
-        // 24px top margin, bringing the total to 1883.
+        // 24px top margin, and the #582 rows add 968px including their margins.
         let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 1883.0).abs() < 0.5,
+            (natural_height - 2851.0).abs() < 0.5,
             "natural content height must reflect every pinned row height \
              above plus its own mt-6 margin, plus the #483 p-6 top/bottom \
              page margin — got {natural_height}"

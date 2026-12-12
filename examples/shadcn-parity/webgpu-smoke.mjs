@@ -180,7 +180,7 @@ const REAL_WAIT_MS = Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000);
 // guess at a slow operation.
 const SETTLE_MS = 500;
 
-async function dumpDomOnce(chrome, url, { scaleFactor, windowSize }) {
+async function dumpDomOnce(chrome, url, { scaleFactor, windowSize, exercise }) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-webgpu-smoke-'));
   let stderr = '';
   const child = spawn(chrome, [
@@ -196,7 +196,7 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize }) {
     `--force-device-scale-factor=${scaleFactor}`,
     '--remote-debugging-port=0', '--remote-allow-origins=*',
     ...EXTRA_CHROME_ARGS,
-    url,
+    'about:blank',
   ]);
   child.stderr.on('data', (chunk) => { stderr += chunk; });
   const started = Date.now();
@@ -208,6 +208,14 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize }) {
       'Chrome never wrote DevToolsActivePort within 10s',
     );
     cdp = await raceTimeout(connectCdp(port), 10000, 'could not open a CDP WebSocket to Chrome within 10s');
+    // Keep the headless page focused so Chromium dispatches DOM focus
+    // and blur events during mount-time keyboard scenarios.
+    await raceTimeout(
+      cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }),
+      5000,
+      'could not enable focus emulation for the Chrome page',
+    );
+    await raceTimeout(cdp.send('Page.navigate', { url }), 5000, 'Chrome navigation timed out');
     let state = null;
     let lastPollError = null;
     while (Date.now() < deadline) {
@@ -236,6 +244,7 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize }) {
     if (state !== null) {
       await new Promise((r) => setTimeout(r, SETTLE_MS));
     }
+    if (state === 'pass' && exercise) await exercise(cdp);
     const outerHTML = await raceTimeout(
       evaluate(cdp, 'document.documentElement.outerHTML'), 5000,
       'Runtime.evaluate (outerHTML) timed out',
@@ -270,8 +279,8 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize }) {
   }
 }
 
-async function dumpDom(chrome, url, { scaleFactor = 1, windowSize = '1280,800' } = {}) {
-  const { dom, elapsedMs, state, stderr } = await dumpDomOnce(chrome, url, { scaleFactor, windowSize });
+async function dumpDom(chrome, url, { scaleFactor = 1, windowSize = '1280,800', exercise } = {}) {
+  const { dom, elapsedMs, state, stderr } = await dumpDomOnce(chrome, url, { scaleFactor, windowSize, exercise });
   // Printed on every call, not just a failure — the whole point of the
   // real-time CDP wait this replaced `--virtual-time-budget`/`--timeout`
   // with (see this function's own history) is that the page gets real
@@ -584,78 +593,73 @@ try {
     console.log('PASS: wheel events over the card fall through to page scroll, wheel events over the ScrollArea are claimed');
   }
 
-  // 8. Keyboard Tab-focus traversal (`?testTab=1`, #391, see webgpu.html's
-  // own comment): a single `keydown` Tab dispatched straight at the canvas
-  // must reach `CanvasApp::on_key_down` -> `apply_tab_press` and set a real
-  // `focused_node` — `debug_focused_node_is_some()` is the synchronous,
-  // reliable signal for this, same rationale as check 4's `debug_is_armed()`
-  // (a WebGPU canvas's own pixels aren't reliably readable from outside the
-  // page). This proves the keyboard-focus signal that feeds the internal
-  // `focus_ring_color` rendering (#388) is actually live end-to-end in a
-  // real browser, not just that the Rust code compiles and its pure-logic
-  // unit tests pass.
+  const focusOrder = [
+    'Button: Keyboard focus',
+    'TextField: Email',
+    'Invalid TextField: Email',
+    'TextField: Keyboard focus',
+    'ScrollArea',
+    'Checkbox: unchecked',
+    'Checkbox: checked',
+    'Checkbox: indeterminate',
+    'RadioGroup',
+    'Textarea: filled',
+    'Textarea: empty',
+    'Tabs',
+    'Select',
+    'Disclosure: Can I use this in my project?',
+    'Disclosure: Is it accessible?',
+    'Disclosure: Is it styled?',
+    'Disclosure: Is it animated?',
+    'Context Menu: Right-click here',
+    'Alert Dialog: Delete account',
+  ];
+
+  function assertData(dom, key, expected) {
+    const actual = dataAttr(dom, key);
+    if (actual !== expected) {
+      throw new Error(`expected data-${key}="${expected}", got "${actual}"\n${dom}`);
+    }
+  }
+
+  // 8. Exact keyboard traversal in both directions (#391, #487).
   {
     const dom = await dumpDom(chrome, `${base}?testTab=1`);
-    if (smokeState(dom) !== 'pass') {
-      throw new Error(`?testTab=1 run did not mount cleanly\n${dom}`);
-    }
-    const focusedNodeIsSome = dataAttr(dom, 'tab-focused-node-is-some');
-    if (focusedNodeIsSome !== 'true') {
-      throw new Error(`expected a single Tab keydown to set a real focused_node, got data-tab-focused-node-is-some="${focusedNodeIsSome}"\n${dom}`);
-    }
-    console.log('PASS: a Tab keydown sets a real keyboard-focus node end-to-end');
+    assertData(dom, 'smoke', 'pass');
+    assertData(dom, 'tab-forward', focusOrder.join('|'));
+    assertData(dom, 'tab-backward', [...focusOrder].reverse().join('|'));
+    console.log(`PASS: WebGPU Tab and Shift+Tab traverse all ${focusOrder.length} controls in order`);
   }
 
-  // 9. Focus indicator on first Tab-in (`?testFocusIn=1`, #423 review, see
-  // webgpu.html's own comment): `canvas.focus()` alone, with no keydown
-  // dispatched at all, simulates DOM focus arriving via the browser's own
-  // default Tab action from elsewhere on the page — the exact case that
-  // previously left `focused_node` (and so the internal ring) unset until
-  // the *next* keypress. A `true` here proves `CanvasApp::on_canvas_focus`
-  // initializes it on arrival by itself.
+  // 9. Real DOM focus selects the Keyboard focus button before keydown.
   {
     const dom = await dumpDom(chrome, `${base}?testFocusIn=1`);
-    if (smokeState(dom) !== 'pass') {
-      throw new Error(`?testFocusIn=1 run did not mount cleanly\n${dom}`);
-    }
-    const focusInNodeIsSome = dataAttr(dom, 'focus-in-node-is-some');
-    if (focusInNodeIsSome !== 'true') {
-      throw new Error(`expected canvas.focus() alone (no keydown) to set a real focused_node, got data-focus-in-node-is-some="${focusInNodeIsSome}"\n${dom}`);
-    }
-    console.log('PASS: DOM focus landing on the canvas alone sets a real keyboard-focus node, before any keydown');
+    assertData(dom, 'smoke', 'pass');
+    assertData(dom, 'focus-in-control', focusOrder[0]);
+    console.log('PASS: DOM focus selects the WebGPU Keyboard focus button before any keydown');
   }
 
-  // 10. No keyboard trap at the Tab cycle's boundary (`?testTabEscape=1`,
-  // #423 review, stop count updated by #495, then #581 review round 4,
-  // then #581 review round 5, see webgpu.html's own comment): this
-  // fixture's canvas pane has exactly twelve real Tab stops (the three
-  // `TextField`s, the `ScrollArea`, the three enabled `Checkbox`es and
-  // one enabled `RadioGroup`, the two enabled `Textarea`s #581 round 4
-  // made Tab-focusable, and the one enabled `Tabs` bar and one enabled
-  // `Select` trigger #581 round 5 made Tab-focusable). A fresh
-  // `canvas.focus()` lands on the first (per check 9); eleven more
-  // forward Tabs then move to the second through twelfth (the cycle's
-  // end), and a thirteenth Tab must not wrap back to the first —
-  // `apply_tab_press` must decline to consume that thirteenth Tab (no
-  // `event.prevent_default()`), so a real browser's own default Tab
-  // action can move focus off the canvas instead of cycling forever.
-  // `dispatchEvent`'s own return value (`true` unless `preventDefault()`
-  // was called) is the synchronous signal for this, same technique
-  // check 7 already uses for wheel-event consumption.
+  {
+    const dom = await dumpDom(chrome, `${base}?testButtonActivation=1`);
+    assertData(dom, 'smoke', 'pass');
+    assertData(dom, 'button-activation-focus', focusOrder[0]);
+    assertData(dom, 'button-enter', 'false,0,false,false,0,true,0,false,1,true,1');
+    assertData(dom, 'button-space', `false,1,false,false,2,${focusOrder[0]}`);
+    assertData(dom, 'button-after-tab', 'true,2');
+    assertData(dom, 'button-pointer-down', 'true,2');
+    assertData(dom, 'button-pointer-up', 'false,3,');
+    assertData(dom, 'button-after-pointer', 'true,true,3');
+    assertData(dom, 'button-activation-status', 'Keyboard focus activated (3)');
+    console.log('PASS: Enter, Space and pointer release each activate the button once, with separate focus and pointer state');
+  }
+
+  // 10. Every in-canvas advance is consumed and the boundary Tabs escape.
   {
     const dom = await dumpDom(chrome, `${base}?testTabEscape=1`);
-    if (smokeState(dom) !== 'pass') {
-      throw new Error(`?testTabEscape=1 run did not mount cleanly\n${dom}`);
-    }
-    const consumedWithinCycle = dataAttr(dom, 'tab-escape-consumed-within-cycle');
-    if (consumedWithinCycle !== 'true') {
-      throw new Error(`expected the second through twelfth Tab (still within the 12-stop cycle) to be consumed, got data-tab-escape-consumed-within-cycle="${consumedWithinCycle}"\n${dom}`);
-    }
-    const notConsumedPastLastStop = dataAttr(dom, 'tab-escape-not-consumed-past-last-stop');
-    if (notConsumedPastLastStop !== 'true') {
-      throw new Error(`expected the thirteenth Tab (past the last stop) to NOT be consumed, so the browser can move focus off the canvas -- got data-tab-escape-not-consumed-past-last-stop="${notConsumedPastLastStop}" (a keyboard trap)\n${dom}`);
-    }
-    console.log('PASS: Tab past the last focusable stop is left alone instead of wrapping -- no keyboard trap');
+    assertData(dom, 'smoke', 'pass');
+    assertData(dom, 'tab-escape-backward', 'true');
+    assertData(dom, 'tab-escape-forward', [...focusOrder.slice(1).map(() => 'false'), 'true'].join(','));
+    console.log('PASS: Tab and Shift+Tab escape the canvas cycle at its boundaries');
   }
 
   // 11. Backward Tab-in lands on the last stop, not the first
@@ -665,13 +669,13 @@ try {
   // backward Shift+Tab-in — a `FocusEvent` carries no Shift-key state of
   // its own. A single Shift+Tab after that arrival being *consumed*
   // (`dispatchEvent` returning `false`) is only possible if it actually
-  // landed on the last of this fixture's twelve Tab stops (#581 round 5:
-  // the enabled `Select` trigger, not a `TextField`), not the first.
+  // landed on the last stop, the Alert Dialog trigger.
   {
     const dom = await dumpDom(chrome, `${base}?testTabInBackward=1`);
     if (smokeState(dom) !== 'pass') {
       throw new Error(`?testTabInBackward=1 run did not mount cleanly\n${dom}`);
     }
+    assertData(dom, 'tab-in-backward-control', focusOrder.at(-1));
     const consumed = dataAttr(dom, 'tab-in-backward-consumed');
     if (consumed !== 'true') {
       throw new Error(`expected a backward Tab-in to land on the last Tab stop (so the following Shift+Tab is still mid-cycle and gets consumed), got data-tab-in-backward-consumed="${consumed}" -- on_canvas_focus likely landed on the first stop instead\n${dom}`);
@@ -695,9 +699,10 @@ try {
     if (smokeState(dom) !== 'pass') {
       throw new Error(`?testTabOutAndBackIn=1 run did not mount cleanly\n${dom}`);
     }
+    assertData(dom, 'tab-out-and-back-in-control', focusOrder[0]);
     const escaped = dataAttr(dom, 'tab-out-and-back-in-escaped');
     if (escaped !== 'true') {
-      throw new Error(`expected the third forward Tab to escape the cycle (not be consumed), got data-tab-out-and-back-in-escaped="${escaped}"\n${dom}`);
+      throw new Error(`expected forward Tab after the final stop to escape the cycle, got data-tab-out-and-back-in-escaped="${escaped}"\n${dom}`);
     }
     const reentryConsumed = dataAttr(dom, 'tab-out-and-back-in-reentry-consumed');
     if (reentryConsumed !== 'true') {
@@ -725,6 +730,7 @@ try {
     if (smokeState(dom) !== 'pass') {
       throw new Error(`?testTabInAcrossFrameBoundary=1 run did not mount cleanly\n${dom}`);
     }
+    assertData(dom, 'tab-in-across-frame-control', focusOrder[0]);
     const forwardEscaped = dataAttr(dom, 'tab-in-across-frame-forward-escaped');
     if (forwardEscaped !== 'true') {
       throw new Error(`expected a null-related_target focus with no recorded Tab keydown to still default to the first stop (so the following Shift+Tab re-escapes), got data-tab-in-across-frame-forward-escaped="${forwardEscaped}"\n${dom}`);
@@ -746,7 +752,7 @@ try {
   // sentinel itself) -- no cross-frame introspection needed at all. Both
   // assertions run off the same arrival: a Shift+Tab immediately after
   // must re-escape (boundary, proving this landed on the *first* of this
-  // fixture's twelve stops (#581 round 5), not some middle one), and a plain Tab right
+  // fixture's stops), and a plain Tab right
   // after that must still be consumed (still mid-cycle) -- a dispatched
   // `keydown` that isn't consumed never actually moves real DOM focus for
   // a synthetic event, so the first assertion doesn't disturb the second.
@@ -755,6 +761,7 @@ try {
     if (smokeState(dom) !== 'pass') {
       throw new Error(`?testTabInViaBeforeSentinel=1 run did not mount cleanly\n${dom}`);
     }
+    assertData(dom, 'tab-in-via-before-sentinel-control', focusOrder[0]);
     const shiftTabEscaped = dataAttr(dom, 'tab-in-via-before-sentinel-shift-tab-escaped');
     if (shiftTabEscaped !== 'true') {
       throw new Error(`expected focusing the before-sentinel to land on the first Tab stop (so the following Shift+Tab re-escapes), got data-tab-in-via-before-sentinel-shift-tab-escaped="${shiftTabEscaped}" -- wire_sentinel_listeners likely isn't redirecting the before-sentinel's focus onto the canvas\n${dom}`);
@@ -778,6 +785,7 @@ try {
     if (smokeState(dom) !== 'pass') {
       throw new Error(`?testTabInViaAfterSentinel=1 run did not mount cleanly\n${dom}`);
     }
+    assertData(dom, 'tab-in-via-after-sentinel-control', focusOrder.at(-1));
     const tabEscaped = dataAttr(dom, 'tab-in-via-after-sentinel-tab-escaped');
     if (tabEscaped !== 'true') {
       throw new Error(`expected focusing the after-sentinel to land on the last Tab stop (so the following forward Tab re-escapes), got data-tab-in-via-after-sentinel-tab-escaped="${tabEscaped}" -- wire_sentinel_listeners likely isn't redirecting the after-sentinel's focus onto the canvas\n${dom}`);
@@ -845,10 +853,7 @@ try {
       const firstError = dataAttr(dom, 'click-then-focus-in-first-error');
       throw new Error(`expected no uncaught window errors from clicking the Email field, got ${errorCount} (first: ${firstError}) -- the focus listener's reentrant canvas.focus() call likely panicked\n${dom}`);
     }
-    const focusedNodeIsSome = dataAttr(dom, 'click-then-focus-in-node-is-some');
-    if (focusedNodeIsSome !== 'true') {
-      throw new Error(`expected a click on the Email field to still set a real focused_node despite the reentrant focus event, got data-click-then-focus-in-node-is-some="${focusedNodeIsSome}"\n${dom}`);
-    }
+    assertData(dom, 'click-then-focus-in-control', focusOrder[1]);
     const sentinelTabindex = dataAttr(dom, 'click-then-focus-in-sentinel-tabindex');
     if (sentinelTabindex !== '-1,-1') {
       throw new Error(`expected both sentinels at tabindex -1 after the reentrant click-driven focus, got data-click-then-focus-in-sentinel-tabindex="${sentinelTabindex}" -- the tabindex toggle listener likely isn't independent of the reentrant-borrow decline\n${dom}`);
@@ -989,6 +994,7 @@ try {
   // `?testWheel=…` already relies on it for the identical reason.
   {
     const dom = await dumpDom(chrome, `${base}?testScrollAreaKeyboardScroll=1`);
+    assertData(dom, 'scroll-area-keyboard-control', 'ScrollArea');
     if (smokeState(dom) !== 'pass') {
       throw new Error(`?testScrollAreaKeyboardScroll=1 run did not mount cleanly\n${dom}`);
     }
@@ -1024,16 +1030,14 @@ try {
   }
 
   // 22. `#result`'s vertical position regression (#518): at a viewport
-  // taller than this fixture's actual content (900x1000 — shadcn.html's
-  // own reference measures its in-flow `#result` at y≈711 for this exact
-  // size), `#result` must land at the mounted content's own bottom edge
+  // taller than the combined fixture (900x3400), `#result` must land
+  // at the mounted content's own bottom edge
   // (`data-content-height`, CanvasApp::rebuild_and_render's write, CSS
   // px — see that method's own doc comment), not the viewport's/
   // `canvas.height`'s. `canvas.height` stays pinned to the *viewport*
   // whenever content is shorter than it (`growth_target`'s own doc) — the
   // exact bug #518 reports: positioning `#result` from that instead would
-  // leave it at the viewport's bottom, ~280px below where this check
-  // expects it. A viewport taller than the content (unlike check 5's
+  // leave it at the viewport's bottom. A viewport taller than the content (unlike check 5's
   // short-window growth check, which wants the opposite) is what actually
   // exercises this: at a viewport shorter than the content, `canvas.height`
   // and the real content height coincide, masking the bug entirely.
@@ -1047,9 +1051,9 @@ try {
   // measurement; this check only needs to tolerate it here instead of
   // asserting an exact match against the unadjusted `contentHeight`.
   {
-    const dom = await dumpDom(chrome, base, { windowSize: '900,1000' });
+    const dom = await dumpDom(chrome, base, { windowSize: '900,3400' });
     if (smokeState(dom) !== 'pass') {
-      throw new Error(`900x1000 run did not mount cleanly\n${dom}`);
+      throw new Error(`900x3400 run did not mount cleanly\n${dom}`);
     }
     const contentHeight = Number(dataAttr(dom, 'content-height'));
     if (!Number.isFinite(contentHeight) || contentHeight <= 0) {
@@ -1064,10 +1068,10 @@ try {
       throw new Error(`expected #result's top (${resultTop}px) to track the mounted content's own data-content-height (${contentHeight}px) minus canvas_root()'s ${canvasRootBottomPaddingPx}px bottom padding within a px, got a ${Math.abs(resultTop - (contentHeight - canvasRootBottomPaddingPx))}px gap\n${dom}`);
     }
     const size = canvasSize(dom);
-    if (!size || resultTop >= size.height - 1) {
-      throw new Error(`expected #result's top (${resultTop}px) to land well above the canvas's own backing-store height (${size?.height}px) -- content must be shorter than the viewport for this check to actually exercise #518's bug (a viewport-pinned canvas.height coinciding with the real content height otherwise)\n${dom}`);
+    if (!size || contentHeight >= size.height - 1) {
+      throw new Error(`expected content (${contentHeight}px) to be shorter than the viewport-sized backing store (${size?.height}px) to exercise #518\n${dom}`);
     }
-    console.log(`PASS: #result's vertical position (top: ${resultTop}px) tracks the mounted content's actual height (${contentHeight}px) minus the wrapper's bottom padding, not the viewport/canvas.height (${size.height}px), at a 900x1000 window with shorter-than-viewport content`);
+    console.log(`PASS: #result's top (${resultTop}px) tracks the mounted content height (${contentHeight}px) minus bottom padding in a 900x3400 window`);
   }
 
   // 23. `#result` must stay reachable by scroll once its `top` became a
@@ -1403,8 +1407,7 @@ try {
   // than the window) canvas height -- a dialog centered against the
   // full canvas can land below the fold with no way to scroll down to
   // it, since the open modal itself blocks wheel/keyboard scrolling. A
-  // short `windowSize` (`?testConfirmDialog=1` above uses the default
-  // 1280x800, comfortably taller than this fixture's own content) so
+  // short `windowSize` so
   // the canvas actually grows past the window, the real repro shape.
   {
     const dom = await dumpDom(chrome, `${base}?testConfirmDialogViewport=1`, { windowSize: '1280,400' });
@@ -1460,6 +1463,79 @@ try {
       throw new Error(`expected an Escape dispatched on whichever element is actually focused to reach the canvas and close the dialog, got data-confirm-dialog-focus-escape-closed-is-open="${escapeClosed}"\n${dom}`);
     }
     console.log('PASS: opening the confirm dialog moves real DOM keyboard focus onto the canvas, even when something else was focused first');
+  }
+
+  {
+    const dom = await dumpDom(chrome, base, {
+      exercise: async (cdp) => {
+        const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', {
+          expression: `import('./pkg-canvas/shadcn_parity.js').then((module) => {
+            window.readContextMenu = () => JSON.parse(module.debug_context_menu());
+            window.readContextMenuSelections = () => Array.from(module.debug_context_menu_selections());
+          })`,
+          awaitPromise: true,
+        });
+        if (exceptionDetails || result.subtype === 'error') {
+          throw new Error('could not load the Context Menu smoke hooks');
+        }
+        const point = await evaluate(cdp, `(() => {
+          const menu = readContextMenu();
+          const canvas = document.getElementById('mikui-canvas');
+          const top = canvas.getBoundingClientRect().top + scrollY;
+          window.scrollTo(0, top + menu.y - innerHeight / 2);
+          const rect = canvas.getBoundingClientRect();
+          return { x: rect.left + menu.x, y: rect.top + menu.y };
+        })()`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'right', buttons: 2, clickCount: 1, ...point });
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'right', buttons: 0, clickCount: 1, ...point });
+        const expectMenu = async (focused, open) => {
+          const menu = await evaluate(cdp, 'readContextMenu()');
+          if (menu?.focused !== focused || menu?.open !== open) {
+            throw new Error(`expected Context Menu focused=${focused} and open=${open}, got ${JSON.stringify(menu)}`);
+          }
+        };
+        const expectSelections = async (expected) => {
+          const selections = await evaluate(cdp, 'readContextMenuSelections()');
+          if (JSON.stringify(selections) !== JSON.stringify(expected)) {
+            throw new Error(`expected Context Menu selections ${JSON.stringify(expected)}, got ${JSON.stringify(selections)}`);
+          }
+        };
+        const dispatchKey = (type, name, virtualKey, { shift = false, autoRepeat = false } = {}) =>
+          cdp.send('Input.dispatchKeyEvent', {
+            type, key: name, code: name, windowsVirtualKeyCode: virtualKey,
+            modifiers: shift ? 8 : 0, autoRepeat,
+          });
+        const key = async (name, virtualKey, options) => {
+          await dispatchKey('rawKeyDown', name, virtualKey, options);
+          await dispatchKey('keyUp', name, virtualKey, options);
+        };
+        await expectMenu(true, true);
+        await key('Tab', 9, { shift: true });
+        await expectMenu(false, false);
+        await key('Tab', 9);
+        await expectMenu(true, false);
+        await dispatchKey('rawKeyDown', 'Enter', 13);
+        await expectMenu(true, true);
+        await dispatchKey('rawKeyDown', 'Enter', 13, { autoRepeat: true });
+        await expectMenu(true, true);
+        await expectSelections([]);
+        await dispatchKey('keyUp', 'Enter', 13);
+        await key('ArrowDown', 40);
+        await dispatchKey('rawKeyDown', 'Enter', 13);
+        await expectMenu(true, false);
+        await expectSelections([1]);
+        await dispatchKey('rawKeyDown', 'Enter', 13, { autoRepeat: true });
+        await dispatchKey('keyUp', 'Enter', 13);
+        await expectMenu(true, false);
+        await key('F10', 121, { shift: true });
+        await expectMenu(true, true);
+        await key('Escape', 27);
+        await expectMenu(true, false);
+        await expectSelections([1]);
+      },
+    });
+    if (smokeState(dom) !== 'pass') throw new Error('Context Menu smoke did not mount');
+    console.log('PASS: trusted Context Menu input opens on secondary click and keyboard, resumes Tab order, and selects Paste once with ArrowDown and Enter despite key repeat');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

@@ -521,7 +521,7 @@ enum LaneDraw {
     /// like any other, and [`Renderer::render`]'s own dispatch loop
     /// retargets them to the scratch layer at *draw* time by finding this
     /// marker's matching `PopLayer`.
-    PushLayer(Rect, ActiveClip),
+    PushLayer(Rect, f32, ActiveClip),
     /// Close the most recently opened `PushLayer` scope and composite the
     /// scratch layer back. See [`crate::types::Primitive::PopLayer`].
     PopLayer,
@@ -538,7 +538,7 @@ impl LaneDraw {
             | LaneDraw::Shadow { clip, .. } => Some(*clip),
             #[cfg(feature = "slug")]
             LaneDraw::Slug(_, clip, _) => Some(*clip),
-            LaneDraw::Backdrop { .. } | LaneDraw::PushLayer(_, _) | LaneDraw::PopLayer => None,
+            LaneDraw::Backdrop { .. } | LaneDraw::PushLayer(_, _, _) | LaneDraw::PopLayer => None,
         }
     }
 }
@@ -562,16 +562,9 @@ pub mod embedded;
 mod backdrop;
 
 /// Offscreen-layer-compositing GPU resources behind `Primitive::PushLayer`/
-/// `Primitive::PopLayer` (#533): render a disabled widget's own chrome at
-/// its real *enabled* colors into a transparent scratch layer, then
-/// composite that whole layer over its real backdrop at shadcn's
-/// `disabled:opacity-50` group opacity — the structural fix issue #533's
-/// own "Corrected model" section proposes. Native-only today, same
-/// reasoning as [`backdrop`]'s own doc above: [`embedded::EmbeddedRenderer`]
-/// has no offscreen-texture/frame-sampling capability to run this with (see
-/// that module's own "What it does not (yet) support" doc) — a scene
-/// built for it must never push these markers. The public walker entry
-/// points emit pre-dimmed primitives for use with either renderer.
+/// `Primitive::PopLayer` composite disabled chrome at group opacity.
+/// The standalone renderer composites against its live backdrop. The
+/// encoded embedded renderer can isolate a layer in its own scratch target.
 #[cfg(not(target_arch = "wasm32"))]
 mod disabled_layer;
 
@@ -668,6 +661,15 @@ mod vvl_regression;
 /// Slug dependency).
 #[cfg(all(test, feature = "gpu-tests"))]
 mod linear_blend_gpu;
+
+/// Present-pass premultiplied-alpha GPU acceptance tests (#558 vibrancy
+/// review round 4). Feeds a known premultiplied pixel directly into a
+/// source texture and runs it through the real present pipeline
+/// ([`build_present_pipeline`]), proving `fs_present`'s unpremultiply ->
+/// encode -> re-premultiply round trip on real hardware. Gated on
+/// `gpu-tests` only, same reasoning as [`linear_blend_gpu`].
+#[cfg(all(test, feature = "gpu-tests"))]
+mod present_premultiply_gpu;
 
 /// Cross-consumer GPU acceptance test for `Image` (#196): renders the real
 /// textured-quad pipeline on #106's Lavapipe harness and reads back pixels,
@@ -829,6 +831,25 @@ pub struct Renderer {
     /// window always clears to a color that actually matches whatever its
     /// app's theme paints. See [`Self::set_clear_color`].
     clear_color: wgpu::Color,
+    /// Whether this renderer's surface/clear ended up actually configured
+    /// for real alpha transparency — set once at construction from
+    /// [`effective_transparent`]'s own return (#558 vibrancy review round
+    /// 10, Finding 1), never the raw `transparent` parameter [`Self::new`]
+    /// was *asked* for: a caller can request `transparent: true` on a
+    /// surface that doesn't advertise the real alpha-compositing mode
+    /// this backend needs (`PostMultiplied` on Metal, `PreMultiplied`
+    /// everywhere else — #558 vibrancy review round 15, Finding 1), which
+    /// falls back to an ordinarily-opaque `wgpu::CompositeAlphaMode::
+    /// Opaque` (see [`pick_alpha_mode`]'s own doc) — this field reflects
+    /// that fallback,
+    /// so [`Self::is_transparent`] always tells the truth about whether
+    /// alpha genuinely reaches the compositor, not merely what was asked
+    /// for. When `true`, [`Self::set_clear_color`] keeps `color`'s own
+    /// alpha instead of forcing it to `1.0` (e.g. so a macOS
+    /// `NSVisualEffectView` installed behind this window, via
+    /// [`crate::app::apply_vibrancy`], shows through wherever a frame's
+    /// alpha is less than `1.0`).
+    transparent: bool,
     /// Multisampled color attachment the UI pass renders into when
     /// `sample_count > 1`. Resolves into the **linear intermediate** target at
     /// end-of-pass. `None` on the 1× fallback, where the UI pass writes the
@@ -906,7 +927,24 @@ pub struct Renderer {
 impl Renderer {
     /// Async constructor — requests an adapter, creates the device + queue,
     /// configures the surface, builds the UI pipeline.
-    pub async fn new(window: Arc<Window>) -> Result<Self, MikuiError> {
+    ///
+    /// `transparent` (#558 vibrancy review Finding 2): when `true`, the
+    /// surface is configured with a real alpha-compositing mode when the
+    /// adapter/surface combination advertises one —
+    /// `wgpu::CompositeAlphaMode::PostMultiplied` on Metal,
+    /// `PreMultiplied` on every other backend (#558 vibrancy review round
+    /// 15, Finding 1: `PostMultiplied` is only this renderer's already-
+    /// premultiplied shader output's own real match on Metal's own
+    /// non-standard handling of it — see `pick_alpha_mode`'s own doc for
+    /// why) — falling back to opaque, with a warning, if it advertises
+    /// neither, and
+    /// [`Self::set_clear_color`] stops forcing the clear alpha to `1.0` —
+    /// so a frame's own alpha actually reaches the window compositor
+    /// instead of being discarded. Pass `false` for the ordinary opaque
+    /// window every caller got before this parameter existed. **Breaking
+    /// (pre-1.0):** this constructor gained a parameter; every caller must
+    /// pass a value (`false` reproduces the old behavior exactly).
+    pub async fn new(window: Arc<Window>, transparent: bool) -> Result<Self, MikuiError> {
         let size = window.inner_size();
         let width = size.width.max(1);
         let height = size.height.max(1);
@@ -936,12 +974,8 @@ impl Renderer {
             capabilities.formats.first().copied().ok_or_else(|| {
                 MikuiError::initialization("surface advertised no supported formats")
             })?;
-        let format = capabilities
-            .formats
-            .iter()
-            .copied()
-            .find(wgpu::TextureFormat::is_srgb)
-            .unwrap_or(default_format);
+        let format =
+            pick_surface_format(&capabilities.formats, transparent).unwrap_or(default_format);
         let present_mode = capabilities
             .present_modes
             .iter()
@@ -949,11 +983,32 @@ impl Renderer {
             .find(|mode| *mode == wgpu::PresentMode::Fifo)
             .or_else(|| capabilities.present_modes.first().copied())
             .ok_or_else(|| MikuiError::initialization("surface advertised no present modes"))?;
-        let alpha_mode = capabilities
-            .alpha_modes
-            .first()
-            .copied()
+        let backend = adapter.get_info().backend;
+        let alpha_mode = pick_alpha_mode(&capabilities.alpha_modes, transparent, backend)
             .ok_or_else(|| MikuiError::initialization("surface advertised no alpha modes"))?;
+        // #558 vibrancy review round 15, Finding 1 (and its own advisor-
+        // caught follow-up): the mode that counts as "got real
+        // transparency" is backend-dependent now, and `pick_alpha_mode`'s
+        // own fallback chain can still land on a mode that *isn't* this
+        // backend's real one (e.g. `PostMultiplied` off Metal, from a
+        // surface advertising only that) — see `effective_transparent`'s
+        // own doc for why only `transparent_alpha_mode_for(backend)`
+        // counts, not any alpha-compositing mode in the abstract.
+        if transparent && !effective_transparent(transparent, alpha_mode, backend) {
+            eprintln!(
+                "mikui-wgpu: transparent renderer requested, but this {backend:?} surface \
+                 advertised no {:?} alpha_mode (only {:?}) — falling back to opaque, \
+                 so transparency (e.g. macOS vibrancy) won't be visible through rendered \
+                 frames",
+                transparent_alpha_mode_for(backend),
+                capabilities.alpha_modes
+            );
+        }
+        // #558 vibrancy review round 10, Finding 1: shadow the raw request
+        // with whether the surface actually ended up transparent — see
+        // `effective_transparent`'s own doc for why `self.transparent`
+        // must never be the bare request.
+        let transparent = effective_transparent(transparent, alpha_mode, backend);
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -1061,7 +1116,8 @@ impl Renderer {
 
         let (present_pipeline, present_bind_group_layout) = build_present_pipeline(&device, format);
         let present_sampler = create_present_sampler(&device);
-        let present_flags_buffer = create_present_flags_buffer(&device, format.is_srgb());
+        let present_flags_buffer =
+            create_present_flags_buffer(&device, format.is_srgb(), transparent);
         let present_bind_group = create_present_bind_group(
             &device,
             &present_bind_group_layout,
@@ -1098,6 +1154,7 @@ impl Renderer {
             present_flags_buffer,
             present_bind_group,
             clear_color: default_theme_clear_color(),
+            transparent,
             msaa_color_view,
             backdrop_blur,
             disabled_layer,
@@ -1120,7 +1177,7 @@ impl Renderer {
     }
 
     /// Select the registered [`FontId`] component text (every widget renders
-    /// through exactly one [`Primitive::Text`](crate::Primitive::Text) seam)
+    /// through exactly one [`crate::Primitive::Text`] seam)
     /// should route through the Slug lane against, or `None` to keep the
     /// bitmap lane as the sole path (#171 Part B.2's feature-gated
     /// selection). Per glyph/run that still can't be drawn as Slug — the
@@ -1249,22 +1306,54 @@ impl Renderer {
     }
 
     /// Override the color this renderer clears to every frame (#549
-    /// review — see this struct's own `clear_color` field doc). `color`'s alpha is
-    /// ignored (forced opaque): a window's clear is never translucent,
-    /// same as `native_clear_color`'s own authored literal. Public (not
+    /// review — see this struct's own `clear_color` field doc). `color`'s
+    /// alpha is ignored (forced opaque) **unless** this renderer was
+    /// constructed with `transparent: true` ([`Self::new`], #558
+    /// vibrancy review Finding 2) — in which case `color`'s own alpha is
+    /// kept as given, so a caller that wants the vibrancy blur to show
+    /// through an otherwise-themed clear can pass a `color` with
+    /// `a < 1.0` (e.g. fully transparent, `a: 0.0`). An ordinary
+    /// (non-transparent) window's clear is still never translucent, same
+    /// as `native_clear_color`'s own authored literal. Public (not
     /// crate-private) because any direct consumer of this type — not just
     /// [`WgpuApp`](crate::app::WgpuApp)'s own windowed path — legitimately
     /// needs to keep this in sync with whatever theme it actually renders,
     /// the same way `WgpuApp` does on every
-    /// [`set_theme`](crate::app::WgpuApp::set_theme) call.
+    /// [`set_theme`](crate::app::WgpuApp::set_theme) call — including
+    /// after a theme change, this renderer's own `transparent` flag (not
+    /// anything the caller has to re-pass here) is what keeps the clear
+    /// alpha honest on every subsequent call, not just the first one.
+    ///
+    /// When transparent, the stored RGB is **premultiplied** by `color`'s
+    /// own alpha (see `premultiply_clear`'s own doc for why) — a caller
+    /// passing a theme's opaque surface color at `a: 0.0` gets a clear of
+    /// `(0,0,0,0)`, not `(theme_rgb, 0)`, which is what keeps every later
+    /// `wgpu::BlendState::ALPHA_BLENDING` draw into this clear from
+    /// bleeding a fraction of that theme color into otherwise-correct
+    /// translucent content (#558 vibrancy review round 2, Finding 1).
     pub fn set_clear_color(&mut self, color: crate::types::Color) {
-        let [r, g, b, _] = crate::types::Color { a: 1.0, ..color }.to_linear_rgba();
+        let [r, g, b, a] = color.to_linear_rgba();
+        let [r, g, b, a] = premultiply_clear(r, g, b, a, self.transparent);
         self.clear_color = wgpu::Color {
             r: r as f64,
             g: g as f64,
             b: b as f64,
-            a: 1.0,
+            a: a as f64,
         };
+    }
+
+    /// Whether this renderer's surface is *really* transparent — the
+    /// `effective_transparent` result [`Self::new`] actually settled
+    /// on, never the raw request a caller may have asked for (#558
+    /// vibrancy review round 10, Finding 1). Public, same as
+    /// [`Self::set_clear_color`]: a direct consumer of this type (not
+    /// just [`WgpuApp`](crate::app::WgpuApp)'s own windowed path) needs
+    /// this to decide its own clear color — including a
+    /// [`WgpuApp`](crate::app::WgpuApp) window itself, whose
+    /// `clear_color_for_theme` must agree with this renderer's own
+    /// fallback, not with whatever transparency it originally requested.
+    pub fn is_transparent(&self) -> bool {
+        self.transparent
     }
 
     /// The bind group a draw with `mask` active should bind at the #511
@@ -1289,6 +1378,9 @@ impl Renderer {
 
     /// Tessellate `scene` against the supplied text system, upload the
     /// resulting triangles, issue the UI draw call and present.
+    ///
+    /// Returns a rendering error if the primitive stream contains an
+    /// invalid offscreen layer span.
     pub fn render(
         &mut self,
         scene: &Scene,
@@ -1316,12 +1408,6 @@ impl Renderer {
         // sRGB encode. `self.clear_color` (not the fixed `clear_color()`
         // free function) — see that field's own doc comment (#549 review).
         let clear = self.clear_color;
-
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("mikui-wgpu UI Encoder"),
-            });
 
         // Derive the ordered command stream from `Scene::primitives` and build
         // each command's GPU resources up front so they outlive the pass. The
@@ -1378,7 +1464,8 @@ impl Renderer {
         #[cfg(feature = "slug")]
         let expanded_primitives = (self.slug_font_id.is_some()
             || self.slug_font_id_bold.is_some()
-            || self.slug_font_id_medium.is_some())
+            || self.slug_font_id_medium.is_some()
+            || crate::slug_text::has_positioned_slug_text(&scene.primitives))
         .then(|| {
             crate::slug_text::expand_slug_text(
                 &scene.primitives,
@@ -1397,6 +1484,11 @@ impl Renderer {
         #[cfg(not(feature = "slug"))]
         let primitives: &[crate::types::Primitive] = &scene.primitives;
 
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("mikui-wgpu UI Encoder"),
+            });
         let commands = build_render_commands(primitives, classify_primitive);
         let mut lane_draws: Vec<LaneDraw> = Vec::new();
 
@@ -1819,8 +1911,11 @@ impl Renderer {
                                 // raw.
                                 let rect =
                                     transform_layer_rect(marker.rect, transform_stack.last());
-                                lane_draws
-                                    .push(LaneDraw::PushLayer(rect, clip_stack.last().copied()));
+                                lane_draws.push(LaneDraw::PushLayer(
+                                    rect,
+                                    marker.opacity,
+                                    clip_stack.last().copied(),
+                                ));
                             }
                             crate::types::Primitive::PopLayer => {
                                 lane_draws.push(LaneDraw::PopLayer);
@@ -1952,8 +2047,9 @@ impl Renderer {
                         i += 1;
                         segment_start = i;
                     }
-                    LaneDraw::PushLayer(rect, clip) => {
+                    LaneDraw::PushLayer(rect, opacity, clip) => {
                         let rect = *rect;
+                        let opacity = *opacity;
                         let clip = *clip;
                         draw_segment(&mut encoder, &lane_draws[segment_start..i]);
                         // Find this `PushLayer`'s own matching `PopLayer`
@@ -2027,6 +2123,7 @@ impl Renderer {
                                 &self.intermediate_texture,
                                 draw_target,
                                 scissor,
+                                opacity,
                             );
                         }
                         i = children_end + 1;
@@ -2233,7 +2330,7 @@ fn draw_pass_segment(
             LaneDraw::Slug(prepared, _, mask_bind_group) => {
                 slug_adapter.draw_clipped(&mut pass, prepared, mask_bind_group);
             }
-            LaneDraw::Backdrop { .. } | LaneDraw::PushLayer(_, _) | LaneDraw::PopLayer => {}
+            LaneDraw::Backdrop { .. } | LaneDraw::PushLayer(_, _, _) | LaneDraw::PopLayer => {}
             LaneDraw::Image {
                 buffer,
                 bind_group,
@@ -2799,7 +2896,7 @@ fn cull_offscreen_layers_and_backdrops(
                 }
                 i += 1;
             }
-            LaneDraw::PushLayer(rect, clip) => {
+            LaneDraw::PushLayer(rect, _, clip) => {
                 // Same pairing search the dispatch loop's own `PushLayer`
                 // arm does — see that arm's own comment for why the very
                 // next `PopLayer` is always the match.
@@ -3200,6 +3297,141 @@ fn pick_sample_count(
     }
 }
 
+/// Alpha mode matching the premultiplied surface output of `present.wgsl`.
+/// Metal advertises `PostMultiplied` and uses it to set CAMetalLayer
+/// non-opaque. Core Animation still consumes premultiplied RGB. Other
+/// backends use wgpu's explicit `PreMultiplied` contract.
+#[cfg(not(target_arch = "wasm32"))]
+fn transparent_alpha_mode_for(backend: wgpu::Backend) -> wgpu::CompositeAlphaMode {
+    if backend == wgpu::Backend::Metal {
+        wgpu::CompositeAlphaMode::PostMultiplied
+    } else {
+        wgpu::CompositeAlphaMode::PreMultiplied
+    }
+}
+
+/// For transparent requests, prefer the backend's matching alpha mode,
+/// then Opaque. Fall back to the first advertised mode when necessary.
+#[cfg(not(target_arch = "wasm32"))]
+fn pick_alpha_mode(
+    alpha_modes: &[wgpu::CompositeAlphaMode],
+    transparent: bool,
+    backend: wgpu::Backend,
+) -> Option<wgpu::CompositeAlphaMode> {
+    let first = alpha_modes.first().copied();
+    if !transparent {
+        return first;
+    }
+    let preferred = transparent_alpha_mode_for(backend);
+    alpha_modes
+        .iter()
+        .copied()
+        .find(|mode| *mode == preferred)
+        .or_else(|| {
+            alpha_modes
+                .iter()
+                .copied()
+                .find(|mode| *mode == wgpu::CompositeAlphaMode::Opaque)
+        })
+        .or(first)
+}
+
+/// Whether a renderer is *really* transparent, after [`pick_alpha_mode`]'s
+/// own fallback — never just the raw `requested` flag (#558 vibrancy
+/// review round 10, Finding 1). `requested: true` only becomes real
+/// transparency if the surface actually ended up on *this specific
+/// backend's* real match for this renderer's premultiplied shader output
+/// ([`transparent_alpha_mode_for`] — `PostMultiplied` on Metal,
+/// `PreMultiplied` everywhere else), not merely *some* alpha-compositing
+/// mode in the abstract (#558 vibrancy review round 15, advisor-caught
+/// follow-up to Finding 1: `pick_alpha_mode`'s own degenerate fallback
+/// chain can still return `PostMultiplied` off Metal — e.g. a surface
+/// advertising only `[PostMultiplied]`, with neither this backend's real
+/// `PreMultiplied` nor even `Opaque` on offer — and an earlier version of
+/// this function accepted *either* mode on *any* backend, which would
+/// have told the caller that degenerate case achieved real transparency
+/// when picking `PostMultiplied` there instead double-multiplies alpha,
+/// exactly the bug Finding 1 itself reports). When the real mode doesn't
+/// match (the fallback above, or a plain `Opaque` fallback), the
+/// compositor either double-multiplies or ignores alpha entirely — so
+/// [`Renderer::set_clear_color`]'s own alpha-preserving premultiply must
+/// not run either, or a `(theme_rgb, 0.0)` clear color (intentionally
+/// see-through *through* a transparent surface) instead becomes a
+/// stored `(0, 0, 0, 0)` that a non-alpha-aware compositor paints as
+/// solid black. A pure function over the already-picked `alpha_mode` and
+/// `backend` (rather than re-deriving either) so it's unit-testable
+/// without a real GPU, mirroring [`pick_alpha_mode`]'s own shape.
+#[cfg(not(target_arch = "wasm32"))]
+fn effective_transparent(
+    requested: bool,
+    alpha_mode: wgpu::CompositeAlphaMode,
+    backend: wgpu::Backend,
+) -> bool {
+    requested && alpha_mode == transparent_alpha_mode_for(backend)
+}
+
+/// Picks this surface's `wgpu::TextureFormat` (#558 vibrancy review round
+/// 4). Pure over the advertised `formats` slice, mirroring
+/// [`pick_alpha_mode`]'s own shape so it's unit-testable without a real
+/// GPU.
+///
+/// `transparent = false` is the pre-existing behavior exactly: prefer an
+/// sRGB-*view* format (the GPU applies the linear → sRGB OETF
+/// automatically on write to such a view), falling back to `formats[0]`.
+///
+/// Transparent surfaces prefer a non-sRGB format so the shader can write
+/// premultiplied sRGB bytes directly. With an sRGB-only surface the shader
+/// compensates for the attachment's encode. Either preference falls back
+/// to the first advertised format.
+#[cfg(not(target_arch = "wasm32"))]
+fn pick_surface_format(
+    formats: &[wgpu::TextureFormat],
+    transparent: bool,
+) -> Option<wgpu::TextureFormat> {
+    let first = formats.first().copied();
+    if transparent {
+        formats.iter().copied().find(|f| !f.is_srgb()).or(first)
+    } else {
+        formats.iter().copied().find(|f| f.is_srgb()).or(first)
+    }
+}
+
+/// Premultiply a clear color's linear RGB by its own alpha when
+/// `transparent` (#558 vibrancy review round 2, Finding 1) — a pure
+/// function so [`Renderer::set_clear_color`]'s invariant is unit-testable
+/// without a real GPU.
+///
+/// Every lane that draws into the shared UI intermediate
+/// ([`build_ui_pipeline`] and friends) uses `wgpu::BlendState::
+/// ALPHA_BLENDING`, whose color component computes
+/// `out.rgb = src.rgb*src.a + dst.rgb*(1-src.a)` against whatever `dst`
+/// (the clear, the first time) already holds. If `dst.rgb` is nonzero
+/// while `dst.a` is `0.0` — e.g. a theme's opaque `surface` color with
+/// alpha forced to `0.0` for vibrancy — that leftover RGB leaks into
+/// every later draw proportional to `1 - src.a`: a 50%-opacity black
+/// rect over a light theme's clear would blend to mid-gray instead of
+/// black at 50% coverage. Forcing `dst.rgb` to `0.0` whenever `dst.a` is
+/// `0.0` (and, more generally, scaling by whatever alpha is given) keeps
+/// the destination a valid premultiplied-alpha representation from the
+/// very first clear — and, by induction, `ALPHA_BLENDING`'s own formula
+/// keeps it premultiplied through any number of further draws, which is
+/// the representation `present.wgsl` uses to produce premultiplied sRGB
+/// output. [`pick_alpha_mode`]'s two
+/// backend-dependent choices (`PreMultiplied` off Metal, `PostMultiplied`
+/// on it) match that output.
+///
+/// The opaque case (`transparent: false`) forces alpha to `1.0` exactly
+/// as `set_clear_color` always has — premultiplying by `1.0` is a no-op,
+/// so this never changes existing (non-vibrancy) rendering.
+#[cfg(not(target_arch = "wasm32"))]
+fn premultiply_clear(r: f32, g: f32, b: f32, a: f32, transparent: bool) -> [f32; 4] {
+    if transparent {
+        [r * a, g * a, b * a, a]
+    } else {
+        [r, g, b, 1.0]
+    }
+}
+
 /// Build the UI triangle pipeline against `format`, drawing through
 /// `fragment_entry_point` — `"fs_ui_triangles"` (pass-through linear) for the
 /// standalone path's linear intermediate, or
@@ -3586,23 +3818,22 @@ fn create_present_sampler(device: &wgpu::Device) -> wgpu::Sampler {
     })
 }
 
-/// The present pass encode flag as a 16-byte uniform (`encode_srgb: u32` +
-/// three `u32` pad fields, matching `present.wgsl`'s `PresentFlags`). `1` when
-/// the surface is a plain UNORM format and the shader must apply the sRGB
-/// OETF; `0` when the surface is sRGB and encodes on write. Split out from
-/// [`create_present_flags_buffer`] so `present_flags_uniform_size_matches_wgsl_layout`
-/// can check its byte length without a `wgpu::Device`.
+/// Packs present.wgsl's 16-byte uniform. The first flag selects shader-side
+/// sRGB encoding. The second enables alpha-aware encoding on sRGB attachments.
 #[cfg(not(target_arch = "wasm32"))]
-fn present_flags_bytes(surface_is_srgb: bool) -> [u32; 4] {
-    let encode_srgb: u32 = if surface_is_srgb { 0 } else { 1 };
-    [encode_srgb, 0, 0, 0]
+fn present_flags_bytes(surface_is_srgb: bool, transparent: bool) -> [u32; 4] {
+    [u32::from(!surface_is_srgb), u32::from(transparent), 0, 0]
 }
 
 /// Fixed for the surface's lifetime. See [`present_flags_bytes`] for the
 /// uniform's layout contract.
 #[cfg(not(target_arch = "wasm32"))]
-fn create_present_flags_buffer(device: &wgpu::Device, surface_is_srgb: bool) -> wgpu::Buffer {
-    let data = present_flags_bytes(surface_is_srgb);
+fn create_present_flags_buffer(
+    device: &wgpu::Device,
+    surface_is_srgb: bool,
+    transparent: bool,
+) -> wgpu::Buffer {
+    let data = present_flags_bytes(surface_is_srgb, transparent);
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("mikui-wgpu Present Flags"),
         contents: bytemuck::cast_slice(&data),
@@ -3904,6 +4135,63 @@ fn render_input_counts(
 mod tests {
     use super::*;
     use mikui_text::BitmapTextSystem;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn layer_validation_rejects_both_backdrops_after_same_length_edits() {
+        use crate::types::{Color, Point, Primitive, Quad, Shadow, Size};
+
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        let corner_radii = CornerRadii::all(2.0);
+        let backdrop = Backdrop {
+            rect,
+            corner_radii,
+            blur_radius: 8.0,
+            tint: Color::TRANSPARENT,
+        };
+        let shadow = Shadow {
+            rect,
+            corner_radii,
+            blur_radius: 4.0,
+            spread: 0.0,
+            color: Color::rgb(0.0, 0.0, 0.0),
+            offset_x: 0.0,
+            offset_y: 1.0,
+        };
+        let quad = Quad {
+            rect,
+            fill: Color::rgb(1.0, 1.0, 1.0),
+            corner_radii,
+            stroke: None,
+        };
+
+        for primitive in [
+            Primitive::Backdrop(backdrop),
+            Primitive::BackdropWithShadow { backdrop, shadow },
+        ] {
+            let mut scene = Scene::new(Size::new(100.0, 100.0));
+            scene.quad(quad);
+            scene.push_layer(rect);
+            scene.pop_layer();
+            scene.push(primitive.clone()); // Cache the closed span.
+            validate_layer_primitives(&scene.primitives).unwrap();
+            scene.primitives.truncate(3);
+
+            // Rewrite the scanned prefix in place, keeping its length.
+            scene.primitives.swap(0, 1);
+            scene.primitives[2] = Primitive::Quad(quad);
+            scene.push(primitive);
+            // Balance the markers so only the backdrop's placement is invalid.
+            scene.primitives.push(Primitive::PopLayer);
+
+            let error = validate_layer_primitives(&scene.primitives).unwrap_err();
+            assert!(matches!(
+                error,
+                MikuiError::Rendering(message)
+                    if message.contains("scene primitive 3") && message.contains("open PushLayer")
+            ));
+        }
+    }
 
     #[cfg(feature = "slug")]
     #[test]
@@ -4458,7 +4746,7 @@ mod tests {
     fn pass_segments_skip_lane_boundaries() {
         let rect = Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(10.0, 10.0));
         assert!(test_backdrop_lane(None).draw_clip().is_none());
-        assert!(LaneDraw::PushLayer(rect, None).draw_clip().is_none());
+        assert!(LaneDraw::PushLayer(rect, 0.5, None).draw_clip().is_none());
         assert!(LaneDraw::PopLayer.draw_clip().is_none());
     }
 
@@ -4473,7 +4761,7 @@ mod tests {
             crate::Size::new(50.0, 50.0),
         );
         let lane_draws = vec![
-            LaneDraw::PushLayer(offscreen_rect, None),
+            LaneDraw::PushLayer(offscreen_rect, 0.5, None),
             test_backdrop_lane(None),
             LaneDraw::PopLayer,
         ];
@@ -4488,7 +4776,7 @@ mod tests {
     fn cull_offscreen_layers_and_backdrops_keeps_an_onscreen_push_layer_span_untouched() {
         let onscreen_rect = Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(20.0, 20.0));
         let lane_draws = vec![
-            LaneDraw::PushLayer(onscreen_rect, None),
+            LaneDraw::PushLayer(onscreen_rect, 0.5, None),
             test_backdrop_lane(None),
             LaneDraw::PopLayer,
         ];
@@ -4524,10 +4812,10 @@ mod tests {
         );
         let onscreen_rect = Rect::new(crate::Point::new(5.0, 5.0), crate::Size::new(10.0, 10.0));
         let lane_draws = vec![
-            test_backdrop_lane(None),                  // kept (clip None → full target)
-            LaneDraw::PushLayer(offscreen_rect, None), // dropped
+            test_backdrop_lane(None), // kept (clip None → full target)
+            LaneDraw::PushLayer(offscreen_rect, 0.5, None), // dropped
             LaneDraw::PopLayer,
-            LaneDraw::PushLayer(onscreen_rect, None), // kept
+            LaneDraw::PushLayer(onscreen_rect, 0.5, None), // kept
             LaneDraw::PopLayer,
             test_backdrop_lane(Some(PhysEdges::EMPTY)), // dropped
         ];
@@ -4538,7 +4826,7 @@ mod tests {
             "exactly the two kept markers + one kept Backdrop"
         );
         assert!(matches!(culled[0], LaneDraw::Backdrop { clip: None, .. }));
-        assert!(matches!(culled[1], LaneDraw::PushLayer(_, None)));
+        assert!(matches!(culled[1], LaneDraw::PushLayer(_, _, None)));
         assert!(matches!(culled[2], LaneDraw::PopLayer));
     }
 
@@ -4802,7 +5090,10 @@ mod tests {
             crate::types::Size::new(10.0, 10.0),
         );
         let primitives = vec![
-            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker { rect }),
+            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker {
+                rect,
+                opacity: 0.5,
+            }),
             crate::types::Primitive::Quad(crate::Quad {
                 rect,
                 fill: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
@@ -4845,8 +5136,14 @@ mod tests {
             crate::types::Size::new(10.0, 10.0),
         );
         let primitives = vec![
-            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker { rect }),
-            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker { rect }),
+            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker {
+                rect,
+                opacity: 0.5,
+            }),
+            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker {
+                rect,
+                opacity: 0.5,
+            }),
             crate::types::Primitive::Quad(crate::Quad {
                 rect,
                 fill: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
@@ -4893,7 +5190,7 @@ mod tests {
         ] {
             assert!(validate_layer_primitives(std::slice::from_ref(&primitive)).is_ok());
             let err = validate_layer_primitives(&[
-                Primitive::PushLayer(DisabledLayerMarker { rect }),
+                Primitive::PushLayer(DisabledLayerMarker { rect, opacity: 0.5 }),
                 primitive,
                 Primitive::PopLayer,
             ])
@@ -4915,7 +5212,7 @@ mod tests {
             crate::types::Size::new(10.0, 10.0),
         );
         let primitives = vec![crate::types::Primitive::PushLayer(
-            crate::types::DisabledLayerMarker { rect },
+            crate::types::DisabledLayerMarker { rect, opacity: 0.5 },
         )];
         assert!(validate_layer_primitives(&primitives).is_err());
     }
@@ -5433,7 +5730,7 @@ mod tests {
             .expect("present.wgsl's types must have a valid host-shareable layout");
         let wgsl_size = layouter[flags_handle].size as usize;
 
-        let cpu_size = std::mem::size_of_val(&present_flags_bytes(true));
+        let cpu_size = std::mem::size_of_val(&present_flags_bytes(true, false));
 
         assert_eq!(
             cpu_size, wgsl_size,

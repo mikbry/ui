@@ -183,6 +183,8 @@ pub struct DisabledLayerMarker {
     /// away by the composite step even though it drew into the scratch
     /// layer fine.
     pub rect: Rect,
+    /// Group opacity applied to the composited layer.
+    pub opacity: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -257,6 +259,12 @@ pub enum Primitive {
     Shadow(Shadow),
     Quad(Quad),
     Text(Text),
+    /// A measured inline run with glyph positions relative to its text box.
+    PositionedText {
+        run: std::sync::Arc<mikui_text::LayoutRun>,
+        origin: Point,
+        color: Color,
+    },
     Icon(Icon),
     /// GPU-texture or decoded-bytes image content (#196), drawn through its
     /// own textured-quad pipeline — see `render::build_image_pipeline` and
@@ -599,10 +607,8 @@ pub struct PlacedVectorPath {
     pub scale_px_per_unit: f32,
 }
 
-/// Generic motion primitive emitted by atoms like `dot`. The renderer
-/// interprets the kind into per-frame animation behaviour (alpha pulse,
-/// rotation, …); the static [`Primitive`] list keeps a stationary
-/// representation so headless / golden-image tests stay stable.
+/// Dot motion metadata for hosts that implement playback. Built-in renderers
+/// draw the stationary representation in the [`Primitive`] list.
 ///
 /// `None` is the resting value — atoms only push an instance into
 /// [`Scene::animations`] when the kind is non-`None`.
@@ -616,8 +622,7 @@ pub enum DotAnimation {
     Spin,
 }
 
-/// One active animation in a [`Scene`]. The renderer keys per-frame motion
-/// off `kind`, anchored at `center` with `radius` for amplitude.
+/// Dot motion metadata with its kind, center, and radius.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DotAnimationInstance {
     pub center: Point,
@@ -629,6 +634,7 @@ pub struct DotAnimationInstance {
 pub struct Scene {
     pub viewport: Size,
     pub primitives: Vec<Primitive>,
+    /// Dot motion metadata for custom playback.
     pub animations: Vec<DotAnimationInstance>,
 }
 
@@ -1307,6 +1313,9 @@ impl Color {
     /// `t` just extrapolates, matching every other unclamped `f32` input
     /// this crate's geometry/color types accept.
     pub fn lerp(self, other: Color, t: f32) -> Color {
+        if t == 1.0 {
+            return other;
+        }
         Self {
             r: self.r + (other.r - self.r) * t,
             g: self.g + (other.g - self.g) * t,
@@ -1365,7 +1374,12 @@ impl Scene {
     /// Open an offscreen-layer-compositing scope (#533): see
     /// [`Primitive::PushLayer`]/[`DisabledLayerMarker`].
     pub fn push_layer(&mut self, rect: Rect) {
-        self.push(Primitive::PushLayer(DisabledLayerMarker { rect }));
+        self.push_layer_with_opacity(rect, crate::components::DISABLED_CSS_ALPHA_FACTOR);
+    }
+
+    /// Open a layer using an explicit group opacity in the range `0.0..=1.0`.
+    pub fn push_layer_with_opacity(&mut self, rect: Rect, opacity: f32) {
+        self.push(Primitive::PushLayer(DisabledLayerMarker { rect, opacity }));
     }
 
     /// Close the most recently opened [`Scene::push_layer`] scope.
@@ -1414,9 +1428,7 @@ impl Scene {
         self.push(Primitive::VectorPath(path));
     }
 
-    /// Record a non-`None` animation. Atoms emit at most one instance per
-    /// call; `DotAnimation::None` is a no-op so callers can pass the value
-    /// straight through without an outer match.
+    /// Record a non-`None` dot animation as metadata for custom hosts.
     pub fn animate(&mut self, instance: DotAnimationInstance) {
         if matches!(instance.kind, DotAnimation::None) {
             return;
