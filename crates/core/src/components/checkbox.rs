@@ -20,12 +20,14 @@ use crate::headless::Checkbox as HeadlessCheckbox;
 /// [`super::Label`] rather than carrying its own inline label text, so
 /// this builder has no `.label(...)` — matching shadcn's own `Checkbox`
 /// (no built-in label prop) rather than `Toggle`'s console-driven
-/// exception.
+/// exception. [`Checkbox::id`] is how the two actually get linked — see
+/// that method's and [`super::Label::for_id`]'s own doc.
 pub struct Checkbox {
     checked: bool,
     indeterminate: bool,
     disabled: bool,
     class: String,
+    html_id: Option<String>,
     on_change: Option<Rc<dyn Fn(bool)>>,
 }
 
@@ -36,6 +38,7 @@ impl Checkbox {
             indeterminate: false,
             disabled: false,
             class: String::new(),
+            html_id: None,
             on_change: None,
         }
     }
@@ -61,6 +64,21 @@ impl Checkbox {
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
+        self
+    }
+
+    /// Sets a DOM `id` on the web backend's own rendered `<input
+    /// type="checkbox">` (#581 review round 9) — pair it with a sibling
+    /// [`super::Label::for_id`] carrying the same token, so the browser
+    /// renders a real, native `<label for="...">`/`<input id="...">`
+    /// association: a click on the caption toggles the checkbox, and a
+    /// screen reader announces the label text as the checkbox's
+    /// accessible name, exactly the way plain HTML already works. A
+    /// no-op on native/canvas — see this struct's and
+    /// [`super::Label`]'s own doc for why neither has an accessible-name
+    /// story to wire this into yet.
+    pub fn id(mut self, id: impl Into<String>) -> Self {
+        self.html_id = Some(id.into());
         self
     }
 
@@ -95,6 +113,7 @@ impl LowerToTree for Checkbox {
         let checked = self.checked;
         let indeterminate = self.indeterminate;
         let disabled = self.disabled;
+        let html_id = self.html_id.take();
         let on_change = self.on_change.take();
 
         let on_check_action: Option<ActionId> = on_change.as_ref().map(|handler| {
@@ -115,6 +134,7 @@ impl LowerToTree for Checkbox {
             "checked": checked,
             "indeterminate": indeterminate,
             "disabled": disabled,
+            "id": html_id,
             "on_check_action": on_check_action,
             "on_uncheck_action": on_uncheck_action,
         });
@@ -293,6 +313,28 @@ mod tests {
         assert_eq!(
             props_of(app.tree(), id)["checked"],
             serde_json::json!(false)
+        );
+    }
+
+    /// #581 review round 9: `id` must reach the lowered `"checkbox"`
+    /// node's own props unchanged, and survive an `activate` round-trip
+    /// the same way the existing `x`/`width` props already do
+    /// ([`activate_preserves_props_it_does_not_own`]).
+    #[test]
+    fn checkbox_id_reaches_the_lowered_node_and_survives_activate() {
+        let mut app = Mikui::new().child(Checkbox::new().checked(false).id("email-alerts"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+        assert_eq!(
+            props_of(app.tree(), id)["id"],
+            serde_json::json!("email-alerts")
+        );
+
+        activate(app.tree_mut(), id);
+        assert_eq!(
+            props_of(app.tree(), id)["id"],
+            serde_json::json!("email-alerts"),
+            "activate must not drop the id prop it doesn't own"
         );
     }
 

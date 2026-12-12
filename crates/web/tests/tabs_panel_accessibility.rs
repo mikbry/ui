@@ -349,6 +349,115 @@ fn a_panel_whose_only_button_sits_inside_a_hidden_view_still_gets_tabindex_zero(
     );
 }
 
+/// #581 review round 9: "Put visible text in the active panel and its
+/// only button inside `View::new().class("hidden flex-col")`. The
+/// bundled stylesheet hides the button's ancestor, but
+/// `panel_has_focusable_content` only checks for the `hidden` HTML
+/// attribute." Same shape as round 8's
+/// [`mount_tabs_tree_with_a_hidden_button_in_one_panel`], but with a
+/// *compound* class (`"hidden flex-col"`) -- before this round's fix,
+/// `render_node`'s own `NodeKind::View` arm only ever set the real
+/// `hidden` attribute for a class string that was *exactly* `"hidden"`,
+/// so a compound class matched the bundled stylesheet's `.hidden` CSS
+/// rule (token membership) but never got the attribute at all. No
+/// `DEFAULT_COMPONENT_CSS` injection needed here, same as
+/// [`mount_tabs_tree`] -- this fix is attribute-based, not CSS-based.
+fn mount_tabs_tree_with_a_compound_class_hidden_button_in_one_panel() -> (
+    Vec<web_sys::HtmlButtonElement>,
+    Vec<web_sys::HtmlDivElement>,
+) {
+    let core = CoreMikui::new().child(
+        Tabs::new()
+            .tab(
+                "D",
+                View::new().child(Text::new("visible text")).child(
+                    View::new()
+                        .class("hidden flex-col")
+                        .child(Button::new("click me")),
+                ),
+            )
+            .tab("A", View::new().child(Text::new("a"))),
+    );
+    let (tree, _unused_registry) = core.into_parts();
+    let tree_rc = Rc::new(RefCell::new(tree));
+
+    let doc = document();
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    doc.body()
+        .expect("document body")
+        .append_child(&wrapper)
+        .expect("append wrapper");
+
+    let triggers: Vec<web_sys::HtmlButtonElement> = (1..=2)
+        .map(|i| {
+            wrapper
+                .query_selector(&format!(".tabs-list > button:nth-child({i})"))
+                .expect("query_selector")
+                .expect("a trigger button")
+                .dyn_into::<web_sys::HtmlButtonElement>()
+                .expect("trigger is an HtmlButtonElement")
+        })
+        .collect();
+    let bar = wrapper
+        .query_selector(".tabs-list")
+        .expect("query_selector")
+        .expect("a tabs-list bar");
+    let tabs_wrapper = bar.parent_element().expect("the tabs-internal wrapper");
+    let panel_nodes = tabs_wrapper.children();
+    let panels: Vec<web_sys::HtmlDivElement> = (1..panel_nodes.length())
+        .map(|i| {
+            panel_nodes
+                .item(i)
+                .expect("a panel div")
+                .dyn_into::<web_sys::HtmlDivElement>()
+                .expect("panel is an HtmlDivElement")
+        })
+        .collect();
+    assert_eq!(triggers.len(), 2, "fixture precondition: two triggers");
+    assert_eq!(panels.len(), 2, "fixture precondition: two panels");
+    (triggers, panels)
+}
+
+#[wasm_bindgen_test]
+fn a_panel_whose_only_button_sits_inside_a_compound_class_hidden_view_still_gets_tabindex_zero() {
+    let (_triggers, panels) = mount_tabs_tree_with_a_compound_class_hidden_button_in_one_panel();
+
+    let button_in_d = panels[0]
+        .query_selector("button")
+        .expect("query_selector")
+        .expect("D's button must still exist in the DOM, just inside a hidden ancestor");
+    let button_parent = button_in_d
+        .parent_element()
+        .expect("button's immediate parent View");
+    assert_eq!(
+        button_parent.class_name(),
+        "hidden flex-col",
+        "fixture precondition: the button's parent View keeps its full, compound class"
+    );
+    assert!(
+        button_parent.has_attribute("hidden"),
+        "the compound \"hidden flex-col\" class must still set the real hidden \
+         attribute -- \"hidden\" is one of its class tokens, matching the bundled \
+         stylesheet's own `.hidden` CSS selector's token-membership semantics, not \
+         just a class string that happens to equal \"hidden\" exactly"
+    );
+    assert!(
+        !panels[0].has_attribute("hidden"),
+        "fixture precondition: D is selected -- the panel itself must not be hidden"
+    );
+
+    assert_eq!(
+        panels[0].get_attribute("tabindex"),
+        Some("0".to_string()),
+        "D's only button is unreachable (hidden via a compound class), so the panel \
+         must still become its own Tab stop"
+    );
+}
+
 /// #581 review round 7: "DOM Tabs generate duplicate IDs when two
 /// independently mounted apps allocate the same tab node ID. The second
 /// app's aria-controls and aria-labelledby can then resolve to elements

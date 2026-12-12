@@ -923,3 +923,73 @@ fn unhinted_custom_nodes_pre_existing_aria_disabled_and_aria_label_stay_untouche
         "an unhinted Custom node's own aria-labelledby must not be touched"
     );
 }
+
+/// #581 review round 9: "A sibling `Label::new("Email alerts")` renders
+/// as a `<label>` with no `for` target, while the checkbox has no
+/// accessible name. Clicking the caption does nothing, and a screen
+/// reader has no name to announce for the checkbox." `Label::for_id`
+/// paired with `Checkbox::id` must produce a real, native
+/// `<label for="...">`/`<input id="...">` association.
+#[wasm_bindgen_test]
+fn label_for_id_and_checkbox_id_produce_a_real_label_for_association() {
+    use mikui_core::components::{Checkbox, Label, View};
+
+    let core = CoreMikui::new().child(
+        View::new()
+            .child(Label::new("Email alerts").for_id("email-alerts"))
+            .child(Checkbox::new().id("email-alerts")),
+    );
+    let wrapper = render(core);
+
+    let label = wrapper
+        .query_selector("label")
+        .expect("query_selector")
+        .expect("a label element");
+    let checkbox = wrapper
+        .query_selector("input[type=\"checkbox\"]")
+        .expect("query_selector")
+        .expect("a checkbox input element");
+
+    assert_eq!(checkbox.id(), "email-alerts");
+    assert_eq!(
+        label.get_attribute("for"),
+        Some("email-alerts".to_string()),
+        "the label's `for` must match the checkbox's own `id` exactly"
+    );
+}
+
+/// #581 review round 9 adversarial self-review: a `Label` with no
+/// `for_id` (every existing caller, before this round) must render
+/// exactly as before — no stray `for` attribute appears just because
+/// the field now exists on `TextProps`.
+#[wasm_bindgen_test]
+fn label_with_no_for_id_gets_no_for_attribute() {
+    use mikui_core::components::Label;
+
+    let core = CoreMikui::new().child(Label::new("Plain caption"));
+    let wrapper = render(core);
+
+    let label = wrapper
+        .query_selector("label")
+        .expect("query_selector")
+        .expect("a label element");
+    assert_eq!(label.get_attribute("for"), None);
+}
+
+/// #581 review round 9 adversarial self-review: a `Checkbox` with no
+/// `.id(...)` (every existing caller, before this round) must render
+/// exactly as before — no stray `id` attribute appears just because the
+/// prop now exists.
+#[wasm_bindgen_test]
+fn checkbox_with_no_id_gets_no_id_attribute() {
+    use mikui_core::components::Checkbox;
+
+    let core = CoreMikui::new().child(Checkbox::new());
+    let wrapper = render(core);
+
+    let checkbox = wrapper
+        .query_selector("input[type=\"checkbox\"]")
+        .expect("query_selector")
+        .expect("a checkbox input element");
+    assert_eq!(checkbox.get_attribute("id"), None);
+}

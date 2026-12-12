@@ -229,7 +229,22 @@ fn render_node(
             // and the Tab order on its own. Mirrored on every later
             // selection change by `apply_tabs_selection`'s own matching
             // `set_attribute`/`remove_attribute` pair.
-            if node.class.raw() == "hidden" {
+            //
+            // #581 review round 9: "The bundled stylesheet hides the
+            // button's ancestor [classed `\"hidden flex-col\"`], but
+            // `panel_has_focusable_content` only checks for the
+            // `hidden` HTML attribute." The bundled stylesheet's own
+            // `:where(.hidden) { display: none }` rule matches *any*
+            // element carrying `\"hidden\"` among its space-separated
+            // class tokens, compound or not — this used to compare the
+            // whole class string for exact equality, so a real-world
+            // compound class like `\"hidden flex-col\"` (hidden *and*
+            // laid out as a flex column once visible again) got the
+            // CSS hiding but never the real attribute, leaving
+            // `candidate_is_reachable`'s attribute-only check with
+            // nothing to see. [`class_has_token`] now matches by token
+            // membership, the same way the CSS selector itself does.
+            if class_has_token(node.class.raw(), "hidden") {
                 el.set_attribute("hidden", "")?;
             }
             for child_id in &node.children {
@@ -251,9 +266,11 @@ fn render_node(
             // pre-existing gap this issue doesn't otherwise touch: no
             // other variant maps to a distinct element or class here).
             // `TextVariant::Label` maps to a real `<label>` so the
-            // element carries correct semantics on its own — see
-            // `mikui_core::components::Label`'s own doc for why there is
-            // no `for`/`id` association wired through yet.
+            // element carries correct semantics on its own. `for_id`
+            // (#581 review round 9) sets the matching real `for`
+            // attribute — see `mikui_core::components::Label::for_id`'s
+            // own doc for the full rationale and why this is the one
+            // backend it reaches.
             let tag = if t.variant == TextVariant::Label {
                 "label"
             } else {
@@ -262,6 +279,9 @@ fn render_node(
             let el = document.create_element(tag)?;
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
+            }
+            if let Some(for_id) = &t.for_id {
+                el.set_attribute("for", for_id)?;
             }
             el.set_text_content(Some(&t.content));
             // Children of a Text node are unusual but the schema permits
@@ -1110,6 +1130,14 @@ fn render_checkbox(
     input.set_checked(checked);
     input.set_indeterminate(indeterminate);
     input.set_disabled(disabled);
+    // #581 review round 9: pairs with a sibling `Label::for_id` carrying
+    // the same token — see `mikui_core::components::Checkbox::id`'s own
+    // doc. A real native `<label for>`/`<input id>` association, not
+    // ARIA: the browser drives both click-to-toggle and the accessible
+    // name from this alone.
+    if let Some(html_id) = props.get("id").and_then(|v| v.as_str()) {
+        input.set_id(html_id);
+    }
 
     if !disabled {
         let owner = Rc::clone(owner);
@@ -1876,13 +1904,26 @@ fn wire_tabs_panel_aria(wrapper: &Element) {
 /// `tabindex` decision, unlike the `hidden` attribute itself, is never
 /// revisited after mount — see `apply_tabs_selection`'s own doc).
 ///
-/// Scoped to the `hidden` *attribute* specifically, not a full
-/// `getComputedStyle` walk for CSS-only hiding (e.g. an opt-in-
-/// stylesheet-only `"hidden sm:block"` responsive class, round 6's own
-/// class != `"hidden"`-only fix never touches): that's the same,
-/// already-documented opt-in-stylesheet boundary every other check in
-/// this file accepts, not a new gap this fix is responsible for
-/// closing.
+/// Review round 9: "Put visible text in the active panel and its only
+/// button inside `View::new().class("hidden flex-col")`. The bundled
+/// stylesheet hides the button's ancestor, but
+/// `panel_has_focusable_content` only checks for the `hidden` HTML
+/// attribute." That attribute itself used to only ever get set for a
+/// class string that was *exactly* `"hidden"` (`render_node`'s own
+/// `NodeKind::View` arm) — a compound class like `"hidden flex-col"`
+/// matches the bundled stylesheet's `:where(.hidden) { display: none }`
+/// rule (CSS class selectors match by *token membership*, not exact
+/// string equality) but never got the real attribute at all, leaving
+/// nothing for [`candidate_is_reachable`] to see. Fixed at the root —
+/// `render_node` now sets the attribute whenever `"hidden"` is *any*
+/// one of the class's whitespace-separated tokens ([`class_has_token`]),
+/// matching the CSS selector's own semantics — rather than trying to
+/// read the resolved `getComputedStyle` here: this whole subtree is
+/// still detached from the live document at the point this runs (every
+/// `render_node`/`render_tree` call builds bottom-up before the
+/// caller ever attaches the result), so a computed style read here
+/// would not reliably see any author CSS rule matched against it
+/// regardless of whether the attribute fix existed.
 fn panel_has_focusable_content(panel: &Element) -> bool {
     let Ok(matches) = panel.query_selector_all(
         "a[href], button:not([disabled]), input:not([disabled]), \
@@ -1922,6 +1963,16 @@ fn candidate_is_reachable(candidate: &Element, boundary: &Element) -> bool {
         };
         current = parent;
     }
+}
+
+/// Whether `token` is one of `class`'s whitespace-separated tokens —
+/// the same membership test a CSS class selector (`.hidden`) itself
+/// uses, unlike a plain string-equality check against the whole class
+/// attribute (round 9 review: `render_node`'s own `NodeKind::View`
+/// arm used to compare the whole string, missing a compound class like
+/// `"hidden flex-col"` entirely).
+fn class_has_token(class: &str, token: &str) -> bool {
+    class.split_whitespace().any(|t| t == token)
 }
 
 /// What a `Tabs` trigger's `onclick`/`onkeydown` handler asks

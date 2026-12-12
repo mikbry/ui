@@ -327,10 +327,20 @@ pub struct ImageProps {
 
 /// Payload for a `Text` node: the string to render plus the semantic
 /// [`TextVariant`] that drives the renderer's typographic scale.
+///
+/// `for_id` (#581 review round 9) is the caller-chosen token
+/// [`crate::NodeKind::Custom`]'s own `"id"` prop convention mirrors — see
+/// `mikui_core::components::Label::for_id`'s own doc for the full
+/// rationale. `#[serde(default)]` so a tree serialized before this field
+/// existed still deserializes (every other node kind with an
+/// optional field added after its own first release follows the same
+/// convention, e.g. [`ButtonProps::disabled`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextProps {
     pub content: String,
     pub variant: TextVariant,
+    #[serde(default)]
+    pub for_id: Option<String>,
 }
 
 /// Payload for a `Button` node: the visible `label`, its visual
@@ -687,9 +697,27 @@ impl AppTree {
         variant: TextVariant,
         class: StyleClass,
     ) -> NodeId {
+        self.push_text_with_for_id_unchecked(parent, content, variant, class, None)
+    }
+
+    /// `push_text_unchecked` variant that also sets [`TextProps::for_id`]
+    /// (#581 review round 9) — a separate function rather than growing
+    /// `push_text_unchecked`'s own parameter list, mirroring
+    /// [`AppTree::push_button`]/[`AppTree::push_button_with_disabled`]'s
+    /// own precedent for adding an optional axis after the fact without
+    /// breaking every existing caller.
+    pub fn push_text_with_for_id_unchecked(
+        &mut self,
+        parent: NodeId,
+        content: impl Into<String>,
+        variant: TextVariant,
+        class: StyleClass,
+        for_id: Option<String>,
+    ) -> NodeId {
         let kind = NodeKind::Text(TextProps {
             content: content.into(),
             variant,
+            for_id,
         });
         self.alloc_and_attach(parent, kind, class)
     }

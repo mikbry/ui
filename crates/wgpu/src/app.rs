@@ -3104,7 +3104,7 @@ impl WgpuApp {
         if areas.is_empty() {
             return false;
         }
-        let Some(mut target_rect) = self
+        let Some(target_rect) = self
             .layouts
             .iter()
             .find(|l| l.node == target)
@@ -3112,8 +3112,23 @@ impl WgpuApp {
         else {
             return false;
         };
+        self.scroll_rect_into_view(&areas, target_rect)
+    }
+
+    /// The shared scroll-adjustment loop [`WgpuApp::scroll_into_view`] and
+    /// [`WgpuApp::scroll_select_highlight_into_view`] both drive, factored
+    /// out so the latter can scroll toward a sub-rect it computes itself
+    /// (an open `Select`'s *highlighted option row*, not the whole
+    /// control's own `self.layouts` entry) using the exact same ancestor-
+    /// `ScrollArea`-adjustment semantics `scroll_into_view` already had.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn scroll_rect_into_view(
+        &mut self,
+        areas: &[(NodeId, crate::types::Rect)],
+        mut target_rect: crate::types::Rect,
+    ) -> bool {
         let mut changed = false;
-        for (scroll_id, outer_rect) in areas {
+        for &(scroll_id, outer_rect) in areas {
             // #513 review round 8: `outer_rect` (from `self.scroll_areas`)
             // is the box's own border box — `target_rect` (from
             // `self.layouts`) is a *descendant*'s rect, laid out relative
@@ -3164,6 +3179,77 @@ impl WgpuApp {
             changed = true;
         }
         changed
+    }
+
+    /// Scroll every ancestor `ScrollArea` of `select_id` just far enough
+    /// that its *currently highlighted option row* — not the whole
+    /// trigger-plus-list box [`WgpuApp::scroll_into_view`] would use —
+    /// lands fully inside each one's viewport (#581 review round 9):
+    /// "the Select highlight can move outside its scroll viewport…
+    /// Arrow/Down-Up moving the highlight and redraw[ing] without
+    /// scrolling it into view[,] can [let] Enter commit an option the
+    /// user cannot see." `select`'s in-flow expansion
+    /// ([`crate::bridge::builtins::SelectRenderer`]'s own doc) means the
+    /// whole open box can fit a `ScrollArea`'s viewport while the
+    /// highlighted row still doesn't — e.g. a tall list scrolled so only
+    /// its top rows show, with the highlight several `ArrowDown`s past
+    /// them. Computes the row's own rect from `select_id`'s own
+    /// `self.layouts` entry (the box's `(x, y)` origin) plus
+    /// [`crate::components::SELECT_TRIGGER_HEIGHT_PX`] and
+    /// `highlighted * `[`crate::components::SELECT_OPTION_ROW_HEIGHT_PX`]
+    /// — the exact same arithmetic
+    /// [`crate::bridge::builtins::SelectRenderer::render`] itself uses to
+    /// position each row — rather than reading a `NodeLayout` of its
+    /// own, since an option row is painted, not a separate tree node. A
+    /// no-op (returns `false`) for a closed or non-`"select"` node, or
+    /// one with no `ScrollArea` ancestor.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn scroll_select_highlight_into_view(&mut self, select_id: NodeId) -> bool {
+        let areas = self.ancestor_scroll_areas(select_id);
+        if areas.is_empty() {
+            return false;
+        }
+        let Some(select_rect) = self
+            .layouts
+            .iter()
+            .find(|l| l.node == select_id)
+            .map(|l| l.rect)
+        else {
+            return false;
+        };
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let highlighted = {
+            let core_ref = core.borrow();
+            match core_ref.tree().get(select_id).map(|node| &node.kind) {
+                Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
+                    let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+                    if !open {
+                        return false;
+                    }
+                    let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0);
+                    props
+                        .get("highlighted")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(selected)
+                }
+                _ => return false,
+            }
+        };
+        let option_rect = crate::types::Rect::new(
+            crate::types::Point::new(
+                select_rect.origin.x,
+                select_rect.origin.y
+                    + crate::components::SELECT_TRIGGER_HEIGHT_PX
+                    + highlighted as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
+            ),
+            Size::new(
+                select_rect.size.width,
+                crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
+            ),
+        );
+        self.scroll_rect_into_view(&areas, option_rect)
     }
 
     /// Decide and apply a mouse click's consequence for
@@ -3504,6 +3590,23 @@ impl WgpuApp {
         };
         if let Some(action_id) = action_id {
             self.fire_action_id(action_id);
+        }
+        // #581 review round 9: an ArrowDown/ArrowUp that just opened the
+        // select or moved its highlight can leave the highlighted row
+        // outside an enclosing `ScrollArea`'s own viewport even though
+        // the rest of the open list is visible — see
+        // `WgpuApp::scroll_select_highlight_into_view`'s own doc. Its
+        // own return value is folded into this method's unconditional
+        // `true` below regardless (every other branch already always
+        // redraws once a key is recognized, per this method's own doc),
+        // so nothing is lost by not threading it through separately.
+        if type_name == "select"
+            && matches!(
+                physical_key,
+                PhysicalKey::Code(KeyCode::ArrowDown | KeyCode::ArrowUp)
+            )
+        {
+            self.scroll_select_highlight_into_view(focused);
         }
         true
     }
@@ -7942,6 +8045,84 @@ mod tests {
              box: {:?} vs box {:?}",
             hit.rect,
             scroll_rect
+        );
+    }
+
+    /// #581 review round 9: "In a 128 px ScrollArea, opening a three-
+    /// option Select and pressing Down twice moves the highlight to a
+    /// row spanning 100–132 px even when the trigger starts at the
+    /// top... The key handlers update the highlight and redraw without
+    /// scrolling it into view, so Enter can commit an option the user
+    /// cannot see." Matches the review's own exact numbers: a 36px
+    /// trigger plus three 32px option rows means row 0 is 36..68, row 1
+    /// is 68..100, row 2 is 100..132 — opening the select (highlight
+    /// defaults to the selected option, 0) then pressing `ArrowDown`
+    /// twice lands the highlight on row 2, which overruns the 128px
+    /// viewport by exactly 4px.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn arrow_down_scrolls_the_newly_highlighted_select_option_row_into_view() {
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let core = CoreMikui::new().child(
+            ScrollArea::new()
+                .class("h-32")
+                .child(Select::new().option("a").option("b").option("c")),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        let (scroll_id, _scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+        let order = app.focus_order();
+        assert_eq!(
+            order.len(),
+            2,
+            "the ScrollArea itself, plus the one select, are the only Tab stops: {order:?}"
+        );
+        let select_id = order[1];
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(scroll_id));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(select_id));
+
+        // Open the select -- `Enter` on a closed select opens it,
+        // defaulting the highlight to the selected option (0, "a").
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Enter), false));
+        app.rebuild_scene_from_tree();
+        assert_eq!(
+            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
+            0.0,
+            "fixture precondition: opening the select (highlight on row 0, 36..68) \
+             needs no scroll at all"
+        );
+
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowDown), false));
+        app.rebuild_scene_from_tree();
+        assert_eq!(
+            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
+            0.0,
+            "fixture precondition: moving the highlight to row 1 (68..100) still needs \
+             no scroll"
+        );
+
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowDown), false));
+        app.rebuild_scene_from_tree();
+        assert_eq!(
+            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0),
+            6.0,
+            "row 2 (100..132 in the ScrollArea's own outer box) overruns its real, \
+             border-inset content viewport by 6px (4px of raw overrun plus the \
+             ScrollArea's own border inset on each edge, same discrepancy the sibling \
+             tabbing_away_from_an_open_select_rescrolls_against_the_post_close_layout \
+             test above already documents) -- the second ArrowDown must scroll the \
+             ScrollArea down by that much so the newly highlighted row is fully \
+             visible, not just the rest of the open list"
         );
     }
 

@@ -1859,6 +1859,62 @@ impl CanvasApp {
         )
     }
 
+    /// Scroll every ancestor `ScrollArea` of `select_id` just far enough
+    /// that its *currently highlighted option row* — not the whole
+    /// trigger-plus-list box [`CanvasApp::scroll_into_view`] would use —
+    /// lands fully inside each one's viewport (#581 review round 9, ported
+    /// from the native `WgpuApp::scroll_select_highlight_into_view` — see
+    /// that method's own doc for the full rationale). The two pure reads
+    /// this needs — the highlighted index, and the row's own rect from it
+    /// — are factored out into [`open_select_highlighted_index`]/
+    /// [`select_highlighted_option_rect`] so they're testable without a
+    /// real `CanvasApp`/GPU device (this module's own repeated doc note on
+    /// that limitation), the same way #581 review round 8's
+    /// `clear_focused_node_if_hidden_at_viewport` already is. A no-op
+    /// (returns `false`) for a closed or non-`"select"` node, or one with
+    /// no `ScrollArea` ancestor.
+    fn scroll_select_highlight_into_view(&mut self, select_id: NodeId) -> bool {
+        let areas = self.ancestor_scroll_areas(select_id);
+        if areas.is_empty() {
+            return false;
+        }
+        let Some(select_rect) = self
+            .layouts
+            .iter()
+            .find(|l| l.node == select_id)
+            .map(|l| l.rect)
+        else {
+            return false;
+        };
+        let Some(highlighted) = open_select_highlighted_index(self.core.tree(), select_id) else {
+            return false;
+        };
+        let option_rect = select_highlighted_option_rect(select_rect, highlighted);
+        let viewports: Vec<(NodeId, Rect)> = areas
+            .into_iter()
+            .map(|(scroll_id, outer_rect)| {
+                let viewport = self
+                    .scroll_viewports
+                    .get(&scroll_id)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        ScrollAreaViewport::new(
+                            outer_rect,
+                            self.theme.scroll_area_container().corner_radius,
+                            self.theme.tokens.spacing.stroke_width_hairline,
+                        )
+                    });
+                (scroll_id, viewport.rect)
+            })
+            .collect();
+        scroll_areas_into_view(
+            &viewports,
+            option_rect,
+            &mut self.scroll_offsets,
+            &self.scroll_content_lens,
+        )
+    }
+
     /// Click-to-focus/blur a canvas `TextField` (#372): applies
     /// [`focus_or_blur_text_field`]'s decision to this app's tree and, when
     /// a field ends up focused, moves real DOM focus onto the canvas so the
@@ -2408,6 +2464,20 @@ impl CanvasApp {
             if apply_focused_custom_control_key(self.core.tree_mut(), focused, &key, event.repeat())
             {
                 event.prevent_default();
+                // #581 review round 9: an ArrowDown/ArrowUp that just
+                // opened the select or moved its highlight can leave the
+                // highlighted row outside an enclosing `ScrollArea`'s own
+                // viewport even though the rest of the open list is
+                // visible — see `CanvasApp::scroll_select_highlight_into_view`'s
+                // own doc. Its own return value doesn't need threading
+                // into this method's `false`/no-op-rebuild decision below:
+                // this branch already always calls `rebuild_and_render`
+                // once a key is recognized as a custom control's own
+                // gesture, mirroring native's identical choice in
+                // `WgpuApp::apply_custom_control_key_down`'s own doc.
+                if matches!(key, Key::Down | Key::Up) {
+                    self.scroll_select_highlight_into_view(focused);
+                }
                 self.rebuild_and_render();
                 return false;
             }
@@ -3312,6 +3382,54 @@ fn scroll_areas_into_view(
         changed = true;
     }
     changed
+}
+
+/// The open `Select` at `select_id`'s own highlighted-option index, or
+/// `None` if it's closed, not a `"select"`, or missing (#581 review round
+/// 9) — the pure, `AppTree`-only read half of
+/// [`CanvasApp::scroll_select_highlight_into_view`]'s own decision,
+/// factored out the same way #581 review round 8's
+/// `clear_focused_node_if_hidden_at_viewport` already is, so it's
+/// testable without a real `CanvasApp`/GPU device.
+fn open_select_highlighted_index(tree: &AppTree, select_id: NodeId) -> Option<u64> {
+    match tree.get(select_id).map(|node| &node.kind) {
+        Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
+            let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+            if !open {
+                return None;
+            }
+            let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0);
+            Some(
+                props
+                    .get("highlighted")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(selected),
+            )
+        }
+        _ => None,
+    }
+}
+
+/// Pure geometry for the currently highlighted option row within an open
+/// `Select`'s own `select_rect` (#581 review round 9) — the exact same
+/// arithmetic the select renderer itself uses to position each row
+/// ([`mikui_wgpu::components::SELECT_TRIGGER_HEIGHT_PX`] plus
+/// `highlighted * `[`mikui_wgpu::components::SELECT_OPTION_ROW_HEIGHT_PX`]),
+/// factored out so it's testable on its own without a real `CanvasApp`/
+/// GPU device.
+fn select_highlighted_option_rect(select_rect: Rect, highlighted: u64) -> Rect {
+    Rect::new(
+        Point::new(
+            select_rect.origin.x,
+            select_rect.origin.y
+                + mikui_wgpu::components::SELECT_TRIGGER_HEIGHT_PX
+                + highlighted as f32 * mikui_wgpu::components::SELECT_OPTION_ROW_HEIGHT_PX,
+        ),
+        Size::new(
+            select_rect.size.width,
+            mikui_wgpu::components::SELECT_OPTION_ROW_HEIGHT_PX,
+        ),
+    )
 }
 
 /// Which end of `order` a DOM Tab-in should land on (#423 review round 2:
@@ -8681,6 +8799,97 @@ mod tests {
             !fresh_changed,
             "the second select's real, post-close position already fits the viewport -- \
              scrolling against fresh geometry must be a no-op"
+        );
+    }
+
+    /// #581 review round 9: "In a 128 px ScrollArea, opening a three-
+    /// option Select and pressing Down twice moves the highlight to a
+    /// row spanning 100-132 px even when the trigger starts at the top...
+    /// The key handlers update the highlight and redraw without scrolling
+    /// it into view." Mirrors the native
+    /// `arrow_down_scrolls_the_newly_highlighted_select_option_row_into_view`
+    /// test's own exact fixture and numbers, at the level this module's
+    /// test suite can actually drive without a `CanvasApp`/GPU device: a
+    /// real [`walk_app_tree`] pass (`walk_output_for`) for the select's
+    /// own rect, [`open_select_highlighted_index`] for its highlighted
+    /// index, [`select_highlighted_option_rect`] for the row's own rect,
+    /// then [`scroll_areas_into_view`] -- together the exact same
+    /// sequence `CanvasApp::scroll_select_highlight_into_view` drives.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn open_select_highlight_geometry_scrolls_the_highlighted_row_into_view() {
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
+
+        let mut app = CoreMikui::new().child(
+            ScrollArea::new()
+                .class("h-32")
+                .child(Select::new().option("a").option("b").option("c")),
+        );
+        let select_id = app
+            .tree()
+            .nodes()
+            .find(
+                |n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "select"),
+            )
+            .expect("fixture must contain a select")
+            .id;
+
+        // Open the select (highlight defaults to selected, 0), then move
+        // the highlight down twice -- 0 -> 1 -> 2, landing on row 2.
+        assert!(apply_focused_custom_control_key(
+            app.tree_mut(),
+            select_id,
+            &Key::Enter,
+            false
+        ));
+        assert!(apply_focused_custom_control_key(
+            app.tree_mut(),
+            select_id,
+            &Key::Down,
+            false
+        ));
+        assert!(apply_focused_custom_control_key(
+            app.tree_mut(),
+            select_id,
+            &Key::Down,
+            false
+        ));
+        assert_eq!(
+            open_select_highlighted_index(app.tree(), select_id),
+            Some(2),
+            "fixture precondition: two Downs after opening move the highlight to row 2"
+        );
+
+        let output = walk_output_for(&app, &HashMap::new());
+        let select_rect = output
+            .layouts
+            .iter()
+            .find(|l| l.node == select_id)
+            .map(|l| l.rect)
+            .expect("the select must get a layout entry");
+        let option_rect = select_highlighted_option_rect(select_rect, 2);
+        assert!(
+            (option_rect.origin.y - (select_rect.origin.y + 100.0)).abs() < 0.01,
+            "row 2 must start 100px into the select's own box (36px trigger + 2*32px \
+                 rows), matching the review's own numbers exactly: {option_rect:?}"
+        );
+
+        let scroll_areas = scroll_areas_from(&app, &output.layouts);
+        let (scroll_id, _viewport) = scroll_areas[0];
+        let mut scroll_offsets = HashMap::new();
+        let changed = scroll_areas_into_view(
+            &scroll_areas,
+            option_rect,
+            &mut scroll_offsets,
+            &output.scroll_content_lens,
+        );
+        assert!(
+            changed,
+            "row 2 (100..132) overruns the 128px viewport -- the highlighted row must \
+             scroll into view, not just whatever already fits"
+        );
+        assert!(
+            scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0) > 0.0,
+            "the ScrollArea must have actually scrolled down toward the highlighted row"
         );
     }
 
