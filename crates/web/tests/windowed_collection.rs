@@ -7,7 +7,8 @@ use std::{
 };
 
 use mikui_core::components::{
-    Button, Mikui, RadioGroup, ScrollArea, Table, TableCell, TableRow, Text, View,
+    Accordion, AccordionItem, AlertDialog, Button, Collapsible, Mikui, RadioGroup, ScrollArea,
+    Table, TableCell, TableRow, Text, View,
 };
 use mikui_web::render::{
     dispose_windowed_collections, refresh_windowed_collections, render_tree, WebRendererRegistry,
@@ -301,6 +302,134 @@ fn dispatch_tab(reverse: bool) -> bool {
         .dispatch_event(&event)
         .unwrap();
     event.default_prevented()
+}
+
+fn mount_windowed(core: Mikui) -> (web_sys::Element, Rc<RefCell<mikui_runtime::AppTree>>) {
+    let (tree, _) = core.into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let wrapper = render_tree(
+        &owner.borrow(),
+        &document(),
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    wrapper
+        .first_element_child()
+        .unwrap()
+        .set_attribute("style", "height:96px;width:320px;overflow-y:auto")
+        .unwrap();
+    document().body().unwrap().append_child(&wrapper).unwrap();
+    refresh_windowed_collections(&owner).unwrap();
+    (wrapper, owner)
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn issue_275_mount_dialogs() -> web_sys::Element {
+    mount_windowed(Mikui::new().child(ScrollArea::windowed(
+        80,
+        NonZeroU32::new(48).unwrap(),
+        |index| AlertDialog::new(format!("Row {index}")),
+    )))
+    .0
+}
+
+#[wasm_bindgen_test]
+fn issue_275_last_mounted_dialog_owns_tab_and_survives_scroll() {
+    let wrapper = issue_275_mount_dialogs();
+    let area = wrapper.first_element_child().unwrap();
+    let triggers = area.query_selector_all(".alert-dialog-trigger").unwrap();
+    let trigger = triggers
+        .item(triggers.length() - 1)
+        .unwrap()
+        .dyn_into::<HtmlElement>()
+        .unwrap();
+    trigger.click();
+    let cancel = document().active_element().unwrap();
+    let dialog = cancel.closest("[role=alertdialog]").unwrap().unwrap();
+    let action = dialog
+        .query_selector_all("button")
+        .unwrap()
+        .item(1)
+        .unwrap()
+        .dyn_into::<HtmlElement>()
+        .unwrap();
+    // The trigger was rendered after the collection's document listener.
+    // Starting at Action makes the forward collection gap immediately next.
+    action.focus().unwrap();
+    for reverse in [false, true, false, true] {
+        assert!(dispatch_tab(reverse));
+        assert!(dialog.contains(document().active_element().as_ref().map(AsRef::as_ref)));
+        assert!(trigger.is_connected());
+        assert_eq!(
+            area.query_selector_all(".alert-dialog-trigger")
+                .unwrap()
+                .length(),
+            triggers.length()
+        );
+    }
+    area.unchecked_ref::<HtmlElement>().set_scroll_top(3000);
+    area.dispatch_event(&Event::new("scroll").unwrap()).unwrap();
+    assert!(trigger.is_connected());
+    assert!(dialog.contains(document().active_element().as_ref().map(AsRef::as_ref)));
+    cancel.unchecked_ref::<HtmlElement>().click();
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
+    area.unchecked_ref::<HtmlElement>().set_scroll_top(3000);
+    area.dispatch_event(&Event::new("scroll").unwrap()).unwrap();
+    assert!(!trigger.is_connected());
+    dispose_windowed_collections(&wrapper);
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+fn issue_275_common_controls_release_rows_on_eviction_disposal_and_remount() {
+    for _ in 0..3 {
+        let (wrapper, owner) = mount_windowed(Mikui::new().child(ScrollArea::windowed(
+            80,
+            NonZeroU32::new(96).unwrap(),
+            |_| {
+                View::new()
+                    .child(Collapsible::new("Section").child(Text::new("Content")))
+                    .child(
+                        Accordion::new()
+                            .item(AccordionItem::new("One").child(Text::new("One")))
+                            .item(AccordionItem::new("Two").child(Text::new("Two"))),
+                    )
+                    .child(AlertDialog::new("Delete"))
+            },
+        )));
+        let area = wrapper.first_element_child().unwrap();
+        let original = area.query_selector(".disclosure-trigger").unwrap().unwrap();
+        original.unchecked_ref::<HtmlElement>().click();
+        assert_eq!(
+            original.get_attribute("aria-expanded").as_deref(),
+            Some("true")
+        );
+        let owners = Rc::strong_count(&owner);
+        for top in [4000, 0, 4000, 0] {
+            area.unchecked_ref::<HtmlElement>().set_scroll_top(top);
+            area.dispatch_event(&Event::new("scroll").unwrap()).unwrap();
+        }
+        let remounted = area.query_selector(".disclosure-trigger").unwrap().unwrap();
+        assert!(!remounted.is_same_node(Some(&original)));
+        assert_eq!(Rc::strong_count(&owner), owners);
+        remounted.unchecked_ref::<HtmlElement>().click();
+        assert_eq!(
+            remounted.get_attribute("aria-expanded").as_deref(),
+            Some("true")
+        );
+        let weak = Rc::downgrade(&owner);
+        drop(owner);
+        // Explicit disposal must work immediately, without a document event
+        // to make the self-detaching listeners notice their missing anchor.
+        dispose_windowed_collections(&wrapper);
+        assert!(weak.upgrade().is_none());
+        wrapper.remove();
+    }
 }
 
 #[wasm_bindgen_test]

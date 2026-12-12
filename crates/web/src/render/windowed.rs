@@ -23,6 +23,23 @@ pub(super) fn keep_listener<T: 'static>(listener: T) {
     });
 }
 
+/// Eager document listeners retain their existing self-detaching lifetime.
+pub(super) fn on_row_dispose(cleanup: impl FnOnce() + 'static) {
+    struct Cleanup<F: FnOnce()>(Option<F>);
+    impl<F: FnOnce()> Drop for Cleanup<F> {
+        fn drop(&mut self) {
+            if let Some(cleanup) = self.0.take() {
+                cleanup();
+            }
+        }
+    }
+    ROW_LISTENERS.with_borrow_mut(|current| {
+        if let Some(listeners) = current {
+            listeners.push(Box::new(Cleanup(Some(cleanup))));
+        }
+    });
+}
+
 fn capture_listeners<T>(render: impl FnOnce() -> T) -> (T, Vec<DomListener>) {
     let previous = ROW_LISTENERS.with(|listeners| listeners.replace(Some(Vec::new())));
     let result = render();
@@ -450,6 +467,14 @@ impl Window {
 
     fn update(&mut self) -> Result<(), JsValue> {
         if !self.area.is_connected() {
+            return Ok(());
+        }
+        // Preserve the modal's row and trap until it releases focus, even
+        // when a scroll or resize would otherwise evict it.
+        if self.document.active_element().is_some_and(|active| {
+            self.area.contains(Some(&active))
+                && active.closest("[aria-modal=true]").ok().flatten().is_some()
+        }) {
             return Ok(());
         }
         let Some(spec) = self.owner.borrow().windowed_rows(self.id) else {

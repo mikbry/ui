@@ -112,6 +112,32 @@ try {
   const focus = () => run('return document.activeElement.id');
 
   await setup(`
+    const wrapper = fixture.issue_275_mount_dialogs();
+    window.area = wrapper.firstElementChild;
+    const triggers = area.querySelectorAll('.alert-dialog-trigger');
+    window.dialogTrigger = triggers[triggers.length - 1];
+    dialogTrigger.click();
+    window.dialog = document.activeElement.closest('[role=alertdialog]');
+    window.dialogButtons = [...dialog.querySelectorAll('button')];
+    window.initialTriggers = triggers.length;
+    dialogButtons[1].focus();
+  `);
+  for (const [reverse, index] of [[false, 0], [true, 1], [false, 0], [true, 1]]) {
+    await tab(reverse);
+    assert.equal(await run(`return document.activeElement === dialogButtons[${index}]
+      && dialogTrigger.isConnected
+      && area.querySelectorAll('.alert-dialog-trigger').length === initialTriggers`), true);
+  }
+  await run(`area.scrollTop = 3000; area.dispatchEvent(new Event('scroll'));`);
+  assert.equal(await run('return dialogTrigger.isConnected && dialog.contains(document.activeElement)'), true);
+  await press('\uE00C'); // Escape restores focus before collection navigation resumes.
+  assert.equal(await run(`return document.activeElement === dialogTrigger
+    && dialogTrigger.getAttribute('aria-expanded') === 'false'`), true);
+  await run(`area.scrollTop = 3000; area.dispatchEvent(new Event('scroll'));`);
+  assert.equal(await run('return dialogTrigger.isConnected'), false);
+  console.log('PASS DOM trusted modal Tab, Shift+Tab and Escape precede collection navigation; focused modal survives scroll');
+
+  await setup(`
     const wrapper = fixture.issue_275_mount_radios();
     wrapper.insertAdjacentHTML('afterend', '<button id="after">After</button>');
     wrapper.querySelector('input:checked').focus();
