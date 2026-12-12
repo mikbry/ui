@@ -67,7 +67,9 @@
 //! [shadcn/ui]: https://ui.shadcn.com/
 //! [`miklabs/ui`]: https://github.com/mikbry/ui
 
+mod alert;
 mod badge;
+mod breadcrumb;
 mod button;
 mod card;
 mod checkbox;
@@ -78,6 +80,7 @@ mod dialog;
 mod dot;
 mod image;
 mod info_list;
+mod input_otp;
 mod menu;
 // `InputRouter` itself is native-only (#271's `OverlayBinding` has no
 // reason to exist on `wasm32` — `mikui-web`'s own overlay-sync glue is a
@@ -88,10 +91,12 @@ mod panel;
 mod popover;
 mod progress_bar;
 mod radio_group;
+mod rounded_chrome;
 mod scroll_area;
 mod scrollbar;
 mod segmented_select;
 mod select;
+mod skeleton;
 // `pub(crate)`, not private: `walker.rs`'s own test for the real `Card`
 // node's elevation shadow (#481) needs `shadow::layer_count_for` to compute
 // the expected path count, and `walker` is a sibling of `components`, not a
@@ -106,8 +111,11 @@ mod toast;
 mod toggle;
 mod tooltip;
 
+pub use alert::{alert, AlertVariant};
 pub use badge::badge;
+pub use breadcrumb::breadcrumb;
 pub use button::{button, button_with, ButtonRegions, MIN_TOUCH_TARGET_PX};
+pub use input_otp::{input_otp, SLOT_GAP_PX as INPUT_OTP_SLOT_GAP_PX};
 // Crate-private: `walker::render_text_field` dims its own disabled chrome
 // by this same nominal factor (#245/#270) — unaffected by #506's
 // sRGB-correct `disabled_dim` fix below, which only `Button` uses.
@@ -174,6 +182,7 @@ pub use select::{
     select, DEFAULT_OPTION_ROW_HEIGHT_PX as SELECT_OPTION_ROW_HEIGHT_PX,
     DEFAULT_TRIGGER_HEIGHT_PX as SELECT_TRIGGER_HEIGHT_PX, DEFAULT_WIDTH_PX as SELECT_WIDTH_PX,
 };
+pub use skeleton::skeleton;
 pub use slider::{
     fraction_at as slider_fraction_at, slider, slider_with_label, SliderRegions,
     DEFAULT_HEIGHT_PX as SLIDER_HEIGHT_PX, DEFAULT_TRACK_HEIGHT_PX as SLIDER_TRACK_HEIGHT_PX,
